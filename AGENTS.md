@@ -4,6 +4,23 @@
 computation in `kritzel-core`, presentation and interaction once in `kritzel-desktop` (`kritzel_ui`), platform adaptation only
 in the thin hosts. Everything is Rust; there is no Kotlin or TypeScript app to keep in sync.
 
+## Repository hygiene (mandatory, check before any git command)
+
+This repository is public and starts from a single clean commit. Old local checkouts of Kritzel may still contain private
+history, other branches, tags, remotes and local-only data (recordings, notes). Nothing of that may ever reach this repository.
+
+- **Work only in a fresh clone.** If you (or the machine) worked on Kritzel before, do not reuse that folder: create a new work
+  folder and clone this repository into it (`git clone <this repository's URL> <new folder>`). Never push from an older
+  checkout, never add the old repository as a remote and never merge, cherry-pick or rebase anything from it.
+- Check before every push: `git remote -v` shows only this repository, `git log --oneline` builds on its `main`, and
+  `git status` shows nothing from `privat/`, `trainingsdaten/` or raw recordings.
+- Push only `main` (or a feature branch you created yourself for a pull request). **Never** `git push --all`, `--mirror` or
+  `--tags`, and **never force-push `main`**: rewritten commits stay reachable on GitHub and show up in the repository activity.
+- Personal data never goes into commits: no real names, e-mail addresses (use the GitHub `noreply` address), personal paths
+  (`C:/Users/<name>`, `/home/<name>`), real notebook or course names, or pen recordings. Linked files in example notebooks store
+  an absolute path: check it after regenerating an example.
+- Recordings and training data stay local (gitignored, see `trainingsdaten/README.md`); local-only notes go into `privat/`.
+
 ## Speed always takes priority (mandatory)
 
 Kritzel is a pen app: the stroke must appear under the pen as fast as possible on Windows and Linux (Wayland).
