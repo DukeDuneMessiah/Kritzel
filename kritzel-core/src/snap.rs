@@ -1,0 +1,1353 @@
+//! Snapping, ratio lock and connections from the legacy Android ShapeAssist.kt.
+use crate::model::{Element, Shape};
+use crate::object_touch::ShapeGrip;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CardinalSnap {
+    engaged: bool,
+}
+
+impl CardinalSnap {
+    /// Keep the axis through a slightly larger angle once it has been engaged.
+    pub(crate) fn target(&mut self, angle: f64) -> Option<f64> {
+        let step = std::f64::consts::FRAC_PI_2;
+        let target = (angle / step).round() * step;
+        let tolerance = if self.engaged { 8_f64 } else { 5_f64 }.to_radians();
+        self.engaged = (angle - target).abs() <= tolerance;
+        self.engaged.then_some(target)
+    }
+}
+
+fn line(k: &str) -> bool {
+    matches!(k, "LINE" | "ARROW" | "DOUBLE_ARROW")
+}
+pub fn anchors(k: &str, c: &[f64]) -> Option<Vec<f64>> {
+    if c.len() < 4 || !c.len().is_multiple_of(2) || c.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let (l, r, t, b) = (
+        c[0].min(c[2]),
+        c[0].max(c[2]),
+        c[1].min(c[3]),
+        c[1].max(c[3]),
+    );
+    let (mx, my) = (l / 2. + r / 2., t / 2. + b / 2.);
+    Some(match k {
+        "LINE" | "ARROW" | "DOUBLE_ARROW" => c[..4].to_vec(),
+        "RECT" => vec![l, t, r, t, r, b, l, b, mx, t, r, my, mx, b, l, my],
+        "DIAMOND" | "STAR" => vec![mx, t, r, my, mx, b, l, my],
+        "ELLIPSE" if c.len() >= 6 => vec![
+            c[2],
+            c[3],
+            2. * c[0] - c[2],
+            2. * c[1] - c[3],
+            c[4],
+            c[5],
+            2. * c[0] - c[4],
+            2. * c[1] - c[5],
+        ],
+        "POLY" => c.to_vec(),
+        // Math shapes: the four corners of their frame.
+        k if crate::geom::is_math_shape(k) && c.len() >= 6 => vec![
+            c[0],
+            c[1],
+            c[2],
+            c[3],
+            c[2] + c[4] - c[0],
+            c[3] + c[5] - c[1],
+            c[4],
+            c[5],
+        ],
+        _ => return None,
+    })
+}
+pub fn element_anchors(e: &Element) -> Option<Vec<f64>> {
+    match e {
+        Element::Shape(s) => anchors(&s.k, &s.p),
+        Element::Stroke(s) => straight_stroke(&s.p).map(|seg| seg.to_vec()),
+        _ => None,
+    }
+}
+
+/// Start and end of a stroke that is a straight line (ruler, straightened): at least 30 points long and
+/// at most 4 % of the length (at least 3 points) away from the line between start and end. Handwriting does not count,
+/// so writing attracts neither snippets nor lines.
+fn straight_stroke(p: &[f64]) -> Option<[f64; 4]> {
+    if p.len() < 6 || !p.len().is_multiple_of(3) || p.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let n = p.len();
+    let (x0, y0, x1, y1) = (p[0], p[1], p[n - 3], p[n - 2]);
+    let len = (x1 - x0).hypot(y1 - y0);
+    if len < 30. {
+        return None;
+    }
+    let tolerance = (0.04 * len).max(3.);
+    let straight = p.as_chunks::<3>().0.iter().all(|q| {
+        let off = ((q[0] - x0) * (y1 - y0) - (q[1] - y0) * (x1 - x0)).abs() / len;
+        off <= tolerance
+    });
+    straight.then_some([x0, y0, x1, y1])
+}
+
+/// Segments of an element to which lines can align and attach (lines, frames, straight strokes).
+fn element_segments(e: &Element) -> Vec<[f64; 4]> {
+    match e {
+        Element::Shape(s) => {
+            if line(&s.k) {
+                return if s.p.len() >= 4 {
+                    vec![[s.p[0], s.p[1], s.p[2], s.p[3]]]
+                } else {
+                    vec![]
+                };
+            }
+            let Some(a) = anchors(&s.k, &s.p) else {
+                return vec![];
+            };
+            let pts: Vec<[f64; 2]> = match s.k.as_str() {
+                "RECT" => vec![[a[0], a[1]], [a[2], a[3]], [a[4], a[5]], [a[6], a[7]]],
+                "DIAMOND" => a.as_chunks::<2>().0.to_vec(),
+                "POLY" => a.as_chunks::<2>().0.to_vec(),
+                _ => return vec![],
+            };
+            let closed = s.k != "POLY";
+            let mut out: Vec<[f64; 4]> = pts
+                .windows(2)
+                .map(|w| [w[0][0], w[0][1], w[1][0], w[1][1]])
+                .collect();
+            if closed && pts.len() > 2 {
+                let (f, l) = (pts[0], pts[pts.len() - 1]);
+                out.push([l[0], l[1], f[0], f[1]]);
+            }
+            out
+        }
+        Element::Stroke(s) => straight_stroke(&s.p)
+            .map(|seg| vec![seg])
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+/// Distance of a point from a segment, position of the nearest point on it and parameter (0 = start, 1 = end).
+fn on_segment(px: f64, py: f64, s: &[f64; 4]) -> (f64, (f64, f64), f64) {
+    let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 < 1e-9 {
+        0.
+    } else {
+        (((px - s[0]) * dx + (py - s[1]) * dy) / l2).clamp(0., 1.)
+    };
+    let q = (s[0] + t * dx, s[1] + t * dy);
+    ((px - q.0).hypot(py - q.1), q, t)
+}
+/// Point at distance `len` and angle `angle` from `(fx, fy)`; horizontal and vertical without rounding residue, so
+/// snapped lines line up exactly to the fraction (circuit diagrams).
+fn polar(fx: f64, fy: f64, len: f64, angle: f64) -> (f64, f64) {
+    let (s, c) = angle.sin_cos();
+    (
+        if c.abs() < 1e-12 { fx } else { fx + len * c },
+        if s.abs() < 1e-12 { fy } else { fy + len * s },
+    )
+}
+pub fn lock(k: &str, c: &[f64], moving: usize) -> Result<Vec<f64>, String> {
+    anchors(k, c).ok_or("Ungültige Form-Kontrollpunkte.")?;
+    let mut out = c.to_vec();
+    if line(k) {
+        if moving > 1 {
+            return Err("Ungültiger bewegter Linienpunkt.".into());
+        }
+        let fixed = 1 - moving;
+        let (fx, fy, mx, my) = (
+            out[fixed * 2],
+            out[fixed * 2 + 1],
+            out[moving * 2],
+            out[moving * 2 + 1],
+        );
+        let len = (mx - fx).hypot(my - fy);
+        if len >= 6. {
+            let angle = (my - fy).atan2(mx - fx);
+            let step = std::f64::consts::FRAC_PI_4;
+            let snapped = (angle / step + 0.5).floor() * step;
+            if (angle - snapped).abs() < 4_f64.to_radians() {
+                (out[moving * 2], out[moving * 2 + 1]) = polar(fx, fy, len, snapped);
+            }
+        }
+    } else if matches!(k, "RECT" | "DIAMOND" | "STAR") {
+        let (w, h) = ((out[2] - out[0]).abs(), (out[3] - out[1]).abs());
+        let m = w.max(h);
+        if m > 6. && (w - h).abs() < 0.1 * m {
+            let side = (w + h) / 2.;
+            out[0] = out[2] + if out[0] < out[2] { -side } else { side };
+            out[1] = out[3] + if out[1] < out[3] { -side } else { side };
+        }
+    } else if k == "ELLIPSE" {
+        let (ux, uy, vx, vy) = (
+            out[2] - out[0],
+            out[3] - out[1],
+            out[4] - out[0],
+            out[5] - out[1],
+        );
+        let (lu, lv) = (ux.hypot(uy), vx.hypot(vy));
+        let m = lu.max(lv);
+        if m > 4. && (lu - lv).abs() < 0.08 * m {
+            let s = (lu + lv) / 2.;
+            out[2] = out[0] + ux / lu * s;
+            out[3] = out[1] + uy / lu * s;
+            out[4] = out[0] + vx / lv * s;
+            out[5] = out[1] + vy / lv * s;
+        }
+    }
+    if out.iter().any(|v| !v.is_finite()) {
+        return Err("Die Form ist zu gross zum Einrasten.".into());
+    }
+    Ok(out)
+}
+/// What the shape is currently snapped to: a snap point (end, corner, attachment spot) and guide lines for edges
+/// (`guide_x`: vertical line at x, `guide_y`: horizontal at y). Only for display, changes nothing about the points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SnapHint {
+    pub point: Option<(f64, f64)>,
+    pub guide_x: Option<f64>,
+    pub guide_y: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+struct AnchorSet {
+    id: String,
+    points: Vec<f64>,
+}
+#[derive(Clone, Debug)]
+struct Segment {
+    id: String,
+    s: [f64; 4],
+}
+/// The moved selection while moving: its frame and its connection points (x/y pairs).
+#[derive(Clone, Debug)]
+struct MoveInfo {
+    bounds: crate::geom::Bounds,
+    anchors: Vec<f64>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    sets: Vec<AnchorSet>,
+    segments: Vec<Segment>,
+    /// Frames of the other objects (images, tables, text boxes, shapes, charts; without handwriting) for
+    /// moving.
+    boxes: Vec<crate::geom::Bounds>,
+    moving: Option<MoveInfo>,
+    /// Grid size in page points, 0 = no grid.
+    grid: f64,
+    /// Width and height of the other shapes with frames (for equal sizes).
+    sizes: Vec<(String, f64, f64)>,
+    /// Gaps between the other objects in x and y direction (for equal spacing when moving).
+    gaps_x: Vec<f64>,
+    gaps_y: Vec<f64>,
+}
+fn nearest<'a>(
+    x: f64,
+    y: f64,
+    sets: impl Iterator<Item = &'a [f64]>,
+    radius: f64,
+) -> Option<(f64, f64)> {
+    let mut best = None;
+    let mut distance = radius;
+    for set in sets {
+        for p in set.as_chunks::<2>().0 {
+            let d = (p[0] - x).hypot(p[1] - y);
+            if d < distance {
+                distance = d;
+                best = Some((p[0], p[1]));
+            }
+        }
+    }
+    best
+}
+/// Gaps between the frames along one axis (0 = x, 1 = y), only between frames that overlap across it.
+/// Skipped with very many objects (once per gesture, but quadratic).
+fn gaps(boxes: &[crate::geom::Bounds], axis: usize) -> Vec<f64> {
+    if boxes.len() > 48 {
+        return Vec::new();
+    }
+    let span = |b: &crate::geom::Bounds| {
+        if axis == 0 {
+            (b.l, b.r, b.t, b.b)
+        } else {
+            (b.t, b.b, b.l, b.r)
+        }
+    };
+    let mut out: Vec<f64> = Vec::new();
+    for a in boxes {
+        for b in boxes {
+            let ((_, a_hi, a_lo2, a_hi2), (b_lo, _, b_lo2, b_hi2)) = (span(a), span(b));
+            let overlap = a_lo2 < b_hi2 && b_lo2 < a_hi2;
+            let gap = b_lo - a_hi;
+            if overlap && gap >= 2. {
+                out.push(gap);
+            }
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    out.truncate(64);
+    out
+}
+
+/// Smallest deviation between one of the `moving` values and a target value within `near`: (correction, target value).
+fn nearest_value(
+    moving: [f64; 3],
+    targets: impl Iterator<Item = f64>,
+    near: f64,
+) -> Option<(f64, f64)> {
+    let mut best: Option<(f64, f64)> = None;
+    for t in targets.filter(|t| t.is_finite()) {
+        for m in moving {
+            let d = t - m;
+            if d.abs() <= near && best.is_none_or(|(b, _)| d.abs() < b.abs()) {
+                best = Some((d, t));
+            }
+        }
+    }
+    best
+}
+impl Scene {
+    pub fn new(elements: &[Element]) -> Self {
+        Self::build(elements.iter())
+    }
+    fn build<'a>(elements: impl Iterator<Item = &'a Element> + Clone) -> Self {
+        Self {
+            sizes: elements
+                .clone()
+                .filter_map(|e| {
+                    let Element::Shape(shape) = e else {
+                        return None;
+                    };
+                    if line(&shape.k) {
+                        return None;
+                    }
+                    let a = anchors(&shape.k, &shape.p)?;
+                    let xs = a.iter().step_by(2).copied();
+                    let ys = a.iter().skip(1).step_by(2).copied();
+                    let extent = |v: &mut dyn Iterator<Item = f64>| {
+                        v.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                            (lo.min(x), hi.max(x))
+                        })
+                    };
+                    let (x0, x1) = extent(&mut { xs });
+                    let (y0, y1) = extent(&mut { ys });
+                    ((x1 - x0).is_finite() && (y1 - y0).is_finite())
+                        .then(|| (shape.id.clone(), x1 - x0, y1 - y0))
+                })
+                .collect(),
+            sets: elements
+                .clone()
+                .filter_map(|e| {
+                    element_anchors(e).map(|points| AnchorSet {
+                        id: e.id().unwrap_or("").into(),
+                        points,
+                    })
+                })
+                .collect(),
+            segments: elements
+                .flat_map(|e| {
+                    let id = e.id().unwrap_or("").to_string();
+                    element_segments(e)
+                        .into_iter()
+                        .map(move |s| Segment { id: id.clone(), s })
+                })
+                .collect(),
+            boxes: Vec::new(),
+            moving: None,
+            grid: 0.0,
+            gaps_x: Vec::new(),
+            gaps_y: Vec::new(),
+        }
+    }
+
+    /// Grid in page points (0 or less: off). Shapes, line ends and moved objects snap to it where
+    /// they snap to nothing else.
+    pub fn with_grid(mut self, grid: f64) -> Self {
+        self.grid = if grid.is_finite() && grid > 0. {
+            grid
+        } else {
+            0.
+        };
+        self
+    }
+
+    fn grid_value(&self, v: f64) -> Option<f64> {
+        (self.grid > 0.).then(|| (v / self.grid).round() * self.grid)
+    }
+
+    /// Puts a point on the grid (unchanged without a grid).
+    pub fn grid_point(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.grid_value(x).unwrap_or(x),
+            self.grid_value(y).unwrap_or(y),
+        )
+    }
+
+    /// Length of another line closest to `len` and deviating at most `near` (equally long lines).
+    fn snap_length(&self, len: f64, near: f64, self_id: Option<&str>) -> Option<f64> {
+        if len < 6. {
+            return None;
+        }
+        self.segments
+            .iter()
+            .filter(|s| Some(s.id.as_str()) != self_id)
+            .map(|s| (s.s[2] - s.s[0]).hypot(s.s[3] - s.s[1]))
+            .filter(|t| *t >= 6. && (t - len).abs() <= near)
+            .min_by(|a, b| (a - len).abs().total_cmp(&(b - len).abs()))
+    }
+
+    /// Width (`axis` 0) or height (1) of another shape closest to `extent` and deviating at most `near`.
+    fn snap_extent(
+        &self,
+        axis: usize,
+        extent: f64,
+        near: f64,
+        self_id: Option<&str>,
+    ) -> Option<f64> {
+        self.sizes
+            .iter()
+            .filter(|s| Some(s.0.as_str()) != self_id)
+            .map(|s| if axis == 0 { s.1 } else { s.2 })
+            .filter(|t| *t >= 1. && (t - extent).abs() <= near)
+            .min_by(|a, b| (a - extent).abs().total_cmp(&(b - extent).abs()))
+    }
+
+    /// Value of a moved edge: edge or corner of other shapes (with guide line), otherwise the same width or height
+    /// as another shape (`fixed` is the fixed opposite edge), otherwise the grid. (value, guide line)
+    fn edge_value(
+        &self,
+        axis: usize,
+        value: f64,
+        fixed: f64,
+        radius: f64,
+        self_id: Option<&str>,
+    ) -> (Option<f64>, Option<f64>) {
+        if let Some(v) = self.snap_axis(axis, value, radius, self_id) {
+            return (Some(v), Some(v));
+        }
+        if let Some(extent) = self.snap_extent(axis, (value - fixed).abs(), radius * 0.6, self_id) {
+            let sign = if value >= fixed { 1. } else { -1. };
+            return (Some(fixed + sign * extent), None);
+        }
+        (self.grid_value(value), None)
+    }
+
+    /// Scene for moving the objects `moving`: targets are all other objects (connection points and frames,
+    /// handwriting does not count); `snap_move` aligns the moved selection to them. Build once per gesture.
+    pub fn for_move(elements: &[Element], moving: &[String]) -> Self {
+        let is_moving = |e: &Element| e.id().is_some_and(|id| moving.iter().any(|m| m == id));
+        let mut scene = Self::build(elements.iter().filter(|e| !is_moving(e)));
+        scene.boxes = elements
+            .iter()
+            .filter(|e| !is_moving(e))
+            .filter(|e| {
+                !matches!(
+                    e,
+                    Element::Stroke(_) | Element::Comment(_) | Element::Unknown(_)
+                )
+            })
+            .filter_map(crate::selection::bounds)
+            .filter(|b| b.is_valid())
+            .collect();
+        scene.gaps_x = gaps(&scene.boxes, 0);
+        scene.gaps_y = gaps(&scene.boxes, 1);
+        let group: Vec<&Element> = elements.iter().filter(|e| is_moving(e)).collect();
+        scene.moving = crate::geom::union_bounds(group.iter().copied()).map(|bounds| MoveInfo {
+            bounds,
+            anchors: group
+                .iter()
+                .filter_map(|e| element_anchors(e))
+                .flatten()
+                .collect(),
+        });
+        scene
+    }
+
+    /// Aligns the displacement `delta` of the moved selection (see `for_move`) to other objects: first
+    /// connection points snap to connection points (snippets connect), otherwise edges and centers of the frame per
+    /// axis snap to edges, centers and connection points of other objects (guide line). Returns the corrected
+    /// displacement, `None` if nothing snaps.
+    pub fn snap_move(&self, delta: (f64, f64), radius: f64) -> Option<((f64, f64), SnapHint)> {
+        let info = self.moving.as_ref()?;
+        if !delta.0.is_finite() || !delta.1.is_finite() || !radius.is_finite() || radius <= 0. {
+            return None;
+        }
+        let (dx, dy) = delta;
+        let mut best: Option<((f64, f64), (f64, f64))> = None;
+        let mut distance = radius;
+        for p in info.anchors.as_chunks::<2>().0 {
+            let hit = nearest(
+                p[0] + dx,
+                p[1] + dy,
+                self.sets.iter().map(|s| s.points.as_slice()),
+                distance,
+            );
+            if let Some(hit) = hit {
+                distance = (hit.0 - p[0] - dx).hypot(hit.1 - p[1] - dy);
+                best = Some(((hit.0 - p[0], hit.1 - p[1]), hit));
+            }
+        }
+        if let Some((snapped, point)) = best {
+            return Some((
+                snapped,
+                SnapHint {
+                    point: Some(point),
+                    ..Default::default()
+                },
+            ));
+        }
+        let near = radius * 0.6;
+        let b = info.bounds;
+        let (cx, cy) = b.center();
+        let x_targets = self
+            .boxes
+            .iter()
+            .flat_map(|o| [o.l, o.center().0, o.r])
+            .chain(
+                self.sets
+                    .iter()
+                    .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| p[0])),
+            );
+        let y_targets = self
+            .boxes
+            .iter()
+            .flat_map(|o| [o.t, o.center().1, o.b])
+            .chain(
+                self.sets
+                    .iter()
+                    .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| p[1])),
+            );
+        let sx = nearest_value([b.l + dx, cx + dx, b.r + dx], x_targets, near);
+        let sy = nearest_value([b.t + dy, cy + dy, b.b + dy], y_targets, near);
+        // Where no edge snaps: the same gap as between other objects, otherwise the grid (left/top edge).
+        let moved = crate::geom::Bounds {
+            l: b.l + dx,
+            t: b.t + dy,
+            r: b.r + dx,
+            b: b.b + dy,
+        };
+        let adjust_x = sx.map(|v| v.0).or_else(|| {
+            self.spacing(0, moved, near)
+                .or_else(|| self.grid_value(moved.l).map(|g| g - moved.l))
+        });
+        let adjust_y = sy.map(|v| v.0).or_else(|| {
+            self.spacing(1, moved, near)
+                .or_else(|| self.grid_value(moved.t).map(|g| g - moved.t))
+        });
+        if adjust_x.is_none() && adjust_y.is_none() {
+            return None;
+        }
+        Some((
+            (dx + adjust_x.unwrap_or(0.), dy + adjust_y.unwrap_or(0.)),
+            SnapHint {
+                point: None,
+                guide_x: sx.map(|v| v.1),
+                guide_y: sy.map(|v| v.1),
+            },
+        ))
+    }
+
+    /// Displacement along `axis` so the gap between the moved frame and another object becomes as large as a
+    /// gap between other objects (equal spacing, e.g. evenly distributed components).
+    fn spacing(&self, axis: usize, moving: crate::geom::Bounds, near: f64) -> Option<f64> {
+        let gaps = if axis == 0 {
+            &self.gaps_x
+        } else {
+            &self.gaps_y
+        };
+        if gaps.is_empty() {
+            return None;
+        }
+        let (lo, hi, cross_lo, cross_hi) = if axis == 0 {
+            (moving.l, moving.r, moving.t, moving.b)
+        } else {
+            (moving.t, moving.b, moving.l, moving.r)
+        };
+        let mut best: Option<f64> = None;
+        for o in &self.boxes {
+            let (o_lo, o_hi, o_cross_lo, o_cross_hi) = if axis == 0 {
+                (o.l, o.r, o.t, o.b)
+            } else {
+                (o.t, o.b, o.l, o.r)
+            };
+            if o_cross_lo >= cross_hi || o_cross_hi <= cross_lo {
+                continue;
+            }
+            for gap in gaps {
+                for adjust in [o_hi + gap - lo, o_lo - gap - hi] {
+                    if adjust.abs() <= near && best.is_none_or(|b| adjust.abs() < b.abs()) {
+                        best = Some(adjust);
+                    }
+                }
+            }
+        }
+        best
+    }
+    pub fn snap_group(&self, group: &[Element], radius: f64) -> Option<(f64, f64)> {
+        if !radius.is_finite() || radius <= 0. {
+            return None;
+        }
+        let mut best = None;
+        let mut distance = radius;
+        for element in group {
+            if let Some(own) = element_anchors(element) {
+                for point in own.as_chunks::<2>().0 {
+                    if let Some(hit) = nearest(
+                        point[0],
+                        point[1],
+                        self.sets.iter().map(|s| s.points.as_slice()),
+                        distance,
+                    ) {
+                        distance = (hit.0 - point[0]).hypot(hit.1 - point[1]);
+                        best = Some((hit.0 - point[0], hit.1 - point[1]));
+                    }
+                }
+            }
+        }
+        best
+    }
+    /// Leans the moved end `m` of a line against other lines (with no connection point nearby):
+    /// 1. attach to a nearby line; if the new line is almost perpendicular to it (8°), exactly perpendicular from
+    ///    the fixed end (T junction, 90°);
+    /// 2. otherwise align the direction parallel or perpendicular to lines that touch the fixed or the moved end
+    ///    (6°).
+    fn align_line(
+        &self,
+        out: &mut [f64],
+        m: usize,
+        radius: f64,
+        self_id: Option<&str>,
+    ) -> Option<(f64, f64)> {
+        let f = 1 - m;
+        let (fx, fy) = (out[f * 2], out[f * 2 + 1]);
+        let (mx, my) = (out[m * 2], out[m * 2 + 1]);
+        let len = (mx - fx).hypot(my - fy);
+        if len < 6. {
+            return None;
+        }
+        let angle = (my - fy).atan2(mx - fx);
+        let segs: Vec<&[f64; 4]> = self
+            .segments
+            .iter()
+            .filter(|s| Some(s.id.as_str()) != self_id)
+            .map(|s| &s.s)
+            .collect();
+        let half_turn = std::f64::consts::PI;
+        // Angular distance between two directions as lines (0 .. 90°).
+        let line_gap = |a: f64, b: f64| {
+            let d = (a - b).rem_euclid(half_turn);
+            d.min(half_turn - d)
+        };
+        // 1. Attach: nearest line that the moved end almost touches.
+        let mut hit: Option<(f64, (f64, f64), f64)> = None;
+        for s in &segs {
+            let (d, q, _) = on_segment(mx, my, s);
+            if d <= radius * 0.7 && hit.is_none_or(|(best, _, _)| d < best) {
+                hit = Some((d, q, (s[3] - s[1]).atan2(s[2] - s[0])));
+            }
+        }
+        if let Some((_, q, seg_angle)) = hit {
+            let perpendicular = std::f64::consts::FRAC_PI_2;
+            if (line_gap(angle, seg_angle) - perpendicular).abs() < 8_f64.to_radians() {
+                // Foot of the perpendicular from the fixed end onto the line's straight line.
+                let (ux, uy) = (seg_angle.cos(), seg_angle.sin());
+                let along = (mx - fx) * ux + (my - fy) * uy;
+                let _ = along;
+                let t = (q.0 - fx) * ux + (q.1 - fy) * uy;
+                let foot = (fx + t * ux, fy + t * uy);
+                // Only if the foot lies near the attachment spot (otherwise do not jump).
+                if (foot.0 - q.0).hypot(foot.1 - q.1) <= radius * 1.5 {
+                    out[m * 2] = foot.0;
+                    out[m * 2 + 1] = foot.1;
+                    return Some(foot);
+                }
+            }
+            out[m * 2] = q.0;
+            out[m * 2 + 1] = q.1;
+            return Some(q);
+        }
+        // 2. Direction: parallel or perpendicular to touched lines.
+        let mut best: Option<(f64, f64)> = None;
+        for s in &segs {
+            let touching =
+                on_segment(fx, fy, s).0 <= radius || on_segment(mx, my, s).0 <= radius * 1.5;
+            if !touching {
+                continue;
+            }
+            let seg_angle = (s[3] - s[1]).atan2(s[2] - s[0]);
+            for k in 0..4 {
+                let target = seg_angle + k as f64 * std::f64::consts::FRAC_PI_2;
+                let gap = {
+                    let d = (angle - target + half_turn * 2.).rem_euclid(half_turn * 2.);
+                    d.min(half_turn * 2. - d)
+                };
+                if gap < 6_f64.to_radians() && best.is_none_or(|(g, _)| gap < g) {
+                    best = Some((gap, target));
+                }
+            }
+        }
+        if let Some((_, target)) = best {
+            (out[m * 2], out[m * 2 + 1]) = polar(fx, fy, len, target);
+        }
+        None
+    }
+
+    /// Nearest x (`axis` 0) or y value (1) of an edge or corner of other shapes within reach.
+    fn snap_axis(
+        &self,
+        axis: usize,
+        value: f64,
+        radius: f64,
+        self_id: Option<&str>,
+    ) -> Option<f64> {
+        let near = radius * 0.6;
+        let mut best: Option<(f64, f64)> = None;
+        let mut consider = |v: f64| {
+            let d = (v - value).abs();
+            if d <= near && best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, v));
+            }
+        };
+        for set in self.sets.iter().filter(|s| Some(s.id.as_str()) != self_id) {
+            for p in set.points.as_chunks::<2>().0 {
+                consider(p[axis]);
+            }
+        }
+        for s in self
+            .segments
+            .iter()
+            .filter(|s| Some(s.id.as_str()) != self_id)
+        {
+            consider(s.s[axis]);
+            consider(s.s[axis + 2]);
+        }
+        best.map(|(_, v)| v)
+    }
+
+    /// Shape with frame handles (rectangle, triangle, diamond, star, unrotated ellipse); `delta` is the displacement of
+    /// the handle. The moved corner of the frame snaps as when drawing it out, an edge handle only on its axis
+    /// (frame = outline of the shape, without stroke width). `None` if nothing snaps or the shape does not fit.
+    pub fn refine_frame_grip(
+        &self,
+        shape: &Shape,
+        grip: ShapeGrip,
+        delta: [f64; 2],
+        radius: f64,
+        min_size: f64,
+    ) -> Option<(Shape, SnapHint)> {
+        let boxed = match shape.k.as_str() {
+            "RECT" | "DIAMOND" | "STAR" | "ELLIPSE" => true,
+            "POLY" => shape.p.len() == 6,
+            _ => false,
+        };
+        // Like `shape_grips`: only the ellipse has its own axis, all other frames are horizontal.
+        let axis = if shape.k == "ELLIPSE" {
+            crate::geom::primary_shape_axis(shape)
+        } else {
+            [1., 0.]
+        };
+        if !boxed || radius <= 0. || (axis[0] - 1.).abs() > 1e-6 || axis[1].abs() > 1e-6 {
+            return None;
+        }
+        let direction = grip.direction();
+        let preview = grip.resize(shape, delta, min_size)?;
+        let outline = crate::geom::shape_points(&preview.k, &preview.p, preview.w);
+        let (mut l, mut r) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut t, mut b) = (f64::INFINITY, f64::NEG_INFINITY);
+        for q in outline.as_chunks::<3>().0 {
+            l = l.min(q[0]);
+            r = r.max(q[0]);
+            t = t.min(q[1]);
+            b = b.max(q[1]);
+        }
+        if ![l, r, t, b].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let side = |d: f64| (d.abs() > 0.5).then_some(d > 0.);
+        let (sx, sy) = (side(direction[0]), side(direction[1]));
+        let mut hint = SnapHint::default();
+        let (mut ddx, mut ddy) = (0., 0.);
+        let id = Some(shape.id.as_str());
+        match (sx, sy) {
+            (Some(px), Some(py)) => {
+                let (x, y) = (if px { r } else { l }, if py { b } else { t });
+                let mut out = [if px { l } else { r }, if py { t } else { b }, x, y];
+                hint = self.align_corner(&mut out, 1, radius, id);
+                (ddx, ddy) = (out[2] - x, out[3] - y);
+            }
+            (Some(px), None) => {
+                let x = if px { r } else { l };
+                let (value, guide) = self.edge_value(0, x, if px { l } else { r }, radius, id);
+                hint.guide_x = guide;
+                ddx = value.map_or(0., |v| v - x);
+            }
+            (None, Some(py)) => {
+                let y = if py { b } else { t };
+                let (value, guide) = self.edge_value(1, y, if py { t } else { b }, radius, id);
+                hint.guide_y = guide;
+                ddy = value.map_or(0., |v| v - y);
+            }
+            (None, None) => return None,
+        }
+        if ddx == 0. && ddy == 0. && hint == SnapHint::default() {
+            return None;
+        }
+        // The same scaling with the correction: the anchor stays, the minimum size still applies.
+        let snapped = grip.resize(shape, [delta[0] + ddx, delta[1] + ddy], min_size)?;
+        Some((snapped, hint))
+    }
+
+    /// When drawing out a shape via its frame (triangle, ellipse, diamond, star): the dragged corner `end` snaps
+    /// per axis to edges and corners of other shapes, otherwise to the body of a slanted edge. Unlike
+    /// `refine_hint` without the square lock; `None` if nothing snaps.
+    pub fn refine_drag_box(
+        &self,
+        start: (f64, f64),
+        end: (f64, f64),
+        radius: f64,
+    ) -> Option<((f64, f64), SnapHint)> {
+        if ![start.0, start.1, end.0, end.1, radius]
+            .iter()
+            .all(|v| v.is_finite())
+            || radius <= 0.
+        {
+            return None;
+        }
+        let mut out = [start.0, start.1, end.0, end.1];
+        let hint = self.align_corner(&mut out, 1, radius, None);
+        let changed = (out[2], out[3]) != end;
+        (changed || hint != SnapHint::default()).then_some(((out[2], out[3]), hint))
+    }
+
+    /// Rectangle: the moved corner snaps each axis separately to edges and corners of other shapes (guide line),
+    /// otherwise to the body of a slanted edge.
+    fn align_corner(
+        &self,
+        out: &mut [f64],
+        m: usize,
+        radius: f64,
+        self_id: Option<&str>,
+    ) -> SnapHint {
+        let mut hint = SnapHint::default();
+        let f = 1 - m;
+        let (cx, cy) = (out[m * 2], out[m * 2 + 1]);
+        let (fx, fy) = (out[f * 2], out[f * 2 + 1]);
+        let segs: Vec<&[f64; 4]> = self
+            .segments
+            .iter()
+            .filter(|s| Some(s.id.as_str()) != self_id)
+            .map(|s| &s.s)
+            .collect();
+        // Edge or corner of other shapes, otherwise the same width/height, otherwise the grid.
+        let (vx, gx) = self.edge_value(0, cx, fx, radius, self_id);
+        let (vy, gy) = self.edge_value(1, cy, fy, radius, self_id);
+        if gx.is_some() || gy.is_some() {
+            let (nx, ny) = (vx.unwrap_or(cx), vy.unwrap_or(cy));
+            out[m * 2] = nx;
+            out[m * 2 + 1] = ny;
+            hint.guide_x = gx;
+            hint.guide_y = gy;
+            if gx.is_some() && gy.is_some() {
+                hint.point = Some((nx, ny));
+            }
+            return hint;
+        }
+        let mut hit: Option<(f64, (f64, f64))> = None;
+        for s in &segs {
+            let (d, q, _) = on_segment(cx, cy, s);
+            if d <= radius * 0.7 && hit.is_none_or(|(b, _)| d < b) {
+                hit = Some((d, q));
+            }
+        }
+        if let Some((_, q)) = hit {
+            out[m * 2] = q.0;
+            out[m * 2 + 1] = q.1;
+            hint.point = Some(q);
+            return hint;
+        }
+        out[m * 2] = vx.unwrap_or(cx);
+        out[m * 2 + 1] = vy.unwrap_or(cy);
+        hint
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn refine(
+        &self,
+        k: &str,
+        ctrl: &[f64],
+        radius: f64,
+        self_id: Option<&str>,
+        moving: usize,
+        shift: bool,
+    ) -> Result<Vec<f64>, String> {
+        self.refine_hint(k, ctrl, radius, self_id, moving, shift)
+            .map(|(out, _)| out)
+    }
+
+    /// Like `refine`, plus snap point and guide lines so the UI can show the snapping.
+    #[allow(clippy::too_many_arguments)]
+    pub fn refine_hint(
+        &self,
+        k: &str,
+        ctrl: &[f64],
+        radius: f64,
+        self_id: Option<&str>,
+        moving: usize,
+        shift: bool,
+    ) -> Result<(Vec<f64>, SnapHint), String> {
+        if !radius.is_finite() || radius < 0. {
+            return Err("Ungültiger Fangradius.".into());
+        }
+        let mut out = lock(k, ctrl, moving)?;
+        let mut hint = SnapHint::default();
+        let sets: Vec<_> = self
+            .sets
+            .iter()
+            .filter(|s| Some(s.id.as_str()) != self_id)
+            .map(|s| s.points.as_slice())
+            .collect();
+        if line(k) {
+            let (m, f) = (moving, 1 - moving);
+            // Connection points (ends, corners, centers of other shapes) take precedence, for both ends.
+            let mut anchored = false;
+            for e in [m, f] {
+                if let Some(hit) = nearest(out[e * 2], out[e * 2 + 1], sets.iter().copied(), radius)
+                {
+                    out[e * 2] = hit.0;
+                    out[e * 2 + 1] = hit.1;
+                    if e == m {
+                        anchored = true;
+                        hint.point = Some(hit);
+                    }
+                }
+            }
+            if !anchored {
+                let before = (out[m * 2], out[m * 2 + 1]);
+                hint.point = self.align_line(&mut out, m, radius, self_id);
+                if hint.point.is_none() && before == (out[m * 2], out[m * 2 + 1]) {
+                    // Nothing leaned against: align the free end to edges and corners of other shapes (guide line),
+                    // without leaving a 0°, 45° or 90° direction again.
+                    let (dx, dy) = (out[m * 2] - out[f * 2], out[m * 2 + 1] - out[f * 2 + 1]);
+                    let horizontal = dy.abs() < 1e-6;
+                    let vertical = dx.abs() < 1e-6;
+                    let diagonal = (dx.abs() - dy.abs()).abs() < 1e-6;
+                    let (mx, my) = (out[m * 2], out[m * 2 + 1]);
+                    let (fx, fy) = (out[f * 2], out[f * 2 + 1]);
+                    let ox = (!vertical && !diagonal)
+                        .then(|| self.snap_axis(0, mx, radius, self_id))
+                        .flatten();
+                    let oy = (!horizontal && !diagonal)
+                        .then(|| self.snap_axis(1, my, radius, self_id))
+                        .flatten();
+                    let len = dx.hypot(dy);
+                    let (nx, ny);
+                    if ox.is_some() || oy.is_some() {
+                        (nx, ny) = (ox.unwrap_or(mx), oy.unwrap_or(my));
+                        hint.guide_x = ox;
+                        hint.guide_y = oy;
+                        if ox.is_some() && oy.is_some() {
+                            hint.point = Some((nx, ny));
+                        }
+                    } else if let Some(target) = self.snap_length(len, radius * 0.6, self_id) {
+                        // As long as another line, the direction stays (also 0°/45°/90°).
+                        (nx, ny) = (fx + dx / len * target, fy + dy / len * target);
+                    } else {
+                        let gx = (!vertical && !diagonal)
+                            .then(|| self.grid_value(mx))
+                            .flatten();
+                        let gy = (!horizontal && !diagonal)
+                            .then(|| self.grid_value(my))
+                            .flatten();
+                        (nx, ny) = (gx.unwrap_or(mx), gy.unwrap_or(my));
+                    }
+                    if (nx - fx).hypot(ny - fy) >= 6. {
+                        out[m * 2] = nx;
+                        out[m * 2 + 1] = ny;
+                    } else {
+                        hint = SnapHint::default();
+                    }
+                }
+            }
+        } else if k == "RECT" && !shift && out.len() == 4 && moving < 2 {
+            hint = self.align_corner(&mut out, moving, radius, self_id);
+        } else if shift {
+            let own = anchors(k, &out).ok_or("Ungültige Form.")?;
+            let mut distance = radius;
+            let mut delta = None;
+            for point in own.as_chunks::<2>().0 {
+                if let Some(hit) = nearest(point[0], point[1], sets.iter().copied(), distance) {
+                    distance = (hit.0 - point[0]).hypot(hit.1 - point[1]);
+                    delta = Some((hit.0 - point[0], hit.1 - point[1]));
+                }
+            }
+            if let Some((dx, dy)) = delta {
+                for point in out.as_chunks_mut::<2>().0 {
+                    point[0] += dx;
+                    point[1] += dy;
+                }
+                hint.point = Some((own[0] + dx, own[1] + dy));
+            }
+        }
+        Ok((out, hint))
+    }
+}
+pub fn snap_group(group: &[Element], others: &[Element], radius: f64) -> Option<(f64, f64)> {
+    Scene::new(others).snap_group(group, radius)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape(id: &str, k: &str, p: &[f64]) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "f", "id": id, "k": k, "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": p
+        }))
+        .unwrap()
+    }
+
+    fn stroke(id: &str, p: &[f64]) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "s", "id": id, "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": p
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn handwriting_does_not_attract_but_straight_strokes_do() {
+        // Curvy writing: no anchor.
+        let wave: Vec<f64> = (0..20)
+            .flat_map(|i| [i as f64 * 5., (i as f64 * 0.7).sin() * 12., 1.])
+            .collect();
+        assert!(element_anchors(&stroke("w", &wave)).is_none());
+        // Short stroke (letter): no anchor.
+        assert!(element_anchors(&stroke("s", &[0., 0., 1., 10., 0., 1., 20., 0., 1.])).is_none());
+        // Long straight line: anchors at both ends.
+        let line: Vec<f64> = (0..11).flat_map(|i| [i as f64 * 10., 0., 1.]).collect();
+        assert_eq!(element_anchors(&stroke("l", &line)).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_line_drawn_from_another_line_snaps_to_exactly_90_degrees() {
+        let scene = Scene::new(&[shape("a", "LINE", &[0., 0., 100., 0.])]);
+        // From the middle of the line almost perpendicularly down (87.6°).
+        let out = scene
+            .refine("LINE", &[50., 0., 52., 60.], 16., None, 1, false)
+            .unwrap();
+        assert!((out[2] - 50.).abs() < 1e-6, "senkrecht: {out:?}");
+        // Free in the air, only the fixed end lies on the line: direction perpendicular to the line.
+        let out = scene
+            .refine("LINE", &[50., 0., 53., 90.], 16., None, 1, false)
+            .unwrap();
+        assert!((out[2] - 50.).abs() < 1e-6, "Richtung: {out:?}");
+        // Far away from every line everything stays as it is.
+        let far = scene
+            .refine("LINE", &[50., 200., 120., 300.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!(far, vec![50., 200., 120., 300.]);
+    }
+
+    #[test]
+    fn the_free_end_attaches_to_the_body_of_a_line() {
+        let scene = Scene::new(&[shape("a", "LINE", &[0., 0., 100., 0.])]);
+        // End just above the line, from far bottom left: attaches (T junction).
+        let out = scene
+            .refine("LINE", &[20., 80., 60., 4.], 16., None, 1, false)
+            .unwrap();
+        assert!((out[3]).abs() < 1e-6, "liegt auf der Linie: {out:?}");
+    }
+
+    #[test]
+    fn endpoints_still_win_over_the_body() {
+        let scene = Scene::new(&[shape("a", "LINE", &[0., 0., 100., 0.])]);
+        let out = scene
+            .refine("LINE", &[40., 80., 98., 3.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (100., 0.));
+    }
+
+    #[test]
+    fn a_rectangle_corner_snaps_to_edges_and_shows_guides() {
+        let scene = Scene::new(&[shape("a", "RECT", &[100., 100., 200., 160.])]);
+        // Corner just beside the right edge (x = 200), y far from all values: only x snaps.
+        let (out, hint) = scene
+            .refine_hint("RECT", &[20., 20., 204., 60.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (200., 60.));
+        assert_eq!(hint.guide_x, Some(200.));
+        assert_eq!(hint.guide_y, None);
+        assert_eq!(hint.point, None);
+        // Both axes near a corner: snap point.
+        let (out, hint) = scene
+            .refine_hint("RECT", &[20., 20., 196., 163.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (200., 160.));
+        assert_eq!(hint.point, Some((200., 160.)));
+        // Far away: everything stays.
+        let (out, hint) = scene
+            .refine_hint("RECT", &[20., 20., 60., 70.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!(out, vec![20., 20., 60., 70.]);
+        assert_eq!(hint, SnapHint::default());
+    }
+
+    #[test]
+    fn a_rectangle_corner_attaches_to_a_slanted_edge() {
+        let scene = Scene::new(&[shape("a", "LINE", &[0., 200., 200., 0.])]);
+        let (out, hint) = scene
+            .refine_hint("RECT", &[10., 10., 103., 103.], 16., None, 1, false)
+            .unwrap();
+        assert!(((out[2] + out[3]) - 200.).abs() < 1e-6, "{out:?}");
+        assert!(hint.point.is_some());
+    }
+
+    #[test]
+    fn line_snaps_report_their_point() {
+        let scene = Scene::new(&[shape("a", "LINE", &[0., 0., 100., 0.])]);
+        let (_, hint) = scene
+            .refine_hint("LINE", &[40., 80., 98., 3.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!(hint.point, Some((100., 0.)));
+        let (_, hint) = scene
+            .refine_hint("LINE", &[20., 80., 60., 4.], 16., None, 1, false)
+            .unwrap();
+        assert!(hint.point.is_some());
+    }
+
+    fn drag_grip(shape: &Shape, index: usize, delta: [f64; 2]) -> Option<(Shape, SnapHint)> {
+        let scene = Scene::new(&[shape_el("o", "RECT", &[300., 100., 400., 160.])]);
+        let grip = crate::object_touch::shape_grips(shape)[index];
+        scene.refine_frame_grip(shape, grip, delta, 16., 8.)
+    }
+
+    fn shape_el(id: &str, k: &str, p: &[f64]) -> Element {
+        shape(id, k, p)
+    }
+
+    fn model_shape(id: &str, k: &str, p: &[f64]) -> Shape {
+        let Element::Shape(s) = shape(id, k, p) else {
+            unreachable!()
+        };
+        s
+    }
+
+    #[test]
+    fn frame_grips_snap_corner_and_side_of_every_boxed_shape() {
+        // Rectangle, right edge handle (index 5): x snaps to the edge 300.
+        let rect = model_shape("r", "RECT", &[20., 20., 200., 70.]);
+        let (out, hint) = drag_grip(&rect, 5, [97., 0.]).expect("rastet ein");
+        assert_eq!(out.p, vec![20., 20., 300., 70.]);
+        assert_eq!(hint.guide_x, Some(300.));
+        // Far away: nothing.
+        assert!(drag_grip(&rect, 5, [40., 0.]).is_none());
+        // Bottom right corner handle (index 2): corner (300, 160).
+        let (out, hint) = drag_grip(&rect, 2, [97., 87.]).expect("rastet ein");
+        assert_eq!(out.p, vec![20., 20., 300., 160.]);
+        assert_eq!(hint.point, Some((300., 160.)));
+        // Triangle (apex at the top, base at the bottom): the right frame snaps, the anchor on the left stays.
+        let tri = model_shape("t", "POLY", &[110., 20., 200., 70., 20., 70.]);
+        let (out, _) = drag_grip(&tri, 5, [97., 0.]).expect("Dreieck rastet ein");
+        assert!((out.p[2] - 300.).abs() < 1e-6, "{:?}", out.p);
+        assert_eq!(out.p[4], 20.);
+        // Ellipse: center and axis points move with the frame.
+        let ellipse = model_shape("e", "ELLIPSE", &[110., 45., 200., 45., 110., 70.]);
+        let (out, hint) = drag_grip(&ellipse, 5, [97., 0.]).expect("Ellipse rastet ein");
+        assert_eq!(hint.guide_x, Some(300.));
+        assert!((out.p[2] - 300.).abs() < 1e-6, "{:?}", out.p);
+        // Rotated ellipse: touch nothing.
+        let turned = model_shape("t", "ELLIPSE", &[110., 45., 150., 85., 70., 85.]);
+        assert!(drag_grip(&turned, 5, [97., 0.]).is_none());
+    }
+
+    #[test]
+    fn dragging_a_box_shape_snaps_the_corner_without_squaring() {
+        let scene = Scene::new(&[shape("a", "RECT", &[300., 100., 400., 160.])]);
+        let (end, hint) = scene
+            .refine_drag_box((20., 20.), (297., 90.), 16.)
+            .expect("rastet ein");
+        assert_eq!(end, (300., 90.));
+        assert_eq!(hint.guide_x, Some(300.));
+        // Almost square stays unchanged (no square lock).
+        assert!(scene
+            .refine_drag_box((20., 20.), (200., 210.), 16.)
+            .is_none());
+    }
+
+    fn image(id: &str, x: f64, y: f64, w: f64, h: f64) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "i", "id": id, "file": "a.png", "x": x, "y": y, "w": w, "h": h
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn moving_objects_snap_edges_and_centers_to_other_objects() {
+        let elements = [
+            image("m", 20., 20., 40., 40.),
+            image("o", 100., 100., 100., 60.),
+        ];
+        let scene = Scene::for_move(&elements, &["m".to_string()]);
+        // Left edge at 98 (target 100), bottom edge at 100 (target 100): both guide lines.
+        let (delta, hint) = scene.snap_move((78., 40.), 16.).expect("rastet ein");
+        assert_eq!(delta, (80., 40.));
+        assert_eq!((hint.guide_x, hint.guide_y), (Some(100.), Some(100.)));
+        assert_eq!(hint.point, None);
+        // Center on center: x center 150 of the other object.
+        let (delta, hint) = scene
+            .snap_move((112., 300.), 16.)
+            .expect("Mitte rastet ein");
+        assert_eq!(delta, (110., 300.));
+        assert_eq!((hint.guide_x, hint.guide_y), (Some(150.), None));
+        // Far away: nothing.
+        assert!(scene.snap_move((600., 600.), 16.).is_none());
+    }
+
+    #[test]
+    fn moving_blocks_connect_their_anchor_points() {
+        let elements = [
+            shape("m", "RECT", &[20., 20., 60., 60.]),
+            shape("o", "RECT", &[100., 100., 200., 160.]),
+        ];
+        let scene = Scene::for_move(&elements, &["m".to_string()]);
+        // Corner (60, 60) lands at (98, 101): snaps to the corner (100, 100).
+        let (delta, hint) = scene.snap_move((38., 41.), 16.).expect("verbunden");
+        assert_eq!(delta, (40., 40.));
+        assert_eq!(hint.point, Some((100., 100.)));
+        // Handwriting is not a target.
+        let with_ink = [
+            shape("m", "RECT", &[20., 20., 60., 60.]),
+            stroke("w", &[300., 300., 1., 330., 303., 1., 360., 297., 1.]),
+        ];
+        let scene = Scene::for_move(&with_ink, &["m".to_string()]);
+        assert!(scene.snap_move((282., 282.), 16.).is_none());
+    }
+
+    #[test]
+    fn a_free_line_end_aligns_to_edges_but_keeps_locked_directions() {
+        let scene = Scene::new(&[shape("a", "RECT", &[100., 100., 200., 160.])]);
+        // Slanted line, end x = 197 (edge 200), y far away: snaps on x.
+        let (out, hint) = scene
+            .refine_hint("LINE", &[20., 300., 197., 250.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (200., 250.));
+        assert_eq!(hint.guide_x, Some(200.));
+        // Horizontal line: y stays (lock), x snaps.
+        let (out, _) = scene
+            .refine_hint("LINE", &[20., 300., 197., 300.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (200., 300.));
+        // Horizontal at y = 163: snapping y would leave the direction, so it stays off.
+        let (out, hint) = scene
+            .refine_hint("LINE", &[20., 163., 60., 163.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!(out[3], 163.);
+        assert_eq!(hint.guide_y, None);
+    }
+
+    #[test]
+    fn nearly_horizontal_lines_are_exactly_horizontal() {
+        let scene = Scene::new(&[]);
+        for angle in [0.5_f64, 1.3, 2.0, 3.1] {
+            let end_y = 100. + 300. * angle.to_radians().tan();
+            let (out, _) = scene
+                .refine_hint("LINE", &[10., 100., 310., end_y], 16., None, 1, false)
+                .unwrap();
+            assert_eq!(out[3], 100., "exakt waagrecht bei {angle}°");
+            let (out, _) = scene
+                .refine_hint(
+                    "LINE",
+                    &[10., 100., 10. + 300. * angle.to_radians().tan(), 400.],
+                    16.,
+                    None,
+                    1,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(out[2], 10., "exakt senkrecht bei {angle}°");
+        }
+    }
+
+    #[test]
+    fn rectangles_snap_to_the_same_size_as_another_shape() {
+        let scene = Scene::new(&[shape("a", "RECT", &[500., 500., 600., 560.])]);
+        // Other shape: 100 x 60. The new corner gives 97 x 63: snaps to 100 x 60, without a guide line.
+        let (out, hint) = scene
+            .refine_hint("RECT", &[20., 20., 117., 83.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (120., 80.));
+        assert_eq!(hint, SnapHint::default());
+        // Ellipse when drawing out as well.
+        let (end, _) = scene
+            .refine_drag_box((20., 20.), (117., 83.), 16.)
+            .expect("gleiche Grösse");
+        assert_eq!(end, (120., 80.));
+    }
+
+    #[test]
+    fn free_line_ends_snap_to_the_length_of_another_line() {
+        let scene = Scene::new(&[shape("a", "LINE", &[500., 500., 600., 500.])]);
+        // 97 long, horizontal: becomes 100 long (direction stays).
+        let (out, _) = scene
+            .refine_hint("LINE", &[20., 300., 117., 300.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (120., 300.));
+        // Slanted, 100 long should stay, direction unchanged.
+        let (out, _) = scene
+            .refine_hint("LINE", &[0., 0., 57., 78.], 16., None, 1, false)
+            .unwrap();
+        let (dx, dy) = (out[2] - out[0], out[3] - out[1]);
+        assert!((dx.hypot(dy) - 100.).abs() < 1e-9, "{out:?}");
+        assert!((dy / dx - 78. / 57.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_grid_catches_what_nothing_else_does() {
+        let scene = Scene::new(&[]).with_grid(10.);
+        assert_eq!(scene.grid_point(23., 38.), (20., 40.));
+        // Drawing out a rectangle: corner onto the grid.
+        let (out, _) = scene
+            .refine_hint("RECT", &[20., 20., 73., 118.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (70., 120.));
+        // Free line: both axes on the grid, the length stays above 6.
+        let (out, _) = scene
+            .refine_hint("LINE", &[20., 20., 73., 118.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (70., 120.));
+        // Horizontal line: only x.
+        let (out, _) = scene
+            .refine_hint("LINE", &[20., 100., 143., 100.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (140., 100.));
+        // Moving: left and top edge onto the grid.
+        let elements = [image("m", 3., 7., 40., 40.)];
+        let scene = Scene::for_move(&elements, &["m".to_string()]).with_grid(10.);
+        let (delta, _) = scene.snap_move((18., 23.), 16.).expect("Raster");
+        assert_eq!(delta, (17., 23.));
+        // Nothing without a grid.
+        let scene = Scene::for_move(&elements, &["m".to_string()]);
+        assert!(scene.snap_move((18., 23.), 16.).is_none());
+    }
+
+    #[test]
+    fn moved_objects_snap_to_equal_gaps() {
+        let elements = [
+            image("moving", 0., 0., 40., 50.),
+            image("a", 0., 200., 50., 50.),
+            image("b", 80., 200., 50., 50.),
+            image("c", 300., 200., 50., 50.),
+        ];
+        let scene = Scene::for_move(&elements, &["moving".to_string()]);
+        // The gap between a and b is 30. The moved frame (40 wide) should stand left of c with a gap of 30:
+        // right edge at 270, so left at 230. A displacement of 228 instead of 230 snaps, and the row lines up at one
+        // height.
+        let (delta, hint) = scene
+            .snap_move((228., 200.), 16.)
+            .expect("gleicher Abstand");
+        assert_eq!(delta, (230., 200.));
+        assert_eq!((hint.guide_x, hint.guide_y), (None, Some(200.)));
+    }
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="105mm" height="148mm" viewBox="0 0 105 148">
+<title>handwriting – A6 portrait – white</title>
+<style>.bg{fill:var(--paper-bg,#FFFFFF)}.line{stroke:var(--paper-line,#D1D2D4)}.major{stroke:var(--paper-major,#A8AAAE)}.accent{stroke:var(--paper-accent,#EA9D96)}path{fill:none}</style>
+<rect class="bg" id="background" width="105" height="148"/>
+<g id="pattern">
+<path class="line" stroke-width="0.2" d="M8 12L97 12M8 29.5L97 29.5M8 47L97 47M8 64.5L97 64.5M8 82L97 82M8 99.5L97 99.5M8 117L97 117"/>
+<path class="line" stroke-width="0.2" stroke-dasharray="1.2 1.2" d="M8 16.5L97 16.5M8 34L97 34M8 51.5L97 51.5M8 69L97 69M8 86.5L97 86.5M8 104L97 104M8 121.5L97 121.5"/>
+<path class="major" stroke-width="0.3" d="M8 21L97 21M8 38.5L97 38.5M8 56L97 56M8 73.5L97 73.5M8 91L97 91M8 108.5L97 108.5M8 126L97 126"/>
+<path class="line" stroke-width="0.15" d="M8 24.5L97 24.5M8 42L97 42M8 59.5L97 59.5M8 77L97 77M8 94.5L97 94.5M8 112L97 112M8 129.5L97 129.5"/>
+</g></svg>

@@ -1,0 +1,516 @@
+//! Shared settings: keys and default values from the legacy Android AppSettings.kt.
+//! Access tokens, intermediate OAuth state and relay keys stay with the platform adapter.
+use crate::model::{Extra, PageRef};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+pub fn normalize_json(json: &str) -> Result<String, String> {
+    let mut settings: Settings = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    settings.pen_bindings = Some(settings.effective_bindings());
+    serde_json::to_string(&settings).map_err(|e| e.to_string())
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PenBinding {
+    #[serde(rename = "s")]
+    pub signal: String,
+    #[serde(rename = "a")]
+    pub action: String,
+    #[serde(rename = "h", default)]
+    pub hold: bool,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+pub(crate) fn custom_colors<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<i64>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::String(s) => s
+            .split(',')
+            .filter_map(|v| v.parse::<i64>().ok())
+            .map(|v| v as i32 as i64)
+            .collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(Value::as_i64)
+            .map(|v| v as i32 as i64)
+            .collect(),
+        _ => vec![],
+    })
+}
+fn pen_bindings<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<PenBinding>>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(match value {
+        Value::String(s) => serde_json::from_str(&s).unwrap_or_default(),
+        v => serde_json::from_value(v).unwrap_or_default(),
+    }))
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    #[serde(rename = "showPerf")]
+    pub show_perf: bool,
+    /// Pages in the notebook: `"flip"` (page through, default) or `"scroll"` (continuous, see `scroll_view`).
+    #[serde(rename = "pageView")]
+    pub page_view: String,
+    #[serde(rename = "endlessCanvasMode")]
+    pub endless_canvas_mode: crate::endless::CanvasMode,
+    #[serde(rename = "newNotesEndless")]
+    pub new_notes_endless: bool,
+    #[serde(rename = "stylusOnly")]
+    pub stylus_only: bool,
+    /// Selection bar (copy, delete …) like the legacy Android app at the top center of the surface (`true`, default)
+    /// or directly above the selected element (`false`).
+    #[serde(rename = "selectionBarTop")]
+    pub selection_bar_top: bool,
+    /// Preview of the notebook cards in the library: `same` (all the same size, page fit to width, default) or `format`
+    /// (aspect ratio of the first page, the whole page is visible, cards of different heights).
+    #[serde(rename = "libraryPreview")]
+    pub library_preview: String,
+    /// Lasso: `whole` (enclose fully), `half` (at least half, default like the legacy Android app) or `partly`
+    /// (touching is enough). See [`crate::selection::LassoMode`].
+    #[serde(rename = "lassoMode")]
+    pub lasso_mode: String,
+    /// Pen prediction (drawn piece ahead of the real tip). `None` = the platform's default:
+    /// on for the desktop, off in the browser (where it hits the frame times worse). See [`Settings::prediction_ms`].
+    #[serde(rename = "penPrediction", skip_serializing_if = "Option::is_none")]
+    pub pen_prediction: Option<bool>,
+    /// Highest prediction time in milliseconds (10–80), default 60.
+    #[serde(rename = "penPredictionMs")]
+    pub pen_prediction_ms: u32,
+    /// Frame presentation on the desktop (applies after a restart): `""` = without frame sync, lowest latency
+    /// (default), `"mailbox"` = without tearing, the newest finished frame wins, `"vsync"` = every frame waits for the
+    /// frame flip (calmest display, but up to one frame more lag). Extra field of the shared UI.
+    #[serde(rename = "presentMode", skip_serializing_if = "String::is_empty")]
+    pub present_mode: String,
+    #[serde(rename = "shapeRecog")]
+    pub shape_recognition: bool,
+    /// Math mode: adjust fraction bars, roots and underlines after the stroke (extra field of the shared UI;
+    /// the legacy Android app does not know it and keeps it as an unknown field).
+    #[serde(rename = "mathMode")]
+    pub math_mode: bool,
+    #[serde(rename = "sideButtonEraser")]
+    pub side_button_eraser: bool,
+    /// Hovering pen: small, semi-transparent symbol of the tool (pen, eraser, lasso) next to the
+    /// pen tip (extra field of the shared UI; the legacy Android app keeps it as an unknown field).
+    #[serde(rename = "hoverMarker")]
+    pub hover_marker: bool,
+    /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
+    /// UI; the legacy Android app shows the smooth stroke and keeps the field.
+    #[serde(rename = "inkStyle")]
+    pub ink_style: String,
+    /// Fountain pen: ink dot at the stroke end too, only visible on lift-off (`ink_style::set_end_dot`).
+    #[serde(rename = "inkEndDot")]
+    pub ink_end_dot: bool,
+    #[serde(rename = "doubleTip")]
+    pub double_tip_toggle: bool,
+    #[serde(rename = "tripleTipNextPen")]
+    pub triple_tip_next_pen: bool,
+    #[serde(rename = "fingerUndo")]
+    pub finger_undo: bool,
+    #[serde(rename = "smoothing")]
+    pub smoothing: i32,
+    #[serde(rename = "autoBackup")]
+    pub auto_backup: bool,
+    #[serde(rename = "backupToCloud")]
+    pub backup_to_cloud: bool,
+    #[serde(rename = "lastCloudBackup")]
+    pub last_cloud_backup: i64,
+    #[serde(rename = "lastBackup")]
+    pub last_backup: i64,
+    #[serde(rename = "penAction")]
+    pub pen_action: String,
+    #[serde(rename = "palette")]
+    pub palette_index: i32,
+    #[serde(rename = "eraserSpeedGrow")]
+    pub eraser_speed_grow: bool,
+    /// The eraser deletes touched text boxes (default, like the legacy Android app). Off: text boxes stay; they are
+    /// then deleted via the selection. Extra field of the shared UI.
+    #[serde(rename = "eraserErasesText")]
+    pub eraser_erases_text: bool,
+    /// Snapping when drawing shapes and lines and when moving (user request, 2026-11-14). Off: everything free,
+    /// also without guide lines and without the 0°/45°/90° lock. Extra field of the shared UI.
+    #[serde(rename = "snapEnabled")]
+    pub snap_enabled: bool,
+    /// Snap radius in screen points (4 to 40, default 16): the larger, the stronger the pull.
+    #[serde(rename = "snapRadius")]
+    pub snap_radius: f64,
+    /// Grid in page points to which shapes, line ends and moved objects snap where they snap to nothing
+    /// else; 0 = no grid.
+    #[serde(rename = "snapGrid")]
+    pub snap_grid: f64,
+    /// Classic header bar: tools that only sit in the expanded part (keys from [`crate::toolbar::TOOLS`]).
+    /// Everything else always sits in the bar as far as space allows. Extra field of the shared UI.
+    #[serde(rename = "toolbarMore", skip_serializing_if = "Vec::is_empty")]
+    pub toolbar_more: Vec<String>,
+    /// Pen sets as a JSON list (`pen_sets::PenSet`). Empty: the three old keys `presetsJson`,
+    /// `presets1`, `presets2` apply. `presetSet` is the number of the active set.
+    #[serde(rename = "penSets", skip_serializing_if = "String::is_empty")]
+    pub pen_sets: String,
+    /// Favorites bar: the hint "Halten: ändern" (hold: change) was followed (a favorite edited by holding) and is
+    /// dropped.
+    #[serde(rename = "favHintSeen", skip_serializing_if = "std::ops::Not::not")]
+    pub fav_hint_seen: bool,
+    /// Last chosen settings of the PDF export.
+    #[serde(rename = "pdfExport")]
+    pub pdf_export: crate::pdf_export::ExportOptions,
+    #[serde(rename = "fingerClipboard")]
+    pub finger_clipboard: bool,
+    #[serde(rename = "tapAction")]
+    pub tap_action: String,
+    /// Clip via double tap or pen button: `true` stays on until triggered again (toggle),
+    /// `false` ends after one frame (desktop, user request, 2026-11-09).
+    #[serde(rename = "clipStays")]
+    pub clip_stays: bool,
+    /// PDFs that are opened directly alongside start read-only (only view, highlight, clip).
+    #[serde(rename = "pdfReadOnly")]
+    pub pdf_read_only: bool,
+    #[serde(rename = "darkMode")]
+    pub dark_mode: i32,
+    #[serde(rename = "oneNoteLayout")]
+    pub one_note_layout: bool,
+    #[serde(rename = "penSignal")]
+    pub pen_signal: String,
+    #[serde(rename = "penSwipeUp")]
+    pub pen_swipe_up: String,
+    #[serde(rename = "penSwipeDown")]
+    pub pen_swipe_down: String,
+    #[serde(rename = "penSignalMode")]
+    pub pen_signal_mode: String,
+    #[serde(rename = "lastPen")]
+    pub last_pen: String,
+    #[serde(rename = "lastColor")]
+    pub last_color: i32,
+    #[serde(rename = "quickFolder")]
+    pub quick_folder: String,
+    #[serde(rename = "quickTemplate")]
+    pub quick_template: String,
+    /// Font of new text boxes: `sans`, `serif`, `mono` or `hand` (see `text::format::FontKey`).
+    #[serde(rename = "textFont")]
+    pub text_font: String,
+    #[serde(rename = "quickFormat")]
+    pub quick_format: String,
+    #[serde(rename = "quickPenButton")]
+    pub quick_pen_button: bool,
+    #[serde(rename = "quickHint")]
+    pub quick_hint: bool,
+    #[serde(rename = "inkSearch")]
+    pub ink_search: bool,
+    #[serde(rename = "inkLangs")]
+    pub ink_langs: String,
+    #[serde(rename = "inkScanOnSearch")]
+    pub ink_scan_on_search: bool,
+    #[serde(rename = "inkFakeTime")]
+    pub ink_fake_time: bool,
+    #[serde(rename = "quickHintDay")]
+    pub quick_hint_day: i64,
+    #[serde(rename = "markerSquare")]
+    pub marker_square: bool,
+    #[serde(rename = "lastWidth")]
+    pub last_width: f64,
+    #[serde(rename = "lastCoverColor")]
+    pub last_cover_color: i32,
+    #[serde(rename = "coverStyle")]
+    pub cover_style: i32,
+    #[serde(rename = "lastEraserPixel")]
+    pub last_eraser_pixel: bool,
+    #[serde(rename = "presets")]
+    pub presets_json: String,
+    #[serde(rename = "presetSet")]
+    pub preset_set: i32,
+    #[serde(rename = "eraserRadius")]
+    pub eraser_radius: f64,
+    #[serde(rename = "odClientId")]
+    pub one_drive_client_id: String,
+    #[serde(rename = "odAccount")]
+    pub one_drive_account: String,
+    #[serde(rename = "odAutoSync")]
+    pub auto_sync: bool,
+    /// New Android app and PC: store finished PDFs of the notebooks in OneDrive: `tree` (the app's folder structure
+    /// like the legacy Android app), `flat` (all directly in "Kritzel") or `off`.
+    #[serde(rename = "odPdfMode")]
+    pub one_drive_pdf_mode: String,
+    /// Regenerate PDFs on every upload of a notebook (otherwise only if there is none yet).
+    #[serde(rename = "odPdfAlways")]
+    pub one_drive_pdf_always: bool,
+    #[serde(rename = "odLastSync")]
+    pub last_sync_time: i64,
+    #[serde(rename = "taskDocId")]
+    pub task_doc_id: String,
+    #[serde(rename = "taskPage")]
+    pub task_page: i32,
+    #[serde(rename = "relayUrl")]
+    pub relay_url: String,
+    #[serde(rename = "pendingOpen")]
+    pub pending_open: String,
+    #[serde(rename = "insertedClips")]
+    pub inserted_clips: String,
+    #[serde(rename = "solveTemplate")]
+    pub solve_template: String,
+    #[serde(rename = "solveSpacing")]
+    pub solve_spacing_mm: f64,
+    #[serde(rename = "taskRemoveBg")]
+    pub task_remove_bg: bool,
+    #[serde(rename = "stackNotebookFront")]
+    pub stack_notebook_front: bool,
+    #[serde(rename = "glyphSkipped")]
+    pub glyph_skipped: bool,
+    #[serde(rename = "glyphJson")]
+    pub glyph_json: String,
+    #[serde(rename = "presetsVersion")]
+    pub presets_version: i32,
+    #[serde(rename = "showComments")]
+    pub show_comments: bool,
+    #[serde(rename = "commentColor")]
+    pub comment_color: i32,
+    #[serde(rename = "commentMargin")]
+    pub comment_margin: bool,
+    /// Small, faint lock on every locked object; otherwise it only appears when pointing and selecting.
+    #[serde(rename = "lockBadge")]
+    pub lock_badge: bool,
+    #[serde(rename = "exportComments")]
+    pub export_comments: bool,
+    #[serde(rename = "bugReports")]
+    pub bug_reports: bool,
+    #[serde(rename = "bugSeq")]
+    pub bug_seq: i32,
+    #[serde(rename = "presets1")]
+    pub presets1: String,
+    #[serde(rename = "presets2")]
+    pub presets2: String,
+    /// Colors of the first custom palette ("Eigene", custom), as the legacy Android app knows them. With several custom
+    /// palettes a mirror of `custom_palettes[0]`, so older versions and the legacy Android app still see the same
+    /// colors.
+    #[serde(rename = "customColors", deserialize_with = "custom_colors")]
+    pub custom_colors: Vec<i64>,
+    /// All custom palettes with names (extra field of the shared UI). Empty = only `custom_colors` as "Eigene".
+    /// Selection via `palette_index` = `palette::CUSTOM_INDEX` + number. See [`crate::palette`].
+    #[serde(rename = "customPalettes", skip_serializing_if = "Vec::is_empty")]
+    pub custom_palettes: Vec<crate::palette::CustomPalette>,
+    #[serde(rename = "penBindings", deserialize_with = "pen_bindings")]
+    pub pen_bindings: Option<Vec<PenBinding>>,
+    /// Subfolder for notebooks that newly linked subject folders get (desktop), e.g. `00_Kritzel`.
+    #[serde(rename = "notebookSubfolder")]
+    pub notebook_subfolder: String,
+    /// Notebooks in subject storage locations are named after their title (`Serie 3.kritzel`) instead of their ID
+    /// (desktop).
+    #[serde(rename = "fileNamesFromTitles")]
+    pub file_names_from_titles: bool,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            show_perf: false,
+            page_view: "flip".into(),
+            endless_canvas_mode: Default::default(),
+            new_notes_endless: false,
+            pen_prediction: None,
+            pen_prediction_ms: 60,
+            present_mode: String::new(),
+            stylus_only: true,
+            selection_bar_top: true,
+            library_preview: "same".into(),
+            lasso_mode: "half".into(),
+            shape_recognition: true,
+            math_mode: false,
+            side_button_eraser: true,
+            hover_marker: true,
+            ink_style: "subtle".into(),
+            ink_end_dot: true,
+            double_tip_toggle: true,
+            triple_tip_next_pen: true,
+            finger_undo: true,
+            smoothing: 1,
+            auto_backup: true,
+            backup_to_cloud: true,
+            last_cloud_backup: 0,
+            last_backup: 0,
+            pen_action: "ERASER".into(),
+            palette_index: 0,
+            eraser_speed_grow: true,
+            eraser_erases_text: true,
+            snap_enabled: true,
+            snap_radius: 16.0,
+            snap_grid: 0.0,
+            toolbar_more: vec![],
+            pen_sets: String::new(),
+            fav_hint_seen: false,
+            pdf_export: Default::default(),
+            finger_clipboard: false,
+            tap_action: "ERASER".into(),
+            clip_stays: true,
+            pdf_read_only: false,
+            dark_mode: 0,
+            // The OneNote view is the default on the desktop (project decision, 2026-11-07).
+            one_note_layout: true,
+            pen_signal: "".into(),
+            pen_swipe_up: "".into(),
+            pen_swipe_down: "".into(),
+            pen_signal_mode: "TOGGLE".into(),
+            last_pen: "BALLPOINT".into(),
+            last_color: 0xFF14161Au32 as i32,
+            quick_folder: "Schnelle Notizen".into(),
+            quick_template: "BLANK".into(),
+            text_font: "sans".into(),
+            quick_format: "A4_P".into(),
+            quick_pen_button: true,
+            quick_hint: true,
+            ink_search: false,
+            ink_langs: "de".into(),
+            ink_scan_on_search: true,
+            ink_fake_time: false,
+            quick_hint_day: 0,
+            marker_square: false,
+            last_width: 2.0,
+            last_cover_color: 0xFF2F6BFFu32 as i32,
+            cover_style: 2,
+            last_eraser_pixel: false,
+            presets_json: "".into(),
+            preset_set: 0,
+            eraser_radius: 10.,
+            one_drive_client_id: "".into(),
+            one_drive_account: "".into(),
+            auto_sync: true,
+            one_drive_pdf_mode: "tree".into(),
+            one_drive_pdf_always: true,
+            last_sync_time: 0,
+            task_doc_id: "".into(),
+            task_page: 0,
+            relay_url: "https://planerov.duckdns.org/relay".into(),
+            pending_open: "".into(),
+            inserted_clips: "".into(),
+            solve_template: "GRID".into(),
+            solve_spacing_mm: 5.,
+            task_remove_bg: true,
+            stack_notebook_front: true,
+            glyph_skipped: false,
+            glyph_json: "".into(),
+            presets_version: 0,
+            show_comments: true,
+            comment_color: crate::comments::DEFAULT_COLOR as i32,
+            comment_margin: true,
+            // Tablet: on (no pointer to point with); PC: off, there the lock appears when pointing and selecting.
+            lock_badge: cfg!(target_os = "android"),
+            export_comments: true,
+            bug_reports: false,
+            bug_seq: 0,
+            presets1: String::new(),
+            presets2: String::new(),
+            custom_colors: vec![],
+            custom_palettes: vec![],
+            pen_bindings: None,
+            notebook_subfolder: "00_Kritzel".into(),
+            file_names_from_titles: true,
+            extra: Default::default(),
+        }
+    }
+}
+impl Settings {
+    /// Font for new text boxes; `None` = default font (sans serif), anything unknown likewise.
+    pub fn text_font(&self) -> Option<crate::text::format::FontKey> {
+        crate::text::format::FontKey::parse(&self.text_font)
+            .filter(|f| *f != crate::text::format::FontKey::Sans)
+    }
+
+    /// Effective prediction time in milliseconds, 0 = off. `browser`: in the browser it is off with no choice.
+    pub fn prediction_ms(&self, browser: bool) -> u32 {
+        if self.pen_prediction.unwrap_or(!browser) {
+            self.pen_prediction_ms.clamp(10, 80)
+        } else {
+            0
+        }
+    }
+
+    pub fn patch(&mut self, patch: Value) -> Result<(), String> {
+        let patch = patch
+            .as_object()
+            .ok_or("Einstellungsänderung ist kein Objekt.")?;
+        let mut value = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        value
+            .as_object_mut()
+            .ok_or("Ungültige Einstellungen.")?
+            .extend(patch.clone());
+        let next =
+            serde_json::from_value(value).map_err(|e| format!("Ungültige Einstellung: {e}"))?;
+        *self = next;
+        Ok(())
+    }
+    pub fn effective_bindings(&self) -> Vec<PenBinding> {
+        if let Some(bindings) = &self.pen_bindings {
+            return bindings.clone();
+        }
+        let mut bindings = vec![];
+        let mut add = |signal: &str, action: &str, hold: bool| {
+            if !signal.is_empty() {
+                bindings.push(PenBinding {
+                    signal: signal.into(),
+                    action: action.into(),
+                    hold,
+                    extra: Default::default(),
+                })
+            }
+        };
+        add(
+            &self.pen_signal,
+            &self.pen_action,
+            self.pen_signal_mode == "HOLD",
+        );
+        add(&self.pen_swipe_up, "COPY", false);
+        add(&self.pen_swipe_down, "PASTE", false);
+        bindings
+    }
+    pub fn last_ink_color(&self) -> i32 {
+        if self.last_color == 0xff1a1a1au32 as i32 {
+            0xff14161au32 as i32
+        } else {
+            self.last_color
+        }
+    }
+    pub fn preset_set_index(&self) -> usize {
+        self.preset_set.clamp(0, self.pen_set_count() as i32 - 1) as usize
+    }
+    /// Source text of the active set, only for detecting changes.
+    pub fn preset_json(&self) -> &str {
+        if self.has_pen_sets() {
+            return &self.pen_sets;
+        }
+        match self.preset_set_index() {
+            1 => &self.presets1,
+            2 => &self.presets2,
+            _ => &self.presets_json,
+        }
+    }
+
+    pub fn theme(&self) -> &'static str {
+        match self.dark_mode {
+            1 => "light",
+            2 => "dark",
+            _ => "system",
+        }
+    }
+    pub fn smoothing_level(&self) -> u8 {
+        self.smoothing.clamp(0, 3) as u8
+    }
+    pub fn quick_page(&self, id: String) -> PageRef {
+        let (w, h) = match self.quick_format.as_str() {
+            "A4_L" => (842., 595.),
+            "A5_P" => (420., 595.),
+            "A5_L" => (595., 420.),
+            _ => (595., 842.),
+        };
+        PageRef {
+            id,
+            w,
+            h,
+            tpl: self.quick_template.clone(),
+            endless: None,
+            extra: Default::default(),
+        }
+    }
+}

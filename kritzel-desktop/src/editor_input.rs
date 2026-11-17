@@ -1,0 +1,755 @@
+//! Pen, mouse and touch input on the canvas: down, move, up per sample.
+//! Dispatched to the tools (pen, eraser, lasso, hand, text, shapes) and to the ruler.
+//!
+//! A return value of `true` means: this sample counts for the input → paint measurement (`input_to_paint_ms`).
+use super::*;
+
+impl Editor {
+    /// Hover points for the prediction. Without contact there is otherwise nothing known about the approaching motion.
+    fn feed_hover(&mut self, ui: &Ui, cx: &CanvasFrame) {
+        if self.pending_hover.is_empty() {
+            return;
+        }
+        let mm = predict_mm_per_point(ui.ctx().pixels_per_point()) * cx.view.zoom.max(0.01) as f64;
+        let pr = self
+            .predictor
+            .get_or_insert_with(|| kritzel_core::predict::PenPredictor::new(mm));
+        pr.set_mm_per_unit(mm);
+        for hover in std::mem::take(&mut self.pending_hover) {
+            let (x, y) = cx.view.to_page(hover.pos);
+            let dt = match (hover.time_ms, self.predict_hover_ms) {
+                (Some(now), Some(old)) => now - old,
+                (None, _) => 7.5,
+                _ => f64::NAN,
+            };
+            self.predict_hover_ms = hover.time_ms;
+            pr.push_hover(dt, x as f64, y as f64);
+        }
+    }
+
+    /// Estimated sample time of the latest point. The arrival time alone would be jittery.
+    fn scan_instant(&mut self, captured: Option<Instant>) -> Option<Instant> {
+        let captured = captured?;
+        let sample_ms = self.predictor.as_ref().map_or(0., |p| p.sample_time_ms());
+        let arrival = captured
+            .saturating_duration_since(self.predict_clock)
+            .as_secs_f64()
+            * 1000.;
+        let scan = self
+            .predict_sync
+            .observe(sample_ms, arrival)
+            .clamp(0., arrival);
+        Some(self.predict_clock + std::time::Duration::from_secs_f64(scan / 1000.))
+    }
+
+    fn prediction_clock_ms(&self, sample: &crate::pen::Sample) -> f64 {
+        sample
+            .captured_at
+            .unwrap_or_else(Instant::now)
+            .saturating_duration_since(self.predict_clock)
+            .as_secs_f64()
+            * 1000.
+    }
+
+    /// Process all samples of this frame; returns the time of the last counted sample.
+    pub(super) fn handle_pen_samples(
+        &mut self,
+        ui: &Ui,
+        pen: &PenFrame,
+        cx: &CanvasFrame,
+        pinching: bool,
+    ) -> Option<Instant> {
+        // PenInput distinguishes lift-off and cancel. PointerGone alone is
+        // not a cancel: egui-winit also sends it after a normal touch end.
+        let mut newest = None;
+        self.pointer.mods = ui.input(|i| i.modifiers);
+        let mut cx = CanvasFrame { ..*cx };
+        self.feed_hover(ui, &cx);
+        for s in &pen.samples {
+            if s.src == Source::Stift {
+                self.note_pen_sample(ui);
+            }
+            if (pinching && s.src == Source::Touch)
+                || self
+                    .drag_sel
+                    .as_ref()
+                    .is_some_and(|drag| drag.source != s.src || s.phase == Phase::Down)
+            {
+                continue;
+            }
+            if cx.endless {
+                cx.view = self.view(cx.rect);
+            }
+            let (x, y) = cx.view.to_page(s.pos);
+            if self.diagram_pointer(s.phase, x, y, cx.view.zoom, self.may_start_at(s.pos, &cx)) {
+                newest = Some(Instant::now());
+                continue;
+            }
+            let counted = match s.phase {
+                Phase::Down if self.may_start_at(s.pos, &cx) => self.pen_down(ui, s, x, y, &cx),
+                Phase::Down => true,
+                Phase::Move => self.pen_move(ui, s, x, y),
+                Phase::Cancel => {
+                    if self.grip_source().is_none_or(|owner| s.src == owner) {
+                        self.cancel_canvas_input();
+                    }
+                    true
+                }
+                Phase::Up => self.pen_up(ui, s, x, y, &cx),
+            };
+            if counted {
+                newest = Some(Instant::now());
+            }
+        }
+        newest
+    }
+
+    /// Pen down only in the canvas, not on the selection bar and not on the navigation at the bottom right.
+    fn may_start_at(&self, pos: Pos2, cx: &CanvasFrame) -> bool {
+        let rect = cx.rect;
+        cx.allow_start
+            && rect.contains(pos)
+            && !self.float_rects.iter().any(|r| r.contains(pos))
+            && !self.sel_bar.is_some_and(|b| b.contains(pos))
+            && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
+            && !self.add_hold_rect.is_some_and(|bar| bar.contains(pos))
+            && !self.pdf_comment_pill.is_some_and(|pill| pill.contains(pos))
+            && (!self.has_page_navigation()
+                || !Rect::from_min_size(rect.right_bottom() - vec2(136.0, 62.0), vec2(120.0, 46.0))
+                    .contains(pos))
+    }
+
+    pub(super) fn update_grip_cursor(&self, ui: &Ui, cx: &CanvasFrame) {
+        if !cx.allow_start || cx.pen_eraser || self.tool == Tool::Eraser {
+            return;
+        }
+        if let Some(pos) = ui.input(|input| input.pointer.hover_pos())
+            && (self.grip_source().is_some() || (!self.drawing() && self.may_start_at(pos, cx)))
+        {
+            let (x, y) = cx.view.to_page(pos);
+            if let Some(cursor) = self.grip_cursor(x, y, cx.view.zoom) {
+                ui.ctx().set_cursor_icon(cursor);
+            }
+        }
+    }
+
+    fn pen_down(
+        &mut self,
+        ui: &Ui,
+        s: &crate::pen::Sample,
+        mut x: f32,
+        mut y: f32,
+        cx: &CanvasFrame,
+    ) -> bool {
+        let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
+        let zoom = cx.view.zoom;
+        // A tap stops a running fling.
+        self.fling = None;
+        self.fling_tracker.clear();
+        // Frame clip and PDF text selection take precedence over drawing and selecting.
+        // A short tap inside the clip still counts for double-tap commands (so it can be switched off again).
+        if !eraser && self.begin_quick_clip(x, y) {
+            self.tip_begin(cx.tip_time, s);
+            return false;
+        }
+        if !eraser && self.begin_pdf_text(x, y) {
+            return false;
+        }
+        // Read-only (e.g. a PDF opened alongside): pen, finger and mouse only pan.
+        if self.read_only {
+            self.read_only_down(ui, s, cx);
+            return false;
+        }
+        // Comment marker: dragging moves it anywhere, tapping opens the comment.
+        if !eraser && self.begin_comment_drag(s, x, y) {
+            return false;
+        }
+        // Table being edited: select a cell or, outside, end editing.
+        if self.inline_table.is_some() && self.inline_table_pointer(x, y) {
+            return false;
+        }
+        // Open text box: box and bar handle themselves; next to it the box ends and the press acts as usual
+        // (select something else, a selection rectangle, a new box with the text tool).
+        // With the pen in the text tool, only the release commits the old box (then the new one is created).
+        let selects = self.tool != Tool::Text
+            || self.mouse_selects(s.src)
+            || (s.src == Source::Touch && self.stylus_only);
+        if selects && let Some(draft) = &self.text_edit {
+            let on_field = draft
+                .screen_rect
+                .is_some_and(|r| r.expand(super::text_frame::GRIP_MARGIN).contains(s.pos))
+                || draft.toolbar_rect.is_some_and(|r| r.contains(s.pos));
+            if on_field {
+                return false;
+            }
+            self.finish_text();
+        }
+        if s.src == Source::Stift {
+            self.cancel_object_touch();
+            self.pointer.caret = None;
+            // Holding the pen still opens the insert menu; any movement cancels that (`move_press_hold`).
+            // Not with a writing pen: there a long press at the same spot is a thick dot
+            // (bug list 2026-11-12); the menu is then available via right-click/pen button or with another tool.
+            if !eraser && !matches!(self.tool, Tool::Pen(_)) {
+                self.begin_press_hold(ui, Source::Stift, s.pos, x, y);
+            }
+        } else if self.grip_source().is_some() {
+            return false;
+        }
+        // An automatically selected insertion should not get in the way of finger navigation.
+        let selection_grips = s.src != Source::Touch || self.explicit_pinch_selection();
+        if selection_grips
+            && !eraser
+            && (self.start_sel_rotate(x, y)
+                || self.start_image_grip(s.src, x, y, zoom)
+                || self.start_sel_scale(s.src, x, y))
+        {
+            self.pointer.hold = None;
+            return false;
+        }
+        let study_navigation = !self.study.state.may_write(s.src == Source::Stift);
+        if selection_grips
+            && !study_navigation
+            && !eraser
+            && !self.drawing()
+            && !self.study.covering
+            && self.text_edit.is_none()
+            && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+            && !ui.input(|input| input.multi_touch().is_some())
+            && self.start_shape_grip(s.src, x, y, zoom)
+        {
+            return false;
+        }
+        if study_navigation
+            || (s.src == Source::Touch && (self.stylus_only || self.tool == Tool::Hand))
+            || self.mouse_selects(s.src)
+        {
+            if !self.drawing() {
+                if !study_navigation
+                    && !self.study.covering
+                    && self.text_edit.is_none()
+                    && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+                    && !ui.input(|input| input.multi_touch().is_some())
+                    && self.start_object_touch(s.src, s.pos, x, y, zoom, cx.tip_time)
+                {
+                    // Shortly after the pen, a still finger is more likely the hand: panning yes, menu by holding no.
+                    let palm = s.src == Source::Touch && self.palm_likely(ui);
+                    if let Some(draft) = &mut self.object_touch {
+                        draft.palm = palm;
+                    }
+                    return false;
+                }
+                // Mouse on empty space: selection rectangle instead of panning.
+                if !study_navigation && self.mouse_selects(s.src) {
+                    self.begin_rect_select(s.pos, x, y);
+                    return false;
+                }
+                if !study_navigation && s.src == Source::Touch {
+                    self.begin_press_hold(ui, Source::Touch, s.pos, x, y);
+                }
+                self.pan_from = Some(s.pos);
+                if study_navigation {
+                    self.study.nav_tap = Some(TextTap::new(s.pos));
+                } else if self.show_comments || self.tool == Tool::Hand || !self.sel.is_empty() {
+                    self.hand_tap = Some(TextTap::new(s.pos));
+                }
+                self.fling_tracker.push(
+                    super::scroll::sample_time_ms(ui, s),
+                    s.pos.x as f64,
+                    s.pos.y as f64,
+                );
+            }
+            return false;
+        }
+        if cx.endless
+            && self.tool != Tool::Hand
+            && !self.endless_paper_rect(cx.rect).contains(s.pos)
+        {
+            return false;
+        }
+        // Continuous: pressing on another page (without hovering over it first) makes it current first and
+        // does not draw yet (like the web app). The hand only pans.
+        if self.scroll_mode() && self.tool != Tool::Hand {
+            let i = self.page_at_screen(cx.rect, s.pos);
+            if i != self.page {
+                self.go_aligned(i, super::scroll::Align::Keep);
+                return false;
+            }
+        }
+        let to_screen = move |x, y| cx.view.to_screen(x, y);
+        if self.text_input_contains(s.pos, &to_screen) {
+            return false;
+        }
+        if self.study.covering {
+            self.start_cover(cx, s.pos, x as f64, y as f64);
+            return false;
+        }
+        if !eraser
+            && (s.src == Source::Stift || self.tool == Tool::Lasso)
+            && !self.drawing()
+            && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+            && self.start_selection_drag(s.src, x, y, zoom)
+        {
+            return false;
+        }
+        if let Some(ruler) = self.ruler {
+            let (u, v) = ruler.local(x as f64, y as f64);
+            if v.abs() < 18.0 * ruler.scale && u.abs() < 300.0 * ruler.scale {
+                self.ruler_drag = Some((u > 250.0 * ruler.scale, x as f64, y as f64));
+                return false;
+            }
+            self.ruler_edge = ruler.edge_lock(x as f64, y as f64, zoom as f64);
+            if let Some(edge) = self.ruler_edge {
+                let point = ruler.project(x as f64, y as f64, edge);
+                x = point.0 as f32;
+                y = point.1 as f32;
+            }
+        }
+        if eraser && self.pending_dot.is_some() {
+            self.finish_pending_dot();
+        }
+        self.tip_begin(cx.tip_time, s);
+        if eraser {
+            self.finish_text();
+            self.erasing = true;
+            self.erase_at_timed(
+                x,
+                y,
+                s.time_ms.unwrap_or_else(|| ui.input(|i| i.time) * 1000.),
+            );
+        } else if self.tool == Tool::Text || self.tool == Tool::Shape {
+            if cx.on_page(x, y) {
+                if self.tool == Tool::Text {
+                    self.text_tap = Some(TextTap::new(s.pos));
+                } else {
+                    self.begin_shape(x as f64, y as f64);
+                }
+            }
+        } else if self.tool == Tool::Lasso {
+            self.sel.clear();
+            self.lasso = Some(vec![x as f64, y as f64]);
+            self.lasso_touch = s.src == Source::Touch;
+        } else if self.tool == Tool::Hand {
+            self.pan_from = Some(s.pos);
+            if s.src == Source::Touch {
+                self.fling_tracker.push(
+                    super::scroll::sample_time_ms(ui, s),
+                    s.pos.x as f64,
+                    s.pos.y as f64,
+                );
+            }
+            // A short tap without movement may be a link (`editor_links.rs`).
+            self.hand_tap = Some(TextTap::new(s.pos));
+        } else {
+            self.begin_live_stroke(ui, s, x, y, zoom);
+        }
+        true
+    }
+
+    /// New stroke: start raw point, smoother and predictor.
+    fn begin_live_stroke(&mut self, ui: &Ui, s: &crate::pen::Sample, x: f32, y: f32, zoom: f32) {
+        self.cancel_shape_hold();
+        self.live = Some(vec![round2(x as f64), round2(y as f64), s.pressure as f64]);
+        self.wet_mesh.clear();
+        self.wet_layer.reset();
+        self.marker_layer.reset();
+        // No temporal position smoothing live: the real tip and the model get the same raw points.
+        // The optional post-smoothing happens only at contact end, with unchanged end points.
+        self.smoother = kritzel_core::stroke_tools::LiveSmoother::new(0);
+        self.smoother.push(x as f64, y as f64, s.pressure as f64);
+        let mm = predict_mm_per_point(ui.ctx().pixels_per_point()) * zoom.max(0.01) as f64;
+        let clock_ms = self.prediction_clock_ms(s);
+        let pr = self
+            .predictor
+            .get_or_insert_with(|| kritzel_core::predict::PenPredictor::new(mm));
+        pr.set_mm_per_unit(mm);
+        if s.src != Source::Maus {
+            pr.begin_stroke_at(clock_ms);
+            pr.push_sample(0.0, x as f64, y as f64, s.pressure as f64);
+        } else {
+            pr.cancel();
+        }
+        self.predict_origin = Some((x as f64, y as f64));
+        self.predict_time_ms = s.time_ms;
+        self.predict_sync.reset();
+        self.predict_received = self.scan_instant(s.captured_at);
+        self.predict_ok = s.src != Source::Maus;
+    }
+
+    fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
+        self.move_press_hold(s.pos);
+        if self.move_comment_drag(s, x, y) {
+            return false;
+        }
+        if self.move_quick_clip(x, y) {
+            self.tip_move(s.pos);
+            return false;
+        }
+        if self.move_pdf_text(x, y) || self.inline_table_drag(x, y) {
+            return false;
+        }
+        if self.move_sel_rotate(x, y)
+            || self.move_image_grip(s.src, x, y)
+            || self.move_sel_scale(x, y)
+            || self.move_rect_select(x, y)
+        {
+            return false;
+        }
+        if self.move_object_touch(s.src, s.pos, x, y) {
+            return false;
+        }
+        if self.drag_sel.is_some() {
+            self.move_selection_drag(x, y);
+            return false;
+        }
+        if let Some((drag, tap)) = &mut self.study.drag {
+            tap.moved(s.pos);
+            let _ = drag.update(x as f64, y as f64);
+            return false;
+        }
+        self.tip_move(s.pos);
+        if let Some((rotate, px, py)) = self.ruler_drag {
+            if let Some(ruler) = &mut self.ruler {
+                if rotate {
+                    ruler.angle = kritzel_core::ruler::Ruler::snap(
+                        (y as f64 - ruler.y).atan2(x as f64 - ruler.x),
+                    );
+                } else {
+                    ruler.x += x as f64 - px;
+                    ruler.y += y as f64 - py;
+                }
+            }
+            self.ruler_drag = Some((rotate, x as f64, y as f64));
+            return false;
+        }
+        if let (Some(ruler), Some(edge)) = (self.ruler, self.ruler_edge) {
+            let point = ruler.project(x as f64, y as f64, edge);
+            x = point.0 as f32;
+            y = point.1 as f32;
+        }
+        if let Some(tap) = &mut self.text_tap {
+            tap.moved(s.pos);
+        } else if self.shape_draft.is_some() {
+            self.update_shape(x as f64, y as f64);
+        } else if let Some(l) = self.lasso.as_mut() {
+            l.extend_from_slice(&[x as f64, y as f64]);
+        } else if let Some(from) = self.pan_from {
+            if let Some(tap) = &mut self.study.nav_tap {
+                tap.moved(s.pos);
+            }
+            if let Some(tap) = &mut self.hand_tap {
+                tap.moved(s.pos);
+            }
+            if s.src == Source::Touch && self.scroll_mode() {
+                self.fling_tracker.push(
+                    super::scroll::sample_time_ms(ui, s),
+                    s.pos.x as f64,
+                    s.pos.y as f64,
+                );
+            } else {
+                self.fling_tracker.clear();
+            }
+            // Do not clear the cache: entries know their view; they are moved along when panning.
+            self.pan_view(s.pos - from);
+            self.pan_from = Some(s.pos);
+        } else if self.erasing {
+            self.erase_at_timed(
+                x,
+                y,
+                s.time_ms.unwrap_or_else(|| ui.input(|i| i.time) * 1000.),
+            );
+        } else if self.live.is_some() {
+            if self.held_shapes.is_empty() {
+                self.extend_live_stroke(s, x, y);
+                if self.shape_recognition && self.ruler_edge.is_none() {
+                    let now = (ui.input(|i| i.time) * 1000.0) as u64;
+                    self.hold_point = Some((x as f64, y as f64));
+                    self.shape_hold.moved(now, s.pos.x as f64, s.pos.y as f64);
+                }
+            } else {
+                self.adjust_held_shapes(x as f64, y as f64);
+            }
+        }
+        true
+    }
+
+    fn extend_live_stroke(&mut self, s: &crate::pen::Sample, x: f32, y: f32) {
+        let clock_ms = self.prediction_clock_ms(s);
+        if self.live.is_none() {
+            return;
+        }
+        if let Some(pr) = self.predictor.as_mut() {
+            if self.predict_ok {
+                if let Some(dt) =
+                    kritzel_core::ink_input::prediction_delta_ms(s.time_ms, self.predict_time_ms)
+                {
+                    pr.push_sample(dt, x as f64, y as f64, s.pressure as f64);
+                } else {
+                    // Keep the geometry; after time gaps restart without an invented velocity.
+                    pr.cancel();
+                    pr.begin_stroke_at(clock_ms);
+                    pr.push_sample(0., x as f64, y as f64, s.pressure as f64);
+                }
+            }
+        }
+        self.predict_origin = Some((x as f64, y as f64));
+        self.predict_time_ms = s.time_ms;
+        let captured = self.scan_instant(s.captured_at);
+        self.predict_received = captured;
+        let Some(l) = self.live.as_mut() else { return };
+        if let Some(point) = self.smoother.push(x as f64, y as f64, s.pressure as f64) {
+            l.extend_from_slice(&point);
+        }
+    }
+
+    fn pen_up(
+        &mut self,
+        ui: &Ui,
+        s: &crate::pen::Sample,
+        x: f32,
+        y: f32,
+        cx: &CanvasFrame,
+    ) -> bool {
+        use kritzel_core::tip_gestures::TapResult;
+        self.pointer.hold = None;
+        if self.finish_comment_drag(x, y) {
+            return false;
+        }
+        match self.finish_quick_clip(x, y) {
+            Some(true) => {
+                self.tip_gestures.cancel();
+                return false;
+            }
+            Some(false) => {
+                let tip_result = self.tip_gestures.release(
+                    cx.tip_time,
+                    s.pos.x as f64,
+                    s.pos.y as f64,
+                    self.double_tip,
+                    self.triple_tip,
+                );
+                self.tip_command(tip_result);
+                return false;
+            }
+            None => {}
+        }
+        if let Some(copied) = self.finish_pdf_text(x, y) {
+            if let Some(text) = copied {
+                ui.ctx().copy_text(text);
+            }
+            return false;
+        }
+        if let Some(table) = self.inline_table.as_mut()
+            && std::mem::take(&mut table.grab)
+        {
+            return false;
+        }
+        if self.finish_sel_rotate(x, y)
+            || self.finish_image_grip(s.src, x, y)
+            || self.finish_sel_scale(x, y)
+            || self.finish_rect_select(s.pos, x, y)
+        {
+            return false;
+        }
+        if self.finish_object_touch(s.src, s.pos, x, y) {
+            return false;
+        }
+        if self.drag_sel.is_some() {
+            self.finish_selection_drag(x, y);
+            return false;
+        }
+        if self.study.drag.is_some() {
+            self.finish_cover(s.pos, x as f64, y as f64);
+            return false;
+        }
+        if let Some(tap) = self.study.nav_tap.take()
+            && cx.rect.contains(s.pos)
+            && tap.released(s.pos)
+        {
+            self.study_tap(x as f64, y as f64);
+        }
+        self.wet_mesh.clear();
+        self.wet_layer.reset();
+        self.marker_layer.reset();
+        let clock_ms = self.prediction_clock_ms(s);
+        if let Some(pr) = &mut self.predictor {
+            pr.end_stroke_at(clock_ms);
+        }
+        self.predict_origin = None;
+        self.predict_time_ms = None;
+        self.shape_hold.cancel();
+        if s.src == Source::Stift
+            && self.live.is_some()
+            && self.held_shapes.is_empty()
+            && !self.sel.is_empty()
+            && cx.rect.contains(s.pos)
+            && self
+                .tip_gestures
+                .is_short_tap(cx.tip_time, s.pos.x as f64, s.pos.y as f64)
+        {
+            self.sel.clear();
+            self.sel_bar = None;
+            self.live = None;
+            self.ruler_edge = None;
+            self.cancel_shape_hold();
+            self.finish_pending_dot();
+            self.tip_gestures.cancel();
+            return false;
+        }
+        let tip_result = self.tip_gestures.release(
+            cx.tip_time,
+            s.pos.x as f64,
+            s.pos.y as f64,
+            self.double_tip,
+            self.triple_tip,
+        );
+        if self.tip_command(tip_result) {
+            return false;
+        }
+        self.finish_erase();
+        self.ruler_drag = None;
+        self.ruler_edge = None;
+        if let Some(tap) = self.text_tap.take() {
+            if tap.released(s.pos) && cx.rect.contains(s.pos) && cx.on_page(x, y) {
+                match tip_result {
+                    // A double tap switches the text tool off again: open the box only after the waiting time,
+                    // otherwise it catches the second tap.
+                    TapResult::Pending { deadline_ms }
+                        if self.double_tip && self.tap_action == "TEXT" =>
+                    {
+                        self.pending_text = Some((x as f64, y as f64, deadline_ms));
+                    }
+                    _ => self.open_text(x as f64, y as f64),
+                }
+            }
+        }
+        self.finish_shape(x as f64, y as f64);
+        if let Some(tap) = self.hand_tap.take() {
+            if tap.released(s.pos) && cx.rect.contains(s.pos) {
+                if matches!(s.src, Source::Touch | Source::Stift) {
+                    self.sel.clear();
+                    self.sel_bar = None;
+                }
+                if s.src == Source::Touch {
+                    self.set_caret(x as f64, y as f64);
+                }
+                self.link_tap = Some((x, y));
+            }
+        }
+        // Finger swipe in the continuous view: fling.
+        if self.pan_from.is_some() && s.src == Source::Touch && self.scroll_mode() {
+            self.fling = self
+                .fling_tracker
+                .release(super::scroll::sample_time_ms(ui, s));
+            if self.fling.is_some() {
+                ui.ctx().request_repaint();
+            }
+        }
+        self.fling_tracker.clear();
+        self.erasing = false;
+        if self.pan_from.is_some() && !self.scroll_mode() {
+            self.finish_flip();
+        }
+        self.pan_from = None;
+        if let Some(poly) = self.lasso.take() {
+            self.finish_lasso(&poly, cx.view.zoom);
+        }
+        if let Some(l) = self.live.take() {
+            if self.held_shapes.is_empty() {
+                self.finish_live_stroke(l, tip_result);
+            } else {
+                self.adjust_held_shapes(x as f64, y as f64);
+                self.commit_held_shapes();
+            }
+        }
+        true
+    }
+
+    /// Lasso finished: barely moved = tap (one element), otherwise select everything inside the outline.
+    fn finish_lasso(&mut self, poly: &[f64], zoom: f32) {
+        let (l, r, t, b) = poly
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |a, q| {
+                (a.0.min(q[0]), a.1.max(q[0]), a.2.min(q[1]), a.3.max(q[1]))
+            });
+        let tol = 6.0 / zoom as f64;
+        let comments_visible = self.show_comments;
+        let lasso = self.lasso_mode;
+        // A finger does not select handwriting by tapping (user request, 2026-11-09), only the pen does.
+        let finger = std::mem::take(&mut self.lasso_touch);
+        self.sel = if r - l < tol && b - t < tol {
+            let hit = self
+                .query_scene()
+                .tap(
+                    poly[0],
+                    poly[1],
+                    kritzel_core::selection::SelectionOptions {
+                        comments_visible,
+                        stroke_tolerance: tol,
+                        shape_tolerance: tol + 2.0,
+                        text_tolerance: tol,
+                        lasso,
+                    },
+                )
+                .map(str::to_owned);
+            hit.filter(|id| {
+                !finger
+                    || !self
+                        .elements()
+                        .iter()
+                        .any(|e| matches!(e, Element::Stroke(st) if st.id == *id))
+            })
+            .map(|id| vec![id])
+            .unwrap_or_default()
+        } else {
+            self.query_scene()
+                .lasso(
+                    poly,
+                    kritzel_core::selection::SelectionOptions {
+                        comments_visible,
+                        lasso,
+                        ..Default::default()
+                    },
+                )
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        self.pinch_selection.clone_from(&self.sel);
+    }
+
+    /// Stroke finished: remaining point of the smoother, post-smoothing, commit as an element.
+    fn finish_live_stroke(
+        &mut self,
+        mut l: Vec<f64>,
+        tip_result: kritzel_core::tip_gestures::TapResult,
+    ) {
+        if let Some(point) = self.smoother.finish() {
+            l.extend_from_slice(&point);
+        }
+        let _ = kritzel_core::stroke_tools::post_smooth(&mut l, self.smoothing);
+        if l.len() == 3 {
+            l.extend_from_within(0..3);
+        }
+        self.next_id += 1;
+        let el = Element::Stroke(kritzel_core::model::Stroke {
+            id: format!("s{}-{}", now_ms(), self.next_id),
+            pen: self.pen_name().into(),
+            c: self.color() as i32 as i64,
+            w: self.width(),
+            p: l,
+            d: (self.pen_dash != 0 && !self.hl()).then_some(self.pen_dash),
+            extra: Default::default(),
+        });
+        if !matches!(
+            tip_result,
+            kritzel_core::tip_gestures::TapResult::Pending { .. }
+        ) && self.try_math(&el)
+        {
+            return;
+        }
+        self.finish_tip_ink(el, tip_result);
+    }
+}

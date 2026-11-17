@@ -1,0 +1,193 @@
+# Kritzel – architecture guideline
+
+This file is the binding standard for everyone working on Kritzel (humans and AI agents). It defines where each piece of logic
+belongs. Anyone who builds or changes a feature reads it first.
+
+Kritzel is written entirely in Rust: one shared core (`kritzel-core`) and one shared UI (`kritzel-desktop`, egui + wgpu) that
+runs natively on Windows and Linux, in the browser (WebAssembly) and as the Android app (`kritzel-android`). Earlier Kotlin and
+TypeScript apps are retired and not part of this repository; paths such as `Kritzel/app/…` or `kritzel-web/src/…` in comments
+are historical references only.
+
+**Current focus:** drawing speed and prediction first, then features, appearance last. New wishes and sources are collected in
+[docs/FEATURE_WISHES.md](docs/FEATURE_WISHES.md) and [docs/RESEARCH.md](docs/RESEARCH.md).
+
+## 0. One codebase for all
+
+**One change, effective everywhere.** There is one Kritzel app: core (`kritzel-core`), UI (`kritzel-desktop`, library name
+`kritzel_ui`) and thin hosts per platform (native window, browser, Android; iPhone/iPad later). Platform adapters only cover
+device events, file/folder access, runtime and window/canvas. Everything else exists exactly once.
+
+## 1. Goals
+
+- **Windows and Linux are never a web app.** No WebView (Tauri, Electron), no browser window. The pen must feel like paper:
+  the stroke appears in the same screen frame in which the pen moves.
+- **Platforms:** Windows, Linux, Android, later iPhone/iPad, all native, **plus a browser version** for devices without the
+  app. The browser version is never the basis of the desktop apps.
+- **One core, one UI.** File format, sync, conflicts, geometry and image processing exist exactly **once**, in Rust. In the
+  browser the same code runs as WebAssembly.
+- **Sync via a normal folder** (Nextcloud client, OneDrive client …). No own server, no web server in the app.
+  In addition, direct providers in the shared UI: OneDrive (Graph) and Nextcloud (WebDAV, [docs/NEXTCLOUD.md](docs/NEXTCLOUD.md)),
+  both with the same sync rules (`onedrive_host::sync_all`, basic commands per provider).
+- Native libraries can link several physical storage locations. `notebook_locations.rs` validates the chosen subfolder name and
+  keeps the storage location ID and display name separate from the notebook. The native host resolves paths; the notebook
+  format stays v1.
+- **Open a PDF next to the notebook.** **Open alongside** shows two tabs on the right: the Kritzel notebooks of the storage
+  location and the files of the subject folder (e.g. `Mathe/`) like in a file explorer. Which entries appear, their order, the
+  extra line and the breadcrumbs are governed by `kritzel_core::file_browser`. A PDF opens **directly**, without a copy
+  (`pdf_overlay::open`). Closed without writing on it, it stays byte-for-byte unchanged. When written on, `pdf_overlay::save`
+  appends an incremental update to the same file: per page a stamp annotation with a vector appearance (strokes, markers,
+  shapes, text in Helvetica, JPEG/PNG images) that every PDF viewer shows, plus the full notebook archive under `/KritzelDoc`
+  in the catalog. On the next open everything comes back editable. Saving again replaces Kritzel's own update as long as it is
+  the last one in the file; an emptied notebook restores the original file. Changes made by other programs after Kritzel are
+  preserved. Encrypted PDFs are not written. **Take over as notebook** imports the PDF as a standalone notebook into the
+  Kritzel subfolder, and the menu of a directly opened PDF saves it together with the notes as a notebook. In the browser,
+  which has no file paths, import is the way.
+- **File names.** In linked subject storage locations, notebooks are named after their title (`library::notebook_file_name`,
+  e.g. `Serie 3.kritzel`, ` (2)` on a clash), also after renaming. The `_data` folder keeps `<id>.kritzel` names for sync
+  compatibility. Can be turned off under Settings › Storage. New subjects get the configurable subfolder `notebookSubfolder`
+  (default `00_Kritzel`).
+- Reusable snippets live in the same Kritzel subfolder under `_blocks/` (JSON format shared by all hosts). Inserting uses the
+  editor's core clipboard.
+
+## 2. Layers and where logic goes
+
+```
+┌───────────────────────────────────────────────────────────────┐
+│ Hosts (thin)     kritzel-desktop/src/main.rs  Windows/Linux   │
+│                  kritzel-desktop/src/web.rs   browser (WASM)  │
+│                  kritzel-android/             Android         │
+├───────────────────────────────────────────────────────────────┤
+│ kritzel-desktop  shared UI kritzel_ui (egui + wgpu): library, │
+│                  editor, ribbon, dialogs, settings, pen input,│
+│                  wet ink and rendering                        │
+├───────────────────────────────────────────────────────────────┤
+│ kritzel-core     data model, read/write .kritzel, geometry,   │
+│                  selection, shapes, text, PDF, sync rules,    │
+│                  3-way merge/conflicts, prediction            │
+├───────────────────────────────────────────────────────────────┤
+│ kritzel-ffi      UniFFI bindings to Kotlin/Swift (prepared    │
+│                  for a future iOS host)                       │
+└───────────────────────────────────────────────────────────────┘
+```
+
+Rules:
+
+1. **`kritzel-core` knows no UI**: no windows, no pen driver, no platform API. Pure Rust logic only, input/output via bytes and
+   structs. That is why it runs everywhere (desktop, browser, Android, tests, command line).
+2. **Computation goes into the core.** Format, sync, conflicts, geometry, image processing, recognition and any other rule
+   with clear input/output is a function in `kritzel-core` with a test. It is never rebuilt in the UI or in a host.
+3. **The UI decides presentation and interaction** (`kritzel-desktop`): it passes events to the core and draws what it
+   returns. UI code is written once for all hosts.
+4. **Hosts only adapt the platform** (device events, files, runtime, window). Behavior that must differ on the tablet goes
+   behind `cfg!(target_os = "android")` with a comment and is listed in [docs/PLATFORM_DIFFERENCES.md](docs/PLATFORM_DIFFERENCES.md).
+5. **Hot path** (pen moves → pixels): no file I/O, no JSON, no allocation per point, no waiting for sync. Saving runs in the
+   background.
+
+Workflow for a new feature:
+
+1. **Separate logic from UI.** What is computation (format, geometry, rules), what is interaction (buttons, menus)?
+2. **Computational part into `kritzel-core`** as a function with clear input/output, no dependency on UI types.
+3. **Test in the core** (golden files under `kritzel-core/tests/golden/` and example notebooks under `claude/beispiele/`).
+4. **Wire up the UI** in `kritzel-desktop`, in both views (see section 5).
+5. Visible features get an example notebook under `claude/beispiele/`.
+
+## 3. File format
+
+- **v1 (today):** `.kritzel` = ZIP with `doc.json`, `pages/<id>.json`, `images/*`, `study.json`, `endless.json`.
+  - Unknown fields (in elements, pages, `doc.json`) and unknown files in the ZIP are preserved on save.
+  - If `doc.json` / `pages/<id>.json` is missing or broken, the `.bak` file is read.
+  - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
+    written completely next to the target and then swapped in atomically.
+- **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole
+  file. Goal: fast saving, small files, merge without a conflict copy. v1 stays readable.
+- The format is the interface between all hosts and devices. Every change is recorded here.
+
+## 4. Conflicts
+
+Conflicts are resolved **per element**, not per file:
+
+- Base = last common state, plus "mine" and "theirs" (e.g. laptop and tablet).
+- Changed on one side only → take it. Changed identically on both sides → take it.
+- Changed differently on both sides, or deleted on one side and changed on the other → **conflict**.
+- The core returns a merged notebook **and** a conflict list (page, element ID, kind, both versions).
+  The UI marks these elements directly on the page and lets the user choose: mine / theirs / keep both.
+- A conflict copy of the whole file is only the emergency fallback (e.g. `doc.json` unreadable).
+
+## 5. User interface
+
+- **Two views; the OneNote view is the default.** Header bar with pill tabs for notebooks and user-defined tab groups of the
+  active storage location, the fixed subject folder switcher on the left, at the same height as the window buttons. Below it
+  a ribbon with the sections Draw, Insert, Page, Learn (`notebook_tabs.rs`, `editor_ribbon.rs`, prototype in
+  `docs/referenzen/Wunschlayout_Mocku_zum_testen/`). Every action has one unique place there; the available actions depend on
+  the notebook mode. The **classic view** keeps the compact floating bars (tablet-style layout). Wire every feature into
+  **both** views and show what is still missing greyed out. The browser draws the header inside the app.
+- **Icons:** `kritzel-desktop/src/icons_gen.rs` (originally generated by `kritzel-desktop/tools/gen-icons.ts`, since extended
+  by hand) and `icons_local.rs`. Font: Inter in fixed weights 400/500/600/700, Caveat and Noto Serif for handwriting/serif
+  text (`kritzel-desktop/assets/`).
+- **Toolkit: egui + wgpu** (pure Rust, draws via the GPU: Vulkan/DirectX 12/Metal, WebGPU/WebGL in the browser). Runs on
+  Windows, Linux, macOS, Android and in the browser from the same code; iOS is possible but less proven. GTK4 is ruled out
+  (no Android, no iPhone, no browser).
+- **Pen input:** on Windows the winit `WM_POINTER` path including pressure (a subclass adds device type, pen button and the
+  eraser end); the `octotablet` COM driver is not initialized there because of its panicking error path. On Linux `octotablet`
+  (vendored, `kritzel-desktop/vendor/octotablet`) reads Wayland tablets, with winit as fallback, plus an optional direct hidraw
+  path. Android uses `MotionEvent` via the vendored winit. F12 shows backend, pressure and measurements; usage and error log:
+  [kritzel-desktop/README.md](kritzel-desktop/README.md).
+- **The canvas is drawn by Kritzel itself** via wgpu (present thread, wet ink layer); egui only provides ribbon, sidebars and
+  dialogs. That keeps the most important part (the pen) independent of the toolkit.
+
+## 6. Building
+
+| What | Command | Requires |
+|---|---|---|
+| Test the core | `cargo test -p kritzel-core` | Rust |
+| Desktop app | `cargo run --release -p kritzel-desktop` | Rust |
+| Browser host (shared UI as WASM) | `node kritzel-desktop/web/build.mjs`, see `kritzel-desktop/web/README.md` | Rust with `wasm32-unknown-unknown`, `wasm-bindgen-cli` in the version from `kritzel-desktop/Cargo.toml` |
+| Android app (APK) | `bash kritzel-android/build-apk.sh` (fast: `FAST=1`) | Android SDK/NDK, see [docs/ANDROID.md](docs/ANDROID.md) |
+| Regenerate Kotlin/Swift bindings | see `kritzel-ffi/README.md` | Rust |
+
+## 7. Speed
+
+For all layers: the stroke must appear under the pen as fast as possible, on Windows and Linux. The binding rules with
+measurements and limits are in [docs/stift-latenz/PERFORMANCE_RULES.md](docs/stift-latenz/PERFORMANCE_RULES.md). In short: the
+UI thread never blocks (files, PDFs, network in threads), core functions that run per frame or on pen up only work on what is
+new or on a spatially filtered subset, no vsync by default, no busy loops. Core functions the editor calls within a frame get a
+benchmark or a timing note in their comment.
+
+## 8. Code rules
+
+- Rust stable; `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` must pass.
+- Comments and identifiers in English; user-facing texts and error messages are currently German.
+- No `unwrap()` on data from files; errors as `Result` with an understandable message.
+- Every core feature gets a test that pins its behavior.
+- No core dependency that requires a platform (no GTK, no Android, no mandatory file system: I/O via `&[u8]`).
+
+## Appendix A: Why a shared Rust core?
+
+Kritzel started as two apps with two codebases (Kotlin on Android, TypeScript in the browser or in Tauri). Both had to
+implement the same file format, sync rules and features exactly alike, and deviations only showed up as sync errors between
+tablet and PC. On the PC the WebView was too slow for the pen (a prototype measured only about 37–44 frames/s at 20,000
+strokes, with outliers above 80 ms per frame), saving ran on the drawing thread, and conflicts could only be handled per file.
+
+| Before | With the Rust core and UI |
+|---|---|
+| Format logic in Kotlin **and** TypeScript | once in Rust, used by every host |
+| PC app = WebView | native desktop app (pen direct, without a browser); browser version in addition, same code as WebAssembly |
+| Conflict copy of the whole file | 3-way merge **per element**, conflicts are marked on the page |
+| Tests separate per app | one test suite for format and rules |
+| Sync only via folder/OneDrive | sync layer in the core, providers interchangeable (Nextcloud/WebDAV, OneDrive, …) |
+
+## Appendix B: Even marker strokes (`kritzel-core/src/marker.rs`)
+
+The native renderer used to draw full circles as end caps over the transparent stroke mesh. As a result, opacity rose from
+89/255 to about 0.576 without any real overpainting. Identical stationary points could create two caps at the same place. The
+separately drawn prediction additionally overlapped the live end cap.
+
+`kritzel-core/src/marker.rs` builds one connected mesh with shared cross sections, half-round caps that only reach outward, and
+closed loops without end caps. Directly consecutive identical points are merged. The app uses this for saved and live marker
+strokes; the prediction tip is part of the same mesh with a fading opacity.
+
+Real overpainting is preserved: different strokes as well as spatial crossings and backtracks of the same movement can
+increase saturation. Adjacent connecting segments should not.
+
+Checks: opacity at caps and body, short strokes, stationary points, normal curves, closed circles, prediction transition, real
+crossing/backtrack, and invalid/extreme coordinates without invalid GPU points.

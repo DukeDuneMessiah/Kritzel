@@ -1,0 +1,1086 @@
+//! Selection bar of the shared UI. Which buttons appear in which order is decided by the core
+//! (`kritzel_core::selection_bar`); here it is only drawn. The text bar uses the same buttons while
+//! writing (`editor_text_toolbar.rs`), so that all selections have the same order:
+//!
+//! Count · specific … | Duplicate Copy Cut Delete | More (· Done)
+//!
+//! Two looks depending on the setting "Auswahlleiste oben in der Mitte" (selection bar at the top center,
+//! `selectionBarTop`):
+//! - **top:** frosted glass like Android `GlassSurface`, round pill, larger buttons.
+//! - **at the selection:** compact dark bar like the web app's text bar, smaller buttons.
+//!
+//! Both without a shadow (egui does not draw it soft enough; it looked like a stripe).
+
+use super::*;
+use eframe::egui::{PopupCloseBehavior, Response, RichText};
+use kritzel_core::selection::Command;
+use kritzel_core::selection_bar::{self, Entry, Item, MoreItem, Subject, Summary};
+
+/// Colors and dimensions of a bar.
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    pub bg: Color32,
+    pub ink: Color32,
+    pub hover: Color32,
+    pub on: Color32,
+    pub line: Color32,
+    pub danger: Color32,
+    pub border: Option<Color32>,
+    pub radius: u8,
+    /// Edge length of a button.
+    pub btn: f32,
+    pub icon: f32,
+}
+
+impl Look {
+    /// Top center: frosted glass, 1 dp border.
+    pub fn top(th: &Theme) -> Look {
+        let (base, alpha) = if th.dark {
+            ((0x1E, 0x1F, 0x24), 0.86)
+        } else {
+            ((0xFF, 0xFF, 0xFF), 0.88)
+        };
+        Look {
+            bg: Color32::from_rgba_unmultiplied(base.0, base.1, base.2, (alpha * 255.0) as u8),
+            ink: th.ink,
+            hover: th.surface2,
+            on: th.acc.gamma_multiply(0.18),
+            line: th.line2,
+            danger: th.err,
+            border: Some(th.line),
+            radius: 26,
+            btn: 38.0,
+            icon: 22.0,
+        }
+    }
+
+    /// At the selection: compact and dark, stands out from the page.
+    pub fn at_selection() -> Look {
+        Look {
+            bg: Color32::from_rgb(0x1F, 0x1F, 0x23),
+            ink: Color32::from_rgb(0xF2, 0xF2, 0xF4),
+            hover: Color32::from_white_alpha(28),
+            on: Color32::from_white_alpha(52),
+            line: Color32::from_white_alpha(46),
+            danger: Color32::from_rgb(0xF8, 0x71, 0x71),
+            border: None,
+            radius: 12,
+            btn: 32.0,
+            icon: 20.0,
+        }
+    }
+
+    pub fn for_mode(top: bool, th: &Theme) -> Look {
+        if top {
+            Look::top(th)
+        } else {
+            Look::at_selection()
+        }
+    }
+
+    /// Buttons in the dropdown menus.
+    pub fn menu(th: &Theme) -> Look {
+        Look {
+            bg: th.surface,
+            ink: th.ink,
+            hover: th.line2.gamma_multiply(0.35),
+            on: th.acc.gamma_multiply(0.18),
+            line: th.line2,
+            danger: Color32::from_rgb(0xD3, 0x2F, 0x2F),
+            border: None,
+            radius: 12,
+            btn: 32.0,
+            icon: 20.0,
+        }
+    }
+
+    /// Frame of the bar with padding.
+    pub fn frame(&self) -> egui::Frame {
+        let pad = if self.btn > 34.0 { 7 } else { 4 };
+        let frame = egui::Frame::new()
+            .fill(self.bg)
+            .corner_radius(self.radius)
+            .inner_margin(egui::Margin::symmetric(pad + 2, pad));
+        match self.border {
+            Some(color) => frame.stroke(Stroke::new(1.0, color)),
+            None => frame,
+        }
+    }
+}
+
+/// Button of the bar: surface on hover/selected, the content is drawn by `paint`.
+pub(super) fn button(
+    ui: &mut Ui,
+    width: f32,
+    on: bool,
+    lk: Look,
+    tip: &str,
+    paint: impl FnOnce(&egui::Painter, Rect),
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, lk.btn), Sense::click());
+    let resp = resp.on_hover_text(tip);
+    if on || (resp.hovered() && ui.is_enabled()) {
+        ui.painter().rect_filled(
+            rect.shrink(1.0),
+            (lk.btn * 0.22).round(),
+            if on { lk.on } else { lk.hover },
+        );
+    }
+    paint(ui.painter(), rect);
+    resp
+}
+
+pub(super) fn icon_button_tinted(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    name: &'static str,
+    on: bool,
+    lk: Look,
+    tint: Color32,
+    tip: &str,
+) -> Response {
+    let resp = button(ui, lk.btn, on, lk, tip, |_, _| {});
+    let tint = if ui.is_enabled() {
+        tint
+    } else {
+        tint.gamma_multiply(0.38)
+    };
+    icons.paint(ui.painter(), resp.rect.center(), lk.icon, name, tint);
+    resp
+}
+
+pub(super) fn icon_button(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    name: &'static str,
+    on: bool,
+    lk: Look,
+    tip: &str,
+) -> Response {
+    icon_button_tinted(ui, icons, name, on, lk, lk.ink, tip)
+}
+
+pub(super) fn text_button(
+    ui: &mut Ui,
+    width: f32,
+    text: RichText,
+    on: bool,
+    lk: Look,
+    tip: &str,
+) -> Response {
+    let color = lk.ink;
+    let galley = egui::WidgetText::from(text.color(color)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    button(
+        ui,
+        width.max(galley.size().x + 12.0),
+        on,
+        lk,
+        tip,
+        |p, r| {
+            p.galley(r.center() - galley.size() / 2.0, galley, color);
+        },
+    )
+}
+
+/// Small menu below the button; closes only on a click outside.
+pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    egui::Popup::from_toggle_button_response(resp)
+        .app_menu()
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .gap(6.0)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            add(ui);
+        });
+}
+
+pub(super) fn separator(ui: &mut Ui, lk: Look) {
+    let (rect, _) = ui.allocate_exact_size(vec2(11.0, lk.btn), Sense::hover());
+    ui.painter().vline(
+        rect.center().x,
+        rect.y_range().shrink(lk.btn * 0.22),
+        Stroke::new(1.0, lk.line),
+    );
+}
+
+/// A button of the shared part. Returns `true` when tapped.
+pub(super) fn common_button(ui: &mut Ui, icons: &mut Icons, entry: Entry<Item>, lk: Look) -> bool {
+    let (icon, tip) = match entry.item {
+        Item::Duplicate => ("mi_ControlPointDuplicate", "Duplizieren"),
+        Item::Copy => ("mi_ContentCopy", "Kopieren"),
+        Item::Cut => ("mi_ContentCut", "Ausschneiden"),
+        Item::Delete => ("mi_Delete", "Löschen"),
+        _ => return false,
+    };
+    let tint = if entry.item == Item::Delete {
+        lk.danger
+    } else {
+        lk.ink
+    };
+    ui.add_enabled_ui(entry.enabled, |ui| {
+        icon_button_tinted(ui, icons, icon, false, lk, tint, tip).clicked()
+    })
+    .inner
+}
+
+/// Icon and label of an entry in "Mehr" (more).
+pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
+    match item {
+        MoreItem::Paste => ("mi_ContentPaste", "Einfügen"),
+        MoreItem::Lock => ("mi_Lock", "Sperren"),
+        MoreItem::Unlock => ("mi_LockOpen", "Entsperren"),
+        MoreItem::ToFront => ("mi_FlipToFront", "Nach vorne"),
+        MoreItem::ToBack => ("mi_FlipToBack", "Nach hinten"),
+        MoreItem::AutoWidth => ("mi_AutoFixHigh", "Breite automatisch"),
+        MoreItem::Cover => ("mi_VisibilityOff", "Abdecken (Lernmodus)"),
+        MoreItem::LineStyle => ("mi_Gesture", "Strichart wechseln"),
+        MoreItem::SaveBlock => ("mi_Bookmarks", "Als Baustein speichern …"),
+        MoreItem::Comment => ("a_addComment", "Kommentieren"),
+    }
+}
+
+/// Button "Mehr" (more) with its menu. Returns the chosen entry.
+pub(super) fn more_button(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    entries: &[Entry<MoreItem>],
+    lk: Look,
+    th: &Theme,
+) -> Option<MoreItem> {
+    let any = entries.iter().any(|e| e.enabled);
+    let resp = ui
+        .add_enabled_ui(any, |ui| {
+            icon_button(ui, icons, "m_more", false, lk, "Mehr")
+        })
+        .inner;
+    let mut chosen = None;
+    egui::Popup::menu(&resp).app_menu().show(|ui| {
+        for entry in entries {
+            let (icon, label) = more_label(entry.item);
+            if pointer::menu_row(ui, icons, th, icon, label, "", entry.enabled).clicked() {
+                chosen = Some(entry.item);
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
+/// Buttons of the text bar (formats for whole boxes or the selection).
+fn is_text_item(item: Item) -> bool {
+    matches!(
+        item,
+        Item::TextFont
+            | Item::TextColor
+            | Item::TextSize
+            | Item::TextStyle
+            | Item::TextAlign
+            | Item::TextList
+            | Item::TextHighlight
+            | Item::TextLink
+            | Item::TextFrame
+    )
+}
+
+impl Editor {
+    /// Layout of the bar for the current selection.
+    pub(super) fn sel_layout(&self) -> selection_bar::Layout {
+        selection_bar::layout(Subject::Objects(Summary::of(self.elements(), &self.sel)))
+    }
+
+    /// Color, width and pen of the first selected ink (stroke or shape), if any.
+    pub(super) fn sel_ink(&self) -> Option<(i64, f64, bool)> {
+        self.elements().iter().find_map(|e| match e {
+            Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => {
+                Some((s.c, s.w, s.pen == "HIGHLIGHTER"))
+            }
+            Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => {
+                Some((s.c, s.w, s.pen == "HIGHLIGHTER"))
+            }
+            _ => None,
+        })
+    }
+
+    /// Color of the first selected element that has one (ink or text box).
+    fn sel_color(&self) -> Option<i64> {
+        self.elements().iter().find_map(|e| match e {
+            Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+            Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+            Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
+            _ => None,
+        })
+    }
+
+    /// Line style of the first selected ink (0 solid … 3).
+    fn sel_dash(&self) -> i64 {
+        self.elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Stroke(s) if self.sel.contains(&s.id) => Some(s.d.unwrap_or(0) & 3),
+                Element::Shape(s) if self.sel.contains(&s.id) => Some(s.d.unwrap_or(0) & 3),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    /// Tape over the selection (core `cover_tools::cover_selection`, Android "Abdecken" / cover), one undo step.
+    pub(super) fn cover_sel(&mut self) {
+        let page = self.page_ref().clone();
+        self.next_id += 1;
+        let id = format!("cv{}-{}", super::now_ms(), self.next_id);
+        let color = self.study.color as i64;
+        match kritzel_core::cover_tools::cover_selection(
+            self.elements(),
+            &self.sel,
+            &id,
+            page.w,
+            page.h,
+            color,
+        ) {
+            Some(cover) => self.add_cover(cover),
+            None => {
+                self.pending_toast =
+                    Some("Für diese Auswahl lässt sich kein Klebeband anlegen.".into())
+            }
+        }
+    }
+
+    /// Selected, unlocked text boxes.
+    fn sel_texts(&self) -> Vec<kritzel_core::model::Text> {
+        self.elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Text bar commands on all selected boxes (core `apply_to_field`). One undo step per
+    /// command; dragging the size handle stays one step for the whole movement.
+    pub(super) fn apply_text_commands(
+        &mut self,
+        commands: &[(
+            kritzel_core::text::command::TextCommand,
+            kritzel_core::text::history::ChangeKind,
+        )],
+    ) {
+        use kritzel_core::text::history::ChangeKind;
+        let dragging = commands.iter().any(|(_, kind)| *kind == ChangeKind::Drag);
+        if commands.is_empty() {
+            self.sel_text_drag = false;
+            return;
+        }
+        if !(dragging && self.sel_text_drag) {
+            self.snapshot();
+        }
+        self.sel_text_drag = dragging;
+        let ids: Vec<String> = self.sel_texts().into_iter().map(|t| t.id).collect();
+        for (cmd, _) in commands {
+            for element in self.elements_mut().iter_mut() {
+                if let Element::Text(t) = element
+                    && ids.contains(&t.id)
+                {
+                    *t = kritzel_core::text::command::apply_to_field(t, cmd.clone());
+                }
+            }
+        }
+        for id in &ids {
+            self.cache.remove(id);
+        }
+        self.invalidate_shapes();
+        self.dirty = true;
+    }
+
+    /// Is a selected shape filled? Then "Füllen" (fill) clears all of them.
+    fn sel_filled(&self) -> bool {
+        self.elements().iter().any(
+            |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && s.f.unwrap_or(0) != 0),
+        )
+    }
+
+    /// The floating selection bar. `sel_bar` is set by `paint_selection`; here it is drawn and its
+    /// measured size is remembered for the position in the next frame.
+    pub(super) fn selection_bar_ui(&mut self, ui: &mut Ui, th: &Theme) {
+        let Some(bar) = self.sel_bar else {
+            return;
+        };
+        if self.input_blocked {
+            self.sel_bar = None;
+            return;
+        }
+        let layout = self.sel_layout();
+        let lk = Look::for_mode(self.selection_bar_top, th);
+        let ctx = ui.ctx().clone();
+        let mut command = None;
+        let mut action = None;
+        // Narrow area (second notebook alongside): the bar wraps instead of sticking out over the half.
+        let max_w = self
+            .canvas_rect
+            .map_or(f32::INFINITY, |r| (r.width() - 24.0).max(200.0));
+        // Several text boxes: formats like in the text bar, display according to the first box.
+        let text_draft = self
+            .sel_texts()
+            .first()
+            .map(kritzel_core::text::command::FieldDraft::of_text);
+        let (palette, page_scale) = (self.palette.clone(), self.page_scale());
+        let link_id = ui.scope_id().with("sel_text_link");
+        let mut text_actions = super::text_toolbar::Actions::default();
+        let area = egui::Area::new(ui.scope_id().with(("sel_bar", &self.file.meta.id)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(bar.min)
+            .show(&ctx, |ui| {
+                ui.set_max_width(max_w);
+                lk.frame().show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if let Some(count) = layout.count {
+                            let galley = ui.painter().layout_no_wrap(
+                                count.to_string(),
+                                font(15.0, W::Semi),
+                                lk.ink,
+                            );
+                            let (rect, _) = ui.allocate_exact_size(
+                                vec2(galley.size().x + 16.0, lk.btn),
+                                Sense::hover(),
+                            );
+                            ui.painter().galley(
+                                rect.center() - galley.size() / 2.0,
+                                galley,
+                                lk.ink,
+                            );
+                        }
+                        for group in &layout.specific {
+                            separator(ui, lk);
+                            for entry in group {
+                                if let (true, Some(d)) = (is_text_item(entry.item), &text_draft) {
+                                    super::text_toolbar::text_item(
+                                        ui,
+                                        &mut self.text_icons,
+                                        d,
+                                        th,
+                                        lk,
+                                        Look::menu(th),
+                                        &palette,
+                                        page_scale,
+                                        link_id,
+                                        entry.item,
+                                        &mut text_actions,
+                                    );
+                                } else if let Some(c) = self.specific_button(ui, *entry, lk, th) {
+                                    command = Some(c);
+                                }
+                            }
+                        }
+                        separator(ui, lk);
+                        for entry in layout.common {
+                            if common_button(ui, &mut self.text_icons, entry, lk) {
+                                action = Some(Ok(entry.item));
+                            }
+                        }
+                        if let Some(item) =
+                            more_button(ui, &mut self.text_icons, &layout.more, lk, th)
+                        {
+                            action = Some(Err(item));
+                        }
+                    });
+                });
+            });
+        let measured = area.response.rect;
+        if (measured.size() - self.sel_bar_size).length() > 0.5 {
+            self.sel_bar_size = measured.size();
+            ctx.request_repaint();
+        }
+        self.sel_bar = Some(measured);
+        if let Some(command) = command {
+            self.apply_touch_command(command);
+            self.dirty = true;
+        }
+        self.apply_text_commands(&text_actions.commands);
+        match action {
+            Some(Ok(Item::Duplicate)) => self.duplicate_sel(),
+            Some(Ok(Item::Copy)) => self.pending_clipboard = Some(clipboard::ClipboardAction::Copy),
+            Some(Ok(Item::Cut)) => self.pending_clipboard = Some(clipboard::ClipboardAction::Cut),
+            Some(Ok(Item::Delete)) => self.delete_sel(),
+            Some(Err(MoreItem::Paste)) => {
+                self.pending_clipboard = Some(clipboard::ClipboardAction::Paste)
+            }
+            Some(Err(MoreItem::Lock | MoreItem::Unlock)) => self.lock_sel(),
+            Some(Err(MoreItem::ToFront)) => {
+                self.apply_touch_command(Command::Reorder { front: true })
+            }
+            Some(Err(MoreItem::ToBack)) => {
+                self.apply_touch_command(Command::Reorder { front: false })
+            }
+            Some(Err(MoreItem::Cover)) => self.cover_sel(),
+            Some(Err(MoreItem::LineStyle)) => {
+                let next = (self.sel_dash() + 1) % 4;
+                self.apply_touch_command(Command::Dash { kind: next });
+                self.dirty = true;
+            }
+            Some(Err(MoreItem::SaveBlock)) => self.pending_action = Some(EdAction::BlockGallery),
+            Some(Err(MoreItem::Comment)) => self.comment_selection(),
+            _ => {}
+        }
+    }
+
+    /// A selection-specific button. Returns a core command if one was chosen.
+    fn specific_button(
+        &mut self,
+        ui: &mut Ui,
+        entry: Entry<Item>,
+        lk: Look,
+        th: &Theme,
+    ) -> Option<Command> {
+        match entry.item {
+            Item::InkWidth => self.sel_width_button(ui, lk, th),
+            Item::Color => self.sel_color_button(ui, lk, th),
+            Item::ShapeFill => {
+                let filled = self.sel_filled();
+                let tip = if filled {
+                    "Füllung ändern oder entfernen"
+                } else {
+                    "Form füllen"
+                };
+                let resp = icon_button(
+                    ui,
+                    &mut self.text_icons,
+                    "mi_FormatColorFill",
+                    filled,
+                    lk,
+                    tip,
+                );
+                let line = self.sel_color();
+                let mut command = None;
+                // Fill color freely selectable (palette and custom colors); "Wie Linie" (like line) and "Keine" (none)
+                // as before.
+                let mut colors: Vec<i64> = Vec::new();
+                for c in self
+                    .palette
+                    .iter()
+                    .map(|c| *c as i32 as i64)
+                    .chain(self.custom_palette.iter().copied())
+                {
+                    if !colors.contains(&c) {
+                        colors.push(c);
+                    }
+                }
+                egui::Popup::menu(&resp).app_menu().show(|ui| {
+                    ui.label(RichText::new("Füllfarbe").color(th.muted));
+                    ui.horizontal(|ui| {
+                        if line.is_some() && ui.button("Wie Linie").clicked() {
+                            command = line.map(|c| Command::FillColor { color: c });
+                            ui.close();
+                        }
+                        if ui.add_enabled(filled, egui::Button::new("Keine")).clicked() {
+                            command = Some(Command::ToggleFill);
+                            ui.close();
+                        }
+                    });
+                    for row in colors.chunks(6) {
+                        ui.horizontal(|ui| {
+                            for &c in row {
+                                let (rect, dot) =
+                                    ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                                let col = ink::color(c, "");
+                                ui.painter().circle_filled(
+                                    rect.center(),
+                                    11.0,
+                                    Color32::from_rgb(col.r(), col.g(), col.b()),
+                                );
+                                ui.painter().circle_stroke(
+                                    rect.center(),
+                                    11.0,
+                                    Stroke::new(1.0, th.line2),
+                                );
+                                if dot.clicked() {
+                                    command = Some(Command::FillColor { color: c });
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
+                command
+            }
+            Item::AlignHandwriting => {
+                if icon_button(
+                    ui,
+                    &mut self.text_icons,
+                    "m_rotR",
+                    false,
+                    lk,
+                    "Handschrift ausrichten",
+                )
+                .clicked()
+                    && let Err(error) = self.begin_alignment()
+                {
+                    self.pending_toast = Some(error);
+                }
+                None
+            }
+            Item::DiagramAxes | Item::DiagramTidy | Item::DiagramCurve | Item::DiagramValues => {
+                let (icon, name) = match entry.item {
+                    Item::DiagramAxes => ("mi_Tune", "Achsen"),
+                    Item::DiagramTidy => ("mi_AutoFixHigh", "Glätten"),
+                    Item::DiagramCurve => ("mi_Gesture", "Ziehen"),
+                    _ => ("mi_MyLocation", "Werte"),
+                };
+                let on = (entry.item == Item::DiagramCurve
+                    && self.diagram.mode == super::diagram_ui::Mode::Curve)
+                    || (entry.item == Item::DiagramValues
+                        && self.diagram.mode == super::diagram_ui::Mode::Read);
+                let tip = match name {
+                    "Achsen" => "Achsen und Bereich",
+                    "Glätten" => "Diagramm glätten",
+                    "Ziehen" => "Kurve ziehen",
+                    _ => "Werte ablesen",
+                };
+                if icon_button(ui, &mut self.text_icons, icon, on, lk, tip).clicked()
+                    && let Some(dg) = self.active_diagram()
+                {
+                    self.diagram_action(name, &dg);
+                }
+                None
+            }
+            Item::TableEdit => {
+                if icon_button(
+                    ui,
+                    &mut self.text_icons,
+                    "mi_GridOn",
+                    false,
+                    lk,
+                    "Tabelle bearbeiten",
+                )
+                .clicked()
+                    && let Some(id) = self.sel.first().cloned()
+                    && let Err(error) = self.begin_inline_table(&id, Some((0, 0)))
+                {
+                    self.pending_toast = Some(error);
+                }
+                None
+            }
+            Item::ClipBackground => {
+                self.clip_background_button(ui, lk);
+                None
+            }
+            // Lock image: directly in the bar. Once locked it can no longer be selected, and the bar disappears.
+            Item::LockObject => {
+                if icon_button(ui, &mut self.text_icons, "mi_Lock", false, lk, "Sperren").clicked()
+                {
+                    self.lock_sel();
+                }
+                None
+            }
+            // Text formats exist only while writing (text bar).
+            _ => None,
+        }
+    }
+
+    /// Clip: remove or show the background (core `clip`). Highlighted while it is removed.
+    /// Grayed out without a stored original (the core then returns `enabled = false`, here additionally a missing
+    /// original file); hover (PC) and tap (tablet, no hover) state the reason. The button therefore stays
+    /// tappable and is only drawn faded.
+    fn clip_background_button(&mut self, ui: &mut Ui, lk: Look) {
+        let state = self.selected_clip_state().map(|(_, state)| state);
+        let reason = match state {
+            // An ordinary image becomes the original itself on the first removal.
+            Some(kritzel_core::clip::Background::NoOriginal) => None,
+            Some(state) => kritzel_core::clip::unavailable_reason(state),
+            None => Some("Bitte zuerst einen Ausschnitt auswählen."),
+        };
+        let cleared = state == Some(kritzel_core::clip::Background::Cleared);
+        let busy = self.clip_background_busy();
+        let tip = match (reason, busy, cleared) {
+            (Some(reason), _, _) => reason,
+            (None, true, _) => "Hintergrund wird entfernt …",
+            (None, false, true) => "Hintergrund zeigen",
+            (None, false, false) => "Hintergrund entfernen",
+        };
+        let ink = if reason.is_some() || busy {
+            lk.ink.gamma_multiply(0.38)
+        } else {
+            lk.ink
+        };
+        // Checkerboard = transparent: background removed.
+        let resp = button(ui, lk.btn, cleared, lk, tip, |p, r| {
+            let side = lk.icon * 0.8;
+            let frame = Rect::from_center_size(r.center(), vec2(side, side));
+            let cell = side / 4.0;
+            for row in 0..4 {
+                for col in 0..4 {
+                    if (row + col) % 2 == 0 {
+                        let min = frame.min + vec2(col as f32 * cell, row as f32 * cell);
+                        p.rect_filled(
+                            Rect::from_min_size(min, vec2(cell, cell)),
+                            0.0,
+                            ink.gamma_multiply(0.55),
+                        );
+                    }
+                }
+            }
+            p.rect_stroke(frame, 2.0, Stroke::new(1.5, ink), egui::StrokeKind::Middle);
+        });
+        if resp.clicked() {
+            let result = match reason {
+                Some(reason) => Err(reason.to_string()),
+                None => self.toggle_clip_background(ui.ctx()),
+            };
+            if let Err(error) = result {
+                self.pending_toast = Some(error);
+            }
+        }
+    }
+
+    /// Color dot: choose a pen bar color. One undo step.
+    fn sel_color_button(&mut self, ui: &mut Ui, lk: Look, th: &Theme) -> Option<Command> {
+        let color = self.sel_color()?;
+        let swatch = |c: i64| {
+            let col = ink::color(c, "");
+            Color32::from_rgb(col.r(), col.g(), col.b())
+        };
+        let resp = button(ui, lk.btn, false, lk, "Farbe ändern", |p, r| {
+            p.circle_filled(r.center(), lk.btn * 0.29, swatch(color));
+            p.circle_stroke(r.center(), lk.btn * 0.29, Stroke::new(1.0, lk.line));
+        });
+        let mut command = None;
+        // Chosen palette, followed by the first custom one (without duplicate colors if it is already chosen).
+        let mut colors: Vec<i64> =
+            Vec::with_capacity(self.palette.len() + self.custom_palette.len());
+        for c in self
+            .palette
+            .iter()
+            .map(|c| *c as i32 as i64)
+            .chain(self.custom_palette.iter().copied())
+        {
+            if !colors.contains(&c) {
+                colors.push(c);
+            }
+        }
+        egui::Popup::menu(&resp).app_menu().show(|ui| {
+            ui.label(RichText::new("Farbe").color(th.muted));
+            for row in colors.chunks(6) {
+                ui.horizontal(|ui| {
+                    for &c in row {
+                        let (rect, dot) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                        let chosen = (c as u32 & 0xFF_FFFF) == (color as u32 & 0xFF_FFFF);
+                        if chosen {
+                            ui.painter().circle_stroke(
+                                rect.center(),
+                                14.0,
+                                Stroke::new(2.0, th.acc),
+                            );
+                        }
+                        ui.painter().circle_filled(rect.center(), 11.0, swatch(c));
+                        ui.painter()
+                            .circle_stroke(rect.center(), 11.0, Stroke::new(1.0, th.line2));
+                        if dot.clicked() {
+                            command = Some(Command::Recolor { color: c });
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        command
+    }
+
+    /// Width from the same steps as for the pen (marker steps for the highlighter). One undo step.
+    fn sel_width_button(&mut self, ui: &mut Ui, lk: Look, th: &Theme) -> Option<Command> {
+        let (color, width, marker) = self.sel_ink()?;
+        let pen = if marker { "HIGHLIGHTER" } else { "" };
+        let label = if width.fract().abs() < 0.01 {
+            format!("{width:.0}")
+        } else {
+            format!("{width:.1}")
+        };
+        let resp = button(ui, lk.btn, false, lk, "Stärke ändern", |p, r| {
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(14.0, W::Semi),
+                lk.ink,
+            );
+        });
+        let mut command = None;
+        let steps: &[f64] = if marker { &MARKER_STEPS } else { &PEN_STEPS };
+        egui::Popup::menu(&resp).app_menu().show(|ui| {
+            ui.label(RichText::new("Stärke").color(th.muted));
+            for &step in steps {
+                let (rect, row) = ui.allocate_exact_size(
+                    vec2(ui.available_width().max(180.0), 32.0),
+                    Sense::click(),
+                );
+                if row.hovered() || (step - width).abs() < 0.01 {
+                    ui.painter().rect_filled(rect, 8.0, th.accc);
+                }
+                let y = rect.center().y;
+                let line = (step as f32).clamp(0.5, 18.0);
+                ui.painter().line_segment(
+                    [pos2(rect.left() + 12.0, y), pos2(rect.left() + 92.0, y)],
+                    Stroke::new(line, ink::color(color, pen)),
+                );
+                ui.painter().text(
+                    pos2(rect.right() - 12.0, y),
+                    Align2::RIGHT_CENTER,
+                    format!("{step} pt"),
+                    font(14.0, W::Regular),
+                    th.ink,
+                );
+                if row.clicked() {
+                    command = Some(Command::Width { width: step });
+                    ui.close();
+                }
+            }
+        });
+        command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draw the bar windowless and return its measured position.
+    fn draw(ed: &mut Editor) -> Option<Rect> {
+        let ctx = egui::Context::default();
+        let mut out = None;
+        for _ in 0..2 {
+            ed.sel_bar = Some(Rect::from_min_size(pos2(40.0, 40.0), ed.sel_bar_size));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.selection_bar_ui(ui, &Theme::LIGHT);
+                    out = ed.sel_bar;
+                },
+            );
+            output.textures_delta.clear();
+        }
+        out
+    }
+
+    #[test]
+    fn both_modes_draw_the_core_layout_and_measure_their_size() {
+        let mut ed = super::super::test_util::editor_with(
+            serde_json::json!([
+                {"t": "s", "id": "a", "pen": "BALLPOINT", "c": -16777216, "w": 2, "p": [10, 10, 0.5, 90, 90, 0.5]},
+                {"t": "i", "id": "b", "file": "x.png", "x": 0, "y": 0, "w": 10, "h": 10}
+            ]),
+            Tool::Hand,
+        );
+        let mut widths = vec![];
+        for top in [true, false] {
+            ed.selection_bar_top = top;
+            ed.sel = vec!["a".into()];
+            let ink = draw(&mut ed).expect("Leiste gezeichnet");
+            assert_eq!(ink.size(), ed.sel_bar_size, "gemessene Grösse gemerkt");
+            ed.sel = vec!["a".into(), "b".into()];
+            let mixed = draw(&mut ed).unwrap();
+            assert!(
+                mixed.width() < ink.width(),
+                "Strich + Bild: ohne Stärke, Farbe und Ausrichten schmaler"
+            );
+            widths.push(ink.width());
+        }
+        assert!(widths[1] < widths[0], "an der Auswahl kompakter als oben");
+    }
+
+    /// Format several text boxes together: one command, all boxes, one undo step.
+    #[test]
+    fn several_text_boxes_take_one_format_together() {
+        use kritzel_core::text::command::{StyleFlag, TextCommand};
+        use kritzel_core::text::history::ChangeKind;
+        let mut ed = super::super::test_util::editor_with(
+            serde_json::json!([
+                {"t": "x", "id": "a", "text": "Eins", "x": 20, "y": 30, "size": 20, "c": -16777216},
+                {"t": "x", "id": "b", "text": "Zwei", "x": 20, "y": 90, "size": 20, "c": -16777216}
+            ]),
+            Tool::Hand,
+        );
+        ed.sel = vec!["a".into(), "b".into()];
+        assert!(
+            draw(&mut ed).is_some(),
+            "Leiste mit Textformaten gezeichnet"
+        );
+        let undo = ed.undo.len();
+        ed.apply_text_commands(&[(TextCommand::Toggle(StyleFlag::Bold), ChangeKind::Other)]);
+        for e in ed.elements() {
+            let Element::Text(t) = e else { panic!() };
+            let f = kritzel_core::text::TextFormat::read(t);
+            assert!(f.runs.iter().all(|r| r.style.b), "{} fett", t.text);
+        }
+        assert_eq!(ed.undo.len(), undo + 1);
+        // Dragging the size handle: many commands, one step.
+        for size in [22.0, 24.0, 26.0] {
+            ed.apply_text_commands(&[(TextCommand::Size(size), ChangeKind::Drag)]);
+        }
+        ed.apply_text_commands(&[]);
+        assert_eq!(ed.undo.len(), undo + 2);
+        assert!(
+            ed.elements()
+                .iter()
+                .all(|e| matches!(e, Element::Text(t) if t.size == 26.0))
+        );
+    }
+
+    /// Android actions under "Mehr" (more): cover puts tape over the selection, line style cycles.
+    #[test]
+    fn cover_and_line_style_from_the_more_menu() {
+        let mut ed = super::super::test_util::editor_with(
+            serde_json::json!([
+                {"t": "s", "id": "a", "pen": "BALLPOINT", "c": -16777216, "w": 2, "p": [100, 100, 0.5, 200, 140, 0.5]}
+            ]),
+            Tool::Hand,
+        );
+        ed.sel = vec!["a".into()];
+        ed.cover_sel();
+        let page = ed.page_ref().id.clone();
+        let covers = ed.file.study_data().unwrap().covers(&page);
+        assert_eq!(covers.len(), 1, "Klebeband über der Auswahl");
+        let b = covers[0].bounds();
+        assert!(b.l <= 100.0 && b.r >= 200.0 && b.t <= 100.0 && b.b >= 140.0);
+        assert_eq!(ed.sel_dash(), 0);
+        for expected in [1, 2, 3, 0] {
+            let next = (ed.sel_dash() + 1) % 4;
+            ed.apply_touch_command(Command::Dash { kind: next });
+            assert_eq!(ed.sel_dash(), expected);
+        }
+    }
+
+    /// Diagram selected: its tools in the selection bar, no second diagram bar.
+    #[test]
+    fn a_selected_diagram_uses_the_selection_bar() {
+        let mut ed = super::super::test_util::editor_with(
+            serde_json::json!([{"t": "g", "id": "g", "x": 50, "y": 50, "w": 200, "h": 150}]),
+            Tool::Hand,
+        );
+        assert!(
+            ed.diagram_bar_visible(),
+            "ohne Auswahl die Seitenleiste fürs Diagramm"
+        );
+        ed.sel = vec!["g".into()];
+        assert!(!ed.diagram_bar_visible());
+        let items: Vec<Item> = ed.sel_layout().items().map(|e| e.item).collect();
+        assert!(items.contains(&Item::DiagramAxes) && items.contains(&Item::DiagramValues));
+        assert!(draw(&mut ed).is_some());
+    }
+
+    #[test]
+    fn the_bar_hides_while_settings_block_input() {
+        let mut ed = super::super::test_util::editor_with(
+            serde_json::json!([{"t": "s", "id": "a", "pen": "BALLPOINT", "c": 0, "w": 2, "p": [0, 0, 0.5, 9, 9, 0.5]}]),
+            Tool::Hand,
+        );
+        ed.sel = vec!["a".into()];
+        ed.input_blocked = true;
+        assert_eq!(draw(&mut ed), None);
+    }
+
+    /// Example notebook for trying out the selection bar: one group per selection kind.
+    /// `cargo test -p kritzel-desktop --lib example_notebook_selection_bar -- --ignored`,
+    /// stored under `claude/beispiele/auswahlleiste/`.
+    #[test]
+    #[ignore]
+    fn example_notebook_selection_bar() {
+        use kritzel_core::model::{DocMeta, Page};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/auswahlleiste");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ink = -14540254;
+        let label = |id: &str, text: &str, y: f64| serde_json::json!({"t": "x", "id": id, "text": text, "x": 40, "y": y, "size": 15, "c": -9079435});
+        // Handwriting "Hallo" as simple arcs, below it shapes and a text box.
+        let wave = |id: &str, x0: f64, y0: f64| {
+            let p: Vec<f64> = (0..=24)
+                .flat_map(|i| {
+                    let t = i as f64 / 24.0;
+                    [
+                        x0 + t * 60.0,
+                        y0 - (t * std::f64::consts::TAU).sin() * 12.0,
+                        0.5,
+                    ]
+                })
+                .collect();
+            serde_json::json!({"t": "s", "id": id, "pen": "BALLPOINT", "c": ink, "w": 2, "p": p})
+        };
+        let elements = serde_json::json!([
+            label("l1", "1. Handschrift auswählen: Stärke, Farbe | Handschrift ausrichten", 40.0),
+            wave("s1", 40.0, 110.0),
+            wave("s2", 110.0, 112.0),
+            wave("s3", 180.0, 114.0),
+            label("l2", "2. Rechteck auswählen: zusätzlich „Form füllen“", 170.0),
+            {"t": "f", "id": "f1", "k": "RECT", "pen": "BALLPOINT", "c": -16776961, "w": 3, "p": [40, 200, 200, 280]},
+            {"t": "f", "id": "f2", "k": "LINE", "pen": "BALLPOINT", "c": -65536, "w": 3, "p": [240, 200, 400, 280]},
+            label("l3", "3. Rechteck + Linie: Füllen verschwindet (gilt nicht für alle)", 310.0),
+            label("l4", "4. Textfeld auswählen: Text-Leiste wie beim Schreiben. Ecken: ganzes Feld grösser; Seiten, oben, unten: nur mehr Platz", 360.0),
+            {"t": "x", "id": "x1", "text": "Ein Textfeld", "x": 40, "y": 400, "size": 22, "c": ink},
+            label("l5", "5. Alles auswählen (Lasso): nur der gemeinsame Teil rechts", 470.0),
+            label(
+                "l6",
+                "6. Einstellung „Lasso wählt aus“: Ganz, Zur Hälfte oder Berührt, dann die Wellen oben halb umfahren",
+                520.0,
+            ),
+        ]);
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-auswahlleiste",
+            "title": "Beispiel: Auswahlleiste",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        file.pages.insert(
+            "p1".into(),
+            Page {
+                elements: serde_json::from_value(elements).unwrap(),
+                ..Default::default()
+            },
+        );
+        let path = dir.join("Beispiel Auswahlleiste.kritzel");
+        kritzel_core::storage::save_archive(&file, &path).unwrap();
+        let back = kritzel_core::storage::read_archive(&path).unwrap();
+        assert!(
+            back.pages["p1"]
+                .elements
+                .iter()
+                .all(|e| !matches!(e, Element::Unknown(_)))
+        );
+    }
+
+    /// Clip selected: the "Hintergrund" (background) button is in the bar (top and at the selection); an
+    /// ordinary image shows it grayed out.
+    #[test]
+    fn a_selected_clip_offers_its_background_in_the_bar() {
+        let bytes = std::sync::Arc::new(
+            include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec(),
+        );
+        let clip =
+            kritzel_core::pdf::clip_page_choice(bytes, 0, [0.06, 0.35, 0.4, 0.54], true).unwrap();
+        let mut ed = super::super::test_util::editor_with(
+            serde_json::json!([{"t": "i", "id": "foto", "file": "x.png", "x": 0, "y": 0, "w": 10, "h": 10}]),
+            Tool::Hand,
+        );
+        ed.paste_clipboard(&clip, None).unwrap();
+        let entry = |ed: &Editor| {
+            ed.sel_layout()
+                .items()
+                .find(|e| e.item == Item::ClipBackground)
+        };
+        assert_eq!(entry(&ed).map(|e| e.enabled), Some(true));
+        for top in [true, false] {
+            ed.selection_bar_top = top;
+            assert!(draw(&mut ed).is_some());
+        }
+        ed.sel = vec!["foto".into()];
+        assert_eq!(entry(&ed).map(|e| e.enabled), Some(true));
+        assert!(draw(&mut ed).is_some());
+    }
+}

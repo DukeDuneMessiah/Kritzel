@@ -1,0 +1,30 @@
+[package]
+name = "kritzel-core"
+version = "0.1.0"
+edition = "2021"
+description = "Kritzel-Kern: Datenmodell, .kritzel-Format, Geometrie, Aufgaben-Ausschnitt und Konflikte"
+publish = false
+
+[features]
+pdf = ["dep:hayro", "dep:kurbo", "dep:png", "dep:flate2"]
+ink-calibration = []
+# OneNote import (`onenote::read`): reads `.one` sections. onenote_parser is MPL-2.0 and only a dependency.
+onenote = ["dep:onenote_parser", "dep:typed-path"]
+# Example files for tests of dependent crates.
+test-data = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+roxmltree = "0.21"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+hayro = { version = "=0.7.1", optional = true, features = ["embed-fonts"] }
+kurbo = { version = "0.13", optional = true }
+png = { version = "0.18", optional = true }
+flate2 = { version = "1", optional = true }
+onenote_parser = { version = "2.1", default-features = false, optional = true }
+typed-path = { version = "0.12", optional = true }
+i_overlay = "9"
+i_triangle = "0.51"
+

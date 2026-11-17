@@ -1,0 +1,34 @@
+name: Native Rust-App
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['kritzel-desktop/**', 'kritzel-core/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['kritzel-desktop/**', 'kritzel-core/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: swatinem/rust-cache@v2
+      - run: cargo fmt -p kritzel-desktop --check
+      - run: cargo clippy -p kritzel-desktop --all-targets -- -D warnings
+      - run: cargo test -p kritzel-desktop
+      - run: cargo build --release -p kritzel-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kritzel-nativ-${{ matrix.os }}
+          path: |
+            target/release/kritzel-desktop
+            target/release/kritzel-desktop.exe

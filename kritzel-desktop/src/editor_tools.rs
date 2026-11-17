@@ -1,0 +1,1524 @@
+//! Desktop interaction state for tools and dragged shapes. Outlines come from the core. Text: `editor_text.rs`.
+
+use super::{Editor, Tool};
+use crate::{render, theme::Theme};
+use eframe::egui::{self, Color32, Sense, vec2};
+use kritzel_core::{model::Element, shapes::shape_from_drag};
+
+/// Android's ShapeChoice order and menu labels (EditorToolbar.kt).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ShapeChoice {
+    Line,
+    Arrow,
+    DoubleArrow,
+    Rect,
+    Ellipse,
+    Triangle,
+    Diamond,
+    Star,
+    /// Math shape from `kritzel_core::geom::MATH_KINDS` (root, sum, integral …).
+    Math(&'static str),
+}
+
+impl ShapeChoice {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Line => "LINE",
+            Self::Arrow => "ARROW",
+            Self::DoubleArrow => "DOUBLE_ARROW",
+            Self::Rect => "RECT",
+            Self::Ellipse => "ELLIPSE",
+            Self::Triangle => "TRIANGLE",
+            Self::Diamond => "DIAMOND",
+            Self::Star => "STAR",
+            Self::Math(kind) => kind,
+        }
+    }
+
+    /// Math shapes with German names, in the core's order.
+    pub(super) fn math() -> impl Iterator<Item = (Self, &'static str)> {
+        kritzel_core::geom::MATH_KINDS
+            .iter()
+            .map(|(kind, name)| (Self::Math(kind), *name))
+    }
+
+    /// Line, arrow or double arrow.
+    pub(super) fn is_line(self) -> bool {
+        matches!(self, Self::Line | Self::Arrow | Self::DoubleArrow)
+    }
+
+    /// Shapes that are drawn out via a frame and whose dragged corner snaps, without the square lock.
+    fn snaps_box(self) -> bool {
+        matches!(
+            self,
+            Self::Ellipse | Self::Triangle | Self::Diamond | Self::Star
+        )
+    }
+
+    /// All shapes that snap while being drawn out (except lines).
+    fn snaps_frame(self) -> bool {
+        self == Self::Rect || self.snaps_box()
+    }
+
+    pub(super) const ALL: [(Self, &'static str); 8] = [
+        (Self::Line, "Line"),
+        (Self::Arrow, "Arrow"),
+        (Self::DoubleArrow, "Double_arrow"),
+        (Self::Rect, "Rect"),
+        (Self::Ellipse, "Ellipse"),
+        (Self::Triangle, "Triangle"),
+        (Self::Diamond, "Diamond"),
+        (Self::Star, "Star"),
+    ];
+}
+
+pub(super) struct ShapeDraft {
+    pub(super) choice: ShapeChoice,
+    pub(super) start: (f64, f64),
+    pub(super) end: (f64, f64),
+    /// Start and end after snapping to other lines (only lines and arrows).
+    pub(super) snapped: Option<[f64; 4]>,
+    pen: &'static str,
+    color: i64,
+    width: f64,
+}
+
+impl ShapeDraft {
+    pub(super) fn element(&self, id: String) -> Option<Element> {
+        let (start, end) = match self.snapped {
+            Some(c) => ((c[0], c[1]), (c[2], c[3])),
+            None => (self.start, self.end),
+        };
+        shape_from_drag(
+            self.choice.kind(),
+            start,
+            end,
+            &id,
+            self.pen,
+            self.color,
+            self.width,
+        )
+    }
+}
+
+impl Editor {
+    pub(super) fn select_tool(&mut self, tool: Tool) {
+        self.cancel_object_touch();
+        self.finish_pending_dot();
+        self.finish_erase();
+        if tool != Tool::Text {
+            self.finish_text();
+        }
+        if let Tool::Pen(pen) = self.tool {
+            self.shape_pen = pen;
+        }
+        if self.tool != tool && !(matches!(self.tool, Tool::Pen(_)) && matches!(tool, Tool::Pen(_)))
+        {
+            self.previous_tool = self.tool;
+        }
+        self.tool = tool;
+        self.alignment = None;
+        self.study.covering = false;
+        self.study.clear_selection();
+        self.live = None;
+        self.cancel_shape_hold();
+        self.shape_draft = None;
+        self.text_tap = None;
+        self.shape_menu = false;
+        self.width_menu = false;
+        self.erasing = false;
+        self.pan_from = None;
+        self.lasso = None;
+        self.drag_sel = None;
+        self.sel.clear();
+        self.pinch_selection.clear();
+        self.sel_bar = None;
+    }
+
+    /// Snap radius in page points for `base` screen points (per setting `snapRadius`); 0 if snapping is off.
+    pub(super) fn snap_radius_at(&self, base: f64) -> f64 {
+        if !self.snap_enabled {
+            return 0.0;
+        }
+        base * self.snap_radius.clamp(4.0, 40.0) / 16.0 / self.zoom.max(0.01) as f64
+    }
+
+    pub(super) fn begin_shape(&mut self, x: f64, y: f64) {
+        if self.tool != Tool::Shape || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        self.sel.clear();
+        self.sel_bar = None;
+        // Lines and arrows snap to other lines (ends, body, 90°); the scene applies to this drawing.
+        // Rectangles, triangles, ellipses, diamonds and stars snap with the dragged corner of their frame to edges and
+        // corners.
+        self.snap_hint = None;
+        self.shape_scene = (self.snap_enabled
+            && (self.shape_choice.is_line() || self.shape_choice.snaps_frame()))
+        .then(|| kritzel_core::snap::Scene::new(self.elements()).with_grid(self.snap_grid));
+        // The start snaps to the grid (if set); it snaps to other shapes while dragging.
+        let start = self
+            .shape_scene
+            .as_ref()
+            .map_or((x, y), |scene| scene.grid_point(x, y));
+        self.shape_draft = Some(ShapeDraft {
+            choice: self.shape_choice,
+            start,
+            end: (x, y),
+            snapped: None,
+            pen: self.pen_name(),
+            color: self.color() as i32 as i64,
+            width: self.width() * self.page_scale(),
+        });
+    }
+
+    pub(super) fn update_shape(&mut self, x: f64, y: f64) {
+        let radius = self.snap_radius_at(16.0);
+        if let Some(draft) = &mut self.shape_draft {
+            draft.end = (x, y);
+            draft.snapped = None;
+            self.snap_hint = None;
+            if let Some(scene) = &self.shape_scene
+                && draft.choice.snaps_box()
+            {
+                if let Some(((ex, ey), hint)) = scene.refine_drag_box(draft.start, (x, y), radius) {
+                    draft.snapped = Some([draft.start.0, draft.start.1, ex, ey]);
+                    self.snap_hint = Some(hint);
+                }
+            } else if let Some(scene) = &self.shape_scene {
+                let ctrl = [draft.start.0, draft.start.1, x, y];
+                if let Ok((out, hint)) =
+                    scene.refine_hint(draft.choice.kind(), &ctrl, radius, None, 1, false)
+                {
+                    // Lines always return their end points, rectangles only if something snapped.
+                    if draft.choice.is_line() || out != ctrl {
+                        draft.snapped = Some([out[0], out[1], out[2], out[3]]);
+                    }
+                    self.snap_hint = (hint != Default::default()).then_some(hint);
+                }
+            }
+        }
+    }
+
+    pub(super) fn finish_shape(&mut self, x: f64, y: f64) {
+        self.update_shape(x, y);
+        self.snap_hint = None;
+        let Some(draft) = self.shape_draft.take() else {
+            return;
+        };
+        let Some(mut element) = draft.element(String::new()) else {
+            return;
+        };
+        self.next_id += 1;
+        let id = format!("f{}-{}", super::now_ms(), self.next_id);
+        element.set_id(id.clone());
+        self.snapshot();
+        self.elements_mut().push(element);
+        self.sel = vec![id];
+    }
+
+    pub(super) fn shape_popup(&mut self, response: &egui::Response, th: &Theme) {
+        let mut chosen = None;
+        egui::Popup::from_response(response)
+            .open_bool(&mut self.shape_menu)
+            .frame(
+                egui::Frame::popup(&response.ctx.style_of(if th.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                }))
+                .fill(if th.dark {
+                    Color32::from_rgb(34, 31, 38)
+                } else {
+                    Color32::from_rgb(243, 237, 247)
+                })
+                .corner_radius(8),
+            )
+            .show(|ui| {
+                ui.set_min_width(160.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (choice, label) in ShapeChoice::ALL {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(160.0, 48.0), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, th.accc);
+                    }
+                    let draft = ShapeDraft {
+                        choice,
+                        start: (4.0, 8.0),
+                        end: (28.0, 28.0),
+                        pen: "BALLPOINT",
+                        color: i32::from_be_bytes([th.ink.a(), th.ink.r(), th.ink.g(), th.ink.b()])
+                            as i64,
+                        width: 1.8,
+                        snapped: None,
+                    };
+                    if let Some(element) = draft.element(String::new()) {
+                        let origin = rect.min;
+                        ui.painter().add(render::element(
+                            &element,
+                            1.0,
+                            &|x, y| origin + vec2(x, y),
+                            ui.painter(),
+                            &self.textures,
+                        ));
+                    }
+                    ui.painter().text(
+                        rect.left_center() + vec2(40.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        crate::theme::font(15.0, crate::theme::W::Medium),
+                        th.ink,
+                    );
+                    if resp.on_hover_text(label).clicked() {
+                        chosen = Some(choice);
+                        ui.close();
+                    }
+                }
+                // Math shapes as a tile grid: drag a frame, the sign fills it.
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Mathe")
+                        .font(crate::theme::font(12.5, crate::theme::W::Semi))
+                        .color(th.muted),
+                );
+                ui.add_space(2.0);
+                let math: Vec<_> = ShapeChoice::math().collect();
+                for row in math.chunks(3) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for &(choice, label) in row {
+                            let (rect, resp) =
+                                ui.allocate_exact_size(vec2(50.0, 46.0), Sense::click());
+                            if resp.hovered() || self.shape_choice == choice {
+                                ui.painter().rect_filled(rect, 6.0, th.accc);
+                            }
+                            let draft = ShapeDraft {
+                                choice,
+                                start: (14.0, 9.0),
+                                end: (36.0, 37.0),
+                                pen: "BALLPOINT",
+                                color: i32::from_be_bytes([
+                                    th.ink.a(),
+                                    th.ink.r(),
+                                    th.ink.g(),
+                                    th.ink.b(),
+                                ]) as i64,
+                                width: 1.8,
+                                snapped: None,
+                            };
+                            if let Some(element) = draft.element(String::new()) {
+                                let origin = rect.min;
+                                ui.painter().add(render::element(
+                                    &element,
+                                    1.0,
+                                    &|x, y| origin + vec2(x, y),
+                                    ui.painter(),
+                                    &self.textures,
+                                ));
+                            }
+                            if resp.on_hover_text(label).clicked() {
+                                chosen = Some(choice);
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            });
+        if let Some(choice) = chosen {
+            self.shape_choice = choice;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::{Editor, Tool};
+    use eframe::egui::Rect;
+    use kritzel_core::{DocMeta, KritzelFile, model::Element};
+
+    fn editor() -> Editor {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "test", "title": "Tools", "pages": [
+                {"id": "p1", "w": 600, "h": 800, "tpl": "BLANK"},
+                {"id": "p2", "w": 600, "h": 800, "tpl": "BLANK"}
+            ]
+        }))
+        .unwrap();
+        Editor::new(KritzelFile::new(meta), None)
+    }
+
+    fn shape(editor: &Editor) -> &kritzel_core::model::Shape {
+        let Element::Shape(shape) = &editor.elements()[0] else {
+            panic!("expected shape")
+        };
+        shape
+    }
+
+    #[test]
+    fn a_second_line_snaps_to_90_degrees_and_to_the_first_line() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Line;
+        ed.zoom = 1.0;
+        // First line horizontal.
+        ed.begin_shape(0.0, 100.0);
+        ed.finish_shape(200.0, 100.0);
+        assert_eq!(shape(&ed).k, "LINE");
+        // Second line from the middle of the first, almost vertically down (87.7°): becomes exactly vertical.
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Line;
+        ed.begin_shape(100.0, 100.0);
+        ed.update_shape(104.0, 180.0);
+        let draft = ed.shape_draft.as_ref().unwrap();
+        let snapped = draft.snapped.expect("eingerastet");
+        assert!(
+            (snapped[2] - snapped[0]).abs() < 1e-6,
+            "senkrecht: {snapped:?}"
+        );
+        ed.finish_shape(104.0, 180.0);
+        let Element::Shape(second) = &ed.elements()[1] else {
+            panic!("zweite Linie")
+        };
+        assert!((second.p[2] - second.p[0]).abs() < 1e-6);
+        // Rectangles far from edges are not touched.
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(10.0, 10.0);
+        ed.update_shape(70.0, 60.0);
+        assert!(ed.shape_draft.as_ref().unwrap().snapped.is_none());
+        assert!(ed.snap_hint.is_none());
+    }
+
+    #[test]
+    fn a_rectangle_corner_snaps_to_an_edge_and_reports_the_guide() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.zoom = 1.0;
+        ed.begin_shape(100.0, 100.0);
+        ed.finish_shape(200.0, 160.0);
+        assert!(ed.snap_hint.is_none());
+        // Second rectangle: right corner just next to the right edge (x = 200).
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        ed.update_shape(204.0, 60.0);
+        let snapped = ed
+            .shape_draft
+            .as_ref()
+            .unwrap()
+            .snapped
+            .expect("eingerastet");
+        assert_eq!((snapped[2], snapped[3]), (200.0, 60.0));
+        assert_eq!(ed.snap_hint.unwrap().guide_x, Some(200.0));
+        ed.finish_shape(204.0, 60.0);
+        assert!(ed.snap_hint.is_none());
+        let Element::Shape(second) = &ed.elements()[1] else {
+            panic!("zweites Rechteck")
+        };
+        assert_eq!(second.p[2], 200.0);
+    }
+
+    #[test]
+    fn triangle_and_ellipse_snap_their_frame_corner_without_squaring() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.zoom = 1.0;
+        ed.begin_shape(100.0, 100.0);
+        ed.finish_shape(200.0, 160.0);
+        for choice in [ShapeChoice::Triangle, ShapeChoice::Ellipse] {
+            ed.select_tool(Tool::Shape);
+            ed.shape_choice = choice;
+            ed.begin_shape(20.0, 20.0);
+            ed.update_shape(197.0, 90.0);
+            let draft = ed.shape_draft.as_ref().unwrap();
+            let snapped = draft.snapped.expect("eingerastet");
+            assert_eq!((snapped[2], snapped[3]), (200.0, 90.0));
+            assert_eq!(ed.snap_hint.unwrap().guide_x, Some(200.0));
+            // Far away from all edges: nothing.
+            ed.update_shape(60.0, 70.0);
+            assert!(ed.shape_draft.as_ref().unwrap().snapped.is_none());
+            assert!(ed.snap_hint.is_none());
+            ed.select_tool(Tool::Shape);
+        }
+    }
+
+    #[test]
+    fn snapping_can_be_switched_off_and_follows_radius_and_grid() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.zoom = 1.0;
+        ed.begin_shape(100.0, 100.0);
+        ed.finish_shape(200.0, 160.0);
+        // Off: no snapping, no guide line, and no square or equal-size constraint either.
+        ed.snap_enabled = false;
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        ed.update_shape(204.0, 60.0);
+        assert!(ed.shape_draft.as_ref().unwrap().snapped.is_none());
+        assert!(ed.snap_hint.is_none());
+        assert_eq!(ed.snap_radius_at(16.0), 0.0);
+        ed.select_tool(Tool::Shape);
+        // On, but tiny radius: 4 screen points no longer pull in at a distance of 4 points.
+        ed.snap_enabled = true;
+        ed.snap_radius = 4.0;
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        ed.update_shape(204.0, 60.0);
+        assert!(ed.shape_draft.as_ref().unwrap().snapped.is_none());
+        ed.select_tool(Tool::Shape);
+        // Grid 10: start and corner land on the grid.
+        ed.snap_radius = 16.0;
+        ed.snap_grid = 10.0;
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(23.0, 18.0);
+        ed.update_shape(81.0, 118.0);
+        let snapped = ed.shape_draft.as_ref().unwrap().snapped.expect("Raster");
+        assert_eq!(snapped, [20.0, 20.0, 80.0, 120.0]);
+    }
+
+    #[test]
+    fn shape_preview_commits_once_with_style_and_undo_redo() {
+        let mut ed = editor();
+        ed.pen_color = 0xFFE5384D;
+        ed.pen_w = 3.0;
+        ed.select_tool(Tool::Shape);
+        ed.begin_shape(80.0, 100.0);
+        ed.update_shape(20.0, 40.0);
+        assert!(ed.shape_draft.is_some());
+        assert!(ed.elements().is_empty());
+        assert!(!ed.dirty);
+        assert!(ed.undo.is_empty());
+        ed.finish_shape(10.0, 30.0);
+        assert_eq!(shape(&ed).k, "RECT");
+        assert_eq!(shape(&ed).p, vec![10.0, 30.0, 80.0, 100.0]);
+        assert_eq!(shape(&ed).c, 0xFFE5384Du32 as i32 as i64);
+        assert_eq!(shape(&ed).w, 3.0);
+        assert!(ed.dirty);
+        let committed = ed.elements().to_vec();
+        ed.finish_shape(10.0, 30.0);
+        assert_eq!(ed.elements(), committed);
+        assert_eq!(ed.undo.len(), 1);
+        ed.do_undo();
+        assert!(ed.elements().is_empty());
+        ed.do_redo();
+        assert_eq!(ed.elements(), committed);
+    }
+
+    #[test]
+    fn ellipse_and_triangle_use_archive_control_points() {
+        for (choice, kind, points) in [
+            (
+                ShapeChoice::Ellipse,
+                "ELLIPSE",
+                vec![40.0, 60.0, 70.0, 60.0, 40.0, 100.0],
+            ),
+            (
+                ShapeChoice::Triangle,
+                "POLY",
+                vec![40.0, 20.0, 70.0, 100.0, 10.0, 100.0],
+            ),
+        ] {
+            let mut ed = editor();
+            ed.select_tool(Tool::Shape);
+            ed.shape_choice = choice;
+            ed.begin_shape(70.0, 100.0);
+            ed.finish_shape(10.0, 20.0);
+            assert_eq!(shape(&ed).k, kind);
+            assert_eq!(shape(&ed).p, points);
+        }
+    }
+
+    #[test]
+    fn arrows_keep_drag_direction_and_marker_style() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Pen("HIGHLIGHTER"));
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Arrow;
+        ed.begin_shape(100.0, 90.0);
+        ed.finish_shape(20.0, 10.0);
+        assert_eq!(shape(&ed).k, "ARROW");
+        // Exactly 45° (lines snap to 0/45/90°): same position up to rounding.
+        let p = &shape(&ed).p;
+        assert_eq!((p[0], p[1]), (100.0, 90.0));
+        assert!(
+            (p[2] - 20.0).abs() < 1e-9 && (p[3] - 10.0).abs() < 1e-9,
+            "{p:?}"
+        );
+        assert_eq!(shape(&ed).pen, "HIGHLIGHTER");
+        assert_eq!(shape(&ed).w, 14.0);
+    }
+
+    #[test]
+    fn tiny_or_nonfinite_shape_gestures_leave_history_untouched() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        for (x, y) in [(11.0, 11.0), (f64::NAN, 90.0), (f64::INFINITY, 90.0)] {
+            ed.begin_shape(10.0, 10.0);
+            ed.finish_shape(x, y);
+        }
+        ed.shape_choice = ShapeChoice::Ellipse;
+        ed.begin_shape(10.0, 10.0);
+        ed.finish_shape(11.0, 100.0);
+        assert!(ed.elements().is_empty());
+        assert!(ed.undo.is_empty());
+        assert!(!ed.dirty);
+    }
+
+    #[test]
+    fn tool_and_page_changes_cancel_shape_drafts() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.begin_shape(10.0, 10.0);
+        ed.select_tool(Tool::Text);
+        ed.finish_shape(100.0, 100.0);
+        assert!(ed.elements().is_empty());
+        ed.select_tool(Tool::Shape);
+        ed.begin_shape(10.0, 10.0);
+        ed.go(1);
+        ed.finish_shape(100.0, 100.0);
+        assert!(ed.elements().is_empty());
+        assert!(ed.file.pages["p1"].elements.is_empty());
+    }
+
+    #[test]
+    fn all_shape_choices_roundtrip_through_core() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        for (choice, kind) in [
+            (ShapeChoice::Line, "LINE"),
+            (ShapeChoice::Arrow, "ARROW"),
+            (ShapeChoice::DoubleArrow, "DOUBLE_ARROW"),
+            (ShapeChoice::Rect, "RECT"),
+            (ShapeChoice::Ellipse, "ELLIPSE"),
+            (ShapeChoice::Triangle, "POLY"),
+            (ShapeChoice::Diamond, "DIAMOND"),
+            (ShapeChoice::Star, "STAR"),
+        ] {
+            ed.shape_choice = choice;
+            ed.begin_shape(10.0, 20.0);
+            ed.finish_shape(70.0, 100.0);
+            let Element::Shape(shape) = ed.elements().last().unwrap() else {
+                panic!("expected shape")
+            };
+            assert_eq!(shape.k, kind);
+            assert!(shape.f.is_none());
+        }
+        let reopened = KritzelFile::read(&ed.file.write().unwrap()).unwrap();
+        assert_eq!(reopened.pages["p1"].elements, ed.elements());
+        let ids: std::collections::HashSet<_> =
+            ed.elements().iter().filter_map(Element::id).collect();
+        assert_eq!(ids.len(), 8);
+    }
+
+    #[test]
+    fn page_change_commits_inline_text_on_original_page() {
+        let mut ed = editor();
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Pending".into();
+        ed.go(1);
+        ed.finish_text();
+        assert!(ed.text_edit.is_none());
+        assert!(ed.elements().is_empty());
+        let Element::Text(text) = &ed.file.pages["p1"].elements[0] else {
+            panic!("expected text")
+        };
+        assert_eq!(text.text, "Pending");
+        assert!(ed.dirty);
+    }
+
+    #[test]
+    fn text_hit_testing_edits_topmost_text() {
+        let mut ed = editor();
+        for (id, text) in [("lower", "Below"), ("upper", "Above")] {
+            ed.elements_mut().push(
+                serde_json::from_value(serde_json::json!({
+                    "t":"x", "id":id, "x":20, "y":30, "text":text, "size":16, "c":-16777216
+                }))
+                .unwrap(),
+            );
+        }
+        ed.open_text(21.0, 31.0);
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.id, "upper");
+        ed.text_edit.as_mut().unwrap().value.size = 40.0;
+        ed.finish_text();
+        let Element::Text(lower) = &ed.elements()[0] else {
+            panic!("expected text")
+        };
+        let Element::Text(upper) = &ed.elements()[1] else {
+            panic!("expected text")
+        };
+        assert_eq!(lower.size, 16.0);
+        assert_eq!(upper.size, 40.0);
+    }
+
+    #[test]
+    fn text_creation_roundtrips_through_core_and_undo_redo() {
+        let mut ed = editor();
+        ed.open_text(25.0, 35.0);
+        let draft = ed.text_edit.as_mut().unwrap();
+        draft.value.text = "Grüsse 👋\n  zweite Zeile  ".into();
+        draft.value.size = 28.0;
+        draft.value.c = 0xFF2F6BFFu32 as i32 as i64;
+        ed.finish_text();
+        let Element::Text(text) = &ed.elements()[0] else {
+            panic!("expected text")
+        };
+        assert_eq!((text.x, text.y, text.size), (25.0, 35.0, 28.0));
+        assert_eq!(text.text, "Grüsse 👋\n  zweite Zeile  ");
+        assert_eq!(text.c, 0xFF2F6BFFu32 as i32 as i64);
+        assert!(!text.id.is_empty());
+        let committed = ed.elements().to_vec();
+        let reopened = KritzelFile::read(&ed.file.write().unwrap()).unwrap();
+        assert_eq!(reopened.pages["p1"].elements, committed);
+        ed.do_undo();
+        assert!(ed.elements().is_empty());
+        ed.do_redo();
+        assert_eq!(ed.elements(), committed);
+        ed.open_text(300.0, 400.0);
+        let draft = ed.text_edit.as_ref().unwrap();
+        assert_eq!(draft.value.size, 28.0);
+        assert_eq!(draft.value.c, 0xFF2F6BFFu32 as i32 as i64);
+    }
+
+    #[test]
+    fn text_edit_preserves_identity_position_and_unknown_fields() {
+        let mut ed = editor();
+        ed.elements_mut().push(
+            serde_json::from_value(serde_json::json!({
+                "t":"x", "id":"old", "x":20, "y":30, "text":"Before", "size":16,
+                "c":-16777216, "future":{"keep":true}
+            }))
+            .unwrap(),
+        );
+        ed.open_text(21.0, 31.0);
+        let draft = ed.text_edit.as_mut().unwrap();
+        assert_eq!(draft.value.text, "Before");
+        draft.value.text = "After".into();
+        ed.finish_text();
+        assert_eq!(ed.elements().len(), 1);
+        let Element::Text(text) = &ed.elements()[0] else {
+            panic!("expected text")
+        };
+        assert_eq!(text.id, "old");
+        assert_eq!((text.x, text.y), (20.0, 30.0));
+        assert_eq!(text.text, "After");
+        assert_eq!(text.extra["future"], serde_json::json!({"keep":true}));
+        assert_eq!(ed.undo.len(), 1);
+        ed.do_undo();
+        let Element::Text(text) = &ed.elements()[0] else {
+            panic!("expected text")
+        };
+        assert_eq!(text.text, "Before");
+    }
+
+    #[test]
+    fn blank_and_unchanged_text_do_not_dirty_or_clear_redo() {
+        let mut ed = editor();
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved".into();
+        ed.finish_text();
+        ed.do_undo();
+        ed.dirty = false;
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "  \n  ".into();
+        ed.finish_text();
+        assert!(!ed.dirty);
+        assert_eq!(ed.redo.len(), 1);
+        ed.do_redo();
+        ed.dirty = false;
+        ed.open_text(21.0, 31.0);
+        ed.finish_text();
+        assert!(!ed.dirty);
+    }
+
+    #[test]
+    fn blank_existing_text_deletes_and_can_be_restored() {
+        let mut ed = editor();
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved".into();
+        ed.finish_text();
+        let saved = ed.elements().to_vec();
+        ed.open_text(21.0, 31.0);
+        ed.text_edit.as_mut().unwrap().value.text.clear();
+        ed.finish_text();
+        assert!(ed.elements().is_empty());
+        ed.do_undo();
+        assert_eq!(ed.elements(), saved);
+    }
+
+    /// Example notebook for snapping lines (to other lines, perpendicular, 90°):
+    /// `cargo test -p kritzel-desktop --lib example_notebook_snapping -- --ignored`, stored under
+    /// `claude/beispiele/linien-einrasten/`.
+    #[test]
+    #[ignore]
+    fn example_notebook_snapping() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/linien-einrasten");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-linien-einrasten",
+            "title": "Beispiel: Linien einrasten",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 842, "h": 595, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let notebook = dir.join("Beispiel Linien einrasten.kritzel");
+        let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook));
+        let ink = -14540254;
+        let text = |id: &str, text: &str, x: f64, y: f64, size: f64| -> Element {
+            serde_json::from_value(serde_json::json!(
+                {"t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink}
+            ))
+            .unwrap()
+        };
+        let line = |id: &str, a: (f64, f64), b: (f64, f64)| -> Element {
+            kritzel_core::shapes::shape_from_drag("LINE", a, b, id, "BALLPOINT", ink, 2.5).unwrap()
+        };
+        let mut elements = vec![
+            text("titel", "Linien einrasten", 30.0, 22.0, 22.0),
+            text(
+                "hinweis",
+                "Werkzeug „Formen › Linie“. Ziehe eine Linie in die Nähe der grauen Linien: Enden rasten an Enden und Ecken ein,\nein Ende nahe an einer Linie hängt sich an, und ab einer Linie fast senkrecht wird der Winkel exakt 90°.\nAuch Parallelen zu berührten Linien rasten ein, ein freies Ende richtet sich an Kanten und Ecken von Formen aus (Führungslinie).
+Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ihren Griffen ein, verschobene Objekte an Kanten, Mitten und Ecken. Handschrift (Text unten) zieht nichts an.",
+                30.0,
+                56.0,
+                11.0,
+            ),
+            // Exercise 1: perpendicular on a horizontal line.
+            line("a-grund", (60.0, 260.0), (360.0, 260.0)),
+            text(
+                "a-text",
+                "1  Von der Mitte der Linie nach oben ziehen: wird senkrecht (90°)",
+                60.0,
+                280.0,
+                11.0,
+            ),
+            // Exercise 2: corner from two lines.
+            line("b-eins", (460.0, 260.0), (460.0, 160.0)),
+            text(
+                "b-text",
+                "2  Am Ende der Linie eine zweite ansetzen: Ende rastet ein, Richtung waagrecht",
+                460.0,
+                280.0,
+                11.0,
+            ),
+            // Exercise 3: rectangle with a line at the edge.
+            line("c-rahmen-o", (60.0, 400.0), (300.0, 400.0)),
+            line("c-rahmen-u", (60.0, 480.0), (300.0, 480.0)),
+            text(
+                "c-text",
+                "3  Eine Linie von oben nach unten zwischen die beiden: hängt an beiden an",
+                60.0,
+                500.0,
+                11.0,
+            ),
+            // Exercise 4: draw out shapes via the frame or drag by the handle.
+            kritzel_core::shapes::shape_from_drag(
+                "RECT",
+                (620.0, 120.0),
+                (790.0, 190.0),
+                "d-rahmen",
+                "BALLPOINT",
+                ink,
+                2.5,
+            )
+            .unwrap(),
+            text(
+                "d-text",
+                "4  Dreieck oder Ellipse neben dem Rechteck aufziehen: Kanten und Ecken rasten ein",
+                520.0,
+                205.0,
+                11.0,
+            ),
+            // Exercise 5: moving.
+            text(
+                "e-text",
+                "5  Ein Objekt (Form, Bild, Baustein) verschieben: richtet sich an Kanten, Mitten und Ecken der anderen aus",
+                60.0,
+                530.0,
+                11.0,
+            ),
+        ];
+        // Handwriting as a counter-check: curves where nothing may snap.
+        let wave: Vec<f64> = (0..40)
+            .flat_map(|i| {
+                [
+                    500.0 + i as f64 * 7.0,
+                    430.0 + (i as f64 * 0.6).sin() * 18.0,
+                    1.0,
+                ]
+            })
+            .collect();
+        elements.push(
+            serde_json::from_value(serde_json::json!(
+                {"t":"s","id":"schrift","pen":"BALLPOINT","c":ink,"w":2.0,"p":wave}
+            ))
+            .unwrap(),
+        );
+        elements.push(text(
+            "schrift-text",
+            "Handschrift: nichts rastet ein",
+            500.0,
+            480.0,
+            11.0,
+        ));
+        ed.elements_mut().extend(elements);
+        ed.dirty = true;
+        ed.save().unwrap();
+    }
+
+    /// Example notebook with all math shapes and a linked Excel workbook with formulas:
+    /// `cargo test --lib math_example_notebook -- --ignored`, stored under `claude/beispiele/mathe-formeln/`.
+    #[test]
+    #[ignore]
+    fn math_example_notebook() {
+        use kritzel_core::linked_table::xlsx;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/mathe-formeln");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        // Calculation with formulas, entered in German as in Excel.
+        let mut book = xlsx::Xlsx::parse(&xlsx::blank(4, 7), None).unwrap();
+        let rows = [
+            ["Artikel", "Menge", "Preis", "Betrag"],
+            ["Hefte", "3", "2,5", "=B2*C2"],
+            ["Stifte", "4", "1,2", "=B3*C3"],
+            ["Lineal", "1", "3,9", "=B4*C4"],
+            ["Total", "=SUMME(B2:B4)", "", "=SUMME(D2:D4)"],
+            ["Mit 8,1 % MwSt", "", "", "=D5*(1+8,1%)"],
+            ["Wurzel, Hoch", "", "", "=POTENZ(WURZEL(B5);2)+C2^2"],
+        ];
+        for (r, row) in rows.iter().enumerate() {
+            for (c, text) in row.iter().enumerate() {
+                book.set_cell(r, c, text);
+            }
+        }
+        let xlsx_path = dir.join("Rechnung.xlsx");
+        let xlsx_bytes = book.write().unwrap();
+        std::fs::write(&xlsx_path, &xlsx_bytes).unwrap();
+
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-mathe-formeln",
+            "title": "Beispiel: Mathe-Formen und Excel-Formeln",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 842, "h": 595, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let notebook = dir.join("Beispiel Mathe-Formen und Formeln.kritzel");
+        let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook.clone()));
+        let ink = -14540254;
+        let text = |id: &str, text: &str, x: f64, y: f64, size: f64| -> Element {
+            serde_json::from_value(serde_json::json!(
+                {"t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink}
+            ))
+            .unwrap()
+        };
+        let mut elements = vec![
+            text("titel", "Mathe-Formen und Excel-Formeln", 30.0, 22.0, 22.0),
+            text(
+                "hinweis",
+                "Formen › Mathe: Rahmen ziehen. Oder Σ, ∫, √ von Hand zeichnen und den Stift kurz ruhig halten.\nDie Tabelle rechnet selbst: Menge oder Preis ändern, Betrag und Total folgen (=SUMME(B2:B4) oder =SUM(B2:B4)).",
+                30.0,
+                56.0,
+                11.0,
+            ),
+        ];
+        for (i, (kind, name)) in kritzel_core::geom::MATH_KINDS.iter().enumerate() {
+            let (col, row) = (i % 3, i / 3);
+            let (x, y) = (40.0 + col as f64 * 120.0, 120.0 + row as f64 * 150.0);
+            let mut shape = kritzel_core::shapes::shape_from_drag(
+                kind,
+                (x, y),
+                (x + 70.0, y + 90.0),
+                &format!("mathe-{i}"),
+                "BALLPOINT",
+                ink,
+                2.0,
+            )
+            .unwrap();
+            shape.set_id(format!("mathe-{i}"));
+            elements.push(shape);
+            elements.push(text(&format!("name-{i}"), name, x, y + 100.0, 11.0));
+        }
+        ed.elements_mut().extend(elements);
+        ed.import_table(crate::host::PickedFile {
+            name: "Rechnung.xlsx".into(),
+            bytes: xlsx_bytes,
+            path: Some(xlsx_path),
+        })
+        .unwrap();
+        let table = ed.sel[0].clone();
+        if let Some(Element::Image(image)) = ed
+            .elements_mut()
+            .iter_mut()
+            .find(|e| e.id() == Some(&table))
+        {
+            (image.x, image.y) = (440.0, 120.0);
+        }
+        ed.sel.clear();
+        ed.dirty = true;
+        ed.save().unwrap();
+        // The workbook computes correctly: (3·2,5 + 4·1,2 + 3,9) = 16,2.
+        let again =
+            xlsx::Xlsx::parse(&std::fs::read(dir.join("Rechnung.xlsx")).unwrap(), None).unwrap();
+        assert_eq!(again.cell(4, 3), "16,2");
+        assert_eq!(again.cell(4, 1), "8");
+        assert_eq!(again.cell(5, 3), "17,5122", "16,2 · 1,081");
+        assert_eq!(again.cell(6, 3), "14,25", "√8² + 2,5²");
+        eprintln!("Beispielheft: {}", notebook.display());
+    }
+
+    #[test]
+    fn popup_previews_use_theme_ink_in_light_and_dark_modes() {
+        fn check_paths(shape: &egui::Shape, color: Color32) -> usize {
+            match shape {
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().map(|shape| check_paths(shape, color)).sum()
+                }
+                // Filled areas (set math signs) have no stroke.
+                egui::Shape::Path(path) if path.stroke.width > 0.0 => {
+                    assert_eq!(path.stroke.color, egui::epaint::ColorMode::Solid(color));
+                    1
+                }
+                egui::Shape::Path(path) => {
+                    assert_eq!(path.fill, color);
+                    0
+                }
+                egui::Shape::Mesh(mesh) => {
+                    assert!(mesh.vertices.iter().any(|v| v.color == color));
+                    0
+                }
+                _ => 0,
+            }
+        }
+        for theme in [Theme::LIGHT, Theme::DARK] {
+            let mut ed = editor();
+            ed.shape_menu = true;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            theme.apply(&ctx);
+            ctx.all_styles_mut(|style| style.animation_time = 0.0);
+            // Popups perform an initial invisible sizing pass.
+            for frame in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(800.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let response = ui.interact(
+                            Rect::from_min_size(egui::pos2(16.0, 16.0), vec2(44.0, 44.0)),
+                            ui.scope_id().with("shape-preview-test"),
+                            Sense::click(),
+                        );
+                        ed.shape_popup(&response, &theme);
+                    },
+                );
+                output.textures_delta.clear();
+                if frame == 2 {
+                    let mut paths: Vec<_> = output
+                        .shapes
+                        .iter()
+                        .map(|shape| check_paths(&shape.shape, theme.ink))
+                        .filter(|&count| count != 0)
+                        .collect();
+                    paths.sort_unstable();
+                    // Eight basic shapes as lines (arrows with heads); the math tiles are filled.
+                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 2, 3]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keyboard_undo_and_both_redo_shortcuts_restore_created_elements() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.begin_shape(10.0, 20.0);
+        ed.finish_shape(70.0, 100.0);
+        let saved = ed.elements().to_vec();
+        let ctx = egui::Context::default();
+        for (key, modifiers, count) in [
+            (egui::Key::Z, egui::Modifiers::COMMAND, 0),
+            (
+                egui::Key::Z,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                1,
+            ),
+            (egui::Key::Z, egui::Modifiers::COMMAND, 0),
+            (egui::Key::Y, egui::Modifiers::COMMAND, 1),
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(!ed.shortcuts(ui.ctx()));
+                },
+            );
+            output.textures_delta.clear();
+            assert_eq!(ed.elements().len(), count);
+            if count == 1 {
+                assert_eq!(ed.elements(), saved);
+            }
+        }
+    }
+
+    #[test]
+    fn inline_shortcuts_do_not_delete_selection_or_leave_editor() {
+        let mut ed = editor();
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved".into();
+        ed.finish_text();
+        ed.sel = vec![ed.elements()[0].id().unwrap().to_string()];
+        ed.open_text(21.0, 31.0);
+        ed.fit_pending = false;
+        let ctx = eframe::egui::Context::default();
+        for key in [
+            eframe::egui::Key::Backspace,
+            eframe::egui::Key::Num0,
+            eframe::egui::Key::Escape,
+        ] {
+            let mut output = ctx.run_ui(
+                eframe::egui::RawInput {
+                    events: vec![eframe::egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: eframe::egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(!ed.shortcuts(ui.ctx()));
+                },
+            );
+            output.textures_delta.clear();
+            assert_eq!(ed.elements().len(), 1);
+            assert!(!ed.fit_pending);
+        }
+        assert!(ed.text_edit.is_none());
+    }
+
+    fn canvas_frame(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        samples: Vec<crate::pen::Sample>,
+    ) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!ed.shortcuts(ui.ctx()));
+                ed.canvas(
+                    ui,
+                    &Theme::LIGHT,
+                    &crate::pen::PenFrame {
+                        samples: samples.clone(),
+                        near: false,
+                    },
+                    false,
+                    true,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn inline_editor_tracks_page_transform_and_accepts_typing_without_global_shortcuts() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Text);
+        ed.fit_pending = false;
+        ed.zoom = 2.0;
+        ed.offset = vec2(10.0, 20.0);
+        ed.open_text(25.0, 35.0);
+        let ctx = egui::Context::default();
+        canvas_frame(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(
+            ed.text_edit.as_ref().unwrap().screen_rect.unwrap().min,
+            egui::pos2(60.0, 90.0)
+        );
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::Paste("Hallo".into())],
+            vec![],
+        );
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![key(egui::Key::Num0), egui::Event::Text("0".into())],
+            vec![],
+        );
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.text, "Hallo0");
+        canvas_frame(&mut ed, &ctx, vec![key(egui::Key::Backspace)], vec![]);
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.text, "Hallo");
+        assert!(!ed.fit_pending);
+        assert!(ed.elements().is_empty());
+        ed.zoom = 1.0;
+        ed.offset = vec2(30.0, 40.0);
+        canvas_frame(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(
+            ed.text_edit.as_ref().unwrap().screen_rect.unwrap().min,
+            egui::pos2(55.0, 75.0)
+        );
+        canvas_frame(&mut ed, &ctx, vec![key(egui::Key::Escape)], vec![]);
+        assert!(ed.text_edit.is_none());
+        let Element::Text(text) = &ed.elements()[0] else {
+            panic!("expected text")
+        };
+        assert_eq!(text.text, "Hallo");
+        assert_eq!((text.x, text.y), (25.0, 35.0));
+        assert_eq!(ed.undo.len(), 1);
+    }
+
+    #[test]
+    fn tapping_inside_inline_field_keeps_editing_and_outside_commits_before_next_text() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Text);
+        ed.fit_pending = false;
+        ed.open_text(25.0, 35.0);
+        let ctx = egui::Context::default();
+        canvas_frame(&mut ed, &ctx, vec![], vec![]);
+        ed.text_edit.as_mut().unwrap().value.text = "First".into();
+        let sample = |phase, x, y| crate::pen::Sample {
+            time_ms: None,
+            captured_at: Some(web_time::Instant::now()),
+            src: crate::pen::Source::Stift,
+            phase,
+            pos: egui::pos2(x, y),
+            pressure: 0.5,
+        };
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                sample(crate::pen::Phase::Down, 26.0, 36.0),
+                sample(crate::pen::Phase::Up, 26.0, 36.0),
+            ],
+        );
+        assert!(ed.elements().is_empty());
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.text, "First");
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![sample(crate::pen::Phase::Down, 300.0, 300.0)],
+        );
+        assert!(ed.elements().is_empty());
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![sample(crate::pen::Phase::Up, 300.0, 300.0)],
+        );
+        let Element::Text(text) = &ed.elements()[0] else {
+            panic!("expected text")
+        };
+        assert_eq!(text.text, "First");
+        assert_eq!(
+            (
+                ed.text_edit.as_ref().unwrap().value.x,
+                ed.text_edit.as_ref().unwrap().value.y
+            ),
+            (300.0, 300.0)
+        );
+        assert!(ed.text_edit.as_ref().unwrap().value.text.is_empty());
+    }
+
+    #[test]
+    fn changing_tool_finishes_inline_text_as_one_undo_step() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Text);
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved on tool switch".into();
+        ed.select_tool(Tool::Pen("FOUNTAIN"));
+        assert!(ed.text_edit.is_none());
+        assert_eq!(ed.elements().len(), 1);
+        ed.do_undo();
+        assert!(ed.elements().is_empty());
+    }
+
+    #[test]
+    fn save_finishes_and_persists_inline_text() {
+        let mut ed = editor();
+        let path = std::env::temp_dir().join(format!(
+            "kritzel-inline-{}-{}.kritzel",
+            std::process::id(),
+            crate::library::now_ms()
+        ));
+        ed.path = Some(path.clone());
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved while editing".into();
+        ed.save().unwrap();
+        let reopened = KritzelFile::read(&crate::host::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let Element::Text(text) = &reopened.pages["p1"].elements[0] else {
+            panic!("expected text")
+        };
+        assert_eq!(text.text, "Saved while editing");
+        assert!(!ed.dirty);
+        assert!(ed.text_edit.is_none());
+    }
+
+    #[test]
+    fn undo_delete_redo_does_not_lose_the_shape() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.begin_shape(10.0, 20.0);
+        ed.finish_shape(70.0, 100.0);
+        let saved = ed.elements().to_vec();
+        ed.do_undo();
+        assert!(ed.sel.is_empty());
+        ed.delete_sel();
+        ed.do_redo();
+        assert_eq!(ed.elements(), saved);
+        assert!(ed.sel.is_empty());
+        ed.do_undo();
+        ed.sel = vec!["missing-id".into()];
+        ed.dirty = false;
+        ed.delete_sel();
+        assert!(!ed.dirty);
+        ed.do_redo();
+        assert_eq!(ed.elements(), saved);
+    }
+
+    #[test]
+    fn wide_pages_scale_stored_text_and_shape_width_but_not_toolbar_values() {
+        let mut ed = editor();
+        ed.file.meta.pages[0].w = 1684.0;
+        ed.file.meta.pages[0].h = 2382.0;
+        ed.select_tool(Tool::Text);
+        ed.open_text(20.0, 30.0);
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.size, 32.0);
+        assert_eq!(ed.width(), 16.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Scaled".into();
+        ed.finish_text();
+        assert_eq!(ed.text_size, 16.0);
+        ed.select_tool(Tool::Shape);
+        ed.begin_shape(50.0, 50.0);
+        ed.finish_shape(100.0, 150.0);
+        let Element::Shape(shape) = &ed.elements()[1] else {
+            panic!("expected shape")
+        };
+        assert_eq!(shape.w, 4.0);
+        assert_eq!(ed.width(), 2.0);
+        // Height alone does not scale styles: Android uses width / 842, floored at 1.
+        ed.go(1);
+        ed.file.meta.pages[1].h = 3000.0;
+        ed.select_tool(Tool::Text);
+        ed.open_text(20.0, 30.0);
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.size, 16.0);
+    }
+
+    #[test]
+    fn touch_release_with_pointer_gone_commits_shape_and_text_tap() {
+        for tool in [Tool::Shape, Tool::Text] {
+            let mut ed = editor();
+            ed.select_tool(tool);
+            ed.fit_pending = false;
+            let ctx = egui::Context::default();
+            let sample = |phase, pos| crate::pen::Sample {
+                time_ms: None,
+                captured_at: Some(web_time::Instant::now()),
+                src: crate::pen::Source::Stift,
+                phase,
+                pos,
+                pressure: 0.5,
+            };
+            canvas_frame(
+                &mut ed,
+                &ctx,
+                vec![],
+                vec![sample(crate::pen::Phase::Down, egui::pos2(25.0, 35.0))],
+            );
+            let pos = if tool == Tool::Shape {
+                egui::pos2(100.0, 110.0)
+            } else {
+                egui::pos2(26.0, 36.0)
+            };
+            // egui-winit also produces PointerGone on a normal lift-off of the Windows pen.
+            canvas_frame(
+                &mut ed,
+                &ctx,
+                vec![
+                    egui::Event::Touch {
+                        device_id: egui::TouchDeviceId(1),
+                        id: egui::TouchId(1),
+                        phase: egui::TouchPhase::End,
+                        pos,
+                        force: Some(0.0),
+                    },
+                    egui::Event::PointerGone,
+                ],
+                vec![sample(crate::pen::Phase::Up, pos)],
+            );
+            if tool == Tool::Shape {
+                assert_eq!(ed.elements().len(), 1);
+            } else {
+                assert!(ed.text_edit.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn text_tool_waits_for_tap_release_and_ignores_drag_or_cancel() {
+        let sample = |phase, x, y| crate::pen::Sample {
+            time_ms: None,
+            captured_at: Some(web_time::Instant::now()),
+            src: crate::pen::Source::Stift,
+            phase,
+            pos: egui::pos2(x, y),
+            pressure: 0.5,
+        };
+        let mut ed = editor();
+        ed.select_tool(Tool::Text);
+        ed.fit_pending = false;
+        let ctx = egui::Context::default();
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![sample(crate::pen::Phase::Down, 25.0, 35.0)],
+        );
+        assert!(ed.text_edit.is_none());
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                sample(crate::pen::Phase::Move, 100.0, 100.0),
+                sample(crate::pen::Phase::Up, 25.0, 35.0),
+            ],
+        );
+        assert!(ed.text_edit.is_none());
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![sample(crate::pen::Phase::Down, 25.0, 35.0)],
+        );
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerGone],
+            vec![sample(crate::pen::Phase::Cancel, 25.0, 35.0)],
+        );
+        assert!(ed.text_edit.is_none());
+        canvas_frame(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                sample(crate::pen::Phase::Down, 25.0, 35.0),
+                sample(crate::pen::Phase::Up, 26.0, 36.0),
+            ],
+        );
+        let draft = ed.text_edit.as_ref().unwrap();
+        assert_eq!((draft.value.x, draft.value.y), (26.0, 36.0));
+        assert!(ed.elements().is_empty());
+    }
+
+    #[test]
+    fn rendering_options_preserves_imported_text_size_above_slider_range() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Text);
+        ed.elements_mut().push(
+            serde_json::from_value(serde_json::json!({
+                "t":"x", "id":"large", "x":20, "y":30, "text":"Large", "size":128, "c":4278190080u64
+            }))
+            .unwrap(),
+        );
+        let saved = ed.elements().to_vec();
+        ed.open_text(21.0, 31.0);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ed.text_style_controls(ui, &Theme::LIGHT);
+        });
+        output.textures_delta.clear();
+        assert_eq!(ed.text_edit.as_ref().unwrap().value.size, 128.0);
+        ed.finish_text();
+        assert_eq!(ed.elements(), saved);
+        assert!(!ed.dirty);
+        assert!(ed.undo.is_empty());
+    }
+
+    #[test]
+    fn core_eraser_commits_one_undo_step_and_cancel_restores_the_original() {
+        let mut ed = editor();
+        for (id, y) in [("one", 30), ("two", 80)] {
+            ed.elements_mut().push(serde_json::from_value(serde_json::json!({"t":"s","id":id,"pen":"BALLPOINT","c":-1,"w":2,"p":[10,y,0.5,100,y,0.5]})).unwrap());
+        }
+        let original = ed.elements().to_vec();
+        ed.erase_at(50., 30.);
+        ed.erase_at(50., 80.);
+        assert!(ed.elements().is_empty());
+        assert_eq!(ed.file.pages["p1"].elements, original);
+        assert!(ed.undo.is_empty());
+        ed.finish_erase();
+        assert!(ed.elements().is_empty());
+        assert_eq!(ed.undo.len(), 1);
+        ed.do_undo();
+        assert_eq!(ed.elements(), original);
+        ed.do_redo();
+        assert!(ed.elements().is_empty());
+        ed.do_undo();
+        ed.erase_at(50., 30.);
+        ed.erase_session = None;
+        assert_eq!(ed.elements(), original);
+    }
+
+    #[test]
+    fn native_pixel_eraser_uses_core_fragments_and_protects_images() {
+        let mut ed = editor();
+        ed.eraser_pixel = true;
+        ed.eraser_radius = 4.0;
+        for value in [
+            serde_json::json!({"t":"s","id":"s","pen":"BALLPOINT","c":-1,"w":2,"p":[0,30,0.2,100,30,0.8]}),
+            serde_json::json!({"t":"i","id":"i","file":"a","x":0,"y":0,"w":100,"h":100}),
+        ] {
+            ed.elements_mut()
+                .push(serde_json::from_value(value).unwrap());
+        }
+        ed.erase_at(50., 30.);
+        ed.finish_erase();
+        assert_eq!(ed.elements().len(), 3);
+        assert!(ed.elements().iter().any(|e| e.id() == Some("i")));
+        ed.do_undo();
+        assert_eq!(ed.elements().len(), 2);
+    }
+}

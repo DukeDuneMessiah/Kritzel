@@ -1,0 +1,848 @@
+//! Covers and study mode for the shared UI. Edits go through the Rust core.
+use super::*;
+use kritzel_core::{
+    cover_tools::{CoverEdit, CoverGesture, CoverOptions},
+    study::{Cover, StudyData, StudyState},
+};
+
+const ENTRY: &str = "study.json";
+
+pub(super) struct StudyEditor {
+    data: Result<StudyData, String>,
+    cached: HashMap<String, Vec<Cover>>,
+    pub state: StudyState,
+    pub covering: bool,
+    selected: Option<String>,
+    pub drag: Option<(CoverGesture, TextTap)>,
+    pub nav_tap: Option<TextTap>,
+    pub toolbar: Option<Rect>,
+    folded: bool,
+    pub color: i32,
+    pub style: i32,
+}
+
+impl StudyEditor {
+    pub(super) fn new(file: &KritzelFile) -> Self {
+        let settings = kritzel_core::settings::Settings::default();
+        Self {
+            data: file.study_data(),
+            cached: HashMap::new(),
+            state: StudyState::default(),
+            covering: false,
+            selected: None,
+            drag: None,
+            nav_tap: None,
+            toolbar: None,
+            folded: false,
+            color: settings.last_cover_color,
+            style: settings.cover_style,
+        }
+    }
+
+    pub(super) fn covers(&mut self, page: &str) -> &[Cover] {
+        self.cached.entry(page.into()).or_insert_with(|| {
+            self.data
+                .as_ref()
+                .map_or_else(|_| vec![], |data| data.covers(page))
+        })
+    }
+
+    pub(super) fn reload(&mut self, file: &KritzelFile) {
+        self.data = file.study_data();
+        self.cached.clear();
+    }
+
+    pub(super) fn cancel_input(&mut self) {
+        self.drag = None;
+        self.nav_tap = None;
+    }
+
+    pub(super) fn clear_selection(&mut self) {
+        self.cancel_input();
+        self.selected = None;
+    }
+}
+
+pub(super) enum Action {
+    Writing(bool),
+    RevealPage(bool),
+    RevealNotebook(bool),
+    SetColor(i32),
+    SetStyle(i32),
+    Delete,
+    Start,
+    End,
+    Done,
+}
+
+impl Editor {
+    pub fn study_preferences(&mut self, color: i32, style: i32) {
+        self.study.color = color;
+        self.study.style = style;
+    }
+
+    pub(super) fn toggle_cover_tool(&mut self) {
+        self.finish_text();
+        self.cancel_canvas_input();
+        self.study.clear_selection();
+        self.study.covering = !self.study.covering;
+        if self.study.covering {
+            self.study.state.set_active(false);
+            self.sel.clear();
+            self.sel_bar = None;
+        }
+    }
+
+    pub(super) fn set_study_mode(&mut self, active: bool) {
+        self.finish_text();
+        self.cancel_canvas_input();
+        self.study.clear_selection();
+        self.study.covering = false;
+        self.study.state.set_active(active);
+        self.study.folded = false;
+        self.sel.clear();
+        self.sel_bar = None;
+    }
+
+    pub(super) fn start_cover(&mut self, cx: &CanvasFrame, pos: Pos2, x: f64, y: f64) {
+        if !cx.on_page(x as f32, y as f32) {
+            return;
+        }
+        if let Err(error) = &self.study.data {
+            self.pending_toast = Some(error.clone());
+            return;
+        }
+        let page = self.page_ref().id.clone();
+        let opts = CoverOptions {
+            w: cx.page_w as f64,
+            h: cx.page_h as f64,
+            endless: cx.endless,
+            handle_radius: 30.0 / cx.view.zoom as f64,
+            hit_slop: 0.0,
+        };
+        let selected = self.study.selected.clone();
+        let color = self.study.color as i64;
+        match CoverGesture::begin_options(
+            self.study.covers(&page),
+            selected.as_deref(),
+            x,
+            y,
+            opts,
+            color,
+        ) {
+            Ok(drag) => {
+                self.study.selected = drag.selected_id().map(str::to_owned);
+                self.study.drag = Some((drag, TextTap::new(pos)));
+            }
+            Err(error) => self.pending_toast = Some(error),
+        }
+    }
+
+    pub(super) fn finish_cover(&mut self, pos: Pos2, x: f64, y: f64) {
+        let Some((mut drag, tap)) = self.study.drag.take() else {
+            return;
+        };
+        let is_tap = tap.released(pos);
+        if let Err(error) = drag.update(x, y) {
+            self.pending_toast = Some(error);
+            return;
+        }
+        self.next_id += 1;
+        let id = format!("cv{}-{}", now_ms(), self.next_id);
+        if let Some(edit) = drag.finish(&id, is_tap) {
+            self.apply_cover_edit(edit);
+        }
+    }
+
+    pub(super) fn study_tap(&mut self, x: f64, y: f64) {
+        let page = self.page_ref().id.clone();
+        if let Ok(data) = &self.study.data {
+            self.study
+                .state
+                .tap(data, &page, x, y, 6.0 / self.zoom as f64);
+        }
+    }
+
+    /// New tape (e.g. over the selection), one undo step as when drawing it.
+    pub(super) fn add_cover(&mut self, cover: Cover) {
+        self.apply_cover_edit(CoverEdit {
+            removed: vec![],
+            added: vec![cover],
+        });
+    }
+
+    fn apply_cover_edit(&mut self, edit: CoverEdit) {
+        let page = self.page_ref().id.clone();
+        let selected = edit.added.first().map(|cover| cover.id.clone());
+        let result = self.study.data.clone().and_then(|mut data| {
+            data.apply(&page, edit)?;
+            Ok((data.write()?, data))
+        });
+        match result {
+            Ok((bytes, data)) => {
+                let previous = self.file.entry(ENTRY).map(<[u8]>::to_vec);
+                if previous.as_deref() == Some(bytes.as_slice()) {
+                    return;
+                }
+                self.file.set_entry(ENTRY, bytes);
+                self.study.data = Ok(data);
+                self.study.cached.remove(&page);
+                self.endless_edge = None;
+                self.study.selected = selected;
+                self.undo.push(super::PageEdit::Study(previous));
+                self.redo.clear();
+                self.dirty = true;
+            }
+            Err(error) => self.pending_toast = Some(error),
+        }
+    }
+
+    pub(super) fn swap_study_data(&mut self, previous: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        let current = self.file.entry(ENTRY).map(<[u8]>::to_vec);
+        if let Some(bytes) = previous {
+            self.file.set_entry(ENTRY, bytes);
+        } else {
+            self.file.remove_entry(ENTRY);
+        }
+        self.study.reload(&self.file);
+        self.endless_edge = None;
+        self.study.clear_selection();
+        current
+    }
+
+    pub(super) fn study_action(&mut self, action: Action) {
+        let page = self.page_ref().id.clone();
+        match action {
+            Action::Writing(writing) => {
+                self.cancel_canvas_input();
+                self.study.state.writing = writing;
+            }
+            Action::RevealPage(reveal) => {
+                if let Ok(data) = &self.study.data {
+                    if reveal {
+                        self.study.state.reveal_page(data, &page);
+                    } else {
+                        self.study.state.hide_page(data, &page);
+                    }
+                }
+            }
+            Action::RevealNotebook(true) => {
+                if let Ok(data) = &self.study.data {
+                    self.study.state.reveal_all(data);
+                }
+            }
+            Action::RevealNotebook(false) => self.study.state.hide_all(),
+            Action::Delete => {
+                if let Some(id) = self.study.selected.clone() {
+                    self.apply_cover_edit(CoverEdit {
+                        removed: vec![id],
+                        added: vec![],
+                    });
+                }
+            }
+            Action::SetColor(color) => {
+                self.study.color = color;
+                let selected = self.study.selected.clone();
+                if let Some(mut cover) = self
+                    .study
+                    .covers(&page)
+                    .iter()
+                    .find(|c| Some(&c.id) == selected.as_ref())
+                    .cloned()
+                    && cover.c != color as i64
+                {
+                    cover.c = color as i64;
+                    self.apply_cover_edit(CoverEdit {
+                        removed: vec![cover.id.clone()],
+                        added: vec![cover],
+                    });
+                }
+            }
+            Action::SetStyle(style) => self.study.style = style,
+            Action::Start => self.set_study_mode(true),
+            Action::End => self.set_study_mode(false),
+            Action::Done => self.toggle_cover_tool(),
+        }
+    }
+
+    pub(super) fn study_toolbar(&mut self, ui: &Ui, th: &Theme, rect: Rect, allow: bool) {
+        self.study.toolbar = None;
+        let active = self.study.state.active;
+        if !active && !self.study.covering {
+            return;
+        }
+        let page = self.page_ref().id.clone();
+        let total = self.study.covers(&page).len();
+        let open = self.study.cached[&page]
+            .iter()
+            .filter(|c| self.study.state.revealed.contains(&c.id))
+            .count();
+        let mut action = None;
+        let (writing, folded, selected, style, color) = (
+            self.study.state.writing,
+            self.study.folded,
+            self.study.selected.is_some(),
+            self.study.style,
+            self.study.color,
+        );
+        let colors = self.palette.clone();
+        let mut toast = None;
+        let bar = egui::Area::new(ui.scope_id().with("study_toolbar"))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::CENTER_TOP)
+            .fixed_pos(rect.center_top() + vec2(0.0, 8.0))
+            .show(ui.ctx(), |ui| {
+                if !allow {
+                    ui.disable();
+                }
+                ui.set_clip_rect(rect);
+                ui.set_max_width((rect.width() - 24.0).max(100.0));
+                // Like Android `StudyBar`: semi-transparent surface, radius 24, icons above the labels.
+                egui::Frame::new()
+                    .fill(th.surface.gamma_multiply(0.62))
+                    .stroke(Stroke::new(1.0, th.line))
+                    .corner_radius(CornerRadius::same(24))
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let icons = &mut self.text_icons;
+                        ui.horizontal(|ui| {
+                            if active {
+                                if folded {
+                                    if bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "a_school",
+                                        "Lernmodus",
+                                        true,
+                                        true,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.study.folded = false;
+                                    }
+                                } else {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        egui::RichText::new(if total == 0 {
+                                            "Keine Abdeckung\nauf dieser Seite".to_string()
+                                        } else {
+                                            format!("{open} von {total}\naufgedeckt")
+                                        })
+                                        .font(font(12.5, W::Medium))
+                                        .color(th.acc),
+                                    );
+                                    ui.add_space(6.0);
+                                    if bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "mi_TouchApp",
+                                        "Aufdecken",
+                                        !writing,
+                                        true,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Action::Writing(false));
+                                    }
+                                    if bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "mi_Edit",
+                                        "Schreiben",
+                                        writing,
+                                        true,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Action::Writing(true));
+                                    }
+                                    if bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "mi_VisibilityOff",
+                                        "Seite zu",
+                                        false,
+                                        total > 0,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Action::RevealPage(false));
+                                    }
+                                    if bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "mi_Visibility",
+                                        "Seite auf",
+                                        false,
+                                        total > 0,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Action::RevealPage(true));
+                                    }
+                                    let more = bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "mi_MoreHoriz",
+                                        "Heft",
+                                        false,
+                                        total > 0,
+                                        false,
+                                    );
+                                    egui::Popup::menu(&more).app_menu().show(|ui| {
+                                        for (label, reveal) in [
+                                            ("Alle im Heft abdecken", false),
+                                            ("Alle im Heft aufdecken", true),
+                                        ] {
+                                            if ui.button(label).clicked() {
+                                                action = Some(Action::RevealNotebook(reveal));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                }
+                            } else {
+                                if bar_item(
+                                    ui,
+                                    icons,
+                                    th,
+                                    "mi_Palette",
+                                    "Farbe",
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    toast = Some(
+                                        "Paletten wählst du in den Einstellungen unter „Farben“.",
+                                    );
+                                }
+                                for &c in &colors {
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                                    if (color as u32 | 0xFF00_0000) == c {
+                                        ui.painter().circle_stroke(
+                                            r.center(),
+                                            16.5,
+                                            Stroke::new(2.5, th.acc),
+                                        );
+                                    }
+                                    ui.painter().circle_filled(r.center(), 13.0, argb(c));
+                                    ui.painter().circle_stroke(
+                                        r.center(),
+                                        13.0,
+                                        Stroke::new(0.5, th.line2),
+                                    );
+                                    if resp.clicked() {
+                                        action = Some(Action::SetColor(c as i32));
+                                    }
+                                }
+                                if bar_item(
+                                    ui, icons, th, "a_delete", "Löschen", false, selected, false,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::Delete);
+                                }
+                            }
+                            if !folded || !active {
+                                let brush =
+                                    bar_item(ui, icons, th, "mi_Brush", "Stil", false, true, false);
+                                egui::Popup::menu(&brush).app_menu().show(|ui| {
+                                    for (i, label) in
+                                        [(0, "Washi-Tape"), (1, "Schlicht"), (2, "Markerband")]
+                                    {
+                                        if ui.selectable_label(style == i, label).clicked() {
+                                            action = Some(Action::SetStyle(i));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if active {
+                                if !folded
+                                    && bar_item(
+                                        ui,
+                                        icons,
+                                        th,
+                                        "mi_ExpandLess",
+                                        "Zuklappen",
+                                        false,
+                                        true,
+                                        false,
+                                    )
+                                    .clicked()
+                                {
+                                    self.study.folded = true;
+                                }
+                                if bar_item(
+                                    ui, icons, th, "mi_Close", "Beenden", false, true, false,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::End);
+                                }
+                            } else {
+                                if bar_item(
+                                    ui,
+                                    icons,
+                                    th,
+                                    "a_school",
+                                    "Lernmodus",
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::Start);
+                                }
+                                if bar_item(ui, icons, th, "mi_Check", "Fertig", false, true, false)
+                                    .clicked()
+                                {
+                                    action = Some(Action::Done);
+                                }
+                            }
+                        });
+                    });
+            });
+        if let Some(text) = toast {
+            self.pending_toast = Some(text.into());
+        }
+        self.study.toolbar = Some(bar.response.rect.intersect(rect));
+        if let Some(action) = action {
+            self.study_action(action);
+        }
+    }
+
+    pub(super) fn paint_study_covers(
+        &mut self,
+        painter: &egui::Painter,
+        cx: &CanvasFrame,
+        th: &Theme,
+    ) {
+        if self.file.entry(ENTRY).is_none() && self.study.drag.is_none() {
+            return;
+        }
+        for (index, view) in self.drawn_pages(cx.rect, cx.view, 0.0) {
+            let page = &self.file.meta.pages[index].id;
+            self.study.covers(page);
+            let live = (index == self.page)
+                .then(|| {
+                    self.study
+                        .drag
+                        .as_ref()
+                        .and_then(|(drag, _)| drag.preview())
+                })
+                .flatten();
+            for cover in self.study.cached[page]
+                .iter()
+                .filter(|cover| live.is_none_or(|live| live.id != cover.id))
+                .chain(live)
+            {
+                let selected = index == self.page
+                    && self.study.covering
+                    && self.study.selected.as_ref() == Some(&cover.id);
+                let look = if !self.study.state.active {
+                    Look::Edit
+                } else if self.study.state.revealed.contains(&cover.id) {
+                    Look::Open
+                } else {
+                    Look::Closed
+                };
+                paint_cover(painter, view, cover, look, self.study.style, selected, th);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Look {
+    Edit,
+    Open,
+    Closed,
+}
+
+pub(super) fn paint_cover(
+    painter: &egui::Painter,
+    view: View,
+    cover: &Cover,
+    look: Look,
+    style: i32,
+    selected: bool,
+    th: &Theme,
+) {
+    let bounds = cover.bounds();
+    let map = |x: f64, y: f64| view.to_screen(x as f32, y as f32);
+    let rect = Rect::from_min_max(map(bounds.l, bounds.t), map(bounds.r, bounds.b));
+    if !rect.is_finite() || !painter.clip_rect().expand(12.0).intersects(rect) {
+        return;
+    }
+    let [_, r, g, b] = (cover.c as u32).to_be_bytes();
+    let color = |alpha| Color32::from_rgba_unmultiplied(r, g, b, alpha);
+    let fill = color(match look {
+        Look::Edit => 120,
+        Look::Open => 28,
+        Look::Closed => 255,
+    });
+    if style == 1 || cover.w.min(cover.h) < 1.6 {
+        let round = (3.5 * view.zoom)
+            .min(rect.width().min(rect.height()) / 2.0)
+            .round() as u8;
+        painter.rect_filled(rect, round, fill);
+    } else {
+        let outline = cover.outline();
+        let outline: Vec<_> = outline
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[x, y]| map(*x, *y))
+            .collect();
+        let center = Rect::from_min_max(outline[0], pos2(outline[1].x, rect.bottom()));
+        let mut mesh = egui::Mesh::default();
+        mesh.add_colored_rect(center, fill);
+        // The core outline consists of two straight edges and even serrations along the sides.
+        let half = (outline.len() - 2) / 2;
+        for side in [&outline[1..=half + 1], &outline[half + 2..]] {
+            for points in side.windows(3).step_by(2) {
+                let first = mesh.vertices.len() as u32;
+                for &point in points {
+                    mesh.colored_vertex(point, fill);
+                }
+                mesh.add_triangle(first, first + 1, first + 2);
+            }
+        }
+        painter.add(Shape::mesh(mesh));
+        if look != Look::Open {
+            let contrast = if look == Look::Closed { 70 } else { 40 };
+            if style == 0 {
+                let stripe_clip = center.intersect(painter.clip_rect());
+                if stripe_clip.is_positive() {
+                    let stripes = painter.with_clip_rect(stripe_clip);
+                    let height = stripe_clip.height();
+                    let start = stripe_clip.left() - height;
+                    let count = (((stripe_clip.width() + height) / 9.0).ceil() as usize).min(4096);
+                    for i in 0..count {
+                        let x = start + i as f32 * 9.0;
+                        stripes.line_segment(
+                            [
+                                pos2(x, stripe_clip.bottom()),
+                                pos2(x + height, stripe_clip.top()),
+                            ],
+                            Stroke::new(2.6, Color32::from_white_alpha(contrast)),
+                        );
+                    }
+                }
+            } else {
+                let shine = Rect::from_min_max(
+                    pos2(center.left(), rect.top() + rect.height() * 0.16),
+                    pos2(center.right(), rect.top() + rect.height() * 0.40),
+                );
+                painter.rect_filled(
+                    shine,
+                    CornerRadius::ZERO,
+                    Color32::from_white_alpha(contrast),
+                );
+            }
+            painter.add(Shape::closed_line(outline, Stroke::new(1.0, color(200))));
+        }
+    }
+    if look == Look::Open {
+        let stroke = Stroke::new(1.6, color(200));
+        if rect.width() + rect.height() < 8192.0 {
+            painter.extend(Shape::dashed_line(
+                &[
+                    rect.left_top(),
+                    rect.right_top(),
+                    rect.right_bottom(),
+                    rect.left_bottom(),
+                    rect.left_top(),
+                ],
+                stroke,
+                5.0,
+                4.0,
+            ));
+        } else {
+            painter.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+        }
+    }
+    if selected {
+        painter.rect_stroke(
+            rect.expand(3.0),
+            CornerRadius::ZERO,
+            Stroke::new(1.5, th.acc),
+            StrokeKind::Inside,
+        );
+        for corner in [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ] {
+            painter.circle(corner, 6.0, Color32::WHITE, Stroke::new(1.6, th.acc));
+        }
+    }
+}
+
+/// Icon above the label like Android `BarItem`: 22 dp icon, small text, active with a blue background.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bar_item(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    on: bool,
+    enabled: bool,
+    slashed: bool,
+) -> egui::Response {
+    let label_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font(11.0, W::Medium), th.ink)
+        .size()
+        .x;
+    let (r, resp) = ui.allocate_exact_size(
+        vec2((label_w + 20.0).max(52.0), 46.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let col = if on {
+        th.acc
+    } else if enabled {
+        th.ink
+    } else {
+        th.ink.gamma_multiply(0.35)
+    };
+    if on {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(12), th.acc.gamma_multiply(0.16));
+    } else if enabled && resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(12), th.hover());
+    }
+    let at = r.center_top() + vec2(0.0, 15.0);
+    icons.paint(ui.painter(), at, 22.0, icon, col);
+    if slashed {
+        ui.painter().line_segment(
+            [at + vec2(-8.0, -8.0), at + vec2(8.0, 8.0)],
+            Stroke::new(1.8, col),
+        );
+    }
+    ui.painter().text(
+        r.center_bottom() - vec2(0.0, 8.0),
+        Align2::CENTER_CENTER,
+        label,
+        font(11.0, W::Medium),
+        col,
+    );
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{editor_with, frame_with, touch};
+    use super::*;
+
+    fn pen(phase: Phase, pos: Pos2, time: f64) -> crate::pen::Sample {
+        crate::pen::Sample {
+            src: Source::Stift,
+            ..touch(phase, pos, time)
+        }
+    }
+
+    fn drag(editor: &mut Editor, ctx: &egui::Context, start: Pos2, end: Pos2) {
+        frame_with(
+            editor,
+            ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, start, 0.0),
+                pen(Phase::Move, end, 80.0),
+                pen(Phase::Up, end, 150.0),
+            ],
+        );
+    }
+
+    #[test]
+    fn cover_tool_draws_edits_and_preserves_the_sidecar_through_undo_and_archive() {
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let unknown = br#"{"v":1,"future":true,"pages":{"p1":[{"future":"entry"}]}}"#.to_vec();
+        editor.file.set_entry(ENTRY, unknown.clone());
+        editor.study = StudyEditor::new(&editor.file);
+        let ctx = egui::Context::default();
+        editor.toggle_cover_tool();
+        drag(&mut editor, &ctx, pos2(175.0, 190.0), pos2(295.0, 260.0));
+        let data = editor.file.study_data().unwrap();
+        let first = data.covers("p1").remove(0);
+        assert_eq!((first.w, first.h), (120.0, 70.0));
+        assert!(editor.elements().is_empty());
+        assert_eq!(editor.undo.len(), 1);
+        drag(&mut editor, &ctx, pos2(235.0, 225.0), pos2(265.0, 235.0));
+        let moved = editor.file.study_data().unwrap().covers("p1").remove(0);
+        assert_eq!((moved.x - first.x, moved.y - first.y), (30.0, 10.0));
+        assert_eq!(moved.id, first.id);
+        editor.do_undo();
+        assert_eq!(editor.file.study_data().unwrap().covers("p1"), [first]);
+        editor.do_undo();
+        assert_eq!(editor.file.entry(ENTRY), Some(unknown.as_slice()));
+        editor.do_redo();
+        editor.do_redo();
+        let file = KritzelFile::read(&editor.file.write().unwrap()).unwrap();
+        assert_eq!(file.study_data().unwrap().covers("p1"), [moved]);
+        let json: serde_json::Value = serde_json::from_slice(file.entry(ENTRY).unwrap()).unwrap();
+        assert_eq!(json["future"], true);
+        assert_eq!(json["pages"]["p1"][1]["future"], "entry");
+    }
+
+    #[test]
+    fn study_taps_and_navigation_do_not_write_and_writing_accepts_stylus() {
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.toggle_cover_tool();
+        drag(&mut editor, &ctx, pos2(170.0, 190.0), pos2(290.0, 260.0));
+        let id = editor.study.selected.clone().unwrap();
+        editor.set_study_mode(true);
+        let point = pos2(220.0, 220.0);
+        let tap = |editor: &mut Editor| {
+            frame_with(
+                editor,
+                &ctx,
+                vec![],
+                vec![
+                    touch(Phase::Down, point, 200.0),
+                    touch(Phase::Up, point, 220.0),
+                ],
+            )
+        };
+        tap(&mut editor);
+        assert!(editor.study.state.revealed.contains(&id));
+        tap(&mut editor);
+        assert!(!editor.study.state.revealed.contains(&id));
+        drag(&mut editor, &ctx, pos2(400.0, 340.0), pos2(490.0, 355.0));
+        assert!(editor.elements().is_empty());
+        editor.study_action(Action::Writing(true));
+        tap(&mut editor);
+        assert!(editor.elements().is_empty());
+        drag(&mut editor, &ctx, pos2(400.0, 340.0), pos2(490.0, 355.0));
+        assert!(matches!(editor.elements(), [Element::Stroke(_)]));
+        editor.set_study_mode(false);
+        editor.set_study_mode(true);
+        assert!(editor.study.state.revealed.is_empty());
+    }
+}

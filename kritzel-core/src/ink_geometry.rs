@@ -1,0 +1,624 @@
+//! Shared pressure-dependent stroke geometry and incremental wet ink center line.
+//! The host supplies screen units; no egui, no GPU, no temporal smoothing.
+
+pub const MIN_POINT_GAP: f32 = 1.2;
+pub const FEATHER: f32 = 0.8;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    /// Opacity of the edge on the side of the normal (`ink_style`, pencil grain); 1 = full.
+    pub alpha_left: f32,
+    /// Opacity of the opposite edge.
+    pub alpha_right: f32,
+}
+impl Point {
+    pub const fn new(x: f32, y: f32, radius: f32) -> Self {
+        Self {
+            x,
+            y,
+            radius,
+            alpha_left: 1.,
+            alpha_right: 1.,
+        }
+    }
+    fn distance(self, other: Self) -> f32 {
+        let (x, y) = (self.x - other.x, self.y - other.y);
+        x.hypot(y)
+    }
+    fn midpoint(self, other: Self) -> Self {
+        Self {
+            x: (self.x + other.x) / 2.,
+            y: (self.y + other.y) / 2.,
+            radius: (self.radius + other.radius) / 2.,
+            alpha_left: (self.alpha_left + other.alpha_left) / 2.,
+            alpha_right: (self.alpha_right + other.alpha_right) / 2.,
+        }
+    }
+}
+
+pub fn width_factor(pen: &str, pressure: f32) -> f32 {
+    let p = pressure.clamp(0., 1.);
+    match pen {
+        // Since 2026-11-11 (bug list "pens all behave the same") more clearly separated: ballpoint
+        // almost uniform, fountain pen pressure-dependent, pencil slimmer and light. The fountain pen never drops below
+        // 0.3: the pen reports pressure around 0 at touchdown and when resting lightly, and a hairline of 0.12 looked
+        // like a gap ("handwriting looks choppy", 2026-11-12).
+        "BALLPOINT" => 0.9 + 0.2 * p,
+        "FOUNTAIN" => 0.3 + 1.2 * p.powf(0.85),
+        "PENCIL" => 0.4 + 0.7 * p,
+        // Further pens (plan "Pens that are fun", part E, 2026-11-16). The brush ranges from the hair tip
+        // to the full tuft, the calligraphy nib takes its width from the writing direction (`ink_style`) and only
+        // a little from the pressure, the colored pencil is a broad, soft pencil.
+        "BRUSH" => 0.05 + 1.9 * p.powf(1.1),
+        "CALLIGRAPHY" => 1.4 + 0.4 * p,
+        "CRAYON" => 1.0 + 0.8 * p,
+        _ => 1.,
+    }
+}
+
+fn curve(output: &mut Vec<Point>, start: Point, control: Point, end: Point) {
+    let chord = start.distance(end);
+    let steps = if chord < 3. {
+        1
+    } else if chord < 8. {
+        2
+    } else {
+        4
+    };
+    for step in 1..=steps {
+        let t = step as f32 / steps as f32;
+        let u = 1. - t;
+        output.push(Point {
+            x: u * u * start.x + 2. * u * t * control.x + t * t * end.x,
+            y: u * u * start.y + 2. * u * t * control.y + t * t * end.y,
+            radius: u * u * start.radius + 2. * u * t * control.radius + t * t * end.radius,
+            alpha_left: u * u * start.alpha_left
+                + 2. * u * t * control.alpha_left
+                + t * t * end.alpha_left,
+            alpha_right: u * u * start.alpha_right
+                + 2. * u * t * control.alpha_right
+                + t * t * end.alpha_right,
+        });
+    }
+}
+
+/// Reference for finished strokes; identical decimation/curves as in the previous renderer.
+pub fn centerline(points: &[Point]) -> Vec<Point> {
+    if points.len() <= 2 {
+        return points.to_vec();
+    }
+    let mut selected = vec![points[0]];
+    for point in &points[1..points.len() - 1] {
+        if point.distance(*selected.last().unwrap()) >= MIN_POINT_GAP {
+            selected.push(*point);
+        }
+    }
+    let last = *points.last().unwrap();
+    if selected.len() > 1 && last.distance(*selected.last().unwrap()) < MIN_POINT_GAP * 0.5 {
+        selected.pop();
+    }
+    selected.push(last);
+    if selected.len() < 3 {
+        return selected;
+    }
+    let mut line = vec![selected[0]];
+    let mut start = selected[0];
+    for i in 1..selected.len() - 1 {
+        let end = selected[i].midpoint(selected[i + 1]);
+        curve(&mut line, start, selected[i], end);
+        start = end;
+    }
+    line.push(last);
+    line
+}
+
+/// The confirmed prefix only grows. The last curves stay replaceable
+/// because decimation and the end point can still change the second-to-last control point.
+#[derive(Default)]
+pub struct StrokeStream {
+    interior: Vec<Point>,
+    last: Option<Point>,
+    stable: Vec<Point>,
+    next_control: usize,
+}
+impl StrokeStream {
+    pub fn push(&mut self, point: Point) -> bool {
+        if !point.x.is_finite()
+            || !point.y.is_finite()
+            || !point.radius.is_finite()
+            || point.radius <= 0.
+        {
+            return false;
+        }
+        if let Some(previous) = self.last {
+            if self.interior.is_empty() {
+                self.interior.push(previous);
+                self.stable.push(previous);
+                self.next_control = 1;
+            } else if previous.distance(*self.interior.last().unwrap()) >= MIN_POINT_GAP {
+                self.interior.push(previous);
+            }
+        }
+        self.last = Some(point);
+        while self.next_control + 1 < self.interior.len().saturating_sub(1) {
+            let i = self.next_control;
+            let start = *self.stable.last().unwrap();
+            let end = self.interior[i].midpoint(self.interior[i + 1]);
+            curve(&mut self.stable, start, self.interior[i], end);
+            self.next_control += 1;
+        }
+        true
+    }
+    pub fn stable(&self) -> &[Point] {
+        &self.stable
+    }
+
+    /// Only the changeable remainder, without the end already contained in `stable`.
+    pub fn tail(&self) -> Vec<Point> {
+        let Some(last) = self.last else {
+            return Vec::new();
+        };
+        if self.interior.is_empty() {
+            return vec![last];
+        }
+        let mut count = self.interior.len();
+        if count > 1 && last.distance(self.interior[count - 1]) < MIN_POINT_GAP * 0.5 {
+            count -= 1;
+        }
+        let mut tail = Vec::with_capacity(13);
+        let mut start = *self.stable.last().unwrap();
+        for i in self.next_control..count {
+            let next = if i + 1 == count {
+                last
+            } else {
+                self.interior[i + 1]
+            };
+            let end = self.interior[i].midpoint(next);
+            curve(&mut tail, start, self.interior[i], end);
+            start = end;
+        }
+        tail.push(last);
+        tail
+    }
+}
+
+/// Shared packetizer for native/WASM renderers and prepared mobile bindings.
+/// Every prefix mesh is emitted exactly once; `tail` replaces the previous end each time.
+#[derive(Default)]
+pub struct StrokeTessellator {
+    stream: StrokeStream,
+    segments: usize,
+}
+pub struct MeshUpdate {
+    pub prefix: Vec<Geometry>,
+    pub tail: Geometry,
+    pub confirmed_segments: u32,
+}
+impl StrokeTessellator {
+    pub fn push(&mut self, point: Point) -> bool {
+        self.stream.push(point)
+    }
+    pub fn take_update(&mut self) -> MeshUpdate {
+        let line = self.stream.stable();
+        let mut prefix = Vec::new();
+        const SEGMENTS_PER_CHUNK: usize = 128;
+        while self.segments + SEGMENTS_PER_CHUNK + 1 < line.len() {
+            let end = self.segments + SEGMENTS_PER_CHUNK;
+            prefix.push(tessellate_span(
+                line,
+                self.segments,
+                end,
+                self.segments == 0,
+                false,
+            ));
+            self.segments = end;
+        }
+        let from = self.segments.saturating_sub(1);
+        let mut tail = line[from..].to_vec();
+        tail.extend(self.stream.tail());
+        MeshUpdate {
+            prefix,
+            tail: tessellate_span(
+                &tail,
+                usize::from(self.segments > 0),
+                tail.len().saturating_sub(1),
+                self.segments == 0,
+                true,
+            ),
+            confirmed_segments: self.segments as u32,
+        }
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Geometry {
+    pub positions: Vec<[f32; 2]>,
+    pub coverage: Vec<f32>,
+    pub indices: Vec<u32>,
+}
+impl Geometry {
+    /// Half end cap outward (`dir` = direction in which the stroke would "continue" there). With translucent
+    /// pens (pencil) the cap must not cover the strip, otherwise the opacity there is counted twice
+    /// and every stroke end and turning point shows a dark dot (bug list 2026-11-13).
+    fn cap_half(&mut self, point: Point, dir: (f32, f32), alphas: (f32, f32), feather: f32) {
+        let len = dir.0.hypot(dir.1);
+        if !len.is_finite() || len < 1e-6 {
+            self.cap(point, feather);
+            return;
+        }
+        let base = dir.1.atan2(dir.0);
+        // Two quarter discs, each with the opacity of its strip side (`alphas` = first, second half
+        // counterclockwise from the angle `base - 90°`), so the cap matches the grain of the strip.
+        let half = ((point.radius * 0.4).ceil() as usize).clamp(2, 8);
+        for (part, alpha) in [alphas.0, alphas.1].into_iter().enumerate() {
+            let center = self.positions.len() as u32;
+            self.vertex(point.x, point.y, alpha);
+            for k in 0..=half {
+                let angle = base - std::f32::consts::FRAC_PI_2
+                    + (part * half + k) as f32 / (2 * half) as f32 * std::f32::consts::PI;
+                let (x, y) = (angle.cos(), angle.sin());
+                self.vertex(
+                    point.x + x * point.radius,
+                    point.y + y * point.radius,
+                    alpha,
+                );
+                self.vertex(
+                    point.x + x * (point.radius + feather),
+                    point.y + y * (point.radius + feather),
+                    0.,
+                );
+            }
+            for k in 0..half as u32 {
+                let (a, b) = (center + 1 + k * 2, center + 3 + k * 2);
+                self.indices
+                    .extend_from_slice(&[center, a, b, a, a + 1, b + 1, a, b + 1, b]);
+            }
+        }
+    }
+
+    fn vertex(&mut self, x: f32, y: f32, coverage: f32) {
+        self.positions.push([x, y]);
+        self.coverage.push(coverage);
+    }
+    fn cap(&mut self, point: Point, feather: f32) {
+        let segments = ((point.radius * 1.5).ceil() as usize).clamp(8, 32);
+        let center = self.positions.len() as u32;
+        let alpha = (point.alpha_left + point.alpha_right) / 2.;
+        self.vertex(point.x, point.y, alpha);
+        for i in 0..=segments {
+            let angle = i as f32 / segments as f32 * std::f32::consts::TAU;
+            let (x, y) = (angle.cos(), angle.sin());
+            self.vertex(
+                point.x + x * point.radius,
+                point.y + y * point.radius,
+                alpha,
+            );
+            self.vertex(
+                point.x + x * (point.radius + feather),
+                point.y + y * (point.radius + feather),
+                0.,
+            );
+        }
+        for i in 0..segments as u32 {
+            let (a, b) = (center + 1 + i * 2, center + 3 + i * 2);
+            self.indices
+                .extend_from_slice(&[center, a, b, a, a + 1, b + 1, a, b + 1, b]);
+        }
+    }
+}
+
+/// Strip section with global neighbors for identical seam normals.
+/// Neighboring sections only share the edge; no extra end cap/opacity.
+pub fn tessellate_span(
+    line: &[Point],
+    first: usize,
+    last: usize,
+    start_cap: bool,
+    end_cap: bool,
+) -> Geometry {
+    tessellate_span_feather(line, first, last, start_cap, end_cap, FEATHER)
+}
+
+/// Like [`tessellate_span`] with its own edge width for anti-aliasing (in the same units as `Point::radius`).
+/// Scaled-down previews need a narrow edge, otherwise thin strokes look several times too thick.
+pub fn tessellate_span_feather(
+    line: &[Point],
+    first: usize,
+    last: usize,
+    start_cap: bool,
+    end_cap: bool,
+    feather: f32,
+) -> Geometry {
+    let mut geometry = Geometry::default();
+    if first > last || last >= line.len() {
+        return geometry;
+    }
+    if first == last {
+        if start_cap || end_cap {
+            geometry.cap(line[first], feather);
+        }
+        return geometry;
+    }
+    // Pencil grain: if the two edges have different opacity, the strip is split in the middle and each
+    // half keeps the opacity of its edge (fine longitudinal stripes instead of a gradient). Six instead of four
+    // edge points per cross section; without grain it stays at four.
+    let halves = line[first..=last]
+        .iter()
+        .any(|p| p.alpha_left != p.alpha_right);
+    let per = if halves { 6u32 } else { 4 };
+    for i in first..=last {
+        let prev = line[i.saturating_sub(1)];
+        let next = line[(i + 1).min(line.len() - 1)];
+        let (x, y) = (next.x - prev.x, next.y - prev.y);
+        let len = x.hypot(y);
+        let (nx, ny) = if len.is_finite() && len > 0. {
+            (y / len, -x / len)
+        } else {
+            (1., 0.)
+        };
+        let p = line[i];
+        geometry.vertex(
+            p.x + nx * (p.radius + feather),
+            p.y + ny * (p.radius + feather),
+            0.,
+        );
+        geometry.vertex(p.x + nx * p.radius, p.y + ny * p.radius, p.alpha_left);
+        if halves {
+            geometry.vertex(p.x, p.y, p.alpha_left);
+            geometry.vertex(p.x, p.y, p.alpha_right);
+        }
+        geometry.vertex(p.x - nx * p.radius, p.y - ny * p.radius, p.alpha_right);
+        geometry.vertex(
+            p.x - nx * (p.radius + feather),
+            p.y - ny * (p.radius + feather),
+            0.,
+        );
+    }
+    for i in 0..(last - first) as u32 {
+        let (a, b) = (i * per, (i + 1) * per);
+        for k in 0..per - 1 {
+            // The two center points coincide: the strip between them has no area.
+            if halves && k == 2 {
+                continue;
+            }
+            geometry.indices.extend_from_slice(&[
+                a + k,
+                b + k,
+                b + k + 1,
+                a + k,
+                b + k + 1,
+                a + k + 1,
+            ]);
+        }
+    }
+    // Translucent pens: caps only outward, never over the strip (see `Geometry::cap_half`).
+    let translucent = line[first..=last]
+        .iter()
+        .any(|p| p.alpha_left < 0.999 || p.alpha_right < 0.999);
+    // Round turning points: where the direction reverses sharply (foot of h, m, n), the edge points are offset along
+    // the chord before/after and the stroke gets an angular tip. A disc of stroke width makes it round,
+    // as with a nib. The shared point of two sections belongs to the front one so nothing lies twice.
+    for i in first..=last {
+        if (i == first && !start_cap && first > 0) || i == 0 || i + 1 >= line.len() {
+            continue;
+        }
+        // Translucent: a turning point right at the stroke end (jitter at touchdown or lift-off) would get a disc
+        // in addition to the end cap; the area would lie three times and show as a dark wedge.
+        if translucent && (i < 3 || i + 4 > line.len()) {
+            continue;
+        }
+        if is_turning_point(line, i) {
+            match turn_outward(line, i).filter(|_| translucent) {
+                Some(dir) => {
+                    let alpha = (line[i].alpha_left + line[i].alpha_right) / 2.;
+                    geometry.cap_half(line[i], dir, (alpha, alpha), feather);
+                }
+                None => geometry.cap(line[i], feather),
+            }
+        }
+    }
+    if start_cap {
+        let a = line[first];
+        let b = line[first + 1];
+        if translucent {
+            // Backward: the first half (angle from `base - 90°`) lies on the right side of the strip.
+            geometry.cap_half(
+                a,
+                (a.x - b.x, a.y - b.y),
+                (a.alpha_right, a.alpha_left),
+                feather,
+            );
+        } else {
+            geometry.cap(a, feather);
+        }
+    }
+    if end_cap {
+        let a = line[last];
+        let b = line[last - 1];
+        if translucent {
+            // Forward: the first half lies on the left side of the strip.
+            geometry.cap_half(
+                a,
+                (a.x - b.x, a.y - b.y),
+                (a.alpha_left, a.alpha_right),
+                feather,
+            );
+        } else {
+            geometry.cap(a, feather);
+        }
+    }
+    geometry
+}
+
+/// Outward direction at a turning point: incoming direction minus outgoing direction (for a reversal, the direction
+/// in which the stroke would "continue" there).
+fn turn_outward(line: &[Point], i: usize) -> Option<(f32, f32)> {
+    let p = line[i];
+    let reach = (p.radius * 0.9).max(1.0);
+    let far = |step: isize| {
+        let mut j = i as isize;
+        for _ in 0..6 {
+            let next = j + step;
+            if next < 0 || next as usize >= line.len() {
+                break;
+            }
+            j = next;
+            if line[j as usize].distance(p) >= reach {
+                break;
+            }
+        }
+        line[j as usize]
+    };
+    let (a, b) = (far(-1), far(1));
+    let (ux, uy, vx, vy) = (p.x - a.x, p.y - a.y, b.x - p.x, b.y - p.y);
+    let (lu, lv) = (ux.hypot(uy), vx.hypot(vy));
+    (lu > 1e-4 && lv > 1e-4).then(|| (ux / lu - vx / lv, uy / lu - vy / lv))
+}
+
+/// Cosine of the direction change at point `i`, measured over neighbors about one stroke width away
+/// (on the smoothed line the kink is otherwise spread over several points and small per point).
+fn turn_cos(line: &[Point], i: usize) -> Option<f32> {
+    let p = line[i];
+    let reach = (p.radius * 0.9).max(1.0);
+    let far = |step: isize| {
+        let mut j = i as isize;
+        for _ in 0..6 {
+            let next = j + step;
+            if next < 0 || next as usize >= line.len() {
+                break;
+            }
+            j = next;
+            if line[j as usize].distance(p) >= reach {
+                break;
+            }
+        }
+        line[j as usize]
+    };
+    let (a, b) = (far(-1), far(1));
+    let (ux, uy, vx, vy) = (p.x - a.x, p.y - a.y, b.x - p.x, b.y - p.y);
+    let (lu, lv) = (ux.hypot(uy), vx.hypot(vy));
+    (lu > 1e-4 && lv > 1e-4).then(|| (ux * vx + uy * vy) / (lu * lv))
+}
+
+/// Sharpest point of a reversal (direction change above about 75°) with a thick stroke.
+fn is_turning_point(line: &[Point], i: usize) -> bool {
+    if line[i].radius < 1.0 {
+        return false;
+    }
+    let Some(here) = turn_cos(line, i) else {
+        return false;
+    };
+    if here > 0.25 {
+        return false;
+    }
+    let lo = i.saturating_sub(3);
+    let hi = (i + 3).min(line.len() - 1);
+    (lo..=hi).filter(|&j| j != i).all(|j| {
+        turn_cos(line, j).is_none_or(|other| if j < i { other > here } else { other >= here })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn translucent_strokes_get_half_caps_that_do_not_cover_the_strip() {
+        // Bug list 2026-11-13: the pencil (opacity < 1) showed a dark dot at every end and turning point
+        // because the full cap covered the strip a second time.
+        let line = |left: f32, right: f32| -> Vec<Point> {
+            (0..6)
+                .map(|i| Point {
+                    x: 10.0 + i as f32 * 3.0,
+                    y: 5.0,
+                    radius: 2.0,
+                    alpha_left: left,
+                    alpha_right: right,
+                })
+                .collect()
+        };
+        let opaque = tessellate_span(&line(1.0, 1.0), 0, 5, true, true);
+        let pencil = tessellate_span(&line(0.4, 0.9), 0, 5, true, true);
+        let covered = |g: &Geometry, x0: f32| -> usize {
+            // Cap apex behind the first point (x < 10): only the outer half may lie there.
+            g.positions.iter().filter(|p| p[0] < x0).count()
+        };
+        assert!(
+            covered(&pencil, 10.0 - 1e-3) > 0,
+            "Kappe nach aussen vorhanden"
+        );
+        // The cap does not reach into the strip: no cap vertex right of the first point except the strip itself.
+        let cap_vertices_inside = pencil
+            .positions
+            .iter()
+            .filter(|p| {
+                p[0] > 10.0 + 0.5
+                    && p[0] < 10.0 + 2.5
+                    && (p[1] - 5.0).abs() > 0.01
+                    && (p[1] - 5.0).abs() < 1.9
+            })
+            .count();
+        assert_eq!(
+            cap_vertices_inside, 0,
+            "keine Kappenpunkte über dem Streifen"
+        );
+        assert!(pencil.positions.len() < opaque.positions.len() + 40);
+    }
+
+    #[test]
+    fn every_prefix_matches_full_curve_including_close_endpoints_and_pressure() {
+        let mut stream = StrokeStream::default();
+        let mut points = Vec::new();
+        for i in 0..1200 {
+            let t = i as f32 * 0.17;
+            // Mix of small handwriting movements, long lines and returns to the same point.
+            let p = Point::new(
+                (t * 0.6).sin() * 100.,
+                t.cos() * 13.,
+                1. + (t.sin() + 1.) * 2.,
+            );
+            points.push(p);
+            let before = stream.stable().to_vec();
+            stream.push(p);
+            assert_eq!(&stream.stable()[..before.len()], &before);
+            let actual: Vec<_> = stream
+                .stable()
+                .iter()
+                .copied()
+                .chain(stream.tail())
+                .collect();
+            assert_eq!(actual, centerline(&points), "Präfix {i}");
+            assert!(stream.tail().len() <= 13);
+        }
+    }
+    #[test]
+    fn chunk_seams_have_identical_vertices_without_extra_caps() {
+        let line: Vec<_> = (0..40)
+            .map(|i| Point::new(i as f32, (i as f32 * 0.1).sin(), 2.))
+            .collect();
+        let all = tessellate_span(&line, 0, 39, true, true);
+        let left = tessellate_span(&line, 0, 20, true, false);
+        let right = tessellate_span(&line, 20, 39, false, true);
+        assert_eq!(&left.positions[..84], &all.positions[..84]);
+        assert_eq!(&right.positions[..80], &all.positions[80..160]);
+        assert_eq!(left.indices.len() + right.indices.len(), all.indices.len());
+    }
+    #[test]
+    fn dot_and_repeated_samples_remain_finite() {
+        let mut stream = StrokeStream::default();
+        let p = Point::new(1., 2., 0.35);
+        for _ in 0..20 {
+            stream.push(p);
+        }
+        let line: Vec<_> = stream
+            .stable()
+            .iter()
+            .copied()
+            .chain(stream.tail())
+            .collect();
+        let mesh = tessellate_span(&line, 0, line.len() - 1, true, true);
+        assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+}

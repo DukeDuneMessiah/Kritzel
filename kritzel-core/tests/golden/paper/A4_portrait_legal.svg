@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+<title>legal – A4 portrait – white</title>
+<style>.bg{fill:var(--paper-bg,#FFFFFF)}.line{stroke:var(--paper-line,#D1D2D4)}.major{stroke:var(--paper-major,#A8AAAE)}.accent{stroke:var(--paper-accent,#EA9D96)}path{fill:none}</style>
+<rect class="bg" id="background" width="210" height="297"/>
+<g id="pattern">
+<path class="line" stroke-width="0.2" d="M0 38.43L210 38.43M0 47.16L210 47.16M0 55.89L210 55.89M0 64.62L210 64.62M0 73.35L210 73.35M0 82.08L210 82.08M0 90.81L210 90.81M0 99.54L210 99.54M0 108.27L210 108.27M0 117L210 117M0 125.73L210 125.73M0 134.46L210 134.46M0 143.19L210 143.19M0 151.92L210 151.92M0 160.65L210 160.65M0 169.38L210 169.38M0 178.11L210 178.11M0 186.84L210 186.84M0 195.57L210 195.57M0 204.3L210 204.3M0 213.03L210 213.03M0 221.76L210 221.76M0 230.49L210 230.49M0 239.22L210 239.22M0 247.95L210 247.95M0 256.68L210 256.68M0 265.41L210 265.41M0 274.14L210 274.14M0 282.87L210 282.87"/>
+<path class="accent" stroke-width="0.25" d="M0 29.7L210 29.7M0 30.9L210 30.9M31.5 0L31.5 297M33 0L33 297"/>
+</g></svg>

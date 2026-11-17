@@ -1,0 +1,4116 @@
+//! Library, 1:1 after the legacy Android app (`LibraryScreen.kt`: `LibraryScreen`, `FolderCard`, `DocCard`; reference:
+//! Android screenshot catalog). Data and rules (conflict copies, trash, folder colors) come from `kritzel-core`.
+
+use crate::icons::Icons;
+use crate::render;
+use crate::theme::AppMenu;
+use crate::theme::{Theme, W, font};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2,
+    vec2,
+};
+use kritzel_core::folders;
+use kritzel_core::library::{FileEntry, LibraryInfo, conflict_kinds, dedupe, parse_library};
+use kritzel_core::model::{DocMeta, Element, PageRef};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "library_text_search.rs"]
+mod text_search;
+
+pub const QUICK_FOLDER: &str = "Schnelle Notizen";
+#[path = "library_select.rs"]
+mod select;
+const RECENT_MAX: usize = 12;
+/// Grid like `GridCells.Adaptive(190.dp)` with a 24 dp margin and 20 dp spacing.
+const CELL_MIN: f32 = 190.0;
+const PAD: f32 = 24.0;
+/// Longer edge of the PDF preview in pixels (card ~200 dp wide, sharp even at 2× scaling).
+const PDF_THUMB_EDGE: u16 = 480;
+type PdfThumbResult = (String, Result<kritzel_core::pdf::Raster, String>);
+const GAP: f32 = 20.0;
+/// Card: 12 dp margin, preview 222 dp, title and date below.
+const CARD_H: f32 = 300.0;
+const THUMB_H: f32 = 222.0;
+/// 1 = synced, 2 = waiting for sync (no entry, or changed locally after the sync).
+fn sync_status(sync: &kritzel_core::sync_state::SyncState, meta: &DocMeta) -> u8 {
+    match sync.docs.get(&meta.id) {
+        Some(info) if info.kritzel_id.is_some() && info.synced_local_modified >= meta.modified => 1,
+        _ => 2,
+    }
+}
+
+/// Card for an on-demand file: title from the file name, date from the file, without pages (nothing read).
+#[cfg(not(target_arch = "wasm32"))]
+fn placeholder_entry(path: PathBuf, name: &str) -> Entry {
+    let modified = std::fs::symlink_metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    let title = name
+        .trim_end_matches(kritzel_core::nextcloud_client::PLACEHOLDER_SUFFIX)
+        .trim_end_matches(".kritzel")
+        .to_owned();
+    Entry {
+        path,
+        meta: DocMeta {
+            id: format!("abruf:{name}"),
+            title,
+            folder: String::new(),
+            created: modified,
+            modified,
+            sources: vec![],
+            pages: vec![],
+            extra: Default::default(),
+        },
+        copies: vec![],
+        placeholder: true,
+    }
+}
+
+/// Extra height for the folder row below the date.
+const FOLDER_LINE: f32 = 14.0;
+/// Cards in "Zuletzt geöffnet" (recently opened): 176 dp wide.
+const RECENT_W: f32 = 176.0;
+
+#[derive(Clone)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub meta: DocMeta,
+    /// Further files with the same notebook ID (OneDrive conflict copies).
+    pub copies: Vec<String>,
+    /// On-demand file of the Nextcloud client: lives only in the cloud, header and preview are not read (reading would
+    /// download it within the frame). Tapping downloads it in the background.
+    pub placeholder: bool,
+}
+
+/// Nextcloud client in the library: status per notebook (socket thread) and on-demand files.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct ClientView {
+    watch: crate::nextcloud_client_host::ClientWatch,
+    /// Copy of the thread's table, only refetched when it changed.
+    states: HashMap<String, kritzel_core::nextcloud_client::ClientStatus>,
+    seen: u64,
+    /// After loading: restart watching in the next frame (that is where the context for repainting is).
+    due: bool,
+    /// Ongoing download of an on-demand file.
+    hydrating: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+    /// Checksum of the last watched file list: same list, no new connection.
+    watched: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Chip {
+    All,
+    Fav,
+    Quick,
+}
+
+pub enum Action {
+    Open(PathBuf),
+    /// The cloud icon: open the OneDrive window.
+    OneDrive,
+    /// Rename a notebook, move it into a folder, move it to the trash or restore it.
+    Rename(PathBuf, String),
+    Move(PathBuf, String),
+    /// "Neuer Ordner" (new folder) or "Neuer Unterordner" (new subfolder) in the current level.
+    NewFolder,
+    /// Rename a folder (path, new name), move it (path, new parent folder) or delete it.
+    FolderRename(String, String),
+    FolderMove(String, String),
+    FolderDelete(String),
+    /// Mark a folder as favorite or archived.
+    FolderFlag(String, kritzel_core::library::FolderFlag, bool),
+    /// Base color (-1 = like the parent folder) and accent level (-1 = automatic).
+    FolderColor(String, i64, i64),
+    Trash(String, bool),
+    /// Delete permanently from the trash: one notebook (ID) or, without one, the whole trash.
+    Purge(Option<String>),
+    /// Create an empty solution notebook for a task (Android "Aufgaben lösen", solve tasks).
+    Solve(PathBuf),
+    /// Create a corrected copy of a solved notebook (Android "Korrigieren", correct).
+    Correct(PathBuf),
+    /// Append a quick note (path) to the end of a notebook (path); the note then goes to the trash.
+    AppendQuick(PathBuf, PathBuf),
+    /// Resolve a conflict copy (choice, path of the copy, ID of the copy).
+    Conflict(ConflictChoice, PathBuf, String),
+    /// Mark a notebook as favorite or remove the mark.
+    Favorite(PathBuf, bool),
+    /// Create a copy of the notebook ("<Titel> (Kopie)").
+    Duplicate(PathBuf),
+    /// Save a notebook as a `.kritzel` file ("Save as", exchange with the legacy Android app, PC and other tablets).
+    ExportArchive(PathBuf),
+    /// Bulk action on the selection (Android selection bar).
+    Selection(SelectionAction),
+    /// Choose a PDF and create it as a new notebook in the current level (Android "PDF öffnen …", open PDF).
+    ImportPdf,
+    /// "OneNote importieren" (import OneNote) dialog (sections, notebooks, folders).
+    ImportOneNote,
+    NewNote(Option<bool>),
+    /// New notebook with template picker ("Neues Notizbuch" dialog, the default on the tablet).
+    NewNoteChooser,
+    QuickNote,
+    PickRoot,
+    Locations,
+    Refresh,
+    Settings,
+}
+
+/// Answer to "conflict copy" as in the Android library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictChoice {
+    /// "Diese Fassung behalten" (keep this version): the copy replaces the original, whose old version goes to the
+    /// trash.
+    KeepCopy,
+    /// "Original behalten" (keep original): the copy goes to the trash.
+    DropCopy,
+    /// "Beide behalten" (keep both): only the mark is removed.
+    KeepBoth,
+}
+
+/// What the selection bar does with the selected notebooks (paths) and folders.
+pub enum SelectionAction {
+    Favorite(Vec<PathBuf>, Vec<String>, bool),
+    Duplicate(Vec<PathBuf>),
+    Move(Vec<PathBuf>, String),
+    Trash(Vec<String>),
+    Archive(Vec<String>, bool),
+    /// Merge notebooks in order of creation into a new one (title).
+    Merge(Vec<PathBuf>, String),
+}
+
+struct Thumb {
+    page: PageRef,
+    els: Vec<Element>,
+}
+
+pub struct Library {
+    directory: Option<PathBuf>,
+    location: Option<String>,
+    entries: Vec<Entry>,
+    trashed: Vec<Entry>,
+    info: LibraryInfo,
+    colors: folders::Entries,
+    chip: Chip,
+    folder: String,
+    in_archive: bool,
+    in_trash: bool,
+    /// The "empty trash" confirmation is open.
+    confirm_purge: bool,
+    query: String,
+    search_open: bool,
+    thumbs: HashMap<String, Option<Thumb>>,
+    /// State of the cloud icon (OneDrive sign-in).
+    #[cfg(not(target_arch = "wasm32"))]
+    cloud: crate::onedrive_ui::CloudState,
+    /// Connected provider (`None`: none).
+    #[cfg(not(target_arch = "wasm32"))]
+    cloud_name: Option<&'static str>,
+    #[cfg(not(target_arch = "wasm32"))]
+    client: ClientView,
+    /// OneDrive sync status per notebook (`None`: not connected), for the clouds on cards and the header bar.
+    sync: Option<std::sync::Arc<kritzel_core::sync_state::SyncState>>,
+    /// Notebooks this device has opened (ID → ms), for "Zuletzt geöffnet" (recently opened) (`recent.json`).
+    opened_local: HashMap<String, i64>,
+    /// Unreadable files already reported in this session (reported only once per file).
+    reported_unreadable: BTreeSet<String>,
+    /// Running OneDrive sync: (done, total, paused), for the bar next to the cloud.
+    sync_status: Option<(usize, usize, bool)>,
+    /// The last sync failed on the connection: cloud with two bars as in the legacy Android app.
+    cloud_offline: bool,
+    /// Since when each notebook has been in the trash (ID → ms, `trash_since.json` next to the configuration), for the
+    /// remaining time on the cards in the trash.
+    trash_since: HashMap<String, i64>,
+    /// Text search across all notebooks (typed text, comments, PDF text).
+    #[cfg(not(target_arch = "wasm32"))]
+    text_search: Option<text_search::TextSearch>,
+    /// Name field in the card menu: notebook ID (for folders `ordner:<Pfad>`) and text.
+    rename: Option<(String, String)>,
+    /// "Delete folder?" confirmation for this path.
+    confirm_delete: Option<String>,
+    /// Opened stack (task sheet with its solution notebooks): all notebooks selectable side by side.
+    stack_popup: Option<Vec<Entry>>,
+    /// Dialog for a selection bar action (tablet only).
+    sel_dialog: Option<select::SelDialog>,
+    /// Further actions emitted in the next frames (e.g. color for several folders).
+    queued: Vec<Action>,
+    /// Setting `stackNotebookFront`: solution notebooks are at the front of the stack (the app sets it before each
+    /// frame).
+    pub stack_front: bool,
+    /// Selected notebooks (paths) and folders; non-empty = selection mode as in Android.
+    selected: BTreeSet<PathBuf>,
+    selected_folders: BTreeSet<String>,
+    /// Open "Hefte zusammenfügen" (merge notebooks) dialog with title.
+    merge_title: Option<String>,
+    textures: HashMap<String, render::Textures>,
+    /// Rendered PDF backgrounds of the first page per notebook ID (`None` = not renderable).
+    pdf_thumbs: HashMap<String, Option<egui::TextureHandle>>,
+    pdf_tx: std::sync::mpsc::Sender<PdfThumbResult>,
+    pdf_rx: std::sync::mpsc::Receiver<PdfThumbResult>,
+    pub status: String,
+    /// Preview in document format instead of equally sized cards (setting `libraryPreview`).
+    pub preview_format: bool,
+}
+
+pub(crate) fn date_de(ms: i64) -> String {
+    kritzel_core::library::date_de(ms)
+}
+
+fn parts(f: &str) -> Vec<&str> {
+    f.split('/').filter(|s| !s.is_empty()).collect()
+}
+
+/// Notebook as a tab of the OneNote view.
+pub struct TabEntry {
+    pub path: PathBuf,
+    pub id: String,
+    pub title: String,
+    /// Custom tab color from `doc.json`, otherwise automatic.
+    pub color: Option<u32>,
+    pub placeholder: bool,
+}
+
+/// Folder as a tab group of the OneNote view.
+pub struct TabGroup {
+    pub folder: String,
+    pub name: String,
+    pub color: Color32,
+}
+
+impl Library {
+    /// Notebooks and subfolders of one level for the tabs: notebooks by creation date, folders alphabetically.
+    /// Archived folders stay out, quick notes appear only in their own folder.
+    pub fn tab_model(&self, folder: &str) -> (Vec<TabEntry>, Vec<TabGroup>) {
+        let mut docs: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder == folder && !self.is_arch(&e.meta.folder))
+            .collect();
+        docs.sort_by(|a, b| {
+            (a.meta.created, a.meta.title.to_lowercase())
+                .cmp(&(b.meta.created, b.meta.title.to_lowercase()))
+        });
+        let tabs = docs
+            .into_iter()
+            .map(|e| TabEntry {
+                path: e.path.clone(),
+                id: e.meta.id.clone(),
+                title: e.meta.title.clone(),
+                color: kritzel_core::library::tab_color(&e.meta),
+                placeholder: e.placeholder,
+            })
+            .collect();
+        let pool: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| !self.is_arch(&e.meta.folder))
+            .collect();
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        let depth = parts(folder).len() + 1;
+        let mut groups: Vec<TabGroup> = self
+            .counts(&pool, false)
+            .into_keys()
+            .filter(|k| {
+                k.starts_with(&prefix) && parts(k).len() == depth && k.as_str() != QUICK_FOLDER
+            })
+            .map(|k| TabGroup {
+                name: parts(&k)
+                    .last()
+                    .map_or_else(String::new, |n| (*n).to_string()),
+                color: self.folder_rgb(&k),
+                folder: k,
+            })
+            .collect();
+        groups.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16())); // like the legacy Android app
+        (tabs, groups)
+    }
+
+    /// All folders of the storage location (without archive and quick notes), alphabetically, for "In Gruppe
+    /// verschieben" (move to group).
+    pub fn all_folders(&self) -> Vec<String> {
+        let pool: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| !self.is_arch(&e.meta.folder))
+            .collect();
+        let mut folders: Vec<String> = self
+            .counts(&pool, false)
+            .into_keys()
+            .filter(|k| k.as_str() != QUICK_FOLDER)
+            .collect();
+        folders.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16())); // like the legacy Android app (sortedSet)
+        folders
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn location_name(&self) -> Option<&str> {
+        self.location.as_deref()
+    }
+
+    pub fn split_candidates(&self, exclude: &str) -> Vec<Entry> {
+        let mut docs: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.id != exclude)
+            .cloned()
+            .collect();
+        docs.sort_by_key(|e| std::cmp::Reverse(self.used(&e.meta)));
+        docs
+    }
+    /// Recently opened notebooks, newest first. Counts what the legacy Android app recorded in the notebook (`opened`)
+    /// and what this device opened itself (`recent.json`).
+    fn recent_entries(&self) -> Vec<Entry> {
+        let mut recent: Vec<Entry> = self
+            .visible()
+            .into_iter()
+            .filter(|e| {
+                e.meta
+                    .extra
+                    .get("opened")
+                    .and_then(|v| v.as_i64())
+                    .is_some()
+                    || self.opened_local.contains_key(&e.meta.id)
+            })
+            .cloned()
+            .collect();
+        recent.sort_by_key(|e| std::cmp::Reverse(self.used(&e.meta)));
+        recent.truncate(RECENT_MAX);
+        recent
+    }
+
+    fn used(&self, meta: &DocMeta) -> i64 {
+        used_at(meta).max(self.opened_local.get(&meta.id).copied().unwrap_or(0))
+    }
+
+    /// This device just opened the notebook: record it in "Zuletzt geöffnet" (recently opened). Only in `recent.json`
+    /// next to the configuration (not in the notebook): no rewrite of the notebook on open, no new change state for
+    /// sync. Written in the background.
+    pub fn mark_opened(&mut self, id: &str) {
+        self.opened_local.insert(id.to_owned(), now_ms());
+        if self.opened_local.len() > 300 {
+            let mut all: Vec<(String, i64)> = self.opened_local.drain().collect();
+            all.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+            all.truncate(200);
+            self.opened_local = all.into_iter().collect();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(file) = recent_file() {
+            let text = serde_json::to_string(&self.opened_local).unwrap_or_default();
+            crate::host::spawn_job(move || {
+                if let Some(dir) = file.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let tmp = file.with_extension("json.tmp");
+                if std::fs::write(&tmp, text).is_ok() {
+                    let _ = std::fs::rename(&tmp, &file);
+                }
+            });
+        }
+    }
+
+    pub fn new() -> Self {
+        let (pdf_tx, pdf_rx) = std::sync::mpsc::channel();
+        Library {
+            directory: None,
+            location: None,
+            entries: vec![],
+            trashed: vec![],
+            info: LibraryInfo::default(),
+            colors: Default::default(),
+            chip: Chip::All,
+            folder: String::new(),
+            in_archive: false,
+            in_trash: false,
+            confirm_purge: false,
+            query: String::new(),
+            search_open: false,
+            thumbs: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cloud: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cloud_name: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            client: ClientView::default(),
+            sync: None,
+            opened_local: load_recent(),
+            sync_status: None,
+            reported_unreadable: BTreeSet::new(),
+            cloud_offline: false,
+            trash_since: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            text_search: None,
+            rename: None,
+            confirm_delete: None,
+            stack_popup: None,
+            sel_dialog: None,
+            queued: Vec::new(),
+            stack_front: true,
+            selected: BTreeSet::new(),
+            selected_folders: BTreeSet::new(),
+            merge_title: None,
+            textures: HashMap::new(),
+            pdf_thumbs: HashMap::new(),
+            pdf_tx,
+            pdf_rx,
+            status: String::new(),
+            preview_format: false,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_cloud(&mut self, state: crate::onedrive_ui::CloudState) {
+        self.cloud = state;
+    }
+
+    /// Nextcloud client: start watching after loading, take over changed states, finish downloads.
+    /// Cheap per frame: compare two counters, copy the table only on change.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn client_tick(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.client.due) {
+            let files: Vec<PathBuf> = self
+                .entries
+                .iter()
+                .chain(self.trashed.iter())
+                .map(|e| e.path.clone())
+                .collect();
+            let sum = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                files.hash(&mut h);
+                h.finish()
+            };
+            // Same notebooks as last time (e.g. after closing a notebook): watching is already running.
+            if sum != self.client.watched {
+                self.client.watched = sum;
+                self.client.watch.watch(ctx, files);
+            }
+        }
+        let version = self.client.watch.version();
+        if version != self.client.seen {
+            self.client.seen = version;
+            self.client.states = self.client.watch.snapshot();
+        }
+        let done = match &self.client.hydrating {
+            Some(rx) => match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(String::new())),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            },
+            None => None,
+        };
+        if let Some(result) = done {
+            self.client.hydrating = None;
+            match result {
+                Ok(_) => self.scan(),
+                Err(error) => self.status = error,
+            }
+        }
+    }
+
+    /// State of a notebook according to the Nextcloud client (`None`: no client or unknown).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn client_state(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<kritzel_core::nextcloud_client::ClientStatus> {
+        if self.client.states.is_empty() {
+            return None;
+        }
+        self.client
+            .states
+            .get(&crate::nextcloud_client_host::state_key(path))
+            .copied()
+            .filter(|s| s.state != kritzel_core::nextcloud_client::FileState::None)
+    }
+
+    /// Have an on-demand file downloaded in the background; the library then reloads.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_hydrate(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.client.hydrating.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::nextcloud_client_host::hydrate(&path));
+            ctx.request_repaint();
+        });
+        self.client.hydrating = Some(rx);
+        self.status = "Wird aus der Nextcloud geladen …".into();
+    }
+
+    /// Take over conflict files of the Nextcloud client ("… (conflicted copy …).kritzel", same notebook ID as the
+    /// original) as Kritzel conflict copies: own ID, title "… (Konflikt …)", reference to the original. They are then
+    /// resolved like any conflict copy (keep this version, the original or both). Nothing is lost: the file only gets
+    /// a new name and header, and the client syncs it afterwards by itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn adopt_client_conflicts(&mut self, original_id: &str, files: Vec<PathBuf>) {
+        let mut errors = Vec::new();
+        for path in files {
+            let result = (|| -> Result<(), String> {
+                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                let mut file =
+                    kritzel_core::archive::KritzelFile::read(&bytes).map_err(|e| e.to_string())?;
+                let dir = path.parent().ok_or("Ordner fehlt")?;
+                let mut now = now_ms();
+                while self.entries.iter().any(|e| e.meta.id == format!("{now:x}"))
+                    || dir.join(format!("{now:x}.kritzel")).exists()
+                {
+                    now += 1;
+                }
+                let new_id = format!("{now:x}");
+                // In the Kritzel folder files are named by their ID, in subject storage locations by their title.
+                let by_id = self.entries.iter().any(|e| {
+                    e.meta.id == original_id
+                        && e.path
+                            .file_name()
+                            .is_some_and(|n| n == format!("{original_id}.kritzel").as_str())
+                });
+                file.meta.id = new_id.clone();
+                file.meta.title = format!(
+                    "{} (Konflikt {})",
+                    file.meta.title,
+                    crate::onedrive_host::local_label(now)
+                );
+                file.meta.modified = now;
+                file.meta.extra.insert(
+                    "conflict".into(),
+                    serde_json::json!({
+                        "of": original_id,
+                        "at": now,
+                        "reason": "Konfliktdatei des Nextcloud-Clients: beide Geräte hatten das Heft geändert.",
+                    }),
+                );
+                let name = if by_id {
+                    format!("{new_id}.kritzel")
+                } else {
+                    crate::notebook_tabs::free_notebook_name(dir, &file.meta.title, None)
+                };
+                kritzel_core::storage::save_archive(&file, &dir.join(name))
+                    .map_err(|e| e.to_string())?;
+                std::fs::remove_file(&path).map_err(|e| e.to_string())
+            })();
+            if let Err(error) = result {
+                errors.push(format!("{}: {error}", path.display()));
+            }
+        }
+        self.scan();
+        if !errors.is_empty() {
+            self.status = format!("Konfliktdatei nicht übernommen: {}", errors.join("; "));
+        }
+    }
+
+    /// Name of the connected provider (OneDrive, Nextcloud) for the hints at the cloud.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_cloud_name(&mut self, name: Option<&'static str>) {
+        self.cloud_name = name;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_cloud_offline(&mut self, offline: bool) {
+        self.cloud_offline = offline;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_sync_status(&mut self, status: Option<(usize, usize, bool)>) {
+        self.sync_status = status;
+    }
+
+    /// A notebook just arrived in the storage location (sync): add it to the list without reloading everything.
+    /// Notebooks in the trash land there. If the ID already exists, the entry is replaced.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn add_file(&mut self, path: &std::path::Path) {
+        let Ok(meta) = crate::host::read_notebook_meta(path) else {
+            return;
+        };
+        let id = meta.id.clone();
+        let entry = Entry {
+            path: path.to_path_buf(),
+            meta,
+            copies: vec![],
+            placeholder: false,
+        };
+        self.thumbs.remove(&id);
+        let list = if self.info.trashed.contains(&id) {
+            &mut self.trashed
+        } else {
+            &mut self.entries
+        };
+        match list.iter_mut().find(|e| e.meta.id == id) {
+            Some(existing) => {
+                existing.path = entry.path;
+                existing.meta = entry.meta;
+            }
+            None => list.push(entry),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_sync(&mut self, sync: Option<std::sync::Arc<kritzel_core::sync_state::SyncState>>) {
+        self.sync = sync;
+    }
+
+    /// Is this notebook waiting for the OneDrive sync? (Only when connected; otherwise `false`.)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn needs_sync(&self, meta: &DocMeta) -> bool {
+        self.doc_status(meta) == 2
+    }
+
+    /// Like `SyncManager.docStatus` in the legacy Android app: 0 = OneDrive off, 1 = synced, 2 = waiting for sync.
+    fn doc_status(&self, meta: &DocMeta) -> u8 {
+        self.sync
+            .as_deref()
+            .map_or(0, |sync| sync_status(sync, meta))
+    }
+
+    /// Notebooks waiting for sync (not in archived folders).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pending_docs(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| self.doc_status(&e.meta) == 2 && !self.is_archived_folder(&e.meta.folder))
+            .count()
+    }
+
+    /// Title of the notebook at `path`, if the library knows it.
+    pub fn title_of(&self, path: &std::path::Path) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|e| e.path == path)
+            .map(|e| e.meta.title.as_str())
+    }
+
+    pub fn browse_folder(&mut self, folder: &str) {
+        self.folder = folder.into();
+        self.chip = Chip::All;
+        self.in_trash = false;
+        self.in_archive = self.is_arch(folder);
+        self.search_open = false;
+        self.query.clear();
+        self.selected.clear();
+        self.selected_folders.clear();
+    }
+
+    /// Set the folder level for tests.
+    #[cfg(test)]
+    pub(crate) fn set_current_folder(&mut self, folder: &str) {
+        self.folder = folder.to_string();
+    }
+
+    /// Days until a notebook in the trash is permanently deleted (30 days from moving it there, never below 0).
+    fn trash_days_left(&self, id: &str) -> i64 {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let since = self.trash_since.get(id).copied().unwrap_or_else(now_ms);
+        (30 - (now_ms() - since).max(0) / DAY).clamp(0, 30)
+    }
+
+    /// Does the library show this notebook (not in the trash)? For import tests.
+    #[cfg(test)]
+    pub(crate) fn has_notebook(&self, id: &str) -> bool {
+        self.entries.iter().any(|e| e.meta.id == id)
+    }
+
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
+        self.directory.as_deref()
+    }
+
+    pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
+        if self.directory != directory || self.location != name {
+            self.directory = directory;
+            self.location = name;
+            self.folder.clear();
+            self.query.clear();
+            self.search_open = false;
+            self.chip = Chip::All;
+            self.in_archive = false;
+            self.in_trash = false;
+            self.info = LibraryInfo::default();
+            self.colors.clear();
+            self.textures.clear();
+        }
+        self.scan();
+    }
+
+    /// Reload the folder (only `doc.json` of each file, like the web app).
+    pub fn scan(&mut self) {
+        self.entries.clear();
+        self.trashed.clear();
+        self.thumbs.clear();
+        self.pdf_thumbs.clear();
+        self.status.clear();
+        let Some(dir) = self.directory.as_ref() else {
+            return;
+        };
+        let mut files: Vec<(PathBuf, FileEntry)> = vec![];
+        let mut unreadable: Vec<String> = vec![];
+        #[allow(unused_mut)]
+        let mut placeholders: Vec<Entry> = vec![];
+        if let Ok(rd) = crate::host::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().to_string();
+                // Do not read on-demand files of the Nextcloud client: that would download them here within the frame.
+                #[cfg(not(target_arch = "wasm32"))]
+                if (name.ends_with(".kritzel") || name.ends_with(".kritzel.nextcloud"))
+                    && crate::nextcloud_client_host::is_dehydrated(&p, &name)
+                {
+                    placeholders.push(placeholder_entry(p, &name));
+                    continue;
+                }
+                if !name.ends_with(".kritzel") {
+                    continue;
+                }
+                match crate::host::read_notebook_meta(&p) {
+                    Ok(meta) => files.push((p, FileEntry { name, meta })),
+                    Err(_) => unreadable.push(name),
+                }
+            }
+        }
+        self.info = crate::host::fs::read_to_string(dir.join("_library.json"))
+            .ok()
+            .and_then(|t| parse_library(&t))
+            .unwrap_or_default();
+        let legacy: folders::Entries = self
+            .info
+            .folder_colors
+            .iter()
+            .map(|(k, c)| (k.clone(), folders::FolderEntry::new(*c, 0, 0)))
+            .collect();
+        let file_colors = crate::host::fs::read_to_string(dir.join("_folders.json"))
+            .ok()
+            .and_then(|t| folders::parse(&t))
+            .unwrap_or_default();
+        self.colors = folders::merge(&legacy, &file_colors, now_ms());
+        let list: Vec<FileEntry> = files.iter().map(|(_, f)| f.clone()).collect();
+        let d = dedupe(&list);
+        for i in d.shown {
+            let e = Entry {
+                path: files[i].0.clone(),
+                meta: files[i].1.meta.clone(),
+                copies: d.conflict.get(&i).cloned().unwrap_or_default(),
+                placeholder: false,
+            };
+            if self.info.trashed.contains(&e.meta.id) {
+                self.trashed.push(e);
+            } else {
+                self.entries.push(e);
+            }
+        }
+        self.entries.extend(placeholders);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.client.due = true;
+        }
+        // Remaining time in the trash: the timestamp per notebook lives next to the configuration (sync/startup write
+        // it).
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.trashed.is_empty() {
+            self.trash_since = crate::config_path()
+                .and_then(|p| p.parent().map(|d| d.join("trash_since.json")))
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+        }
+        // Unreadable files (for example an empty archive from the legacy Android app): the notice skips notebooks in
+        // the trash, reports the others once per file and session (not every time a notebook is left).
+        unreadable.retain(|name| {
+            let id = name.trim_end_matches(".kritzel");
+            !self.info.trashed.contains(id)
+        });
+        let new: Vec<&String> = unreadable
+            .iter()
+            .filter(|name| !self.reported_unreadable.contains(*name))
+            .collect();
+        self.status = if new.is_empty() {
+            String::new()
+        } else {
+            let names = new
+                .iter()
+                .take(3)
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{} Datei(en) nicht lesbar: {names}", new.len())
+        };
+        self.reported_unreadable.extend(unreadable);
+    }
+
+    /// Like [`Self::is_arch`], but also counts a folder that is in the archive only because of archived subfolders:
+    /// for it the button reads "Aus dem Archiv holen" (restore from archive) (otherwise "Archivieren" would put away
+    /// the whole folder).
+    fn restores_from_archive(&self, folder: &str) -> bool {
+        let inside = format!("{folder}/");
+        self.is_arch(folder)
+            || (self.in_archive
+                && self
+                    .info
+                    .archived_folders
+                    .iter()
+                    .any(|a| a.starts_with(&inside)))
+    }
+
+    fn is_arch(&self, folder: &str) -> bool {
+        let p = parts(folder);
+        (1..=p.len()).any(|i| self.info.archived_folders.contains(&p[..i].join("/")))
+    }
+
+    fn folder_rgb(&self, path: &str) -> Color32 {
+        let all: Vec<&str> = self.colors.keys().map(String::as_str).collect();
+        let t = folders::tint(path, &self.colors, Some(&all));
+        let v = folders::rgb_or_null(t).unwrap_or(folders::BASE_RGB[0]);
+        Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+
+    /// Number of notebooks per folder path (including parent folders), plus empty folders from `_library.json`.
+    fn counts(&self, list: &[&Entry], arch: bool) -> BTreeMap<String, usize> {
+        let mut m = BTreeMap::new();
+        for e in list {
+            let p = parts(&e.meta.folder);
+            for i in 1..=p.len() {
+                *m.entry(p[..i].join("/")).or_insert(0) += 1;
+            }
+        }
+        for f in &self.info.folders {
+            if self.is_arch(f) != arch {
+                continue;
+            }
+            let p = parts(f);
+            for i in 1..=p.len() {
+                m.entry(p[..i].join("/")).or_insert(0);
+            }
+        }
+        m
+    }
+
+    fn thumb(&mut self, ctx: &egui::Context, e: &Entry) {
+        if self.thumbs.contains_key(&e.meta.id) {
+            return;
+        }
+        let t = crate::host::read_notebook_preview(&e.path)
+            .ok()
+            .flatten()
+            .map(|mut preview| {
+                // Source in the archive, otherwise as a file next to the archive (`<heft>.src/<id>.pdf`, legacy Android
+                // app / OneDrive sync).
+                #[cfg(not(target_arch = "wasm32"))]
+                let side = if preview.pdf.is_none() {
+                    preview
+                        .page
+                        .extra
+                        .get("src")
+                        .and_then(|v| v.as_str())
+                        .map(|source| {
+                            let index = preview
+                                .page
+                                .extra
+                                .get("idx")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0) as usize;
+                            (
+                                e.path.with_extension("src").join(format!("{source}.pdf")),
+                                index,
+                            )
+                        })
+                } else {
+                    None
+                };
+                #[cfg(target_arch = "wasm32")]
+                let side: Option<(std::path::PathBuf, usize)> = None;
+                if preview.pdf.is_some() || side.is_some() {
+                    let (id, tx, ctx) = (e.meta.id.clone(), self.pdf_tx.clone(), ctx.clone());
+                    let archive_pdf = preview.pdf.take();
+                    crate::host::spawn_job(move || {
+                        let raster = std::panic::catch_unwind(|| {
+                            let (bytes, index) = match (archive_pdf, side) {
+                                (Some(found), _) => found,
+                                (None, Some((path, index))) => (
+                                    crate::host::fs::read(path)
+                                        .map_err(|_| "PDF-Quelle nicht gefunden.".to_owned())?,
+                                    index,
+                                ),
+                                (None, None) => return Err("Keine PDF-Quelle.".to_owned()),
+                            };
+                            kritzel_core::pdf::render_page(
+                                std::sync::Arc::new(bytes),
+                                index,
+                                PDF_THUMB_EDGE,
+                            )
+                        })
+                        .unwrap_or_else(|_| Err("PDF-Verarbeitung fehlgeschlagen.".into()));
+                        let _ = tx.send((id, raster));
+                        ctx.request_repaint();
+                    });
+                }
+                let tex = self.textures.entry(e.meta.id.clone()).or_default();
+                render::load_image_data(ctx, &preview.elements, tex, |name| {
+                    preview.images.get(name).map(Vec::as_slice)
+                });
+                Thumb {
+                    page: preview.page,
+                    els: preview.elements,
+                }
+            });
+        self.thumbs.insert(e.meta.id.clone(), t);
+    }
+
+    /// Take over finished PDF previews as textures.
+    fn poll_pdf_thumbs(&mut self, ctx: &egui::Context) {
+        while let Ok((id, raster)) = self.pdf_rx.try_recv() {
+            if !self.thumbs.contains_key(&id) {
+                continue;
+            }
+            let texture = raster.ok().map(|r| {
+                ctx.load_texture(
+                    format!("lib-pdf:{id}"),
+                    egui::ColorImage::from_rgba_unmultiplied([r.width, r.height], &r.rgba),
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            self.pdf_thumbs.insert(id, texture);
+        }
+    }
+
+    // ------------------------------------------------------------ UI
+
+    fn visible(&self) -> Vec<&Entry> {
+        self.entries
+            .iter()
+            .filter(|e| self.in_archive == self.is_arch(&e.meta.folder))
+            .collect()
+    }
+
+    /// Subfolders of the current level with their number of notebooks (including subfolders).
+    fn subfolders(&self) -> Vec<(String, usize)> {
+        let pool = self.visible();
+        let counts = self.counts(&pool, self.in_archive);
+        let prefix = if self.folder.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", self.folder)
+        };
+        let depth = parts(&self.folder).len() + 1;
+        let mut v: Vec<(String, usize)> = counts
+            .into_iter()
+            .filter(|(k, _)| {
+                k.starts_with(&prefix) && parts(k).len() == depth && k.as_str() != QUICK_FOLDER
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16())); // like the legacy Android app (folders by UTF-16, not by lowercase)
+        v
+    }
+
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        compact: bool,
+    ) -> Option<Action> {
+        let mut act = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.client_tick(ui.ctx());
+        let full = ui.max_rect();
+        let p = ui.painter().clone();
+        p.rect_filled(full, CornerRadius::ZERO, th.bg);
+
+        // Top bar (TopAppBar): title or folder name with back arrow, on the right cloud, sync, search, trash, settings
+        let bar = Rect::from_min_size(full.min, vec2(full.width(), 64.0));
+        let cy = bar.center().y;
+        let mut tx = full.left() + 16.0;
+        if !self.folder.is_empty() || self.in_trash {
+            if icon_button(
+                ui,
+                &p,
+                pos2(tx + 20.0, cy),
+                "m_back",
+                "Eine Ebene höher",
+                th,
+                icons,
+                th.ink,
+            )
+            .clicked()
+            {
+                if self.in_trash {
+                    self.in_trash = false;
+                } else {
+                    self.folder = self
+                        .folder
+                        .rsplit_once('/')
+                        .map_or(String::new(), |(a, _)| a.to_string());
+                }
+            }
+            tx += 56.0;
+        }
+        let title = if self.in_trash {
+            "Papierkorb".to_string()
+        } else if self.folder.is_empty() {
+            self.location.clone().unwrap_or_else(|| "Kritzel".into())
+        } else {
+            self.folder.rsplit('/').next().unwrap_or("").to_string()
+        };
+        let location_picker = self.folder.is_empty() && !self.in_trash;
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending = self.pending_docs();
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending_tip = format!("{pending} Heft(e) warten auf Abgleich");
+        #[cfg(not(target_arch = "wasm32"))]
+        let cloud_name = self.cloud_name.unwrap_or("Cloud");
+        #[cfg(not(target_arch = "wasm32"))]
+        let (done_tip, busy_tip) = (
+            format!("Alles mit {cloud_name} abgeglichen"),
+            format!("{cloud_name}: arbeitet …"),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let (cloud_icon, cloud_tip, cloud_color) = match self.cloud {
+            crate::onedrive_ui::CloudState::Off => (
+                "a_cloudOff",
+                "Nicht angemeldet (OneDrive oder Nextcloud)",
+                th.muted,
+            ),
+            // Like the legacy Android app: no connection, cloud with two bars (the header bar paints the bars on top).
+            crate::onedrive_ui::CloudState::Connected if self.cloud_offline => (
+                "a_cloud",
+                "Keine Internetverbindung, Abgleich pausiert",
+                th.muted,
+            ),
+            // Like the legacy Android app: changes waiting, orange `CloudUpload` (0xE08A00).
+            crate::onedrive_ui::CloudState::Connected if pending > 0 => (
+                "a_cloudUpload",
+                pending_tip.as_str(),
+                Color32::from_rgb(0xE0, 0x8A, 0x00),
+            ),
+            crate::onedrive_ui::CloudState::Connected => (
+                "a_cloudDone",
+                done_tip.as_str(),
+                // `StatusOk` from the legacy Android app (Theme.kt).
+                Color32::from_rgb(0x17, 0x87, 0x5A),
+            ),
+            // Like the legacy Android app: cloud in accent color, with a small progress ring in surface color above it.
+            crate::onedrive_ui::CloudState::Busy => ("a_cloud", busy_tip.as_str(), th.acc),
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (cloud_icon, cloud_tip, cloud_color) = (
+            "a_cloudOff",
+            "Kein Cloud-Anbieter verbunden (Sync über den Ordner)",
+            th.muted,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let (refresh_tip, cloud_busy) = (
+            match self.cloud_name {
+                _ if self.cloud == crate::onedrive_ui::CloudState::Off => {
+                    "Mit dem Sync-Ordner abgleichen"
+                }
+                Some("Nextcloud") => "Mit Nextcloud abgleichen",
+                _ => "Mit OneDrive abgleichen",
+            },
+            self.cloud == crate::onedrive_ui::CloudState::Busy,
+        );
+        // The browser has no cloud provider (sync via the folder).
+        #[cfg(target_arch = "wasm32")]
+        let (refresh_tip, cloud_busy) = ("Mit dem Sync-Ordner abgleichen", false);
+        let actions: [(&'static str, &str); 6] = [
+            ("m_settings", "Einstellungen"),
+            ("a_deleteSweep", "Papierkorb"),
+            ("m_search", "In allen Heften suchen"),
+            ("m_refresh", refresh_tip),
+            ("m_folderOpen", "Ablagen wechseln und verknüpfen"),
+            (cloud_icon, cloud_tip),
+        ];
+        let mut x = full.right() - 16.0 - 24.0;
+        for (icon, tip) in actions {
+            if icon == "m_folderOpen" && cfg!(target_arch = "wasm32") {
+                continue;
+            }
+            let col = if icon == cloud_icon {
+                cloud_color
+            } else {
+                th.ink
+            };
+            let resp = icon_button(ui, &p, pos2(x, cy), icon, tip, th, icons, col);
+            if icon == cloud_icon && cloud_busy {
+                cloud_spinner(ui, &p, pos2(x, cy + 1.0), th.surface);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if icon == cloud_icon && self.cloud == crate::onedrive_ui::CloudState::Connected {
+                if self.cloud_offline {
+                    // Two vertical bars in surface color on the cloud (legacy Android app `CloudOff` substitute
+                    // "pause").
+                    for dx in [-2.2_f32, 2.2] {
+                        let bar = Rect::from_center_size(pos2(x + dx, cy + 1.0), vec2(2.8, 9.0));
+                        p.rect_filled(bar, CornerRadius::same(1), th.surface);
+                    }
+                } else if pending > 0 {
+                    // Number of waiting notebooks as a small badge at the top right.
+                    let text = if pending > 99 {
+                        "99+".to_owned()
+                    } else {
+                        pending.to_string()
+                    };
+                    let width = if text.len() > 1 { 20.0 } else { 15.0 };
+                    let badge =
+                        Rect::from_center_size(pos2(x + 11.0, cy - 10.0), vec2(width, 15.0));
+                    p.rect_filled(
+                        badge,
+                        CornerRadius::same(8),
+                        Color32::from_rgb(0xE0, 0x8A, 0x00),
+                    );
+                    p.text(
+                        badge.center(),
+                        Align2::CENTER_CENTER,
+                        text,
+                        font(10.0, W::Semi),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            if resp.clicked() {
+                match icon {
+                    "m_settings" => act = Some(Action::Settings),
+                    "a_deleteSweep" => self.in_trash = !self.in_trash,
+                    "m_search" => {
+                        self.search_open = !self.search_open;
+                        if !self.search_open {
+                            self.query.clear();
+                        }
+                    }
+                    "m_refresh" => act = Some(Action::Refresh),
+                    "m_folderOpen" => act = Some(Action::Locations),
+                    _ => act = Some(Action::OneDrive),
+                }
+            }
+            x -= 48.0;
+        }
+        let title_width = (x + 24.0 - tx).max(0.0);
+        let mut title_job =
+            egui::text::LayoutJob::simple_singleline(title, font(22.0, W::Semi), th.ink);
+        title_job.wrap = egui::text::TextWrapping::truncate_at_width(title_width);
+        let title = p.layout_job(title_job);
+        if location_picker && title_width > 0.0 {
+            let width = (title.size().x + 12.0).min(title_width);
+            let hit = Rect::from_center_size(pos2(tx + width / 2.0, cy), vec2(width, 48.0));
+            if ui
+                .interact(hit, ui.scope_id().with("library_locations"), Sense::click())
+                .on_hover_text("Ablage wechseln")
+                .clicked()
+            {
+                act = Some(Action::Locations);
+            }
+        }
+        p.galley(pos2(tx, cy - title.size().y * 0.5), title, th.ink);
+        // Running sync: small bar with "done/total" to the left of the cloud (the legacy Android app shows text there).
+        if let Some((done, total, paused)) = self.sync_status {
+            let right = x + 16.0;
+            let label = if paused {
+                "pausiert".to_owned()
+            } else if total == 0 {
+                "…".to_owned()
+            } else {
+                format!("{}/{}", (done + 1).min(total), total)
+            };
+            p.text(
+                pos2(right, cy - 7.0),
+                Align2::RIGHT_CENTER,
+                label,
+                font(12.0, W::Medium),
+                th.muted,
+            );
+            let bar = Rect::from_min_size(pos2(right - 72.0, cy + 6.0), vec2(72.0, 4.0));
+            p.rect_filled(bar, CornerRadius::same(2), th.line2);
+            if total > 0 {
+                let fill = Rect::from_min_size(
+                    bar.min,
+                    vec2(
+                        bar.width() * (done as f32 / total as f32).clamp(0.0, 1.0),
+                        4.0,
+                    ),
+                );
+                let color = if paused {
+                    Color32::from_rgb(0xE0, 0x8A, 0x00)
+                } else {
+                    th.acc
+                };
+                p.rect_filled(fill, CornerRadius::same(2), color);
+            }
+        }
+        if self.selecting() {
+            if let Some(a) = self.selection_bar(ui, bar, th, icons) {
+                act = Some(a);
+            }
+        }
+        if self.search_open && !self.selecting() {
+            let r = Rect::from_min_size(
+                pos2(full.left() + 260.0, cy - 20.0),
+                vec2((x - 280.0 - full.left()).clamp(160.0, 480.0), 40.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            child.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("In allen Heften suchen …")
+                    .desired_width(r.width())
+                    .margin(vec2(16.0, 9.0)),
+            );
+        }
+        let mut y = bar.bottom();
+
+        if self.directory.is_none() {
+            let c = full.center();
+            let linked = self.location.is_some();
+            p.text(
+                c - vec2(0.0, 24.0),
+                Align2::CENTER_CENTER,
+                if linked {
+                    "Die gewählte Ablage ist gerade nicht erreichbar."
+                } else {
+                    "Wähle den Kritzel-Ordner oder verknüpfe einen Fachordner."
+                },
+                font(15.0, W::Regular),
+                th.muted,
+            );
+            let r = Rect::from_center_size(c + vec2(0.0, 24.0), vec2(170.0, 40.0));
+            if pill(
+                ui,
+                &p,
+                r,
+                if linked {
+                    "Ablagen öffnen"
+                } else {
+                    "Ordner wählen"
+                },
+                true,
+                th,
+                "pick-empty",
+            )
+            .clicked()
+            {
+                act = Some(if linked {
+                    Action::Locations
+                } else {
+                    Action::PickRoot
+                });
+            }
+            return act;
+        }
+
+        // Filter (FilterChip: filled blue = selected, otherwise surfaceVariant without border)
+        if !self.in_trash {
+            let nq = self
+                .entries
+                .iter()
+                .filter(|e| e.meta.folder == QUICK_FOLDER)
+                .count();
+            let mut chips = vec![
+                (Chip::All, "Alle".to_string()),
+                (Chip::Fav, "Favoriten".into()),
+                (
+                    Chip::Quick,
+                    if nq > 0 {
+                        format!("Schnelle Notizen · {nq}")
+                    } else {
+                        "Schnelle Notizen".into()
+                    },
+                ),
+            ];
+            // The archive shows only folders with notebooks: an empty folder disappears from it.
+            let has_arch = self.entries.iter().any(|e| self.is_arch(&e.meta.folder));
+            if has_arch {
+                chips.push((Chip::All, "Archiv".into()));
+            }
+            let mut cx = full.left() + PAD;
+            for (i, (c, label)) in chips.iter().enumerate() {
+                let w = p
+                    .layout_no_wrap(label.clone(), font(14.0, W::Medium), th.ink)
+                    .size()
+                    .x
+                    + 32.0;
+                let r = Rect::from_min_size(pos2(cx, y + 8.0), vec2(w, 32.0));
+                let is_arch_chip = i == 3;
+                let on = if is_arch_chip {
+                    self.in_archive
+                } else {
+                    self.chip == *c && !self.in_archive
+                };
+                if chip(ui, &p, r, label, on, th).clicked() {
+                    self.chip = *c;
+                    self.in_archive = is_arch_chip;
+                    self.folder.clear();
+                }
+                cx += w + 8.0;
+            }
+            y += 48.0;
+
+            // Breadcrumbs (TextButton): "Alle Hefte" › folder › subfolder
+            if self.chip == Chip::All
+                && (!self.folder.is_empty() || !self.subfolders().is_empty() || self.in_archive)
+            {
+                let mut bx = full.left() + 8.0;
+                let mut trail = vec![(
+                    if self.in_archive {
+                        "Archiv".to_string()
+                    } else {
+                        "Alle Hefte".to_string()
+                    },
+                    String::new(),
+                )];
+                let fp: Vec<String> = parts(&self.folder).iter().map(|s| s.to_string()).collect();
+                for i in 0..fp.len() {
+                    trail.push((fp[i].clone(), fp[..=i].join("/")));
+                }
+                for (i, (label, key)) in trail.iter().enumerate() {
+                    if i > 0 {
+                        p.text(
+                            pos2(bx + 4.0, y + 22.0),
+                            Align2::LEFT_CENTER,
+                            "›",
+                            font(15.0, W::Regular),
+                            th.ink,
+                        );
+                        bx += 14.0;
+                    }
+                    let g = p.layout_no_wrap(label.clone(), font(15.0, W::Semi), th.acc);
+                    let r = Rect::from_min_size(pos2(bx, y + 2.0), vec2(g.size().x + 24.0, 40.0));
+                    if ui
+                        .interact(r, ui.scope_id().with(("crumb", i)), Sense::click())
+                        .clicked()
+                    {
+                        self.folder = key.clone();
+                    }
+                    p.galley(
+                        pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0),
+                        g,
+                        th.acc,
+                    );
+                    bx = r.right();
+                }
+                y += 44.0;
+            }
+        }
+
+        // Content (scrollable)
+        let body = Rect::from_min_max(pos2(full.left(), y), full.max);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(&mut child, |ui| {
+                if let Some(a) = self.body(ui, th, icons, compact) {
+                    act = Some(a);
+                }
+                ui.add_space(112.0);
+            });
+
+        // Floating buttons at the bottom right: "Schnelle Notiz" (quick note) (48 dp, radius 20) and "Neu"
+        // (ExtendedFAB, radius 24) ExtendedFAB like the legacy Android app: 56 dp high, 16 dp margin (plus the gesture
+        // bar at the bottom), width from the text.
+        let neu_w = p
+            .layout_no_wrap("Neu".into(), font(15.0, W::Semi), th.onacc)
+            .size()
+            .x;
+        let fab_w = 16.0 + 24.0 + 12.0 + neu_w + 20.0;
+        let bottom_margin = if cfg!(target_os = "android") {
+            31.0
+        } else {
+            24.0
+        };
+        let fr = Rect::from_min_size(
+            full.right_bottom() - vec2(16.0 + fab_w, bottom_margin + 56.0),
+            vec2(fab_w, 56.0),
+        );
+        p.rect_filled(
+            fr.translate(vec2(0.0, 3.0)).expand(1.0),
+            CornerRadius::same(24),
+            Color32::from_black_alpha(40),
+        );
+        p.rect_filled(fr, CornerRadius::same(24), th.acc);
+        icons.paint(
+            &p,
+            fr.left_center() + vec2(28.0, 0.0),
+            24.0,
+            "m_add",
+            th.onacc,
+        );
+        p.text(
+            fr.left_center() + vec2(52.0, 0.0),
+            Align2::LEFT_CENTER,
+            "Neu",
+            font(15.0, W::Semi),
+            th.onacc,
+        );
+        let new = ui.interact(fr, ui.scope_id().with("fab-new"), Sense::click());
+        let android_menu = cfg!(target_os = "android");
+        egui::Popup::menu(&new).app_menu().show(|ui| {
+            // Tablet like the legacy Android app: DropdownMenu with icon, 48 dp rows ("Neues Notizbuch" opens the
+            // dialog).
+            if android_menu {
+                ui.set_width(180.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if fab_row(ui, icons, th, "mi_Edit", "Neues Notizbuch").clicked() {
+                    act = Some(Action::NewNote(Some(false)));
+                    ui.close();
+                }
+                // The endless notebook exists on the tablet too (created immediately, without the paper format dialog).
+                if fab_row(ui, icons, th, "mi_Edit", "Neues Endlosheft").clicked() {
+                    act = Some(Action::NewNote(Some(true)));
+                    ui.close();
+                }
+                if fab_row(ui, icons, th, "a_pictureAsPdf", "PDF öffnen …").clicked() {
+                    act = Some(Action::ImportPdf);
+                    ui.close();
+                }
+                if fab_row(ui, icons, th, "lib_folder", "OneNote importieren …").clicked() {
+                    act = Some(Action::ImportOneNote);
+                    ui.close();
+                }
+                if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
+                    let label = if self.folder.is_empty() {
+                        "Neuer Ordner"
+                    } else {
+                        "Neuer Unterordner"
+                    };
+                    if fab_row(ui, icons, th, "mi_CreateNewFolder", label).clicked() {
+                        act = Some(Action::NewFolder);
+                        ui.close();
+                    }
+                }
+                return;
+            }
+            let entries: &[(&str, Option<bool>)] = &[
+                ("Notizbuch nach App-Standard", None),
+                ("Notizbuch mit Papierseiten", Some(false)),
+                ("Endlosheft", Some(true)),
+            ];
+            for &(label, endless) in entries {
+                if ui.button(label).clicked() {
+                    act = Some(Action::NewNote(endless));
+                    ui.close();
+                }
+            }
+            if ui
+                .button("Notizbuch mit Vorlage …")
+                .on_hover_text("Vorlage, Papierfarbe, Abstand und Seitenformat wählen")
+                .clicked()
+            {
+                act = Some(Action::NewNoteChooser);
+                ui.close();
+            }
+            if ui
+                .button("PDF öffnen …")
+                .on_hover_text("PDF als neues Heft anlegen")
+                .clicked()
+            {
+                act = Some(Action::ImportPdf);
+                ui.close();
+            }
+            if ui
+                .button("OneNote importieren …")
+                .on_hover_text(
+                    "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
+                )
+                .clicked()
+            {
+                act = Some(Action::ImportOneNote);
+                ui.close();
+            }
+            if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
+                ui.separator();
+                let label = if self.folder.is_empty() {
+                    "Neuer Ordner …"
+                } else {
+                    "Neuer Unterordner …"
+                };
+                if ui.button(label).clicked() {
+                    act = Some(Action::NewFolder);
+                    ui.close();
+                }
+            }
+        });
+        let qw = p
+            .layout_no_wrap("Schnelle Notiz".into(), font(15.0, W::Semi), th.ink)
+            .size()
+            .x
+            + 16.0
+            + 22.0
+            + 8.0
+            + 16.0;
+        let qr = Rect::from_min_size(
+            pos2(fr.left() - 12.0 - qw, fr.center().y - 24.0),
+            vec2(qw, 48.0),
+        );
+        p.rect_filled(
+            qr.translate(vec2(0.0, 3.0)).expand(1.0),
+            CornerRadius::same(20),
+            Color32::from_black_alpha(30),
+        );
+        p.rect_filled(qr, CornerRadius::same(20), th.surface);
+        icons.paint(
+            &p,
+            qr.left_center() + vec2(27.0, 0.0),
+            22.0,
+            "g_quick",
+            th.muted,
+        );
+        p.text(
+            qr.left_center() + vec2(46.0, 0.0),
+            Align2::LEFT_CENTER,
+            "Schnelle Notiz",
+            font(15.0, W::Semi),
+            th.ink,
+        );
+        if ui
+            .interact(qr, ui.scope_id().with("fab-quick"), Sense::click())
+            .clicked()
+        {
+            act = Some(Action::QuickNote);
+        }
+        act
+    }
+
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        compact: bool,
+    ) -> Option<Action> {
+        let mut act = None;
+        let left = ui.max_rect().left() + PAD;
+        let width = ui.available_width() - 2.0 * PAD;
+        let cols = ((width + GAP) / (CELL_MIN + GAP)).floor().max(1.0) as usize;
+        let cell = (width - GAP * (cols as f32 - 1.0)) / cols as f32;
+        let q = self.query.to_lowercase();
+        let search_on = q.trim().chars().count() >= 2 && !self.in_trash;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let raw = self.query.clone();
+            self.drive_text_search(ui.ctx(), if search_on { &raw } else { "" });
+        }
+
+        if self.in_trash {
+            let list = self.trashed.clone();
+            if list.is_empty() {
+                empty(ui, th, "Der Papierkorb ist leer.");
+            } else if let Some(a) = self.trash_header(ui, th, list.len()) {
+                act = Some(a);
+            } else if compact {
+                act = self.notebook_list(ui, th, icons, &list);
+            } else {
+                act = self.doc_grid(ui, th, icons, &list, left, cell, cols);
+            }
+            return act;
+        }
+
+        // List like `visibleDocs`: filter, folder (only this folder), search
+        let mut list: Vec<Entry> = self
+            .visible()
+            .into_iter()
+            .filter(|e| match self.chip {
+                Chip::All => q.is_empty() && e.meta.folder == self.folder || !q.is_empty(),
+                Chip::Fav => e.meta.extra.get("fav").and_then(|v| v.as_bool()) == Some(true),
+                Chip::Quick => e.meta.folder == QUICK_FOLDER,
+            })
+            .filter(|e| q.is_empty() || e.meta.title.to_lowercase().contains(&q))
+            .cloned()
+            .collect();
+        list.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
+        let folders = if self.chip == Chip::All && q.is_empty() {
+            self.subfolders()
+        } else if self.chip == Chip::Fav
+            && q.is_empty()
+            && !self.in_archive
+            && self.folder.is_empty()
+        {
+            // Favorite folders appear in the "Favoriten" tab (non-archived ones), with their notebook count.
+            let counts: Vec<(String, usize)> =
+                self.counts(&self.visible(), false).into_iter().collect();
+            let mut v: Vec<(String, usize)> = self
+                .info
+                .fav_folders
+                .iter()
+                .filter(|k| !self.is_arch(k) && k.as_str() != QUICK_FOLDER)
+                .map(|k| {
+                    let n = counts.iter().find(|(c, _)| c == k).map_or(0, |(_, n)| *n);
+                    (k.clone(), n)
+                })
+                .collect();
+            v.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            v
+        } else {
+            vec![]
+        };
+        if list.is_empty() && folders.is_empty() && !search_on {
+            let msg = match self.chip {
+                Chip::Fav => {
+                    "Keine Favoriten. Wähle ein Heft und tippe auf den Stern, oder halte einen Ordner gedrückt und wähle „Zu Favoriten“."
+                }
+                Chip::Quick => {
+                    "Hier liegen deine schnellen Notizen, bis du sie sortierst. Tippe auf „Schnelle Notiz“, schreib los und räume später auf."
+                }
+                Chip::All if self.in_archive => {
+                    "Das Archiv ist leer. Halte einen Ordner gedrückt und wähle „Archivieren“."
+                }
+                Chip::All => "Noch keine Hefte. Tippe auf „Neu“.",
+            };
+            empty(ui, th, msg);
+            return act;
+        }
+
+        if compact {
+            ui.add_space(8.0);
+            for (path, _) in &folders {
+                let (row, hit) = compact_row(ui, ("folder", path), true, th);
+                let name = path.rsplit('/').next().unwrap_or(path);
+                icons.paint(
+                    ui.painter(),
+                    row.left_center() + vec2(24.0, 0.0),
+                    22.0,
+                    "m_folderOpen",
+                    self.folder_rgb(path),
+                );
+                compact_text(ui, th, row, name, "Ordner");
+                if self.selecting() {
+                    selection_mark(ui, row, self.selected_folders.contains(path), th);
+                }
+                if hit.clicked() {
+                    if self.selecting() || ui.input(|i| i.modifiers.command) {
+                        toggle(&mut self.selected_folders, path.clone());
+                    } else {
+                        self.folder = path.clone();
+                        self.chip = Chip::All;
+                    }
+                }
+                if let Some(action) = self.folder_menu(&hit, path, th) {
+                    act = Some(action);
+                }
+            }
+        } else if !folders.is_empty() {
+            // The legacy Android app shows the folders directly under "Alle Hefte", without a heading of their own.
+            ui.add_space(8.0);
+            for row in folders.chunks(cols) {
+                let (r, _) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), cell / 1.2 + GAP),
+                    Sense::hover(),
+                );
+                for (i, (k, n)) in row.iter().enumerate() {
+                    let tr = Rect::from_min_size(
+                        pos2(left + i as f32 * (cell + GAP), r.top()),
+                        vec2(cell, cell / 1.2),
+                    );
+                    let name = k.rsplit('/').next().unwrap_or(k).to_string();
+                    let fav = self.info.fav_folders.contains(k);
+                    let tile = folder_tile(ui, tr, &name, *n, self.folder_rgb(k), fav, th, k);
+                    let chosen = self.selected_folders.contains(k);
+                    if chosen || self.selecting() {
+                        selection_mark(ui, tr, chosen, th);
+                    }
+                    if tile.clicked() {
+                        if self.selecting() || ui.input(|i| i.modifiers.command) {
+                            toggle(&mut self.selected_folders, k.clone());
+                        } else {
+                            self.folder = k.clone();
+                            // From the favorites tab into the folder: there all of the folder's notebooks apply again.
+                            self.chip = Chip::All;
+                        }
+                    }
+                    if let Some(a) = self.folder_menu(&tile, k, th) {
+                        act = Some(a);
+                    }
+                }
+            }
+        }
+
+        // Recently opened (start page only, only notebooks really opened)
+        if !compact
+            && self.folder.is_empty()
+            && self.chip == Chip::All
+            && q.is_empty()
+            && !self.in_archive
+        {
+            let recent = self.recent_entries();
+            if !recent.is_empty() {
+                header(ui, th, "Zuletzt geöffnet", 4.0);
+                // Tablet: the row scrolls only on a horizontal swipe. A vertical swipe over the cards
+                // scrolls the page as in the legacy Android app (otherwise the row swallows every drag).
+                let mut area = egui::ScrollArea::horizontal().id_salt("recent");
+                let swipe_id = ui.scope_id().with("recent_swipe");
+                let row =
+                    Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), CARD_H + 24.0));
+                if cfg!(target_os = "android") {
+                    use egui::scroll_area::ScrollSource;
+                    let (mut offset, mut start, mut horizontal): (f32, Option<Pos2>, Option<bool>) =
+                        ui.data(|d| d.get_temp(swipe_id))
+                            .unwrap_or((0.0, None, None));
+                    let (down, pos, delta) = ui.input(|i| {
+                        (
+                            i.pointer.any_down(),
+                            i.pointer.latest_pos(),
+                            i.pointer.delta(),
+                        )
+                    });
+                    if down {
+                        if start.is_none()
+                            && let Some(p) = pos.filter(|p| row.contains(*p))
+                        {
+                            start = Some(p);
+                            horizontal = None;
+                        }
+                        if let (Some(s), Some(p)) = (start, pos) {
+                            let total = p - s;
+                            if horizontal.is_none() && total.length() > 10.0 {
+                                horizontal = Some(total.x.abs() > total.y.abs());
+                            }
+                            if horizontal == Some(true) {
+                                offset = (offset - delta.x).max(0.0);
+                            }
+                        }
+                    } else {
+                        start = None;
+                        horizontal = None;
+                    }
+                    ui.data_mut(|d| d.insert_temp(swipe_id, (offset, start, horizontal)));
+                    area = area
+                        .scroll_source(ScrollSource::MOUSE_WHEEL | ScrollSource::SCROLL_BAR)
+                        .horizontal_scroll_offset(offset);
+                }
+                let output = area.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(PAD);
+                        for e in &recent {
+                            let (r, _) = ui
+                                .allocate_exact_size(vec2(RECENT_W, CARD_H + 24.0), Sense::hover());
+                            let card = Rect::from_min_size(r.min, vec2(RECENT_W, CARD_H));
+                            if let Some(a) = self.card_with(ui, th, icons, e, card, false) {
+                                act = Some(a);
+                            }
+                            if !e.meta.folder.is_empty() {
+                                self.folder_crumbs(
+                                    ui,
+                                    th,
+                                    &e.meta.folder,
+                                    pos2(r.left(), card.bottom() + 12.0),
+                                    RECENT_W,
+                                );
+                            }
+                            ui.add_space(18.0 - ui.spacing().item_spacing.x);
+                        }
+                    });
+                });
+                if cfg!(target_os = "android") {
+                    // The row's extent (end of the cards) limits the offset.
+                    let max = (output.content_size.x - output.inner_rect.width()).max(0.0);
+                    ui.data_mut(|d| {
+                        if let Some((offset, s, h)) =
+                            d.get_temp::<(f32, Option<Pos2>, Option<bool>)>(swipe_id)
+                        {
+                            d.insert_temp(swipe_id, (offset.min(max), s, h));
+                        }
+                    });
+                }
+            }
+        }
+
+        if !list.is_empty() {
+            if !folders.is_empty() {
+                header(ui, th, "Hefte", 12.0);
+            }
+            let action = if compact {
+                self.notebook_list(ui, th, icons, &list)
+            } else {
+                self.doc_grid(ui, th, icons, &list, left, cell, cols)
+            };
+            if action.is_some() {
+                act = action;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if search_on && let Some(a) = self.text_results(ui, th) {
+            act = Some(a);
+        }
+        if let Some(a) = self.sel_dialog_ui(ui.ctx(), th) {
+            act = Some(a);
+        }
+        if act.is_none() && !self.queued.is_empty() {
+            act = Some(self.queued.remove(0));
+        }
+        if let Some(a) = self.stack_popup_ui(ui.ctx(), th, icons) {
+            act = Some(a);
+        }
+        if let Some(a) = self.confirm_folder_delete(ui.ctx(), th) {
+            act = Some(a);
+        }
+        if let Some(a) = self.merge_dialog(ui.ctx()) {
+            act = Some(a);
+        }
+        act
+    }
+
+    /// Is the notebook in an archived folder? Archived notebooks can only be viewed, as in the legacy Android app.
+    pub fn is_archived_folder(&self, folder: &str) -> bool {
+        !folder.is_empty() && self.is_arch(folder)
+    }
+
+    /// A library dialog is open (stack, delete, merge).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the Android back key
+    pub fn dialog_open(&self) -> bool {
+        self.stack_popup.is_some() || self.confirm_delete.is_some() || self.merge_title.is_some()
+    }
+
+    /// Android back key: one level back (selection, trash, search, folder, filter). `false`: start page, nothing left
+    /// to do.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the Android back key
+    pub fn back(&mut self) -> bool {
+        if self.selecting() {
+            self.clear_selection();
+        } else if self.in_trash {
+            self.in_trash = false;
+        } else if !self.query.is_empty() {
+            self.query.clear();
+        } else if !self.folder.is_empty() {
+            self.folder = self
+                .folder
+                .rsplit_once('/')
+                .map_or(String::new(), |(parent, _)| parent.to_string());
+        } else if self.chip != Chip::All {
+            self.chip = Chip::All;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Selection mode active (at least one notebook or folder selected).
+    pub fn selecting(&self) -> bool {
+        !self.selected.is_empty() || !self.selected_folders.is_empty()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.selected_folders.clear();
+        self.merge_title = None;
+    }
+
+    /// Selected notebooks in order of creation (like Android when merging).
+    fn selected_entries(&self) -> Vec<&Entry> {
+        let mut list: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| self.selected.contains(&e.path))
+            .collect();
+        list.sort_by_key(|e| e.meta.created);
+        list
+    }
+
+    /// Selection bar like Android's TopAppBar in selection mode: close, count and actions.
+    fn selection_bar(
+        &mut self,
+        ui: &mut Ui,
+        bar: Rect,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<Action> {
+        if cfg!(target_os = "android") {
+            return self.selection_bar_touch(ui, bar, th, icons);
+        }
+        // Selected notebooks that no longer exist (moved, deleted) are dropped.
+        let known: BTreeSet<PathBuf> = self.entries.iter().map(|e| e.path.clone()).collect();
+        self.selected.retain(|p| known.contains(p));
+        if !self.selecting() {
+            return None;
+        }
+        ui.painter()
+            .rect_filled(bar, CornerRadius::ZERO, th.surface2);
+        let docs = self.selected_entries();
+        let paths: Vec<PathBuf> = docs.iter().map(|e| e.path.clone()).collect();
+        let ids: Vec<String> = docs.iter().map(|e| e.meta.id.clone()).collect();
+        let all_fav = docs
+            .iter()
+            .all(|e| e.meta.extra.get("fav").and_then(|v| v.as_bool()) == Some(true))
+            && self
+                .selected_folders
+                .iter()
+                .all(|f| self.info.fav_folders.contains(f));
+        let folders: Vec<String> = self.selected_folders.iter().cloned().collect();
+        let only_docs = folders.is_empty();
+        let only_folders = docs.is_empty();
+        let all_archived = folders.iter().all(|f| self.restores_from_archive(f));
+        let targets = self.all_folders();
+        let count = docs.len() + folders.len();
+        let mut act = None;
+        let mut close = false;
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(16.0, 12.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let ui = &mut child;
+        if ui.button("✕").on_hover_text("Auswahl beenden").clicked() {
+            close = true;
+        }
+        ui.label(
+            egui::RichText::new(format!("{count} ausgewählt"))
+                .font(font(18.0, W::Semi))
+                .color(th.ink),
+        );
+        ui.add_space(16.0);
+        if only_docs && docs.len() >= 2 && ui.button("Zusammenfügen …").clicked() {
+            self.merge_title = Some(String::new());
+        }
+        let fav_label = if all_fav {
+            "Aus Favoriten entfernen"
+        } else {
+            "Zu Favoriten"
+        };
+        if ui.button(fav_label).clicked() {
+            act = Some(SelectionAction::Favorite(
+                paths.clone(),
+                folders.clone(),
+                !all_fav,
+            ));
+        }
+        if only_docs {
+            if ui.button("Duplizieren").clicked() {
+                act = Some(SelectionAction::Duplicate(paths.clone()));
+            }
+            ui.menu_button("In Ordner verschieben", |ui| {
+                if ui.button("Oberste Ebene").clicked() {
+                    act = Some(SelectionAction::Move(paths.clone(), String::new()));
+                    ui.close();
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for folder in &targets {
+                            if ui.button(folder).clicked() {
+                                act = Some(SelectionAction::Move(paths.clone(), folder.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+            if ui
+                .button(egui::RichText::new("In den Papierkorb").color(th.err))
+                .clicked()
+            {
+                act = Some(SelectionAction::Trash(ids.clone()));
+            }
+        }
+        if only_folders {
+            let label = if all_archived {
+                "Aus dem Archiv holen"
+            } else {
+                "Archivieren"
+            };
+            if ui.button(label).clicked() {
+                act = Some(SelectionAction::Archive(folders.clone(), !all_archived));
+            }
+        }
+        if close || ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.merge_title.is_none() {
+            self.clear_selection();
+        }
+        act.map(Action::Selection)
+    }
+
+    /// "Hefte zusammenfügen" (merge notebooks) dialog like Android: name, hint about the order, originals stay.
+    fn merge_dialog(&mut self, ctx: &egui::Context) -> Option<Action> {
+        let count = self.selected_entries().len();
+        let paths: Vec<PathBuf> = self
+            .selected_entries()
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        let title = self.merge_title.as_mut()?;
+        let mut act = None;
+        let mut close = false;
+        let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_merge"), |ui| {
+            ui.set_width(400.0);
+            ui.heading("Hefte zusammenfügen");
+            ui.add_space(6.0);
+            ui.label(format!(
+                "Die {count} Hefte werden in der Reihenfolge ihrer Erstellung zu einem neuen Heft verbunden. Die Originale bleiben erhalten."
+            ));
+            ui.add_space(8.0);
+            let field = ui.add(
+                egui::TextEdit::singleline(title)
+                    .hint_text("Zusammengefügt")
+                    .desired_width(f32::INFINITY),
+            );
+            field.request_focus();
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Zusammenfügen").clicked() || enter {
+                    act = Some(Action::Selection(SelectionAction::Merge(
+                        paths.clone(),
+                        title.clone(),
+                    )));
+                    close = true;
+                }
+                if ui.button("Abbrechen").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || modal.should_close() {
+            self.merge_title = None;
+        }
+        act
+    }
+
+    /// Folder context menu like Android's selection bar for folders: rename, move, color,
+    /// favorite, archive and delete. The rules live in the core (`library::relocate_folder` etc.).
+    fn folder_menu(&mut self, resp: &egui::Response, path: &str, th: &Theme) -> Option<Action> {
+        let key = format!("ordner:{path}");
+        let leaf = path.rsplit('/').next().unwrap_or(path).to_string();
+        // Tablet like the legacy Android app: a long press selects the folder, the bar at the top offers the actions.
+        if cfg!(target_os = "android") {
+            if resp.long_touched() {
+                toggle(&mut self.selected_folders, path.to_string());
+            }
+            return None;
+        }
+        if resp.secondary_clicked() || resp.long_touched() {
+            self.rename = Some((key.clone(), leaf.clone()));
+        }
+        let mut act = None;
+        let fav = self.info.fav_folders.contains(path);
+        let archived = self.restores_from_archive(path);
+        let parent = path.rsplit_once('/').map_or("", |(p, _)| p).to_string();
+        let targets: Vec<String> = self
+            .every_folder()
+            .into_iter()
+            .filter(|f| !kritzel_core::library::in_folder_tree(f, path) && *f != parent)
+            .collect();
+        let own = self.colors.get(path).filter(|e| !e.gone).cloned();
+        let all: Vec<String> = self.every_folder();
+        let all_refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let tint = folders::tint(path, &self.colors, Some(&all_refs));
+        egui::Popup::context_menu(resp)
+            .app_menu()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(240.0);
+                if ui.button("Öffnen").clicked() {
+                    self.folder = path.to_string();
+                    ui.close();
+                }
+                if ui
+                    .button("Auswählen")
+                    .on_hover_text("Auch mit Strg-Klick")
+                    .clicked()
+                {
+                    self.selected_folders.insert(path.to_string());
+                    ui.close();
+                }
+                ui.separator();
+                let rename = self
+                    .rename
+                    .get_or_insert_with(|| (key.clone(), leaf.clone()));
+                if rename.0 != key {
+                    *rename = (key.clone(), leaf.clone());
+                }
+                ui.horizontal(|ui| {
+                    let field =
+                        ui.add(egui::TextEdit::singleline(&mut rename.1).desired_width(160.0));
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Umbenennen").clicked() || enter {
+                        act = Some(Action::FolderRename(path.to_string(), rename.1.clone()));
+                        ui.close();
+                    }
+                });
+                ui.menu_button("Verschieben nach", |ui| {
+                    if ui
+                        .add_enabled(!parent.is_empty(), egui::Button::new("Oberste Ebene"))
+                        .clicked()
+                    {
+                        act = Some(Action::FolderMove(path.to_string(), String::new()));
+                        ui.close();
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(320.0)
+                        .show(ui, |ui| {
+                            for target in &targets {
+                                if ui.button(target).clicked() {
+                                    act =
+                                        Some(Action::FolderMove(path.to_string(), target.clone()));
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+                ui.menu_button("Ordnerfarbe", |ui| {
+                    let accent = own.as_ref().map_or(-1, |e| e.accent);
+                    let color = own.as_ref().map_or(-1, |e| e.color);
+                    ui.label(egui::RichText::new("Farbe").color(th.muted));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(color < 0, "Wie Oberordner")
+                            .on_hover_text(
+                                "Ohne eigene Farbe: wie der Oberordner, sonst Standardfarbe",
+                            )
+                            .clicked()
+                        {
+                            act = Some(Action::FolderColor(path.to_string(), -1, accent));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        for (i, base) in folders::BASE_RGB.iter().enumerate() {
+                            if swatch(ui, *base, color == i as i64, th)
+                                .on_hover_text(folders::BASE_NAMES[i])
+                                .clicked()
+                            {
+                                act = Some(Action::FolderColor(path.to_string(), i as i64, accent));
+                            }
+                        }
+                    });
+                    ui.label(egui::RichText::new("Stufe").color(th.muted));
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(accent < 0, "Auto").clicked() {
+                            act = Some(Action::FolderColor(path.to_string(), color, -1));
+                        }
+                        let base = tint.base.max(0) as usize;
+                        for (step, name) in folders::STEP_NAMES.iter().enumerate() {
+                            if swatch(ui, folders::shade(base, step), accent == step as i64, th)
+                                .on_hover_text(*name)
+                                .clicked()
+                            {
+                                act =
+                                    Some(Action::FolderColor(path.to_string(), color, step as i64));
+                            }
+                        }
+                    });
+                });
+                let fav_label = if fav {
+                    "Aus Favoriten entfernen"
+                } else {
+                    "Zu Favoriten"
+                };
+                if ui.button(fav_label).clicked() {
+                    act = Some(Action::FolderFlag(
+                        path.to_string(),
+                        kritzel_core::library::FolderFlag::Favorite,
+                        !fav,
+                    ));
+                    ui.close();
+                }
+                let arch_label = if archived {
+                    "Aus dem Archiv holen"
+                } else {
+                    "Archivieren"
+                };
+                if ui.button(arch_label).clicked() {
+                    act = Some(Action::FolderFlag(
+                        path.to_string(),
+                        kritzel_core::library::FolderFlag::Archived,
+                        !archived,
+                    ));
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button(egui::RichText::new("Ordner löschen …").color(th.err))
+                    .clicked()
+                {
+                    self.confirm_delete = Some(path.to_string());
+                    ui.close();
+                }
+            });
+        act
+    }
+
+    /// Stack opened (legacy Android app `stackPopup`): the task's title at the top, below it all notebooks side by side
+    /// with labels (tasks, solved, corrected); a click opens the notebook.
+    fn stack_popup_ui(
+        &mut self,
+        ctx: &egui::Context,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<Action> {
+        let members = self.stack_popup.clone()?;
+        let metas: Vec<&kritzel_core::DocMeta> = members.iter().map(|e| &e.meta).collect();
+        let head = members
+            .iter()
+            .find(|e| {
+                kritzel_core::notebook_new::role(&e.meta) == kritzel_core::notebook_new::Role::Task
+            })
+            .unwrap_or(&members[0])
+            .meta
+            .title
+            .clone();
+        let mut act = None;
+        let mut close = false;
+        let width = (ctx.content_rect().width() * 0.92).min(1000.0);
+        let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_stack"), |ui| {
+            ui.set_width(width);
+            ui.heading(head);
+            ui.add_space(8.0);
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    for (i, e) in members.iter().enumerate() {
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(210.0, CARD_H + FOLDER_LINE + 30.0),
+                            Sense::hover(),
+                        );
+                        ui.painter().text(
+                            r.left_top() + vec2(8.0, 2.0),
+                            egui::Align2::LEFT_TOP,
+                            kritzel_core::notebook_new::caption(&metas, i),
+                            font(15.0, W::Semi),
+                            th.muted,
+                        );
+                        let card = Rect::from_min_size(
+                            r.left_top() + vec2(0.0, 28.0),
+                            vec2(210.0, CARD_H + FOLDER_LINE),
+                        );
+                        if let Some(a) = self.card(ui, th, icons, e, card) {
+                            act = Some(a);
+                        }
+                        ui.add_space(16.0);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            if ui.button("Schliessen").clicked() {
+                close = true;
+            }
+        });
+        if act.is_some() || close || modal.should_close() {
+            self.stack_popup = None;
+        }
+        act
+    }
+
+    /// Confirmation like Android: the notebooks stay and end up in the parent folder.
+    fn confirm_folder_delete(&mut self, ctx: &egui::Context, th: &Theme) -> Option<Action> {
+        let path = self.confirm_delete.clone()?;
+        let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let mut act = None;
+        let mut close = false;
+        let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_delete_folder"), |ui| {
+            ui.set_width(380.0);
+            ui.heading(format!("Ordner „{leaf}“ löschen?"));
+            ui.add_space(6.0);
+            ui.label("Die Hefte darin werden nicht gelöscht. Sie landen im übergeordneten Ordner.");
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button(egui::RichText::new("Ordner löschen").color(th.err))
+                    .clicked()
+                {
+                    act = Some(Action::FolderDelete(path.clone()));
+                    close = true;
+                }
+                if ui.button("Abbrechen").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || modal.should_close() {
+            self.confirm_delete = None;
+        }
+        act
+    }
+
+    /// Preview height of a card with width `width`. Same size: always 222. Document format: aspect ratio
+    /// of the first page, limited to 0.45 to 1.5 of the width (very long or wide pages do not break the grid).
+    fn thumb_height(&self, e: &Entry, width: f32) -> f32 {
+        let w = width - 24.0;
+        match e.meta.pages.first() {
+            Some(p)
+                if self.preview_format
+                    && p.endless != Some(true)
+                    && p.w.is_finite()
+                    && p.h.is_finite()
+                    && p.w > 0.0
+                    && p.h > 0.0 =>
+            {
+                (w * (p.h / p.w) as f32).clamp(w * 0.45, w * 1.5)
+            }
+            _ => THUMB_H,
+        }
+    }
+
+    /// Card height without the folder row.
+    fn card_height(&self, e: &Entry, width: f32) -> f32 {
+        CARD_H - THUMB_H + self.thumb_height(e, width)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn doc_grid(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        list: &[Entry],
+        left: f32,
+        cell: f32,
+        cols: usize,
+    ) -> Option<Action> {
+        let mut act = None;
+        // A task sheet and its solution notebooks lie together as a stack (core `notebook_new::stacks`).
+        let metas: Vec<&kritzel_core::DocMeta> = list.iter().map(|e| &e.meta).collect();
+        let groups: Vec<Vec<Entry>> = kritzel_core::notebook_new::stacks(&metas, self.stack_front)
+            .into_iter()
+            .map(|g| g.into_iter().map(|i| list[i].clone()).collect())
+            .collect();
+        for row in groups.chunks(cols) {
+            let folder_line = if row.iter().any(|g| !g[0].meta.folder.is_empty()) {
+                FOLDER_LINE
+            } else {
+                0.0
+            };
+            // In document format each card is as tall as its preview; the row as tall as the tallest.
+            let h = row
+                .iter()
+                .map(|g| self.card_height(&g[0], cell))
+                .fold(0.0, f32::max)
+                + folder_line;
+            let (r, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), h + GAP), Sense::hover());
+            for (i, g) in row.iter().enumerate() {
+                let cr = Rect::from_min_size(
+                    pos2(left + i as f32 * (cell + GAP), r.top()),
+                    vec2(cell, self.card_height(&g[0], cell) + folder_line),
+                );
+                // Cards behind: 7 dp to the right and 4 dp up per depth (in the app additionally rotated by 2.5°)
+                for depth in (1..=g.len().saturating_sub(1).min(2)).rev() {
+                    let br = cr.translate(vec2(7.0 * depth as f32, -4.0 * depth as f32));
+                    ui.painter().rect(
+                        br,
+                        CornerRadius::same(24),
+                        th.surface,
+                        Stroke::new(0.5, th.line),
+                        StrokeKind::Inside,
+                    );
+                }
+                match self.card(ui, th, icons, &g[0], cr) {
+                    // A click on a stack shows all its notebooks instead of only the front one.
+                    Some(Action::Open(_)) if g.len() > 1 => self.stack_popup = Some(g.clone()),
+                    Some(a) => act = Some(a),
+                    None => {}
+                }
+            }
+        }
+        act
+    }
+
+    /// Notebook card like `DocCard`: radius 24, border 0.5 dp, preview 222 dp (radius 12), badges, title and date.
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        e: &Entry,
+        r: Rect,
+    ) -> Option<Action> {
+        self.card_with(ui, th, icons, e, r, true)
+    }
+
+    /// Folder path below a card in "Zuletzt geöffnet" like the legacy Android app: all levels with a color dot,
+    /// separated by ›.
+    fn folder_crumbs(&self, ui: &Ui, th: &Theme, folder: &str, at: Pos2, max_w: f32) {
+        let p = ui.painter();
+        let mut x = at.x + 2.0;
+        let mut cum = String::new();
+        for (i, part) in folder.split('/').filter(|s| !s.is_empty()).enumerate() {
+            if !cum.is_empty() {
+                cum.push('/');
+            }
+            cum.push_str(part);
+            if i > 0 {
+                let g = p.layout_no_wrap(" › ".into(), font(11.0, W::Medium), th.muted);
+                p.galley(pos2(x, at.y - g.size().y / 2.0), g.clone(), th.muted);
+                x += g.size().x;
+            }
+            if x > at.x + max_w {
+                break;
+            }
+            p.circle_filled(pos2(x + 4.5, at.y), 4.5, self.folder_rgb(&cum));
+            x += 9.0 + 5.0;
+            let g = p.layout_no_wrap(part.to_owned(), font(11.0, W::Medium), th.muted);
+            p.galley(pos2(x, at.y - g.size().y / 2.0), g.clone(), th.muted);
+            x += g.size().x;
+        }
+    }
+
+    fn card_with(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        e: &Entry,
+        r: Rect,
+        show_folder: bool,
+    ) -> Option<Action> {
+        let resp = ui.interact(r, ui.scope_id().with(("card", &e.meta.id)), Sense::click());
+        if !ui.is_rect_visible(r) {
+            return None;
+        }
+        // Do not read on-demand files (would download them within the frame).
+        if !e.placeholder {
+            self.thumb(ui.ctx(), e);
+        }
+        self.poll_pdf_thumbs(ui.ctx());
+        let p = ui.painter();
+        let r = if resp.is_pointer_button_down_on() {
+            r.shrink2(r.size() * 0.02)
+        } else {
+            r
+        };
+        p.rect(
+            r,
+            CornerRadius::same(24),
+            th.surface,
+            Stroke::new(0.5, th.line),
+            StrokeKind::Inside,
+        );
+        // Preview: fixed box, or (document format) in aspect ratio; never taller than the card allows.
+        let thumb_h = self
+            .thumb_height(e, r.width())
+            .min(r.height() - (CARD_H - THUMB_H));
+        let thumb = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(r.width() - 24.0, thumb_h));
+        p.rect_filled(thumb, CornerRadius::same(12), Color32::WHITE);
+        if e.placeholder {
+            icons.paint(
+                p,
+                thumb.center() - vec2(0.0, 12.0),
+                40.0,
+                "a_cloud",
+                th.muted,
+            );
+            p.text(
+                thumb.center() + vec2(0.0, 22.0),
+                Align2::CENTER_CENTER,
+                "Nur in der Nextcloud · antippen lädt",
+                font(12.0, W::Regular),
+                th.muted,
+            );
+        }
+        if let Some(Some(t)) = self.thumbs.get(&e.meta.id) {
+            let (pw, ph) = (t.page.w.max(1.0) as f32, t.page.h.max(1.0) as f32);
+            // Same size: page fit to width (cut off at the bottom). Document format: whole page, centered.
+            let fit = self.preview_format && t.page.endless != Some(true);
+            let z = if fit {
+                (thumb.width() / pw).min(thumb.height() / ph)
+            } else {
+                thumb.width() / pw
+            };
+            let o = if fit {
+                thumb.center() - vec2(pw * z, ph * z) / 2.0
+            } else {
+                thumb.min
+            };
+            let to_s = move |x: f32, y: f32| pos2(o.x + x * z, o.y + y * z);
+            let to_p = move |q: Pos2| ((q.x - o.x) / z, (q.y - o.y) / z);
+            let clip = p.with_clip_rect(thumb);
+            // In document format only on the page itself (for bounded formats the margin stays free).
+            let page_rect = if fit {
+                Rect::from_min_size(o, vec2(pw * z, ph * z)).intersect(thumb)
+            } else {
+                thumb
+            };
+            render::background(
+                &clip,
+                &render::Background::of(&t.page),
+                page_rect,
+                z,
+                false,
+                &to_s,
+                &to_p,
+            );
+            if let Some(Some(pdf)) = self.pdf_thumbs.get(&e.meta.id) {
+                let page =
+                    Rect::from_min_max(to_s(0.0, 0.0), to_s(t.page.w as f32, t.page.h as f32));
+                clip.image(
+                    pdf.id(),
+                    page,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            let empty = render::Textures::new();
+            let tex = self.textures.get(&e.meta.id).unwrap_or(&empty);
+            let shapes: Vec<Shape> = t
+                .els
+                .iter()
+                .map(|el| render::element_thumb(el, z, &to_s, &clip, tex))
+                .collect();
+            clip.extend(shapes);
+        }
+        let badge_bg = th.surface.gamma_multiply(0.92);
+        // top left: star, conflict, quick note
+        let fav = e.meta.extra.get("fav").and_then(|v| v.as_bool()) == Some(true);
+        let mut bx = thumb.left() + 6.0;
+        if fav {
+            icons.paint(
+                p,
+                pos2(thumb.left() + 20.0, thumb.top() + 20.0),
+                24.0,
+                "lib_star",
+                th.star,
+            );
+            bx += 32.0;
+        }
+        let all: Vec<&DocMeta> = self.entries.iter().map(|x| &x.meta).collect();
+        if conflict_kinds(&all).contains_key(&e.meta.id) || !e.copies.is_empty() {
+            let c = pos2(bx + 13.0, thumb.top() + 19.0);
+            p.circle_filled(
+                c,
+                13.0,
+                Color32::from_rgba_unmultiplied(0xFF, 0xF3, 0xE0, 242),
+            );
+            icons.paint(p, c, 16.0, "lib_warn", Color32::from_rgb(0xE6, 0x51, 0x00));
+            bx += 32.0;
+        }
+        if e.meta.extra.get("quick").is_some() && e.meta.folder == QUICK_FOLDER {
+            let c = pos2(bx + 13.0, thumb.top() + 19.0);
+            p.circle_filled(c, 13.0, badge_bg);
+            icons.paint(p, c, 18.0, "g_quick", th.muted);
+        }
+        // bottom left: page count as a light pill
+        let n = e.meta.pages.len().to_string();
+        let tw = p
+            .layout_no_wrap(n.clone(), font(13.0, W::Medium), th.muted)
+            .size()
+            .x;
+        let pill = Rect::from_min_size(
+            thumb.left_bottom() + vec2(6.0, -32.0),
+            vec2(9.0 + 14.0 + 4.0 + tw + 9.0, 26.0),
+        );
+        p.rect_filled(pill, CornerRadius::same(13), badge_bg);
+        icons.paint(
+            p,
+            pill.left_center() + vec2(16.0, 0.0),
+            14.0,
+            "a_description",
+            th.muted,
+        );
+        p.text(
+            pill.left_center() + vec2(27.0, 0.0),
+            Align2::LEFT_CENTER,
+            n,
+            font(13.0, W::Medium),
+            th.muted,
+        );
+        // top right: task sheet with solutions / solution notebook
+        let has_task = e
+            .meta
+            .extra
+            .get("task")
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| self.entries.iter().any(|x| x.meta.id == t));
+        let sols = self
+            .entries
+            .iter()
+            .filter(|x| {
+                x.meta.extra.get("task").and_then(|v| v.as_str()) == Some(e.meta.id.as_str())
+            })
+            .count();
+        if has_task || sols > 0 {
+            let c = pos2(thumb.right() - 19.0, thumb.top() + 19.0);
+            p.circle_filled(c, 13.0, badge_bg);
+            icons.paint(
+                p,
+                c,
+                18.0,
+                if has_task { "lib_edit" } else { "a_checklist" },
+                th.acc,
+            );
+        }
+        // bottom right: OneDrive status of this notebook (legacy Android app `docStatus`): green when synced, otherwise
+        // waiting.
+        let status = self.doc_status(&e.meta);
+        // Without our own sync: status according to the Nextcloud client (like the check marks in Explorer).
+        #[cfg(not(target_arch = "wasm32"))]
+        let client_badge: Option<(&str, Color32)> = if e.placeholder {
+            Some(("a_cloud", th.muted))
+        } else {
+            use kritzel_core::nextcloud_client::FileState;
+            self.client_state(&e.path).and_then(|s| match s.state {
+                FileState::Ok => Some(("a_cloudDone", Color32::from_rgb(0x17, 0x87, 0x5A))),
+                FileState::Sync => Some(("a_cloudUpload", th.acc)),
+                FileState::Warning => Some(("a_cloudOff", th.muted)),
+                FileState::Error => Some(("lib_warn", th.err)),
+                FileState::None => None,
+            })
+        };
+        #[cfg(target_arch = "wasm32")]
+        let client_badge: Option<(&str, Color32)> = None;
+        if self.in_trash {
+            // In the trash instead of the cloud: icon and days until permanent deletion.
+            let label = format!("{} T", self.trash_days_left(&e.meta.id));
+            let tw = p
+                .layout_no_wrap(label.clone(), font(12.0, W::Medium), th.muted)
+                .size()
+                .x;
+            let pill = Rect::from_min_size(
+                thumb.right_bottom() - vec2(tw + 38.0, 32.0),
+                vec2(tw + 32.0, 26.0),
+            );
+            p.rect_filled(pill, CornerRadius::same(13), badge_bg);
+            icons.paint(
+                p,
+                pill.left_center() + vec2(15.0, 0.0),
+                16.0,
+                "mi_Delete",
+                th.muted,
+            );
+            p.text(
+                pill.left_center() + vec2(26.0, 0.0),
+                Align2::LEFT_CENTER,
+                label,
+                font(12.0, W::Medium),
+                th.muted,
+            );
+        } else if status != 0 && !self.selecting() {
+            let c = thumb.right_bottom() - vec2(19.0, 19.0);
+            p.circle_filled(c, 13.0, badge_bg);
+            if status == 1 {
+                icons.paint(
+                    p,
+                    c,
+                    16.0,
+                    "a_cloudDone",
+                    Color32::from_rgb(0x17, 0x87, 0x5A),
+                );
+            } else {
+                icons.paint(p, c, 16.0, "a_cloudUpload", th.muted);
+            }
+        } else if let Some((icon, color)) = client_badge
+            && !self.selecting()
+        {
+            let c = thumb.right_bottom() - vec2(19.0, 19.0);
+            p.circle_filled(c, 13.0, badge_bg);
+            icons.paint(p, c, 16.0, icon, color);
+        }
+        // Title and date
+        let ty = thumb.bottom() + 12.0 + 4.0;
+        let g = p.layout(
+            e.meta.title.clone(),
+            font(15.0, W::Semi),
+            th.ink,
+            r.width() - 32.0,
+        );
+        let shown = if g.rows.len() > 1 {
+            format!("{}…", g.rows[0].text().trim_end())
+        } else {
+            e.meta.title.clone()
+        };
+        p.text(
+            pos2(r.left() + 16.0, ty),
+            Align2::LEFT_TOP,
+            shown,
+            font(15.0, W::Semi),
+            th.ink,
+        );
+        p.text(
+            pos2(r.left() + 16.0, ty + 20.0),
+            Align2::LEFT_TOP,
+            date_de(e.meta.modified),
+            font(11.0, W::Medium),
+            th.muted,
+        );
+        if show_folder && !e.meta.folder.is_empty() {
+            p.text(
+                pos2(r.left() + 16.0, ty + 34.0),
+                Align2::LEFT_TOP,
+                &e.meta.folder,
+                font(11.0, W::Medium),
+                th.muted,
+            );
+        }
+        let chosen = self.selected.contains(&e.path);
+        if chosen || self.selecting() {
+            selection_mark(ui, r, chosen, th);
+        }
+        // Tablet like the legacy Android app: cards in the "Schnelle Notizen" (quick notes) inbox have a ⋮ menu at the
+        // top right.
+        if cfg!(target_os = "android")
+            && self.chip == Chip::Quick
+            && !self.in_trash
+            && !self.selecting()
+            && e.meta.extra.contains_key("quick")
+        {
+            let c = pos2(thumb.right() - 22.0, thumb.top() + 22.0);
+            let dots = Rect::from_center_size(c, vec2(44.0, 44.0));
+            let painter = ui.painter();
+            painter.circle_filled(c, 16.0, th.surface.gamma_multiply(0.92));
+            icons.paint(painter, c, 20.0, "m_more", th.muted);
+            let menu = ui.interact(
+                dots,
+                ui.scope_id().with(("quick_menu", &e.meta.id)),
+                Sense::click(),
+            );
+            let (path, id) = (e.path.clone(), e.meta.id.clone());
+            let mut chosen_dialog = None;
+            egui::Popup::menu(&menu).app_menu().show(|ui| {
+                ui.set_width(180.0);
+                if fab_row(ui, icons, th, "lib_folder", "Verschieben").clicked() {
+                    chosen_dialog = Some(select::SelDialog::MoveDocs {
+                        paths: vec![path.clone()],
+                        target: String::new(),
+                        new_name: String::new(),
+                    });
+                    ui.close();
+                }
+                if fab_row(ui, icons, th, "mi_AttachFile", "An Heft anhängen").clicked() {
+                    chosen_dialog = Some(select::SelDialog::Append {
+                        note: path.clone(),
+                        targets: self.append_targets(&id),
+                    });
+                    ui.close();
+                }
+                if fab_row(ui, icons, th, "mi_Delete", "Löschen").clicked() {
+                    chosen_dialog = Some(select::SelDialog::Trash {
+                        ids: vec![id.clone()],
+                    });
+                    ui.close();
+                }
+            });
+            if chosen_dialog.is_some() {
+                self.sel_dialog = chosen_dialog;
+            }
+        }
+        self.notebook_row_action(ui, th, e, &resp, None)
+    }
+
+    fn notebook_list(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        list: &[Entry],
+    ) -> Option<Action> {
+        let mut action = None;
+        for e in list {
+            let (row, resp) = compact_row(ui, ("notebook", &e.path), false, th);
+            if !ui.is_rect_visible(row) {
+                continue;
+            }
+            let color = crate::notebook_tabs::notebook_color(&e.meta);
+            icons.paint(
+                ui.painter(),
+                row.left_center() + vec2(24.0, 0.0),
+                20.0,
+                "g_bookClosed",
+                color,
+            );
+            let detail = if self.in_trash {
+                format!(
+                    "Noch {} Tage im Papierkorb",
+                    self.trash_days_left(&e.meta.id)
+                )
+            } else if e.meta.folder != self.folder {
+                e.meta.folder.clone()
+            } else {
+                date_de(e.meta.modified)
+            };
+            compact_text(ui, th, row, &e.meta.title, &detail);
+            let more =
+                Rect::from_center_size(row.right_center() - vec2(24.0, 0.0), vec2(48.0, 48.0));
+            let button = ui
+                .interact(
+                    more,
+                    ui.scope_id().with(("notebook_more", &e.path)),
+                    Sense::click(),
+                )
+                .on_hover_text("Heft verwalten");
+            icons.paint(
+                ui.painter(),
+                more.center(),
+                20.0,
+                "m_more",
+                if button.hovered() { th.ink } else { th.muted },
+            );
+            if self.selecting() {
+                selection_mark(
+                    ui,
+                    row.translate(vec2(-48.0, 0.0)),
+                    self.selected.contains(&e.path),
+                    th,
+                );
+            }
+            if let Some(a) = self.notebook_row_action(ui, th, e, &resp, Some(&button)) {
+                action = Some(a);
+            }
+        }
+        action
+    }
+
+    fn notebook_row_action(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        e: &Entry,
+        resp: &egui::Response,
+        more: Option<&egui::Response>,
+    ) -> Option<Action> {
+        if resp.clicked() {
+            if !self.in_trash && (self.selecting() || ui.input(|i| i.modifiers.command)) {
+                toggle(&mut self.selected, e.path.clone());
+                return None;
+            }
+            if !self.in_trash || more.is_none() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if e.placeholder {
+                    self.start_hydrate(ui.ctx(), e.path.clone());
+                    return None;
+                }
+                return Some(Action::Open(e.path.clone()));
+            }
+        }
+        // New Android app: a long press selects a notebook. A dedicated more-menu stays directly usable.
+        if cfg!(target_os = "android") && !self.in_trash {
+            if resp.long_touched() {
+                toggle(&mut self.selected, e.path.clone());
+            }
+            more?;
+        }
+        let popup = match more {
+            Some(button) if !resp.secondary_clicked() && !resp.context_menu_opened() => {
+                egui::Popup::menu(button)
+            }
+            _ => egui::Popup::context_menu(resp),
+        }
+        .app_menu()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        if !popup.is_open()
+            && !resp.secondary_clicked()
+            && !more.is_some_and(egui::Response::clicked)
+        {
+            return None;
+        }
+        if resp.secondary_clicked() || resp.long_touched() {
+            self.rename = Some((e.meta.id.clone(), e.meta.title.clone()));
+        }
+        let mut act = None;
+        // Nextcloud client: conflict files in this group, sharing via the client, on-demand download.
+        #[cfg(not(target_arch = "wasm32"))]
+        let (client_conflicts, shareable): (Vec<PathBuf>, bool) = {
+            let dir = e.path.parent();
+            let conflicts = std::iter::once(e.path.clone())
+                .chain(e.copies.iter().filter_map(|n| dir.map(|d| d.join(n))))
+                .filter(|p| {
+                    p.file_name().is_some_and(|n| {
+                        kritzel_core::nextcloud_client::is_conflict_file(&n.to_string_lossy())
+                    })
+                })
+                .collect();
+            (conflicts, self.client_state(&e.path).is_some())
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (client_conflicts, shareable): (Vec<PathBuf>, bool) = (vec![], false);
+        let (mut hydrate, mut adopt, mut share) = (false, false, false);
+        let folders = self.all_folders();
+        let in_trash = self.in_trash;
+        let is_copy = self.is_conflict_copy(&e.meta.id);
+        let is_quick = e.meta.extra.contains_key("quick") && e.meta.folder == QUICK_FOLDER;
+        let targets = if is_quick {
+            self.append_targets(&e.meta.id)
+        } else {
+            vec![]
+        };
+        popup.show(|ui| {
+                ui.set_min_width(240.0);
+                if in_trash {
+                    if ui.button("Wiederherstellen").clicked() {
+                        act = Some(Action::Trash(e.meta.id.clone(), false));
+                        ui.close();
+                    }
+                    if ui
+                        .button(egui::RichText::new("Endgültig löschen").color(th.err))
+                        .clicked()
+                    {
+                        act = Some(Action::Purge(Some(e.meta.id.clone())));
+                        ui.close();
+                    }
+                    return;
+                }
+                if e.placeholder {
+                    if ui
+                        .button("Aus der Nextcloud laden")
+                        .on_hover_text("Die Datei liegt nur in der Cloud (Dateien auf Abruf des Nextcloud-Clients).")
+                        .clicked()
+                    {
+                        hydrate = true;
+                        ui.close();
+                    }
+                    return;
+                }
+                if ui.button("Öffnen").clicked() {
+                    act = Some(Action::Open(e.path.clone()));
+                    ui.close();
+                }
+                let role = kritzel_core::notebook_new::role(&e.meta);
+                // Like the legacy Android app only for PDF notebooks (with source and PDF pages).
+                if role == kritzel_core::notebook_new::Role::Task
+                    && e.meta.pages.iter().any(|p| p.extra.contains_key("src"))
+                    && !is_quick
+                    && !is_copy
+                    && ui.button("Aufgaben lösen …").clicked()
+                {
+                    act = Some(Action::Solve(e.path.clone()));
+                    ui.close();
+                }
+                if role == kritzel_core::notebook_new::Role::Solved
+                    && ui.button("Korrigierte Kopie anlegen").clicked()
+                {
+                    act = Some(Action::Correct(e.path.clone()));
+                    ui.close();
+                }
+                if is_quick {
+                    ui.separator();
+                    ui.menu_button("An Heft anhängen", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(280.0)
+                            .show(ui, |ui| {
+                                if targets.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("Kein Heft vorhanden").color(th.muted),
+                                    );
+                                }
+                                for (path, title) in &targets {
+                                    if ui.button(title).clicked() {
+                                        act =
+                                            Some(Action::AppendQuick(e.path.clone(), path.clone()));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                    if ui
+                        .button(egui::RichText::new("Verwerfen").color(th.err))
+                        .on_hover_text("Legt die Notiz in den Papierkorb")
+                        .clicked()
+                    {
+                        act = Some(Action::Trash(e.meta.id.clone(), true));
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                if is_copy {
+                    ui.separator();
+                    ui.label(egui::RichText::new("Konfliktkopie").color(th.muted).small());
+                    for (label, choice) in [
+                        ("Diese Fassung behalten", ConflictChoice::KeepCopy),
+                        ("Original behalten", ConflictChoice::DropCopy),
+                        ("Beide behalten", ConflictChoice::KeepBoth),
+                    ] {
+                        if ui.button(label).clicked() {
+                            act = Some(Action::Conflict(choice, e.path.clone(), e.meta.id.clone()));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                }
+                if !client_conflicts.is_empty() {
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new("Konfliktdatei vom Nextcloud-Client")
+                            .color(th.muted)
+                            .small(),
+                    );
+                    if ui
+                        .button("Als Konfliktkopie übernehmen")
+                        .on_hover_text(
+                            "Die Datei „… (conflicted copy …)“ wird ein eigenes Heft „… (Konflikt …)“. Danach wählst du wie bei jeder Konfliktkopie, welche Fassung bleibt.",
+                        )
+                        .clicked()
+                    {
+                        adopt = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                if shareable
+                    && ui
+                        .button("In Nextcloud teilen …")
+                        .on_hover_text("Öffnet das Teilen-Fenster des Nextcloud-Clients.")
+                        .clicked()
+                {
+                    share = true;
+                    ui.close();
+                }
+                if ui
+                    .button("Auswählen")
+                    .on_hover_text("Auch mit Strg-Klick")
+                    .clicked()
+                {
+                    self.selected.insert(e.path.clone());
+                    ui.close();
+                }
+                ui.separator();
+                let rename = self
+                    .rename
+                    .get_or_insert_with(|| (e.meta.id.clone(), e.meta.title.clone()));
+                if rename.0 != e.meta.id {
+                    *rename = (e.meta.id.clone(), e.meta.title.clone());
+                }
+                ui.horizontal(|ui| {
+                    let field =
+                        ui.add(egui::TextEdit::singleline(&mut rename.1).desired_width(160.0));
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Umbenennen").clicked() || enter {
+                        act = Some(Action::Rename(e.path.clone(), rename.1.clone()));
+                        ui.close();
+                    }
+                });
+                ui.menu_button("In Ordner verschieben", |ui| {
+                    if ui
+                        .add_enabled(
+                            !e.meta.folder.is_empty(),
+                            egui::Button::new("Oberste Ebene"),
+                        )
+                        .clicked()
+                    {
+                        act = Some(Action::Move(e.path.clone(), String::new()));
+                        ui.close();
+                    }
+                    for folder in &folders {
+                        if ui
+                            .add_enabled(*folder != e.meta.folder, egui::Button::new(folder))
+                            .clicked()
+                        {
+                            act = Some(Action::Move(e.path.clone(), folder.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+                let fav = e.meta.extra.get("fav").and_then(|v| v.as_bool()) == Some(true);
+                let fav_label = if fav {
+                    "Aus Favoriten entfernen"
+                } else {
+                    "Zu Favoriten"
+                };
+                if ui.button(fav_label).clicked() {
+                    act = Some(Action::Favorite(e.path.clone(), !fav));
+                    ui.close();
+                }
+                if ui.button("Duplizieren").clicked() {
+                    act = Some(Action::Duplicate(e.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Als Datei speichern (.kritzel) …").clicked() {
+                    act = Some(Action::ExportArchive(e.path.clone()));
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button(egui::RichText::new("In den Papierkorb").color(th.err))
+                    .clicked()
+                {
+                    act = Some(Action::Trash(e.meta.id.clone(), true));
+                    ui.close();
+                }
+            });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if hydrate {
+                self.start_hydrate(ui.ctx(), e.path.clone());
+            }
+            if adopt {
+                self.adopt_client_conflicts(&e.meta.id, client_conflicts);
+            }
+            if share && !crate::nextcloud_client_host::share(&e.path) {
+                self.status = "Der Nextcloud-Client läuft nicht.".into();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (hydrate, adopt, share, client_conflicts);
+        act
+    }
+
+    /// Notebooks a quick note can be appended to: all except notes and the note itself, newest first.
+    pub fn append_targets(&self, note_id: &str) -> Vec<(PathBuf, String)> {
+        let mut list: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.id != note_id && e.meta.folder != QUICK_FOLDER)
+            .filter(|e| !e.meta.pages.iter().any(|p| p.endless == Some(true)))
+            .collect();
+        list.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
+        list.into_iter()
+            .map(|e| (e.path.clone(), e.meta.title.clone()))
+            .collect()
+    }
+
+    /// Header in the trash: hint and "Papierkorb leeren" (empty trash) with confirmation.
+    fn trash_header(&mut self, ui: &mut egui::Ui, th: &Theme, count: usize) -> Option<Action> {
+        let mut act = None;
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(PAD);
+            if self.confirm_purge {
+                ui.label(
+                    egui::RichText::new(format!("{count} Heft(e) endgültig löschen?"))
+                        .color(th.err),
+                );
+                if ui.button("Ja, endgültig löschen").clicked() {
+                    self.confirm_purge = false;
+                    act = Some(Action::Purge(None));
+                }
+                if ui.button("Abbrechen").clicked() {
+                    self.confirm_purge = false;
+                }
+            } else {
+                ui.label(
+                    egui::RichText::new(if cfg!(target_os = "android") {
+                        "Heft lange drücken: Wiederherstellen oder endgültig löschen."
+                    } else {
+                        "Rechtsklick auf ein Heft: Wiederherstellen oder endgültig löschen."
+                    })
+                    .color(th.muted),
+                );
+                if ui.button("Papierkorb leeren").clicked() {
+                    self.confirm_purge = true;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        act
+    }
+
+    /// Delete notebooks permanently (Android `purgeFromTrash` / `emptyTrash`): remove files, remove IDs from
+    /// `_library.json`. `None` = everything in the trash. Returns the number of deleted notebooks.
+    pub fn purge_trashed(&mut self, id: Option<&str>) -> Result<usize, String> {
+        let victims: Vec<Entry> = self
+            .trashed
+            .iter()
+            .filter(|e| id.is_none_or(|id| e.meta.id == id))
+            .cloned()
+            .collect();
+        for e in &victims {
+            crate::host::fs::remove_file(&e.path)
+                .map_err(|error| format!("„{}“ nicht gelöscht: {error}", e.meta.title))?;
+        }
+        let ids: Vec<&str> = victims.iter().map(|e| e.meta.id.as_str()).collect();
+        self.edit_library_file(|t| kritzel_core::library::forget_trashed(t, &ids))?;
+        // The next OneDrive sync deletes them there too and tells the other devices (otherwise they would come back).
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::onedrive_host::record_purged(&ids.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        self.scan();
+        Ok(victims.len())
+    }
+
+    fn conflict_map(&self) -> std::collections::HashMap<String, String> {
+        let all: Vec<&DocMeta> = self.entries.iter().map(|x| &x.meta).collect();
+        kritzel_core::conflict::conflict_originals(&all)
+    }
+
+    /// Is the notebook a conflict copy (field `conflict` or old title "… (lokal, Konflikt …)")?
+    pub fn is_conflict_copy(&self, id: &str) -> bool {
+        self.conflict_map().contains_key(id)
+    }
+
+    /// The original of a conflict copy: `Some(Some(path))` if present, `Some(None)` if missing, `None` without a copy.
+    pub fn conflict_original(&self, copy_id: &str) -> Option<(String, Option<PathBuf>)> {
+        let original = self.conflict_map().remove(copy_id)?;
+        let path = self
+            .entries
+            .iter()
+            .find(|e| e.meta.id == original)
+            .map(|e| e.path.clone());
+        Some((original, path))
+    }
+
+    pub fn update_cached_notebook_meta(&mut self, meta: &DocMeta) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.meta.id == meta.id)
+        {
+            entry.meta.clone_from(meta);
+            self.thumbs.remove(&meta.id);
+            self.pdf_thumbs.remove(&meta.id);
+        }
+    }
+
+    /// Move a notebook to the trash or restore it (`_library.json`, format shared with web and Android).
+    pub fn set_trashed(&mut self, id: &str, trashed: bool) -> Result<(), String> {
+        let dir = self.directory.as_ref().ok_or("Keine Ablage gewählt.")?;
+        let path = dir.join("_library.json");
+        let old = match crate::host::fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        let text = kritzel_core::library::set_trashed(old.as_deref(), id, trashed)?;
+        let info = parse_library(&text).ok_or("Papierkorb konnte nicht gelesen werden.")?;
+        write_atomic(&path, text)?;
+        self.info.trashed = info.trashed;
+        let entries = std::mem::take(&mut self.entries);
+        let removed = std::mem::take(&mut self.trashed);
+        for entry in entries.into_iter().chain(removed) {
+            if self.info.trashed.contains(&entry.meta.id) {
+                self.trashed.push(entry);
+            } else {
+                self.entries.push(entry);
+            }
+        }
+        self.selected
+            .retain(|path| self.entries.iter().any(|entry| entry.path == *path));
+        if trashed {
+            self.trash_since.entry(id.into()).or_insert_with(now_ms);
+        } else {
+            self.trash_since.remove(id);
+        }
+        Ok(())
+    }
+
+    /// All folders of the storage location, including archived and empty ones, alphabetically.
+    pub fn every_folder(&self) -> Vec<String> {
+        let all: Vec<&Entry> = self.entries.iter().collect();
+        let mut out: Vec<String> = self.counts(&all, false).into_keys().collect();
+        out.extend(self.counts(&all, true).into_keys());
+        out.retain(|k| k.as_str() != QUICK_FOLDER);
+        out.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        out.dedup();
+        out
+    }
+
+    /// Notebooks (including in the trash) whose folder lies within `root`: path and folder.
+    pub fn notebooks_in_folder(&self, root: &str) -> Vec<(PathBuf, String)> {
+        self.entries
+            .iter()
+            .chain(&self.trashed)
+            .filter(|e| kritzel_core::library::in_folder_tree(&e.meta.folder, root))
+            .map(|e| (e.path.clone(), e.meta.folder.clone()))
+            .collect()
+    }
+
+    /// Change `_library.json` with a core rule (format shared with web and Android).
+    pub fn edit_library_file(
+        &self,
+        edit: impl FnOnce(Option<&str>) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let dir = self.directory.clone().ok_or("Keine Ablage gewählt.")?;
+        let path = dir.join("_library.json");
+        let old = crate::host::fs::read_to_string(&path).ok();
+        write_atomic(&path, edit(old.as_deref())?)
+    }
+
+    /// Change `_folders.json` (folder colors) with a core rule.
+    pub fn edit_folders_file(
+        &self,
+        edit: impl FnOnce(Option<&str>) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let dir = self.directory.clone().ok_or("Keine Ablage gewählt.")?;
+        let path = dir.join("_folders.json");
+        let old = crate::host::fs::read_to_string(&path).ok();
+        write_atomic(&path, edit(old.as_deref())?)
+    }
+
+    /// After rename/move carry the open level along, or after deletion go up.
+    pub fn follow_folder(&mut self, from: &str, to: Option<&str>) {
+        match to {
+            Some(to) => {
+                if let Some(next) = kritzel_core::library::remap_folder(&self.folder, from, to) {
+                    self.folder = next;
+                }
+            }
+            None => {
+                if kritzel_core::library::in_folder_tree(&self.folder, from) {
+                    self.folder = from
+                        .rsplit_once('/')
+                        .map_or(String::new(), |(p, _)| p.into());
+                }
+            }
+        }
+    }
+
+    /// Number of notebooks in the "Schnelle Notizen" (quick notes) folder (without trash) and whether its tab is open.
+    pub fn quick_notes(&self) -> (usize, bool) {
+        let n = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder == QUICK_FOLDER)
+            .count();
+        (n, self.chip == Chip::Quick)
+    }
+
+    /// Current folder level of the library ("" = top level).
+    pub fn current_folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Whether the folder already exists (created or through notebooks in it).
+    pub fn has_folder(&self, path: &str) -> bool {
+        let inside = |f: &str| f == path || f.starts_with(&format!("{path}/"));
+        self.info.folders.iter().any(|f| inside(f))
+            || self.entries.iter().any(|e| inside(&e.meta.folder))
+    }
+
+    /// New (possibly empty) folder under `parent` like Android "Neuer Ordner": path in `_library.json`, optionally
+    /// right away with a base color in `_folders.json`. Rules in the core (`library::create_folder`,
+    /// `folders::set_style_text`).
+    pub fn create_folder(
+        &mut self,
+        parent: &str,
+        name: &str,
+        color: Option<i64>,
+    ) -> Result<String, String> {
+        let dir = self.directory.clone().ok_or("Keine Ablage gewählt.")?;
+        let path = dir.join("_library.json");
+        let old = crate::host::fs::read_to_string(&path).ok();
+        let created =
+            kritzel_core::library::create_folder(old.as_deref(), parent, name, QUICK_FOLDER)?;
+        write_atomic(&path, created.text)?;
+        if let Some(color) = color {
+            let colors = dir.join("_folders.json");
+            let old = crate::host::fs::read_to_string(&colors).ok();
+            let text = folders::set_style_text(old.as_deref(), &created.path, color, -1, now_ms());
+            match text {
+                Ok(text) => write_atomic(&colors, text)?,
+                Err(error) => {
+                    self.scan();
+                    return Err(format!("Ordner angelegt, Farbe nicht gespeichert: {error}"));
+                }
+            }
+        }
+        self.scan();
+        Ok(created.path)
+    }
+}
+
+/// Write to a side file first, then rename, so an abort does not leave the file half empty.
+fn write_atomic(path: &std::path::Path, text: String) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let tmp = path.with_extension("json.tmp");
+    crate::host::fs::write(&tmp, text)
+        .and_then(|()| crate::host::fs::rename(&tmp, path))
+        .map_err(|e| format!("{name} konnte nicht gespeichert werden: {e}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recent_file() -> Option<PathBuf> {
+    crate::config_path().and_then(|p| p.parent().map(|d| d.join("recent.json")))
+}
+
+fn load_recent() -> HashMap<String, i64> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        recent_file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    HashMap::new()
+}
+
+fn used_at(m: &DocMeta) -> i64 {
+    m.extra
+        .get("opened")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(m.modified)
+}
+
+pub fn now_ms() -> i64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Section title like `Text(…, style = titleSmall, color = onSurfaceVariant)`.
+fn header(ui: &mut Ui, th: &Theme, title: &str, top: f32) {
+    ui.add_space(top);
+    let r = ui.allocate_space(vec2(ui.available_width(), 20.0 + 8.0)).1;
+    ui.painter().text(
+        pos2(r.left() + PAD, r.top() + 10.0),
+        Align2::LEFT_CENTER,
+        title,
+        font(15.0, W::Semi),
+        th.muted,
+    );
+}
+
+fn empty(ui: &mut Ui, th: &Theme, msg: &str) {
+    ui.add_space(60.0);
+    ui.vertical_centered(|ui| {
+        ui.set_max_width(520.0);
+        ui.label(
+            egui::RichText::new(msg)
+                .font(font(15.0, W::Regular))
+                .color(th.muted),
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+/// Small spinning ring above the cloud (legacy Android app: `CircularProgressIndicator`, 10 dp, stroke 1.6 dp).
+fn cloud_spinner(ui: &Ui, p: &egui::Painter, c: Pos2, color: Color32) {
+    let t = ui.input(|i| i.time) as f32;
+    let start = t * 4.5;
+    let points: Vec<Pos2> = (0..=14)
+        .map(|k| {
+            let a = start + (k as f32 / 14.0) * std::f32::consts::PI * 1.5;
+            c + vec2(a.cos(), a.sin()) * 4.2
+        })
+        .collect();
+    p.add(egui::Shape::line(points, egui::Stroke::new(1.6, color)));
+    ui.ctx().request_repaint();
+}
+
+fn icon_button(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    c: Pos2,
+    icon: &'static str,
+    tip: &str,
+    th: &Theme,
+    icons: &mut Icons,
+    col: Color32,
+) -> egui::Response {
+    let r = Rect::from_center_size(c, vec2(48.0, 48.0));
+    let resp = ui
+        .interact(r, ui.scope_id().with(icon), Sense::click())
+        .on_hover_text(tip);
+    if resp.hovered() {
+        p.circle_filled(c, 20.0, th.surface2);
+    }
+    icons.paint(p, c, 24.0, icon, col);
+    resp
+}
+
+pub fn pill(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    r: Rect,
+    label: &str,
+    primary: bool,
+    th: &Theme,
+    id: &str,
+) -> egui::Response {
+    let resp = ui.interact(r, ui.scope_id().with(id), Sense::click());
+    let (bg, fg) = if primary {
+        (th.acc, th.onacc)
+    } else {
+        (
+            if resp.hovered() {
+                th.surface2
+            } else {
+                th.surface
+            },
+            th.ink,
+        )
+    };
+    p.rect(
+        r,
+        CornerRadius::same((r.height() / 2.0) as u8),
+        bg,
+        if primary { Stroke::NONE } else { th.hair() },
+        StrokeKind::Inside,
+    );
+    p.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font(14.0, W::Semi),
+        fg,
+    );
+    resp
+}
+
+/// FilterChip: round, selected = primary with onPrimary, otherwise surfaceVariant without border.
+fn chip(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    r: Rect,
+    label: &str,
+    on: bool,
+    th: &Theme,
+) -> egui::Response {
+    let resp = ui.interact(r, ui.scope_id().with(("chip", label)), Sense::click());
+    let (bg, fg) = if on {
+        (th.acc, th.onacc)
+    } else {
+        (th.surface2, th.muted)
+    };
+    p.rect_filled(r, CornerRadius::same(16), bg);
+    p.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font(14.0, W::Medium),
+        fg,
+    );
+    resp
+}
+
+/// Folder tile like `FolderCard` (aspect ratio 1.2; dimensions as fractions of the tile, line by line from
+/// LibraryScreen.kt).
+#[allow(clippy::too_many_arguments)]
+fn toggle<T: Ord>(set: &mut BTreeSet<T>, item: T) {
+    if !set.remove(&item) {
+        set.insert(item);
+    }
+}
+
+/// Selection circle at the top right of a card or folder (Android: check mark in selection mode).
+fn selection_mark(ui: &Ui, r: Rect, chosen: bool, th: &Theme) {
+    let p = ui.painter();
+    let c = pos2(r.right() - 22.0, r.top() + 22.0);
+    if chosen {
+        p.rect_stroke(
+            r,
+            CornerRadius::same(24),
+            Stroke::new(3.0, th.acc),
+            StrokeKind::Inside,
+        );
+        p.circle_filled(c, 12.0, th.acc);
+        // Check mark drawn by hand: the glyph ✓ is missing from the font and would otherwise appear as a box.
+        p.add(egui::Shape::line(
+            vec![
+                c + vec2(-5.5, 0.5),
+                c + vec2(-1.8, 4.2),
+                c + vec2(5.5, -4.0),
+            ],
+            Stroke::new(2.2, th.onacc),
+        ));
+    } else {
+        p.circle_filled(c, 12.0, th.surface);
+        p.circle_stroke(c, 12.0, Stroke::new(1.5, th.muted));
+    }
+}
+
+/// Round color button for folder color and level.
+fn swatch(ui: &mut Ui, rgb: u32, selected: bool, th: &Theme) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    if selected {
+        ui.painter()
+            .circle_stroke(rect.center(), 12.0, egui::Stroke::new(2.0, th.acc));
+    }
+    let c = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    ui.painter().circle_filled(rect.center(), 9.0, c);
+    resp
+}
+
+fn compact_row(
+    ui: &mut Ui,
+    id: impl egui::AsIdSalt,
+    folder: bool,
+    th: &Theme,
+) -> (Rect, egui::Response) {
+    let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+    let row = space.shrink2(vec2(PAD, 0.0));
+    let hit = ui.interact(row, ui.scope_id().with(id), Sense::click());
+    ui.painter().rect_filled(
+        row,
+        7.0,
+        if hit.hovered() {
+            th.hover()
+        } else if folder {
+            th.surface
+        } else {
+            th.bg
+        },
+    );
+    ui.painter().hline(
+        row.x_range().shrink(8.0),
+        row.bottom(),
+        Stroke::new(1.0, th.line),
+    );
+    (row, hit)
+}
+
+fn compact_text(ui: &Ui, th: &Theme, row: Rect, title: &str, detail: &str) {
+    let left = row.left() + 46.0;
+    let right = row.right() - 90.0;
+    let clip = Rect::from_min_max(pos2(left, row.top()), pos2(right.max(left), row.bottom()));
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip));
+    for (text, size, y, color, weight) in [
+        (title, 14., 14., th.ink, W::Semi),
+        (detail, 11., 33., th.muted, W::Regular),
+    ] {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text.into(), font(size, weight), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(clip.width());
+        let galley = painter.layout_job(job);
+        let top = row.top() + y - galley.size().y * 0.5;
+        painter.galley(pos2(left, top), galley, color);
+    }
+}
+
+fn folder_tile(
+    ui: &mut Ui,
+    r: Rect,
+    name: &str,
+    n: usize,
+    col: Color32,
+    fav: bool,
+    th: &Theme,
+    id: &str,
+) -> egui::Response {
+    let resp = ui.interact(r, ui.scope_id().with(("tile", id)), Sense::click());
+    let r = if resp.is_pointer_button_down_on() {
+        r.shrink2(r.size() * 0.02)
+    } else {
+        r
+    };
+    let p = ui.painter();
+    let (w, h) = (r.width(), r.height());
+    let rr = |l: f32, t: f32, rt: f32, b: f32, rad: f32, c: Color32| {
+        p.rect_filled(
+            Rect::from_min_max(
+                pos2(r.left() + l * w, r.top() + t * h),
+                pos2(r.left() + rt * w, r.top() + b * h),
+            ),
+            CornerRadius::same((rad * h).round() as u8),
+            c,
+        );
+    };
+    let back = col.lerp_to_gamma(Color32::BLACK, 0.2);
+    rr(0.03, 0.02, 0.42, 0.24, 0.035, back);
+    rr(0.03, 0.12, 0.97, 0.96, 0.045, back);
+    // back sheet (rotated by −1.6° in the app; straight here)
+    rr(
+        0.1,
+        0.165,
+        0.9,
+        0.6,
+        0.012,
+        Color32::from_rgb(0xD5, 0xD8, 0xDE),
+    );
+    rr(
+        0.09,
+        0.215,
+        0.91,
+        0.62,
+        0.012,
+        Color32::from_rgb(0xF8, 0xF8, 0xFA),
+    );
+    for (i, len) in [0.68f32, 0.62, 0.5].iter().enumerate() {
+        let y = r.top() + (0.255 + i as f32 * 0.065) * h;
+        p.line_segment(
+            [
+                pos2(r.left() + 0.15 * w, y),
+                pos2(r.left() + (0.15 + len * 0.7) * w, y),
+            ],
+            Stroke::new(0.011 * h, Color32::from_rgb(0xC8, 0xCC, 0xD4)),
+        );
+    }
+    // Shadow of the flap on the paper
+    let sh = Rect::from_min_size(
+        pos2(r.left() + 0.09 * w, r.top() + 0.22 * h),
+        vec2(0.82 * w, 0.11 * h),
+    );
+    let mut mesh = egui::Mesh::default();
+    let (t, b) = (Color32::TRANSPARENT, Color32::from_black_alpha(41));
+    mesh.colored_vertex(sh.left_top(), t);
+    mesh.colored_vertex(sh.right_top(), t);
+    mesh.colored_vertex(sh.right_bottom(), b);
+    mesh.colored_vertex(sh.left_bottom(), b);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(mesh));
+    rr(0.03, 0.32, 0.97, 0.97, 0.05, col);
+    // As in the legacy Android app: folder names on the tiles are always white, not black or white depending on tile
+    // color.
+    let on = Color32::WHITE;
+    if fav {
+        let (cx, cy, ro) = (r.left() + 0.115 * w, r.top() + 0.098 * h, 0.043 * h);
+        let pts: Vec<Pos2> = (0..10)
+            .map(|k| {
+                let rad = if k % 2 == 0 { ro } else { ro * 0.5 };
+                let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+                pos2(cx + rad * a.cos(), cy + rad * a.sin())
+            })
+            .collect();
+        p.add(Shape::closed_line(
+            pts.clone(),
+            Stroke::new(0.026 * h, Color32::WHITE),
+        ));
+        for k in 0..10 {
+            p.add(Shape::convex_polygon(
+                vec![pos2(cx, cy), pts[k], pts[(k + 1) % 10]],
+                Color32::WHITE,
+                Stroke::NONE,
+            ));
+        }
+    }
+    // Content: 12 dp margin, name in the middle (fraction 0.34-0.80), counter at the bottom right
+    let inner = Rect::from_min_max(r.min + vec2(12.0, 0.0), r.max - vec2(12.0, 10.0));
+    let ih = inner.height();
+    let name_c = pos2(inner.center().x, inner.top() + ih * (0.34 + 0.23));
+    // The legacy Android app loads Inter only in 400-700; "ExtraBold" appears there as 700.
+    let g = p.layout(name.to_string(), font(22.0, W::Bold), on, inner.width());
+    p.galley(
+        pos2(name_c.x - g.size().x / 2.0, name_c.y - g.size().y / 2.0),
+        g,
+        on,
+    );
+    let ns = n.to_string();
+    let nw = p
+        .layout_no_wrap(ns.clone(), font(15.0, W::Semi), on)
+        .size()
+        .x;
+    let br = Rect::from_min_size(
+        pos2(inner.right() - nw - 20.0, inner.top() + ih * 0.9 - 12.0),
+        vec2(nw + 20.0, 24.0),
+    );
+    p.rect_filled(br, CornerRadius::same(12), on.gamma_multiply(0.18));
+    p.text(
+        br.center(),
+        Align2::CENTER_CENTER,
+        ns,
+        font(15.0, W::Semi),
+        on,
+    );
+    let _ = th;
+    resp
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    #[test]
+    fn trashing_and_restoring_a_notebook_moves_it_between_views() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-trash")
+            .join(format!("{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("_library.json"), r#"{"favFolders":["Mathe"]}"#).unwrap();
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "w1", "title": "Woche 1", "pages": [{"id": "p", "w": 595, "h": 842, "tpl": "LINED"}]
+        }))
+        .unwrap();
+        crate::host::save_notebook(
+            &kritzel_core::KritzelFile::new(meta),
+            &dir.join("w1.kritzel"),
+        )
+        .unwrap();
+        let mut lib = Library::new();
+        lib.set_location(Some(dir.clone()), None);
+        assert_eq!(lib.entries.len(), 1);
+        lib.set_trashed("w1", true).unwrap();
+        assert!(lib.entries.is_empty() && lib.trashed.len() == 1);
+        assert!(
+            lib.info.fav_folders.contains("Mathe"),
+            "andere Felder bleiben"
+        );
+        lib.set_trashed("w1", false).unwrap();
+        assert_eq!(lib.entries.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purging_deletes_files_and_forgets_the_ids() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-purge")
+            .join(format!("{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("_library.json"), r#"{"favFolders":["Mathe"]}"#).unwrap();
+        for id in ["a", "b", "c"] {
+            let meta: DocMeta = serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "pages": [{"id": "p", "w": 595, "h": 842, "tpl": "LINED"}]
+            }))
+            .unwrap();
+            crate::host::save_notebook(
+                &kritzel_core::KritzelFile::new(meta),
+                &dir.join(format!("{id}.kritzel")),
+            )
+            .unwrap();
+        }
+        let mut lib = Library::new();
+        lib.set_location(Some(dir.clone()), None);
+        for id in ["a", "b"] {
+            lib.set_trashed(id, true).unwrap();
+        }
+        assert_eq!(lib.purge_trashed(Some("a")).unwrap(), 1);
+        assert!(!dir.join("a.kritzel").exists() && dir.join("b.kritzel").exists());
+        assert_eq!(lib.trashed.len(), 1);
+        assert_eq!(lib.purge_trashed(None).unwrap(), 1);
+        assert!(!dir.join("b.kritzel").exists() && dir.join("c.kritzel").exists());
+        assert!(lib.trashed.is_empty() && lib.entries.len() == 1);
+        let text = std::fs::read_to_string(dir.join("_library.json")).unwrap();
+        assert!(text.contains("favFolders") && !text.contains("\"a\""));
+        assert_eq!(lib.purge_trashed(None).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_folders_appear_empty_and_keep_their_color() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-new-folder")
+            .join(format!("{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("_library.json"), r#"{"trashed":["x"]}"#).unwrap();
+        let mut lib = Library::new();
+        lib.set_location(Some(dir.clone()), None);
+        assert_eq!(lib.create_folder("", "Mathe", Some(2)).unwrap(), "Mathe");
+        assert!(lib.has_folder("Mathe") && lib.all_folders() == ["Mathe"]);
+        assert!(lib.info.trashed.contains("x"), "andere Felder bleiben");
+        assert_eq!(lib.colors["Mathe"].color, 2);
+        assert_eq!(
+            lib.create_folder("Mathe", "Analysis", None).unwrap(),
+            "Mathe/Analysis"
+        );
+        assert!(lib.has_folder("Mathe/Analysis"));
+        assert!(lib.create_folder("", QUICK_FOLDER, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Row of the "Neu" menu like the legacy Android app's `DropdownMenuItem`: icon (24 dp), text 17 sp, 48 dp high.
+fn fab_row(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(180.0, 48.0), Sense::click());
+    if resp.hovered() || resp.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    icons.paint(
+        ui.painter(),
+        pos2(r.left() + 28.0, r.center().y),
+        24.0,
+        icon,
+        th.muted,
+    );
+    ui.painter().text(
+        pos2(r.left() + 52.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font(15.0, W::Medium),
+        th.ink,
+    );
+    resp
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    fn entry(id: &str, w: f64, h: f64) -> Entry {
+        Entry {
+            path: PathBuf::from(format!("{id}.kritzel")),
+            meta: serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "pages": [{"id": "p", "w": w, "h": h, "tpl": "BLANK"}]
+            }))
+            .unwrap(),
+            copies: vec![],
+            placeholder: false,
+        }
+    }
+
+    /// Setting `libraryPreview` (user request, 2026-11-10): same size or document format.
+    #[test]
+    fn preview_heights_follow_the_setting_and_the_page_format() {
+        let mut lib = Library::new();
+        let a4 = entry("a4", 595.0, 842.0);
+        let slide = entry("folie", 960.0, 540.0);
+        let strip = entry("streifen", 100.0, 2000.0);
+        let width = 224.0;
+        for e in [&a4, &slide, &strip] {
+            assert_eq!(lib.card_height(e, width), CARD_H, "gleiche Grösse für alle");
+        }
+        lib.preview_format = true;
+        let w = width - 24.0;
+        assert!(
+            (lib.thumb_height(&a4, width) - w * 842.0 / 595.0).abs() < 0.01,
+            "A4 hoch"
+        );
+        assert!(
+            (lib.thumb_height(&slide, width) - w * 540.0 / 960.0).abs() < 0.01,
+            "Folie breit"
+        );
+        assert_eq!(
+            lib.thumb_height(&strip, width),
+            w * 1.5,
+            "sehr lange Seiten begrenzt"
+        );
+        assert!(lib.card_height(&slide, width) < lib.card_height(&a4, width));
+        let settings: kritzel_core::settings::Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.library_preview, "same", "Standard wie bisher");
+    }
+
+    /// Windowless as an image: `cargo test -p kritzel-desktop --lib library_preview_render -- --ignored`,
+    /// result `target/onenote-qa/bibliothek-dokumentformat.png`.
+    #[test]
+    #[ignore]
+    fn library_preview_render() {
+        use crate::qa_render;
+        let data = qa_render::dir().join("bibliothek-format/_data");
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        for (id, title, w, h, tpl) in [
+            ("a4", "A4 Hochformat", 595.0, 842.0, "LINED"),
+            ("folie", "Präsentation 16:9", 960.0, 540.0, "BLANK"),
+            ("a5q", "A5 quer", 595.0, 420.0, "GRID"),
+        ] {
+            let mut file = kritzel_core::KritzelFile::new(
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "title": title, "pages": [{"id": "p", "w": w, "h": h, "tpl": tpl}]
+                }))
+                .unwrap(),
+            );
+            file.pages.entry("p".into()).or_default().elements = serde_json::from_value(serde_json::json!([
+                {"t":"s","id":"s","pen":"BALLPOINT","c":-14575885,"w":4,"p":[40,40,0.5,w - 40.0,h - 40.0,0.5]},
+                {"t":"s","id":"z","pen":"BALLPOINT","c":-65536,"w":4,"p":[40,h - 40.0,0.5,w - 40.0,40,0.5]}
+            ]))
+            .unwrap();
+            kritzel_core::storage::save_archive(&file, &data.join(format!("{id}.kritzel")))
+                .unwrap();
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut lib = Library::new();
+        lib.set_location(Some(data), None);
+        lib.preview_format = true;
+        let mut icons = Icons::default();
+        let mut output = None;
+        for frame in 0..6 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(960.0, 800.0, frame), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = lib.ui(ui, &Theme::LIGHT, &mut icons, false);
+                });
+            }));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            960.0,
+            800.0,
+            "bibliothek-dokumentformat",
+        );
+    }
+}
+
+#[cfg(test)]
+mod sync_status_tests {
+    use super::*;
+
+    fn meta(modified: i64) -> DocMeta {
+        let mut meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "w1", "title": "Woche 1", "pages": [{"id": "p", "w": 595, "h": 842, "tpl": "LINED"}]
+        }))
+        .unwrap();
+        meta.modified = modified;
+        meta
+    }
+
+    #[test]
+    fn status_follows_the_last_sync_like_android_alt() {
+        let mut sync = kritzel_core::sync_state::SyncState::default();
+        // No entry: waiting.
+        assert_eq!(sync_status(&sync, &meta(10)), 2);
+        let info = kritzel_core::sync_state::SyncInfo {
+            kritzel_id: Some("remote".into()),
+            synced_local_modified: 10,
+            ..Default::default()
+        };
+        sync.docs.insert("w1".into(), info);
+        assert_eq!(sync_status(&sync, &meta(10)), 1);
+        // Changed locally afterwards: waiting again.
+        assert_eq!(sync_status(&sync, &meta(11)), 2);
+        // An entry without a remote ID does not count as synced.
+        sync.docs.get_mut("w1").unwrap().kritzel_id = None;
+        assert_eq!(sync_status(&sync, &meta(10)), 2);
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn a_notebook_opened_on_this_device_shows_up_in_recent() {
+        let mut lib = Library::new();
+        lib.opened_local.clear();
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "neu1", "title": "Neu", "pages": [{"id": "p", "w": 595, "h": 842, "tpl": "LINED"}]
+        }))
+        .unwrap();
+        lib.entries.push(Entry {
+            path: PathBuf::from("neu1.kritzel"),
+            meta,
+            copies: vec![],
+            placeholder: false,
+        });
+        assert!(
+            lib.recent_entries().is_empty(),
+            "ungeöffnet: nicht in der Liste"
+        );
+        lib.opened_local.insert("neu1".into(), 5);
+        let ids: Vec<_> = lib
+            .recent_entries()
+            .into_iter()
+            .map(|e| e.meta.id)
+            .collect();
+        assert_eq!(ids, ["neu1"]);
+    }
+}
+
+#[cfg(test)]
+mod trash_days_tests {
+    use super::*;
+
+    #[test]
+    fn days_left_in_the_trash_count_down_from_thirty() {
+        let mut lib = Library::new();
+        let day = 24 * 60 * 60 * 1000;
+        lib.trash_since.insert("neu".into(), now_ms());
+        lib.trash_since
+            .insert("zehn".into(), now_ms() - 10 * day - 1000);
+        lib.trash_since.insert("alt".into(), now_ms() - 90 * day);
+        assert_eq!(lib.trash_days_left("neu"), 30);
+        assert_eq!(lib.trash_days_left("zehn"), 20);
+        assert_eq!(lib.trash_days_left("alt"), 0);
+        // Without an entry, today counts.
+        assert_eq!(lib.trash_days_left("unbekannt"), 30);
+    }
+}
+
+#[cfg(test)]
+mod unreadable_tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_files_are_reported_once_and_not_for_the_trash() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-unreadable")
+            .join(format!("{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // Empty archive (only a ZIP end marker), like the file from the legacy Android app: unreadable.
+        let empty_zip = b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        std::fs::write(root.join("kaputt1.kritzel"), empty_zip).unwrap();
+        std::fs::write(root.join("kaputt2.kritzel"), empty_zip).unwrap();
+        // kaputt2 is in the trash.
+        std::fs::write(root.join("_library.json"), r#"{"trashed":["kaputt2"]}"#).unwrap();
+        let mut lib = Library::new();
+        // `set_location` loads the storage location for the first time.
+        lib.set_location(Some(root.clone()), None);
+        assert!(
+            lib.status.contains("1 Datei") && lib.status.contains("kaputt1.kritzel"),
+            "{}",
+            lib.status
+        );
+        assert!(
+            !lib.status.contains("kaputt2"),
+            "Papierkorb wird nicht gemeldet"
+        );
+        // Second load (notebook left): no repetition.
+        lib.scan();
+        assert!(lib.status.is_empty(), "{}", lib.status);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

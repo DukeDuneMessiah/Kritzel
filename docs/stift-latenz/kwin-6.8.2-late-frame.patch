@@ -1,0 +1,109 @@
+diff --git a/src/backends/drm/drm_commit_thread.cpp b/src/backends/drm/drm_commit_thread.cpp
+index 353104b..bd394ce 100644
+--- a/src/backends/drm/drm_commit_thread.cpp
++++ b/src/backends/drm/drm_commit_thread.cpp
+@@ -87,6 +87,22 @@ DrmCommitThread::DrmCommitThread(DrmGpu *gpu, const QString &name)
+                 }
+             }
+             optimizeCommits(m_targetPageflipTime);
++            // Opt-in: keep the normal early wake-up, but give an unfinished
++            // commit part of the extra guard before deferring a whole refresh.
++            static const bool retryLate = qEnvironmentVariableIntValue("KWIN_LAB_DRM_RETRY") != 0;
++            if (retryLate && !m_vrr && !m_tearing && !m_commits.front()->isReadyFor(m_targetPageflipTime)) {
++                const auto target = m_targetPageflipTime;
++                const auto retry = std::min(target - m_baseSafetyMargin + 350us, target - 1ms);
++                if (retry > std::chrono::steady_clock::now()) {
++                    lock.unlock();
++                    std::this_thread::sleep_until(retry);
++                    lock.lock();
++                    if (m_commits.empty() || m_targetPageflipTime != target) {
++                        continue;
++                    }
++                    optimizeCommits(target);
++                }
++            }
+             if (!m_commits.front()->isReadyFor(m_targetPageflipTime)) {
+                 // no commit is ready yet, reschedule
+                 if (m_vrr || m_tearing) {
+diff --git a/src/core/renderjournal.h b/src/core/renderjournal.h
+index 764516a..78a8f27 100644
+--- a/src/core/renderjournal.h
++++ b/src/core/renderjournal.h
+@@ -25,6 +25,7 @@ public:
+     void add(std::chrono::nanoseconds renderTime, std::chrono::nanoseconds presentationTimestamp);
+ 
+     std::chrono::nanoseconds result() const;
++    std::chrono::nanoseconds typical() const { return m_result; }
+ 
+ private:
+     std::chrono::nanoseconds m_result{0};
+diff --git a/src/core/renderloop.cpp b/src/core/renderloop.cpp
+index 6a3d6c9..7bac4a2 100644
+--- a/src/core/renderloop.cpp
++++ b/src/core/renderloop.cpp
+@@ -24,6 +24,12 @@ RenderLoopPrivate *RenderLoopPrivate::get(RenderLoop *loop)
+ }
+ 
+ static const bool s_printDebugInfo = qEnvironmentVariableIntValue("KWIN_LOG_PERFORMANCE_DATA") != 0;
++static std::chrono::microseconds experimentTiming(const char *name, int fallback, int maximum)
++{
++    bool ok = false;
++    const int value = qEnvironmentVariableIntValue(name, &ok);
++    return std::chrono::microseconds(ok && value >= 0 && value <= maximum ? value : fallback);
++}
+ 
+ RenderLoopPrivate::RenderLoopPrivate(RenderLoop *q, BackendOutput *output)
+     : q(q)
+@@ -59,7 +65,8 @@ void RenderLoopPrivate::scheduleRepaint(std::chrono::nanoseconds lastTargetTimes
+ 
+     // Estimate when it's a good time to perform the next compositing cycle.
+     // the 1ms on top of the safety margin is required for timer and scheduler inaccuracies
+-    std::chrono::nanoseconds expectedCompositingTime = std::min(renderJournal.result() + safetyMargin + 1ms, 2 * vblankInterval);
++    static const auto timerGuard = experimentTiming("KWIN_LAB_TIMER_GUARD_US", 1000, 1000);
++    std::chrono::nanoseconds expectedCompositingTime = std::min(renderJournal.result() + safetyMargin + timerGuard, 2 * vblankInterval);
+ 
+     if (presentationMode == PresentationMode::VSync) {
+         // normal presentation: pageflips only happen at vblank
+@@ -136,6 +143,22 @@ void RenderLoopPrivate::scheduleRepaint(std::chrono::nanoseconds lastTargetTimes
+         nextPresentationTimestamp = targetTimestamp;
+     }
+ 
++    // The variance allowance is useful for choosing when to start early. It
++    // should not force a full additional interval when there is no older
++    // frame pending and the typical render time still fits this interval.
++    static const bool lateRecovery = qEnvironmentVariableIntValue("KWIN_LAB_LATE_RECOVERY") != 0;
++    if (lateRecovery && presentationMode == PresentationMode::VSync && pendingFrameCount == 0
++        && lastPresentationTimestamp.count() > 0 && presentNotBefore == currentTime) {
++        const auto intervals = std::max<int64_t>((currentTime - lastPresentationTimestamp) / vblankInterval, 0);
++        const auto nextVblank = lastPresentationTimestamp + (intervals + 1) * vblankInterval;
++        if (nextPresentationTimestamp > nextVblank
++            && nextVblank - currentTime >= renderJournal.typical() + safetyMargin + timerGuard) {
++            nextPresentationTimestamp = nextVblank;
++            wasTripleBuffering = false;
++            doubleBufferingCounter = 0;
++        }
++    }
++
+     lastPresentNotBefore = presentNotBefore;
+ 
+     const std::chrono::nanoseconds nextRenderTimestamp = nextPresentationTimestamp - expectedCompositingTime;
+@@ -174,8 +197,17 @@ void RenderLoopPrivate::notifyFrameCompleted(std::chrono::nanoseconds timestamp,
+     if (renderTime) {
+         // timings are pretty unpredictable in the sub-millisecond range; this minimum
+         // ensures that when CPU or GPU power states change, we don't drop any frames
+-        const std::chrono::nanoseconds minimumTime = std::chrono::milliseconds(2);
+-        renderJournal.add(std::max(minimumTime, renderTime->end - renderTime->start), timestamp);
++        static const std::chrono::nanoseconds minimumTime = experimentTiming("KWIN_LAB_RENDER_FLOOR_US", 2000, 2000);
++        static const auto renderSpikeCap = experimentTiming("KWIN_LAB_RENDER_SPIKE_CAP_US", 0, 16000);
++        auto duration = renderTime->end - renderTime->start;
++        if (renderSpikeCap.count() > 0) {
++            const auto target = frame->targetPageflipTime().time_since_epoch();
++            const bool missedRefresh = timestamp > target + frame->refreshDuration() / 2;
++            if (!missedRefresh) {
++                duration = std::min(duration, std::chrono::duration_cast<std::chrono::nanoseconds>(renderSpikeCap));
++            }
++        }
++        renderJournal.add(std::max(minimumTime, duration), timestamp);
+     }
+     const auto now = std::chrono::steady_clock::now().time_since_epoch();
+     if (compositeTimer.isActive() && now > lastPresentNotBefore) {

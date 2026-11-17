@@ -1,0 +1,73 @@
+# Notes for AI agents (Claude, Codex, …)
+
+**Before any work, read and follow [`ARCHITECTURE.md`](ARCHITECTURE.md).** It defines where each piece of logic belongs:
+computation in `kritzel-core`, presentation and interaction once in `kritzel-desktop` (`kritzel_ui`), platform adaptation only
+in the thin hosts. Everything is Rust; there is no Kotlin or TypeScript app to keep in sync.
+
+## Speed always takes priority (mandatory)
+
+Kritzel is a pen app: the stroke must appear under the pen as fast as possible on Windows and Linux (Wayland).
+**With every change, no matter to which feature, check the effect on speed.** A feature that makes the stroke slower is a bug,
+even if it otherwise works correctly. Saving on the UI thread, vsync as the default and per-frame computation have in the past
+let the stroke fall up to 2 cm behind the pen.
+
+- **Before changing the editor, canvas, saving, header bar, settings that affect drawing, or window options, read and follow
+  `docs/stift-latenz/PERFORMANCE_RULES.md`.**
+- Nothing blocking on the UI thread: no saving, loading, `fsync`, PDF rendering, network or library scan inside a frame.
+  Save only in the background (`Editor::save_in_background`), never between two strokes.
+- No vsync by default. No work per frame or on pen down/up that grows with the size of the notebook.
+  No busy loops (`request_repaint` only while something is moving).
+- Anything meant only for the Android app goes behind `cfg!(target_os = "android")` so it does not slow down the desktop.
+- Change the pen path (present thread, wet ink, raw path, Wayland reader, `vendor/egui-wgpu`) only with measurements
+  before/after; change the predictor only through the training workflow.
+- Measure before/after with `write_bench`/`app_write_bench` (also with real recordings, `KRITZEL_BENCH_LOG`). The commit
+  message gets a line **"Tempo: …"** (measured, unchanged, or why it is not critical).
+
+**Priorities:** drawing latency/prediction first, then features, appearance last. New wishes and sources go to
+`docs/FEATURE_WISHES.md` and `docs/RESEARCH.md`.
+
+**Prediction training:** the workflow is in `trainingsdaten/README.md`. Recordings under `trainingsdaten/predict/` are
+local-only and never committed (contributors can add their own there). Train every shipped model on **all** usable recordings;
+first test new data against the current state, then record/train/retest. Do not present retests on known data as independent
+holdouts. Shape/symbol classes are prepared, but there are no training examples yet without targeted labels. One production
+predictor, in the shared Rust core.
+
+**Device comparison:** Linux and Windows recordings go under `trainingsdaten/vergleich/{linux,windows}/` (local-only), workflow
+in the README there. They are not part of the training corpus.
+
+**Two views; the OneNote view is the default.** Header bar with pill tabs and a ribbon with the sections Draw, Insert, Page,
+Learn (`notebook_tabs.rs`, `editor_ribbon.rs`), and the classic view with floating bars. Wire every feature into **both**
+views, in the OneNote view logically in the matching ribbon section. Show what is still missing there greyed out.
+
+**Example notebooks:** new visible features get an example notebook under `claude/beispiele/` (with an entry in the README
+there and, where possible, a generator test), committed together with the feature.
+
+**Platform differences (mandatory):** where the Android app (tablet) behaves differently from the PC is documented in
+`docs/PLATFORM_DIFFERENCES.md` (code: `cfg!(target_os = "android")` with a comment). **When something is built or changed on the
+PC or in the browser, check whether it needs to be adapted for Android** (touch instead of mouse/keyboard, 48 dp targets,
+dialogs via `material::modal`, back button, on-screen keyboard). Write the result into the commit message ("Tablet: adapted" /
+"Tablet: nothing needed, because …") and add new deviations to the table.
+
+## Folders
+
+| Folder | Contents |
+|---|---|
+| `kritzel-core/` | Rust core: format, geometry, clip, merge, sync rules, prediction; golden files in `tests/golden/` |
+| `kritzel-desktop/` | Shared Rust UI `kritzel_ui` (egui + wgpu): native desktop app, browser host in `web/`, Android host |
+| `kritzel-android/` | Android app: thin launcher (`android_main`) and APK build without Gradle (`build-apk.sh`) |
+| `kritzel-ffi/` | Bridge core → Kotlin/Swift (uniffi), generated bindings in `bindings/` (prepared for iOS) |
+| `docs/` | Documentation, entry point in `README.md` in the root folder |
+| `tools/`, `trainingsdaten/` | Measurement and training tools, prediction corpus and device comparison (data local-only) |
+| `claude/` | Example notebooks (`beispiele/`) and pen designs (`stift-entwuerfe/`) |
+
+## Commands
+
+```bash
+cargo fmt && cargo clippy -p kritzel-core -p kritzel-ffi --all-targets -- -D warnings && cargo test -p kritzel-core
+cargo clippy -p kritzel-desktop --all-targets -- -D warnings && cargo test -p kritzel-desktop
+cd kritzel-desktop && cargo run --release -- ../claude/beispiele/beispiel-endlosblatt-web-v79.kritzel
+```
+
+Build the browser host: `node kritzel-desktop/web/build.mjs` (details in `kritzel-desktop/web/README.md`).
+
+**Agent working mode:** verify with compiler, core tests and headless (windowless) tests rather than driving client windows.

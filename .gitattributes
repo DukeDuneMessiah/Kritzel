@@ -1,0 +1,5 @@
+# Keep local pen recordings byte-exact, also with core.autocrlf=true.
+# Historical trailing blank lines belong to the unchanged recordings.
+/trainingsdaten/predict/*.log -text whitespace=cr-at-eol,-blank-at-eof
+/trainingsdaten/vergleich/**/*.log -text whitespace=cr-at-eol,-blank-at-eof
+/trainingsdaten/vergleich/**/*.csv -text whitespace=cr-at-eol,-blank-at-eof

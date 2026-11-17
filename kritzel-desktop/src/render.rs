@@ -1,0 +1,1351 @@
+//! Draw a page (template, elements) - shared by the editor and the library thumbnails.
+//! Prototype: belongs in `kritzel-engine` later (ARCHITECTURE.md, section 2).
+
+use crate::ink;
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Shape, Stroke};
+use kritzel_core::geom;
+use kritzel_core::model::Element;
+use std::collections::HashMap;
+
+pub type Textures = HashMap<String, Option<egui::TextureHandle>>;
+
+/// GPU access for [`ShapeLayer`], set at startup.
+pub static GPU: std::sync::OnceLock<eframe::egui_wgpu::RenderState> = std::sync::OnceLock::new();
+
+/// Finished shapes, drawn once into a texture. A frame then costs only one rectangle regardless of the number of
+/// strokes. Without this, every stroke of the notebook runs through the tessellator and the GPU every frame, and the
+/// tip lags further behind the pen the fuller the notebook is (docs/stift-latenz/NEXT_STEPS.md).
+#[derive(Default)]
+pub struct ShapeLayer {
+    target: Option<LayerTarget>,
+    key: Option<u64>,
+    again: bool,
+}
+
+struct LayerTarget {
+    _texture: eframe::wgpu::Texture,
+    view: eframe::wgpu::TextureView,
+    id: egui::TextureId,
+    size: [u32; 2],
+}
+
+impl Drop for LayerTarget {
+    fn drop(&mut self) {
+        if let Some(gpu) = GPU.get() {
+            gpu.renderer.write().free_texture(&self.id);
+        }
+    }
+}
+
+impl ShapeLayer {
+    pub fn invalidate(&mut self) {
+        self.key = None;
+    }
+
+    /// Must it be redrawn? After a change also in the following frame: images and glyphs created in this frame
+    /// only reach the GPU at its end.
+    pub fn stale(&mut self, key: u64) -> bool {
+        let fresh = self.key != Some(key);
+        let stale = fresh || self.again;
+        self.again = fresh;
+        self.key = Some(key);
+        stale
+    }
+
+    /// Will the texture be drawn again in the next frame (see `stale`)?
+    pub fn redraw_pending(&self) -> bool {
+        self.again
+    }
+
+    pub fn texture(&self) -> Option<egui::TextureId> {
+        self.target.as_ref().map(|t| t.id)
+    }
+
+    /// Take new confirmed strokes into the existing texture if the
+    /// already drawn prefix exactly matches the current sheet and clip.
+    /// `shown`: where the texture appears in the window, if it does not lie pixel for pixel on the window (previews).
+    /// Otherwise only the area of the new strokes needs redrawing, not the whole window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_ink(
+        &mut self,
+        previous: u64,
+        next: u64,
+        ctx: &egui::Context,
+        size: [u32; 2],
+        pixels_per_point: f32,
+        clip: Rect,
+        shapes: &[Shape],
+        shown: Option<Rect>,
+    ) -> bool {
+        if self.key != Some(previous)
+            || self.again
+            || shapes.is_empty()
+            || self
+                .target
+                .as_ref()
+                .is_none_or(|target| target.size != size)
+        {
+            return false;
+        }
+        self.draw_incremental(
+            ctx,
+            size,
+            pixels_per_point,
+            clip,
+            shapes,
+            eframe::wgpu::FilterMode::Nearest,
+            false,
+        );
+        let changed = shown.unwrap_or_else(|| {
+            shapes
+                .iter()
+                .fold(Rect::NOTHING, |bounds, shape| {
+                    bounds.union(shape.visual_bounding_rect())
+                })
+                .expand(1.0)
+                .intersect(clip)
+        });
+        eframe::egui_wgpu::retained::invalidate(Some(changed));
+        self.key = Some(next);
+        true
+    }
+
+    /// Redraws the shapes. `size` in pixels; the shapes are in points from (0, 0) of the texture.
+    pub fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        size: [u32; 2],
+        pixels_per_point: f32,
+        clip: Rect,
+        shapes: &[Shape],
+        filter: eframe::wgpu::FilterMode,
+    ) {
+        self.draw_incremental(ctx, size, pixels_per_point, clip, shapes, filter, true);
+        eframe::egui_wgpu::retained::invalidate(None);
+    }
+
+    fn draw_incremental(
+        &mut self,
+        ctx: &egui::Context,
+        size: [u32; 2],
+        pixels_per_point: f32,
+        clip: Rect,
+        shapes: &[Shape],
+        filter: eframe::wgpu::FilterMode,
+        mut clear: bool,
+    ) {
+        use eframe::{egui_wgpu, wgpu};
+        let Some(gpu) = GPU.get() else { return };
+        let max = gpu.device.limits().max_texture_dimension_2d;
+        if size[0] == 0 || size[1] == 0 || size[0] > max || size[1] > max {
+            self.target = None;
+            return;
+        }
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            clear = true;
+            self.target = None;
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("kritzel_ebene"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: gpu.target_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | if cfg!(test) {
+                        wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST
+                    } else {
+                        wgpu::TextureUsages::empty()
+                    },
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let id = gpu
+                .renderer
+                .write()
+                .register_native_texture(&gpu.device, &view, filter);
+            self.target = Some(LayerTarget {
+                _texture: texture,
+                view,
+                id,
+                size,
+            });
+        }
+        let Some(target) = &self.target else { return };
+        let clipped = shapes
+            .iter()
+            .map(|shape| egui::epaint::ClippedShape::new(clip, shape.clone()))
+            .collect();
+        let jobs = ctx.tessellate(clipped, pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: size,
+            pixels_per_point,
+        };
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("kritzel_ebene"),
+            });
+        let mut renderer = gpu.renderer.write();
+        let mut commands =
+            renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("kritzel_ebene"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target.view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: if clear {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            } else {
+                                wgpu::LoadOp::Load
+                            },
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            renderer.render(&mut pass, &jobs, &screen);
+        }
+        commands.push(encoder.finish());
+        gpu.queue.submit(commands);
+    }
+}
+
+/// Live highlighter as its own layer: drawn opaque, then laid over the page with the marker's opacity.
+/// That way every spot covers equally, even where the stroke crosses itself, without the expensive per-frame merge
+/// of the area.
+#[derive(Default)]
+pub struct MarkerLayer {
+    layer: ShapeLayer,
+    /// Area of the previous frame (for redrawing only the changed part of the window).
+    bounds: Option<Rect>,
+}
+
+impl MarkerLayer {
+    /// Redraws `mesh` (opaque, window points) and returns the layer with opacity `alpha` as a shape.
+    /// `None` without a GPU: the caller then draws the mesh itself.
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        clip: Rect,
+        mesh: egui::Mesh,
+        alpha: u8,
+    ) -> Option<Shape> {
+        GPU.get()?;
+        let ppp = ctx.pixels_per_point();
+        let content = ctx.content_rect().size() * ppp;
+        let size = [content.x.round() as u32, content.y.round() as u32];
+        let bounds = mesh.calc_bounds().expand(2.0).intersect(clip);
+        self.layer.draw_incremental(
+            ctx,
+            size,
+            ppp,
+            clip,
+            &[Shape::mesh(mesh)],
+            eframe::wgpu::FilterMode::Nearest,
+            true,
+        );
+        // The layer lies pixel for pixel on the window: only where the stroke lies now or lay before is new.
+        let changed = self.bounds.map_or(bounds, |old| old.union(bounds));
+        eframe::egui_wgpu::retained::invalidate(Some(changed));
+        self.bounds = Some(bounds);
+        let mut image = egui::Mesh::with_texture(self.layer.texture()?);
+        image.add_rect_with_uv(
+            Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(size[0] as f32 / ppp, size[1] as f32 / ppp),
+            ),
+            Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+            Color32::from_white_alpha(alpha),
+        );
+        Some(Shape::mesh(image))
+    }
+
+    /// Stroke finished: the next frame starts without an old area.
+    pub fn reset(&mut self) {
+        self.bounds = None;
+    }
+}
+
+/// Upload immutable wet-ink sections to the GPU once. The short
+/// stroke tail stays normal geometry; after Up the finished page layer draws.
+#[derive(Default)]
+pub struct WetLayer {
+    layer: ShapeLayer,
+    key: Option<u64>,
+    uploaded: usize,
+    head: Option<std::sync::Arc<egui::Mesh>>,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod frame_cost;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod retained_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod wet_gpu_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod write_bench;
+impl WetLayer {
+    pub fn reset(&mut self) {
+        self.key = None;
+        self.uploaded = 0;
+        self.head = None;
+    }
+
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        clip: Rect,
+        stroke_key: u64,
+        prefix: &[std::sync::Arc<egui::Mesh>],
+    ) -> Option<Shape> {
+        use std::hash::{Hash, Hasher};
+        if prefix.is_empty() || GPU.get().is_none() {
+            return None;
+        }
+        let ppp = ctx.pixels_per_point();
+        let content = ctx.content_rect().size() * ppp;
+        let size = [content.x.round() as u32, content.y.round() as u32];
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        (
+            stroke_key,
+            size,
+            ppp.to_bits(),
+            clip.min.x.to_bits(),
+            clip.min.y.to_bits(),
+            clip.max.x.to_bits(),
+            clip.max.y.to_bits(),
+        )
+            .hash(&mut key);
+        let key = key.finish();
+        if self.key != Some(key)
+            || self.uploaded > prefix.len()
+            || self
+                .head
+                .as_ref()
+                .is_none_or(|head| !std::sync::Arc::ptr_eq(head, &prefix[0]))
+        {
+            self.reset();
+            self.key = Some(key);
+            self.head = Some(prefix[0].clone());
+        }
+        if self.uploaded < prefix.len() {
+            let shapes: Vec<_> = prefix[self.uploaded..]
+                .iter()
+                .cloned()
+                .map(Shape::Mesh)
+                .collect();
+            self.layer.draw_incremental(
+                ctx,
+                size,
+                ppp,
+                clip,
+                &shapes,
+                eframe::wgpu::FilterMode::Nearest,
+                self.uploaded == 0,
+            );
+            // This layer lies pixel for pixel on the window: only the new sections changed.
+            eframe::egui_wgpu::retained::invalidate((self.uploaded > 0).then(|| {
+                shapes
+                    .iter()
+                    .fold(Rect::NOTHING, |bounds, shape| {
+                        bounds.union(shape.visual_bounding_rect())
+                    })
+                    .intersect(clip)
+            }));
+            self.layer.texture()?;
+            self.uploaded = prefix.len();
+        }
+        let mut image = egui::Mesh::with_texture(self.layer.texture()?);
+        image.add_rect_with_uv(
+            Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(size[0] as f32 / ppp, size[1] as f32 / ppp),
+            ),
+            Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        Some(Shape::mesh(image))
+    }
+}
+
+/// Background of a paper page: template, spacing, page size and paper color.
+#[derive(Clone, Copy, Debug)]
+pub struct Background<'a> {
+    pub tpl: &'a str,
+    /// Spacing in points (0 = template default).
+    pub spacing: f32,
+    /// Page size in points; the new templates (`kritzel_core::paper`) align their pattern to it.
+    pub size: [f32; 2],
+    /// Paper color 0xRRGGBB, `None` = white. Line colors adapt to it.
+    pub paper: Option<u32>,
+}
+
+impl<'a> Background<'a> {
+    /// Background of a paper page as stored in `doc.json`.
+    pub fn of(page: &'a kritzel_core::model::PageRef) -> Self {
+        Background {
+            tpl: &page.tpl,
+            spacing: kritzel_core::page_template::spacing(page) as f32,
+            size: [page.w as f32, page.h as f32],
+            paper: kritzel_core::page_template::paper(page),
+        }
+    }
+
+    /// Endless canvas: only the four older templates, without spacing.
+    pub fn endless(tpl: &'a str, paper: Option<u32>) -> Self {
+        Background {
+            tpl,
+            spacing: 0.0,
+            size: [0.0, 0.0],
+            paper,
+        }
+    }
+}
+
+/// Draw the background template. LINED and GRID like `drawTemplate` in `render.ts` (light on dark paper), DOTS with
+/// small light dots, all other templates from `kritzel_core::paper` (cached per format, per frame only the
+/// visible part).
+pub fn background(
+    painter: &egui::Painter,
+    bg: &Background,
+    page: Rect,
+    zoom: f32,
+    endless: bool,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    to_page: &impl Fn(Pos2) -> (f32, f32),
+) {
+    // Outside this expanded clip even the anti-aliased edge of a dot or
+    // rule is invisible. Keep full endpoints on visible lines.
+    let padding = (1.1 * zoom).max(0.5) + 4.0 / painter.ctx().pixels_per_point();
+    let visible = page.intersect(painter.clip_rect().expand(padding));
+    if !visible.is_positive() {
+        return;
+    }
+    if !kritzel_core::paper::legacy(bg.tpl) {
+        if !endless {
+            paper_style(painter, bg, visible, zoom, to_screen, to_page);
+        }
+        return;
+    }
+    let line = Stroke::new(
+        (0.6 * zoom).max(0.5),
+        if kritzel_core::endless::dark_paper(bg.paper) {
+            Color32::from_white_alpha(44)
+        } else {
+            Color32::from_rgb(196, 208, 222)
+        },
+    );
+    let (l, t) = to_page(page.min);
+    let (r, b) = to_page(page.max);
+    let (vl, vt) = to_page(visible.min);
+    let (vr, vb) = to_page(visible.max);
+    let step = if bg.spacing > 0.0 {
+        bg.spacing.max(2.0)
+    } else if bg.tpl == "LINED" {
+        28.0
+    } else {
+        20.0
+    };
+    let from = |v: f32, base: f32| ((v - base) / step).floor() * step + base;
+    match bg.tpl {
+        "LINED" => {
+            let first = if endless {
+                from(t, 8.0)
+            } else {
+                2.0 * step + 8.0
+            };
+            let mut y = first.max(from(vt, 8.0));
+            let last = if endless { b } else { b - 20.0 };
+            while y < last && y <= vb {
+                painter.line_segment([to_screen(l, y), to_screen(r, y)], line);
+                y += step;
+            }
+            if !endless {
+                painter.line_segment(
+                    [to_screen(64.0, t), to_screen(64.0, b)],
+                    Stroke::new(line.width, Color32::from_rgb(230, 160, 160)),
+                );
+            }
+        }
+        "GRID" => {
+            let mut x = (from(l, 0.0) + step).max(from(vl, 0.0));
+            while x < r && x <= vr {
+                painter.line_segment([to_screen(x, t), to_screen(x, b)], line);
+                x += step;
+            }
+            let mut y = (from(t, 0.0) + step).max(from(vt, 0.0));
+            while y < b && y <= vb {
+                painter.line_segment([to_screen(l, y), to_screen(r, y)], line);
+                y += step;
+            }
+        }
+        "DOTS" => {
+            // Small, soft, light gray dots like in GoodNotes (user request, 2026-11-12, `paper::dot_radius`).
+            let color =
+                paper_color(kritzel_core::paper::colors(bg.paper.unwrap_or(0xFF_FFFF)).line);
+            let radius = kritzel_core::paper::dot_radius(f64::from(step)) as f32 * zoom;
+            cached_dots(painter, bg, zoom, to_screen(0.0, 0.0), visible, |dots| {
+                let mut y = (from(t, 0.0) + step).max(from(vt, 0.0));
+                let first_x = (from(l, 0.0) + step).max(from(vl, 0.0));
+                while y < b - 10.0 && y <= vb {
+                    let mut x = first_x;
+                    while x < r - 10.0 && x <= vr {
+                        dots.add(to_screen(x, y), radius, color);
+                        x += step;
+                    }
+                    y += step;
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+fn paper_color(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// Many small dots as one mesh with a soft edge of half a screen pixel (like GoodNotes). Small dots
+/// (radius under 2 screen pixels) are a square with a fringe (8 vertices), larger ones an octagon with a fringe (17
+/// vertices). At least 1.1 screen pixels radius so the dots do not flicker. If they are very dense on screen
+/// (thumbnails, far zoomed out), at most one per 6-point cell remains, otherwise they would turn into a gray area.
+struct DotBatch {
+    mesh: egui::Mesh,
+    ppp: f32,
+    thin: std::collections::HashSet<(i32, i32)>,
+}
+
+impl DotBatch {
+    fn new(painter: &egui::Painter) -> Self {
+        DotBatch {
+            mesh: egui::Mesh::default(),
+            ppp: painter.ctx().pixels_per_point().max(0.5),
+            thin: Default::default(),
+        }
+    }
+
+    fn add(&mut self, at: Pos2, radius: f32, color: Color32) {
+        if radius < 0.35 {
+            let cell = ((at.x / 6.0).floor() as i32, (at.y / 6.0).floor() as i32);
+            if !self.thin.insert(cell) {
+                return;
+            }
+        }
+        let feather = 0.5 / self.ppp;
+        let r = radius.max(1.1 / self.ppp);
+        let (inner, outer) = ((r - feather).max(0.0), r + feather);
+        let base = self.mesh.vertices.len() as u32;
+        if r * self.ppp < 2.0 {
+            // Square with a fringe: 4 opaque, 4 transparent vertices.
+            const DIRS: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+            // Same area as the circle (side √π · r), so the gray value is right.
+            let k = 0.886;
+            for (dx, dy) in DIRS {
+                self.mesh
+                    .colored_vertex(at + egui::vec2(dx, dy) * inner * k, color);
+            }
+            for (dx, dy) in DIRS {
+                self.mesh
+                    .colored_vertex(at + egui::vec2(dx, dy) * outer * k, Color32::TRANSPARENT);
+            }
+            self.mesh.indices.extend(QUAD_DOT.iter().map(|i| base + i));
+            return;
+        }
+        self.mesh.colored_vertex(at, color);
+        const DIRS: [(f32, f32); 8] = [
+            (1.0, 0.0),
+            (0.707_106_77, 0.707_106_77),
+            (0.0, 1.0),
+            (-0.707_106_77, 0.707_106_77),
+            (-1.0, 0.0),
+            (-0.707_106_77, -0.707_106_77),
+            (0.0, -1.0),
+            (0.707_106_77, -0.707_106_77),
+        ];
+        for (dx, dy) in DIRS {
+            self.mesh
+                .colored_vertex(at + egui::vec2(dx, dy) * inner, color);
+            self.mesh
+                .colored_vertex(at + egui::vec2(dx, dy) * outer, Color32::TRANSPARENT);
+        }
+        for i in 0..8u32 {
+            let j = (i + 1) % 8;
+            let (a_in, a_out) = (base + 1 + 2 * i, base + 2 + 2 * i);
+            let (b_in, b_out) = (base + 1 + 2 * j, base + 2 + 2 * j);
+            self.mesh.add_triangle(base, a_in, b_in);
+            self.mesh.add_triangle(a_in, a_out, b_out);
+            self.mesh.add_triangle(a_in, b_out, b_in);
+        }
+    }
+
+    fn finish(self) -> std::sync::Arc<egui::Mesh> {
+        std::sync::Arc::new(self.mesh)
+    }
+}
+
+/// Triangles of a small dot: square 0-3, fringe 4-7.
+const QUAD_DOT: [u32; 30] = [
+    0, 1, 2, 0, 2, 3, // core
+    0, 4, 5, 0, 5, 1, // fringe bottom
+    1, 5, 6, 1, 6, 2, // fringe left
+    2, 6, 7, 2, 7, 3, // fringe top
+    3, 7, 4, 3, 4, 0, // fringe right
+];
+
+/// Key for finished dot meshes: everything that determines position and appearance (template, format, spacing, color,
+/// zoom, position of the page on screen, visible area, pixels per point). While writing the view stands still, so
+/// every frame reuses the finished mesh (measurement 2026-11-12: dot grid previously 1.8 ms per frame).
+type DotKey = (String, [u32; 12]);
+
+thread_local! {
+    static DOT_MESHES: std::cell::RefCell<Vec<(DotKey, std::sync::Arc<egui::Mesh>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Finished dot mesh from the cache or newly from `build`, then drawn.
+fn cached_dots(
+    painter: &egui::Painter,
+    bg: &Background,
+    zoom: f32,
+    origin: Pos2,
+    visible: Rect,
+    build: impl FnOnce(&mut DotBatch),
+) {
+    let key: DotKey = (
+        bg.tpl.to_owned(),
+        [
+            bg.size[0].to_bits(),
+            bg.size[1].to_bits(),
+            bg.spacing.to_bits(),
+            zoom.to_bits(),
+            origin.x.to_bits(),
+            origin.y.to_bits(),
+            visible.min.x.to_bits(),
+            visible.min.y.to_bits(),
+            visible.max.x.to_bits(),
+            visible.max.y.to_bits(),
+            bg.paper.unwrap_or(0xFF_FFFF),
+            painter.ctx().pixels_per_point().to_bits(),
+        ],
+    );
+    let mesh = DOT_MESHES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+            let hit = cache.remove(i);
+            let mesh = hit.1.clone();
+            cache.push(hit);
+            return mesh;
+        }
+        let mut dots = DotBatch::new(painter);
+        build(&mut dots);
+        let mesh = dots.finish();
+        if cache.len() >= 12 {
+            cache.remove(0);
+        }
+        cache.push((key, mesh.clone()));
+        mesh
+    });
+    if !mesh.is_empty() {
+        painter.add(Shape::Mesh(mesh));
+    }
+}
+
+thread_local! {
+    /// Computed patterns per (template, width, height, spacing). A few entries suffice: notebook pages usually have one
+    /// format, plus the picker's thumbnails.
+    static PAPER_MARKS: std::cell::RefCell<Vec<(PaperKey, std::rc::Rc<Vec<kritzel_core::paper::Mark>>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+type PaperKey = (String, u32, u32, u32);
+
+fn paper_marks(bg: &Background) -> std::rc::Rc<Vec<kritzel_core::paper::Mark>> {
+    let key: PaperKey = (
+        bg.tpl.to_owned(),
+        bg.size[0].to_bits(),
+        bg.size[1].to_bits(),
+        bg.spacing.to_bits(),
+    );
+    PAPER_MARKS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+            let hit = cache.remove(i);
+            let marks = hit.1.clone();
+            cache.push(hit);
+            return marks;
+        }
+        let marks = std::rc::Rc::new(
+            kritzel_core::paper::marks(
+                bg.tpl,
+                f64::from(bg.size[0]),
+                f64::from(bg.size[1]),
+                f64::from(bg.spacing),
+            )
+            .unwrap_or_default(),
+        );
+        if cache.len() >= 40 {
+            cache.remove(0);
+        }
+        cache.push((key, marks.clone()));
+        marks
+    })
+}
+
+/// Template from `kritzel_core::paper`: only the visible part, 1 mm lines only from 4 px spacing.
+fn paper_style(
+    painter: &egui::Painter,
+    bg: &Background,
+    visible: Rect,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    to_page: &impl Fn(Pos2) -> (f32, f32),
+) {
+    use kritzel_core::paper::{self, Mark};
+    let marks = paper_marks(bg);
+    if marks.is_empty() {
+        return;
+    }
+    let colors = paper::colors(bg.paper.unwrap_or(0xFF_FFFF));
+    let color = |role| paper_color(colors.of(role));
+    let (vl, vt) = to_page(visible.min);
+    let (vr, vb) = to_page(visible.max);
+    let view = [f64::from(vl), f64::from(vt), f64::from(vr), f64::from(vb)];
+    let fine = paper::PT_PER_MM as f32 * zoom >= 4.0;
+    let px = |v: f64| (v as f32 * zoom).max(0.5);
+    let at = |p: [f64; 2]| to_screen(p[0] as f32, p[1] as f32);
+    let mut has_dots = false;
+    for mark in paper::visible(&marks, view) {
+        match *mark {
+            Mark::Line {
+                a,
+                b,
+                role,
+                width,
+                dash,
+                fine: is_fine,
+            } => {
+                if is_fine && !fine {
+                    continue;
+                }
+                let stroke = Stroke::new(px(width), color(role));
+                match dash {
+                    Some(d) if d[0] as f32 * zoom >= 1.5 => {
+                        painter.extend(Shape::dashed_line(
+                            &[at(a), at(b)],
+                            stroke,
+                            d[0] as f32 * zoom,
+                            d[1] as f32 * zoom,
+                        ));
+                    }
+                    _ => {
+                        painter.line_segment([at(a), at(b)], stroke);
+                    }
+                }
+            }
+            Mark::Dot { .. } => has_dots = true,
+            Mark::Rect {
+                min,
+                size,
+                role,
+                width,
+            } => {
+                let rect = Rect::from_min_max(at(min), at([min[0] + size[0], min[1] + size[1]]));
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::ZERO,
+                    Stroke::new(px(width), color(role)),
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+    }
+    if has_dots {
+        cached_dots(painter, bg, zoom, to_screen(0.0, 0.0), visible, |dots| {
+            for mark in paper::visible(&marks, view) {
+                if let Mark::Dot { at: p, r, role } = *mark {
+                    dots.add(at(p), r as f32 * zoom, color(role));
+                }
+            }
+        });
+    }
+}
+
+/// Does the rendering contain text galleys? These are only valid until egui clears the font atlas and must not
+/// be kept across several frames.
+pub fn has_galleys(e: &Element) -> bool {
+    matches!(e, Element::Text(_) | Element::Comment(_))
+}
+
+/// Rendering of a stored element.
+/// Like [`element`] for thumbnails: strokes without the minimum width of the screen stroke.
+pub fn element_thumb(
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    painter: &egui::Painter,
+    textures: &Textures,
+) -> Shape {
+    match e {
+        Element::Stroke(s) => {
+            let kind = ink::dash_kind(s.d);
+            if kind != 0 && s.pen != "HIGHLIGHTER" {
+                Shape::mesh(ink::dashed_stroke_mesh(
+                    &s.p, &s.pen, s.c, s.w, kind, zoom, to_screen, 0.1, 0.3,
+                ))
+            } else {
+                Shape::mesh(ink::stroke_mesh_min(
+                    &s.p, &s.pen, s.c, s.w, zoom, to_screen, 0.1, 0.3,
+                ))
+            }
+        }
+        _ => element(e, zoom, to_screen, painter, textures),
+    }
+}
+
+/// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
+fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
+    if kind == 0 || points.len() < 2 {
+        return vec![Shape::line(points, stroke)];
+    }
+    let pattern: Vec<f32> = ink::dash_pattern(kind, width)
+        .iter()
+        .map(|v| (v * zoom).max(0.5))
+        .collect();
+    // Dots as short dashes at stroke width (egui has no round caps here).
+    let dot = stroke.width.max(1.0);
+    let (dashes, gaps): (Vec<f32>, Vec<f32>) = match kind {
+        1 => (vec![pattern[0]], vec![pattern[1]]),
+        2 => (vec![dot], vec![pattern[1]]),
+        _ => (vec![pattern[0], dot], vec![pattern[1], pattern[3]]),
+    };
+    Shape::dashed_line_with_offset(&points, stroke, &dashes, &gaps, 0.0)
+}
+
+pub fn element(
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    painter: &egui::Painter,
+    textures: &Textures,
+) -> Shape {
+    match e {
+        Element::Stroke(s) => {
+            let kind = ink::dash_kind(s.d);
+            if kind != 0 && s.pen != "HIGHLIGHTER" {
+                Shape::mesh(ink::dashed_stroke_mesh(
+                    &s.p,
+                    &s.pen,
+                    s.c,
+                    s.w,
+                    kind,
+                    zoom,
+                    to_screen,
+                    0.35,
+                    kritzel_core::ink_geometry::FEATHER,
+                ))
+            } else {
+                Shape::mesh(ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen))
+            }
+        }
+        Element::Shape(s) if s.pen == "HIGHLIGHTER" => {
+            // Highlighter shapes like highlighter strokes: round ends, crossings not darker.
+            let marker =
+                |pts: &[f64]| Shape::mesh(ink::marker_mesh(pts, s.c, s.w, zoom, to_screen, &[]));
+            let mut v = Vec::new();
+            if let Some(paths) = geom::shape_paths(&s.k, &s.p, s.w) {
+                return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
+            }
+            let outline = geom::shape_outline(s);
+            if let Some(f) = s.f {
+                let pts: Vec<Pos2> = outline
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|q| to_screen(q[0] as f32, q[1] as f32))
+                    .collect();
+                if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
+                    v.push(Shape::convex_polygon(pts, ink::color(f, ""), Stroke::NONE));
+                }
+            }
+            v.push(marker(&outline));
+            Shape::Vec(v)
+        }
+        // Fraction bar set by math mode: like a stroke of the chosen pen (pressure profile, pen shape).
+        Element::Shape(s)
+            if s.k == "LINE"
+                && s.p.len() >= 4
+                && ink::dash_kind(s.d) == 0
+                && kritzel_core::math_mode::mark_in(&s.extra)
+                    == Some(kritzel_core::math_mode::MarkKind::Bar) =>
+        {
+            let pts = kritzel_core::math_mode::bar_pen_points(&s.p);
+            Shape::mesh(ink::stroke_mesh(&pts, &s.pen, s.c, s.w, zoom, to_screen))
+        }
+        Element::Shape(s) => {
+            let stroke = Stroke::new((s.w as f32 * zoom).max(0.5), ink::color(s.c, &s.pen));
+            // Math glyphs as typeset: filled convex areas from the core.
+            if let Some(glyph) = kritzel_core::math_shapes::glyph(&s.k, &s.p, s.w) {
+                return math_glyph(&glyph, ink::color(s.c, &s.pen), to_screen);
+            }
+            let kind = ink::dash_kind(s.d);
+            if let Some(paths) = geom::shape_paths(&s.k, &s.p, s.w) {
+                return Shape::Vec(
+                    paths
+                        .into_iter()
+                        .flat_map(|path| {
+                            stroke_lines(
+                                path.into_iter()
+                                    .map(|[x, y]| to_screen(x as f32, y as f32))
+                                    .collect(),
+                                stroke,
+                                kind,
+                                s.w as f32,
+                                zoom,
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            let pts: Vec<Pos2> = geom::shape_outline(s)
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|q| to_screen(q[0] as f32, q[1] as f32))
+                .collect();
+            let mut v = Vec::new();
+            if let Some(f) = s.f {
+                if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
+                    v.push(Shape::convex_polygon(
+                        pts.clone(),
+                        ink::color(f, ""),
+                        Stroke::NONE,
+                    ));
+                }
+            }
+            v.extend(stroke_lines(pts, stroke, kind, s.w as f32, zoom));
+            Shape::Vec(v)
+        }
+        Element::Text(t) if kritzel_core::text::TextFormat::read(t).is_formatted() => {
+            crate::text_render::shape(t, zoom, to_screen, painter)
+        }
+        Element::Text(t) => {
+            let col = ink::color(t.c, "");
+            Shape::Vec(
+                t.text
+                    .split('\n')
+                    .enumerate()
+                    .map(|(i, line)| {
+                        let y = t.y as f32 + i as f32 * t.size as f32 * 1.25;
+                        let g = painter.layout_no_wrap(
+                            line.to_string(),
+                            FontId::proportional(t.size as f32 * zoom),
+                            col,
+                        );
+                        Shape::galley(to_screen(t.x as f32, y), g, col)
+                    })
+                    .collect(),
+            )
+        }
+        Element::Image(i) if i.rotation() != 0.0 => {
+            // Rotated image: quad with texture coordinates at the rotated corners.
+            let corners: Vec<Pos2> = i
+                .corners()
+                .into_iter()
+                .map(|(x, y)| to_screen(x as f32, y as f32))
+                .collect();
+            if let Some(Some(t)) = textures.get(&i.file) {
+                let mut mesh = egui::Mesh::with_texture(t.id());
+                for (pos, uv) in corners.iter().zip([
+                    egui::pos2(0.0, 0.0),
+                    egui::pos2(1.0, 0.0),
+                    egui::pos2(1.0, 1.0),
+                    egui::pos2(0.0, 1.0),
+                ]) {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: *pos,
+                        uv,
+                        color: Color32::WHITE,
+                    });
+                }
+                mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+                return Shape::mesh(mesh);
+            }
+            Shape::convex_polygon(
+                corners,
+                Color32::from_rgb(245, 245, 248),
+                Stroke::new(1.0, Color32::LIGHT_GRAY),
+            )
+        }
+        Element::Image(i) => {
+            let r = Rect::from_min_max(
+                to_screen(i.x as f32, i.y as f32),
+                to_screen((i.x + i.w) as f32, (i.y + i.h) as f32),
+            );
+            if let Some(Some(t)) = textures.get(&i.file) {
+                return Shape::image(
+                    t.id(),
+                    r,
+                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            Shape::Vec(vec![
+                Shape::rect_filled(r, CornerRadius::ZERO, Color32::from_rgb(245, 245, 248)),
+                Shape::rect_stroke(
+                    r,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.0, Color32::LIGHT_GRAY),
+                    egui::StrokeKind::Inside,
+                ),
+            ])
+        }
+        Element::Comment(c) => {
+            let ctr = to_screen(c.x as f32, c.y as f32);
+            // The marker does not grow when zooming in (on large PDF pages it would otherwise cover far too much).
+            let scale = comment_marker_scale(zoom);
+            let r = kritzel_core::comments::MARKER_RADIUS as f32 * scale;
+            let color =
+                crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "");
+            let luminance = 3 * color.r() as u32 + 6 * color.g() as u32 + color.b() as u32;
+            let ink = if luminance >= 1350 {
+                Color32::from_rgb(0x3a, 0x2a, 0x00)
+            } else {
+                Color32::WHITE
+            };
+            let n = format!("{}", c.n as i64);
+            let g = painter.layout_no_wrap(n, FontId::proportional(15.0 * scale), ink);
+            Shape::Vec(vec![
+                Shape::circle_filled(ctr, r, color),
+                Shape::circle_stroke(
+                    ctr,
+                    r,
+                    Stroke::new((1.5 * scale).max(1.0), color.gamma_multiply(0.75)),
+                ),
+                Shape::galley(ctr - g.size() / 2.0, g, ink),
+            ])
+        }
+        Element::Diagram(g) => {
+            let strokes = diagram_strokes(g);
+            let mut shapes: Vec<Shape> = Vec::new();
+            // White background as in the legacy Android app, can be disabled at creation (key `tr`).
+            let geo = kritzel_core::diagram::Geo::from_element(g);
+            if !geo.spec.transparent && !strokes.is_empty() {
+                let corner = |x: f64, y: f64| {
+                    let (wx, wy) = geo.to_world(x, y);
+                    to_screen(wx as f32, wy as f32)
+                };
+                shapes.push(Shape::convex_polygon(
+                    vec![
+                        corner(geo.x, geo.y),
+                        corner(geo.x + geo.w, geo.y),
+                        corner(geo.x + geo.w, geo.y + geo.h),
+                        corner(geo.x, geo.y + geo.h),
+                    ],
+                    Color32::WHITE,
+                    Stroke::NONE,
+                ));
+            }
+            shapes.extend(
+                strokes.iter().map(|s| {
+                    Shape::mesh(ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen))
+                }),
+            );
+            if strokes.is_empty() {
+                shapes.push(Shape::rect_stroke(
+                    Rect::from_min_max(
+                        to_screen(g.x as f32, g.y as f32),
+                        to_screen((g.x + g.w) as f32, (g.y + g.h) as f32),
+                    ),
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, Color32::from_rgb(150, 160, 175)),
+                    egui::StrokeKind::Inside,
+                ));
+            }
+            Shape::Vec(shapes)
+        }
+        Element::Unknown(_) => Shape::Noop,
+    }
+}
+
+/// Scale of the comment marker: like the page up to 1:1, above that it stays the same size (at least just under half).
+pub fn comment_marker_scale(zoom: f32) -> f32 {
+    zoom.clamp(0.45, 1.0)
+}
+
+/// Typeset math glyph: bands as triangle strips with a soft fringe on both edges, bars and drops as
+/// convex areas (egui smooths their edge itself).
+fn math_glyph(
+    glyph: &kritzel_core::math_shapes::Glyph,
+    color: Color32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+) -> Shape {
+    const SAUM: f32 = 0.8;
+    let at = |p: [f64; 2]| to_screen(p[0] as f32, p[1] as f32);
+    let mut mesh = egui::Mesh::default();
+    for (left, right) in &glyph.strips {
+        let n = left.len().min(right.len());
+        if n < 2 {
+            continue;
+        }
+        let base = mesh.vertices.len() as u32;
+        for i in 0..n {
+            let (l, r) = (at(left[i]), at(right[i]));
+            let out = (l - r).normalized() * SAUM;
+            mesh.colored_vertex(l + out, Color32::TRANSPARENT);
+            mesh.colored_vertex(l, color);
+            mesh.colored_vertex(r, color);
+            mesh.colored_vertex(r - out, Color32::TRANSPARENT);
+        }
+        for i in 0..n as u32 - 1 {
+            let (a, b) = (base + i * 4, base + (i + 1) * 4);
+            for k in 0..3 {
+                mesh.add_triangle(a + k, b + k, b + k + 1);
+                mesh.add_triangle(a + k, b + k + 1, a + k + 1);
+            }
+        }
+    }
+    let mut shapes = Vec::new();
+    if !mesh.vertices.is_empty() {
+        shapes.push(Shape::mesh(mesh));
+    }
+    shapes.extend(glyph.fill.iter().filter(|p| p.len() >= 3).map(|poly| {
+        Shape::convex_polygon(poly.iter().map(|&p| at(p)).collect(), color, Stroke::NONE)
+    }));
+    Shape::Vec(shapes)
+}
+
+/// Image decoded in the background (`None` if the file is not a readable image).
+type Decoded = (String, Option<egui::ColorImage>);
+/// Queue: file name and content.
+type ImageQueue = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(String, Vec<u8>)>>>;
+
+fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [rgba.width() as usize, rgba.height() as usize],
+        rgba.as_raw(),
+    ))
+}
+
+/// Decode images in the background (2026-11-16). Previously the first frame of a notebook decoded all images at once on
+/// the UI thread: a notebook with 63 PDF pages at 2000 px stalled the tab switch for 3 s. Now the page shows light
+/// placeholders immediately, visible images go first (`urgent`), and only a few textures are uploaded per frame
+/// ([`Self::poll`]), so no frame takes long. Natively up to four threads (one core stays free), in the
+/// browser one image per pass.
+pub struct ImageLoader {
+    pending: std::collections::HashSet<String>,
+    queue: ImageQueue,
+    tx: std::sync::mpsc::Sender<Decoded>,
+    rx: std::sync::mpsc::Receiver<Decoded>,
+    /// Running threads (native only; in the browser [`Self::poll`] decodes).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    workers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Default for ImageLoader {
+    fn default() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self {
+            pending: Default::default(),
+            queue: Default::default(),
+            tx,
+            rx,
+            workers: Default::default(),
+        }
+    }
+}
+
+impl ImageLoader {
+    /// Queue an image for decoding (once per file). `urgent` = currently visible, goes before the others.
+    pub fn request(&mut self, name: &str, bytes: &[u8], urgent: bool) {
+        if !self.pending.insert(name.to_owned()) {
+            return;
+        }
+        if let Ok(mut queue) = self.queue.lock() {
+            let job = (name.to_owned(), bytes.to_vec());
+            if urgent {
+                queue.push_front(job);
+            } else {
+                queue.push_back(job);
+            }
+        }
+        self.start_workers();
+    }
+
+    /// Is an image still waiting?
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_workers(&self) {
+        use std::sync::atomic::Ordering;
+        // Without work return immediately (runs every frame).
+        let queued = self.queue.lock().map_or(0, |q| q.len());
+        if queued == 0 {
+            return;
+        }
+        let max = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .saturating_sub(1)
+            .clamp(1, 4);
+        let mut running = self.workers.load(Ordering::Acquire);
+        let wanted = max.min(running + queued);
+        while running < wanted {
+            self.workers.fetch_add(1, Ordering::AcqRel);
+            running += 1;
+            let (queue, tx, workers) = (self.queue.clone(), self.tx.clone(), self.workers.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let job = queue.lock().ok().and_then(|mut q| q.pop_front());
+                    let Some((name, bytes)) = job else { break };
+                    if tx.send((name, decode_image(&bytes))).is_err() {
+                        break;
+                    }
+                }
+                workers.fetch_sub(1, Ordering::AcqRel);
+            });
+        }
+    }
+
+    /// Browser: no threads; [`Self::poll`] decodes one image per pass.
+    #[cfg(target_arch = "wasm32")]
+    fn start_workers(&self) {}
+
+    /// Take over finished images as textures, at most `budget` per frame (0 = just let the work continue). Returns the
+    /// file names that now have a texture; the caller must reset their cached shapes.
+    pub fn poll(&mut self, ctx: &egui::Context, tex: &mut Textures, budget: usize) -> Vec<String> {
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.start_workers();
+        #[cfg(target_arch = "wasm32")]
+        if budget > 0
+            && let Some((name, bytes)) = self.queue.lock().ok().and_then(|mut q| q.pop_front())
+        {
+            let _ = self.tx.send((name, decode_image(&bytes)));
+        }
+        let mut arrived = Vec::new();
+        while arrived.len() < budget {
+            let Ok((name, image)) = self.rx.try_recv() else {
+                break;
+            };
+            if !self.pending.remove(&name) {
+                continue;
+            }
+            let texture = image.map(|ci| ctx.load_texture(&name, ci, egui::TextureOptions::LINEAR));
+            tex.insert(name.clone(), texture);
+            arrived.push(name);
+        }
+        arrived
+    }
+}
+
+/// Register missing element images with the [`ImageLoader`]; `visible` says whether an image is currently in view.
+pub fn request_images(
+    loader: &mut ImageLoader,
+    file: &kritzel_core::KritzelFile,
+    els: &[Element],
+    tex: &mut Textures,
+    visible: impl Fn(&kritzel_core::model::Image) -> bool,
+) {
+    for e in els {
+        if let Element::Image(i) = e {
+            if tex.contains_key(&i.file) {
+                continue;
+            }
+            match file.entry(&format!("images/{}", i.file)) {
+                Some(bytes) => loader.request(&i.file, bytes, visible(i)),
+                None => {
+                    tex.insert(i.file.clone(), None);
+                }
+            }
+        }
+    }
+}
+
+/// Load a notebook's images as textures (once per file).
+pub fn load_images(
+    ctx: &egui::Context,
+    file: &kritzel_core::KritzelFile,
+    els: &[Element],
+    tex: &mut Textures,
+) {
+    load_image_data(ctx, els, tex, |name| file.entry(&format!("images/{name}")));
+}
+
+pub fn load_image_data<'a>(
+    ctx: &egui::Context,
+    els: &[Element],
+    tex: &mut Textures,
+    image_bytes: impl Fn(&str) -> Option<&'a [u8]>,
+) {
+    for e in els {
+        if let Element::Image(i) = e {
+            if tex.contains_key(&i.file) {
+                continue;
+            }
+            let t = image_bytes(&i.file)
+                .and_then(|b| image::load_from_memory(b).ok())
+                .map(|img| {
+                    let rgba = img.to_rgba8();
+                    let ci = egui::ColorImage::from_rgba_unmultiplied(
+                        [rgba.width() as usize, rgba.height() as usize],
+                        rgba.as_raw(),
+                    );
+                    ctx.load_texture(&i.file, ci, egui::TextureOptions::LINEAR)
+                });
+            tex.insert(i.file.clone(), t);
+        }
+    }
+}
+
+thread_local! {
+    static GLYPHS: std::cell::RefCell<(u64, kritzel_core::diagram::Glyphs)> = Default::default();
+    #[allow(clippy::type_complexity)]
+    static DIAGRAMS: std::cell::RefCell<HashMap<String, (u64, kritzel_core::model::Diagram, Vec<kritzel_core::model::Stroke>)>> =
+        Default::default();
+}
+
+/// Own digits for the chart axis labels.
+pub fn set_glyphs(glyphs: kritzel_core::diagram::Glyphs) {
+    GLYPHS.with(|g| {
+        let mut g = g.borrow_mut();
+        g.0 += 1;
+        g.1 = glyphs;
+    });
+}
+
+/// Strokes of a chart from the core (cached per chart until position, settings or digits change).
+fn diagram_strokes(d: &kritzel_core::model::Diagram) -> Vec<kritzel_core::model::Stroke> {
+    let generation = GLYPHS.with(|g| g.borrow().0);
+    DIAGRAMS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((gen_, old, strokes)) = cache.get(&d.id)
+            && *gen_ == generation
+            && old == d
+        {
+            return strokes.clone();
+        }
+        let strokes = GLYPHS.with(|g| {
+            kritzel_core::diagram::build(
+                &kritzel_core::diagram::Geo::from_element(d),
+                &g.borrow().1,
+            )
+        });
+        cache.insert(d.id.clone(), (generation, d.clone(), strokes.clone()));
+        strokes
+    })
+}

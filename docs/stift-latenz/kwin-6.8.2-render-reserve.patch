@@ -1,0 +1,26 @@
+diff --git a/src/core/renderjournal.cpp b/src/core/renderjournal.cpp
+index 39b075f..6e2fdaa 100644
+--- a/src/core/renderjournal.cpp
++++ b/src/core/renderjournal.cpp
+@@ -5,6 +5,7 @@
+ */
+ 
+ #include "renderjournal.h"
++#include <QByteArray>
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -28,7 +29,12 @@ void RenderJournal::add(std::chrono::nanoseconds renderTime, std::chrono::nanose
+     const auto timeDifference = m_lastAdd ? presentationTimestamp - *m_lastAdd : 10s;
+     m_lastAdd = presentationTimestamp;
+ 
+-    static constexpr std::chrono::nanoseconds varianceTimeConstant = 6s;
++    // Keep the full response to a slow frame. Recover sooner once the workload is cheap again.
++    static const auto varianceTimeConstant = []() -> std::chrono::nanoseconds {
++        bool ok = false;
++        const auto ms = qEnvironmentVariableIntValue("KWIN_LAB_VARIANCE_DECAY_MS", &ok);
++        return ok && ms >= 100 && ms <= 6000 ? std::chrono::milliseconds(ms) : 6s;
++    }();
+     const double varianceRatio = std::clamp(timeDifference.count() / double(varianceTimeConstant.count()), 0.001, 0.1);
+     const auto renderTimeDiff = std::max(renderTime - m_result, 0ns);
+     m_variance = std::max(mix(renderTimeDiff, m_variance, varianceRatio), renderTimeDiff);

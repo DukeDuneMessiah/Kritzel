@@ -1,0 +1,25 @@
+[package]
+name = "kritzel-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "Kritzel-Kern für Android (Kotlin) und iOS (Swift) über uniffi"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+name = "kritzel_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only on the build host: CLI and metadata are not linked into the Android library.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+kritzel-core = { path = "../kritzel-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+uniffi = { version = "0.32" }

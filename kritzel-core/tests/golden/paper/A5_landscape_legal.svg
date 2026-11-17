@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="148mm" viewBox="0 0 210 148">
+<title>legal – A5 landscape – white</title>
+<style>.bg{fill:var(--paper-bg,#FFFFFF)}.line{stroke:var(--paper-line,#D1D2D4)}.major{stroke:var(--paper-major,#A8AAAE)}.accent{stroke:var(--paper-accent,#EA9D96)}path{fill:none}</style>
+<rect class="bg" id="background" width="210" height="148"/>
+<g id="pattern">
+<path class="line" stroke-width="0.2" d="M0 28.73L210 28.73M0 37.46L210 37.46M0 46.19L210 46.19M0 54.92L210 54.92M0 63.65L210 63.65M0 72.38L210 72.38M0 81.11L210 81.11M0 89.84L210 89.84M0 98.57L210 98.57M0 107.3L210 107.3M0 116.03L210 116.03M0 124.76L210 124.76M0 133.49L210 133.49"/>
+<path class="accent" stroke-width="0.25" d="M0 20L210 20M0 21.2L210 21.2M31.5 0L31.5 148M33 0L33 148"/>
+</g></svg>

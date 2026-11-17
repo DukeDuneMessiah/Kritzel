@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stiftkacheln: Hell und Dunkel</title>
+<style>
+ body{font-family:system-ui,sans-serif;margin:0;display:grid;grid-template-columns:1fr 1fr}
+ .mode{padding:24px}
+ .light{background:#ffffff;color:#1a1a1a;--tile:#e0e0e0;--line:#1a1a1a}
+ .dark{background:#16161a;color:#f2f2f2;--tile:#3a3a42;--line:#f2f2f2}
+ h2{font-size:15px;font-weight:500;margin:0 0 14px}
+ .row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+ .tile{width:132px;height:118px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:17px}
+ .sel{background:var(--tile)}
+ svg{width:44px;height:44px}
+ .cap{font-size:13px;opacity:.7;margin:0 0 6px}
+</style>
+</head>
+<body>
+<div class="mode light" id="light"><h2>Hell</h2></div>
+<div class="mode dark" id="dark"><h2>Dunkel</h2></div>
+<script>
+var P={
+ nib:function(f,d){return '<path d="M20 8 L26 15 L24 27 L20 35 L16 27 L14 15 Z" fill="'+f+'"/><rect x="13" y="4" width="14" height="4.5" rx="1.2" fill="'+d+'"/><line x1="20" y1="22" x2="20" y2="35" fill="none"/><circle cx="20" cy="20" r="1.8" fill="'+d+'"/>'},
+ ball:function(f,d){return '<rect x="15.5" y="4" width="9" height="19" rx="3.5" fill="'+f+'"/><line x1="15.5" y1="17" x2="24.5" y2="17" fill="none"/><path d="M16 23 H24 L21.5 32 H18.5 Z" fill="'+d+'"/><path d="M27 6 V15" fill="none"/>'},
+ pencil:function(f,d){return '<rect x="15.5" y="3" width="9" height="19" rx="1.5" fill="'+f+'"/><line x1="15.5" y1="18" x2="24.5" y2="18" fill="none"/><path d="M15.5 22 H24.5 L21.5 31 H18.5 Z" fill="#f4e8cf"/><path d="M18.5 31 H21.5 L20 35.5 Z" fill="'+d+'"/>'}
+};
+function lum(h){var n=parseInt(h.slice(1),16),c=[n>>16&255,n>>8&255,n&255].map(function(v){v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]}
+function ratio(a,b){var x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)}
+function symbolColors(fill,bg){var darkBg=lum(bg)<0.3;var outline=darkBg?'#f2f2f2':'#1a1a1a';var ring=ratio(fill,bg)<3?(darkBg?'#f2f2f2':'#1a1a1a'):null;return {outline:outline,ring:ring}}
+function tile(kind,label,fill,bg,sel){
+ var c=symbolColors(fill,bg),ringSvg='';
+ var g=P[kind](fill,c.outline);
+ if(c.ring){ringSvg='<g stroke="'+c.ring+'" stroke-width="0.8" fill="none" opacity="0.9" transform="rotate(40 20 20)"><rect x="12" y="1" width="16" height="38" rx="5"/></g>'}
+ return '<div class="tile'+(sel?' sel':'')+'"><svg viewBox="0 0 40 40">'+ringSvg+'<g stroke="'+c.outline+'" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><g transform="rotate(40 20 20)">'+g+'</g></g></svg><span>'+label+'</span></div>';
+}
+function fill(id,bgTile,bgPage){
+ var el=document.getElementById(id);
+ var cols=[['Grün','#2fbf5a'],['Blau','#2f5fd0'],['Rot','#d6453d'],['Weiss','#ffffff'],['Schwarz','#111111']];
+ var html='<p class="cap">Füllhalter in verschiedenen Stiftfarben (gewählt = graue Kachel)</p><div class="row">';
+ cols.forEach(function(c,i){html+=tile('nib',c[0],c[1],i%2===0?bgTile:bgPage,i%2===0)});
+ html+='</div><p class="cap">Alle Stifte, Stiftfarbe Schwarz bzw. Weiss je nach Thema</p><div class="row">';
+ var f=id==='light'?'#111111':'#0a0a0a';
+ html+=tile('ball','Kugel',f,bgTile,true)+tile('nib','Füllhalter',f,bgPage,false)+tile('pencil','Bleistift',f,bgPage,false);
+ el.insertAdjacentHTML('beforeend',html);
+}
+fill('light','#e0e0e0','#ffffff');
+fill('dark','#3a3a42','#16161a');
+</script>
+</body>
+</html>

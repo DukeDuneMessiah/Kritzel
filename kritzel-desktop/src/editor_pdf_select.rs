@@ -1,0 +1,775 @@
+//! Select and copy PDF text like in the Android app and the legacy web app (W-5): tool "PDF-Text
+//! markieren" (select PDF text), drag over the text with pen, finger or mouse; on release the text is on the
+//! clipboard. Ctrl+C copies again, Esc or a tap clears the selection. Works on
+//! PDF backgrounds and on PDF pages in the endless notebook. The rules live in the core (`pdf_select`).
+
+use super::*;
+use kritzel_core::geom::Bounds;
+use kritzel_core::pdf_select::{PageText, Selection};
+use std::sync::Arc;
+
+/// Running or finished selection on the current page, coordinates in page points.
+pub(super) struct PdfTextSelect {
+    page: String,
+    text: PageText,
+    from: (f64, f64),
+    to: (f64, f64),
+    pub(super) selection: Option<Selection>,
+    dragging: bool,
+}
+
+impl Editor {
+    /// Is there PDF text to select on the current page (PDF background or PDF pages in the endless notebook)?
+    pub(super) fn has_pdf_pages(&self) -> bool {
+        self.page_ref().extra.contains_key("src")
+            || self
+                .elements()
+                .iter()
+                .any(|e| kritzel_core::assets::pdf_image_source(e).is_some())
+    }
+
+    /// Switch the tool on or off.
+    pub(super) fn toggle_pdf_text_mode(&mut self) {
+        self.pdf_text_mode = !self.pdf_text_mode;
+        if !self.pdf_text_mode {
+            self.pdf_text = None;
+        } else {
+            self.pending_toast = Some("Über den PDF-Text ziehen, um ihn zu kopieren.".into());
+        }
+    }
+
+    /// PDF under a point of the page: source, page index and position of the PDF page in page points.
+    fn pdf_page_at(&mut self, x: f64, y: f64) -> Option<(String, usize, Arc<Vec<u8>>, Bounds)> {
+        let page = self.page_ref().clone();
+        if let Some((source, index, bytes)) = self.pdf_source(&page) {
+            return Some((
+                source,
+                index,
+                bytes,
+                Bounds {
+                    l: 0.0,
+                    t: 0.0,
+                    r: page.w,
+                    b: page.h,
+                },
+            ));
+        }
+        // Endless notebook: PDF page as an image (with `src`/`idx`).
+        let (source, index, image) = self.elements().iter().rev().find_map(|element| {
+            let (source, index) = kritzel_core::assets::pdf_image_source(element)?;
+            let Element::Image(image) = element else {
+                return None;
+            };
+            let b = Bounds {
+                l: image.x,
+                t: image.y,
+                r: image.x + image.w,
+                b: image.y + image.h,
+            };
+            (x >= b.l && x <= b.r && y >= b.t && y <= b.b).then_some((source, index, b))
+        })?;
+        let mut extra = kritzel_core::model::Extra::new();
+        extra.insert("src".into(), source.into());
+        extra.insert("idx".into(), index.into());
+        let fake = PageRef {
+            id: String::new(),
+            w: image.r - image.l,
+            h: image.b - image.t,
+            tpl: "BLANK".into(),
+            endless: None,
+            extra,
+        };
+        let (source, index, bytes) = self.pdf_source(&fake)?;
+        Some((source, index, bytes, image))
+    }
+
+    /// Text of a PDF page, read once and then cached.
+    fn pdf_text_layout(
+        &mut self,
+        source: &str,
+        index: usize,
+        bytes: Arc<Vec<u8>>,
+    ) -> Result<PageText, String> {
+        let key = format!("{source}#{index}");
+        if let Some(text) = self.pdf_text_cache.get(&key) {
+            return Ok(text.clone());
+        }
+        let text = kritzel_core::pdf::page_text_layout(bytes, index)?;
+        self.pdf_text_cache.insert(key, text.clone());
+        Ok(text)
+    }
+
+    /// Touch-down in the tool: start the selection. `true` if the tool takes the input.
+    pub(super) fn begin_pdf_text(&mut self, x: f32, y: f32) -> bool {
+        if !self.pdf_text_mode {
+            // Selection handles from a long press drag the extent; any other touch clears it.
+            if self.grab_pdf_handle(x as f64, y as f64) {
+                return true;
+            }
+            self.pdf_text = None;
+            return false;
+        }
+        let (x, y) = (x as f64, y as f64);
+        let Some((source, index, bytes, place)) = self.pdf_page_at(x, y) else {
+            self.pdf_text = None;
+            self.pending_toast = Some("Hier liegt keine PDF-Seite.".into());
+            return true;
+        };
+        let text = match self.pdf_text_layout(&source, index, bytes) {
+            Ok(text) => text,
+            Err(error) => {
+                self.pending_toast = Some(error);
+                return true;
+            }
+        };
+        let (w, h) = (place.r - place.l, place.b - place.t);
+        let text = text.mapped(|b| Bounds {
+            l: place.l + b.l * w,
+            t: place.t + b.t * h,
+            r: place.l + b.r * w,
+            b: place.t + b.b * h,
+        });
+        self.pdf_text = Some(PdfTextSelect {
+            page: self.page_ref().id.clone(),
+            text,
+            from: (x, y),
+            to: (x, y),
+            selection: None,
+            dragging: true,
+        });
+        true
+    }
+
+    /// Position of the two handles (start at the bottom left of the first, end at the bottom right of the last selected
+    /// character).
+    fn pdf_handles(&self) -> Option<((f64, f64), (f64, f64))> {
+        let select = self.pdf_text.as_ref().filter(|s| !s.dragging)?;
+        let sel = select.selection?;
+        let first = select.text.glyphs.get(sel.start)?.bounds;
+        let last = select.text.glyphs.get(sel.end)?.bounds;
+        Some(((first.l, first.b), (last.r, last.b)))
+    }
+
+    /// Touch on a handle: the selection is dragged again, the other handle stays as the fixed point.
+    fn grab_pdf_handle(&mut self, x: f64, y: f64) -> bool {
+        let Some((start, end)) = self.pdf_handles() else {
+            return false;
+        };
+        let reach = 28.0 / self.zoom.max(0.01) as f64;
+        let near =
+            |h: (f64, f64)| ((h.0 - x).powi(2) + (h.1 + reach * 0.3 - y).powi(2)).sqrt() <= reach;
+        let (grabbed_start, grabbed_end) = (near(start), near(end));
+        if !grabbed_start && !grabbed_end {
+            return false;
+        }
+        let select = self.pdf_text.as_mut().expect("Markierung");
+        let sel = select.selection.expect("Auswahl");
+        // Fixed point: the opposite side, so that the first or last character stays included.
+        let first = select.text.glyphs[sel.start].bounds;
+        let last = select.text.glyphs[sel.end].bounds;
+        let anchor_end = (last.r - 0.1, (last.t + last.b) / 2.0);
+        let anchor_start = (first.l + 0.1, (first.t + first.b) / 2.0);
+        // The nearer handle wins if both are in reach (a one-character word).
+        let d = |h: (f64, f64)| (h.0 - x).hypot(h.1 - y);
+        let start_wins = grabbed_start && (!grabbed_end || d(start) <= d(end));
+        select.from = if start_wins { anchor_end } else { anchor_start };
+        select.to = (x, y);
+        select.dragging = true;
+        self.pdf_text_mode = true;
+        self.pdf_text_temp = true;
+        true
+    }
+
+    /// Long press with the finger: if there is PDF text there, the word is selected and the selection follows the
+    /// finger. `false`: no PDF text at this position (then the page menu applies).
+    pub(super) fn begin_pdf_text_hold(&mut self, x: f64, y: f64) -> bool {
+        if !self.has_pdf_pages() || self.pdf_page_at(x, y).is_none() {
+            return false;
+        }
+        let was = self.pdf_text_mode;
+        self.pdf_text_mode = true;
+        self.begin_pdf_text(x as f32, y as f32);
+        let reach = 12.0 / self.zoom.max(0.01) as f64;
+        let hit = self
+            .pdf_text
+            .as_mut()
+            .filter(|s| s.dragging)
+            .and_then(|s| {
+                let i = s.text.nearest(s.from.0, s.from.1, reach)?;
+                s.selection = Some(
+                    s.text
+                        .word_around(kritzel_core::pdf_select::Selection { start: i, end: i }),
+                );
+                Some(())
+            })
+            .is_some();
+        if hit {
+            self.pdf_text_temp = true;
+        } else {
+            self.pdf_text = None;
+            self.pdf_text_mode = was;
+        }
+        hit
+    }
+
+    pub(super) fn move_pdf_text(&mut self, x: f32, y: f32) -> bool {
+        let reach = 12.0 / self.zoom.max(0.01) as f64;
+        let keep_word = self.pdf_text_temp;
+        let Some(select) = self.pdf_text.as_mut().filter(|s| s.dragging) else {
+            return false;
+        };
+        select.to = (x as f64, y as f64);
+        let sel = select.text.select(select.from, select.to, reach);
+        // Long press without dragging: the selected word stays.
+        if sel.is_some() || !keep_word {
+            select.selection = sel;
+        }
+        true
+    }
+
+    /// Release: copy the selected text (return value); a tap clears the selection.
+    pub(super) fn finish_pdf_text(&mut self, x: f32, y: f32) -> Option<Option<String>> {
+        let result = self.finish_pdf_text_inner(x, y);
+        if std::mem::take(&mut self.pdf_text_temp) {
+            self.pdf_text_mode = false;
+        }
+        result
+    }
+
+    fn finish_pdf_text_inner(&mut self, x: f32, y: f32) -> Option<Option<String>> {
+        if !self.pdf_text_mode {
+            return None;
+        }
+        if !self.move_pdf_text(x, y) {
+            return Some(None);
+        }
+        let zoom = self.zoom.max(0.01) as f64;
+        let select = self.pdf_text.as_mut()?;
+        select.dragging = false;
+        let moved = (select.to.0 - select.from.0).hypot(select.to.1 - select.from.1) * zoom;
+        if moved < 4.0 && !self.pdf_text_temp {
+            self.pdf_text = None;
+            return Some(None);
+        }
+        let Some(sel) = select.selection else {
+            self.pending_toast = Some(if select.text.glyphs.is_empty() {
+                "Kein Text im PDF an dieser Stelle (vermutlich ein Scan oder ein Bild).".into()
+            } else {
+                "Hier liegt kein Text.".into()
+            });
+            return Some(None);
+        };
+        let text = select.text.text_of(sel);
+        if text.is_empty() {
+            self.pending_toast = Some("Nichts zu kopieren.".into());
+            return Some(None);
+        }
+        self.pending_toast = Some(if cfg!(target_os = "android") {
+            format!("Text kopiert ({} Zeichen).", text.chars().count())
+        } else {
+            format!(
+                "Text kopiert ({} Zeichen). Strg+C kopiert nochmals, Esc hebt die Markierung auf.",
+                text.chars().count()
+            )
+        });
+        Some(Some(text))
+    }
+
+    /// Selected text for Ctrl+C, if a selection exists.
+    pub(super) fn pdf_text_selected(&self) -> Option<String> {
+        let select = self.pdf_text.as_ref()?;
+        let sel = select.selection?;
+        (select.page == self.page_ref().id).then(|| select.text.text_of(sel))
+    }
+
+    /// Areas of the finished selection (page points), for a comment on it.
+    pub(super) fn pdf_text_rects(&self) -> Vec<Bounds> {
+        let Some(select) = self.pdf_text.as_ref() else {
+            return Vec::new();
+        };
+        match select.selection {
+            Some(sel) if select.page == self.page_ref().id && !select.dragging => {
+                select.text.rects_of(sel)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Esc: clear the selection. `true` if there was one.
+    pub(super) fn clear_pdf_text(&mut self) -> bool {
+        self.pdf_text.take().is_some()
+    }
+
+    /// Draw the selection over the PDF page.
+    pub(super) fn paint_pdf_text(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        th: &Theme,
+        view: View,
+    ) {
+        if self.pdf_text_mode {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        }
+        self.pdf_comment_pill = None;
+        let page = self.page_ref().id.clone();
+        let Some(select) = self.pdf_text.as_ref() else {
+            return;
+        };
+        if select.page != page {
+            self.pdf_text = None;
+            return;
+        }
+        let Some(sel) = select.selection else {
+            return;
+        };
+        for b in select.text.rects_of(sel) {
+            let r = Rect::from_two_pos(
+                view.to_screen(b.l as f32, b.t as f32),
+                view.to_screen(b.r as f32, b.b as f32),
+            );
+            painter.rect_filled(r, CornerRadius::same(2), th.acc.gamma_multiply(0.28));
+        }
+        // Handles for dragging (only after release): stem at the edge of the first/last character, circle below.
+        if !select.dragging
+            && let (Some(first), Some(last)) = (
+                select.text.glyphs.get(sel.start).map(|g| g.bounds),
+                select.text.glyphs.get(sel.end).map(|g| g.bounds),
+            )
+        {
+            for (x, top, bottom) in [(first.l, first.t, first.b), (last.r, last.t, last.b)] {
+                let a = view.to_screen(x as f32, top as f32);
+                let b = view.to_screen(x as f32, bottom as f32);
+                let stroke = Stroke::new(2.0, th.acc);
+                painter.line_segment([a, b], stroke);
+                painter.circle_filled(b + vec2(0.0, 10.0), 10.0, th.acc);
+                painter.circle_stroke(b + vec2(0.0, 10.0), 10.0, Stroke::new(1.5, Color32::WHITE));
+            }
+            // Like in Word: "Kommentieren" (comment) above the selection.
+            let anchor = view.to_screen(first.l as f32, first.t as f32);
+            let label = "Kommentieren";
+            let galley = painter.layout_no_wrap(label.into(), font(13.0, W::Semi), th.onacc);
+            let pill = Rect::from_min_size(
+                anchor - vec2(0.0, galley.size().y + 22.0),
+                galley.size() + vec2(28.0, 12.0),
+            );
+            let response = ui
+                .interact(pill, ui.scope_id().with("pdf_text_comment"), Sense::click())
+                .on_hover_text("Kommentar zum markierten Text");
+            painter.rect_filled(
+                pill.translate(vec2(0.0, 2.0)),
+                CornerRadius::same(14),
+                Color32::from_black_alpha(40),
+            );
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(14),
+                if response.hovered() {
+                    th.acc.gamma_multiply(0.85)
+                } else {
+                    th.acc
+                },
+            );
+            painter.galley(pill.center() - galley.size() / 2.0, galley, th.onacc);
+            if response.clicked() {
+                self.pdf_comment_request = true;
+            }
+            self.pdf_comment_pill = Some(pill);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_press_on_pdf_text_marks_the_word_and_copies_it_on_release() {
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        // Query the position of the first character.
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(0.0, 0.0));
+        let first = ed.pdf_text.as_ref().unwrap().text.glyphs[0].bounds;
+        let (x, y) = ((first.l + first.r) / 2.0, (first.t + first.b) / 2.0);
+        ed.toggle_pdf_text_mode();
+        ed.pdf_text = None;
+        assert!(!ed.pdf_text_mode);
+        assert!(
+            ed.begin_pdf_text_hold(x, y),
+            "Text unter dem Finger: {:?}",
+            ed.pending_toast
+        );
+        assert!(ed.pdf_text.as_ref().unwrap().selection.is_some());
+        let copied = ed
+            .finish_pdf_text(x as f32, y as f32)
+            .expect("Markierung")
+            .expect("Text kopiert");
+        assert!(!copied.is_empty());
+        assert!(!ed.pdf_text_mode, "der Modus gilt nur für diese Markierung");
+        assert!(ed.pdf_text.is_some(), "die Markierung bleibt sichtbar");
+        // The next touch clears it.
+        assert!(!ed.begin_pdf_text(1.0, 1.0));
+        assert!(ed.pdf_text.is_none());
+    }
+
+    #[test]
+    fn dragging_the_end_handle_lengthens_the_marked_text() {
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(0.0, 0.0));
+        let glyphs = ed.pdf_text.as_ref().unwrap().text.glyphs.clone();
+        ed.toggle_pdf_text_mode();
+        ed.pdf_text = None;
+        let first = glyphs[0].bounds;
+        let (x, y) = ((first.l + first.r) / 2.0, (first.t + first.b) / 2.0);
+        assert!(ed.begin_pdf_text_hold(x, y));
+        ed.finish_pdf_text(x as f32, y as f32).unwrap();
+        let before = ed.pdf_text_selected().unwrap().chars().count();
+        let (_, end) = ed.pdf_handles().expect("Griffe nach dem Loslassen");
+        // Touch down on the end handle, drag to the last character of the page, release.
+        assert!(
+            ed.begin_pdf_text(end.0 as f32, end.1 as f32),
+            "Griff gegriffen"
+        );
+        let last = glyphs[glyphs.len() - 1].bounds;
+        let (lx, ly) = (last.r as f32 - 0.2, ((last.t + last.b) / 2.0) as f32);
+        assert!(ed.move_pdf_text(lx, ly));
+        let copied = ed.finish_pdf_text(lx, ly).unwrap().expect("Text");
+        assert!(
+            copied.chars().count() > before,
+            "{before} -> {}",
+            copied.chars().count()
+        );
+        assert!(!ed.pdf_text_mode && ed.pdf_text.is_some());
+    }
+
+    #[test]
+    fn dragging_over_pdf_text_selects_and_returns_it_for_copying() {
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        assert!(
+            !ed.begin_pdf_text(10.0, 10.0),
+            "ohne Werkzeug zeichnet der Stift"
+        );
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(0.0, 0.0));
+        // Drag from the first to the last character of the page.
+        let glyphs = &ed.pdf_text.as_ref().unwrap().text.glyphs;
+        let center = |b: Bounds| (((b.l + b.r) / 2.0) as f32, ((b.t + b.b) / 2.0) as f32);
+        let (first, last) = (
+            center(glyphs[0].bounds),
+            center(glyphs[glyphs.len() - 1].bounds),
+        );
+        assert!(ed.begin_pdf_text(first.0 - 0.5, first.1));
+        let copied = ed
+            .finish_pdf_text(last.0 + 0.5, last.1)
+            .expect("Werkzeug aktiv")
+            .unwrap_or_else(|| panic!("Text markiert: {:?}", ed.pending_toast));
+        assert!(!copied.is_empty());
+        assert_eq!(ed.pdf_text_selected().as_deref(), Some(copied.as_str()));
+        // A tap clears the selection.
+        assert!(ed.begin_pdf_text(5.0, 5.0));
+        assert_eq!(ed.finish_pdf_text(5.0, 5.0), Some(None));
+        assert!(ed.pdf_text_selected().is_none());
+        ed.toggle_pdf_text_mode();
+        assert!(!ed.begin_pdf_text(5.0, 5.0));
+    }
+
+    /// Visual check: selected PDF text. `cargo test -p kritzel-desktop --lib pdf_text_snapshot -- --ignored`
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn pdf_text_snapshot() {
+        use crate::qa_render;
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        ed.toggle_pdf_text_mode();
+        ed.pending_toast = None;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::Theme::LIGHT.apply(&ctx);
+        let mut icons = Icons::default();
+        let mut output: Option<egui::FullOutput> = None;
+        for i in 0..12 {
+            if i == 6 {
+                assert!(ed.begin_pdf_text(0.0, 0.0));
+                let glyphs = &ed.pdf_text.as_ref().unwrap().text.glyphs;
+                let c = |b: Bounds| (((b.l + b.r) / 2.0) as f32, ((b.t + b.b) / 2.0) as f32);
+                let (a, b) = (c(glyphs[2].bounds), c(glyphs[glyphs.len() * 2 / 3].bounds));
+                ed.begin_pdf_text(a.0, a.1);
+                let _ = ed.finish_pdf_text(b.0, b.1);
+            }
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1408.0, 860.0, i), |ui| {
+                ed.editor_ui(
+                    ui,
+                    &crate::theme::Theme::LIGHT,
+                    &mut icons,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        qa_render::save(&ctx, output.unwrap(), 1408.0, 860.0, "pdf-text-markiert");
+    }
+
+    /// PDF image with a transparent background: unchanged over white, over a marker black stays black.
+    #[test]
+    fn white_becomes_transparent_and_composites_back_exactly_over_white() {
+        let colors: [[u8; 3]; 7] = [
+            [255, 255, 255],
+            [0, 0, 0],
+            [128, 128, 128],
+            [255, 0, 0],
+            [200, 220, 240],
+            [13, 97, 251],
+            [254, 255, 255],
+        ];
+        let mut rgba: Vec<u8> = colors
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect();
+        crate::editor::media::white_to_alpha(&mut rgba);
+        for (px, original) in rgba.as_chunks::<4>().0.iter().zip(colors) {
+            let a = f32::from(px[3]) / 255.0;
+            for k in 0..3 {
+                let over_white = f32::from(px[k]) * a + 255.0 * (1.0 - a);
+                assert!(
+                    (over_white - f32::from(original[k])).abs() <= 1.5,
+                    "{original:?} -> {px:?}"
+                );
+            }
+        }
+        assert_eq!(&rgba[..4], [0, 0, 0, 0], "Weiss ist ganz durchsichtig");
+        assert_eq!(&rgba[4..8], [0, 0, 0, 255], "Schwarz bleibt deckend");
+    }
+
+    /// Highlighters lie below the ink, unless they were placed on an image (there they would otherwise stay invisible).
+    #[test]
+    fn markers_go_under_the_ink_unless_they_sit_on_an_earlier_image() {
+        use crate::editor::paint::UnderInk;
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"s","id":"m0","pen":"HIGHLIGHTER","c":-256,"w":14,"p":[10,10,0.5,90,10,0.5]},
+            {"t":"s","id":"p","pen":"BALLPOINT","c":-1,"w":2,"p":[10,10,0.5,90,10,0.5]},
+            {"t":"i","id":"img","file":"a.png","x":100,"y":100,"w":200,"h":100},
+            {"t":"s","id":"m1","pen":"HIGHLIGHTER","c":-256,"w":14,"p":[120,150,0.5,250,150,0.5]},
+            {"t":"s","id":"m2","pen":"HIGHLIGHTER","c":-256,"w":14,"p":[10,400,0.5,90,400,0.5]},
+            {"t":"f","id":"f","k":"RECT","pen":"HIGHLIGHTER","c":-256,"w":14,"p":[400,10,480,60]}
+        ]))
+        .unwrap();
+        let mut under = UnderInk::default();
+        let result: Vec<bool> = elements.iter().map(|e| under.is_under(e)).collect();
+        assert_eq!(result, [true, false, false, false, true, true]);
+    }
+
+    /// Visual check (user request, 2026-11-16): highlighter lies behind PDF text and pen strokes.
+    /// `cargo test -p kritzel-desktop --lib marker_behind_text_snapshot -- --ignored --test-threads=1`
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn marker_behind_text_snapshot() {
+        use crate::qa_render;
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        ed.one_note_layout = true;
+        let page = ed.page_ref().clone();
+        let (w, h) = (page.w, page.h);
+        let stroke = |id: &str, pen: &str, color: u32, width: f64, p: Vec<f64>| {
+            Element::Stroke(kritzel_core::model::Stroke {
+                id: id.into(),
+                pen: pen.into(),
+                c: i64::from(color as i32),
+                w: width,
+                p,
+                d: None,
+                extra: Default::default(),
+            })
+        };
+        let band = |id: &str, color: u32, y: f64| {
+            let p = vec![w * 0.05, y, 0.5, w * 0.5, y, 0.5, w * 0.95, y, 0.5];
+            stroke(id, "HIGHLIGHTER", color, h * 0.05, p)
+        };
+        let cross = |id: &str, pen: &str, color: u32, from: f64, to: f64| {
+            let p = vec![
+                w * from,
+                h * 0.05,
+                0.5,
+                w * 0.5,
+                h * 0.5,
+                0.5,
+                w * to,
+                h * 0.95,
+                0.5,
+            ];
+            stroke(id, pen, color, h * 0.006, p)
+        };
+        // First a pen stroke, then a marker over it (the pen stays in front), then another pen stroke.
+        let elements = vec![
+            cross("pen1", "BALLPOINT", 0xffd3_2f2f, 0.1, 0.9),
+            band("m1", 0xffff_e600, h * 0.12),
+            band("m2", 0xff66_e07a, h * 0.3),
+            band("m3", 0xffff_e600, h * 0.5),
+            band("m4", 0xff66_e07a, h * 0.75),
+            cross("pen2", "FOUNTAIN", 0xff15_65c0, 0.9, 0.1),
+        ];
+        ed.file.pages.entry(page.id.clone()).or_default().elements = elements;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::Theme::LIGHT.apply(&ctx);
+        let mut icons = Icons::default();
+        let mut output: Option<egui::FullOutput> = None;
+        for i in 0..14 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1408.0, 864.0, i), |ui| {
+                ed.editor_ui(
+                    ui,
+                    &crate::theme::Theme::LIGHT,
+                    &mut icons,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            1408.0,
+            864.0,
+            "marker-hinter-schrift",
+        );
+    }
+
+    /// Sharp PDF clip only when idle: while the pen is near (hovering or writing), nothing is rendered
+    /// and the large texture is not uploaded (that redrew the whole window, right between two strokes). Once the
+    /// pen is away, the clip arrives.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_sharp_pdf_region_waits_until_the_pen_is_away() {
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        let ctx = egui::Context::default();
+        let run = |ed: &mut Editor, frame: u32, near: bool| {
+            ed.fit_pending = false;
+            ed.zoom = 14.0;
+            ed.offset = vec2(-400.0, -600.0);
+            let mut out = ctx.run_ui(crate::qa_render::input(960.0, 576.0, frame), |ui| {
+                ed.canvas(
+                    ui,
+                    &crate::theme::Theme::LIGHT,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near,
+                    },
+                    false,
+                    true,
+                );
+            });
+            out.textures_delta.clear();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        };
+        // The pen hovers over the page for a good second: nothing.
+        for frame in 0..40 {
+            run(&mut ed, frame, true);
+        }
+        assert!(
+            ed.media_details_empty(),
+            "kein Ausschnitt, solange der Stift nah ist"
+        );
+        // Pen away: after the idle time, rendering and putting in place happen.
+        let mut frame = 40;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while ed.media_details_empty() && std::time::Instant::now() < deadline {
+            run(&mut ed, frame, false);
+            frame += 1;
+        }
+        assert!(
+            !ed.media_details_empty(),
+            "scharfer Ausschnitt nach der Ruhe"
+        );
+    }
+
+    /// Visual check of sharp PDF text when zooming in: before (base image only) and after (clip).
+    /// `cargo test -p kritzel-desktop --lib pdf_zoom_snapshot -- --ignored`
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn pdf_zoom_snapshot() {
+        use crate::qa_render;
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::Theme::LIGHT.apply(&ctx);
+        let mut output: Option<egui::FullOutput> = None;
+        for frame in 0..40u32 {
+            ed.fit_pending = false;
+            ed.zoom = 14.0;
+            ed.offset = vec2(-400.0, -600.0);
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(960.0, 576.0, frame), |ui| {
+                ed.canvas(
+                    ui,
+                    &crate::theme::Theme::LIGHT,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                    true,
+                );
+            }));
+            if frame == 3 {
+                qa_render::save(
+                    &ctx,
+                    output.take().unwrap(),
+                    960.0,
+                    576.0,
+                    "pdf-zoom-vorher",
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        assert!(
+            !ed.media_details_empty(),
+            "scharfer Ausschnitt wurde gerendert"
+        );
+        qa_render::save(&ctx, output.unwrap(), 960.0, 576.0, "pdf-zoom-nachher");
+    }
+}

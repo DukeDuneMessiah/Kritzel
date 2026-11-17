@@ -1,0 +1,8 @@
+# Lets the logged-in user read the Wacom digitizer WCOM4A00 (056A:4A00) directly.
+# Kritzel then draws past the compositor, see docs/stift-latenz/LINUX_PATH_2026-11-07.md.
+# Applies only to this device and only to the person at the screen. Keyboards and other devices stay untouched.
+#
+#   sudo install -m 644 kritzel-desktop/tools/70-kritzel-stift.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#   sudo udevadm trigger --subsystem-match=hidraw
+SUBSYSTEM=="hidraw", KERNELS=="0018:056A:4A00.*", TAG+="uaccess"

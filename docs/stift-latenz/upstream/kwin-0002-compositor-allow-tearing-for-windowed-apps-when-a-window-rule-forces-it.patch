@@ -1,0 +1,39 @@
+From 93c29a3701116d4304d430aab2c7682027d8a5c5 Mon Sep 17 00:00:00 2001
+From: nick <noreply@github.clm>
+Date: Sun, 15 Nov 2026 00:58:45 +0100
+Subject: [PATCH] compositor: allow tearing for windowed apps when a window
+ rule forces it
+
+Tearing is limited to fullscreen windows, which makes sense as a default. For
+some apps it matters in a normal window too though. When writing with a pen on
+a laptop, a single missed frame already puts the line close to a centimeter
+behind the pen tip in quick strokes, and you notice that immediately. Windows
+tears in windowed mode and feels much more direct on the same hardware.
+
+If the user explicitly forces tearing with a window rule, also apply it when
+the window isn't fullscreen. Nothing changes without such a rule.
+---
+ src/compositor.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 26f9ada..dcc6e61 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -881,7 +881,12 @@ void Compositor::composite(RenderLoop *renderLoop)
+ 
+     const bool wantsAdaptiveSync = activeWindow && activeWindow->frameGeometry().intersects(primaryView->viewport()) && activeWindow->wantsAdaptiveSync();
+     const bool vrr = (output->capabilities() & BackendOutput::Capability::Vrr) && (output->vrrPolicy() == VrrPolicy::Always || (output->vrrPolicy() == VrrPolicy::Automatic && wantsAdaptiveSync));
+-    const bool tearing = (output->capabilities() & BackendOutput::Capability::Tearing) && options->allowTearing() && activeFullscreenItem && activeWindow->wantsTearing(isTearingRequested(activeFullscreenItem));
++    // a window rule that forces tearing also applies to windows that aren't fullscreen
++    SurfaceItem *tearingItem = activeFullscreenItem;
++    if (!tearingItem && activeWindow && activeWindow->frameGeometry().intersects(primaryView->viewport()) && activeWindow->wantsTearing(false)) {
++        tearingItem = activeWindow->surfaceItem();
++    }
++    const bool tearing = (output->capabilities() & BackendOutput::Capability::Tearing) && options->allowTearing() && tearingItem && activeWindow->wantsTearing(isTearingRequested(tearingItem));
+     if (vrr) {
+         frame->setPresentationMode(tearing ? PresentationMode::AdaptiveAsync : PresentationMode::AdaptiveSync);
+     } else {
+-- 
+2.56.1
+

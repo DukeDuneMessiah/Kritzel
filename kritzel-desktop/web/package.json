@@ -1,0 +1,14 @@
+{
+  "name": "kritzel-desktop-web",
+  "private": true,
+  "type": "module",
+  "description": "Browser-Host der gemeinsamen Rust-Oberfläche: Build und Rauchtest",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test smoke.test.mjs"
+  },
+  "devDependencies": {
+    "jszip": "3.10.2",
+    "playwright": "1.63.0"
+  }
+}

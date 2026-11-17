@@ -1,0 +1,117 @@
+# Behavior of the new Android app ↔ PC (Windows/Linux) and browser
+
+The code is a shared Rust core with one UI (`kritzel-desktop`). Where the **new Android app** (tablet, finger and pen)
+intentionally behaves differently from the PC is listed here. In code these are `cfg!(target_os = "android")` branches, each with a
+comment mentioning "tablet" or "legacy Android app".
+
+## Rule for new features
+
+**When something new is built or changed on the PC (or in the browser), check whether it needs to be adapted for the new Android
+app.** Questions:
+
+1. Does it need mouse, keyboard, right-click, hover, Ctrl shortcuts? Then the tablet gets a touch equivalent (long press, toolbar,
+   dialog) or the feature is intentionally dropped there.
+2. Is the layout (menu, dialog, bar) like in the **legacy Android app** (`Kritzel/`, archived)? The tablet should resemble the
+   legacy app; the PC may have its own style.
+3. Are touch targets large enough (at least 48 dp), dialogs readable for touch (`material::dialog`/`material::modal`)?
+4. Does the on-screen keyboard cover a text field? Does the back button work (it closes like Esc)?
+5. Add the new deviation here (table below) and mention it in the commit. The other way round too: what only the new Android app
+   needs is listed here.
+
+The result of the check belongs in the commit message ("Tablet: adapted" or "Tablet: nothing needed, because …").
+
+## Building blocks
+
+| Building block | Purpose |
+|---|---|
+| `material.rs` | Dialog building blocks in the style of the legacy Android app (`dialog`, `modal`, `title`, `text_field`, `radio_row`, `slider`, `chip`, `buttons`). `modal` replaces `egui::Modal`: legacy style only on the tablet, unchanged on the PC. |
+| `theme::key_hint(…)` | Show keyboard shortcuts only on the PC. |
+| winit fork `vendor/winit` (`KRITZEL_PATCH`) | Tool type (pen/finger), pen buttons, hover and the **back button** (`take_back_pressed`). |
+
+## Deviations (as of 2026-11-10)
+
+### Library
+
+| Topic | PC | New Android app | Code |
+|---|---|---|---|
+| Select notebook/folder | Right-click menu (rename in the menu), Ctrl-click, text bar at the top | Long press selects; bar at the top with icons (rename, merge, solve tasks, correct, favorite, color, archive, move, duplicate, delete) and one dialog each like the legacy app | `library_select.rs`, `Library::card_with`, `folder_menu` |
+| "Neu" button and menu | Menu: app default, paper pages, endless notebook, PDF, folder | 56 dp high, at the bottom above the gesture bar; menu with icons: new notebook (dialog), open PDF, new folder | `library.rs` (`fab_row`) |
+| "Neues Notizbuch" (new notebook) | Creates immediately; dialog via "Neu › Notizbuch mit Vorlage …" | Dialog (name, template picker with paper color and spacing, format), except with the endless notebook preset | `library_notebooks.rs`, `lib.rs` (`Action::NewNote`, `NewNoteChooser`) |
+| Template picker (page background, insert page, new notebook) | Preview images 84 pt, color buttons 28 pt | Preview images 104 dp, color buttons 40 dp; dialog 600 dp wide | `paper_picker.rs` (`tile_width`, `swatch`), `editor_media.rs` |
+| "+" menu of the page sidebar | Preview images 54 pt, rows 34 pt | Preview images 72 dp, rows 48 dp | `editor_page_templates.rs` (`add_menu_ui`) |
+| Quick notes | Context menu (append to notebook, discard) | ⋮ menu on the card (move, append to notebook, delete); when leaving a new note "Schnelle Notiz behalten?" (keep quick note?) | `library.rs` (`quick_menu`), `library_notebooks.rs` (`quick_leave_ui`) |
+| Trash notice | "Rechtsklick auf ein Heft …" (right-click a notebook) | "Heft lange drücken …" (long-press a notebook) | `library.rs` |
+| "Zuletzt geöffnet" (recently opened) | same | Folder path with color dots below the card (like the legacy app) | `Library::folder_crumbs` |
+| Scrolling "recently opened" | The row can be dragged with mouse/finger | Only horizontal swiping moves the row, vertical swiping scrolls the page (like the legacy app) | `library.rs` (swipe detection `recent_swipe`) |
+| Back button | – | Closes menu/dialog, selection, trash, search, folder, filter; on the home page quits | `App::on_back`, `Library::back` |
+
+### Editor
+
+| Topic | PC | New Android app | Code |
+|---|---|---|---|
+| Experiment for independent stroke frames | Under Linux the present thread can reuse the existing UI frame with `KRITZEL_INK_REPLAY=1`. | Not connected to the Linux present thread. | `native_wet.rs`, `vendor/egui-wgpu` |
+| Paced presentation with VRR | Under Linux/Wayland the present thread holds frames back until just before the earliest refresh as soon as the compositor reports VRR (`refresh = 0`). Windows unchanged. | No VRR pacing; Android has its own Choreographer pacing. | `native_latency::vrr`, `vendor/egui-wgpu` |
+| Toolbar | Contains "PDF-Text markieren", "Gespeicherte Stifte", draw and hold, only the pen, ruler | These buttons are missing (settings or gestures replace them) | `Editor::show_tool` |
+| Highlight PDF text | Tool, drag with mouse/pen | Long press with the finger highlights (line/word), two handles adjust the length, release copies | `editor_pdf_select.rs`, `editor_pointer.rs` (`tick_press_hold`) |
+| Header bar | PDF icon "Teilen und exportieren" (share and export), dot after the title for unsaved changes | No PDF icon (export in the ⋮ menu), no flip/scroll icon, **image icon present** (like the legacy app), no dot after the title | `editor.rs` |
+| Title and page indicator | Display only | Tapping the title = "Heft umbenennen" (rename notebook), tapping "page x of y" = "Zu Seite springen" (go to page) | `editor.rs` (`top_bar`), `editor_header_dialogs.rs` |
+| Menu on the page | Shortcuts (Ctrl+V …) visible | Without shortcuts | `theme::key_hint` |
+| Hint texts | "Strg+C", "Rechtsklick" | Touch wording | `editor_pdf_select.rs`, `editor_quick_clip.rs` |
+| Second notebook, page overview | Side by side / window | Overlay or full screen | `editor_split.rs`, `editor_media.rs` |
+| Background of a clip (2026-11-11) | Checkerboard button in the selection bar, right-click menu; when greyed out the tooltip gives the reason | Button and long press; when greyed out it stays tappable and gives the reason as a message (no hover). Otherwise the same; background removal on the background thread like on the PC | `editor_sel_bar.rs` (`clip_background_button`), `editor_clip_bg.rs` |
+
+### Dialogs and settings
+
+| Topic | PC | New Android app | Code |
+|---|---|---|---|
+| Dialogs | egui windows, centered | `material::modal`: surface, rounding 28, large font, tonal buttons; **anchored at the top while a text field expects input** (on-screen keyboard) (export/storage dialog, comment sheet, OneDrive window not yet) | `material.rs` |
+| Comment sheet | Additionally "cancel" and "move" below the sheet | Only a header (undo, trash, done) like the legacy Android app; moving via lasso | `editor_comments.rs` |
+| Lock on locked objects | Appears at the top right on hover or selection; switch "always show" (default off) | Additionally always, very faint (35 %), when the setting "Schloss an gesperrten Objekten immer zeigen" (always show lock on locked objects, `lockBadge`) applies; fully visible when selected. Default on for the tablet, off on the PC; the switch exists in both apps | `editor_pointer.rs`, `settings_ui.rs` |
+| Settings | Content at most 780 wide, navigation with icons | Full screen, content across the full width, navigation without icons, 48 dp rows | `settings_ui.rs` |
+| File choice | System dialog | Decision 2026-11-10 (option A): notebooks stay in the app's own folder `Android/data/ch.kritzel.rust/files/Kritzel` (like the legacy Android app in `filesDir`). **Import** (`pick_file`, e.g. PDF/image/table) via the system file picker (SAF, Java helper `kritzel-android/java`, copy in the app cache `import/`). "Choose folder" stays the app folder. **Save as** (`save_file`, ACTION_CREATE_DOCUMENT): Rust writes into the app cache `export/`, `host::write_linked` then copies to the chosen location (`commit_save`); applies to PDF export and "new table". A linked table created this way points to the cache copy and writes to the chosen location again on changes as long as the app runs (after a restart the mapping is gone). **Links** (http/https/mailto, `host::open_url`) open via `ACTION_VIEW`, purely via JNI from Rust (`dialoge::view_url`; before, Android fell into the `xdg-open` branch). **Save notebook as `.kritzel`** (selection bar, one notebook): "save as" like the PDF export, the file goes to the chosen address. **"Seite als Bild teilen"** (share page as image; instead of the clipboard): the PNG is created via `MediaStore.Downloads` (`Download/Kritzel/`, from Android 10) and handed to the share menu via `ACTION_SEND`, purely via JNI from Rust (`dialoge::share_bytes`, without FileProvider/Java). The file stays in Downloads. Not checked on the device. **PDF export:** "PDF nach dem Export öffnen" (open PDF after export) opens the saved PDF via `ACTION_VIEW` at the chosen target address (`dialoge::view_saved`); additional switch "PDF danach teilen" (share PDF afterwards; only the new Android app, only this export) opens the share menu (`share_saved`). Both via the address from "save as" (Java accessor `savedUri`), without MediaStore. Not checked on the device. | `dialoge.rs` |
+| "PDF öffnen …" (library) | Several files at once, the dialog starts in the folder of the last choice | One file per choice (the SAF helper does not support multi-selection yet) | `library_notebooks.rs`, `dialoge.rs::pick_files` |
+| Frame presentation (vsync) | Setting "Bildwechsel" under writing and erasing (applies after restart) | Hidden, Android chooses itself | `settings_ui.rs`, `lib.rs::run_native` |
+| Moving a comment mark | Drag with mouse or pen | Drag with finger or pen; "Kommentieren" (comment) via PDF highlight after a long press | `editor_comments.rs` |
+| Custom palettes, removing colors | × appears when hovering over a color | × always visible (no hover); import/export via the system file picker (SAF) | `settings_ui.rs` (`palette_section`) |
+| Autosave | In the background after 5 s without input, focus loss also in the background | Like the PC, focus loss saves directly (the app can end in the background without `on_exit`) | `lib.rs::autosave`, `Editor::save_in_background` |
+| Recently opened | Notebooks opened by the legacy Android app or this PC | All platforms: the new app remembers opened notebooks in `recent.json` next to the configuration (not in the notebook, no new change state for sync). Before, nothing that was only opened in the new app appeared there. | `library.rs` |
+| Pasting into text fields | Ctrl+V | The on-screen keyboard does not deliver paste to the app. In the dialog text fields (`material::text_field`: name, folder, OneDrive client ID) there is a "Einfügen" (paste) button next to them: it reads the system clipboard and gives the field an `Event::Paste` (`App::raw_input_hook`). Other fields (search, link, text in the notebook) do not have this yet. | `material.rs`, `lib.rs` |
+| New menu | "Notizbuch nach App-Standard", "mit Papierseiten", "Endlosheft" | Like the legacy Android app: "Neues Notizbuch" (dialog), **"Neues Endlosheft"** (creates immediately; was missing on the tablet at first), "PDF öffnen …", "Neuer Ordner". | `library.rs` |
+| Nextcloud | The Nextcloud client is detected (state per notebook, files on demand, conflict files, sharing); Nextcloud storage locations possible | No Nextcloud client: subjects from the Nextcloud only as a **Nextcloud storage location** (local copy in the app data, sync by Kritzel). Sign-in opens the browser via `dialoge::view_url`; polling continues even if Android briefly blocks the network for the app in the background. Not checked on the device. | `nextcloud_client_host.rs` (`cfg` without Android), `nextcloud_ablage.rs` |
+| Clipboard | System clipboard via egui | Text via `ClipboardManager` via JNI (`dialoge.rs`): copying writes at the end of the frame, pasting in the notebook (menu, bar, pen button) reads it; Kritzel selections travel as tagged text. Images and pasting into text fields from outside are missing. Not checked on the device. | `editor_clipboard.rs`, `lib.rs` |
+| Page sidebar (classic view) | Plus, overview, duplicate, collapse, up, down | Only "+" and "collapse" (wish 2026-11-11); overview, duplicate and move are elsewhere. | `editor.rs` (`strip`, `cfg!(target_os = "android")`) |
+| Hovering pen | The mouse pointer shows the position | Hover does not arrive as a pointer: the eraser circle and a small tool icon with a ring in stroke width follow `pen_hover`; the patched winit requests a frame on every hover event for this. Switch `hoverMarker`. Unchecked whether every device delivers hover events. | `editor.rs` (`paint_hover_marker`), `vendor/winit/.../android/mod.rs` |
+| Share pen looks | System save dialog and file picker | Via the same dialogs (`dialoge.rs`) as the palette; not checked on the device. | `settings_ui.rs` |
+
+### Not yet adapted for the tablet (known)
+
+Quick notes (menu per card), menu ⋮ (select pages, go to page, share), color palettes, diagram details, snippet categories,
+handwriting recognition, OneDrive indicators, keyboard covering dialogs.
+
+### Addenda 2026-11-12 (bug list)
+
+| Topic | PC | New Android app | Code |
+|---|---|---|---|
+| Holding the pen still for a long time | With a writing pen it is a thick dot, no menu; right-click remains | Same: with a writing pen no hold menu (with lasso, text, hand a long hold opens the menu) | `editor_input.rs` (`begin_press_hold`) |
+| Favorites column | Dragging scrolls the list (mouse wheel too); reorder: first hold still for about 0.4 s, then drag away; holding longer opens the menu (edit …) | Same | `editor.rs` (`favorites`, `FAV_LIFT_S`) |
+| Image from the system clipboard | egui delivers images (`PasteImage`) | Via JNI: `ClipboardManager` → URI → `ContentResolver.openInputStream` (only entries with an image type, at most 40 MB) | `dialoge.rs` (`clipboard_image`), `editor_clipboard.rs` |
+| Icons of the pen bar, plus/arrow of the page sidebar | Larger (34 px or 26 px) | Same | `editor.rs` |
+| Math mode functions | Right-click on "Mathe" opens the menu (fraction bars, roots, double underline individually on/off) | Long press on "Mathe"; same menu | `editor_math.rs` (`math_menu_items`) |
+| Snippets | Enlarge: whole screen as a grid | Same | `editor_blocks.rs` (`expanded`) |
+| Pasting without a hovering pen | Paste into the page center | Nothing is pasted, only a hint ("Stift über die gewünschte Stelle halten", hold the pen over the desired spot); with the menu or a hovering pen at that spot | `editor_clipboard.rs` (`settle_paste_wait`) |
+
+### Addendum 2026-11-16
+
+| Topic | PC and browser | New Android app | Code |
+|---|---|---|---|
+| Import OneNote | PC: choose sections or whole folders, also by dragging in; target a subject's library or "Als Dateien in einen Ordner" (as files into a folder); import on a background thread. Browser: only single `.one` files (no folders), the import runs in the foreground. | Only "Abschnitte wählen …" (choose sections; one file per choice, no folder choice without the Storage Access Framework); dialog via `material::modal` with large targets, the back button closes it. | `onenote_import.rs` (`cfg!(any(target_arch = "wasm32", target_os = "android"))`) |
+
+### Addendum 2026-11-14
+
+| Topic | PC and browser | New Android app | Code |
+|---|---|---|---|
+| Star of the favorites bar (pen sets) | Click opens the sets menu, right-click switches to the next set | Tapping switches to the next set as before, long press opens the menu; rows 48 dp high | `editor.rs` (`favorites`), `editor_pen_sets.rs` |
+| Actions on the right of the classic header bar | 38 dp per action, additionally share and flip/scroll | 48 dp per action; share and flip/scroll in the ⋮ menu. Settings, page overview and second notebook only in the ⋮ menu on both. | `editor.rs` (`top_bar`, `step`) |
+| Configure the header bar (classic view) | Right-click on a tool or dragging between the row and the expanded part | Long press or dragging with finger/pen; otherwise the same (floating bars, one row, setting `toolbarMore`). | `editor.rs` (`rail`, `tool_drag_ui`) |
+| OneNote notebook management | Compact list with ⋯. Manage tabs via right-click or via ⋯ on the active tab. | Same list. Tabs via long press or via ⋯, trash via buttons. The classic library remains authoritative for the legacy Android app. | `notebook_tabs.rs`, `library.rs` |
+| Order of linked subjects | Only under "Fächer verwalten …" (manage subjects): move via drag handles or "Nach oben"/"Nach unten" (up/down). The subject menu of the header bar has been a compact list without handles since 2026-11-16. | Same interaction with 48 dp targets; 48 dp rows in the header bar menu. | `locations_ui.rs`, `notebook_tabs.rs` (`fach_row`) |

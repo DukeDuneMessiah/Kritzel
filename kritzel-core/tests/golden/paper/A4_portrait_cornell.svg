@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+<title>cornell – A4 portrait – white</title>
+<style>.bg{fill:var(--paper-bg,#FFFFFF)}.line{stroke:var(--paper-line,#D1D2D4)}.major{stroke:var(--paper-major,#A8AAAE)}.accent{stroke:var(--paper-accent,#EA9D96)}path{fill:none}</style>
+<rect class="bg" id="background" width="210" height="297"/>
+<g id="pattern">
+<path class="major" stroke-width="0.35" d="M0 23.76L210 23.76M0 237.6L210 237.6M63 23.76L63 237.6"/>
+<path class="line" stroke-width="0.2" d="M0 30.86L210 30.86M0 37.96L210 37.96M0 45.06L210 45.06M0 52.16L210 52.16M0 59.26L210 59.26M0 66.36L210 66.36M0 73.46L210 73.46M0 80.56L210 80.56M0 87.66L210 87.66M0 94.76L210 94.76M0 101.86L210 101.86M0 108.96L210 108.96M0 116.06L210 116.06M0 123.16L210 123.16M0 130.26L210 130.26M0 137.36L210 137.36M0 144.46L210 144.46M0 151.56L210 151.56M0 158.66L210 158.66M0 165.76L210 165.76M0 172.86L210 172.86M0 179.96L210 179.96M0 187.06L210 187.06M0 194.16L210 194.16M0 201.26L210 201.26M0 208.36L210 208.36M0 215.46L210 215.46M0 222.56L210 222.56M0 229.66L210 229.66"/>
+</g></svg>

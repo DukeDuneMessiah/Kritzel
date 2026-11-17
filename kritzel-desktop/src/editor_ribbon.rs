@@ -1,0 +1,2985 @@
+//! Ribbon of the OneNote view, concept A from the prototype
+//! (`docs/referenzen/Wunschlayout_Mocku_zum_testen/Prototyp_Oberflaeche.html`).
+//! Undo and the basic tools are always on the left; search, view and settings on the right.
+//! In between, the row shows the chosen section: Zeichnen, Einfügen, Seite or Lernen (draw, insert, page, study).
+//! Planned commands stay visible but grayed out, and say what is still missing when tapped.
+//! When space is short, the labels go first, then pens are trimmed, then
+//! groups move into the "⋯" overflow.
+
+use super::*;
+use crate::pen_art::{PenArt, PenKind};
+use crate::theme::AppMenu;
+use kritzel_core::pen_presets::{Command, Preset};
+
+/// Button and menu entry for the template picker (`paper_picker`).
+const MORE_BACKGROUNDS: &str = "Weitere …";
+
+/// Height of the ribbon including the colored line of the active tab.
+pub const BAR_HEIGHT: f32 = 50.0;
+const LINE: f32 = 2.0;
+const BTN: f32 = 36.0;
+const CELL: f32 = 34.0;
+const SEP: f32 = 13.0;
+const GAP: f32 = 1.0;
+const PEN_MORE: f32 = 22.0;
+/// Below this window width, search, view and settings move into the overflow.
+const COLLAPSE_RIGHT: f32 = 900.0;
+const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
+const KINDS: [(&str, &str); 7] = [
+    ("FOUNTAIN", "Füller"),
+    ("BALLPOINT", "Kugelschreiber"),
+    ("PENCIL", "Bleistift"),
+    ("HIGHLIGHTER", "Textmarker"),
+    ("BRUSH", "Pinsel"),
+    ("CALLIGRAPHY", "Kalligrafie"),
+    ("CRAYON", "Buntstift"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Ribbon {
+    #[default]
+    Draw,
+    Insert,
+    Page,
+    Study,
+}
+
+impl Ribbon {
+    pub const ALL: [Self; 4] = [Self::Draw, Self::Insert, Self::Page, Self::Study];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Draw => "Zeichnen",
+            Self::Insert => "Einfügen",
+            Self::Page => "Seite",
+            Self::Study => "Lernen",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Cmd {
+    Undo,
+    Redo,
+    Hand,
+    Lasso,
+    Text,
+    Search,
+    Split,
+    Full,
+    Share,
+    Settings,
+    Shapes,
+    Ruler,
+    Hold,
+    Math,
+    Snap,
+    Stylus,
+    Image,
+    PdfPages,
+    PdfClip,
+    Snip,
+    PdfText,
+    PdfSelect,
+    Comment,
+    Blocks,
+    Table,
+    Diagram,
+    Link,
+    Clipboard,
+    Code,
+    Format,
+    Paper,
+    AddPage,
+    PageFromTemplate,
+    DupPage,
+    DelPage,
+    PageUp,
+    PageDown,
+    Overview,
+    Sidebar,
+    ViewMode,
+    Fit,
+    Comments,
+    Origin,
+    ShowAll,
+    EndlessMode,
+    OutFrame,
+    Cover,
+    StudyMode,
+    RevealPage,
+    RevealAll,
+    HideAll,
+    TaskSolution,
+    StudyPdf,
+}
+
+pub(super) struct Info {
+    pub icon: &'static str,
+    pub label: &'static str,
+    /// What is still missing; `Some` shows the command grayed out.
+    pub planned: Option<&'static str>,
+    /// With a label in a wide window.
+    pub labeled: bool,
+    /// Opens a menu instead of acting immediately.
+    pub menu: bool,
+}
+
+impl Cmd {
+    pub(super) fn info(self) -> Info {
+        let (icon, label, planned, labeled, menu) = match self {
+            Self::Undo => ("r_undo", "Rückgängig", None, false, false),
+            Self::Redo => ("r_redo", "Wiederholen", None, false, false),
+            Self::Hand => ("r_hand", "Handwerkzeug", None, false, false),
+            Self::Lasso => ("r_lasso", "Lasso", None, false, false),
+            Self::Text => ("r_text", "Text", None, false, false),
+            Self::Search => ("r_search", "Im Heft suchen", None, false, false),
+            Self::Split => ("r_split", "Zweites Heft daneben", None, false, true),
+            Self::Full => (
+                "r_full",
+                "Vollansicht",
+                Some("Blendet den Kopf aus, die Stifte bleiben schwebend erreichbar (F14)"),
+                false,
+                false,
+            ),
+            Self::Share => ("r_share", "Teilen und exportieren", None, false, false),
+            Self::Settings => ("r_gear", "Einstellungen", None, false, false),
+            Self::Shapes => ("r_shapes", "Formen", None, true, true),
+            Self::Ruler => ("r_ruler", "Lineal", None, false, false),
+            Self::Hold => ("r_hold", "Zeichnen und Halten", None, false, false),
+            Self::Math => ("r_math", "Mathe-Modus", None, false, false),
+            Self::Snap => ("r_snap", "Einrasten", None, false, false),
+            Self::Stylus => ("r_touch", "Nur der Stift zeichnet", None, false, false),
+            Self::Image => ("r_image", "Bild", None, true, false),
+            Self::PdfPages => ("r_pdf", "PDF-Seiten", None, true, false),
+            Self::PdfClip => ("r_pdfclip", "PDF-Ausschnitt", None, true, false),
+            Self::Snip => ("r_snip", "Rahmen kopieren", None, true, false),
+            Self::PdfText => ("r_pdftext", "PDF-Text", None, true, false),
+            Self::PdfSelect => ("m_ibeam", "Text markieren", None, true, false),
+            Self::Comment => ("r_comment", "Kommentar", None, true, false),
+            Self::Blocks => ("r_block", "Baustein", None, true, false),
+            Self::Table => ("r_table", "Tabelle", None, true, true),
+            Self::Diagram => ("r_diagram", "Diagramm", None, true, false),
+            Self::Link => (
+                "r_link",
+                "Link",
+                Some("Link als eigenes Objekt, im Textfeld gibt es Links schon"),
+                true,
+                false,
+            ),
+            Self::Clipboard => (
+                "r_paste",
+                "Zwischenablage",
+                Some("Bilder und Text aus anderen Programmen einfügen (F13)"),
+                true,
+                false,
+            ),
+            Self::Code => (
+                "r_code",
+                "Code",
+                Some("Verknüpfter Code-Ausschnitt (F21)"),
+                true,
+                false,
+            ),
+            Self::Format => ("r_format", "Format", None, true, true),
+            Self::Paper => ("r_palette", "Papierfarbe", None, true, true),
+            Self::AddPage => ("r_addpage", "Neue Seite", None, true, false),
+            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", None, false, false),
+            Self::DupPage => ("r_dup", "Seite duplizieren", None, false, false),
+            Self::DelPage => ("r_del", "Seite löschen", None, false, false),
+            Self::PageUp => ("r_up", "Seite nach oben", None, false, false),
+            Self::PageDown => ("r_down", "Seite nach unten", None, false, false),
+            Self::Overview => ("r_grid", "Seitenübersicht", None, false, false),
+            Self::Sidebar => ("r_side", "Seitenleiste", None, false, false),
+            Self::ViewMode => ("r_flip", "Blättern oder Scrollen", None, false, false),
+            Self::Fit => ("r_fit", "Seite einpassen", None, false, false),
+            Self::Comments => ("r_eye", "Kommentare anzeigen", None, false, false),
+            Self::Origin => ("r_home", "Zum Ursprung", None, true, false),
+            Self::ShowAll => ("r_content", "Inhalt anzeigen", None, true, false),
+            Self::EndlessMode => ("r_endless", "Endlos-Modus", None, true, true),
+            Self::OutFrame => (
+                "r_frame",
+                "Ausgaberahmen",
+                Some("Ausgaberahmen der Endlosfläche bearbeiten (F12)"),
+                true,
+                false,
+            ),
+            Self::Cover => ("r_tape", "Abdecken", None, true, false),
+            Self::StudyMode => ("r_study", "Lernmodus", None, true, false),
+            Self::RevealPage => ("r_eye", "Seite aufdecken", None, true, false),
+            Self::RevealAll => ("r_eye", "Heft aufdecken", None, true, false),
+            Self::HideAll => ("r_tape", "Alles zudecken", None, true, false),
+            Self::TaskSolution => ("r_task", "Aufgabe einfügen", None, true, false),
+            Self::StudyPdf => (
+                "r_pdf",
+                "PDF mit Abdeckungen",
+                Some("PDF-Ausgabe mit Abdeckungen"),
+                true,
+                false,
+            ),
+        };
+        Info {
+            icon,
+            label,
+            planned,
+            labeled,
+            menu,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Item {
+    Cmd(Cmd),
+    Pens,
+    Background,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PropsTarget {
+    New,
+    Preset(usize),
+    Current,
+}
+
+struct PenProps {
+    target: PropsTarget,
+    draft: Preset,
+    anchor: Rect,
+    message: Option<String>,
+    id: u64,
+    /// Open color picker ("+" next to the colors).
+    mixer: Option<crate::color_picker::ColorPicker>,
+}
+
+#[derive(Default)]
+pub(super) struct RibbonState {
+    art: PenArt,
+    props: Option<PenProps>,
+    props_seq: u64,
+    /// Dragged pen (index in the set).
+    drag: Option<usize>,
+}
+
+/// Widths of a group for fitting.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GroupWidth {
+    pub labeled: f32,
+    pub compact: f32,
+    pub pens: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct RowFit {
+    /// Groups from this index on have no label.
+    pub compact_from: usize,
+    pub pens: usize,
+    pub shown: usize,
+}
+
+/// Fits the groups into `avail`: first the rear groups lose their labels, then pens are
+/// trimmed (at least three), then groups move from the back into the overflow. The pen group stays.
+pub(super) fn fit_groups(groups: &[GroupWidth], avail: f32, pens_total: usize) -> RowFit {
+    let total = |compact_from: usize, pens: usize, shown: usize| -> f32 {
+        let mut w = 0.0;
+        for (i, g) in groups[..shown].iter().enumerate() {
+            if i > 0 {
+                w += SEP;
+            }
+            w += if i >= compact_from {
+                g.compact
+            } else {
+                g.labeled
+            };
+            if g.pens {
+                w += pens as f32 * CELL;
+                if pens < pens_total {
+                    w += PEN_MORE;
+                }
+            }
+        }
+        if shown < groups.len() {
+            w += SEP + BTN;
+        }
+        w
+    };
+    let n = groups.len();
+    for compact_from in (0..=n).rev() {
+        if total(compact_from, pens_total, n) <= avail {
+            return RowFit {
+                compact_from,
+                pens: pens_total,
+                shown: n,
+            };
+        }
+    }
+    let mut pens = pens_total;
+    let min_pens = pens_total.min(3);
+    while pens > min_pens && total(0, pens, n) > avail {
+        pens -= 1;
+    }
+    let keep = usize::from(groups.first().is_some_and(|g| g.pens));
+    let mut shown = n;
+    while shown > keep && total(0, pens, shown) > avail {
+        shown -= 1;
+    }
+    RowFit {
+        compact_from: 0,
+        pens,
+        shown,
+    }
+}
+
+/// Visible pens: the first `count`; the active one always stays included (it replaces the last).
+pub(super) fn visible_pens(total: usize, count: usize, active: Option<usize>) -> Vec<usize> {
+    let mut shown: Vec<usize> = (0..count.min(total)).collect();
+    if let Some(a) = active
+        && a < total
+        && !shown.contains(&a)
+        && let Some(last) = shown.last_mut()
+    {
+        *last = a;
+    }
+    shown
+}
+
+fn bottom_round(r: u8) -> CornerRadius {
+    CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw: r,
+        se: r,
+    }
+}
+
+impl Editor {
+    fn ribbon_groups(&self) -> Vec<Vec<Item>> {
+        use Cmd::*;
+        let cmds = |list: &[Cmd]| list.iter().map(|&c| Item::Cmd(c)).collect::<Vec<_>>();
+        let a = self.active();
+        match self.ribbon {
+            Ribbon::Draw => vec![
+                vec![Item::Pens],
+                cmds(&[Shapes, Ruler, Snap]),
+                cmds(&[Hold, Math, Stylus]),
+            ],
+            Ribbon::Insert => vec![
+                cmds(&[Image, PdfPages, PdfClip, Snip, PdfText, PdfSelect]),
+                cmds(&[Comment, Blocks]),
+                cmds(&[Table, Diagram, Link, Clipboard, Code]),
+            ],
+            Ribbon::Page if a.is_endless_page() => vec![
+                vec![Item::Background, Item::Cmd(Paper)],
+                cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
+                cmds(&[Comments]),
+            ],
+            Ribbon::Page => {
+                let mut view = Vec::new();
+                if a.scroll_possible() {
+                    view.push(ViewMode);
+                }
+                view.extend([Fit, Comments]);
+                vec![
+                    vec![Item::Background, Item::Cmd(Paper), Item::Cmd(Format)],
+                    cmds(&[
+                        AddPage,
+                        PageFromTemplate,
+                        DupPage,
+                        DelPage,
+                        PageUp,
+                        PageDown,
+                    ]),
+                    cmds(&[Overview, Sidebar]),
+                    cmds(&view),
+                ]
+            }
+            Ribbon::Study => vec![
+                cmds(&[Cover, StudyMode]),
+                cmds(&[RevealPage, RevealAll, HideAll]),
+                cmds(&[TaskSolution, StudyPdf]),
+            ],
+        }
+    }
+
+    fn cmd_enabled(&self, cmd: Cmd) -> bool {
+        let a = self.active();
+        match cmd {
+            Cmd::Undo => a.can_undo(),
+            Cmd::Redo => a.can_redo(),
+            Cmd::PdfClip => a.has_pdf_text_source(),
+            Cmd::PdfText => a.has_pdf_text_source(),
+            Cmd::PdfSelect => a.has_pdf_pages(),
+            Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
+            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
+            Cmd::DelPage => a.can_add_paper_pages() && a.file.meta.pages.len() > 1,
+            Cmd::PageUp => a.page > 0,
+            Cmd::PageDown => a.page + 1 < a.file.meta.pages.len(),
+            Cmd::Overview | Cmd::Sidebar => a.has_page_navigation(),
+            Cmd::RevealPage | Cmd::RevealAll | Cmd::HideAll => a.study.state.active,
+            _ => true,
+        }
+    }
+
+    /// Table: create a new one as Excel or CSV, or link an existing file.
+    fn table_items(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if ui.button("Neue Excel-Tabelle …").clicked() {
+            self.active_mut().new_table(&ctx, "xlsx");
+            ui.close();
+        }
+        if ui.button("Neue CSV-Tabelle …").clicked() {
+            self.active_mut().new_table(&ctx, "csv");
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Vorhandene Datei verknüpfen …").clicked() {
+            let _ = self.active_mut().pick_table(&ctx);
+            ui.close();
+        }
+    }
+
+    fn cmd_pressed(&self, cmd: Cmd) -> bool {
+        let a = self.active();
+        match cmd {
+            Cmd::Hand => self.tool == Tool::Hand,
+            Cmd::Lasso => self.tool == Tool::Lasso,
+            Cmd::Text => self.tool == Tool::Text,
+            Cmd::Shapes => self.tool == Tool::Shape,
+            Cmd::Ruler => a.ruler.is_some(),
+            Cmd::Hold => self.shape_recognition,
+            Cmd::Math => self.math_mode,
+            Cmd::Snap => self.snap_enabled,
+            Cmd::Stylus => self.stylus_only,
+            Cmd::Sidebar => self.show_pages,
+            Cmd::Comments => a.show_comments,
+            Cmd::Cover => a.study.covering,
+            Cmd::StudyMode => a.study.state.active,
+            Cmd::Split => self.split.editor.is_some(),
+            Cmd::Snip => self.clip_mode != super::quick_clip::ClipMode::Off,
+            Cmd::PdfSelect => a.pdf_text_mode,
+            _ => false,
+        }
+    }
+
+    /// Executes a command. Menu commands open their menu separately.
+    fn run_cmd(&mut self, cmd: Cmd, ctx: &egui::Context) -> Option<EdAction> {
+        let info = cmd.info();
+        if let Some(note) = info.planned {
+            return Some(EdAction::Toast(format!(
+                "{}: kommt noch. {note}.",
+                info.label
+            )));
+        }
+        let result: Result<Option<EdAction>, String> = match cmd {
+            Cmd::Undo => {
+                self.active_mut().do_undo();
+                Ok(None)
+            }
+            Cmd::Redo => {
+                self.active_mut().do_redo();
+                Ok(None)
+            }
+            Cmd::Hand => {
+                self.select_tool(Tool::Hand);
+                Ok(None)
+            }
+            Cmd::Lasso => {
+                self.select_tool(Tool::Lasso);
+                Ok(None)
+            }
+            Cmd::Text => {
+                self.select_tool(Tool::Text);
+                Ok(None)
+            }
+            Cmd::Search => {
+                self.begin_search();
+                Ok(None)
+            }
+            Cmd::Settings => Ok(Some(EdAction::Settings)),
+            Cmd::Share => Ok(Some(EdAction::ExportPdf)),
+            Cmd::Ruler => {
+                self.active_mut().toggle_ruler();
+                Ok(None)
+            }
+            Cmd::Hold => Ok(Some(EdAction::ShapeRecognition(!self.shape_recognition))),
+            Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
+            Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
+            Cmd::Stylus => Ok(Some(EdAction::StylusOnly(!self.stylus_only))),
+            Cmd::Diagram => {
+                self.active_mut().begin_diagram();
+                Ok(None)
+            }
+            Cmd::Image => self.active_mut().pick_image(ctx).map(|()| None),
+            Cmd::Table => self.active_mut().pick_table(ctx).map(|()| None),
+            Cmd::PdfPages => self.active_mut().pick_pdf(ctx).map(|()| None),
+            Cmd::PdfClip => self.begin_pdf_clip().map(|()| None),
+            Cmd::Snip => {
+                use super::quick_clip::ClipMode;
+                let next = if self.clip_mode == ClipMode::Off {
+                    ClipMode::Once
+                } else {
+                    ClipMode::Off
+                };
+                self.set_clip_mode(next);
+                Ok(None)
+            }
+            Cmd::PdfText => self.active_mut().extract_pdf_text().map(|()| None),
+            Cmd::PdfSelect => {
+                self.active_mut().toggle_pdf_text_mode();
+                Ok(None)
+            }
+            Cmd::Comment => {
+                self.active_mut().add_comment_at_center();
+                Ok(None)
+            }
+            Cmd::Blocks => Ok(Some(EdAction::BlockGallery)),
+            Cmd::TaskSolution => Ok(Some(EdAction::TaskPicker)),
+            Cmd::AddPage => {
+                // Below the current page like the legacy Android app; `add_page` flips there.
+                self.active_mut().add_page();
+                Ok(None)
+            }
+            Cmd::PageFromTemplate => {
+                self.active_mut().open_insert_dialog();
+                Ok(None)
+            }
+            Cmd::DupPage => {
+                self.active_mut().duplicate_page();
+                Ok(None)
+            }
+            Cmd::DelPage => {
+                self.delete_page_prompt = true;
+                Ok(None)
+            }
+            Cmd::PageUp => {
+                self.active_mut().move_page(-1);
+                Ok(None)
+            }
+            Cmd::PageDown => {
+                self.active_mut().move_page(1);
+                Ok(None)
+            }
+            Cmd::Overview => {
+                self.active_mut().media.overview = true;
+                Ok(None)
+            }
+            Cmd::Sidebar => {
+                self.show_pages = !self.show_pages;
+                Ok(None)
+            }
+            Cmd::ViewMode => {
+                let scroll = !self.scroll_pages;
+                self.scroll_pages = scroll;
+                if let Some(right) = &mut self.split.editor {
+                    right.scroll_pages = scroll;
+                }
+                Ok(Some(EdAction::PageView(scroll)))
+            }
+            Cmd::Fit | Cmd::Origin => {
+                self.active_mut().fit_pending = true;
+                Ok(None)
+            }
+            Cmd::ShowAll => {
+                self.active_mut().fit_endless_content();
+                Ok(None)
+            }
+            Cmd::Comments => {
+                let a = self.active_mut();
+                let (visible, color) = (!a.show_comments, a.comment_color);
+                a.comment_preferences(visible, color);
+                Ok(None)
+            }
+            Cmd::Cover => {
+                self.active_mut().toggle_cover_tool();
+                Ok(None)
+            }
+            Cmd::StudyMode => {
+                let a = self.active_mut();
+                a.set_study_mode(!a.study.state.active);
+                Ok(None)
+            }
+            Cmd::RevealPage => {
+                self.active_mut()
+                    .study_action(study::Action::RevealPage(true));
+                Ok(None)
+            }
+            Cmd::RevealAll => {
+                self.active_mut()
+                    .study_action(study::Action::RevealNotebook(true));
+                Ok(None)
+            }
+            Cmd::HideAll => {
+                self.active_mut()
+                    .study_action(study::Action::RevealNotebook(false));
+                Ok(None)
+            }
+            // Menu commands and planned commands
+            _ => Ok(None),
+        };
+        result.unwrap_or_else(|error| Some(EdAction::Toast(error)))
+    }
+
+    /// Paper color of the current paper page.
+    pub(super) fn set_page_paper(&mut self, color: u32) -> Result<(), String> {
+        let id = self.page_ref().id.clone();
+        self.record_pages(&[]);
+        let changed =
+            match kritzel_core::page_template::set_paper(&mut self.file.meta, &id, Some(color)) {
+                Ok(changed) => changed,
+                Err(error) => {
+                    self.page_undo.pop();
+                    return Err(error);
+                }
+            };
+        if !changed {
+            self.page_undo.pop();
+        }
+        if changed {
+            self.dirty = true;
+            self.finished_page = None;
+            self.strip_cache.remove(&id);
+            self.invalidate_shapes();
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_page_template(&mut self, template: &str) -> Result<(), String> {
+        let a = self.active_mut();
+        let id = a.page_ref().id.clone();
+        a.record_pages(&[]);
+        let changed = match kritzel_core::page_template::set(&mut a.file.meta, &id, template) {
+            Ok(changed) => changed,
+            Err(error) => {
+                a.page_undo.pop();
+                return Err(error);
+            }
+        };
+        if !changed {
+            a.page_undo.pop();
+        }
+        if changed {
+            a.dirty = true;
+            a.finished_page = None;
+            a.invalidate_shapes();
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ Menu contents (direct and in the overflow)
+
+    fn split_items(&mut self, ui: &mut Ui) -> Option<EdAction> {
+        let mut act = None;
+        let open = self.split.editor.is_some();
+        if ui
+            .button(if open {
+                "Zweites Heft wechseln oder schliessen"
+            } else {
+                "Zweites Heft daneben öffnen"
+            })
+            .clicked()
+        {
+            act = Some(EdAction::Split);
+            ui.close();
+        }
+        if ui.button("PDF daneben öffnen …").clicked() {
+            act = Some(EdAction::SplitPdf);
+            ui.close();
+        }
+        act
+    }
+
+    fn format_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
+        let mut act = None;
+        for name in ["A4 hoch", "A4 quer", "A5 hoch", "A5 quer"] {
+            ui.add_enabled(
+                false,
+                egui::Button::new(egui::RichText::new(format!("{name} · kommt")).color(th.muted)),
+            )
+            .on_disabled_hover_text("Seitenformat je Seite umstellen kommt noch (F14).");
+        }
+        ui.separator();
+        let can = self.active().can_convert_to_endless();
+        if ui
+            .add_enabled(can, egui::Button::new("Zu Endlosblatt umstellen"))
+            .on_disabled_hover_text("Geht bei einer einzelnen Papierseite ohne PDF.")
+            .clicked()
+        {
+            let mode = self.endless_canvas_mode;
+            if let Err(error) = self.active_mut().convert_to_endless(mode) {
+                act = Some(EdAction::Toast(error));
+            }
+            ui.close();
+        }
+        act
+    }
+
+    fn endless_items(&mut self, ui: &mut Ui) {
+        use kritzel_core::endless::CanvasMode;
+        let current = self.active().canvas_override();
+        for (value, label) in [
+            (None, "App-Standard"),
+            (Some(CanvasMode::Free), "Alle Richtungen"),
+            (Some(CanvasMode::OneNote), "OneNote"),
+        ] {
+            if ui.selectable_label(current == value, label).clicked() {
+                self.active_mut().set_canvas_override(value);
+                ui.close();
+            }
+        }
+    }
+
+    fn shape_items(&mut self, ui: &mut Ui) {
+        for (choice, label) in ShapeChoice::ALL {
+            let name = match label {
+                "Line" => "Linie",
+                "Arrow" => "Pfeil",
+                "Double_arrow" => "Doppelpfeil",
+                "Rect" => "Rechteck",
+                "Ellipse" => "Ellipse",
+                "Triangle" => "Dreieck",
+                "Diamond" => "Raute",
+                _ => "Stern",
+            };
+            if ui
+                .selectable_label(
+                    self.tool == Tool::Shape && self.shape_choice == choice,
+                    name,
+                )
+                .clicked()
+            {
+                self.select_tool(Tool::Shape);
+                self.shape_choice = choice;
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Mathe").weak());
+        for (choice, name) in ShapeChoice::math() {
+            if ui
+                .selectable_label(
+                    self.tool == Tool::Shape && self.shape_choice == choice,
+                    name,
+                )
+                .on_hover_text("Rahmen ziehen; das Zeichen füllt ihn aus.")
+                .clicked()
+            {
+                self.select_tool(Tool::Shape);
+                self.shape_choice = choice;
+                ui.close();
+            }
+        }
+    }
+
+    /// Current template: on endless canvases from `endless.json`, otherwise from the paper page.
+    fn current_template(&mut self) -> String {
+        let a = self.active_mut();
+        if a.is_endless_page() {
+            a.endless_config().bg.clone()
+        } else {
+            a.page_ref().tpl.clone()
+        }
+    }
+
+    fn switch_template(&mut self, tpl: &str) -> Result<(), String> {
+        if self.active().is_endless_page() {
+            self.active_mut().set_endless_paper(Some(tpl), None)
+        } else {
+            self.set_page_template(tpl)
+        }
+    }
+
+    fn background_items(&mut self, ui: &mut Ui) -> Option<EdAction> {
+        let current = self.current_template();
+        let mut act = None;
+        for tpl in kritzel_core::page_template::TEMPLATES {
+            if ui
+                .selectable_label(current == tpl, kritzel_core::page_template::label(tpl))
+                .clicked()
+            {
+                if let Err(error) = self.switch_template(tpl) {
+                    act = Some(EdAction::Toast(error));
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        let other = !kritzel_core::page_template::TEMPLATES.contains(&current.as_str());
+        if ui.selectable_label(other, MORE_BACKGROUNDS).clicked() {
+            act = self.open_more_backgrounds().or(act);
+            ui.close();
+        }
+        act
+    }
+
+    fn paper_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
+        let current = {
+            let a = self.active_mut();
+            if a.is_endless_page() {
+                a.endless_config().paper
+            } else {
+                kritzel_core::page_template::paper(a.page_ref())
+            }
+        }
+        .unwrap_or(0xFF_FFFF);
+        let mut chosen = None;
+        ui.label(
+            egui::RichText::new("Papierfarbe")
+                .color(th.muted)
+                .size(11.0),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(4.0 * 32.0);
+            for (color, name) in kritzel_core::endless::PAPER_COLORS {
+                if view::paper_swatch(ui, color, current == color)
+                    .on_hover_text(name)
+                    .clicked()
+                {
+                    chosen = Some(color);
+                    ui.close();
+                }
+            }
+        });
+        ui.label(
+            egui::RichText::new("Auf dunklem Papier werden Linien und Punkte hell.")
+                .color(th.muted)
+                .size(11.0),
+        );
+        chosen.and_then(|color| {
+            let a = self.active_mut();
+            let result = if a.is_endless_page() {
+                a.set_endless_paper(None, Some(Some(color)))
+            } else {
+                a.set_page_paper(color)
+            };
+            result.err().map(EdAction::Toast)
+        })
+    }
+
+    // ------------------------------------------------------------ Drawing the row
+
+    fn label_width(ui: &Ui, text: &str) -> f32 {
+        ui.painter()
+            .layout_no_wrap(text.into(), font(12.5, W::Medium), Color32::WHITE)
+            .size()
+            .x
+    }
+
+    fn cmd_width(ui: &Ui, cmd: Cmd, labeled: bool) -> f32 {
+        let info = cmd.info();
+        let chevron = if info.menu { 12.0 } else { 0.0 };
+        if labeled && info.labeled {
+            8.0 + 20.0 + 7.0 + Self::label_width(ui, info.label) + 8.0 + chevron
+        } else {
+            BTN + chevron
+        }
+    }
+
+    fn background_width(ui: &Ui, labeled: bool) -> f32 {
+        let mut w = 6.0;
+        let labels = kritzel_core::page_template::TEMPLATES
+            .map(kritzel_core::page_template::label)
+            .into_iter()
+            .chain([MORE_BACKGROUNDS]);
+        for label in labels {
+            w += 2.0 + 7.0 + 13.0 + 7.0;
+            if labeled {
+                w += 6.0 + Self::label_width(ui, label);
+            }
+        }
+        w
+    }
+
+    fn pill_text(&self) -> String {
+        match self.tool {
+            Tool::Eraser => format!(
+                "{} {}",
+                if self.eraser_pixel { "Pixel" } else { "Strich" },
+                fmt_w(self.eraser_radius.round())
+            ),
+            Tool::Text => format!("Aa {}", fmt_w(self.text_size)),
+            _ => format!("{} pt", fmt_w(self.width())),
+        }
+    }
+
+    fn pill_width(&self, ui: &Ui) -> f32 {
+        8.0 + 13.0 + 7.0 + Self::label_width(ui, &self.pill_text()) + 9.0
+    }
+
+    fn item_width(&self, ui: &Ui, item: Item, labeled: bool) -> f32 {
+        match item {
+            Item::Cmd(cmd) => Self::cmd_width(ui, cmd, labeled),
+            Item::Background => Self::background_width(ui, labeled),
+            // Eraser, plus with set arrow, spacing and pill; the pens themselves are counted by `fit_groups`.
+            Item::Pens => CELL + 30.0 + 18.0 + 6.0 + self.pill_width(ui),
+        }
+    }
+
+    fn group_width(&self, ui: &Ui, group: &[Item], labeled: bool) -> f32 {
+        group
+            .iter()
+            .map(|&item| self.item_width(ui, item, labeled))
+            .sum::<f32>()
+            + GAP * group.len().saturating_sub(1) as f32
+    }
+
+    fn separator(ui: &Ui, x: f32, cy: f32, th: &Theme) -> f32 {
+        let sx = x + SEP / 2.0;
+        ui.painter().line_segment(
+            [pos2(sx, cy - 13.0), pos2(sx, cy + 13.0)],
+            Stroke::new(1.0, th.line2),
+        );
+        x + SEP
+    }
+
+    /// Ribbon button: icon, optional label and menu arrow, state pressed or planned.
+    fn cmd_button(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        cmd: Cmd,
+        labeled: bool,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> egui::Response {
+        let info = cmd.info();
+        let enabled = self.cmd_enabled(cmd);
+        let pressed = self.cmd_pressed(cmd);
+        let tip = match info.planned {
+            Some(note) => format!("{}: kommt noch. {note}.", info.label),
+            None => info.label.to_string(),
+        };
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let resp = ui
+            .interact(rect, ui.scope_id().with(("ribbon", cmd)), sense)
+            .on_hover_text(tip);
+        let p = ui.painter();
+        if enabled && pressed {
+            p.rect(
+                rect,
+                CornerRadius::same(7),
+                th.hover(),
+                Stroke::new(1.0, th.line2),
+                StrokeKind::Inside,
+            );
+        } else if enabled && resp.hovered() {
+            p.rect_filled(rect, CornerRadius::same(7), th.hover());
+        }
+        let fg = if !enabled {
+            th.ink.gamma_multiply(0.38)
+        } else if info.planned.is_some() {
+            th.muted.gamma_multiply(0.7)
+        } else {
+            th.ink
+        };
+        let icon = if cmd == Cmd::ViewMode {
+            if self.scroll_pages {
+                "r_scroll"
+            } else {
+                "r_flip"
+            }
+        } else {
+            info.icon
+        };
+        let cy = rect.center().y;
+        let show_label = labeled && info.labeled;
+        let ix = if show_label || info.menu {
+            rect.left() + 18.0
+        } else {
+            rect.center().x
+        };
+        icons.paint(p, pos2(ix, cy), 20.0, icon, fg);
+        if show_label {
+            p.text(
+                pos2(rect.left() + 35.0, cy),
+                Align2::LEFT_CENTER,
+                info.label,
+                font(12.5, W::Medium),
+                fg,
+            );
+        }
+        if info.menu {
+            icons.paint(
+                p,
+                pos2(rect.right() - 11.0, cy),
+                12.0,
+                "r_chev",
+                fg.gamma_multiply(0.8),
+            );
+        }
+        if info.planned.is_some() {
+            p.circle_filled(rect.right_top() + vec2(-6.0, 6.0), 2.5, th.acc);
+        }
+        resp
+    }
+
+    /// A button together with its menu or action.
+    fn ribbon_cmd(
+        &mut self,
+        ui: &mut Ui,
+        x: f32,
+        cy: f32,
+        cmd: Cmd,
+        labeled: bool,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> (f32, Option<EdAction>) {
+        let w = Self::cmd_width(ui, cmd, labeled);
+        let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(w, BTN));
+        let resp = self.cmd_button(ui, rect, cmd, labeled, th, icons);
+        let mut act = None;
+        match cmd {
+            Cmd::Shapes => {
+                if resp.clicked() {
+                    let open = !self.shape_menu;
+                    self.select_tool(Tool::Shape);
+                    self.shape_menu = open;
+                }
+                self.shape_popup(&resp, th);
+            }
+            Cmd::Split => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| act = self.split_items(ui));
+            }
+            // Share: small menu; "Als PDF exportieren …" (export as PDF) opens the export dialog.
+            Cmd::Share => {
+                egui::Popup::menu(&resp).app_menu().show(|ui| {
+                    if super::pointer::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "a_pictureAsPdf",
+                        "Als PDF exportieren …",
+                        "",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        act = Some(EdAction::ExportPdf);
+                        ui.close();
+                    }
+                    if super::pointer::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "mi_Share",
+                        "Seite als Bild teilen",
+                        "",
+                        true,
+                    )
+                    .on_hover_text("Kopiert die Seite als Bild in die Zwischenablage")
+                    .clicked()
+                    {
+                        act = Some(EdAction::SharePageImage);
+                        ui.close();
+                    }
+                });
+            }
+            Cmd::Format => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| act = self.format_items(ui, th));
+            }
+            Cmd::EndlessMode => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.endless_items(ui));
+            }
+            Cmd::Paper => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| act = self.paper_items(ui, th));
+            }
+            Cmd::Table => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.table_items(ui));
+            }
+            // Math: tapping switches it on, a long press (right-click) opens the choice of functions.
+            Cmd::Math => {
+                if resp.clicked() {
+                    act = self.run_cmd(cmd, ui.ctx());
+                }
+                egui::Popup::context_menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.math_menu_items(ui));
+            }
+            _ => {
+                if resp.clicked() {
+                    act = self.run_cmd(cmd, ui.ctx());
+                }
+            }
+        }
+        (x + w, act)
+    }
+
+    /// Four paper templates as a segment with a small sheet.
+    fn background_segment(
+        &mut self,
+        ui: &mut Ui,
+        x: f32,
+        cy: f32,
+        labeled: bool,
+        th: &Theme,
+    ) -> (f32, Option<EdAction>) {
+        let current = self.current_template();
+        let w = Self::background_width(ui, labeled);
+        let outer = Rect::from_min_size(pos2(x, cy - (BTN - 4.0) / 2.0), vec2(w, BTN - 4.0));
+        ui.painter()
+            .rect_filled(outer, CornerRadius::same(9), th.hover());
+        let mut bx = x + 3.0;
+        let mut act = None;
+        for tpl in kritzel_core::page_template::TEMPLATES {
+            let label = kritzel_core::page_template::label(tpl);
+            let bw = 7.0
+                + 13.0
+                + 7.0
+                + if labeled {
+                    6.0 + Self::label_width(ui, label)
+                } else {
+                    0.0
+                };
+            let rect =
+                Rect::from_min_size(pos2(bx, outer.top() + 2.0), vec2(bw, outer.height() - 4.0));
+            let resp = ui
+                .interact(rect, ui.scope_id().with(("ribbon_bg", tpl)), Sense::click())
+                .on_hover_text(format!("Hintergrund {label}"));
+            let on = current == tpl;
+            let p = ui.painter();
+            if on {
+                p.rect(
+                    rect,
+                    CornerRadius::same(7),
+                    th.surface,
+                    Stroke::new(1.0, th.line2),
+                    StrokeKind::Inside,
+                );
+            }
+            let fg = if on || resp.hovered() {
+                th.ink
+            } else {
+                th.muted
+            };
+            let paper = Rect::from_min_size(
+                pos2(rect.left() + 7.0, rect.center().y - 8.5),
+                vec2(13.0, 17.0),
+            );
+            p.rect(
+                paper,
+                CornerRadius::same(2),
+                Color32::WHITE,
+                Stroke::new(1.0, Color32::from_black_alpha(70)),
+                StrokeKind::Inside,
+            );
+            let ink = Color32::from_rgba_unmultiplied(20, 22, 26, 110);
+            match tpl {
+                "LINED" => {
+                    for i in 1..5 {
+                        let y = paper.top() + i as f32 * 3.4;
+                        p.line_segment(
+                            [pos2(paper.left() + 1.5, y), pos2(paper.right() - 1.5, y)],
+                            Stroke::new(0.8, ink),
+                        );
+                    }
+                }
+                "GRID" => {
+                    for i in 1..5 {
+                        let y = paper.top() + i as f32 * 3.4;
+                        p.line_segment(
+                            [pos2(paper.left() + 1.0, y), pos2(paper.right() - 1.0, y)],
+                            Stroke::new(0.6, ink),
+                        );
+                    }
+                    for i in 1..4 {
+                        let xx = paper.left() + i as f32 * 3.25;
+                        p.line_segment(
+                            [pos2(xx, paper.top() + 1.0), pos2(xx, paper.bottom() - 1.0)],
+                            Stroke::new(0.6, ink),
+                        );
+                    }
+                }
+                "DOTS" => {
+                    for i in 1..5 {
+                        for j in 1..4 {
+                            p.circle_filled(
+                                pos2(paper.left() + j as f32 * 3.25, paper.top() + i as f32 * 3.4),
+                                0.6,
+                                ink,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if labeled {
+                p.text(
+                    pos2(paper.right() + 6.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    font(12.0, W::Medium),
+                    fg,
+                );
+            }
+            if resp.clicked() {
+                if let Err(error) = self.switch_template(tpl) {
+                    act = Some(EdAction::Toast(error));
+                }
+            }
+            bx += bw + 2.0;
+        }
+        // "Weitere …" (more): all templates with paper color and spacing (`paper_picker`), chosen for a new template.
+        let more_w = 7.0
+            + 13.0
+            + 7.0
+            + if labeled {
+                6.0 + Self::label_width(ui, MORE_BACKGROUNDS)
+            } else {
+                0.0
+            };
+        let rect = Rect::from_min_size(
+            pos2(bx, outer.top() + 2.0),
+            vec2(more_w, outer.height() - 4.0),
+        );
+        let resp = ui
+            .interact(rect, ui.scope_id().with("ribbon_bg_more"), Sense::click())
+            .on_hover_text("Weitere Vorlagen, Papierfarbe und Abstand");
+        let on = !kritzel_core::page_template::TEMPLATES.contains(&current.as_str());
+        let p = ui.painter();
+        if on {
+            p.rect(
+                rect,
+                CornerRadius::same(7),
+                th.surface,
+                Stroke::new(1.0, th.line2),
+                StrokeKind::Inside,
+            );
+        }
+        let fg = if on || resp.hovered() {
+            th.ink
+        } else {
+            th.muted
+        };
+        let sheet = Rect::from_min_size(
+            pos2(rect.left() + 7.0, rect.center().y - 8.5),
+            vec2(13.0, 17.0),
+        );
+        p.rect(
+            sheet,
+            CornerRadius::same(2),
+            Color32::WHITE,
+            Stroke::new(1.0, Color32::from_black_alpha(70)),
+            StrokeKind::Inside,
+        );
+        for k in [-3.5_f32, 0.0, 3.5] {
+            p.circle_filled(
+                pos2(sheet.center().x + k, sheet.center().y),
+                1.1,
+                Color32::from_rgba_unmultiplied(20, 22, 26, 150),
+            );
+        }
+        if labeled {
+            p.text(
+                pos2(sheet.right() + 6.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                MORE_BACKGROUNDS,
+                font(12.0, W::Medium),
+                fg,
+            );
+        }
+        if resp.clicked() {
+            act = self.open_more_backgrounds().or(act);
+        }
+        (x + w, act)
+    }
+
+    /// Opens the template picker for the current page. Endless canvases only know the four basic templates.
+    fn open_more_backgrounds(&mut self) -> Option<EdAction> {
+        if self.active_mut().is_endless_page() {
+            return Some(EdAction::Toast(
+                "Weitere Vorlagen gibt es für Papierseiten. Endlosflächen haben Leer, Liniert, Kariert und Gepunktet."
+                    .into(),
+            ));
+        }
+        self.active_mut().open_background_dialog();
+        None
+    }
+
+    /// A cell with a hanging pen. When chosen it slides down, a little on hover.
+    #[allow(clippy::too_many_arguments)]
+    fn pen_cell(
+        ui: &mut Ui,
+        cell: Rect,
+        id: egui::Id,
+        on: bool,
+        tip: &str,
+        art: &mut PenArt,
+        kind: PenKind,
+        color: Color32,
+        width: f64,
+        th: &Theme,
+        sense: Sense,
+    ) -> egui::Response {
+        let resp = ui.interact(cell, id, sense).on_hover_text(tip);
+        let hovered = resp.hovered() || resp.dragged();
+        let target = if resp.dragged() {
+            9.0
+        } else if on {
+            7.0
+        } else if hovered {
+            2.0
+        } else {
+            0.0
+        };
+        let slide = ui
+            .ctx()
+            .animate_value_with_time(id.with("slide"), target, 0.13);
+        let p = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
+        let bg = Rect::from_min_max(
+            pos2(cell.left() + 1.0, cell.top()),
+            pos2(cell.right() - 1.0, cell.bottom() - 4.0),
+        );
+        if on {
+            p.rect(
+                bg,
+                bottom_round(8),
+                th.hover(),
+                Stroke::new(1.0, th.line2),
+                StrokeKind::Inside,
+            );
+        } else if hovered {
+            p.rect_filled(bg, bottom_round(8), th.hover());
+        }
+        art.paint(
+            &p,
+            cell.center().x,
+            cell.top() + slide,
+            1.0,
+            kind,
+            color,
+            width,
+            th.dark,
+        );
+        resp
+    }
+
+    fn preset_tip(preset: &Preset) -> String {
+        let kind = KINDS
+            .iter()
+            .find(|(k, _)| *k == preset.kind)
+            .map_or(preset.kind.as_str(), |(_, l)| l);
+        format!(
+            "{kind} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
+            fmt_w(preset.width)
+        )
+    }
+
+    fn active_preset(&self) -> Option<usize> {
+        if !matches!(self.tool, Tool::Pen(_)) {
+            return None;
+        }
+        let current = self.current_preset();
+        self.presets.iter().position(|p| p.matches(&current))
+    }
+
+    fn open_props(&mut self, target: PropsTarget, anchor: Rect) {
+        let draft = match target {
+            PropsTarget::Preset(i) if i < self.presets.len() => self.presets[i].clone(),
+            _ => self.current_preset(),
+        };
+        self.ribbon_state.props_seq += 1;
+        self.ribbon_state.props = Some(PenProps {
+            target,
+            draft,
+            anchor,
+            message: None,
+            id: self.ribbon_state.props_seq,
+            mixer: None,
+        });
+    }
+
+    /// Eraser, pens, plus with set arrow and pill for color and width.
+    fn pens_ui(
+        &mut self,
+        ui: &mut Ui,
+        mut x: f32,
+        row: Rect,
+        count: usize,
+        art: &mut PenArt,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> (f32, Option<EdAction>) {
+        let mut act = None;
+        let cy = row.center().y;
+        // Eraser
+        let cell = Rect::from_min_size(pos2(x, row.top()), vec2(CELL, row.height()));
+        let on = self.tool == Tool::Eraser;
+        let tip = format!(
+            "Radierer · {}. Nochmal tippen öffnet Modus und Grösse.",
+            if self.eraser_pixel {
+                "Pixel"
+            } else {
+                "ganzer Strich"
+            }
+        );
+        let resp = Self::pen_cell(
+            ui,
+            cell,
+            ui.scope_id().with("ribbon_eraser"),
+            on,
+            &tip,
+            art,
+            PenKind::Eraser {
+                strokes: !self.eraser_pixel,
+            },
+            ERASER_PAD,
+            1.0,
+            th,
+            Sense::click(),
+        );
+        if resp.clicked() {
+            if on {
+                self.width_anchor = cell.left_bottom();
+                self.width_menu = !self.width_menu;
+            } else {
+                self.select_tool(Tool::Eraser);
+            }
+        }
+        x += CELL;
+        // Pens
+        let active = self.active_preset();
+        let shown = visible_pens(self.presets.len(), count, active);
+        let props_for = self.ribbon_state.props.as_ref().map(|p| p.target);
+        let mut cells = Vec::with_capacity(shown.len());
+        let mut clicked = None;
+        let mut secondary = None;
+        for &index in &shown {
+            let preset = self.presets[index].clone();
+            let cell = Rect::from_min_size(pos2(x, row.top()), vec2(CELL, row.height()));
+            let id = ui.scope_id().with(("ribbon_pen", index));
+            let resp = Self::pen_cell(
+                ui,
+                cell,
+                id,
+                active == Some(index),
+                &Self::preset_tip(&preset),
+                art,
+                PenKind::from_preset(&preset.kind),
+                argb(preset.color as u32),
+                preset.width,
+                th,
+                Sense::click_and_drag(),
+            );
+            if resp.drag_started() {
+                self.ribbon_state.drag = Some(index);
+            }
+            if resp.drag_stopped() {
+                self.ribbon_state.drag = None;
+            }
+            if resp.clicked() {
+                clicked = Some((index, cell));
+            }
+            if resp.secondary_clicked() || resp.long_touched() {
+                secondary = Some((index, cell));
+            }
+            cells.push((index, cell));
+            x += CELL;
+        }
+        // Dragging reorders within the visible pens.
+        if let Some(from) = self.ribbon_state.drag
+            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+            && let Some(&(to, _)) = cells
+                .iter()
+                .find(|(_, c)| pos.x >= c.left() && pos.x < c.right())
+            && to != from
+        {
+            self.edit_presets(Command::Move(from, to));
+            self.ribbon_state.drag = Some(to);
+            self.ribbon_state.props = None;
+        }
+        if !ui.input(|i| i.pointer.any_down()) {
+            self.ribbon_state.drag = None;
+        }
+        if let Some((index, cell)) = clicked {
+            if active == Some(index) {
+                if props_for == Some(PropsTarget::Preset(index)) {
+                    self.ribbon_state.props = None;
+                } else {
+                    self.open_props(PropsTarget::Preset(index), cell);
+                }
+            } else {
+                self.ribbon_state.props = None;
+                self.apply_preset(self.presets[index].clone());
+            }
+        }
+        if let Some((index, cell)) = secondary {
+            self.apply_preset(self.presets[index].clone());
+            self.open_props(PropsTarget::Preset(index), cell);
+        }
+        // More pens, if not all have room
+        if shown.len() < self.presets.len() {
+            let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(PEN_MORE, BTN));
+            let resp = ui
+                .interact(rect, ui.scope_id().with("ribbon_pen_more"), Sense::click())
+                .on_hover_text("Weitere Stifte");
+            if resp.hovered() {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(7), th.hover());
+            }
+            icons.paint(ui.painter(), rect.center(), 13.0, "r_chev", th.muted);
+            let hidden: Vec<usize> = (0..self.presets.len())
+                .filter(|i| !shown.contains(i))
+                .collect();
+            let mut chosen = None;
+            egui::Popup::menu(&resp).app_menu().show(|ui| {
+                ui.label(
+                    egui::RichText::new("Weitere Stifte")
+                        .color(th.muted)
+                        .size(11.0),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.set_max_width(CELL * 6.0);
+                    for &index in &hidden {
+                        let preset = &self.presets[index];
+                        let (cell, resp) = ui.allocate_exact_size(vec2(CELL, 46.0), Sense::click());
+                        let resp = resp.on_hover_text(Self::preset_tip(preset));
+                        let p = ui.painter().with_clip_rect(cell);
+                        if resp.hovered() {
+                            p.rect_filled(cell, bottom_round(8), th.hover());
+                        }
+                        art.paint(
+                            &p,
+                            cell.center().x,
+                            cell.top(),
+                            1.0,
+                            PenKind::from_preset(&preset.kind),
+                            argb(preset.color as u32),
+                            preset.width,
+                            th.dark,
+                        );
+                        if resp.clicked() {
+                            chosen = Some(index);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(index) = chosen {
+                self.apply_preset(self.presets[index].clone());
+            }
+            x += PEN_MORE;
+        }
+        // Plus and set arrow
+        let full = self.presets.len() >= 16;
+        let plus = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(30.0, BTN));
+        let resp = ui
+            .interact(
+                plus,
+                ui.scope_id().with("ribbon_pen_add"),
+                if full { Sense::hover() } else { Sense::click() },
+            )
+            .on_hover_text(if full {
+                "Dieses Set ist voll (16 Stifte)."
+            } else {
+                "Neuer Stift"
+            });
+        if resp.hovered() && !full {
+            ui.painter().rect_filled(
+                plus,
+                CornerRadius {
+                    nw: 7,
+                    sw: 7,
+                    ne: 0,
+                    se: 0,
+                },
+                th.hover(),
+            );
+        }
+        icons.paint(
+            ui.painter(),
+            plus.center(),
+            22.0,
+            "r_plus",
+            if full {
+                th.add.gamma_multiply(0.35)
+            } else {
+                th.add
+            },
+        );
+        if resp.clicked() {
+            if props_for == Some(PropsTarget::New) {
+                self.ribbon_state.props = None;
+            } else {
+                self.open_props(PropsTarget::New, plus);
+            }
+        }
+        let sets = Rect::from_min_size(pos2(plus.right(), cy - BTN / 2.0), vec2(18.0, BTN));
+        let resp = ui
+            .interact(sets, ui.scope_id().with("ribbon_pen_sets"), Sense::click())
+            .on_hover_text("Stift-Sets");
+        if resp.hovered() {
+            ui.painter().rect_filled(
+                sets,
+                CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: 7,
+                    se: 7,
+                },
+                th.hover(),
+            );
+        }
+        icons.paint(ui.painter(), sets.center(), 12.0, "r_chev", th.muted);
+        // The same menu as at the star of the classic view (`editor_pen_sets.rs`).
+        egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .app_menu()
+            .show(|ui| {
+                if let Some(action) = self.pen_sets_menu(ui, th) {
+                    self.pending_action = Some(action);
+                }
+            });
+        x = sets.right() + 6.0;
+        // Pill for color and width
+        let text = self.pill_text();
+        let pill = Rect::from_min_size(pos2(x, cy - 15.0), vec2(self.pill_width(ui), 30.0));
+        let resp = ui
+            .interact(pill, ui.scope_id().with("ribbon_pill"), Sense::click())
+            .on_hover_text(match self.tool {
+                Tool::Eraser => "Radierer: Modus und Grösse",
+                Tool::Text => "Schrift und Grösse",
+                _ => "Farbe und Dicke des aktiven Stifts",
+            });
+        ui.painter().rect_filled(
+            pill,
+            CornerRadius::same(9),
+            if resp.hovered() { th.line2 } else { th.hover() },
+        );
+        let dot = pos2(pill.left() + 8.0 + 6.5, cy);
+        let dot_color = if self.tool == Tool::Eraser {
+            ERASER_PAD
+        } else {
+            argb(self.color())
+        };
+        ui.painter().circle_filled(dot, 6.5, dot_color);
+        ui.painter()
+            .circle_stroke(dot, 6.5, Stroke::new(1.0, th.line2));
+        ui.painter().text(
+            pos2(dot.x + 6.5 + 7.0, cy),
+            Align2::LEFT_CENTER,
+            text,
+            font(12.5, W::Semi),
+            th.ink,
+        );
+        if resp.clicked() {
+            match self.tool {
+                Tool::Eraser | Tool::Text => {
+                    self.width_anchor = pill.left_bottom();
+                    self.width_menu = !self.width_menu;
+                }
+                _ => {
+                    let target = self
+                        .presets
+                        .iter()
+                        .position(|p| p.matches(&self.current_preset()))
+                        .map_or(PropsTarget::Current, PropsTarget::Preset);
+                    if props_for == Some(target) {
+                        self.ribbon_state.props = None;
+                    } else {
+                        self.open_props(target, pill);
+                    }
+                }
+            }
+        }
+        if let Some(message) = self.pending_toast.take() {
+            act = Some(EdAction::Toast(message));
+        }
+        (pill.right(), act)
+    }
+
+    /// Properties of a pen: kind, color, width. "+" creates a new one, tapping again edits it.
+    fn pen_props_ui(&mut self, ui: &Ui, th: &Theme, art: &mut PenArt) {
+        let Some(mut props) = self.ribbon_state.props.take() else {
+            return;
+        };
+        if let PropsTarget::Preset(i) = props.target
+            && i >= self.presets.len()
+        {
+            return;
+        }
+        let mut open = true;
+        let mut changed = false;
+        let mut close = false;
+        enum Click {
+            Add,
+            Remove,
+            Move(isize),
+        }
+        let mut click = None;
+        let title = match props.target {
+            PropsTarget::New => "Neuer Stift",
+            PropsTarget::Preset(_) => "Stift bearbeiten",
+            PropsTarget::Current => "Aktueller Stift",
+        };
+        let palette = self.palette.clone();
+        let choices = self.palette_choices.clone();
+        let current_palette = self.palette_index;
+        let mut palette_pick = None;
+        let mut mixed = None;
+        let count = self.presets.len();
+        egui::Popup::new(
+            egui::Id::unique(("kritzel_pen_props", props.id)),
+            ui.ctx().clone(),
+            props.anchor,
+            ui.layer_id(),
+        )
+        .open_bool(&mut open)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .gap(4.0)
+        .show(|ui| {
+            ui.set_width(312.0);
+            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            let d = &mut props.draft;
+            let kind = PenKind::from_preset(&d.kind);
+            // Header with preview
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(48.0, 62.0), Sense::hover());
+                let p = ui.painter().with_clip_rect(r);
+                p.rect(
+                    r,
+                    bottom_round(10),
+                    th.toolbar,
+                    Stroke::new(1.0, th.line),
+                    StrokeKind::Inside,
+                );
+                art.paint(
+                    &p,
+                    r.center().x,
+                    r.top(),
+                    1.3,
+                    kind,
+                    argb(d.color as u32),
+                    d.width,
+                    th.dark,
+                );
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(title).font(font(14.0, W::Semi)));
+                    let mut name = String::new();
+                    ui.add_enabled(
+                        false,
+                        egui::TextEdit::singleline(&mut name)
+                            .hint_text("Name · folgt später")
+                            .desired_width(230.0),
+                    );
+                });
+            });
+            // Kind (two rows: four pens from the legacy Android app, the others below)
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                ui.set_max_width(304.0);
+                for (k, label) in KINDS {
+                    let (r, resp) = ui.allocate_exact_size(vec2(74.0, 60.0), Sense::click());
+                    let on = d.kind == k;
+                    let p = ui.painter().with_clip_rect(r);
+                    if on {
+                        p.rect_filled(r, bottom_round(8), th.accc);
+                    } else if resp.hovered() {
+                        p.rect_filled(r, bottom_round(8), th.hover());
+                    }
+                    art.paint(
+                        &p,
+                        r.center().x,
+                        r.top() - 4.0,
+                        0.85,
+                        PenKind::from_preset(k),
+                        argb(d.color as u32),
+                        1.0,
+                        th.dark,
+                    );
+                    p.text(
+                        pos2(r.center().x, r.bottom() - 8.0),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font(10.5, if on { W::Semi } else { W::Medium }),
+                        if on { th.ink } else { th.muted },
+                    );
+                    if resp.clicked() && !on {
+                        let was_marker = d.kind == "HIGHLIGHTER";
+                        d.kind = k.into();
+                        if was_marker != (k == "HIGHLIGHTER") {
+                            d.width = if k == "HIGHLIGHTER" { 14.0 } else { 1.0 };
+                        }
+                        changed = true;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("FARBE")
+                        .color(th.muted)
+                        .font(font(10.5, W::Semi)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Switch palette like the legacy Android app (palette icon in the pen menu).
+                    let name = choices
+                        .iter()
+                        .find(|(i, ..)| *i == current_palette)
+                        .map_or("Palette", |(_, name, _)| name.as_str());
+                    egui::ComboBox::from_id_salt(("pen_props_palette", props.id))
+                        .width(170.0)
+                        .selected_text(name)
+                        .show_ui(ui, |ui| {
+                            for (index, name, _) in &choices {
+                                if ui
+                                    .selectable_label(*index == current_palette, name)
+                                    .clicked()
+                                {
+                                    palette_pick = Some(*index);
+                                }
+                            }
+                        });
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                for &c in &palette {
+                    let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                    let on = (d.color as u32 | 0xFF00_0000) == (c | 0xFF00_0000);
+                    ui.painter().circle_filled(r.center(), 11.0, argb(c));
+                    ui.painter().circle_stroke(
+                        r.center(),
+                        11.0,
+                        Stroke::new(1.0, Color32::from_gray(128).gamma_multiply(0.6)),
+                    );
+                    if on {
+                        ui.painter()
+                            .circle_stroke(r.center(), 13.5, Stroke::new(2.0, th.acc));
+                    }
+                    if resp.clicked() && !on {
+                        d.color = c as i32;
+                        changed = true;
+                    }
+                }
+                // "+": mix a custom color, with hex value.
+                let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                let open = props.mixer.is_some();
+                ui.painter().circle_stroke(
+                    r.center(),
+                    11.0,
+                    Stroke::new(1.0, if open { th.acc } else { th.line2 }),
+                );
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    "+",
+                    font(16.0, W::Medium),
+                    if open { th.acc } else { th.ink },
+                );
+                if resp
+                    .on_hover_text("Eigene Farbe mischen (mit Hex-Wert)")
+                    .clicked()
+                {
+                    props.mixer = match props.mixer {
+                        Some(_) => None,
+                        None => Some(crate::color_picker::ColorPicker::new(d.color as u32)),
+                    };
+                }
+            });
+            if let Some(picker) = &mut props.mixer {
+                let background = ui.visuals().window_fill;
+                picker.ui_on(ui, th, background);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Übernehmen")
+                        .on_hover_text("Als Farbe dieses Stifts und in die eigene Palette")
+                        .clicked()
+                    {
+                        mixed = Some(picker.color());
+                    }
+                });
+            }
+            ui.label(
+                egui::RichText::new("Eigene Paletten, Import und Export: Einstellungen → Farben.")
+                    .color(th.muted)
+                    .size(11.0),
+            );
+            ui.label(
+                egui::RichText::new("DICKE")
+                    .color(th.muted)
+                    .font(font(10.5, W::Semi)),
+            );
+            let steps: &[f64] = if d.kind == "HIGHLIGHTER" {
+                &MARKER_STEPS
+            } else {
+                &PEN_STEPS
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for &w in steps {
+                    let (r, resp) = ui.allocate_exact_size(vec2(29.0, 36.0), Sense::click());
+                    let on = (d.width - w).abs() < 0.05;
+                    if on {
+                        ui.painter().rect_filled(r, CornerRadius::same(7), th.accc);
+                    } else if resp.hovered() {
+                        ui.painter()
+                            .rect_filled(r, CornerRadius::same(7), th.hover());
+                    }
+                    let dot = if d.kind == "HIGHLIGHTER" {
+                        (w as f32 * 0.5).min(18.0)
+                    } else {
+                        (2.0 + w as f32 * 1.1).min(14.0)
+                    };
+                    let fg = if on { th.ink } else { th.muted };
+                    ui.painter()
+                        .circle_filled(pos2(r.center().x, r.top() + 12.0), dot / 2.0, fg);
+                    ui.painter().text(
+                        pos2(r.center().x, r.bottom() - 7.0),
+                        Align2::CENTER_CENTER,
+                        fmt_w(w),
+                        font(9.5, if on { W::Semi } else { W::Medium }),
+                        fg,
+                    );
+                    let resp = resp.on_hover_text(format!("{} pt", fmt_w(w)));
+                    if resp.clicked() && !on {
+                        d.width = w;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_enabled(
+                false,
+                egui::Label::new(
+                    egui::RichText::new("Deckkraft und Druckkurve · folgen später")
+                        .color(th.muted)
+                        .size(11.5),
+                ),
+            );
+            // Stroke preview
+            let (r, _) = ui.allocate_exact_size(vec2(304.0, 44.0), Sense::hover());
+            ui.painter().rect(
+                r,
+                CornerRadius::same(7),
+                Color32::WHITE,
+                Stroke::new(1.0, Color32::from_black_alpha(36)),
+                StrokeKind::Inside,
+            );
+            let marker = d.kind == "HIGHLIGHTER";
+            let color = if marker {
+                argb(d.color as u32).gamma_multiply(0.42)
+            } else {
+                argb(d.color as u32)
+            };
+            let pts: Vec<Pos2> = (0..=48)
+                .map(|i| {
+                    let t = i as f32 / 48.0;
+                    pos2(
+                        r.left() + 16.0 + t * (r.width() - 32.0),
+                        r.center().y + (t * 8.4).sin() * 10.0 * (1.0 - t * 0.35),
+                    )
+                })
+                .collect();
+            for (i, seg) in pts.windows(2).enumerate() {
+                let t = i as f32 / 48.0;
+                let pressure = match d.kind.as_str() {
+                    "FOUNTAIN" => 0.45 + 0.9 * (t * 5.2).sin().abs(),
+                    "PENCIL" => 0.7 + 0.4 * (t * 5.2).sin().abs(),
+                    "BRUSH" => 0.15 + 1.6 * (t * 3.1).sin().abs(),
+                    // Width according to the direction of the wave (nib edge at 40°).
+                    "CALLIGRAPHY" => 0.3 + 0.9 * ((t * 8.4).cos() * 0.6 + 0.64).abs().min(1.0),
+                    "CRAYON" => 1.5,
+                    _ => 1.0,
+                };
+                let w = (d.width as f32 * pressure).clamp(0.6, 22.0);
+                ui.painter()
+                    .line_segment([seg[0], seg[1]], Stroke::new(w, color));
+            }
+            if let Some(message) = &props.message {
+                ui.label(egui::RichText::new(message).color(th.err).size(12.0));
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                let primary = |text: &str| {
+                    egui::Button::new(egui::RichText::new(text).color(th.onacc).strong())
+                        .fill(th.acc)
+                };
+                match props.target {
+                    PropsTarget::New => {
+                        if ui.add(primary("In die Palette legen")).clicked() {
+                            click = Some(Click::Add);
+                        }
+                        if ui.button("Abbrechen").clicked() {
+                            close = true;
+                        }
+                    }
+                    PropsTarget::Current => {
+                        if ui.add(primary("Als Stift speichern")).clicked() {
+                            click = Some(Click::Add);
+                        }
+                        if ui.button("Fertig").clicked() {
+                            close = true;
+                        }
+                    }
+                    PropsTarget::Preset(i) => {
+                        if ui
+                            .add_enabled(
+                                count > 1,
+                                egui::Button::new(egui::RichText::new("Entfernen").color(th.err)),
+                            )
+                            .clicked()
+                        {
+                            click = Some(Click::Remove);
+                        }
+                        if ui
+                            .add_enabled(i > 0, egui::Button::new("◀"))
+                            .on_hover_text("Nach links")
+                            .clicked()
+                        {
+                            click = Some(Click::Move(-1));
+                        }
+                        if ui
+                            .add_enabled(i + 1 < count, egui::Button::new("▶"))
+                            .on_hover_text("Nach rechts")
+                            .clicked()
+                        {
+                            click = Some(Click::Move(1));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(primary("Fertig")).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                }
+            });
+        });
+        if let Some(index) = palette_pick {
+            self.choose_palette(index);
+        }
+        if let Some(color) = mixed {
+            let color = color | 0xFF00_0000;
+            props.draft.color = color as i32;
+            props.mixer = None;
+            self.pending_custom_color = Some(color);
+            changed = true;
+        }
+        if changed {
+            props.message = None;
+            match props.target {
+                PropsTarget::Preset(i) => {
+                    self.edit_presets(Command::Replace(i, props.draft.clone()));
+                    self.apply_preset(props.draft.clone());
+                }
+                PropsTarget::Current => self.apply_preset(props.draft.clone()),
+                PropsTarget::New => {}
+            }
+        }
+        match click {
+            Some(Click::Add) => {
+                if self.presets.len() >= 16 {
+                    props.message =
+                        Some("Dieses Set ist voll. Ein Set fasst bis zu 16 Stifte.".into());
+                } else if self.presets.iter().any(|p| p.matches(&props.draft)) {
+                    props.message = Some(
+                        "Diesen Stift gibt es schon im Set. Ändere Art, Farbe oder Dicke.".into(),
+                    );
+                } else {
+                    self.edit_presets(Command::Add(props.draft.clone()));
+                    self.apply_preset(props.draft.clone());
+                    self.pending_toast =
+                        Some("Stift liegt jetzt in der Palette. Ziehen sortiert ihn um.".into());
+                    close = true;
+                }
+            }
+            Some(Click::Remove) => {
+                if let PropsTarget::Preset(i) = props.target {
+                    self.edit_presets(Command::Remove(i));
+                }
+                close = true;
+            }
+            Some(Click::Move(step)) => {
+                if let PropsTarget::Preset(i) = props.target {
+                    let to = (i as isize + step).clamp(0, count as isize - 1) as usize;
+                    self.edit_presets(Command::Move(i, to));
+                    props.target = PropsTarget::Preset(to);
+                }
+            }
+            None => {}
+        }
+        if open && !close {
+            self.ribbon_state.props = Some(props);
+        }
+    }
+
+    /// Small active pen on the left while another section is chosen. Tapping leads back to the pens.
+    fn mini_pen(&mut self, ui: &mut Ui, x: f32, row: Rect, art: &mut PenArt, th: &Theme) -> f32 {
+        let preset = self.current_preset();
+        let cell = Rect::from_min_size(pos2(x, row.top()), vec2(32.0, row.height()));
+        let (kind, color, width) = if self.tool == Tool::Eraser {
+            (
+                PenKind::Eraser {
+                    strokes: !self.eraser_pixel,
+                },
+                ERASER_PAD,
+                1.0,
+            )
+        } else {
+            (
+                PenKind::from_preset(&preset.kind),
+                argb(preset.color as u32),
+                preset.width,
+            )
+        };
+        let resp = ui
+            .interact(cell, ui.scope_id().with("ribbon_mini_pen"), Sense::click())
+            .on_hover_text("Zurück zu den Stiften");
+        let p = ui.painter().with_clip_rect(cell);
+        if resp.hovered() {
+            p.rect_filled(
+                Rect::from_min_max(cell.min, pos2(cell.right(), cell.bottom() - 4.0)),
+                bottom_round(8),
+                th.hover(),
+            );
+        }
+        art.paint(
+            &p,
+            cell.center().x,
+            cell.top() + 4.0,
+            1.0,
+            kind,
+            color,
+            width,
+            th.dark,
+        );
+        if resp.clicked() {
+            self.ribbon = Ribbon::Draw;
+            if !matches!(self.tool, Tool::Pen(_) | Tool::Eraser) {
+                self.select_tool(Tool::Pen(self.shape_pen));
+            }
+        }
+        cell.right()
+    }
+
+    /// The whole ribbon.
+    pub(super) fn ribbon_bar(
+        &mut self,
+        ui: &mut Ui,
+        bar: Rect,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<EdAction> {
+        let mut act = None;
+        let mut art = std::mem::take(&mut self.ribbon_state.art);
+        {
+            let p = ui.painter();
+            p.rect_filled(bar, CornerRadius::ZERO, th.toolbar);
+            p.rect_filled(
+                Rect::from_min_size(bar.min, vec2(bar.width(), LINE)),
+                CornerRadius::ZERO,
+                self.tab_color.unwrap_or(th.acc),
+            );
+            p.line_segment(
+                [bar.left_bottom(), bar.right_bottom()],
+                Stroke::new(1.0, th.line2),
+            );
+        }
+        let row = Rect::from_min_max(
+            pos2(bar.left() + 4.0, bar.top() + LINE),
+            pos2(bar.right() - 4.0, bar.bottom()),
+        );
+        let cy = row.center().y;
+        let mut x = row.left();
+        fn take(a: Option<EdAction>, act: &mut Option<EdAction>) {
+            if a.is_some() {
+                *act = a;
+            }
+        }
+        // Left, always the same
+        for (i, group) in [
+            &[Cmd::Undo, Cmd::Redo][..],
+            &[Cmd::Hand, Cmd::Lasso, Cmd::Text][..],
+        ]
+        .iter()
+        .enumerate()
+        {
+            if i > 0 {
+                x = Self::separator(ui, x, cy, th);
+            }
+            for &cmd in *group {
+                let (nx, a) = self.ribbon_cmd(ui, x, cy, cmd, false, th, icons);
+                take(a, &mut act);
+                x = nx + GAP;
+            }
+        }
+        if self.ribbon != Ribbon::Draw {
+            x = Self::separator(ui, x, cy, th);
+            x = self.mini_pen(ui, x, row, &mut art, th);
+        }
+        x = Self::separator(ui, x, cy, th);
+        // Right, always the same; in the overflow when the window is narrow
+        let right_groups: [&[Cmd]; 2] = [
+            &[Cmd::Search, Cmd::Split, Cmd::Full],
+            &[Cmd::Share, Cmd::Settings],
+        ];
+        let collapse = bar.width() < COLLAPSE_RIGHT;
+        let right_w = if collapse {
+            0.0
+        } else {
+            SEP + right_groups
+                .iter()
+                .map(|g| g.len() as f32 * (BTN + GAP))
+                .sum::<f32>()
+                + SEP
+        };
+        let mid = Rect::from_min_max(
+            pos2(x, row.top()),
+            pos2(row.right() - right_w, row.bottom()),
+        );
+        let extra: Vec<Cmd> = if collapse {
+            right_groups
+                .iter()
+                .flat_map(|g| g.iter().copied())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let a = self.ribbon_middle(ui, mid, &extra, &mut art, th, icons);
+        take(a, &mut act);
+        if !collapse {
+            let mut rx = mid.right();
+            for group in right_groups {
+                rx = Self::separator(ui, rx, cy, th);
+                for &cmd in group {
+                    let (nx, a) = self.ribbon_cmd(ui, rx, cy, cmd, false, th, icons);
+                    take(a, &mut act);
+                    rx = nx + GAP;
+                }
+            }
+        }
+        self.pen_props_ui(ui, th, &mut art);
+        self.ribbon_state.art = art;
+        if let Some(message) = self.pending_toast.take() {
+            act = Some(EdAction::Toast(message));
+        }
+        act
+    }
+
+    fn ribbon_middle(
+        &mut self,
+        ui: &mut Ui,
+        mid: Rect,
+        extra: &[Cmd],
+        art: &mut PenArt,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<EdAction> {
+        let mut act = None;
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("ribbon_middle")
+                .max_rect(mid),
+        );
+        child.set_clip_rect(mid.intersect(ui.clip_rect()));
+        let ui = &mut child;
+        let groups = self.ribbon_groups();
+        let pens_total = if self.ribbon == Ribbon::Draw {
+            self.presets.len()
+        } else {
+            0
+        };
+        let widths: Vec<GroupWidth> = groups
+            .iter()
+            .map(|g| GroupWidth {
+                labeled: self.group_width(ui, g, true),
+                compact: self.group_width(ui, g, false),
+                pens: g.contains(&Item::Pens),
+            })
+            .collect();
+        let reserve = if extra.is_empty() { 0.0 } else { SEP + BTN };
+        let fit = fit_groups(&widths, mid.width() - reserve, pens_total);
+        let cy = mid.center().y;
+        let mut x = mid.left();
+        for (gi, group) in groups.iter().enumerate().take(fit.shown) {
+            if gi > 0 {
+                x = Self::separator(ui, x, cy, th);
+            }
+            let labeled = gi < fit.compact_from;
+            for (ii, &item) in group.iter().enumerate() {
+                if ii > 0 {
+                    x += GAP;
+                }
+                let (nx, a) = match item {
+                    Item::Cmd(cmd) => self.ribbon_cmd(ui, x, cy, cmd, labeled, th, icons),
+                    Item::Background => self.background_segment(ui, x, cy, labeled, th),
+                    Item::Pens => self.pens_ui(ui, x, mid, fit.pens, art, th, icons),
+                };
+                if a.is_some() {
+                    act = a;
+                }
+                x = nx;
+            }
+        }
+        let hidden: Vec<Item> = groups[fit.shown..].iter().flatten().copied().collect();
+        if !hidden.is_empty() || !extra.is_empty() {
+            x = Self::separator(ui, x, cy, th);
+            let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
+            let resp = ui
+                .interact(rect, ui.scope_id().with("ribbon_more"), Sense::click())
+                .on_hover_text("Weitere Befehle");
+            if resp.hovered() {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(7), th.hover());
+            }
+            icons.paint(ui.painter(), rect.center(), 20.0, "r_more", th.ink);
+            egui::Popup::menu(&resp).app_menu().show(|ui| {
+                for item in hidden
+                    .iter()
+                    .copied()
+                    .chain(extra.iter().map(|&c| Item::Cmd(c)))
+                {
+                    let a = self.overflow_entry(ui, item, th);
+                    if a.is_some() {
+                        act = a;
+                    }
+                }
+            });
+        }
+        act
+    }
+
+    fn overflow_entry(&mut self, ui: &mut Ui, item: Item, th: &Theme) -> Option<EdAction> {
+        let cmd = match item {
+            Item::Pens => return None,
+            Item::Background => {
+                let mut act = None;
+                ui.menu_button("Hintergrund", |ui| act = self.background_items(ui));
+                return act;
+            }
+            Item::Cmd(cmd) => cmd,
+        };
+        let info = cmd.info();
+        let mut act = None;
+        match cmd {
+            Cmd::Shapes => {
+                ui.menu_button(info.label, |ui| self.shape_items(ui));
+            }
+            Cmd::Split => {
+                ui.menu_button(info.label, |ui| act = self.split_items(ui));
+            }
+            Cmd::Format => {
+                ui.menu_button(info.label, |ui| act = self.format_items(ui, th));
+            }
+            Cmd::EndlessMode => {
+                ui.menu_button(info.label, |ui| self.endless_items(ui));
+            }
+            Cmd::Paper => {
+                ui.menu_button(info.label, |ui| act = self.paper_items(ui, th));
+            }
+            Cmd::Table => {
+                ui.menu_button(info.label, |ui| self.table_items(ui));
+            }
+            _ => {
+                let text = match info.planned {
+                    Some(_) => {
+                        egui::RichText::new(format!("{} · kommt", info.label)).color(th.muted)
+                    }
+                    None if self.cmd_pressed(cmd) => {
+                        egui::RichText::new(format!("✓ {}", info.label))
+                    }
+                    None => egui::RichText::new(info.label),
+                };
+                if ui
+                    .add_enabled(self.cmd_enabled(cmd), egui::Button::new(text))
+                    .clicked()
+                {
+                    act = self.run_cmd(cmd, ui.ctx());
+                    ui.close();
+                }
+            }
+        }
+        act
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pen::PenFrame;
+
+    fn frame(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> Option<EdAction> {
+        let mut icons = Icons::default();
+        let mut act = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                act = ed.editor_ui(
+                    ui,
+                    &Theme::DARK,
+                    &mut icons,
+                    &PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            },
+        );
+        out.textures_delta.clear();
+        act
+    }
+
+    fn click(ed: &mut Editor, ctx: &egui::Context, width: f32, pos: Pos2) -> Option<EdAction> {
+        frame(ed, ctx, width, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let act = frame(
+                ed,
+                ctx,
+                width,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+            );
+            if !pressed {
+                return act;
+            }
+        }
+        None
+    }
+
+    fn onenote_editor() -> (Editor, egui::Context) {
+        let mut ed = test_util::editor_pages(2, Tool::Hand);
+        ed.sync_favorites(&kritzel_core::settings::Settings::default());
+        ed.one_note_layout = true;
+        ed.show_pages = false;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        (ed, ctx)
+    }
+
+    /// Left edge of the section middle: undo, redo | hand, lasso, text |.
+    fn middle_left() -> f32 {
+        4.0 + 2.0 * (BTN + GAP) + SEP + 3.0 * (BTN + GAP) + SEP
+    }
+
+    #[test]
+    fn every_area_fits_every_window_width_without_touching_the_notebook() {
+        for width in [420.0, 820.0, 1100.0, 1440.0, 1920.0] {
+            for ribbon in Ribbon::ALL {
+                let (mut ed, ctx) = onenote_editor();
+                ed.ribbon = ribbon;
+                let before = ed.file.clone();
+                frame(&mut ed, &ctx, width, vec![]);
+                frame(&mut ed, &ctx, width, vec![]);
+                let canvas = ed.canvas_rect.unwrap();
+                assert_eq!(canvas.top(), BAR_HEIGHT, "{ribbon:?} {width}");
+                assert_eq!(canvas.left(), 0.0);
+                assert_eq!(ed.file, before);
+                assert!(!ed.dirty && ed.undo.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn tapping_a_pen_selects_it_and_tapping_it_again_opens_its_properties() {
+        let (mut ed, ctx) = onenote_editor();
+        frame(&mut ed, &ctx, 1440.0, vec![]);
+        let second = pos2(middle_left() + CELL + CELL * 1.5, LINE + 24.0);
+        click(&mut ed, &ctx, 1440.0, second);
+        assert!(ed.tool == Tool::Pen("FOUNTAIN"));
+        assert!(ed.current_preset().matches(&ed.presets[1]));
+        assert!(ed.ribbon_state.props.is_none());
+        click(&mut ed, &ctx, 1440.0, second);
+        let props = ed.ribbon_state.props.as_ref().expect("Eigenschaften offen");
+        assert_eq!(props.target, PropsTarget::Preset(1));
+        // Tapping again closes it.
+        click(&mut ed, &ctx, 1440.0, second);
+        assert!(ed.ribbon_state.props.is_none());
+        assert!(!ed.dirty);
+    }
+
+    #[test]
+    fn the_eraser_cell_selects_the_eraser_and_the_mini_pen_returns_to_drawing() {
+        let (mut ed, ctx) = onenote_editor();
+        frame(&mut ed, &ctx, 1440.0, vec![]);
+        click(
+            &mut ed,
+            &ctx,
+            1440.0,
+            pos2(middle_left() + CELL / 2.0, LINE + 24.0),
+        );
+        assert!(ed.tool == Tool::Eraser);
+        ed.ribbon = Ribbon::Insert;
+        // In another section the active pen is on the left; tapping leads back to the pens.
+        click(
+            &mut ed,
+            &ctx,
+            1440.0,
+            pos2(middle_left() + 16.0, LINE + 24.0),
+        );
+        assert_eq!(ed.ribbon, Ribbon::Draw);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn endless_paper_snapshots() {
+        use crate::qa_render;
+        for (name, tpl, paper) in [
+            ("endlos-tafel", "DOTS", 0x1F3A2E),
+            ("endlos-creme", "LINED", 0xFBF6E9),
+            ("endlos-schwarz", "GRID", 0x111214),
+        ] {
+            let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+                "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+            }))
+            .unwrap();
+            let mut ed = Editor::new(KritzelFile::new(meta), None);
+            ed.sync_favorites(&kritzel_core::settings::Settings::default());
+            ed.one_note_layout = true;
+            ed.ribbon = Ribbon::Page;
+            ed.switch_template(tpl).unwrap();
+            ed.set_endless_paper(None, Some(Some(paper))).unwrap();
+            let th = Theme::DARK;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let mut icons = Icons::default();
+            let mut output = None;
+            for frame in 0..4 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(1440.0, 360.0, frame), |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &th,
+                        &mut icons,
+                        &PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), 1440.0, 360.0, name);
+        }
+    }
+
+    #[test]
+    fn endless_pages_switch_template_and_paper_color_through_the_core() {
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.one_note_layout = true;
+        assert!(ed.is_endless_page());
+        ed.switch_template("DOTS").unwrap();
+        assert_eq!(ed.current_template(), "DOTS");
+        assert_eq!(ed.file.endless_data().unwrap().config("ep").bg, "DOTS");
+        ed.set_endless_paper(None, Some(Some(0x1F3A2E))).unwrap();
+        let stored = ed.file.endless_data().unwrap().config("ep");
+        assert_eq!((stored.bg.as_str(), stored.paper), ("DOTS", Some(0x1F3A2E)));
+        assert!(ed.dirty);
+        assert!(ed.switch_template("MUSIC").is_err());
+        // Paper pages are unaffected by the endless setting.
+        assert!(ed.file.meta.pages[0].endless == Some(true));
+    }
+
+    #[test]
+    fn paper_pages_get_their_own_paper_color() {
+        let (mut ed, _) = onenote_editor();
+        ed.set_page_paper(0xFBF6E9).unwrap();
+        assert_eq!(
+            kritzel_core::page_template::paper(ed.page_ref()),
+            Some(0xFBF6E9)
+        );
+        assert!(ed.dirty);
+        ed.go(1);
+        assert_eq!(
+            kritzel_core::page_template::paper(ed.page_ref()),
+            None,
+            "nur die eine Seite"
+        );
+    }
+
+    #[test]
+    fn planned_commands_only_explain_what_is_missing() {
+        let (mut ed, _) = onenote_editor();
+        let ctx = egui::Context::default();
+        let before = ed.file.clone();
+        for cmd in [
+            Cmd::Full,
+            Cmd::Link,
+            Cmd::Clipboard,
+            Cmd::Code,
+            Cmd::OutFrame,
+            Cmd::StudyPdf,
+        ] {
+            match ed.run_cmd(cmd, &ctx) {
+                Some(EdAction::Toast(text)) => assert!(text.contains("kommt noch"), "{text}"),
+                _ => panic!("{cmd:?} ohne Hinweis"),
+            }
+        }
+        assert_eq!(ed.file, before);
+        assert!(!ed.dirty && ed.undo.is_empty());
+    }
+
+    #[test]
+    fn diagram_needs_digits_first_then_inserts_and_tidies() {
+        use kritzel_core::diagram::{Glyph, Glyphs};
+        let (mut ed, _) = onenote_editor();
+        ed.begin_diagram();
+        assert!(ed.diagram.setup.is_some() && ed.diagram.dialog.is_none());
+        ed.diagram.setup = None;
+        let map = kritzel_core::diagram::CHARS
+            .chars()
+            .map(|c| {
+                (
+                    c,
+                    Glyph {
+                        width: 0.5,
+                        strokes: vec![vec![0.0, 0.0, 0.5, 1.0]],
+                    },
+                )
+            })
+            .collect();
+        ed.diagram.glyphs = Glyphs::new(map);
+        ed.begin_diagram();
+        assert!(ed.diagram.dialog.is_some());
+        let spec = ed.diagram.dialog.take().unwrap().spec;
+        ed.create_diagram(&spec);
+        assert!(ed.diagrams().len() == 1 && ed.dirty);
+        let dg = ed.active_diagram().unwrap();
+        assert!(
+            !kritzel_core::diagram::build(
+                &kritzel_core::diagram::Geo::from_element(&dg),
+                &ed.diagram.glyphs
+            )
+            .is_empty()
+        );
+        let before = ed.elements().len();
+        ed.delete_diagram(&dg.id);
+        assert!(ed.diagrams().is_empty() && ed.elements().len() < before);
+    }
+
+    #[test]
+    fn dragging_a_curve_in_a_diagram_is_one_undo_step_and_reading_values_shows_text() {
+        use crate::pen::Phase;
+        use kritzel_core::model::Stroke;
+        let (mut ed, _) = onenote_editor();
+        let spec = kritzel_core::diagram::Spec::default();
+        ed.create_diagram(&spec);
+        let dg = ed.active_diagram().unwrap();
+        let (x0, y0) = (dg.x + dg.w * 0.4, dg.y + dg.h * 0.5);
+        let points: Vec<f64> = (0..30)
+            .flat_map(|i| {
+                [
+                    x0 + i as f64 * 4.0,
+                    y0 + ((i as f64) - 15.0).powi(2) * 0.1,
+                    0.5,
+                ]
+            })
+            .collect();
+        ed.append_element(Element::Stroke(Stroke {
+            id: "k1".into(),
+            pen: "BALLPOINT".into(),
+            c: -16777216,
+            w: 1.5,
+            p: points.clone(),
+            d: Some(0),
+            extra: Default::default(),
+        }));
+        let count = ed.elements().len();
+        // Drag curve
+        ed.diagram.mode = super::diagram_ui::Mode::Curve;
+        ed.diagram.base_tool = Some(ed.tool);
+        let (gx, gy) = (x0 as f32 + 60.0, y0 as f32 + 2.0);
+        assert!(ed.diagram_pointer(Phase::Down, gx, gy, 1.0, true));
+        assert!(ed.diagram_pointer(Phase::Move, gx, gy + 30.0, 1.0, true));
+        assert!(ed.diagram_pointer(Phase::Up, gx, gy + 30.0, 1.0, true));
+        assert_eq!(ed.elements().len(), count);
+        let moved = ed
+            .elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Stroke(s) if s.id != "k1" && s.p.len() == points.len() => {
+                    Some(s.p.clone())
+                }
+                _ => None,
+            })
+            .expect("neue Kurve");
+        assert_ne!(moved, points);
+        ed.do_undo();
+        assert!(ed.elements().iter().any(|e| e.id() == Some("k1")));
+        // Read values
+        ed.diagram.mode = super::diagram_ui::Mode::Read;
+        assert!(ed.diagram_pointer(Phase::Down, x0 as f32, y0 as f32, 1.0, true));
+        assert!(
+            ed.diagram
+                .live
+                .as_deref()
+                .is_some_and(|t| t.starts_with("x = ") || t.contains("Zeichenfläche"))
+        );
+    }
+
+    #[test]
+    fn page_area_switches_the_paper_and_reports_settings_changes_to_the_app() {
+        let (mut ed, _) = onenote_editor();
+        let ctx = egui::Context::default();
+        ed.set_page_template("GRID").unwrap();
+        assert_eq!(ed.page_ref().tpl, "GRID");
+        assert!(ed.dirty);
+        assert!(ed.set_page_template("UNBEKANNT").is_err());
+        // New templates from the core (`paper`) work as well; "Weitere …" (more) opens the picker with the current
+        // page.
+        ed.set_page_template("MUSIC").unwrap();
+        assert_eq!(ed.page_ref().tpl, "MUSIC");
+        assert!(ed.open_more_backgrounds().is_none());
+        let (choice, scope) = ed.active().media.bg_dialog.clone().unwrap();
+        assert_eq!((choice.tpl.as_str(), scope), ("MUSIC", 0));
+        assert!(matches!(
+            ed.run_cmd(Cmd::Stylus, &ctx),
+            Some(EdAction::StylusOnly(false))
+        ));
+        assert!(matches!(
+            ed.run_cmd(Cmd::Hold, &ctx),
+            Some(EdAction::ShapeRecognition(false))
+        ));
+        assert!(matches!(
+            ed.run_cmd(Cmd::Math, &ctx),
+            Some(EdAction::MathMode(true))
+        ));
+        // "Neue Seite" (new page) puts it below the current one (like the legacy Android app) and flips there.
+        let pages = ed.file.meta.pages.len();
+        let current = ed.page;
+        ed.run_cmd(Cmd::AddPage, &ctx);
+        assert_eq!(ed.file.meta.pages.len(), pages + 1);
+        assert_eq!(ed.page, current + 1);
+    }
+
+    /// Windowless capture of the ribbon for the visual check, without a client window:
+    /// `cargo test -p kritzel-desktop --lib snapshots -- --ignored`, images under `target/onenote-qa/`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn ribbon_snapshots() {
+        use crate::qa_render;
+        let cases: [(&str, bool, f32, Ribbon, bool); 10] = [
+            ("zeichnen-dunkel", true, 1440.0, Ribbon::Draw, false),
+            ("zeichnen-hell", false, 1440.0, Ribbon::Draw, false),
+            ("stift-eigenschaften", true, 1440.0, Ribbon::Draw, true),
+            ("stift-farbe-mischen", false, 1440.0, Ribbon::Draw, true),
+            ("einfuegen-dunkel", true, 1440.0, Ribbon::Insert, false),
+            ("seite-dunkel", true, 1440.0, Ribbon::Page, false),
+            ("lernen-hell", false, 1440.0, Ribbon::Study, false),
+            ("zeichnen-schmal", true, 832.0, Ribbon::Draw, false),
+            ("einfuegen-schmal", true, 832.0, Ribbon::Insert, false),
+            ("seite-schmal", false, 832.0, Ribbon::Page, false),
+        ];
+        for (name, dark, width, ribbon, props) in cases {
+            let th = if dark { Theme::DARK } else { Theme::LIGHT };
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let (mut ed, _) = onenote_editor();
+            ed.ribbon = ribbon;
+            ed.tab_color = Some(Color32::from_rgb(0x7A, 0x5A, 0x3C));
+            ed.apply_preset(ed.presets[1].clone());
+            let mixer = name == "stift-farbe-mischen";
+            let height = if mixer {
+                860.0
+            } else if props {
+                560.0
+            } else {
+                220.0
+            };
+            let mut icons = Icons::default();
+            let mut output = None;
+            for frame in 0..6 {
+                if props && frame == 1 {
+                    let anchor = Rect::from_min_size(
+                        pos2(middle_left() + 2.0 * CELL, LINE),
+                        vec2(CELL, 48.0),
+                    );
+                    ed.open_props(PropsTarget::Preset(1), anchor);
+                    if mixer && let Some(props) = ed.ribbon_state.props.as_mut() {
+                        props.mixer = Some(crate::color_picker::ColorPicker::new(0xFFE5_384D));
+                    }
+                }
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(width, height, frame), |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &th,
+                        &mut icons,
+                        &PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), width, height, name);
+        }
+    }
+
+    fn g(labeled: f32, compact: f32, pens: bool) -> GroupWidth {
+        GroupWidth {
+            labeled,
+            compact,
+            pens,
+        }
+    }
+
+    #[test]
+    fn labels_vanish_from_the_back_first_then_pens_are_shortened() {
+        let groups = [
+            g(120.0, 120.0, true),
+            g(160.0, 80.0, false),
+            g(90.0, 80.0, false),
+        ];
+        let all = 120.0 + 13.0 * CELL + SEP + 160.0 + SEP + 90.0;
+        assert_eq!(
+            fit_groups(&groups, all + 1.0, 13),
+            RowFit {
+                compact_from: 3,
+                pens: 13,
+                shown: 3
+            }
+        );
+        // First the last group loses its label, the middle one keeps its own.
+        assert_eq!(
+            fit_groups(&groups, all - 5.0, 13),
+            RowFit {
+                compact_from: 2,
+                pens: 13,
+                shown: 3
+            }
+        );
+        assert_eq!(
+            fit_groups(&groups, all - 20.0, 13),
+            RowFit {
+                compact_from: 1,
+                pens: 13,
+                shown: 3
+            }
+        );
+        let fit = fit_groups(
+            &groups,
+            120.0 + 6.0 * CELL + PEN_MORE + SEP + 80.0 + SEP + 80.0,
+            13,
+        );
+        assert_eq!((fit.compact_from, fit.pens, fit.shown), (0, 6, 3));
+    }
+
+    #[test]
+    fn narrow_rows_keep_three_pens_and_move_groups_to_the_overflow() {
+        let groups = [
+            g(120.0, 120.0, true),
+            g(160.0, 80.0, false),
+            g(90.0, 80.0, false),
+        ];
+        let fit = fit_groups(&groups, 120.0 + 3.0 * CELL + PEN_MORE + SEP + BTN, 13);
+        assert_eq!(
+            fit,
+            RowFit {
+                compact_from: 0,
+                pens: 3,
+                shown: 1
+            }
+        );
+        // Without a pen group, all groups may move into the overflow.
+        let fit = fit_groups(&[g(200.0, 150.0, false), g(200.0, 150.0, false)], 60.0, 0);
+        assert_eq!(fit.shown, 0);
+    }
+
+    #[test]
+    fn the_active_pen_stays_visible_when_pens_are_shortened() {
+        assert_eq!(visible_pens(13, 13, Some(12)), (0..13).collect::<Vec<_>>());
+        assert_eq!(visible_pens(13, 4, Some(1)), vec![0, 1, 2, 3]);
+        assert_eq!(visible_pens(13, 4, Some(9)), vec![0, 1, 2, 9]);
+        assert_eq!(visible_pens(13, 4, None), vec![0, 1, 2, 3]);
+        assert_eq!(visible_pens(2, 4, Some(1)), vec![0, 1]);
+    }
+
+    #[test]
+    fn every_command_has_a_symbol_and_planned_ones_explain_what_is_missing() {
+        use Cmd::*;
+        for cmd in [
+            Undo,
+            Redo,
+            Hand,
+            Lasso,
+            Text,
+            Search,
+            Split,
+            Full,
+            Share,
+            Settings,
+            Shapes,
+            Ruler,
+            Hold,
+            Math,
+            Snap,
+            Stylus,
+            Image,
+            PdfPages,
+            PdfClip,
+            Snip,
+            PdfText,
+            Comment,
+            Blocks,
+            Table,
+            Diagram,
+            Link,
+            Clipboard,
+            Code,
+            Format,
+            Paper,
+            AddPage,
+            PageFromTemplate,
+            DupPage,
+            DelPage,
+            PageUp,
+            PageDown,
+            Overview,
+            Sidebar,
+            ViewMode,
+            Fit,
+            Comments,
+            Origin,
+            ShowAll,
+            EndlessMode,
+            OutFrame,
+            Cover,
+            StudyMode,
+            RevealPage,
+            RevealAll,
+            HideAll,
+            TaskSolution,
+            StudyPdf,
+        ] {
+            let info = cmd.info();
+            assert!(crate::icons_local::svg(info.icon).is_some(), "{cmd:?}");
+            assert!(info.planned.is_none_or(|n| n.len() > 10), "{cmd:?}");
+        }
+    }
+}

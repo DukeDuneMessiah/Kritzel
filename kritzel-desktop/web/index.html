@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kritzel · gemeinsame Rust-App</title><link rel="icon" href="data:,">
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f5f5f8;font:14px system-ui;color:#232633}
+input{display:none}canvas{position:absolute;top:0;left:0;width:100%;height:100%;touch-action:none;outline:none}
+#status{position:absolute;top:58px;left:16px;max-width:700px;color:#a82030;white-space:pre-wrap;pointer-events:none}
+</style>
+</head>
+<body>
+<input id="open" type="file" accept=".kritzel" aria-label="Heft öffnen">
+<canvas id="kritzel"></canvas><div id="status">Rust-Oberfläche wird geladen …</div>
+<script type="module">
+const status=document.querySelector('#status');
+try {
+ const wasm=await fetch(new URL('./pkg/kritzel_ui_bg.wasm',import.meta.url),{cache:'no-store'});
+ if(!wasm.ok)throw new Error('WASM: HTTP '+wasm.status);
+ const modified=wasm.headers.get('Last-Modified');
+ const script=new URL('./pkg/kritzel_ui.js',import.meta.url);
+ const version=wasm.headers.get('ETag')||(modified?modified+' '+wasm.headers.get('Content-Length'):Date.now());
+ script.searchParams.set('v',version);
+ const {default:init,startWeb,importNotebook}=await import(script.href);
+ await init({module_or_path:wasm});await startWeb(document.querySelector('canvas'));status.textContent='';
+ if(modified)document.title='Kritzel · Rust-Webvorschau · '+new Date(modified).toLocaleString('de-CH');
+ document.querySelector('#open').addEventListener('change',async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{importNotebook(new Uint8Array(await file.arrayBuffer()));status.textContent='';}catch(error){status.textContent=String(error);}
+  e.target.value='';
+ });
+
+}catch(error){status.textContent='Die Rust-Webvorschau konnte nicht starten. Benötigt wird ein Browser mit WebGPU.\n'+String(error);}
+</script>
+</body></html>

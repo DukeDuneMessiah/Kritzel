@@ -1,0 +1,807 @@
+//! Math mode in the editor: after every finished pen stroke the core (`kritzel_core::math_mode`) checks whether it
+//! becomes a fraction bar, a root or a double underline, and the UI applies the plan as one undo step. Adjusted
+//! characters carry a mark in the notebook (`math`); the flags are derived from it and thus survive restart, moving
+//! and undo.
+use super::*;
+use kritzel_core::math_mode::{self as math, Ink};
+use std::collections::HashSet;
+
+/// Neighbors within this distance (page points) are included in the check.
+const WINDOW: f64 = 150.0;
+
+#[derive(Default)]
+pub(super) struct MathState {
+    /// Reason why nothing was adjusted last time (for debugging).
+    pub(super) note: Option<String>,
+    /// Individual math mode functions switched off (menu on long press on "Mathe"). Default: all on.
+    pub(super) no_root: bool,
+    pub(super) no_bar: bool,
+    pub(super) no_underline: bool,
+    pub(super) no_equals: bool,
+    pub(super) no_compare: bool,
+    pub(super) no_implies: bool,
+    pub(super) no_brackets: bool,
+}
+
+fn pts_f32(p: &[f64]) -> Vec<f32> {
+    p.iter().map(|v| *v as f32).collect()
+}
+
+impl Editor {
+    /// Does the stroke go through math mode? Then it has been taken over and the caller does nothing more.
+    pub(super) fn try_math(&mut self, element: &Element) -> bool {
+        let Element::Stroke(s) = element else {
+            return false;
+        };
+        if !self.math_mode || s.pen == "HIGHLIGHTER" || s.p.len() < 6 {
+            return false;
+        }
+        let new = Ink::new(&s.id, pts_f32(&s.p));
+        let (pad_l, pad_t, pad_r, pad_b) = (
+            f64::from(new.l) - WINDOW,
+            f64::from(new.t) - WINDOW,
+            f64::from(new.r) + WINDOW,
+            f64::from(new.b) + WINDOW,
+        );
+        // Filter by extent first, then copy: on full pages, otherwise every lift-off converted all
+        // strokes of the page into new point lists.
+        let near = |p: &[f64]| {
+            let (mut l, mut t, mut r, mut b) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for q in p.as_chunks::<3>().0 {
+                l = l.min(q[0]);
+                r = r.max(q[0]);
+                t = t.min(q[1]);
+                b = b.max(q[1]);
+            }
+            r >= pad_l && l <= pad_r && b >= pad_t && t <= pad_b
+        };
+        let mut ink: Vec<Ink> = self
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Stroke(o) if o.pen != "HIGHLIGHTER" && o.p.len() >= 3 && near(&o.p) => {
+                    Some(o)
+                }
+                _ => None,
+            })
+            .map(|o| Ink::new(&o.id, pts_f32(&o.p)))
+            .filter(|i| {
+                f64::from(i.r) >= pad_l
+                    && f64::from(i.l) <= pad_r
+                    && f64::from(i.b) >= pad_t
+                    && f64::from(i.t) <= pad_b
+            })
+            .collect();
+        ink.push(new.clone());
+        let session = math::session_of(self.elements());
+        let (plan, note) =
+            math::process(&new, &ink, &session.bars, &session.roots, &session.locked);
+        self.math.note = note;
+        #[cfg(target_os = "android")]
+        self.math_debug_log(&new, &ink, &session, plan.as_ref());
+        let Some(plan) = plan else {
+            return false;
+        };
+        // Switched-off functions: the stroke stays ordinary writing.
+        use math::CompareSign;
+        let off = match plan.sign {
+            CompareSign::Equals => self.math.no_equals,
+            CompareSign::Compare => self.math.no_compare,
+            CompareSign::Implies => self.math.no_implies,
+            CompareSign::None => plan.outs.iter().any(|out| {
+                (out.is_root && self.math.no_root)
+                    || (out.is_stroke && !out.is_root && self.math.no_underline)
+                    || (!out.is_root && !out.is_stroke && self.math.no_bar)
+            }),
+        };
+        if off {
+            return false;
+        }
+        self.apply_math_plan(s, plan);
+        true
+    }
+
+    /// New Android app: one line per stroke that could be a sign (angle, short horizontal stroke) or became one,
+    /// to `Android/data/ch.kritzel.rust/files/math-log.txt`. Only numbers, no writing. For tracing on the
+    /// device with `adb pull`; costs only one comparison when a stroke is lifted.
+    #[cfg(target_os = "android")]
+    fn math_debug_log(
+        &self,
+        new: &Ink,
+        ink: &[Ink],
+        session: &math::Session,
+        plan: Option<&math::Plan>,
+    ) {
+        let chevron = math::chevron(&new.pts);
+        let short_flat = new.r - new.l <= 60.0 && new.b - new.t <= 0.5 * (new.r - new.l) + 3.0;
+        let sign = plan.map(|p| p.sign);
+        if chevron.is_none() && !short_flat && sign.is_none_or(|s| s == math::CompareSign::None) {
+            return;
+        }
+        let Some(dir) = crate::dialoge::ANDROID_ROOT.get().and_then(|p| p.parent()) else {
+            return;
+        };
+        use std::io::Write;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("math-log.txt"))
+        {
+            let _ = writeln!(
+                file,
+                "{stamp} n={} box={:.1},{:.1},{:.1},{:.1} chevron={:?} sign={:?} note={:?} near={} locked={} off=eq{}/cmp{}/imp{}/br{}",
+                new.pts.len() / 3,
+                new.l,
+                new.t,
+                new.r,
+                new.b,
+                chevron.map(|c| (c.right, c.apex)),
+                sign,
+                self.math.note,
+                ink.len(),
+                session.locked.len(),
+                u8::from(self.math.no_equals),
+                u8::from(self.math.no_compare),
+                u8::from(self.math.no_implies),
+                u8::from(self.math.no_brackets),
+            );
+        }
+    }
+
+    /// Menu on long press (or right-click) on "Mathe": switch functions on and off individually.
+    pub(super) fn math_menu_items(&mut self, ui: &mut Ui) {
+        ui.label("Mathe-Modus: Das wird angepasst");
+        let (mut root, mut bar, mut under) = (
+            !self.math.no_root,
+            !self.math.no_bar,
+            !self.math.no_underline,
+        );
+        ui.checkbox(&mut bar, "Bruchstriche");
+        ui.checkbox(&mut root, "Wurzeln");
+        ui.checkbox(&mut under, "Doppelte Unterstreichung");
+        self.math.no_root = !root;
+        self.math.no_bar = !bar;
+        self.math.no_underline = !under;
+        ui.separator();
+        let (mut eq, mut cmp, mut imp, mut br) = (
+            !self.math.no_equals,
+            !self.math.no_compare,
+            !self.math.no_implies,
+            !self.math.no_brackets,
+        );
+        ui.checkbox(&mut eq, "Gleich (=): zwei Striche untereinander")
+            .on_hover_text("Zwei kurze Striche ohne Schrift darüber und darunter werden ein sauberes Gleichheitszeichen");
+        ui.checkbox(&mut cmp, "Grösser/Kleiner gleich (≥ ≤)")
+            .on_hover_text(
+                "Ein Winkel („>“ oder „<“) mit einem Strich darunter, in beliebiger Reihenfolge",
+            );
+        ui.checkbox(&mut imp, "Gleichpfeil (⇒)")
+            .on_hover_text("Ein „>“ direkt hinter einem Gleichheitszeichen");
+        ui.checkbox(&mut br, "Klammern (Zeichnen und Halten)")
+            .on_hover_text(
+                "Klammern, eckige und geschweifte Klammern, Betragsstriche per Halten erkennen",
+            );
+        self.math.no_equals = !eq;
+        self.math.no_compare = !cmp;
+        self.math.no_implies = !imp;
+        self.math.no_brackets = !br;
+    }
+
+    fn apply_math_plan(&mut self, s: &kritzel_core::model::Stroke, plan: math::Plan) {
+        use kritzel_core::model::{Shape, Stroke};
+        self.snapshot();
+        self.selection_scene = None;
+        // Pen, color and width from the replaced stroke, otherwise from the new one.
+        let style_of = |elements: &[Element], id: &str| -> (String, i64, f64) {
+            elements
+                .iter()
+                .find_map(|e| match e {
+                    Element::Stroke(o) if o.id == id => Some((o.pen.clone(), o.c, o.w)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| (s.pen.clone(), s.c, s.w))
+        };
+        let mut remove: HashSet<String> = plan.remove.iter().cloned().collect();
+        let mut added: Vec<Element> = Vec::new();
+        if plan.keep_new {
+            added.push(Element::Stroke(s.clone()));
+        }
+        for out in &plan.outs {
+            let (pen, c, w) = match &out.replaces {
+                Some(id) => {
+                    remove.insert(id.clone());
+                    style_of(self.elements(), id)
+                }
+                None => (s.pen.clone(), s.c, s.w),
+            };
+            self.next_id += 1;
+            let id = format!("m{}-{}", now_ms(), self.next_id);
+            if out.is_root || out.is_stroke {
+                let p: Vec<f64> = out.pts.iter().map(|v| f64::from(*v)).collect();
+                let mut extra = kritzel_core::model::Extra::default();
+                math::set_mark(&mut extra, math::mark_of(out));
+                added.push(Element::Stroke(Stroke {
+                    id,
+                    pen,
+                    c,
+                    w,
+                    p,
+                    d: None,
+                    extra,
+                }));
+            } else {
+                let p: Vec<f64> = out.pts.iter().map(|v| f64::from(*v)).collect();
+                let mut extra = kritzel_core::model::Extra::default();
+                math::set_mark(&mut extra, math::mark_of(out));
+                added.push(Element::Shape(Shape {
+                    id,
+                    k: "LINE".into(),
+                    pen,
+                    c,
+                    w,
+                    p,
+                    d: None,
+                    f: None,
+                    extra,
+                }));
+            }
+        }
+        if let Some(edge) = &mut self.endless_edge {
+            added.iter().for_each(|e| edge.include_element(e));
+        }
+        let elements = self.elements_mut();
+        elements.retain(|e| e.id().is_none_or(|id| !remove.contains(id)));
+        elements.extend(added);
+        let page = self.page_ref().id.clone();
+        if let Some(preview) = self.strip_cache.get_mut(&page) {
+            preview.invalidate();
+        }
+        self.strip_repaint = true;
+        self.invalidate_shapes();
+        self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor() -> Editor {
+        let mut ed = Editor::new(
+            KritzelFile::new(
+                serde_json::from_value(serde_json::json!({
+                    "id": "m", "title": "M", "pages": [{"id": "p1", "w": 600, "h": 800, "tpl": "BLANK"}]
+                }))
+                .unwrap(),
+            ),
+            None,
+        );
+        ed.math_mode = true;
+        ed
+    }
+
+    fn stroke(id: &str, pts: &[(f64, f64)]) -> Element {
+        Element::Stroke(kritzel_core::model::Stroke {
+            id: id.into(),
+            pen: "BALLPOINT".into(),
+            c: -16777216,
+            w: 2.0,
+            p: pts.iter().flat_map(|(x, y)| [*x, *y, 0.5]).collect(),
+            d: None,
+            extra: Default::default(),
+        })
+    }
+
+    /// Digit as a zigzag in a frame.
+    fn digit(id: &str, l: f64, t: f64, r: f64, b: f64) -> Element {
+        let mut pts = Vec::new();
+        let corners = [
+            (l, t),
+            (r, t + (b - t) / 3.0),
+            (l, t + 2.0 * (b - t) / 3.0),
+            (r, b),
+        ];
+        for w in corners.windows(2) {
+            for k in 0..8 {
+                let f = f64::from(k) / 8.0;
+                pts.push((
+                    w[0].0 + (w[1].0 - w[0].0) * f,
+                    w[0].1 + (w[1].1 - w[0].1) * f,
+                ));
+            }
+        }
+        pts.push((r, b));
+        stroke(id, &pts)
+    }
+
+    fn bar(id: &str, l: f64, r: f64, y: f64) -> Element {
+        let pts: Vec<(f64, f64)> = (0..=40)
+            .map(|k| {
+                (
+                    l + (r - l) * f64::from(k) / 40.0,
+                    y + f64::from(k % 3) * 0.3,
+                )
+            })
+            .collect();
+        stroke(id, &pts)
+    }
+
+    #[test]
+    fn a_fraction_bar_becomes_an_exact_line_in_one_undo_step() {
+        let mut ed = editor();
+        ed.append_element(digit("z1", 100.0, 100.0, 118.0, 130.0));
+        ed.append_element(digit("z2", 124.0, 100.0, 142.0, 130.0));
+        ed.append_element(digit("n1", 108.0, 160.0, 126.0, 190.0));
+        let before = ed.elements().len();
+        let b = bar("b", 80.0, 170.0, 145.0);
+        assert!(ed.try_math(&b), "{:?}", ed.math.note);
+        let lines: Vec<&Element> = ed
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Shape(s) if s.k == "LINE"))
+            .collect();
+        assert_eq!(lines.len(), 1);
+        let Element::Shape(line) = lines[0] else {
+            unreachable!()
+        };
+        assert_eq!(line.p[1], line.p[3], "exakt waagrecht");
+        assert!(
+            line.p[0] < 108.0 && line.p[2] > 142.0 && line.p[0] > 80.0,
+            "{:?}",
+            line.p
+        );
+        assert_eq!(
+            ed.elements().len(),
+            before + 1,
+            "Zähler, Nenner und der neue Strich als Linie"
+        );
+        assert!(
+            !ed.elements().iter().any(|e| e.id() == Some("b")),
+            "der Handstrich ist ersetzt"
+        );
+        // One undo step restores the state before the stroke.
+        ed.do_undo();
+        assert_eq!(ed.elements().len(), before);
+        assert!(!ed.elements().iter().any(|e| matches!(e, Element::Shape(_))));
+    }
+
+    #[test]
+    fn math_mode_off_or_highlighters_leave_strokes_alone() {
+        let mut ed = editor();
+        ed.append_element(digit("z1", 100.0, 100.0, 118.0, 130.0));
+        ed.append_element(digit("n1", 100.0, 160.0, 118.0, 190.0));
+        let b = bar("b", 80.0, 140.0, 145.0);
+        ed.math_mode = false;
+        assert!(!ed.try_math(&b));
+        ed.math_mode = true;
+        let Element::Stroke(mut hl) = b.clone() else {
+            unreachable!()
+        };
+        hl.pen = "HIGHLIGHTER".into();
+        assert!(!ed.try_math(&Element::Stroke(hl)));
+        let dot = stroke("dot", &[(1.0, 1.0), (2.0, 2.0)]);
+        assert!(!ed.try_math(&dot));
+        assert!(
+            ed.try_math(&b),
+            "mit Mathe-Modus wird derselbe Strich zum Bruchstrich"
+        );
+    }
+
+    #[test]
+    fn two_short_lines_become_an_equals_sign_unless_switched_off() {
+        let mut ed = editor();
+        ed.math_mode = true;
+        let first = bar("a", 100.0, 125.0, 100.0);
+        ed.append_element(first);
+        let second = bar("b", 101.0, 126.0, 108.0);
+        ed.math.no_equals = true;
+        assert!(!ed.try_math(&second), "aus: bleibt Schrift");
+        ed.math.no_equals = false;
+        assert!(ed.try_math(&second));
+        let strokes = ed
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Stroke(_)))
+            .count();
+        assert_eq!(strokes, 2, "zwei saubere Striche");
+        let ys: Vec<f64> = ed
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Stroke(s) => Some(s.p[1]),
+                _ => None,
+            })
+            .collect();
+        assert!((ys[1] - ys[0]).abs() > 2.0, "Abstand bleibt");
+    }
+
+    #[test]
+    fn single_math_functions_can_be_switched_off_from_the_menu() {
+        let mut ed = editor();
+        ed.append_element(digit("z1", 100.0, 100.0, 118.0, 130.0));
+        ed.append_element(digit("n1", 100.0, 160.0, 118.0, 190.0));
+        let b = bar("b", 80.0, 140.0, 145.0);
+        ed.math_mode = true;
+        ed.math.no_bar = true;
+        assert!(!ed.try_math(&b), "Bruchstriche aus: Strich bleibt Schrift");
+        ed.math.no_bar = false;
+        assert!(ed.try_math(&b));
+    }
+
+    #[test]
+    fn writing_more_numerator_text_stretches_the_existing_bar() {
+        let mut ed = editor();
+        ed.append_element(digit("z1", 100.0, 100.0, 118.0, 130.0));
+        ed.append_element(digit("n1", 100.0, 160.0, 118.0, 190.0));
+        assert!(ed.try_math(&bar("b", 90.0, 128.0, 145.0)));
+        let width = |ed: &Editor| match ed
+            .elements()
+            .iter()
+            .find(|e| matches!(e, Element::Shape(_)))
+        {
+            Some(Element::Shape(s)) => s.p[2] - s.p[0],
+            _ => 0.0,
+        };
+        let w0 = width(&ed);
+        // Another digit to the right in the numerator: the bar is extended (a plan with `keep_new`).
+        let more = digit("z2", 140.0, 100.0, 158.0, 130.0);
+        ed.append_element(more.clone());
+        assert!(ed.try_math(&more));
+        assert!(width(&ed) > w0, "Strich länger: {} → {}", w0, width(&ed));
+        assert!(
+            ed.elements().iter().any(|e| e.id() == Some("z2")),
+            "die Ziffer bleibt"
+        );
+        assert_eq!(
+            ed.elements()
+                .iter()
+                .filter(|e| matches!(e, Element::Shape(_)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn adjusted_signs_keep_following_new_text_after_a_restart() {
+        let mut ed = editor();
+        ed.append_element(digit("z1", 100.0, 100.0, 118.0, 130.0));
+        ed.append_element(digit("n1", 100.0, 160.0, 118.0, 190.0));
+        assert!(ed.try_math(&bar("b", 90.0, 128.0, 145.0)));
+        // "Restart": the same notebook is loaded into a new editor, without session state.
+        let bytes = ed.file.write().unwrap();
+        let mut again = Editor::new(KritzelFile::read(&bytes).unwrap(), None);
+        again.math_mode = true;
+        let width = |ed: &Editor| match ed
+            .elements()
+            .iter()
+            .find(|e| matches!(e, Element::Shape(_)))
+        {
+            Some(Element::Shape(s)) => s.p[2] - s.p[0],
+            _ => 0.0,
+        };
+        let w0 = width(&again);
+        assert!(w0 > 0.0, "die Linie hat ihre Markierung behalten");
+        let more = digit("z2", 140.0, 100.0, 158.0, 130.0);
+        again.append_element(more.clone());
+        assert!(again.try_math(&more));
+        assert!(
+            width(&again) > w0,
+            "auch nach dem Neustart wächst der Strich mit"
+        );
+    }
+
+    #[test]
+    fn a_double_underline_stays_locked_after_a_restart() {
+        let mut ed = editor();
+        for i in 0..4 {
+            ed.append_element(digit(
+                &format!("w{i}"),
+                100.0 + 34.0 * f64::from(i),
+                100.0,
+                120.0 + 34.0 * f64::from(i),
+                130.0,
+            ));
+        }
+        ed.append_element(bar("u1", 94.0, 240.0, 144.0));
+        assert!(ed.try_math(&bar("u2", 98.0, 238.0, 154.0)));
+        let locked = math::session_of(ed.elements()).locked.len();
+        assert_eq!(locked, 2, "beide Linien sind gesperrt");
+        let bytes = ed.file.write().unwrap();
+        let again = Editor::new(KritzelFile::read(&bytes).unwrap(), None);
+        assert_eq!(math::session_of(again.elements()).locked.len(), 2);
+    }
+
+    /// Hand stroke along pixel points (5 mm squares = 47 px = 14.2 points), with slight jitter.
+    fn hand(id: &str, px: &[f64], dx: f64, dy: f64, seed: u64) -> Element {
+        let u = 14.2 / 47.0;
+        let mut state = seed;
+        let mut rnd = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as f64) / f64::from(1u32 << 31) - 0.5
+        };
+        let mut pts = Vec::new();
+        for w in px.windows(4).step_by(2) {
+            let (x0, y0, x1, y1) = (w[0] * u, w[1] * u, w[2] * u, w[3] * u);
+            let n = 2.max(((x1 - x0).hypot(y1 - y0) / 0.8) as usize);
+            for j in 0..n {
+                let f = j as f64 / n as f64;
+                pts.push((
+                    dx + x0 + (x1 - x0) * f + rnd() * 0.25,
+                    dy + y0 + (y1 - y0) * f + rnd() * 0.25,
+                ));
+            }
+        }
+        pts.push((dx + px[px.len() - 2] * u, dy + px[px.len() - 1] * u));
+        stroke(id, &pts)
+    }
+
+    fn label(id: &str, text: &str, x: f64, y: f64, size: f64) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "x", "id": id, "text": text, "x": x, "y": y, "size": size, "c": -14935012
+        }))
+        .unwrap()
+    }
+
+    /// Example notebook `claude/beispiele/mathe-modus/Beispiel Mathe-Modus.kritzel`: page 1 with raw hand strokes to
+    /// try out, page 2 with the result the core makes of them.
+    /// Generate: `cargo test -p kritzel-desktop --lib example_notebook_math -- --ignored`.
+    #[test]
+    #[ignore = "schreibt das Beispielheft ins Repository"]
+    fn example_notebook_math() {
+        let content = |ed: &mut Editor, dx: f64| {
+            ed.append_element(digit("z1", dx, 200.0, dx + 18.0, 230.0));
+            ed.append_element(digit("z2", dx + 24.0, 200.0, dx + 42.0, 230.0));
+            ed.append_element(digit("n1", dx + 12.0, 262.0, dx + 30.0, 292.0));
+        };
+        let root_px = [
+            463., 138., 490., 132., 485., 157., 500., 105., 512., 106., 570., 110., 567., 130.,
+        ];
+        let mut pages: Vec<(String, Vec<Element>)> = Vec::new();
+        for (page, after) in [("p1", false), ("p2", true)] {
+            let mut ed = editor();
+            ed.math_mode = after;
+            ed.elements_mut().push(label(
+                &format!("{page}-t"),
+                if after {
+                    "Mathe-Modus: so sieht es aus, nachdem der Strich gesetzt wurde"
+                } else {
+                    "Mathe-Modus ausprobieren: Schalter in der Werkzeugzeile (Wurzelzeichen), dann die Striche selbst zeichnen"
+                },
+                40.0,
+                40.0,
+                16.0,
+            ));
+            ed.elements_mut().push(label(
+                &format!("{page}-h"),
+                "Bruchstrich: wird waagrecht und so lang wie Zähler/Nenner",
+                40.0,
+                150.0,
+                12.0,
+            ));
+            ed.elements_mut().push(label(
+                &format!("{page}-w"),
+                "Wurzel: der eigene Strich wird sauber ausgerichtet",
+                40.0,
+                360.0,
+                12.0,
+            ));
+            ed.elements_mut().push(label(
+                &format!("{page}-u"),
+                "Doppelte Unterstreichung: zwei parallele Linien",
+                40.0,
+                520.0,
+                12.0,
+            ));
+            content(&mut ed, 100.0);
+            let b = bar(&format!("{page}-bar"), 78.0, 168.0, 246.0);
+            let sign = hand(&format!("{page}-sign"), &root_px, -30.0, 400.0, 11);
+            let ziffer = digit(&format!("{page}-w1"), 127.0, 435.5, 137.0, 447.0);
+            let word: Vec<Element> = (0..4)
+                .map(|i| {
+                    digit(
+                        &format!("{page}-u{i}"),
+                        100.0 + 34.0 * f64::from(i),
+                        560.0,
+                        120.0 + 34.0 * f64::from(i),
+                        590.0,
+                    )
+                })
+                .collect();
+            let (l1, l2) = (
+                bar(&format!("{page}-l1"), 94.0, 240.0, 604.0),
+                bar(&format!("{page}-l2"), 98.0, 238.0, 614.0),
+            );
+            let mut strokes = vec![b, ziffer, sign];
+            strokes.extend(word);
+            strokes.extend([l1, l2]);
+            for st in strokes {
+                // As when writing: math mode first, otherwise the hand stroke stays.
+                if !(after && ed.try_math(&st)) {
+                    ed.append_element(st);
+                }
+            }
+            pages.push((page.to_string(), ed.elements().to_vec()));
+        }
+        let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispielmathe", "title": "Beispiel Mathe-Modus", "created": 1, "modified": 1,
+            "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"},
+                {"id": "p2", "w": 595, "h": 842, "tpl": "BLANK"}
+            ]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        for (id, elements) in pages {
+            file.pages.get_mut(&id).unwrap().elements = elements;
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/mathe-modus");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&file, &dir.join("Beispiel Mathe-Modus.kritzel")).unwrap();
+        // Check: page 2 contains adjusted elements (lines), page 1 does not.
+        let shapes = |id: &str| {
+            file.pages[id]
+                .elements
+                .iter()
+                .filter(|e| matches!(e, Element::Shape(_)))
+                .count()
+        };
+        assert_eq!((shapes("p1"), shapes("p2") >= 1), (0, true));
+    }
+
+    /// Straight segments as a hand stroke (slight jitter), page points.
+    fn segments(id: &str, pts: &[(f64, f64)]) -> Element {
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for w in pts.windows(2) {
+            for j in 0..10 {
+                let f = f64::from(j) / 10.0;
+                out.push((
+                    w[0].0 + (w[1].0 - w[0].0) * f,
+                    w[0].1 + (w[1].1 - w[0].1) * f + 0.15 * f64::from(j % 3 - 1),
+                ));
+            }
+        }
+        out.push(*pts.last().unwrap());
+        stroke(id, &out)
+    }
+
+    /// Example notebook `claude/beispiele/mathe-modus/Beispiel Mathe-Zeichen.kritzel`: page 1 with raw strokes for
+    /// =, ≥, ≤ and ⇒ (to write over), page 2 with the result, page 3 with the Gaussian complex plane (y axis with j)
+    /// and a straight line to grab in the diagram menu "Ziehen" (drag; shows the angle).
+    /// Generate: `cargo test -p kritzel-desktop --lib example_notebook_math_signs -- --ignored`.
+    #[test]
+    #[ignore = "schreibt das Beispielheft ins Repository"]
+    fn example_notebook_math_signs() {
+        let mut pages: Vec<(String, Vec<Element>)> = Vec::new();
+        for (page, after) in [("p1", false), ("p2", true)] {
+            let mut ed = editor();
+            ed.math_mode = after;
+            ed.elements_mut().push(label(
+                &format!("{page}-t"),
+                if after {
+                    "Vergleichszeichen: so sieht es aus, nachdem die Striche gesetzt wurden"
+                } else {
+                    "Vergleichszeichen ausprobieren: Mathe-Modus einschalten, dann die Striche selbst zeichnen"
+                },
+                40.0,
+                40.0,
+                16.0,
+            ));
+            let notes = [
+                (
+                    110.0,
+                    "Gleich: zwei kurze Striche untereinander (dürfen schief sein)",
+                ),
+                (
+                    230.0,
+                    "Grösser gleich: > mit einem Strich darunter, in beliebiger Reihenfolge",
+                ),
+                (350.0, "Kleiner gleich: < mit einem Strich darunter"),
+                (
+                    470.0,
+                    "Gleichpfeil: ein > (auch wie eine 7 geschrieben) direkt hinter dem Gleichheitszeichen",
+                ),
+            ];
+            for (i, (y, text)) in notes.iter().enumerate() {
+                ed.elements_mut()
+                    .push(label(&format!("{page}-n{i}"), text, 40.0, *y, 12.0));
+            }
+            let strokes = vec![
+                segments(
+                    &format!("{page}-e1"),
+                    &[(100.0, 150.0), (112.0, 149.0), (126.0, 147.5)],
+                ),
+                segments(
+                    &format!("{page}-e2"),
+                    &[(101.0, 158.0), (113.0, 158.5), (127.0, 159.5)],
+                ),
+                segments(
+                    &format!("{page}-g1"),
+                    &[(100.0, 270.0), (112.0, 280.0), (101.0, 291.0)],
+                ),
+                segments(
+                    &format!("{page}-g2"),
+                    &[(97.0, 297.0), (106.0, 296.5), (114.0, 297.5)],
+                ),
+                segments(
+                    &format!("{page}-k1"),
+                    &[(112.0, 390.0), (100.0, 400.0), (111.0, 411.0)],
+                ),
+                segments(
+                    &format!("{page}-k2"),
+                    &[(96.0, 417.0), (105.0, 416.5), (114.0, 416.0)],
+                ),
+                segments(&format!("{page}-p1"), &[(100.0, 512.0), (126.0, 512.0)]),
+                segments(&format!("{page}-p2"), &[(100.0, 520.0), (126.0, 520.5)]),
+                segments(
+                    &format!("{page}-p3"),
+                    &[(130.0, 504.0), (141.0, 506.0), (129.0, 527.0)],
+                ),
+            ];
+            for st in strokes {
+                if !(after && ed.try_math(&st)) {
+                    ed.append_element(st);
+                }
+            }
+            pages.push((page.to_string(), ed.elements().to_vec()));
+        }
+        // Page 3: Gaussian complex plane with a straight line.
+        let mut ed = editor();
+        ed.elements_mut().push(label(
+            "p3-t",
+            "Gaußsche Zahlenebene: Diagramm-Menü › Ziehen, die Gerade anfassen: unten stehen Wert und Winkel",
+            40.0,
+            40.0,
+            14.0,
+        ));
+        let mut spec = serde_json::Map::new();
+        kritzel_core::diagram::Spec::gauss_plane().write_into(&mut spec);
+        ed.append_element(Element::Diagram(kritzel_core::model::Diagram {
+            id: "p3-d".into(),
+            x: 60.0,
+            y: 100.0,
+            w: 460.0,
+            h: 400.0,
+            rot: None,
+            s: spec,
+            extra: Default::default(),
+        }));
+        ed.append_element(segments(
+            "p3-g",
+            &[(180.0, 400.0), (300.0, 330.0), (420.0, 260.0)],
+        ));
+        pages.push(("p3".to_string(), ed.elements().to_vec()));
+        let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispielmathezeichen", "title": "Beispiel Mathe-Zeichen", "created": 1, "modified": 1,
+            "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"},
+                {"id": "p2", "w": 595, "h": 842, "tpl": "BLANK"},
+                {"id": "p3", "w": 595, "h": 842, "tpl": "BLANK"}
+            ]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        for (id, elements) in pages {
+            file.pages.get_mut(&id).unwrap().elements = elements;
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/mathe-modus");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&file, &dir.join("Beispiel Mathe-Zeichen.kritzel")).unwrap();
+        // Page 2: at least the four signs are set (locked strokes with a mark).
+        let locked = file.pages["p2"]
+            .elements
+            .iter()
+            .filter(|e| matches!(e, Element::Stroke(s) if s.extra.contains_key("math")))
+            .count();
+        assert!(
+            locked >= 8,
+            "Gleich, ≥, ≤ und ⇒ sind gesetzt: {locked} gesperrte Striche"
+        );
+    }
+}

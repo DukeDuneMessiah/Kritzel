@@ -1,0 +1,846 @@
+//! Legacy Android rules for lasso, tapping and selection commands. Outlines are computed once per page state.
+use crate::{
+    geom::{self, Bounds},
+    model::{Element, Shape},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelectionOptions {
+    pub comments_visible: bool,
+    pub stroke_tolerance: f64,
+    pub shape_tolerance: f64,
+    pub text_tolerance: f64,
+    /// How much of an element must lie inside the lasso (setting `lassoMode`).
+    #[serde(default)]
+    pub lasso: LassoMode,
+}
+
+/// Lasso: enclose fully, at least half (default, like the legacy Android app) or just touch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LassoMode {
+    /// Everything must be inside: every stroke point, all corners of the frame.
+    Whole,
+    /// Strokes and shapes with at least half of their points, otherwise the frame center.
+    #[default]
+    Half,
+    /// A touched part is enough: one point inside, a crossed line or an overlapped frame.
+    Partly,
+}
+
+impl LassoMode {
+    pub const ALL: [LassoMode; 3] = [LassoMode::Whole, LassoMode::Half, LassoMode::Partly];
+
+    /// Value of the setting; anything unknown counts as the default.
+    pub fn parse(key: &str) -> LassoMode {
+        match key {
+            "whole" => LassoMode::Whole,
+            "partly" => LassoMode::Partly,
+            _ => LassoMode::Half,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            LassoMode::Whole => "whole",
+            LassoMode::Half => "half",
+            LassoMode::Partly => "partly",
+        }
+    }
+}
+
+/// Do the segments a–b and c–d intersect (touching counts)?
+fn segments_cross(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
+    let orient = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    let on = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        r.0 >= p.0.min(q.0) && r.0 <= p.0.max(q.0) && r.1 >= p.1.min(q.1) && r.1 <= p.1.max(q.1)
+    };
+    let (d1, d2, d3, d4) = (
+        orient(c, d, a),
+        orient(c, d, b),
+        orient(a, b, c),
+        orient(a, b, d),
+    );
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return true;
+    }
+    (d1 == 0.0 && on(c, d, a))
+        || (d2 == 0.0 && on(c, d, b))
+        || (d3 == 0.0 && on(a, b, c))
+        || (d4 == 0.0 && on(a, b, d))
+}
+
+/// Does the polyline `path` cross the edge of the polygon `poly`?
+fn path_crosses(path: &[(f64, f64)], poly: &[f64]) -> bool {
+    let edges = poly.as_chunks::<2>().0;
+    let n = edges.len();
+    path.windows(2).any(|seg| {
+        (0..n).any(|i| {
+            let (p, q) = (edges[i], edges[(i + 1) % n]);
+            segments_cross(seg[0], seg[1], (p[0], p[1]), (q[0], q[1]))
+        })
+    })
+}
+impl Default for SelectionOptions {
+    fn default() -> Self {
+        Self {
+            comments_visible: true,
+            stroke_tolerance: 6.0,
+            shape_tolerance: 8.0,
+            text_tolerance: 4.0,
+            lasso: LassoMode::Half,
+        }
+    }
+}
+
+pub fn bounds(element: &Element) -> Option<Bounds> {
+    let result = match element {
+        Element::Comment(c) => Some(Bounds {
+            l: c.x - crate::comments::MARKER_RADIUS,
+            t: c.y - crate::comments::MARKER_RADIUS,
+            r: c.x + crate::comments::MARKER_RADIUS,
+            b: c.y + crate::comments::MARKER_RADIUS,
+        }),
+        Element::Diagram(g) => {
+            let (cx, cy) = (g.x + g.w / 2.0, g.y + g.h / 2.0);
+            let angle = g.rot.unwrap_or(0.0);
+            let rotate = geom::rotation(cx, cy, angle.to_degrees());
+            [
+                (g.x, g.y),
+                (g.x + g.w, g.y),
+                (g.x + g.w, g.y + g.h),
+                (g.x, g.y + g.h),
+            ]
+            .into_iter()
+            .map(|(x, y)| {
+                let (x, y) = rotate(x, y);
+                Bounds {
+                    l: x,
+                    t: y,
+                    r: x,
+                    b: y,
+                }
+            })
+            .reduce(Bounds::union)
+        }
+        _ => geom::element_bounds(element),
+    };
+    result.filter(Bounds::is_valid)
+}
+
+struct Cached {
+    bounds: Option<Bounds>,
+    ink: Option<Vec<f64>>,
+    width: f64,
+}
+pub struct Scene {
+    elements: Vec<Element>,
+    cache: Vec<Cached>,
+}
+impl Scene {
+    pub fn new(elements: Vec<Element>) -> Self {
+        let cache = elements
+            .iter()
+            .map(|e| {
+                let (ink, width) = match e {
+                    Element::Stroke(s) => (None, s.w),
+                    Element::Shape(s) => (Some(geom::shape_outline(s)), s.w),
+                    _ => (None, 0.0),
+                };
+                let controls_valid = match e {
+                    Element::Shape(s) => {
+                        s.p.iter().all(|v| v.is_finite())
+                            && match s.k.as_str() {
+                                "LINE" | "ARROW" | "DOUBLE_ARROW" | "RECT" | "DIAMOND" | "STAR" => {
+                                    s.p.len() == 4
+                                }
+                                "ELLIPSE" => s.p.len() == 6,
+                                k if geom::is_math_shape(k) => s.p.len() == 6,
+                                "POLY" => s.p.len() >= 6 && s.p.len().is_multiple_of(2),
+                                _ => false,
+                            }
+                    }
+                    Element::Diagram(g) => {
+                        g.w > 0.0 && g.h > 0.0 && g.rot.unwrap_or(0.0).is_finite()
+                    }
+                    Element::Text(t) => t.size > 0.0,
+                    Element::Stroke(s) => {
+                        s.p.len().is_multiple_of(3) && s.p.iter().all(|v| v.is_finite())
+                    }
+                    _ => true,
+                };
+                let valid = controls_valid
+                    && width.is_finite()
+                    && width >= 0.0
+                    && ink
+                        .as_ref()
+                        .is_none_or(|p| p.len() % 3 == 0 && p.iter().all(|v| v.is_finite()));
+                Cached {
+                    bounds: if valid { bounds(e) } else { None },
+                    ink,
+                    width,
+                }
+            })
+            .collect();
+        Self { elements, cache }
+    }
+    pub fn bounds(&self, ids: &[String]) -> Option<Bounds> {
+        self.elements
+            .iter()
+            .zip(&self.cache)
+            .filter(|(e, _)| e.id().is_some_and(|id| ids.iter().any(|s| s == id)))
+            .filter_map(|(_, c)| c.bounds)
+            .reduce(Bounds::union)
+    }
+    fn points(&self, index: usize) -> Option<&[f64]> {
+        match &self.elements[index] {
+            Element::Stroke(s) => Some(&s.p),
+            _ => self.cache[index].ink.as_deref(),
+        }
+    }
+    fn selectable(&self, index: usize, options: SelectionOptions) -> bool {
+        self.cache[index].bounds.is_some()
+            && !self.elements[index].locked()
+            && match &self.elements[index] {
+                Element::Comment(_) => options.comments_visible,
+                Element::Unknown(_) => false,
+                _ => true,
+            }
+    }
+    fn hits(&self, index: usize, x: f64, y: f64, options: SelectionOptions) -> bool {
+        self.selectable(index, options) && self.hits_geometry(index, x, y, options)
+    }
+
+    fn hits_geometry(&self, index: usize, x: f64, y: f64, options: SelectionOptions) -> bool {
+        let cached = &self.cache[index];
+        let Some(b) = cached.bounds else { return false };
+        match &self.elements[index] {
+            Element::Stroke(_) | Element::Shape(_) => {
+                let reach = if matches!(self.elements[index], Element::Shape(_)) {
+                    options.shape_tolerance
+                } else {
+                    options.stroke_tolerance + cached.width / 2.0
+                };
+                if !b.expanded(reach).contains(x, y) {
+                    return false;
+                }
+                let Some(points) = self.points(index) else {
+                    return false;
+                };
+                if points.len() == 3 {
+                    return (points[0] - x).hypot(points[1] - y) <= reach;
+                }
+                points
+                    .as_chunks::<3>()
+                    .0
+                    .windows(2)
+                    .any(|p| geom::seg_dist(x, y, p[0][0], p[0][1], p[1][0], p[1][1]) <= reach)
+            }
+            Element::Diagram(g) => {
+                let (cx, cy) = (g.x + g.w / 2.0, g.y + g.h / 2.0);
+                let local = geom::rotation(cx, cy, -g.rot.unwrap_or(0.0).to_degrees());
+                let (x, y) = local(x, y);
+                Bounds {
+                    l: g.x,
+                    t: g.y,
+                    r: g.x + g.w,
+                    b: g.y + g.h,
+                }
+                .contains(x, y)
+            }
+            Element::Text(_) => b.expanded(options.text_tolerance).contains(x, y),
+            _ => b.contains(x, y),
+        }
+    }
+    pub fn tap(&self, x: f64, y: f64, options: SelectionOptions) -> Option<&str> {
+        if ![
+            x,
+            y,
+            options.stroke_tolerance,
+            options.shape_tolerance,
+            options.text_tolerance,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+            || options.stroke_tolerance < 0.0
+            || options.shape_tolerance < 0.0
+            || options.text_tolerance < 0.0
+        {
+            return None;
+        }
+        let index = (0..self.elements.len())
+            .rev()
+            .find(|&i| self.hits(i, x, y, options))?;
+        if matches!(self.elements[index], Element::Diagram(_)) {
+            if let Some(inner) = (0..self.elements.len()).rev().find(|&i| {
+                matches!(self.elements[i], Element::Stroke(_) | Element::Shape(_))
+                    && self.hits(i, x, y, options)
+            }) {
+                return self.elements[inner].id();
+            }
+        }
+        self.elements[index].id()
+    }
+
+    /// Finger on an embedded shape, image, text or chart. Empty space
+    /// and handwriting stay free for one-finger navigation.
+    pub fn touch_object(&self, x: f64, y: f64, tolerance: f64) -> Option<&str> {
+        self.touch_hit(x, y, tolerance, false)
+    }
+
+    pub fn touch_object_for_context(&self, x: f64, y: f64, tolerance: f64) -> Option<&str> {
+        self.touch_hit(x, y, tolerance, true)
+    }
+
+    fn touch_hit(&self, x: f64, y: f64, tolerance: f64, include_locked: bool) -> Option<&str> {
+        if ![x, y, tolerance].iter().all(|v| v.is_finite()) || tolerance < 0.0 {
+            return None;
+        }
+        let options = SelectionOptions {
+            comments_visible: false,
+            shape_tolerance: tolerance,
+            text_tolerance: tolerance,
+            stroke_tolerance: tolerance,
+            lasso: LassoMode::Half,
+        };
+        (0..self.elements.len()).rev().find_map(|i| {
+            let object = &self.elements[i];
+            if !matches!(
+                object,
+                Element::Shape(_) | Element::Image(_) | Element::Text(_) | Element::Diagram(_)
+            ) && !(include_locked && object.locked())
+            {
+                return None;
+            }
+            if object.locked() && !include_locked {
+                return None;
+            }
+            if self.hits_geometry(i, x, y, options) {
+                return object.id();
+            }
+            let Element::Shape(shape) = object else {
+                return None;
+            };
+            if !matches!(
+                shape.k.as_str(),
+                "RECT" | "ELLIPSE" | "POLY" | "DIAMOND" | "STAR"
+            ) || !self.cache[i].bounds.is_some_and(|b| b.contains(x, y))
+            {
+                return None;
+            }
+            let polygon: Vec<_> = self
+                .points(i)?
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1]])
+                .collect();
+            geom::in_poly(x, y, &polygon)
+                .then_some(object.id())
+                .flatten()
+        })
+    }
+    pub fn lasso(&self, poly: &[f64], options: SelectionOptions) -> Vec<&str> {
+        if poly.len() < 6 || !poly.len().is_multiple_of(2) || poly.iter().any(|v| !v.is_finite()) {
+            return vec![];
+        }
+        self.elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                if !self.selectable(i, options) {
+                    return None;
+                }
+                let selected = if let Some(points) = self.points(i) {
+                    let points: Vec<(f64, f64)> = points
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|p| (p[0], p[1]))
+                        .collect();
+                    let inside = points
+                        .iter()
+                        .filter(|p| geom::in_poly(p.0, p.1, poly))
+                        .count();
+                    !points.is_empty()
+                        && match options.lasso {
+                            LassoMode::Whole => inside == points.len(),
+                            LassoMode::Half => inside * 2 >= points.len(),
+                            LassoMode::Partly => inside > 0 || path_crosses(&points, poly),
+                        }
+                } else {
+                    let b = self.cache[i].bounds?;
+                    let corners = [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)];
+                    let all_in = || corners.iter().all(|&(x, y)| geom::in_poly(x, y, poly));
+                    match options.lasso {
+                        LassoMode::Whole => all_in(),
+                        // Charts only when fully enclosed, as before, otherwise the center.
+                        LassoMode::Half if matches!(e, Element::Diagram(_)) => all_in(),
+                        LassoMode::Half => {
+                            let (x, y) = b.center();
+                            geom::in_poly(x, y, poly)
+                        }
+                        LassoMode::Partly => {
+                            let mut outline = corners.to_vec();
+                            outline.push(corners[0]);
+                            corners.iter().any(|&(x, y)| geom::in_poly(x, y, poly))
+                                || poly
+                                    .as_chunks::<2>()
+                                    .0
+                                    .iter()
+                                    .any(|q| b.contains(q[0], q[1]))
+                                || path_crosses(&outline, poly)
+                        }
+                    }
+                };
+                if selected {
+                    e.id()
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+/// Chart content like Model.containsElement: handwriting and selected elements in the local chart frame.
+pub fn diagram_contains(diagram: &crate::model::Diagram, element: &Element) -> bool {
+    let (cx, cy) = (diagram.x + diagram.w / 2.0, diagram.y + diagram.h / 2.0);
+    let inverse = geom::rotation(cx, cy, -diagram.rot.unwrap_or(0.0).to_degrees());
+    let b = Bounds {
+        l: diagram.x,
+        t: diagram.y,
+        r: diagram.x + diagram.w,
+        b: diagram.y + diagram.h,
+    }
+    .expanded(3.0);
+    let inside = |x, y| {
+        let (x, y) = inverse(x, y);
+        b.contains(x, y)
+    };
+    match element {
+        Element::Stroke(s) => {
+            !s.p.is_empty() && s.p.as_chunks::<3>().0.iter().all(|p| inside(p[0], p[1]))
+        }
+        Element::Shape(s) if s.k != "ELLIPSE" => {
+            !s.p.is_empty() && s.p.as_chunks::<2>().0.iter().all(|p| inside(p[0], p[1]))
+        }
+        Element::Shape(_)
+        | Element::Text(_)
+        | Element::Image(crate::model::Image {
+            lk: None | Some(false),
+            ..
+        }) => bounds(element).is_some_and(|b| {
+            [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)]
+                .iter()
+                .all(|&(x, y)| inside(x, y))
+        }),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transform {
+    pub dx: f64,
+    pub dy: f64,
+    pub scale: f64,
+    pub degrees: f64,
+    pub anchor_x: f64,
+    pub anchor_y: f64,
+}
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            dx: 0.0,
+            dy: 0.0,
+            scale: 1.0,
+            degrees: 0.0,
+            anchor_x: 0.0,
+            anchor_y: 0.0,
+        }
+    }
+}
+impl Transform {
+    fn valid(self) -> bool {
+        [
+            self.dx,
+            self.dy,
+            self.scale,
+            self.degrees,
+            self.anchor_x,
+            self.anchor_y,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+            && self.scale > 0.0
+    }
+    /// Image of a point: scale and rotate around the anchor, then translate.
+    pub fn point(self, x: f64, y: f64) -> (f64, f64) {
+        let rotate = geom::rotation(self.anchor_x, self.anchor_y, self.degrees);
+        let (x, y) = rotate(
+            self.anchor_x + (x - self.anchor_x) * self.scale,
+            self.anchor_y + (y - self.anchor_y) * self.scale,
+        );
+        (x + self.dx, y + self.dy)
+    }
+}
+fn rounded(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
+    if !tf.valid() {
+        return Err("Ungültige Auswahl-Transformation.".into());
+    }
+    if tf.dx == 0.0 && tf.dy == 0.0 && tf.scale == 1.0 && tf.degrees == 0.0 {
+        return Ok(element.clone());
+    }
+    let mut out = match element {
+        Element::Stroke(_) | Element::Shape(_) => {
+            geom::map_element(element, |x, y| tf.point(x, y), tf.scale, tf.degrees != 0.0)
+        }
+        _ => element.clone(),
+    };
+    match &mut out {
+        Element::Stroke(s) => {
+            if tf.scale != 1.0 {
+                s.w = s.w.clamp(0.2, 80.0);
+            }
+        }
+        Element::Shape(s) => {
+            if tf.scale != 1.0 {
+                s.w = s.w.clamp(0.2, 80.0);
+            }
+        }
+        Element::Text(t) => {
+            let b = bounds(element).ok_or("Ungültiger Textrahmen.")?;
+            let (mx, my) = b.center();
+            let (x, y) = if tf.degrees == 0.0 {
+                tf.point(t.x, t.y)
+            } else {
+                let (x, y) = tf.point(mx, my);
+                (
+                    x - (b.r - b.l) * tf.scale / 2.0,
+                    y - (b.b - b.t) * tf.scale / 2.0,
+                )
+            };
+            t.x = rounded(x);
+            t.y = rounded(y);
+            if tf.scale != 1.0 {
+                t.size = rounded((t.size * tf.scale).clamp(4.0, 300.0));
+                crate::text::geometry::scale_extras(t, tf.scale);
+            }
+        }
+        Element::Image(i) => {
+            let (mx, my) = (i.x + i.w / 2.0, i.y + i.h / 2.0);
+            let (x, y) = if tf.degrees == 0.0 {
+                tf.point(i.x, i.y)
+            } else {
+                let (x, y) = tf.point(mx, my);
+                (x - i.w * tf.scale / 2.0, y - i.h * tf.scale / 2.0)
+            };
+            i.x = rounded(x);
+            i.y = rounded(y);
+            if tf.scale != 1.0 {
+                i.w = rounded((i.w * tf.scale).clamp(8.0, 4000.0));
+                i.h = rounded((i.h * tf.scale).clamp(8.0, 4000.0));
+            }
+            // Tables stay upright; only their position follows the rotation (like text).
+            if tf.degrees != 0.0 && !crate::linked_table::keeps_shape(i) {
+                i.set_rotation(i.rotation() + tf.degrees.to_radians());
+            }
+        }
+        Element::Comment(c) => {
+            let (x, y) = tf.point(c.x, c.y);
+            c.x = rounded(x);
+            c.y = rounded(y);
+        }
+        Element::Diagram(g) => {
+            let (x, y) = tf.point(g.x + g.w / 2.0, g.y + g.h / 2.0);
+            g.w = rounded(g.w * tf.scale);
+            g.h = rounded(g.h * tf.scale);
+            g.x = rounded(x - g.w / 2.0);
+            g.y = rounded(y - g.h / 2.0);
+            if tf.degrees != 0.0 {
+                g.rot = Some(g.rot.unwrap_or(0.0) + tf.degrees.to_radians());
+            }
+            if tf.scale != 1.0 {
+                if let Some(size) = g.s.get("ls").and_then(|s| s.as_f64()) {
+                    g.s.insert(
+                        "ls".into(),
+                        rounded((size * tf.scale).clamp(3.0, 60.0)).into(),
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+    if !matches!(out, Element::Unknown(_)) && bounds(&out).is_none() {
+        return Err("Transformation ergibt einen ungültigen Rahmen.".into());
+    }
+    Ok(out)
+}
+pub(crate) fn fillable(s: &Shape) -> bool {
+    matches!(s.k.as_str(), "RECT" | "ELLIPSE" | "DIAMOND" | "STAR")
+        || (s.k == "POLY" && s.p.len() >= 6)
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    Transform {
+        transform: Transform,
+    },
+    Recolor {
+        color: i64,
+    },
+    Thickness {
+        factor: f64,
+    },
+    /// Sets the stroke width of strokes and shapes to exactly `width` (text stays).
+    Width {
+        width: f64,
+    },
+    Dash {
+        kind: i64,
+    },
+    ToggleFill,
+    /// Sets the fill color of all fillable shapes to `color` (same opacity as "Form füllen", fill shape).
+    FillColor {
+        color: i64,
+    },
+    LockImages {
+        locked: bool,
+    },
+    LockObjects {
+        locked: bool,
+    },
+    Reorder {
+        front: bool,
+    },
+    Delete,
+}
+
+/// Own rotation (radians) of the selection if it is exactly one image. Then rotating snaps to the orientation of the
+/// image (0°, 90°, 180° …), not to the change since grabbing the handle. Groups have no own orientation (`None`).
+pub fn own_rotation(
+    elements: &[Element],
+    targets: &std::collections::HashSet<String>,
+) -> Option<f64> {
+    let [id] = targets.iter().collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    elements.iter().find_map(|element| match element {
+        Element::Image(image) if &image.id == id => Some(image.rotation()),
+        _ => None,
+    })
+}
+
+/// Rotation handle like the legacy Android `rotHandle`: snaps the change `degrees` so that the orientation
+/// `base_degrees + degrees` lies on a multiple of 15°, always with `always` (Shift), otherwise within 3°.
+/// Returns the change.
+pub fn snap_turn(base_degrees: f64, degrees: f64, always: bool) -> f64 {
+    let heading = base_degrees + degrees;
+    let near = (heading / 15.0).round() * 15.0;
+    if always || (heading - near).abs() < 3.0 {
+        near - base_degrees
+    } else {
+        degrees
+    }
+}
+
+pub fn transform_targets(
+    elements: &[Element],
+    ids: &[String],
+) -> std::collections::HashSet<String> {
+    let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut targets: std::collections::HashSet<String> = elements
+        .iter()
+        .filter(|element| !element.locked())
+        .filter_map(Element::id)
+        .filter(|id| ids.contains(id))
+        .map(str::to_owned)
+        .collect();
+    for diagram in elements.iter().filter_map(|e| match e {
+        Element::Diagram(g) if !e.locked() && ids.contains(g.id.as_str()) => Some(g),
+        _ => None,
+    }) {
+        for element in elements {
+            if let Some(id) = element
+                .id()
+                .filter(|_| !element.locked() && diagram_contains(diagram, element))
+            {
+                targets.insert(id.to_owned());
+            }
+        }
+    }
+    targets
+}
+
+pub fn apply(
+    elements: &[Element],
+    ids: &[String],
+    command: &Command,
+) -> Result<Vec<Element>, String> {
+    let targets = if matches!(command, Command::Transform { .. } | Command::Delete) {
+        transform_targets(elements, ids)
+    } else {
+        ids.iter().cloned().collect()
+    };
+    let allow_locked = matches!(
+        command,
+        Command::LockImages { .. } | Command::LockObjects { .. }
+    );
+    let selected = |e: &Element| {
+        (allow_locked || !e.locked()) && e.id().is_some_and(|id| targets.contains(id))
+    };
+    if let Command::Reorder { front } = command {
+        let (picked, other): (Vec<_>, Vec<_>) = elements.iter().cloned().partition(selected);
+        return Ok(if *front {
+            other.into_iter().chain(picked).collect()
+        } else {
+            picked.into_iter().chain(other).collect()
+        });
+    }
+    let clear = elements
+        .iter()
+        .filter(|e| selected(e))
+        .any(|e| matches!(e,Element::Shape(s) if fillable(s)&&s.f.unwrap_or(0)!=0));
+    let mut result = Vec::with_capacity(elements.len());
+    for element in elements {
+        if !selected(element) {
+            result.push(element.clone());
+            continue;
+        }
+        if matches!(command, Command::Delete) {
+            continue;
+        }
+        let mut e = element.clone();
+        match command {
+            Command::Transform { transform: tf } => e = transform(element, *tf)?,
+            Command::Recolor { color } => match &mut e {
+                Element::Stroke(s) => s.c = *color,
+                Element::Shape(s) => s.c = *color,
+                Element::Text(t) => t.c = *color,
+                Element::Comment(c) => c.col = Some(*color),
+                Element::Diagram(g) => {
+                    g.s.insert("c".into(), (*color).into());
+                }
+                _ => {}
+            },
+            Command::Width { width } => {
+                if !width.is_finite() || *width <= 0.0 {
+                    return Err("Ungültige Strichstärke.".into());
+                }
+                let width = width.clamp(0.2, 80.0);
+                match &mut e {
+                    Element::Stroke(s) => s.w = width,
+                    Element::Shape(s) => s.w = width,
+                    _ => {}
+                }
+            }
+            Command::Thickness { factor } => {
+                if !factor.is_finite() || *factor <= 0.0 {
+                    return Err("Ungültige Strichstärke.".into());
+                }
+                match &mut e {
+                    Element::Stroke(s) => s.w = (s.w * factor).clamp(0.2, 80.0),
+                    Element::Shape(s) => s.w = (s.w * factor).clamp(0.2, 80.0),
+                    Element::Text(t) => {
+                        let size = (t.size * factor).clamp(4.0, 300.0);
+                        // Own run sizes in the same ratio, also at the limits 4 and 300.
+                        crate::text::geometry::scale_run_sizes(t, size / t.size);
+                        t.size = size;
+                    }
+                    _ => {}
+                }
+            }
+            Command::Dash { kind } => {
+                if !(0..=3).contains(kind) {
+                    return Err("Ungültige Strichart.".into());
+                }
+                match &mut e {
+                    Element::Stroke(s) => s.d = Some(*kind | (s.d.unwrap_or(0) & 16)),
+                    Element::Shape(s) => s.d = Some(*kind | (s.d.unwrap_or(0) & 16)),
+                    _ => {}
+                }
+            }
+            Command::ToggleFill => {
+                if let Element::Shape(s) = &mut e {
+                    if fillable(s) {
+                        s.f = Some(if clear {
+                            0
+                        } else {
+                            (s.c & 0x00ff_ffff) | 0x5900_0000
+                        });
+                    }
+                }
+            }
+            Command::FillColor { color } => {
+                if let Element::Shape(s) = &mut e {
+                    if fillable(s) {
+                        s.f = Some((*color & 0x00ff_ffff) | 0x5900_0000);
+                    }
+                }
+            }
+            Command::LockImages { locked } => {
+                if let Element::Image(i) = &mut e {
+                    i.lk = Some(*locked);
+                }
+            }
+            Command::LockObjects { locked } => e.set_locked(*locked),
+            _ => {}
+        }
+        result.push(e);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod image_rotation_tests {
+    use super::*;
+
+    #[test]
+    fn images_turn_about_their_centre_and_report_turned_bounds() {
+        let image: Element = serde_json::from_value(serde_json::json!(
+            {"t":"i","id":"b","file":"b.png","x":100,"y":100,"w":200,"h":100}
+        ))
+        .unwrap();
+        let turned = transform(
+            &image,
+            Transform {
+                anchor_x: 200.0,
+                anchor_y: 150.0,
+                degrees: 90.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let Element::Image(i) = &turned else { panic!() };
+        assert!((i.rotation() - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+        assert_eq!((i.x, i.y, i.w, i.h), (100.0, 100.0, 200.0, 100.0));
+        let b = bounds(&turned).unwrap();
+        assert!((b.l - 150.0).abs() < 1e-3 && (b.r - 250.0).abs() < 1e-3);
+        assert!((b.t - 50.0).abs() < 1e-3 && (b.b - 250.0).abs() < 1e-3);
+        // Rotating back removes the field again.
+        let back = transform(
+            &turned,
+            Transform {
+                anchor_x: 200.0,
+                anchor_y: 150.0,
+                degrees: -90.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let Element::Image(i) = &back else { panic!() };
+        assert!(!i.extra.contains_key("rot"));
+        let json = serde_json::to_value(&turned).unwrap();
+        assert!(json["rot"].as_f64().is_some(), "{json}");
+    }
+}

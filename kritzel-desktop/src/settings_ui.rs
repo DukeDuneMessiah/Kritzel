@@ -1,0 +1,2354 @@
+//! Shared settings page: explicit vertical content, adaptive navigation and Android groups.
+use super::*;
+use crate::icons::Icons;
+use kritzel_core::endless::CanvasMode;
+use kritzel_core::settings::{PenBinding, Settings};
+
+/// Settings sections with icons.
+const SECTIONS: [(&str, &str); 7] = [
+    ("Allgemein", "r_gear"),
+    ("Stift und Tasten", "r_pen2"),
+    ("Schreiben und Radieren", "r_hold"),
+    ("Seiten und Hefte", "r_addpage"),
+    ("Farben", "r_palette"),
+    ("Ablage und Sicherung", "r_folder"),
+    ("Hilfe", "r_task"),
+];
+
+#[derive(Default)]
+struct PageState {
+    section: usize,
+    learn: bool,
+    palette: PaletteUi,
+}
+
+/// State of the "Farben" (colors) page between two frames: color picker, edited custom palette, name in the field.
+#[derive(Clone, Default)]
+pub(crate) struct PaletteUi {
+    picker: crate::color_picker::ColorPicker,
+    /// Number of the custom palette edited below.
+    slot: usize,
+    /// Name while typing (palette, text); applied with Enter or when leaving the field.
+    name: Option<(usize, String)>,
+    /// Delete was pressed once, a second press deletes.
+    confirm_delete: Option<usize>,
+    /// Color currently being dragged (reorder or drop a new one at a position).
+    drag: Option<ColorDrag>,
+    /// Tests: positions of the palette's color dots and of the draggable dot under "Farbe mischen" (mix color) in the
+    /// last frame.
+    #[cfg(test)]
+    swatches: (Vec<Rect>, Option<Rect>),
+}
+
+/// What hangs on the pointer while dragging in the palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ColorDrag {
+    /// Color `index` of custom palette `slot` (reorder).
+    Palette { slot: usize, index: usize },
+    /// New color from "Farbe mischen" (mix color).
+    New(u32),
+}
+
+struct Info {
+    backend: String,
+    last_signal: String,
+    root: String,
+    error: Option<String>,
+    crash_log: Option<String>,
+    browser: bool,
+    view: Option<editor::CanvasOptions>,
+}
+#[derive(Default)]
+struct PageResult {
+    close: bool,
+    pick_root: bool,
+    export: bool,
+    note_canvas_mode: Option<Option<CanvasMode>>,
+    convert_canvas: Option<CanvasMode>,
+    open_locations: bool,
+    /// "Importieren …" (import) on the "Farben" page: file picker for a GIMP palette.
+    import_palette: bool,
+    /// "Exportieren …" (export): file name and content of the GIMP palette.
+    export_palette: Option<(String, String)>,
+    /// Pen looks: choose a file and append pens to the current favorites set.
+    import_looks: bool,
+    /// Pen looks: save the current favorites set (file name, content).
+    export_looks: Option<(String, String)>,
+    /// Message for the page (for example if the set is unreadable).
+    error: Option<String>,
+    #[cfg(test)]
+    groups: Vec<Rect>,
+}
+
+fn palette_color(argb: u32) -> Color32 {
+    let [a, r, g, b] = argb.to_be_bytes();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+impl App {
+    /// Take over the prediction time from the setting (`KRITZEL_PREDICT_MS` takes precedence).
+    pub(super) fn apply_prediction(&self) {
+        if !PREDICT_FROM_ENV.load(std::sync::atomic::Ordering::Relaxed) {
+            crate::editor::PREDICT_MS.store(
+                self.cfg
+                    .settings
+                    .prediction_ms(cfg!(target_arch = "wasm32")),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+
+    pub(super) fn settings(&mut self, ctx: &egui::Context, th: &Theme) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.settings_open = false;
+            self.learn_pen = false;
+            return;
+        }
+        let before = self.cfg.settings.clone();
+        let (tablets, pens) = self.pen.devices();
+        let info = Info {
+            backend: format!(
+                "{} · {tablets} Tablet(s), {pens} Stift(e)",
+                self.pen.backend()
+            ),
+            last_signal: self
+                .last_pen_signal
+                .clone()
+                .unwrap_or_else(|| "noch keines".into()),
+            root: self.lib.data_dir().map_or_else(
+                || "Keine erreichbare Ablage gewählt.".into(),
+                |p| p.display().to_string(),
+            ),
+            error: self.pen.tablet_error.clone(),
+            crash_log: if cfg!(target_arch = "wasm32") {
+                None
+            } else {
+                config_path().map(|p| p.with_file_name("crash.log").display().to_string())
+            },
+            browser: cfg!(target_arch = "wasm32"),
+            view: self.editor.as_ref().map(Editor::canvas_options),
+        };
+        let mut state = PageState {
+            section: self.settings_section,
+            learn: self.learn_pen,
+            palette: std::mem::take(&mut self.settings_palette),
+        };
+        let mut actions = PageResult::default();
+        egui::Window::new("Einstellungen")
+            .id(egui::Id::unique("settings_page"))
+            .title_bar(false)
+            .resizable(false)
+            .fixed_rect(ctx.content_rect())
+            .frame(
+                egui::Frame::NONE
+                    .fill(th.bg)
+                    .inner_margin(egui::Margin::symmetric(24, 18)),
+            )
+            .show(ctx, |ui| {
+                // The page fills the whole screen (otherwise the window adapted to the narrower content and let
+                // the library show through on the right).
+                let full = ctx.content_rect().size();
+                ui.set_min_size(vec2(full.x - 48.0, full.y - 36.0));
+                actions = render_page(
+                    ui,
+                    &mut self.cfg.settings,
+                    &mut state,
+                    &info,
+                    th,
+                    &mut self.icons,
+                );
+            });
+        self.settings_section = state.section;
+        self.learn_pen = state.learn;
+        self.settings_palette = state.palette;
+        if actions.import_palette && self.palette_import.is_none() {
+            self.palette_import = Some(crate::host::pick_file(
+                ctx,
+                "Palette importieren",
+                ("GIMP-Palette (Xournal++, GIMP, Inkscape)", &["gpl"]),
+                None,
+            ));
+        }
+        if let Some((name, text)) = actions.export_palette {
+            self.export_palette(ctx, name, text);
+        }
+        if actions.import_looks && self.look_import.is_none() {
+            self.look_import = Some(crate::host::pick_file(
+                ctx,
+                "Stiftlooks importieren",
+                ("Stiftlooks", &["kritzel-pens", "json"]),
+                None,
+            ));
+        }
+        if let Some((name, text)) = actions.export_looks {
+            self.export_looks(ctx, name, text);
+        }
+        if let Some(error) = actions.error.take() {
+            self.toast(error);
+        }
+        if actions.close {
+            self.settings_open = false;
+            self.learn_pen = false;
+        }
+        if actions.pick_root {
+            self.pick_root(ctx);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if actions.open_locations {
+            self.settings_open = false;
+            self.learn_pen = false;
+            self.locations_ui.open = true;
+        }
+        if let Some(editor) = &mut self.editor {
+            if let Some(mode) = actions.note_canvas_mode {
+                editor.set_active_canvas_override(mode);
+            }
+            if let Some(mode) = actions.convert_canvas {
+                match editor.convert_active_to_endless(mode) {
+                    Ok(()) => self.settings_open = false,
+                    Err(error) => self.toast(error),
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if actions.export {
+            crate::web::export_notebook();
+        }
+        if self.cfg.settings != before {
+            self.apply_prediction();
+            if let Some(ed) = &mut self.editor {
+                ed.apply_settings_options(&before, &self.cfg.settings);
+            }
+            self.show_stats = self.cfg.settings.show_perf;
+            if let Err(error) = self.cfg.save() {
+                self.toast(error);
+            }
+        }
+    }
+}
+
+fn render_page(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    state: &mut PageState,
+    info: &Info,
+    th: &Theme,
+    icons: &mut Icons,
+) -> PageResult {
+    let mut result = PageResult::default();
+    // The caller may be horizontal: the page and every card set their direction themselves.
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.spacing_mut().item_spacing = vec2(10., 10.);
+        ui.spacing_mut().interact_size.y = 32.;
+        // Header: back and title
+        ui.horizontal(|ui| {
+            let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
+            if back.hovered() {
+                ui.painter().rect_filled(rect, 10., th.hover());
+            }
+            icons.paint(ui.painter(), rect.center(), 22., "r_chevl", th.ink);
+            if back.on_hover_text("Zurück (Esc)").clicked() {
+                result.close = true;
+            }
+            ui.label(egui::RichText::new("Einstellungen").font(font(22., W::Semi)));
+        });
+        ui.add_space(6.);
+        let wide = ui.available_width() >= 860.;
+        if !wide {
+            egui::ScrollArea::horizontal()
+                .id_salt("settings_categories")
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, (label, _)) in SECTIONS.iter().enumerate() {
+                            if chip(ui, th, label, state.section == i).clicked() {
+                                state.section = i;
+                            }
+                        }
+                    });
+                });
+        }
+        let available = ui.available_size();
+        ui.horizontal_top(|ui| {
+            if wide {
+                ui.allocate_ui_with_layout(
+                    vec2(236., available.y),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        for (i, (label, icon)) in SECTIONS.iter().enumerate() {
+                            if nav_item(ui, th, icons, label, icon, state.section == i).clicked() {
+                                state.section = i;
+                            }
+                        }
+                    },
+                );
+                ui.add_space(12.);
+            }
+            // Desktop: content at most 780 wide; tablet like the legacy Android app across the whole remaining width.
+            let max_width = if cfg!(target_os = "android") {
+                f32::MAX
+            } else {
+                780.
+            };
+            let width = ui.available_width().clamp(160., max_width);
+            ui.allocate_ui_with_layout(
+                vec2(width, available.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("settings_content", state.section))
+                        .max_height(available.y)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width((width - 14.).max(140.));
+                            ui.label(
+                                egui::RichText::new(
+                                    SECTIONS[state.section.min(SECTIONS.len() - 1)].0,
+                                )
+                                .font(font(18., W::Semi)),
+                            );
+                            ui.add_space(2.);
+                            render_section(ui, settings, state, info, th, icons, &mut result);
+                            ui.add_space(24.);
+                        });
+                },
+            );
+        });
+    });
+    result
+}
+
+fn nav_item(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    label: &str,
+    icon: &'static str,
+    active: bool,
+) -> egui::Response {
+    // Tablet like the legacy Android app: 48 dp rows without an icon.
+    let android = cfg!(target_os = "android");
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(228., if android { 48. } else { 40. }),
+        egui::Sense::click(),
+    );
+    if active {
+        ui.painter().rect_filled(rect, 10., th.accc);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 10., th.hover());
+    }
+    let color = if active { th.acc } else { th.ink };
+    if !android {
+        icons.paint(
+            ui.painter(),
+            pos2(rect.left() + 22., rect.center().y),
+            19.,
+            icon,
+            color,
+        );
+    }
+    ui.painter().text(
+        pos2(
+            rect.left() + if android { 16. } else { 42. },
+            rect.center().y,
+        ),
+        Align2::LEFT_CENTER,
+        label,
+        font(
+            if android { 16. } else { 14. },
+            if active { W::Semi } else { W::Medium },
+        ),
+        color,
+    );
+    response
+}
+
+fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.into(), font(13., W::Medium), th.ink);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(galley.size().x + 28., 34.), egui::Sense::click());
+    ui.painter().rect_filled(
+        rect,
+        17.,
+        if active {
+            th.accc
+        } else if response.hovered() {
+            th.hover()
+        } else {
+            Color32::TRANSPARENT
+        },
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font(13., if active { W::Semi } else { W::Medium }),
+        if active { th.acc } else { th.ink },
+    );
+    response
+}
+
+/// Toggle like a light switch.
+pub(crate) fn toggle(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    value: &mut bool,
+    name: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(46., 28.), egui::Sense::click());
+    let keyboard = response.has_focus()
+        && ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Space)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+        });
+    if response.clicked() || keyboard {
+        *value = !*value;
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, name)
+    });
+    let pill = Rect::from_center_size(rect.center(), vec2(42., 24.));
+    let t = ui.ctx().animate_bool_with_time(response.id, *value, 0.12);
+    ui.painter()
+        .rect_filled(pill, 12., if *value { th.acc } else { th.line2 });
+    ui.painter().circle_filled(
+        pos2(pill.left() + 12. + t * 18., pill.center().y),
+        8.,
+        if *value { th.onacc } else { th.surface },
+    );
+    response
+}
+
+/// Segments side by side, one is selected.
+pub(crate) fn segmented<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|(_, label)| {
+            ui.painter()
+                .layout_no_wrap((*label).into(), font(13., W::Medium), th.ink)
+                .size()
+                .x
+                + 24.
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + 2. * (options.len() as f32 + 1.);
+    let (outer, _) = ui.allocate_exact_size(vec2(total, 32.), egui::Sense::hover());
+    ui.painter().rect_filled(outer, 9., th.hover());
+    let mut x = outer.left() + 2.;
+    let mut changed = false;
+    for ((option, label), w) in options.iter().zip(widths) {
+        let r = Rect::from_min_size(pos2(x, outer.top() + 2.), vec2(w, outer.height() - 4.));
+        let response = ui.interact(r, ui.scope_id().with(("seg", label)), egui::Sense::click());
+        let on = value == option;
+        if on {
+            ui.painter().rect(
+                r,
+                7.,
+                th.surface,
+                Stroke::new(1., th.line2),
+                StrokeKind::Inside,
+            );
+        } else if response.hovered() {
+            ui.painter().rect_filled(r, 7., th.hover());
+        }
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            font(13., if on { W::Semi } else { W::Medium }),
+            if on || response.hovered() {
+                th.ink
+            } else {
+                th.muted
+            },
+        );
+        if response.clicked() && !on {
+            *value = option.clone();
+            changed = true;
+        }
+        x += w + 2.;
+    }
+    changed
+}
+
+/// Card with a heading. A thin line separates the rows inside.
+pub(crate) struct Card<'a> {
+    ui: &'a mut egui::Ui,
+    th: &'a Theme,
+    rows: usize,
+}
+
+impl Card<'_> {
+    fn divider(&mut self) {
+        if self.rows > 0 {
+            let w = self.ui.available_width();
+            let (r, _) = self
+                .ui
+                .allocate_exact_size(vec2(w, 1.), egui::Sense::hover());
+            self.ui.painter().rect_filled(r, 0., self.th.line);
+        }
+        self.rows += 1;
+    }
+
+    /// Title and explanation on the left, control on the right. Below them in a narrow window.
+    pub(crate) fn row(
+        &mut self,
+        title: &str,
+        help: Option<&str>,
+        control: impl FnOnce(&mut egui::Ui),
+    ) {
+        self.row_sized(title, help, None, control);
+    }
+
+    /// Like `row`; with `control_w` a small control stays on the right even in a narrow window.
+    fn row_sized(
+        &mut self,
+        title: &str,
+        help: Option<&str>,
+        control_w: Option<f32>,
+        control: impl FnOnce(&mut egui::Ui),
+    ) {
+        self.divider();
+        let th = self.th;
+        let ui = &mut *self.ui;
+        let width = ui.available_width();
+        let beside = control_w.is_some() || width >= 560.;
+        let text_w = match control_w {
+            Some(w) => (width - w - 16.).max(80.),
+            None if beside => (width - 340.).max(width * 0.5).max(200.),
+            None => width,
+        };
+        let title_g = ui
+            .painter()
+            .layout(title.into(), font(14., W::Medium), th.ink, text_w);
+        let help_g = help.map(|h| {
+            ui.painter()
+                .layout(h.into(), font(12.5, W::Regular), th.muted, text_w)
+        });
+        let text_h = title_g.size().y + help_g.as_ref().map_or(0., |g| 3. + g.size().y);
+        let pad = 10.;
+        if beside {
+            let h = text_h.max(34.) + 2. * pad;
+            let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+            let top = rect.center().y - text_h / 2.;
+            let title_h = title_g.size().y;
+            ui.painter().galley(pos2(rect.left(), top), title_g, th.ink);
+            if let Some(g) = help_g {
+                ui.painter()
+                    .galley(pos2(rect.left(), top + title_h + 3.), g, th.muted);
+            }
+            let area = Rect::from_min_max(pos2(rect.left() + text_w + 16., rect.top()), rect.max);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(area)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            control(&mut child);
+        } else {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(width, text_h + pad + 6.), egui::Sense::hover());
+            let title_h = title_g.size().y;
+            ui.painter()
+                .galley(pos2(rect.left(), rect.top() + pad), title_g, th.ink);
+            if let Some(g) = help_g {
+                ui.painter().galley(
+                    pos2(rect.left(), rect.top() + pad + title_h + 3.),
+                    g,
+                    th.muted,
+                );
+            }
+            ui.horizontal_wrapped(control);
+            ui.add_space(pad);
+        }
+    }
+
+    pub(crate) fn switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
+        let th = self.th;
+        self.row_sized(title, help, Some(46.), |ui| {
+            toggle(ui, th, value, title);
+        });
+    }
+
+    pub(crate) fn choice<T: PartialEq + Clone>(
+        &mut self,
+        value: &mut T,
+        options: &[(T, &str)],
+        title: &str,
+        help: Option<&str>,
+    ) {
+        let th = self.th;
+        self.row(title, help, |ui| {
+            segmented(ui, th, value, options);
+        });
+    }
+
+    /// Free content across the full width.
+    pub(crate) fn block(&mut self, content: impl FnOnce(&mut egui::Ui)) {
+        self.divider();
+        self.ui.add_space(9.);
+        content(self.ui);
+        self.ui.add_space(9.);
+    }
+}
+
+/// Card like in the settings, for other dialogs (export, …): heading, rows with a thin line.
+pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl FnOnce(&mut Card)) {
+    ui.add_space(6.);
+    ui.label(
+        egui::RichText::new(title.to_uppercase())
+            .font(font(11.5, W::Semi))
+            .color(th.muted),
+    );
+    let width = ui.available_width();
+    egui::Frame::new()
+        .fill(th.surface)
+        .stroke(Stroke::new(1., th.line))
+        .corner_radius(14.)
+        .inner_margin(egui::Margin::symmetric(16, 2))
+        .show(ui, |ui| {
+            ui.set_width((width - 34.).max(100.));
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing = vec2(10., 0.);
+                content(&mut Card { ui, th, rows: 0 });
+            });
+        });
+    ui.add_space(8.);
+}
+
+fn card(
+    ui: &mut egui::Ui,
+    title: &str,
+    th: &Theme,
+    result: &mut PageResult,
+    content: impl FnOnce(&mut Card),
+) {
+    ui.add_space(6.);
+    ui.label(
+        egui::RichText::new(title.to_uppercase())
+            .font(font(11.5, W::Semi))
+            .color(th.muted),
+    );
+    let width = ui.available_width();
+    let response = egui::Frame::new()
+        .fill(th.surface)
+        .stroke(Stroke::new(1., th.line))
+        .corner_radius(14.)
+        .inner_margin(egui::Margin::symmetric(16, 2))
+        .show(ui, |ui| {
+            ui.set_width((width - 34.).max(100.));
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing = vec2(10., 0.);
+                content(&mut Card { ui, th, rows: 0 });
+            });
+        });
+    #[cfg(test)]
+    result.groups.push(response.response.rect);
+    #[cfg(not(test))]
+    let _ = (response, result);
+    ui.add_space(8.);
+}
+
+fn action_picker(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    action: &mut String,
+    allow_quick_note: bool,
+) {
+    egui::ComboBox::from_id_salt(id)
+        .width(230.)
+        .selected_text(kritzel_core::pen_shortcuts::action_name(action))
+        .show_ui(ui, |ui| {
+            for (key, label) in kritzel_core::pen_shortcuts::ACTIONS {
+                if !allow_quick_note && *key == "QUICK_NOTE" {
+                    continue;
+                }
+                ui.selectable_value(action, (*key).into(), *label);
+            }
+        });
+}
+
+fn canvas_settings(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    info: &Info,
+    th: &Theme,
+    result: &mut PageResult,
+) {
+    const MODE_HELP: &str = "OneNote: oben und links begrenzt, rechts und unten offen.";
+    let mut chosen_mode = None;
+    let mut convert = None;
+    card(ui, "Endlosblatt", th, result, |c| {
+        c.switch(
+            &mut s.new_notes_endless,
+            "Neue Hefte als Endlosheft anlegen",
+            Some("Gilt für „Neues Heft“ in der Bibliothek."),
+        );
+        c.choice(
+            &mut s.endless_canvas_mode,
+            &[
+                (CanvasMode::Free, "Alle Richtungen"),
+                (CanvasMode::OneNote, "OneNote"),
+            ],
+            "Standard für Endlosflächen",
+            Some(MODE_HELP),
+        );
+        match &info.view {
+            Some(view) if view.endless => {
+                let mut mode = view.override_mode;
+                if c.choice_changed(
+                    &mut mode,
+                    &[
+                        (None, "App-Standard"),
+                        (Some(CanvasMode::Free), "Alle Richtungen"),
+                        (Some(CanvasMode::OneNote), "OneNote"),
+                    ],
+                    "Dieses Heft",
+                    Some("Weicht nur für das geöffnete Heft vom Standard ab."),
+                ) {
+                    chosen_mode = Some(mode);
+                }
+            }
+            Some(view) if view.can_convert => {
+                c.row(
+                    "Papierseite als Endlosblatt weiterführen",
+                    Some("Dieses Heft hat genau eine Papierseite ohne PDF."),
+                    |ui| {
+                        if ui.button("OneNote-Endlosheft").clicked() {
+                            convert = Some(CanvasMode::OneNote);
+                        }
+                        if ui.button("Freies Endlosheft").clicked() {
+                            convert = Some(CanvasMode::Free);
+                        }
+                    },
+                );
+            }
+            _ => {}
+        }
+    });
+    result.note_canvas_mode = chosen_mode;
+    result.convert_canvas = convert;
+}
+
+impl Card<'_> {
+    fn choice_changed<T: PartialEq + Clone>(
+        &mut self,
+        value: &mut T,
+        options: &[(T, &str)],
+        title: &str,
+        help: Option<&str>,
+    ) -> bool {
+        let th = self.th;
+        let mut changed = false;
+        self.row(title, help, |ui| {
+            changed = segmented(ui, th, value, options);
+        });
+        changed
+    }
+}
+
+fn binding_name(signal: &str) -> String {
+    let single = |s: &str| match s {
+        "BTN:PRIMARY" => "Seitentaste 1",
+        "BTN:SECONDARY" => "Seitentaste 2",
+        _ => "Angelerntes Signal",
+    };
+    if let Some(button) = kritzel_core::pen_shortcuts::double_click_of(signal) {
+        return format!("{} · Doppelklick", single(button));
+    }
+    if signal.contains('>') {
+        return "Kombination".into();
+    }
+    single(signal).into()
+}
+
+fn render_section(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    state: &mut PageState,
+    info: &Info,
+    th: &Theme,
+    icons: &mut Icons,
+    result: &mut PageResult,
+) {
+    match state.section {
+        // ---------------- General
+        0 => {
+            card(ui, "Darstellung", th, result, |c| {
+                c.choice(
+                    &mut s.dark_mode,
+                    &[(0, "Wie das System"), (1, "Hell"), (2, "Dunkel")],
+                    "Farbschema",
+                    None,
+                );
+                c.choice(
+                    &mut s.one_note_layout,
+                    &[(true, "OneNote-Ansicht"), (false, "Klassisch")],
+                    "Anordnung",
+                    Some("OneNote-Ansicht: Tabs und Werkzeugzeile oben. Klassisch: Leisten wie in der Android-App."),
+                );
+                c.choice(
+                    &mut s.library_preview,
+                    &[
+                        ("same".to_string(), "Gleiche Grösse"),
+                        ("format".to_string(), "Dokumentformat"),
+                    ],
+                    "Vorschau der Hefte",
+                    Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),
+                );
+                c.switch(
+                    &mut s.stack_notebook_front,
+                    "Im Stapel liegt das Lösungsheft vorne",
+                    Some("Aus: das Aufgabenblatt liegt vorne (Aufgabenblatt mit seinen Lösungsheften als Stapel)."),
+                );
+            });
+            if !s.one_note_layout {
+                card(ui, "Kopfzeile (klassische Ansicht)", th, result, |c| {
+                    c.row(
+                        "Immer in der Kopfzeile",
+                        Some("Ausgeschaltete Werkzeuge stehen nur im ausgeklappten Teil hinter dem Pfeil. Was nicht mehr in die Zeile passt, kommt von selbst dazu. Im Heft geht es auch durch Ziehen eines Werkzeugs oder mit langem Drücken darauf."),
+                        |_| {},
+                    );
+                    for (key, label) in kritzel_core::toolbar::TOOLS {
+                        let mut always = !s.toolbar_more.iter().any(|k| k == key);
+                        let before = always;
+                        c.switch(&mut always, label, None);
+                        if always != before {
+                            s.toolbar_more =
+                                kritzel_core::toolbar::set_more(&s.toolbar_more, key, !always);
+                        }
+                    }
+                });
+            }
+            card(ui, "Diagnose", th, result, |c| {
+                c.switch(
+                    &mut s.show_perf,
+                    "Leistungsanzeige",
+                    Some("Bilder pro Sekunde und Zeichenzeit im Editor (F12)."),
+                );
+            });
+        }
+        // ---------------- Pen and buttons
+        1 => {
+            card(ui, "Stifttasten", th, result, |c| {
+                let mut bindings = s.effective_bindings();
+                let mut remove = None;
+                if bindings.is_empty() {
+                    c.block(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Noch keine eigenen Tasten. Die Seitentaste kann als Halte-Radierer dienen, siehe unten.")
+                                    .color(th.muted),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+                for (index, b) in bindings.iter_mut().enumerate() {
+                    c.divider();
+                    let ui = &mut *c.ui;
+                    ui.push_id(("binding", index), |ui| {
+                        ui.add_space(9.);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(binding_name(&b.signal))
+                                    .font(font(14., W::Semi)),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut b.signal)
+                                    .desired_width(170.)
+                                    .align(egui::Align2::LEFT_CENTER)
+                                    .font(egui::TextStyle::Monospace)
+                                    .hint_text("Signal oder A>B"),
+                            )
+                            .on_hover_text(
+                                "Signalname; zwei Signale mit > ergeben eine Kombination.",
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let (rect, del) = ui
+                                        .allocate_exact_size(vec2(32., 32.), egui::Sense::click());
+                                    if del.hovered() {
+                                        ui.painter().rect_filled(rect, 8., th.hover());
+                                    }
+                                    icons.paint(ui.painter(), rect.center(), 18., "r_del", th.err);
+                                    if del.on_hover_text("Belegung entfernen").clicked() {
+                                        remove = Some(index);
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(6.);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("Aktion").color(th.muted));
+                            action_picker(ui, ("binding_action", index), &mut b.action, true);
+                            if kritzel_core::pen_shortcuts::holdable(&b.action) {
+                                ui.add_space(10.);
+                                toggle(ui, th, &mut b.hold, "Nur solange gedrückt");
+                                ui.label("Nur solange gedrückt");
+                            }
+                        });
+                        ui.add_space(9.);
+                    });
+                }
+                if let Some(index) = remove {
+                    bindings.remove(index);
+                }
+                if bindings != s.effective_bindings() {
+                    s.pen_bindings = Some(bindings);
+                }
+                c.block(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.y = 8.;
+                        let learn = egui::Button::new(
+                            egui::RichText::new(if state.learn { "Anlernen abbrechen" } else { "Taste anlernen" })
+                                .color(th.onacc)
+                                .strong(),
+                        )
+                        .fill(th.acc);
+                        if ui.add(learn).clicked() {
+                            state.learn = !state.learn;
+                        }
+                        let mut all = s.effective_bindings();
+                        let double = kritzel_core::pen_shortcuts::double_click;
+                        for (signal, label, action, hold) in [
+                            ("BTN:PRIMARY".to_string(), "Seitentaste 1 hinzufügen", "ERASER", true),
+                            ("BTN:SECONDARY".to_string(), "Seitentaste 2 hinzufügen", "UNDO", false),
+                            (double("BTN:PRIMARY"), "Doppelklick Taste 1", "CLIP", false),
+                            (double("BTN:SECONDARY"), "Doppelklick Taste 2", "REDO", false),
+                        ] {
+                            let absent = !all.iter().any(|b| b.signal == signal);
+                            let button = ui.add_enabled(absent, egui::Button::new(label));
+                            let button = if signal.contains('>') {
+                                button.on_hover_text("Zweimal schnell drücken löst eine eigene Aktion aus. Die Einzelaktion wartet dafür kurz; Halten wirkt sofort.")
+                            } else {
+                                button
+                            };
+                            if button.clicked() {
+                                all.push(PenBinding {
+                                    signal,
+                                    action: action.into(),
+                                    hold,
+                                    extra: Default::default(),
+                                });
+                                s.pen_bindings = Some(all.clone());
+                            }
+                        }
+                    });
+                    if state.learn {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Für einen Doppelklick eine angelernte Taste zweimal eintragen, z. B. KEY:F13>KEY:F13.")
+                                    .color(th.muted)
+                                    .size(12.5),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    if state.learn {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Drücke jetzt die Stifttaste oder die Taste, die dein Stift sendet.")
+                                    .color(th.acc),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.add_space(6.);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("Letztes Signal: {}", info.last_signal))
+                                .color(th.muted)
+                                .size(12.5),
+                        )
+                        .wrap(),
+                    );
+                });
+                let mut action = s.pen_action.clone();
+                c.row(
+                    "Vorschlag für neue Tasten",
+                    Some("Diese Aktion bekommt eine frisch angelernte Taste zuerst."),
+                    |ui| action_picker(ui, "default_pen_action", &mut action, true),
+                );
+                s.pen_action = action;
+            });
+            card(ui, "Seitentaste", th, result, |c| {
+                c.switch(
+                    &mut s.side_button_eraser,
+                    "Gedrückt halten radiert",
+                    Some("Eine eigene Belegung der Seitentaste oben hat Vorrang."),
+                );
+            });
+            let (mut look_import, mut look_export, mut look_error) = (false, None, None);
+            card(ui, "Stiftlooks teilen", th, result, |c| {
+                let (mut import, mut export) = (false, false);
+                c.row(
+                    "Favoriten-Set",
+                    Some("Das aktuelle Set als kleine Datei weitergeben (.kritzel-pens) oder Stifte aus einer Datei anhängen. Es wird nichts ausgeführt; Doppelte und alles über 16 Stifte werden übersprungen."),
+                    |ui| {
+                        export = ui.button("Exportieren …").clicked();
+                        import = ui.button("Importieren …").clicked();
+                    },
+                );
+                look_import |= import;
+                if export {
+                    match s.export_looks() {
+                        Ok(json) => {
+                            look_export = Some(("Stiftlooks.kritzel-pens".to_string(), json))
+                        }
+                        Err(error) => look_error = Some(error),
+                    }
+                }
+            });
+            result.import_looks |= look_import;
+            if look_export.is_some() {
+                result.export_looks = look_export;
+            }
+            if look_error.is_some() {
+                result.error = look_error;
+            }
+            card(ui, "Stifteffekte", th, result, |c| {
+                c.choice(
+                    &mut s.ink_style,
+                    &[
+                        ("off".to_string(), "Aus"),
+                        ("subtle".to_string(), "Dezent"),
+                        ("strong".to_string(), "Kräftig"),
+                    ],
+                    "Tintenfluss und Körnung",
+                    Some(
+                        "Füller: langsam breiter und satter, schnell schlanker, mit Tintenpunkt am Anfang. Bleistift: feine Körnung, bei leichtem Druck stärker. Kugelschreiber und Textmarker bleiben glatt. Die Datei ändert sich nicht.",
+                    ),
+                );
+                c.switch(
+                    &mut s.ink_end_dot,
+                    "Füller: Tintenpunkt am Strichende",
+                    Some(
+                        "Beim Abheben wird das Ende des Füllerstrichs kurz etwas dicker, wie wenn Tinte stehen bleibt. Aus: das Ende bleibt, wie es beim Schreiben aussah.",
+                    ),
+                );
+            });
+            card(ui, "Schwebender Stift", th, result, |c| {
+                c.switch(
+                    &mut s.hover_marker,
+                    "Werkzeugsymbol an der Stiftspitze",
+                    Some(
+                        "Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.",
+                    ),
+                );
+            });
+            card(ui, "Stiftspitze", th, result, |c| {
+                c.switch(
+                    &mut s.double_tip_toggle,
+                    "Doppeltipp",
+                    Some("Zweimal kurz mit der Spitze tippen löst die Aktion darunter aus."),
+                );
+                let mut tap = s.tap_action.clone();
+                c.row(
+                    "Aktion bei Doppeltipp",
+                    Some("Ein zweiter Doppeltipp schaltet ein gewähltes Werkzeug wieder zurück."),
+                    |ui| action_picker(ui, "tip_action", &mut tap, false),
+                );
+                s.tap_action = tap;
+                c.choice(
+                    &mut s.clip_stays,
+                    &[
+                        (true, "Bleibt an (Umschalter)"),
+                        (false, "Nach einem Rahmen zurück"),
+                    ],
+                    "Ausschnitt per Doppeltipp oder Taste",
+                    Some(
+                        "Umschalter: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt.",
+                    ),
+                );
+                c.switch(
+                    &mut s.triple_tip_next_pen,
+                    "Dreifachtipp wechselt den Stift",
+                    Some("Dreimal kurz tippen wählt den nächsten Stift der Palette."),
+                );
+            });
+            card(ui, "Eingabegerät", th, result, |c| {
+                c.row("Erkannte Geräte", Some(&info.backend), |_| {});
+                if let Some(error) = &info.error {
+                    c.block(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(error).color(th.err)).wrap());
+                    });
+                }
+            });
+        }
+        // ---------------- Writing and erasing
+        2 => {
+            card(ui, "Eingabe", th, result, |c| {
+                c.switch(
+                    &mut s.stylus_only,
+                    "Nur der Stift zeichnet",
+                    Some("Finger verschieben und zoomen die Ansicht."),
+                );
+                c.switch(
+                    &mut s.finger_undo,
+                    "Fingertipp: Rückgängig und Wiederholen",
+                    Some("Kurz mit zwei Fingern auf die Seite tippen macht rückgängig, mit drei Fingern wiederholt."),
+                );
+                c.switch(
+                    &mut s.finger_clipboard,
+                    "Drei Finger wischen: Kopieren und Einfügen",
+                    Some("Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot."),
+                );
+                c.switch(
+                    &mut s.selection_bar_top,
+                    "Auswahlleiste oben in der Mitte",
+                    Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
+                );
+                c.choice(
+                    &mut s.lasso_mode,
+                    &[
+                        ("whole".to_string(), "Ganz"),
+                        ("half".to_string(), "Zur Hälfte"),
+                        ("partly".to_string(), "Berührt"),
+                    ],
+                    "Lasso wählt aus",
+                    Some("Ganz: alles muss im Lasso liegen. Zur Hälfte: wie bei Android. Berührt: ein Teil genügt."),
+                );
+                c.switch(
+                    &mut s.shape_recognition,
+                    "Zeichnen und Halten",
+                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck …"),
+                );
+                c.switch(
+                    &mut s.math_mode,
+                    "Mathe-Modus",
+                    Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
+                );
+                c.choice(
+                    &mut s.smoothing,
+                    &[(0, "Aus"), (1, "Leicht"), (2, "Mittel"), (3, "Stark")],
+                    "Glättung",
+                    Some("Wirkt nach dem Abheben, die laufende Spitze bleibt direkt."),
+                );
+                let mut predict = s.pen_prediction.unwrap_or(!info.browser);
+                c.switch(
+                    &mut predict,
+                    "Stiftvorhersage",
+                    Some(if info.browser {
+                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt. Im Browser standardmässig aus."
+                    } else {
+                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt."
+                    }),
+                );
+                if predict != s.pen_prediction.unwrap_or(!info.browser) {
+                    s.pen_prediction = Some(predict);
+                }
+                if predict {
+                    let mut ms = s.pen_prediction_ms.clamp(10, 80);
+                    c.row(
+                        "Vorhersagezeit",
+                        Some(
+                            "Höchstens so weit voraus; weniger wirkt ruhiger, mehr näher am Stift.",
+                        ),
+                        |ui| {
+                            ui.add(
+                                egui::Slider::new(&mut ms, 10..=80)
+                                    .step_by(5.0)
+                                    .suffix(" ms"),
+                            );
+                        },
+                    );
+                    if ms != s.pen_prediction_ms.clamp(10, 80) {
+                        s.pen_prediction_ms = ms;
+                    }
+                }
+            });
+            // Desktop only: the browser and the new Android app do not choose the present mode themselves.
+            if !info.browser && !cfg!(target_os = "android") {
+                card(ui, "Anzeige", th, result, |c| {
+                    let mut mode = match s.present_mode.as_str() {
+                        "mailbox" | "vsync" => s.present_mode.clone(),
+                        _ => String::new(),
+                    };
+                    c.choice(
+                        &mut mode,
+                        &[
+                            (String::new(), "Schnellste"),
+                            ("mailbox".to_string(), "Ohne Reissen"),
+                            ("vsync".to_string(), "Bildsynchronisierung"),
+                        ],
+                        "Bildwechsel (gilt nach Neustart)",
+                        Some("Schnellste: geringster Rückstand des Strichs. Ohne Reissen: kein Tearing, das neueste Bild gewinnt, kaum langsamer; hilft, wenn im Vollbild kurz schwarze Bilder erscheinen. Bildsynchronisierung: jedes Bild wartet auf den Bildschirm, der Strich hängt bis zu ein Bild weiter hinterher."),
+                    );
+                    if mode != s.present_mode {
+                        s.present_mode = mode;
+                    }
+                });
+            }
+            card(ui, "Text", th, result, |c| {
+                let mut font = kritzel_core::text::format::FontKey::parse(&s.text_font)
+                    .unwrap_or_default()
+                    .key()
+                    .to_string();
+                let choices: Vec<(String, &str)> = kritzel_core::text::format::FontKey::ALL
+                    .iter()
+                    .map(|f| (f.key().to_string(), f.label()))
+                    .collect();
+                c.choice(
+                    &mut font,
+                    &choices,
+                    "Schrift für neue Textfelder",
+                    Some("Vorhandene Felder behalten ihre Schrift."),
+                );
+                s.text_font = font;
+            });
+            card(ui, "Einrasten", th, result, |c| {
+                c.switch(
+                    &mut s.snap_enabled,
+                    "Einrasten",
+                    Some("Aus: Formen, Linien und Objekte lassen sich ganz frei zeichnen und verschieben, ohne Führungslinien und ohne 0°/45°/90°-Sperre. Auch über den Magnet in der Werkzeugzeile."),
+                );
+                let mut radius = s.snap_radius.clamp(4., 40.);
+                c.row(
+                    "Fangradius",
+                    Some("Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet."),
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut radius, 4.0..=40.0).show_value(true));
+                    },
+                );
+                if radius != s.snap_radius.clamp(4., 40.) {
+                    s.snap_radius = radius;
+                }
+                c.choice(
+                    &mut s.snap_grid,
+                    &[
+                        (0.0, "Aus"),
+                        (5.0, "5"),
+                        (10.0, "10"),
+                        (20.0, "20"),
+                        (25.0, "25"),
+                    ],
+                    "Raster",
+                    Some("Seitenpunkte. Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten."),
+                );
+            });
+            card(ui, "Radierer", th, result, |c| {
+                c.choice(
+                    &mut s.last_eraser_pixel,
+                    &[(false, "Ganzer Strich"), (true, "Pixel")],
+                    "Modus",
+                    None,
+                );
+                let mut radius = s.eraser_radius.clamp(3., 40.);
+                c.row("Grösse", None, |ui| {
+                    ui.add(egui::Slider::new(&mut radius, 3.0..=40.0).show_value(true));
+                });
+                if radius != s.eraser_radius.clamp(3., 40.) {
+                    s.eraser_radius = radius;
+                }
+                c.switch(
+                    &mut s.eraser_speed_grow,
+                    "Wächst beim schnellen Radieren",
+                    None,
+                );
+                c.switch(
+                    &mut s.eraser_erases_text,
+                    "Radiert Textfelder",
+                    Some(
+                        "Aus: Textfelder bleiben stehen und lassen sich über die Auswahl löschen.",
+                    ),
+                );
+            });
+        }
+        // ---------------- Pages and notebooks
+        3 => {
+            card(ui, "Seiten", th, result, |c| {
+                if info.view.as_ref().is_none_or(|view| view.can_scroll_pages) {
+                    let mut view = s.page_view.clone();
+                    c.choice(
+                        &mut view,
+                        &[
+                            ("flip".to_string(), "Blättern"),
+                            ("scroll".to_string(), "Scrollen"),
+                        ],
+                        "Papierseiten",
+                        Some("Einzeln blättern oder fortlaufend untereinander scrollen."),
+                    );
+                    s.page_view = view;
+                }
+                c.switch(&mut s.show_comments, "Kommentare anzeigen", None);
+                c.switch(
+                    &mut s.comment_margin,
+                    "Kommentare neben der Seite am Rand zeigen",
+                    Some("Karten mit Text und Handschrift rechts neben der Seite, mit Verbindungslinie zum Symbol."),
+                );
+                c.switch(
+                    &mut s.lock_badge,
+                    "Schloss an gesperrten Objekten immer zeigen",
+                    Some("Ein kleines, blasses Schloss oben rechts an gesperrten Bildern und Objekten, sonst nur beim Zeigen und Auswählen."),
+                );
+                c.switch(
+                    &mut s.pdf_read_only,
+                    "Daneben geöffnete PDFs schreibgeschützt",
+                    Some("Nur ansehen, Text markieren und Ausschnitte kopieren. Oben in der PDF umschaltbar."),
+                );
+            });
+            canvas_settings(ui, s, info, th, result);
+            card(ui, "Schnelle Notiz", th, result, |c| {
+                c.switch(
+                    &mut s.quick_pen_button,
+                    "Stifttaste in der Bibliothek",
+                    Some("Öffnet dort eine schnelle Notiz, im Heft behält die Taste ihre Aufgabe."),
+                );
+                c.switch(
+                    &mut s.quick_hint,
+                    "Hinweis bei vielen schnellen Notizen",
+                    Some("Mehr als 5 unsortierte Notizen: ein leiser Hinweis, höchstens einmal am Tag."),
+                );
+                let mut template = s.quick_template.clone();
+                c.choice(
+                    &mut template,
+                    &[
+                        ("BLANK".to_string(), "Leer"),
+                        ("LINED".to_string(), "Liniert"),
+                        ("GRID".to_string(), "Kariert"),
+                        ("DOTS".to_string(), "Gepunktet"),
+                    ],
+                    "Hintergrund",
+                    None,
+                );
+                s.quick_template = template;
+                let mut format = s.quick_format.clone();
+                c.choice(
+                    &mut format,
+                    &[
+                        ("A4_P".to_string(), "A4 hoch"),
+                        ("A4_L".to_string(), "A4 quer"),
+                        ("A5_P".to_string(), "A5 hoch"),
+                        ("A5_L".to_string(), "A5 quer"),
+                    ],
+                    "Format",
+                    None,
+                );
+                s.quick_format = format;
+            });
+        }
+        // ---------------- Colors
+        4 => palette_section(ui, s, &mut state.palette, th, icons, result),
+        // ---------------- Storage and backup
+        5 => {
+            if info.browser {
+                let mut pick = false;
+                let mut export = false;
+                card(ui, "Browserspeicher", th, result, |c| {
+                    c.row(
+                        "Hefte im Browser",
+                        Some("Bleiben lokal in diesem Browser. Grosse Hefte regelmässig exportieren."),
+                        |ui| {
+                            export = ui.button("Heft exportieren").clicked();
+                            pick = ui.button("Heft öffnen …").clicked();
+                        },
+                    );
+                });
+                result.pick_root = pick;
+                result.export = export;
+            } else {
+                let mut pick = false;
+                let mut locations = false;
+                card(ui, "Ablage", th, result, |c| {
+                    c.row("Kritzel-Ordner", Some(&info.root), |ui| {
+                        pick = ui.button("Ordner wählen …").clicked();
+                    });
+                    c.row(
+                        "Fächer und Ablagen",
+                        Some("Jedes Fach verweist auf einen eigenen Ordner mit Unterordner für Hefte."),
+                        |ui| {
+                            locations = ui.button("Ablagen verwalten …").clicked();
+                        },
+                    );
+                    let invalid = kritzel_core::notebook_locations::validate_subdirectory(
+                        s.notebook_subfolder.trim(),
+                    )
+                    .err();
+                    c.row(
+                        "Unterordner für neue Fächer",
+                        Some(invalid.as_deref().unwrap_or(
+                            "Wird im gewählten Fachordner angelegt und nimmt die Hefte auf, z. B. 00_Kritzel.",
+                        )),
+                        |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut s.notebook_subfolder)
+                                    .hint_text("00_Kritzel")
+                                    .desired_width(160.),
+                            );
+                        },
+                    );
+                    c.switch(
+                        &mut s.file_names_from_titles,
+                        "Dateien wie das Heft benennen",
+                        Some("In Fachablagen heisst die Datei wie das Heft, z. B. Serie 3.kritzel, auch nach dem Umbenennen. Der bisherige Kritzel-Ordner behält die Kennung, damit Android ihn weiter abgleicht."),
+                    );
+                });
+                card(ui, "Sicherung und Cloud", th, result, |c| {
+                    c.row(
+                        "Anmelden und abgleichen",
+                        Some("Über das Wolkensymbol in der Bibliothek, mit OneDrive oder Nextcloud. Der Abgleich legt die Hefte in „Kritzel/_data“ ab (bei Nextcloud im gewählten Ordner)."),
+                        |_| {},
+                    );
+                    c.row(
+                        "Fertige PDFs in der Cloud",
+                        Some("Mit Ordnern: wie in Android Alt Kritzel/<Fach>/<Titel>.pdf. Flach: alle direkt in „Kritzel“. Nur Hefte ohne PDF-Hintergrund oder Endlosfläche; die übrigen behalten ihre PDF aus Android Alt."),
+                        |ui| {
+                            segmented(
+                                ui,
+                                th,
+                                &mut s.one_drive_pdf_mode,
+                                &[
+                                    ("off".to_string(), "Aus"),
+                                    ("flat".to_string(), "Flach"),
+                                    ("tree".to_string(), "Mit Ordnern"),
+                                ],
+                            );
+                        },
+                    );
+                    c.switch(
+                        &mut s.backup_to_cloud,
+                        "Sicherung wöchentlich in die Cloud legen",
+                        Some("Ein ZIP aller Hefte im Ordner Kritzel/_backup (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB."),
+                    );
+                    c.switch(
+                        &mut s.one_drive_pdf_always,
+                        "PDFs bei jedem Hochladen aktualisieren",
+                        Some("Aus: nur erzeugen, wenn es für das Heft noch keine PDF gibt."),
+                    );
+                });
+                result.pick_root = pick;
+                result.open_locations = locations;
+            }
+        }
+        // ---------------- Help
+        _ => {
+            card(ui, "Hilfe", th, result, |c| {
+                c.row(
+                    "Fehler melden",
+                    Some("Auf GitHub, mit kurzer Beschreibung und wenn möglich Bild."),
+                    |ui| {
+                        ui.hyperlink_to(
+                            "Issue öffnen",
+                            "https://github.com/DukeDuneMessiah/Kritzel/issues",
+                        );
+                    },
+                );
+                if let Some(path) = &info.crash_log {
+                    c.row("Absturzprotokoll", Some(path), |_| {});
+                }
+                c.row("Version", Some(env!("CARGO_PKG_VERSION")), |_| {});
+            });
+        }
+    }
+}
+
+/// "Farben" (colors) page: all palettes to choose from, manage custom palettes (several, import/export as a GIMP
+/// palette like Xournal++), mix a color with a hex value. Rules and file format in the core (`kritzel_core::palette`).
+fn palette_section(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    state: &mut PaletteUi,
+    th: &Theme,
+    icons: &mut Icons,
+    result: &mut PageResult,
+) {
+    use kritzel_core::palette::{CUSTOM_INDEX, MAX_COLORS, MAX_PALETTES};
+    let choices = crate::color_picker::palette_choices(s);
+    let customs = s.custom_palettes();
+    state.slot = state.slot.min(customs.len() - 1);
+    if let Some(slot) = s.custom_slot() {
+        // Choosing a custom palette also edits it below.
+        if state.name.is_none() && state.confirm_delete.is_none() {
+            state.slot = slot;
+        }
+    }
+    card(ui, "Farbpalette", th, result, |c| {
+        c.block(|ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Die gewählte Palette erscheint im Stiftmenü, in der Werkzeugzeile und in der Auswahlleiste.",
+                )
+                .font(font(12.5, W::Regular))
+                .color(th.muted),
+            );
+            ui.add_space(6.);
+            let columns = if ui.available_width() >= 620. { 2 } else { 1 };
+            for row in choices.chunks(columns) {
+                ui.columns(columns, |cols| {
+                    for (col, (index, name, colors)) in cols.iter_mut().zip(row) {
+                        let selected = if *index >= CUSTOM_INDEX {
+                            s.custom_slot() == Some((*index - CUSTOM_INDEX) as usize)
+                        } else {
+                            s.palette_index == *index
+                        };
+                        if crate::color_picker::palette_row(col, th, name, colors, selected)
+                            .clicked()
+                        {
+                            s.palette_index = *index;
+                            if *index >= CUSTOM_INDEX {
+                                state.slot = (*index - CUSTOM_INDEX) as usize;
+                                state.name = None;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    });
+    let slot = state.slot;
+    let palette = customs[slot].clone();
+    let (mut import_clicked, mut export_file) = (false, None);
+    card(ui, "Eigene Paletten", th, result, |c| {
+        c.block(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (i, p) in customs.iter().enumerate() {
+                    if chip(ui, th, &p.name, i == slot).clicked() {
+                        state.slot = i;
+                        state.name = None;
+                        state.confirm_delete = None;
+                    }
+                }
+                let full = customs.len() >= MAX_PALETTES;
+                if !full && chip(ui, th, "+ Neue Palette", false).clicked() {
+                    if let Some(new) = s.new_custom_palette("Palette", &[]) {
+                        state.slot = new;
+                        let name = s.custom_palettes()[new].name.clone();
+                        state.name = Some((new, name));
+                        state.confirm_delete = None;
+                    }
+                }
+            });
+        });
+        // Name: the field shows the name, Enter or leaving applies it.
+        let mut rename = None;
+        c.row("Name", Some("Enter übernimmt den Namen."), |ui| {
+            let (_, text) = state
+                .name
+                .get_or_insert_with(|| (slot, palette.name.clone()));
+            let field = ui.add(
+                egui::TextEdit::singleline(text)
+                    .desired_width(220.)
+                    .char_limit(40)
+                    .margin(egui::Margin::symmetric(10, 6)),
+            );
+            if field.lost_focus() {
+                rename = Some(text.clone());
+            }
+        });
+        if let Some(text) = rename {
+            s.rename_custom_palette(slot, &text);
+            state.name = None;
+        }
+        // Palette colors: tapping loads one into the color picker, dragging reorders, × removes it.
+        let mut remove = None;
+        let mut load = None;
+        let mut dropped = None;
+        let colors = palette.argb();
+        let full = colors.len() >= MAX_COLORS;
+        c.block(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} von {MAX_COLORS} Farben. Antippen lädt die Farbe in den Farbwähler, ziehen ordnet um, × entfernt sie.",
+                    colors.len()
+                ))
+                .font(font(12.5, W::Regular))
+                .color(th.muted),
+            );
+            ui.add_space(6.);
+            if colors.is_empty() {
+                ui.label(
+                    egui::RichText::new(
+                        "Noch leer. Unten eine Farbe mischen und hinzufügen oder ihren Punkt hierher ziehen.",
+                    )
+                    .color(th.muted),
+                );
+            }
+            let dragging = state.drag;
+            let mut rects = Vec::with_capacity(colors.len());
+            let row = ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6., 6.);
+                for (index, color) in colors.iter().copied().enumerate() {
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click_and_drag());
+                    rects.push(rect);
+                    let lifted = dragging == Some(ColorDrag::Palette { slot, index });
+                    let badge = Rect::from_center_size(rect.right_top() + vec2(-6., 6.), vec2(18., 18.));
+                    let fill = palette_color(color);
+                    // The dragged color stays faded in its place until it is dropped.
+                    ui.painter().circle_filled(
+                        rect.center(),
+                        16.,
+                        if lifted { fill.gamma_multiply(0.25) } else { fill },
+                    );
+                    ui.painter()
+                        .circle_stroke(rect.center(), 16., Stroke::new(1., th.line2));
+                    if !lifted && state.picker.color() == color {
+                        ui.painter()
+                            .circle_stroke(rect.center(), 19., Stroke::new(2., th.acc));
+                    }
+                    let pointer = response.hover_pos();
+                    // Tablet: without hover the × is always visible.
+                    if dragging.is_none() && (response.hovered() || cfg!(target_os = "android")) {
+                        ui.painter().circle_filled(badge.center(), 8., th.ink);
+                        ui.painter().text(
+                            badge.center(),
+                            Align2::CENTER_CENTER,
+                            "×",
+                            font(12., W::Semi),
+                            th.surface,
+                        );
+                    }
+                    if response.drag_started() {
+                        state.drag = Some(ColorDrag::Palette { slot, index });
+                    }
+                    if dragging.is_none() {
+                        if response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                        }
+                        let response = response.on_hover_text(format!(
+                            "{} · antippen: in den Farbwähler, ziehen: umordnen",
+                            kritzel_core::palette::hex(color)
+                        ));
+                        if response.clicked() {
+                            let at = pointer.or(response.interact_pointer_pos());
+                            if at.is_some_and(|p| badge.expand(2.).contains(p)) {
+                                remove = Some(index);
+                            } else {
+                                load = Some(color);
+                            }
+                        }
+                    }
+                }
+                if colors.is_empty() {
+                    // Empty palette: room to drop a new color.
+                    let (rect, _) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::hover());
+                    ui.painter().circle_stroke(
+                        rect.center(),
+                        16.,
+                        Stroke::new(1., th.line2),
+                    );
+                }
+            });
+            #[cfg(test)]
+            {
+                state.swatches.0.clone_from(&rects);
+            }
+            // Dragging: marker between two dots, the color hangs on the pointer; releasing drops it.
+            if let Some(drag) = state.drag {
+                let area = row.response.rect.expand(14.);
+                let pointer = ui.ctx().pointer_latest_pos();
+                let target = pointer.and_then(|p| crate::drag_order::drop_in_rows(&rects, area, p)).filter(|(to, _)| match drag {
+                    // Dropping at its own place changes nothing.
+                    ColorDrag::Palette { index, .. } => *to != index && *to != index + 1,
+                    ColorDrag::New(color) => !full || colors.contains(&color),
+                });
+                if let Some((_, bar)) = target {
+                    ui.painter().rect_filled(bar, 2., th.acc);
+                }
+                let color = match drag {
+                    ColorDrag::Palette { index, .. } => colors.get(index).copied(),
+                    ColorDrag::New(color) => Some(color),
+                };
+                if let (Some(p), Some(color)) = (pointer, color) {
+                    let ghost = ui.ctx().layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::unique("palette_drag_ghost"),
+                    ));
+                    // Above the pointer, so the caret (and on the tablet the finger) do not cover it.
+                    let at = p + vec2(0., -34.);
+                    ghost.circle_filled(at + vec2(0., 3.), 18., Color32::from_black_alpha(50));
+                    ghost.circle_filled(at, 16., palette_color(color));
+                    ghost.circle_stroke(at, 16., Stroke::new(2., th.surface));
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    dropped = Some((drag, target.map(|(to, _)| to)));
+                    state.drag = None;
+                }
+            }
+        });
+        match dropped {
+            Some((
+                ColorDrag::Palette {
+                    slot: from_slot,
+                    index,
+                },
+                Some(to),
+            )) if from_slot == slot => {
+                let to = if to > index { to - 1 } else { to };
+                s.move_custom_color(slot, index, to);
+            }
+            Some((ColorDrag::New(color), Some(to))) => {
+                s.insert_custom_color(slot, to, color);
+                state.picker.set_color(color);
+            }
+            _ => {}
+        }
+        if let Some(index) = remove {
+            s.remove_custom_color_from(slot, index);
+        }
+        if let Some(color) = load {
+            state.picker.set_color(color);
+        }
+        let selected = s.custom_slot() == Some(slot);
+        let mut choose = false;
+        c.row(
+            "Verwenden",
+            Some("Diese Palette im Stiftmenü und in der Werkzeugzeile zeigen."),
+            |ui| {
+                choose = ui
+                    .add(
+                        egui::Button::new(if selected { "Gewählt" } else { "Verwenden" })
+                            .selected(selected),
+                    )
+                    .clicked();
+            },
+        );
+        if choose {
+            s.palette_index = CUSTOM_INDEX + slot as i32;
+        }
+        let (mut import, mut export) = (false, false);
+        c.row(
+            "Datei",
+            Some("GIMP-Palette (.gpl) wie in Xournal++, GIMP, Inkscape und Krita. Import legt eine neue Palette an."),
+            |ui| {
+                export = ui
+                    .add_enabled(!palette.colors.is_empty(), egui::Button::new("Exportieren …"))
+                    .clicked();
+                import = ui
+                    .add_enabled(customs.len() < MAX_PALETTES, egui::Button::new("Importieren …"))
+                    .clicked();
+            },
+        );
+        import_clicked |= import;
+        if export {
+            export_file = s.export_gpl(slot);
+        }
+        let confirm = state.confirm_delete == Some(slot);
+        let mut delete = false;
+        c.row(
+            "Palette löschen",
+            Some(if customs.len() == 1 {
+                "Die letzte eigene Palette wird nur geleert."
+            } else {
+                "Entfernt die Palette mit ihren Farben."
+            }),
+            |ui| {
+                let label = if confirm {
+                    egui::RichText::new("Wirklich löschen")
+                        .color(Color32::from_rgb(0xE5, 0x38, 0x4D))
+                } else {
+                    egui::RichText::new("Löschen")
+                };
+                delete = ui.button(label).clicked();
+            },
+        );
+        if delete {
+            if confirm {
+                s.delete_custom_palette(slot);
+                state.confirm_delete = None;
+                state.name = None;
+                state.slot = slot.saturating_sub(1);
+            } else {
+                state.confirm_delete = Some(slot);
+            }
+        }
+    });
+    result.import_palette |= import_clicked;
+    if export_file.is_some() {
+        result.export_palette = export_file;
+    }
+    let target = s.custom_palettes()[state.slot.min(s.custom_palettes().len() - 1)].clone();
+    card(ui, "Farbe mischen", th, result, |c| {
+        c.block(|ui| {
+            state.picker.ui(ui, th);
+        });
+        let full = target.colors.len() >= MAX_COLORS;
+        let mut add = false;
+        let help = if full {
+            format!(
+                "„{}“ ist voll ({MAX_COLORS} Farben). Zuerst eine entfernen.",
+                target.name
+            )
+        } else {
+            format!(
+                "Fügt die Farbe am Ende von „{}“ an. Oder den Farbpunkt an eine Stelle der Palette oben ziehen.",
+                target.name
+            )
+        };
+        let mut lift = None;
+        c.row("Zur Palette hinzufügen", Some(&help), |ui| {
+            let color = state.picker.color();
+            // The dot can be dragged and dropped between two colors of the palette.
+            let (dot, response) = ui.allocate_exact_size(vec2(34., 34.), egui::Sense::drag());
+            add = ui
+                .add_enabled(!full, egui::Button::new("Hinzufügen"))
+                .clicked();
+            let lifted = state.drag == Some(ColorDrag::New(color));
+            let fill = palette_color(color);
+            ui.painter().circle_filled(
+                dot.center(),
+                13.,
+                if lifted {
+                    fill.gamma_multiply(0.25)
+                } else {
+                    fill
+                },
+            );
+            ui.painter()
+                .circle_stroke(dot.center(), 13., Stroke::new(1., th.line2));
+            if response.hovered() && state.drag.is_none() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            let response = response.on_hover_text("In die Palette oben ziehen");
+            if response.drag_started() {
+                lift = Some(color);
+            }
+            #[cfg(test)]
+            {
+                state.swatches.1 = Some(dot);
+            }
+        });
+        if let Some(color) = lift {
+            state.drag = Some(ColorDrag::New(color));
+        }
+        if add {
+            s.add_custom_color_to(state.slot, state.picker.color());
+        }
+    });
+    let _ = icons;
+}
+
+impl App {
+    /// Pen looks: fetch the import file and the save location.
+    fn poll_look_files(&mut self) {
+        if let Some(result) = crate::host::poll_file(&mut self.look_import) {
+            match result {
+                Ok(Some(file)) => {
+                    let text = String::from_utf8_lossy(&file.bytes);
+                    match self.cfg.settings.import_looks(&text) {
+                        Ok(report) => {
+                            let mut message = format!("{} Stifte übernommen.", report.added);
+                            if report.skipped > 0 {
+                                message.push_str(&format!(
+                                    " {} übersprungen (schon vorhanden oder das Set ist voll).",
+                                    report.skipped
+                                ));
+                            }
+                            if let Err(error) = self.cfg.save() {
+                                message = error;
+                            }
+                            self.toast(message);
+                        }
+                        Err(error) => self.toast(error),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => self.toast(error),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((rx, _)) = &self.look_export
+            && let Ok(path) = rx.try_recv()
+        {
+            let (_, text) = self.look_export.take().unwrap();
+            if let Some(path) = path {
+                let path = if path.extension().is_none() {
+                    path.with_extension("kritzel-pens")
+                } else {
+                    path
+                };
+                match crate::host::write_linked(&path, text.as_bytes()) {
+                    Ok(()) => self.toast(format!("Stiftlooks gespeichert: {}", path.display())),
+                    Err(error) => self.toast(format!("Stiftlooks nicht gespeichert: {error}")),
+                }
+            }
+        }
+    }
+
+    /// Save pen looks: on the desktop via the save dialog, in the browser as a download.
+    pub(crate) fn export_looks(&mut self, ctx: &egui::Context, name: String, text: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.look_export.is_none() {
+            let rx = crate::host::pick_save_path(
+                ctx,
+                "Stiftlooks exportieren",
+                name,
+                ("Stiftlooks", &["kritzel-pens"]),
+                None,
+            );
+            self.look_export = Some((rx, text));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            if let Err(error) = crate::web::download(text.as_bytes(), &name) {
+                self.toast(format!("Stiftlooks nicht gespeichert: {error:?}"));
+            }
+        }
+    }
+
+    /// Fetch the palette file picker (import) and save location (export); also runs when the settings are closed.
+    pub(super) fn poll_palette_files(&mut self) {
+        self.poll_look_files();
+        if let Some(result) = crate::host::poll_file(&mut self.palette_import) {
+            match result {
+                Ok(Some(file)) => {
+                    let text = String::from_utf8_lossy(&file.bytes);
+                    let stem = std::path::Path::new(&file.name)
+                        .file_stem()
+                        .map_or_else(|| "Palette".into(), |s| s.to_string_lossy().into_owned());
+                    match self.cfg.settings.import_gpl(&text, &stem) {
+                        Ok(report) => {
+                            self.settings_palette.slot = report.slot;
+                            self.settings_palette.name = None;
+                            let mut message = format!(
+                                "Palette „{}“ mit {} Farben übernommen.",
+                                report.name, report.colors
+                            );
+                            if report.dropped > 0 {
+                                message.push_str(&format!(
+                                    " {} doppelte oder überzählige Farben weggelassen (höchstens {}).",
+                                    report.dropped,
+                                    kritzel_core::palette::MAX_COLORS
+                                ));
+                            }
+                            if report.skipped > 0 {
+                                message
+                                    .push_str(&format!(" {} Zeilen nicht lesbar.", report.skipped));
+                            }
+                            if let Err(error) = self.cfg.save() {
+                                message = error;
+                            }
+                            self.toast(message);
+                        }
+                        Err(error) => self.toast(error),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => self.toast(error),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((rx, _)) = &self.palette_export
+            && let Ok(path) = rx.try_recv()
+        {
+            let (_, text) = self.palette_export.take().unwrap();
+            if let Some(path) = path {
+                // Without an extension the system dialog sometimes appends none.
+                let path = if path.extension().is_none() {
+                    path.with_extension("gpl")
+                } else {
+                    path
+                };
+                match crate::host::write_linked(&path, text.as_bytes()) {
+                    Ok(()) => self.toast(format!("Palette gespeichert: {}", path.display())),
+                    Err(error) => self.toast(format!("Palette nicht gespeichert: {error}")),
+                }
+            }
+        }
+    }
+
+    /// Save a GIMP palette: on the desktop via the save dialog, in the browser as a download.
+    fn export_palette(&mut self, ctx: &egui::Context, name: String, text: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.palette_export.is_none() {
+            let rx = crate::host::pick_save_path(
+                ctx,
+                "Palette exportieren",
+                name,
+                ("GIMP-Palette", &["gpl"]),
+                None,
+            );
+            self.palette_export = Some((rx, text));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            if let Err(error) = crate::web::download(text.as_bytes(), &name) {
+                self.toast(format!("Palette nicht gespeichert: {error:?}"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_config_migrates_and_preserves_unknown_options() {
+        let cfg = Config::from_json(
+            serde_json::json!({"root":"/notes","theme":"dark","future":17,"settings":{"smoothing":2,"futureSetting":true}}),
+        );
+        assert_eq!(cfg.settings.theme(), "dark");
+        assert_eq!(cfg.settings.smoothing, 2);
+        let round = Config::from_json(cfg.json());
+        assert_eq!(round.settings, cfg.settings);
+        assert_eq!(round.json()["future"], 17);
+        assert_eq!(round.json()["settings"]["futureSetting"], true);
+    }
+    /// Windowless capture of all sections: `cargo test -p kritzel-desktop --lib snapshots -- --ignored`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn settings_snapshots() {
+        use crate::qa_render;
+        for (width, dark) in [(1280., true), (1280., false), (640., true)] {
+            for section in 0..SECTIONS.len() {
+                if width < 1000. && section > 1 {
+                    continue;
+                }
+                let th = if dark { Theme::DARK } else { Theme::LIGHT };
+                let ctx = egui::Context::default();
+                crate::theme::install_fonts(&ctx);
+                th.apply(&ctx);
+                let mut settings = Settings {
+                    pen_bindings: Some(vec![
+                        PenBinding {
+                            signal: "BTN:PRIMARY".into(),
+                            action: "ERASER".into(),
+                            hold: true,
+                            extra: Default::default(),
+                        },
+                        PenBinding {
+                            signal: "BTN:SECONDARY".into(),
+                            action: "LASSO".into(),
+                            hold: true,
+                            extra: Default::default(),
+                        },
+                    ]),
+                    ..Default::default()
+                };
+                let mut state = PageState {
+                    section,
+                    learn: false,
+                    palette: Default::default(),
+                };
+                let info = Info {
+                    backend: "Wayland-Tablet · 1 Tablet(s), 1 Stift(e)".into(),
+                    last_signal: "BTN:SECONDARY".into(),
+                    root: "/home/nutzer/Kritzel/_data".into(),
+                    error: None,
+                    crash_log: Some("/home/nutzer/.config/kritzel-desktop/crash.log".into()),
+                    browser: false,
+                    view: None,
+                };
+                let mut icons = crate::icons::Icons::default();
+                let mut output = None;
+                for frame in 0..3 {
+                    if let Some(out) = output.as_mut() {
+                        qa_render::upload(out);
+                    }
+                    output = Some(ctx.run_ui(qa_render::input(width, 800., frame), |ui| {
+                        egui::Frame::NONE
+                            .fill(th.bg)
+                            .inner_margin(egui::Margin::symmetric(24, 18))
+                            .show(ui, |ui| {
+                                render_page(ui, &mut settings, &mut state, &info, &th, &mut icons);
+                            });
+                    }));
+                }
+                let name = format!(
+                    "einstellungen-{section}-{}-{}",
+                    width as u32,
+                    if dark { "dunkel" } else { "hell" }
+                );
+                qa_render::save(&ctx, output.unwrap(), width, 800., &name);
+            }
+        }
+    }
+
+    /// Visual check of the "Farben" page with two custom palettes (one imported from Xournal++) and an open color
+    /// picker:
+    /// `cargo test -p kritzel-desktop --lib palette_page_snapshot -- --ignored`, images in
+    /// `target/onenote-qa/farben-*.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn palette_page_snapshot() {
+        use crate::qa_render;
+        const XOURNAL: &str = "GIMP Palette\nName: Xournal\n#\n0 0 0 Black\n0 128 0 Green\n0 192 255 Light Blue\n\
+            0 255 0 Light Green\n51 51 204 Blue\n128 128 128 Gray\n255 0 0 Red\n255 0 255 Magenta\n255 128 0 Orange\n";
+        for (width, height, dark) in [
+            (1280., 1900., false),
+            (1280., 1900., true),
+            (640., 2600., false),
+        ] {
+            let th = if dark { Theme::DARK } else { Theme::LIGHT };
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let mut settings = Settings::default();
+            settings.add_custom_color(0xffe5384d);
+            settings.add_custom_color(0xff2f6bff);
+            settings.import_gpl(XOURNAL, "palette").unwrap();
+            let mut state = PageState {
+                section: 4,
+                learn: false,
+                palette: Default::default(),
+            };
+            state.palette.picker.set_color(0xff12b8d8);
+            let info = Info {
+                backend: String::new(),
+                last_signal: String::new(),
+                root: String::new(),
+                error: None,
+                crash_log: None,
+                browser: false,
+                view: None,
+            };
+            let mut icons = crate::icons::Icons::default();
+            let mut output = None;
+            // Light and wide, additionally in the middle of a drag: the fourth color hangs on the pointer, marker
+            // between first and second.
+            let dragging = width > 1000. && !dark;
+            let frames = if dragging { 7 } else { 3 };
+            for frame in 0..frames {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                let mut input = qa_render::input(width, height, frame);
+                if dragging && frame >= 3 {
+                    let rects = &state.palette.swatches.0;
+                    let from = rects[3].center();
+                    let gap = pos2(rects[0].right() + 3., rects[0].center().y + 10.);
+                    input.events.push(match frame {
+                        3 => egui::Event::PointerMoved(from),
+                        4 => egui::Event::PointerButton {
+                            pos: from,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        },
+                        5 => egui::Event::PointerMoved(from + vec2(12., 0.)),
+                        _ => egui::Event::PointerMoved(gap),
+                    });
+                }
+                output = Some(ctx.run_ui(input, |ui| {
+                    egui::Frame::NONE
+                        .fill(th.bg)
+                        .inner_margin(egui::Margin::symmetric(24, 18))
+                        .show(ui, |ui| {
+                            render_page(ui, &mut settings, &mut state, &info, &th, &mut icons);
+                        });
+                }));
+            }
+            let name = format!(
+                "farben-{}-{}{}",
+                width as u32,
+                if dark { "dunkel" } else { "hell" },
+                if dragging { "-ziehen" } else { "" }
+            );
+            qa_render::save(&ctx, output.unwrap(), width, height, &name);
+        }
+    }
+
+    #[test]
+    fn drop_target_finds_the_gap_in_the_row_under_the_pointer() {
+        // Two rows of three dots (40 wide, 6 spacing).
+        let rects: Vec<Rect> = (0..6)
+            .map(|i| {
+                Rect::from_min_size(
+                    pos2(10. + (i % 3) as f32 * 46., 100. + (i / 3) as f32 * 46.),
+                    vec2(40., 40.),
+                )
+            })
+            .collect();
+        let area = Rect::from_min_max(pos2(0., 90.), pos2(300., 200.));
+        let at = |x: f32, y: f32| {
+            crate::drag_order::drop_in_rows(&rects, area, pos2(x, y)).map(|(i, _)| i)
+        };
+        assert_eq!(at(5., 120.), Some(0), "vor dem ersten");
+        assert_eq!(at(60., 120.), Some(1), "zwischen erstem und zweitem");
+        assert_eq!(
+            at(250., 120.),
+            Some(3),
+            "hinter dem letzten der ersten Zeile"
+        );
+        assert_eq!(
+            at(60., 160.),
+            Some(4),
+            "zweite Zeile, vor dem zweiten Punkt"
+        );
+        assert_eq!(
+            at(80., 160.),
+            Some(5),
+            "zweite Zeile, hinter der Mitte des zweiten Punkts"
+        );
+        assert_eq!(at(250., 170.), Some(6), "ans Ende");
+        assert_eq!(at(60., 250.), None, "ausserhalb");
+        // The marker lies in the gap.
+        let (_, bar) = crate::drag_order::drop_in_rows(&rects, area, pos2(60., 120.)).unwrap();
+        assert!((bar.center().x - 53.).abs() < 0.5, "{bar:?}");
+        // Empty palette: drop at position 0.
+        assert_eq!(
+            crate::drag_order::drop_in_rows(&[], area, pos2(20., 120.)).map(|(i, _)| i),
+            Some(0)
+        );
+    }
+
+    /// "Farben" page windowless: frames with pointer events; settings and state persist between frames.
+    fn palette_frames(settings: &mut Settings, state: &mut PageState, steps: &[Vec<egui::Event>]) {
+        let ctx = egui::Context::default();
+        let th = Theme::LIGHT;
+        let info = Info {
+            backend: String::new(),
+            last_signal: String::new(),
+            root: String::new(),
+            error: None,
+            crash_log: None,
+            browser: false,
+            view: None,
+        };
+        let mut icons = crate::icons::Icons::default();
+        for events in steps {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 2400.))),
+                    events: events.clone(),
+                    ..Default::default()
+                },
+                |ui| {
+                    render_page(ui, settings, state, &info, &th, &mut icons);
+                },
+            );
+            output.textures_delta.clear();
+        }
+    }
+
+    fn drag(from: egui::Pos2, to: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![
+            vec![egui::Event::PointerMoved(from)],
+            vec![button(from, true)],
+            vec![egui::Event::PointerMoved(from + vec2(12., 0.))],
+            vec![egui::Event::PointerMoved(to)],
+            vec![button(to, false)],
+            vec![],
+        ]
+    }
+
+    #[test]
+    fn dragging_reorders_colors_and_drops_a_new_one_between_two() {
+        let mut settings = Settings::default();
+        settings
+            .new_custom_palette("Ordnung", &[0xff000001, 0xff000002, 0xff000003])
+            .unwrap();
+        let mut state = PageState {
+            section: 4,
+            learn: false,
+            palette: Default::default(),
+        };
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        let rects = state.palette.swatches.0.clone();
+        assert_eq!(rects.len(), 3);
+        // Drag the first color behind the third.
+        let end = rects[2].right_center() + vec2(10., 0.);
+        palette_frames(&mut settings, &mut state, &drag(rects[0].center(), end));
+        assert_eq!(
+            settings.palette_colors(),
+            [0xff000002, 0xff000003, 0xff000001]
+        );
+        assert_eq!(state.palette.drag, None);
+        // Put a new color from "Farbe mischen" between the first and second.
+        state.palette.picker.set_color(0xff0000aa);
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        let (rects, dot) = state.palette.swatches.clone();
+        let gap = pos2(rects[0].right() + 3., rects[0].center().y);
+        palette_frames(&mut settings, &mut state, &drag(dot.unwrap().center(), gap));
+        assert_eq!(
+            settings.palette_colors(),
+            [0xff000002, 0xff0000aa, 0xff000003, 0xff000001]
+        );
+        // Releasing outside the palette changes nothing.
+        let (rects, _) = state.palette.swatches.clone();
+        palette_frames(
+            &mut settings,
+            &mut state,
+            &drag(rects[1].center(), pos2(640., 2300.)),
+        );
+        assert_eq!(settings.palette_colors()[1], 0xff0000aa);
+        assert_eq!(state.palette.drag, None);
+    }
+
+    #[test]
+    fn settings_cards_stack_vertically_and_stay_inside_narrow_and_wide_windows() {
+        for width in [640., 800., 1400.] {
+            for section in 0..SECTIONS.len() {
+                let ctx = egui::Context::default();
+                crate::theme::install_fonts(&ctx);
+                let mut settings = Settings {
+                    pen_bindings: Some(vec![PenBinding {
+                        signal: "KEY:DESKTOP:F20".repeat(4),
+                        action: "PRESET_NEXT".into(),
+                        hold: false,
+                        extra: Default::default(),
+                    }]),
+                    ..Default::default()
+                };
+                let mut state = PageState {
+                    section,
+                    learn: false,
+                    palette: Default::default(),
+                };
+                let info = Info {
+                    backend: "Windows Pointer".into(),
+                    last_signal: "BTN:PRIMARY".into(),
+                    root: "C:/notes".into(),
+                    error: None,
+                    crash_log: None,
+                    browser: false,
+                    view: None,
+                };
+                let mut result = PageResult::default();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(width, 900.))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        // Exactly the earlier failure case: called from a horizontal parent UI.
+                        ui.horizontal(|ui| {
+                            result = render_page(
+                                ui,
+                                &mut settings,
+                                &mut state,
+                                &info,
+                                &Theme::LIGHT,
+                                &mut crate::icons::Icons::default(),
+                            );
+                        });
+                    },
+                );
+                output.textures_delta.clear();
+                assert!(!result.groups.is_empty());
+                for rect in &result.groups {
+                    assert!(rect.right() <= width + 1., "{width}/{section}: {rect:?}");
+                }
+                for pair in result.groups.windows(2) {
+                    assert!(
+                        pair[1].top() > pair[0].bottom(),
+                        "{width}/{section}: Karten überlappen"
+                    );
+                }
+                if section == 1 {
+                    // Pen buttons with assignment, learning and suggestion
+                    assert!(result.groups[0].height() > 200.);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,340 @@
+use super::*;
+use kritzel_core::{
+    pen_presets::{self, Preset},
+    settings::Settings,
+};
+impl Editor {
+    pub fn restore_preferences(&mut self, s: &Settings) {
+        let pen = pen_presets::pen_kind(&s.last_pen).unwrap_or("BALLPOINT");
+        self.select_tool(Tool::Pen(pen));
+        self.pen_color = s.last_ink_color() as u32;
+        if s.last_width.is_finite() && s.last_width > 0. {
+            self.pen_w = s.last_width;
+        }
+        self.eraser_pixel = s.last_eraser_pixel;
+        if s.eraser_radius.is_finite() && s.eraser_radius > 0. {
+            self.eraser_radius = s.eraser_radius;
+        }
+        self.sync_favorites(s);
+    }
+    pub fn sync_favorites(&mut self, s: &Settings) {
+        self.fav_hint_seen |= s.fav_hint_seen;
+        // Rebuild only on changes (runs every frame).
+        if self.palette_index != s.palette_index
+            || self.custom_palette != s.custom_colors
+            || self.palette_source != s.custom_palettes
+        {
+            self.palette = s.palette_colors();
+            self.palette_index = s.palette_index;
+            self.custom_palette.clone_from(&s.custom_colors);
+            self.palette_source.clone_from(&s.custom_palettes);
+            self.palette_choices = crate::color_picker::palette_choices(s);
+        }
+        // Cheap comparison per frame (number and source text); reading only happens on a change.
+        if self.presets_changed
+            || s.preset_set == self.preset_set as i32 && s.preset_json() == self.preset_source
+        {
+            return;
+        }
+        let index = s.preset_set_index();
+        self.preset_set = index;
+        self.preset_source = s.preset_json().into();
+        self.set_count = s.pen_set_count();
+        self.set_summaries = s.pen_set_summaries().unwrap_or_default();
+        match s.favorite_set(index) {
+            Ok(presets) => self.presets = presets,
+            Err(error) => {
+                self.presets.clear();
+                self.pending_toast = Some(error);
+            }
+        }
+    }
+    pub fn apply_settings_options(&mut self, before: &Settings, after: &Settings) {
+        if before.double_tip_toggle != after.double_tip_toggle
+            || before.triple_tip_next_pen != after.triple_tip_next_pen
+            || before.tap_action != after.tap_action
+        {
+            self.finish_pending_dot();
+            self.tip_gestures.cancel();
+        }
+        self.double_tip = after.double_tip_toggle;
+        self.hover_marker = after.hover_marker;
+        if before.ink_style != after.ink_style || before.ink_end_dot != after.ink_end_dot {
+            kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
+                &after.ink_style,
+            ));
+            kritzel_core::ink_style::set_end_dot(after.ink_end_dot);
+            // Re-lay out finished strokes so they show the new level.
+            self.invalidate_shapes();
+        }
+        self.triple_tip = after.triple_tip_next_pen;
+        self.tap_action.clone_from(&after.tap_action);
+        if before.eraser_radius != after.eraser_radius {
+            self.eraser_radius = after.eraser_radius;
+        }
+        if before.last_eraser_pixel != after.last_eraser_pixel {
+            self.eraser_pixel = after.last_eraser_pixel;
+        }
+        self.sync_favorites(after);
+        if let Some(right) = &mut self.split.editor {
+            right.apply_settings_options(before, after);
+        }
+    }
+    /// Choose a palette in the pen menu or the ribbon: show immediately, into the settings on the next save.
+    pub(super) fn choose_palette(&mut self, index: i32) {
+        if let Some((_, _, colors)) = self.palette_choices.iter().find(|(i, ..)| *i == index) {
+            self.palette.clone_from(colors);
+        }
+        self.palette_index = index;
+        self.pending_palette = Some(index);
+    }
+
+    /// Mixed color like the legacy Android app ("+" next to the colors): into the chosen custom palette (otherwise the
+    /// first) and directly as the pen's color.
+    pub(super) fn add_mixed_color(&mut self, color: u32) {
+        let color = color | 0xFF00_0000;
+        self.pending_custom_color = Some(color);
+        if self.hl() {
+            self.hl_color = color;
+        } else {
+            self.pen_color = color;
+        }
+    }
+
+    pub fn store_preferences(&mut self, s: &mut Settings) -> Result<bool, String> {
+        let mut changed = false;
+        // Palette choice and mixed colors from the pen menu or the ribbon.
+        if let Some(index) = self.pending_palette.take() {
+            changed |= s.palette_index != index;
+            s.palette_index = index;
+        }
+        if let Some(color) = self.pending_custom_color.take() {
+            s.add_custom_color(color);
+            changed = true;
+        }
+        changed |= s.fav_hint_seen != self.fav_hint_seen;
+        s.fav_hint_seen = self.fav_hint_seen;
+        changed |= s.last_color != self.pen_color as i32
+            || s.last_width != self.pen_w
+            || s.last_eraser_pixel != self.eraser_pixel
+            || s.eraser_radius != self.eraser_radius
+            || s.preset_set != self.preset_set as i32;
+        let (cover_color, cover_style, comment_color, show_comments) = {
+            let active = self.active();
+            (
+                active.study.color,
+                active.study.style,
+                active.comment_color,
+                active.show_comments,
+            )
+        };
+        changed |= s.last_cover_color != cover_color || s.cover_style != cover_style;
+        changed |= s.comment_color != comment_color || s.show_comments != show_comments;
+        s.last_cover_color = cover_color;
+        s.cover_style = cover_style;
+        s.comment_color = comment_color;
+        s.show_comments = show_comments;
+        if let Tool::Pen(pen) = self.tool
+            && s.last_pen != pen
+        {
+            s.last_pen.clear();
+            s.last_pen.push_str(pen);
+            changed = true;
+        }
+        s.last_color = self.pen_color as i32;
+        s.last_width = self.pen_w;
+        s.last_eraser_pixel = self.eraser_pixel;
+        s.eraser_radius = self.eraser_radius;
+        s.preset_set = self.preset_set as i32;
+        if self.presets_changed {
+            s.set_favorite_set(self.preset_set, &self.presets)?;
+            self.preset_source = s.preset_json().into();
+            self.presets_changed = false;
+            changed = true;
+        }
+        // Command from the sets menu, after the pens of the active set have been saved.
+        if let Some(command) = self.pending_set_command.take() {
+            match s.pen_set_command(command) {
+                Ok(done) => {
+                    changed |= done;
+                    // Re-read: count, names and the now active set.
+                    self.preset_source = "\0".into();
+                }
+                Err(error) => self.pending_toast = Some(error),
+            }
+        }
+        Ok(changed)
+    }
+    pub(super) fn current_preset(&self) -> Preset {
+        let pen = match self.tool {
+            Tool::Pen(pen) => pen,
+            _ => self.shape_pen,
+        };
+        Preset {
+            kind: pen.into(),
+            color: if pen == "HIGHLIGHTER" {
+                self.hl_color
+            } else {
+                self.pen_color
+            } as i32,
+            width: if pen == "HIGHLIGHTER" {
+                self.hl_w
+            } else {
+                self.pen_w
+            },
+            extra: Default::default(),
+        }
+    }
+    pub(super) fn apply_preset(&mut self, preset: Preset) {
+        if let Some(pen) = preset.pen() {
+            self.select_tool(Tool::Pen(pen));
+            if pen == "HIGHLIGHTER" {
+                self.hl_color = preset.color as u32;
+                self.hl_w = preset.width;
+            } else {
+                self.pen_color = preset.color as u32;
+                self.pen_w = preset.width;
+            }
+        }
+    }
+    pub(super) fn edit_presets(&mut self, command: pen_presets::Command) {
+        // Damaged data is preserved; editing only after a valid load.
+        let check = Settings {
+            presets_json: self.preset_source.clone(),
+            ..Default::default()
+        };
+        if !self.preset_source.is_empty() && check.favorite_set(0).is_err() {
+            self.pending_toast =
+                Some("Beschädigtes Favoriten-Set: Originaldaten bleiben erhalten.".into());
+            return;
+        }
+        match pen_presets::apply(&mut self.presets, command) {
+            Ok(true) => self.presets_changed = true,
+            Ok(false) => {
+                self.pending_toast =
+                    Some("Diesen Stift gibt es schon (oder die Liste ist voll).".into())
+            }
+            Err(error) => self.pending_toast = Some(error),
+        }
+    }
+    pub(super) fn switch_preset_set(&mut self, index: usize) {
+        // The app saves changes at the end of the frame, so store the old set first when switching.
+        if self.presets_changed {
+            return;
+        }
+        self.preset_set = index % self.set_count.max(1);
+        self.preset_source = "\0".into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn editor() -> Editor {
+        Editor::new(KritzelFile::new(serde_json::from_value(serde_json::json!({"id":"p","title":"Presets","pages":[{"id":"one","w":600,"h":800,"tpl":"BLANK"}]})).unwrap()),None)
+    }
+    #[test]
+    fn favorites_sets_edits_and_tools_persist_without_document_changes() {
+        let mut ed = editor();
+        let mut settings = Settings::default();
+        ed.restore_preferences(&settings);
+        ed.switch_preset_set(1);
+        ed.store_preferences(&mut settings).unwrap();
+        ed.sync_favorites(&settings);
+        assert!(ed.presets.is_empty());
+        ed.select_tool(Tool::Pen("PENCIL"));
+        ed.pen_color = 0xff123456;
+        ed.pen_w = 3.;
+        ed.edit_presets(pen_presets::Command::Add(ed.current_preset()));
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        let saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        let mut reopened = editor();
+        reopened.restore_preferences(&saved);
+        assert!(reopened.tool == Tool::Pen("PENCIL"));
+        assert_eq!(reopened.pen_color, 0xff123456);
+        assert_eq!(reopened.pen_w, 3.);
+        assert_eq!(reopened.presets.len(), 1);
+        reopened.pen_action("PRESET_NEXT", None).unwrap();
+        assert!(reopened.tool == Tool::Pen("PENCIL"));
+        assert!(!reopened.dirty);
+        assert!(reopened.undo.is_empty());
+        reopened.edit_presets(pen_presets::Command::Remove(0));
+        reopened.store_preferences(&mut settings).unwrap();
+        assert_eq!(settings.presets1, "[]");
+        assert_eq!(settings.favorite_set(0).unwrap().len(), 13);
+    }
+    #[test]
+    fn corrupt_set_cannot_be_replaced_by_add_button() {
+        let mut ed = editor();
+        let mut settings = Settings {
+            presets1: "broken".into(),
+            preset_set: 1,
+            ..Default::default()
+        };
+        ed.restore_preferences(&settings);
+        ed.edit_presets(pen_presets::Command::Add(ed.current_preset()));
+        ed.store_preferences(&mut settings).unwrap();
+        assert_eq!(settings.presets1, "broken");
+        assert!(ed.presets.is_empty());
+    }
+    #[test]
+    fn eraser_mode_and_radius_are_restored_and_unchanged_settings_do_not_save_every_frame() {
+        let mut ed = editor();
+        let mut settings = Settings {
+            last_eraser_pixel: true,
+            eraser_radius: 23.,
+            ..Default::default()
+        };
+        ed.restore_preferences(&settings);
+        assert!(ed.eraser_pixel);
+        assert_eq!(ed.eraser_radius, 23.);
+        assert!(!ed.store_preferences(&mut settings).unwrap());
+        ed.eraser_radius = 7.;
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert!(!ed.store_preferences(&mut settings).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod current_pen_tests {
+    use super::*;
+    #[test]
+    fn saving_a_favorite_from_text_tool_uses_last_pen_and_cycle_starts_at_first() {
+        let mut ed=Editor::new(KritzelFile::new(serde_json::from_value(serde_json::json!({"id":"p","title":"p","pages":[{"id":"p","w":600,"h":800,"tpl":"BLANK"}]})).unwrap()),None);
+        ed.select_tool(Tool::Pen("PENCIL"));
+        ed.pen_color = 0xff123456;
+        ed.pen_w = 3.;
+        ed.select_tool(Tool::Text);
+        ed.text_size = 40.;
+        ed.text_color = 0xffff0000;
+        let preset = ed.current_preset();
+        assert_eq!(preset.kind, "PENCIL");
+        assert_eq!(preset.width, 3.);
+        assert_eq!(preset.color, 0xff123456u32 as i32);
+        ed.pen_action("PRESET_NEXT", None).unwrap();
+        assert_eq!(ed.current_preset(), pen_presets::defaults()[0]);
+    }
+}
+
+#[cfg(test)]
+mod preference_update_tests {
+    use super::*;
+    #[test]
+    fn settings_update_changes_palette_and_eraser_without_dirtying_or_being_overwritten() {
+        let mut ed=Editor::new(KritzelFile::new(serde_json::from_value(serde_json::json!({"id":"p","title":"p","pages":[{"id":"p","w":600,"h":800,"tpl":"BLANK"}]})).unwrap()),None);
+        let before = Settings::default();
+        ed.restore_preferences(&before);
+        let mut after = before.clone();
+        after.palette_index = 2;
+        after.eraser_radius = 21.;
+        after.last_eraser_pixel = true;
+        ed.apply_settings_options(&before, &after);
+        assert_eq!(ed.palette[0], 0xff0b2545);
+        assert_eq!(ed.eraser_radius, 21.);
+        assert!(ed.eraser_pixel);
+        assert!(!ed.store_preferences(&mut after).unwrap());
+        assert!(!ed.dirty);
+        assert!(ed.undo.is_empty());
+    }
+}

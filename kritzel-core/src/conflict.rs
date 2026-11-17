@@ -1,0 +1,273 @@
+//! Resolves conflict copies like the legacy Android `LibraryController.keepConflictCopy` / `dropConflictCopy` /
+//! `keepBothConflict` and `ConflictMarks` (`SyncDecision.kt`).
+//!
+//! A conflict copy carries the field `conflict` in `doc.json` (`of` = ID of the original, `at`, `reason`).
+//! Old copies without the field are recognized by the title "… (lokal, Konflikt 30.10. 14:41)". The functions here
+//! work on whole archives and lose no unknown entries; the host manages files and the trash.
+
+use crate::archive::KritzelFile;
+use crate::model::DocMeta;
+use serde_json::Value;
+use std::collections::HashMap;
+
+const MARKS: [&str; 2] = ["lokal", "PC"];
+
+/// Splits "Titel (lokal, Konflikt 30.10. 14:41)" into the original title and the timestamp.
+fn split_legacy(title: &str) -> Option<(&str, &str)> {
+    let body = title.strip_suffix(')')?;
+    let at = body.rfind(" (")?;
+    let (base, tail) = (&body[..at], &body[at + 2..]);
+    let (mark, rest) = tail.split_once(", Konflikt ")?;
+    (MARKS.contains(&mark) && !rest.contains(')')).then_some((base, rest))
+}
+
+/// Original title of an old conflict copy; `None` if the title does not look like one.
+pub fn legacy_base_title(title: &str) -> Option<&str> {
+    split_legacy(title).map(|(base, _)| base)
+}
+
+/// When resolving: "(lokal, Konflikt 30.10. 14:41)" becomes "(Kopie 30.10. 14:41)" so title detection does not
+/// trigger again.
+pub fn cleared_title(title: &str) -> String {
+    match split_legacy(title) {
+        Some((base, when)) => format!("{base} (Kopie {when})"),
+        None => title.to_string(),
+    }
+}
+
+/// ID of the original according to the field `conflict.of`, empty without the field.
+pub fn conflict_of(meta: &DocMeta) -> &str {
+    meta.extra
+        .get("conflict")
+        .and_then(|c| c.get("of"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// Copy ID → ID of the original (empty if it no longer exists). Notebooks without the field whose title ends in
+/// "(lokal, Konflikt …)" count as a copy of the notebook with the title before it (same folder preferred).
+pub fn conflict_originals(list: &[&DocMeta]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for m in list {
+        let mut of = conflict_of(m).to_string();
+        if of.is_empty() {
+            let Some(base) = legacy_base_title(&m.title) else {
+                continue;
+            };
+            let cands: Vec<&&DocMeta> = list
+                .iter()
+                .filter(|o| o.id != m.id && o.title == base)
+                .collect();
+            of = cands
+                .iter()
+                .find(|o| o.folder == m.folder)
+                .or(cands.first())
+                .map_or(String::new(), |o| o.id.clone());
+        }
+        out.insert(m.id.clone(), of);
+    }
+    out
+}
+
+/// "Keep both": removes the mark, the title loses the conflict suffix, the modification date increases.
+pub fn keep_both(file: &mut KritzelFile, now: i64) {
+    keep_both_meta(&mut file.meta, now);
+}
+
+/// Like [`keep_both`], only on the notebook header (for hosts that change the header without the whole archive).
+/// `true` if something changes.
+pub fn keep_both_meta(meta: &mut DocMeta, now: i64) -> bool {
+    let had = meta.extra.remove("conflict").is_some();
+    let title = cleared_title(&meta.title);
+    let changed = had || title != meta.title;
+    meta.title = title;
+    meta.modified = now.max(meta.modified);
+    changed
+}
+
+/// Result of [`keep_copy`].
+pub struct Kept {
+    /// The copy as the valid version under the original's ID.
+    pub current: KritzelFile,
+    /// The previous version under `previous_id` for the trash, `None` if the original is missing.
+    pub previous: Option<KritzelFile>,
+}
+
+/// "Keep this version": the copy takes over ID, title, folder, creation time, favorite and task reference of the
+/// original. Its previous version gets `previous_id` and the title "… (vorherige Fassung)" (previous version) without
+/// conflict mark, favorite and task, so restoring never overwrites the valid version.
+pub fn keep_copy(
+    copy: &KritzelFile,
+    original: Option<&KritzelFile>,
+    previous_id: &str,
+    now: i64,
+) -> Result<Kept, String> {
+    let original_id = match original {
+        Some(o) => o.meta.id.clone(),
+        None => {
+            let of = conflict_of(&copy.meta);
+            if of.is_empty() {
+                return Err("Das Original der Konfliktkopie ist unbekannt.".into());
+            }
+            of.to_string()
+        }
+    };
+    for id in [original_id.as_str(), previous_id] {
+        if !crate::model::valid_archive_id(id) {
+            return Err("Ungültige Heftkennung.".into());
+        }
+    }
+    if original.is_some() && (previous_id == original_id || previous_id == copy.meta.id) {
+        return Err("Die Kennung der vorherigen Fassung ist schon vergeben.".into());
+    }
+    let previous = original.map(|o| {
+        let mut p = o.clone();
+        p.meta.id = previous_id.to_string();
+        p.meta.title = format!("{} (vorherige Fassung)", o.meta.title);
+        for key in ["conflict", "fav", "task"] {
+            p.meta.extra.remove(key);
+        }
+        p
+    });
+    let mut current = copy.clone();
+    current.meta.id = original_id;
+    current.meta.title = match original {
+        Some(o) => o.meta.title.clone(),
+        None => legacy_base_title(&copy.meta.title)
+            .unwrap_or(&copy.meta.title)
+            .to_string(),
+    };
+    current.meta.extra.remove("conflict");
+    if let Some(o) = original {
+        current.meta.folder = o.meta.folder.clone();
+        current.meta.created = o.meta.created;
+        for key in ["fav", "task"] {
+            match o.meta.extra.get(key) {
+                Some(v) if key != "fav" || v.as_bool() == Some(true) => {
+                    current.meta.extra.insert(key.into(), v.clone());
+                }
+                _ => {
+                    current.meta.extra.remove(key);
+                }
+            }
+        }
+    }
+    current.meta.modified = now.max(copy.meta.modified);
+    Ok(Kept { current, previous })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn book(id: &str, title: &str, extra: serde_json::Value) -> KritzelFile {
+        let mut v = serde_json::json!({
+            "id": id, "title": title, "folder": "Mathe", "created": 1, "modified": 5, "pages": []
+        });
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let mut f = KritzelFile::new(serde_json::from_value(v).unwrap());
+        f.set_entry("future.bin", vec![7]);
+        f
+    }
+
+    #[test]
+    fn legacy_titles_are_read_and_cleared() {
+        let t = "Serie 3 (lokal, Konflikt 30.10. 14:41)";
+        assert_eq!(legacy_base_title(t), Some("Serie 3"));
+        assert_eq!(legacy_base_title("A (PC, Konflikt 1.1. 9:00)"), Some("A"));
+        assert_eq!(legacy_base_title("Serie 3 (Kopie)"), None);
+        assert_eq!(cleared_title(t), "Serie 3 (Kopie 30.10. 14:41)");
+        assert_eq!(cleared_title("Normal"), "Normal");
+    }
+
+    #[test]
+    fn originals_come_from_the_field_or_the_old_title() {
+        let orig = book("o", "Serie 3", serde_json::json!({}));
+        let field = book("c1", "Egal", serde_json::json!({"conflict": {"of": "o"}}));
+        let old = book(
+            "c2",
+            "Serie 3 (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({}),
+        );
+        let lost = book(
+            "c3",
+            "Weg (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({}),
+        );
+        let all = [&orig.meta, &field.meta, &old.meta, &lost.meta];
+        let map = conflict_originals(&all);
+        assert_eq!(map["c1"], "o");
+        assert_eq!(map["c2"], "o");
+        assert_eq!(map["c3"], "");
+        assert!(!map.contains_key("o"));
+    }
+
+    #[test]
+    fn keep_both_clears_the_mark_and_keeps_the_rest() {
+        let mut c = book(
+            "c",
+            "S (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({"conflict": {"of": "o", "at": 3, "reason": "x"}}),
+        );
+        keep_both(&mut c, 50);
+        assert!(!c.meta.extra.contains_key("conflict"));
+        assert_eq!(c.meta.title, "S (Kopie 1.1. 9:00)");
+        assert_eq!(c.meta.modified, 50);
+        assert_eq!(c.entry("future.bin"), Some(&[7u8][..]));
+    }
+
+    #[test]
+    fn keep_copy_replaces_the_original_and_parks_the_old_version() {
+        let orig = book(
+            "o",
+            "Serie 3",
+            serde_json::json!({"fav": true, "task": "t1", "folder": "Mathe/A"}),
+        );
+        let copy = book(
+            "c",
+            "Serie 3 (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({"conflict": {"of": "o"}, "folder": "Anderswo", "created": 9}),
+        );
+        let kept = keep_copy(&copy, Some(&orig), "old1", 100).unwrap();
+        let cur = &kept.current.meta;
+        assert_eq!((cur.id.as_str(), cur.title.as_str()), ("o", "Serie 3"));
+        assert_eq!(
+            (cur.folder.as_str(), cur.created, cur.modified),
+            ("Mathe/A", 1, 100)
+        );
+        assert_eq!(cur.extra["fav"], true);
+        assert_eq!(cur.extra["task"], "t1");
+        assert!(!cur.extra.contains_key("conflict"));
+        assert_eq!(kept.current.entry("future.bin"), Some(&[7u8][..]));
+        let prev = kept.previous.unwrap();
+        assert_eq!(prev.meta.id, "old1");
+        assert_eq!(prev.meta.title, "Serie 3 (vorherige Fassung)");
+        assert!(!prev.meta.extra.contains_key("fav") && !prev.meta.extra.contains_key("task"));
+        // Rundlauf
+        let reread = KritzelFile::read(&kept.current.write().unwrap()).unwrap();
+        assert_eq!(reread.meta.id, "o");
+    }
+
+    #[test]
+    fn keep_copy_without_original_uses_the_old_title_or_refuses() {
+        let legacy = book(
+            "c",
+            "Serie 3 (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({"conflict": {"of": "gone"}}),
+        );
+        let kept = keep_copy(&legacy, None, "old1", 7).unwrap();
+        assert_eq!(kept.current.meta.id, "gone");
+        assert_eq!(kept.current.meta.title, "Serie 3");
+        assert!(kept.previous.is_none());
+        let unknown = book(
+            "c",
+            "Serie 3 (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({}),
+        );
+        assert!(keep_copy(&unknown, None, "old1", 7).is_err());
+        let orig = book("o", "S", serde_json::json!({}));
+        assert!(keep_copy(&legacy, Some(&orig), "o", 7).is_err());
+    }
+}

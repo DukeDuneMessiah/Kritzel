@@ -1,0 +1,27 @@
+# Kritzel's Rust workspace (see ARCHITECTURE.md).
+[workspace]
+resolver = "2"
+members = ["kritzel-core", "kritzel-ffi", "kritzel-desktop", "kritzel-android"]
+exclude = ["kritzel-desktop/vendor/egui-wgpu"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+# Fast development builds for the new Android app: optimized, but without LTO and with incremental compilation.
+# Only for tests on the device; measurements and beta packages use `release`.
+[profile.android-dev]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+debug = false
+
+# Own copy: binds the Wayland tablet protocol at most in version 1 (otherwise crashes on newer compositors)
+[patch.crates-io]
+octotablet = { path = "kritzel-desktop/vendor/octotablet" }
+# Region rendering for sharp PDF text when zooming, see kritzel-core/vendor/hayro/KRITZEL_PATCH.md
+hayro = { path = "kritzel-core/vendor/hayro" }
+egui-wgpu = { path = "kritzel-desktop/vendor/egui-wgpu" }
+# Android: passes the tool type (pen/eraser/finger) on in the touch ID, see KRITZEL_PATCH in platform_impl/android/mod.rs
+winit = { path = "kritzel-desktop/vendor/winit" }

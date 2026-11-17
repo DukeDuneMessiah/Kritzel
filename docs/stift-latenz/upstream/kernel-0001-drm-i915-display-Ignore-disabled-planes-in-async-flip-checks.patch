@@ -1,0 +1,69 @@
+From 7b74b3f55f50aa13d91f4d1f3f0a4a47f4ec75c1 Mon Sep 17 00:00:00 2001
+From: nick <noreply@github.clm>
+Date: Sun, 15 Nov 2026 13:35:47 +0100
+Subject: [PATCH] drm/i915/display: Ignore disabled planes in async flip checks
+
+Atomic async flips may carry properties that don't change, so compositors
+tend to send their whole plane state with every commit. KWin for example
+adds all planes of the pipe, including the ones that are disabled and stay
+disabled (CRTC_ID=0, FB_ID=0).
+
+intel_async_flip_check_uapi() fails the commit as soon as the state
+contains any plane of the pipe that can't do async flips:
+
+  [drm:intel_atomic_check [i915]] [PLANE:66:plane 2A] async flip not supported
+  [drm:drm_atomic_check_only.cold] atomic driver check for ... failed: -22
+
+So with such a compositor tearing never works on a pipe with sprite or
+cursor planes, even though only the FB of the primary plane changes. KWin
+silently falls back to vsynced flips, about 60 rejected commits per second.
+
+A plane without a framebuffer before and after the commit takes no part in
+the flip. Skip it in both async flip checks.
+
+Tested on Raptor Lake-U (Iris Xe) with the patch applied to the i915 of
+Linux 7.3.4, unmodified KWin 6.8.2 and a fullscreen client that requests
+tearing through wp_tearing_control_v1. Before, none of about 350 frames per
+run was presented without vsync. With the patch 3334 of 3340 frames tear
+and the message above is gone. What is still rejected is the first flip
+after the modifier or format changed, once per run, as intended.
+
+The problem was found and this patch was drafted with the help of an AI
+coding assistant (Claude Code).
+---
+ drivers/gpu/drm/i915/display/intel_display.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/gpu/drm/i915/display/intel_display.c b/drivers/gpu/drm/i915/display/intel_display.c
+index f4d9148..58f45dd 100644
+--- a/drivers/gpu/drm/i915/display/intel_display.c
++++ b/drivers/gpu/drm/i915/display/intel_display.c
+@@ -6281,6 +6281,14 @@ static int intel_async_flip_check_uapi(struct intel_atomic_state *state,
+ 		if (plane->pipe != crtc->pipe)
+ 			continue;
+ 
++		/*
++		 * Userspace may add planes it doesn't change to the commit.
++		 * A plane that is disabled and stays disabled takes no part
++		 * in the async flip.
++		 */
++		if (!old_plane_state->uapi.fb && !new_plane_state->uapi.fb)
++			continue;
++
+ 		/*
+ 		 * TODO: Async flip is only supported through the page flip IOCTL
+ 		 * as of now. So support currently added for primary plane only.
+@@ -6346,6 +6354,10 @@ static int intel_async_flip_check_hw(struct intel_atomic_state *state, struct in
+ 		if (plane->pipe != crtc->pipe)
+ 			continue;
+ 
++		/* Disabled planes that stay disabled take no part in the flip. */
++		if (!old_plane_state->hw.fb && !new_plane_state->hw.fb)
++			continue;
++
+ 		/*
+ 		 * Only async flip capable planes should be in the state
+ 		 * if we're really about to ask the hardware to perform
+-- 
+2.56.1
+

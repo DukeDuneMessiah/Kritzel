@@ -1,0 +1,1481 @@
+//! Mouse and finger like in OneNote, while "Nur der Stift zeichnet" (only the pen draws) is on:
+//! - Tapping or clicking selects an object, dragging moves it (also a whole selection).
+//! - With the mouse, dragging on empty space spans a selection rectangle. It also captures locked items,
+//!   so that they can be unlocked again.
+//! - Shift selects everything between the last selected and the clicked object, Ctrl toggles individual ones.
+//! - The corners of a selection scale it around the opposite corner.
+//! - A click or tap on empty space sets a blinking insertion caret: PDF, images and paste land there.
+//! - Right-click and a long hold with the finger open a menu for inserting at that position.
+
+use super::*;
+use kritzel_core::selection::{Command, Transform};
+use std::collections::HashSet;
+
+/// Screen points beyond which a press counts as a drag instead of a tap.
+const TAP_SLOP: f32 = 6.0;
+/// Holding with the finger opens the menu after this time.
+const HOLD_S: f64 = 0.5;
+/// For this long after a pen sample, a finger touch counts as the resting hand.
+const PALM_S: f64 = 1.0;
+
+pub(super) struct RectSelect {
+    from: (f64, f64),
+    to: (f64, f64),
+    screen: Pos2,
+    keep: Vec<String>,
+}
+
+pub(super) struct Caret {
+    page: String,
+    x: f64,
+    y: f64,
+}
+
+pub(super) struct CanvasMenu {
+    screen: Pos2,
+    page: String,
+    x: f64,
+    y: f64,
+}
+
+pub(super) struct PressHold {
+    /// Finger or pen; the mouse opens the menu via right-click.
+    source: Source,
+    screen: Pos2,
+    since: f64,
+    x: f64,
+    y: f64,
+}
+
+/// Rotating the selection by the handle above the frame, like Android's `rotHandle`.
+pub(super) struct SelRotate {
+    center: (f64, f64),
+    start: f64,
+    targets: HashSet<String>,
+    /// Angle in degrees, snapped to 15° when close to it (always with Shift).
+    degrees: f64,
+    /// A single image's own orientation in degrees; the orientation is snapped, not the change.
+    base_degrees: f64,
+}
+
+pub(super) struct SelScale {
+    anchor: (f64, f64),
+    start: f64,
+    factor: f64,
+    targets: HashSet<String>,
+}
+
+/// Two fingers on a selection that is not a single shape (that one has `ShapePinch`).
+pub(super) struct SelPinch {
+    pub gesture: kritzel_core::object_touch::SelectionPinch,
+    pub tf: Transform,
+    pub targets: HashSet<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Pointer {
+    pub mods: egui::Modifiers,
+    pub rect: Option<RectSelect>,
+    pub caret: Option<Caret>,
+    pub menu: Option<CanvasMenu>,
+    pub hold: Option<PressHold>,
+    /// Last individually selected object, starting point for Shift.
+    pub anchor: Option<String>,
+    pub scale: Option<SelScale>,
+    pub rotate: Option<SelRotate>,
+    pub pinch: Option<SelPinch>,
+    /// Time of the last pen sample: if the hand rests while writing, that is not a hold.
+    pub pen_at: Option<f64>,
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+impl Editor {
+    /// The mouse selects and moves like a finger instead of drawing.
+    pub(super) fn mouse_selects(&self, source: Source) -> bool {
+        source == Source::Maus && self.stylus_only && self.tool != Tool::Hand
+    }
+
+    pub(super) fn caret_point(&self) -> Option<(f64, f64)> {
+        self.pointer
+            .caret
+            .as_ref()
+            .filter(|caret| caret.page == self.page_ref().id)
+            .map(|caret| (caret.x, caret.y))
+    }
+
+    pub(super) fn set_caret(&mut self, x: f64, y: f64) {
+        if x.is_finite() && y.is_finite() {
+            self.pointer.caret = Some(Caret {
+                page: self.page_ref().id.clone(),
+                x,
+                y,
+            });
+        }
+    }
+
+    /// Typing after a click on empty space: a text box with the typed text appears at the insertion caret.
+    pub(super) fn type_at_caret(&mut self, ui: &Ui) {
+        if self.text_edit.is_some() || ui.ctx().egui_wants_keyboard_input() {
+            return;
+        }
+        let Some((x, y)) = self.caret_point() else {
+            return;
+        };
+        let typed: String = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Text(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect()
+        });
+        if typed.trim().is_empty() {
+            return;
+        }
+        self.select_tool(Tool::Text);
+        self.open_text(x, y);
+        let ctx = ui.ctx().clone();
+        if let Some(draft) = &mut self.text_edit {
+            let state = draft.state(&ctx);
+            draft.apply(&ctx, kritzel_core::text::edit::insert(&state, &typed, None));
+        }
+        self.pointer.caret = None;
+    }
+
+    // ------------------------------------------------------------ Selection rectangle
+
+    pub(super) fn begin_rect_select(&mut self, screen: Pos2, x: f32, y: f32) {
+        let additive = self.pointer.mods.shift || self.pointer.mods.command;
+        self.pointer.rect = Some(RectSelect {
+            from: (x as f64, y as f64),
+            to: (x as f64, y as f64),
+            screen,
+            keep: if additive {
+                self.sel.clone()
+            } else {
+                Vec::new()
+            },
+        });
+    }
+
+    pub(super) fn move_rect_select(&mut self, x: f32, y: f32) -> bool {
+        let Some(rect) = &mut self.pointer.rect else {
+            return false;
+        };
+        rect.to = (x as f64, y as f64);
+        true
+    }
+
+    pub(super) fn finish_rect_select(&mut self, screen: Pos2, x: f32, y: f32) -> bool {
+        let Some(mut rect) = self.pointer.rect.take() else {
+            return false;
+        };
+        rect.to = (x as f64, y as f64);
+        if rect.screen.distance(screen) < TAP_SLOP {
+            // Click on empty space: insertion caret, selection cleared (except with Shift or Ctrl).
+            self.set_caret(rect.from.0, rect.from.1);
+            self.sel = rect.keep;
+            self.sel_bar = None;
+            return true;
+        }
+        let area = geom::Bounds {
+            l: rect.from.0.min(rect.to.0),
+            t: rect.from.1.min(rect.to.1),
+            r: rect.from.0.max(rect.to.0),
+            b: rect.from.1.max(rect.to.1),
+        };
+        let mut sel = rect.keep;
+        for element in self.elements() {
+            if let (Some(id), Some(b)) = (element.id(), kritzel_core::selection::bounds(element))
+                && b.l <= area.r
+                && b.r >= area.l
+                && b.t <= area.b
+                && b.b >= area.t
+                && !sel.iter().any(|s| s == id)
+            {
+                sel.push(id.to_owned());
+            }
+        }
+        self.sel = sel;
+        self.pinch_selection.clone_from(&self.sel);
+        self.sel_bar = None;
+        self.pointer.caret = None;
+        true
+    }
+
+    /// Selection after a click on an object with Shift (range) or Ctrl (toggle).
+    pub(super) fn click_selection(&mut self, id: &str, previous: Vec<String>) -> Vec<String> {
+        let mods = self.pointer.mods;
+        if mods.command || mods.ctrl {
+            let mut sel = previous;
+            if let Some(i) = sel.iter().position(|s| s == id) {
+                sel.remove(i);
+            } else {
+                sel.push(id.to_owned());
+            }
+            self.pointer.anchor = Some(id.to_owned());
+            return sel;
+        }
+        if mods.shift
+            && let Some(anchor) = self.pointer.anchor.clone()
+        {
+            let index = |wanted: &str| self.elements().iter().position(|e| e.id() == Some(wanted));
+            if let (Some(a), Some(b)) = (index(&anchor), index(id)) {
+                let (from, to) = (a.min(b), a.max(b));
+                return self.elements()[from..=to]
+                    .iter()
+                    .filter(|e| !e.locked())
+                    .filter_map(|e| e.id().map(str::to_owned))
+                    .collect();
+            }
+        }
+        self.pointer.anchor = Some(id.to_owned());
+        vec![id.to_owned()]
+    }
+
+    // ------------------------------------------------------------ Scaling at the corners
+
+    fn sel_frame(&self) -> Option<geom::Bounds> {
+        let b = self.sel_bounds()?;
+        let pad = 6.0 / self.zoom.max(0.01) as f64;
+        Some(geom::Bounds {
+            l: b.l - pad,
+            t: b.t - pad,
+            r: b.r + pad,
+            b: b.b + pad,
+        })
+    }
+
+    /// Corner of the selection under the point, as (corner, opposite corner).
+    fn sel_corner(&self, x: f64, y: f64, reach: f64) -> Option<((f64, f64), (f64, f64))> {
+        if self.sel.is_empty()
+            || self.object_touch.is_some()
+            || self.selected_touch_shape().is_some()
+            || self.selected_touch_image().is_some()
+        {
+            return None;
+        }
+        let b = self.sel_frame()?;
+        let reach = reach / self.zoom.max(0.01) as f64;
+        [
+            ((b.l, b.t), (b.r, b.b)),
+            ((b.r, b.t), (b.l, b.b)),
+            ((b.r, b.b), (b.l, b.t)),
+            ((b.l, b.b), (b.r, b.t)),
+        ]
+        .into_iter()
+        .find(|(corner, _)| dist(*corner, (x, y)) <= reach)
+    }
+
+    /// Rotation handle above the middle of the top edge, if the selection can be rotated.
+    pub(super) fn rot_handle(&self) -> Option<(f64, f64)> {
+        if self.sel.is_empty() || self.lasso.is_some() || self.object_touch.is_some() {
+            return None;
+        }
+        // Only tables selected: tables are not rotated.
+        let only_tables = self.elements().iter().all(|e| {
+            !e.id().is_some_and(|id| self.sel.iter().any(|s| s == id))
+                || matches!(e, Element::Image(i) if kritzel_core::linked_table::is_table(i))
+        });
+        if only_tables {
+            return None;
+        }
+        let b = self.sel_frame()?;
+        Some(((b.l + b.r) / 2.0, b.t - 26.0 / self.zoom.max(0.01) as f64))
+    }
+
+    pub(super) fn start_sel_rotate(&mut self, x: f32, y: f32) -> bool {
+        if self.drawing() {
+            return false;
+        }
+        let Some(handle) = self.rot_handle() else {
+            return false;
+        };
+        if dist(handle, (x as f64, y as f64)) > 12.0 / self.zoom.max(0.01) as f64 {
+            return false;
+        }
+        let Some(b) = self.sel_bounds() else {
+            return false;
+        };
+        let targets = kritzel_core::selection::transform_targets(self.elements(), &self.sel);
+        if targets.is_empty() {
+            return false;
+        }
+        let center = ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0);
+        let base_degrees = kritzel_core::selection::own_rotation(self.elements(), &targets)
+            .unwrap_or(0.0)
+            .to_degrees();
+        self.pointer.rotate = Some(SelRotate {
+            center,
+            start: (y as f64 - center.1).atan2(x as f64 - center.0),
+            degrees: 0.0,
+            base_degrees,
+            targets,
+        });
+        self.sel_bar = None;
+        true
+    }
+
+    pub(super) fn move_sel_rotate(&mut self, x: f32, y: f32) -> bool {
+        let always = self.pointer.mods.shift;
+        let Some(rotate) = &mut self.pointer.rotate else {
+            return false;
+        };
+        let angle = (y as f64 - rotate.center.1).atan2(x as f64 - rotate.center.0) - rotate.start;
+        let mut degrees = angle.to_degrees();
+        degrees = (degrees + 180.0).rem_euclid(360.0) - 180.0;
+        rotate.degrees = kritzel_core::selection::snap_turn(rotate.base_degrees, degrees, always);
+        true
+    }
+
+    pub(super) fn finish_sel_rotate(&mut self, x: f32, y: f32) -> bool {
+        if !self.move_sel_rotate(x, y) {
+            return false;
+        }
+        let rotate = self.pointer.rotate.take().expect("Drehen läuft");
+        if rotate.degrees.abs() < 0.1 {
+            return true;
+        }
+        let command = Command::Transform {
+            transform: Transform {
+                anchor_x: rotate.center.0,
+                anchor_y: rotate.center.1,
+                degrees: rotate.degrees,
+                ..Default::default()
+            },
+        };
+        if let Ok(changed) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
+            && changed != self.elements()
+        {
+            self.snapshot();
+            *self.elements_mut() = changed;
+            self.selection_scene = None;
+            self.invalidate_shapes();
+        }
+        true
+    }
+
+    /// Grab and drag a corner with mouse, finger or pen; the content scales live.
+    pub(super) fn start_sel_scale(&mut self, source: Source, x: f32, y: f32) -> bool {
+        if self.drawing() {
+            return false;
+        }
+        let reach = if source == Source::Touch { 17.0 } else { 12.0 };
+        let Some((_, anchor)) = self.sel_corner(x as f64, y as f64, reach) else {
+            return false;
+        };
+        let start = dist(anchor, (x as f64, y as f64));
+        if start < 1.0 {
+            return false;
+        }
+        let targets = kritzel_core::selection::transform_targets(self.elements(), &self.sel);
+        if targets.is_empty() {
+            return false;
+        }
+        self.pointer.scale = Some(SelScale {
+            anchor,
+            start,
+            factor: 1.0,
+            targets,
+        });
+        self.sel_bar = None;
+        true
+    }
+
+    /// Running preview of the selection (move, scale, rotate, two fingers), the same for all object kinds.
+    pub(super) fn selection_preview(&self) -> Option<Transform> {
+        if let Some(scale) = &self.pointer.scale {
+            return Some(Transform {
+                anchor_x: scale.anchor.0,
+                anchor_y: scale.anchor.1,
+                scale: scale.factor,
+                ..Default::default()
+            });
+        }
+        if let Some(rotate) = &self.pointer.rotate {
+            return Some(Transform {
+                anchor_x: rotate.center.0,
+                anchor_y: rotate.center.1,
+                degrees: rotate.degrees,
+                ..Default::default()
+            });
+        }
+        if let Some(pinch) = &self.pointer.pinch {
+            return Some(pinch.tf);
+        }
+        self.selection_drag_delta().map(|delta| Transform {
+            dx: delta.x as f64,
+            dy: delta.y as f64,
+            ..Default::default()
+        })
+    }
+
+    /// Does the running preview move this element along?
+    pub(super) fn preview_moves(&self, id: &str) -> bool {
+        if let Some(scale) = &self.pointer.scale {
+            scale.targets.contains(id)
+        } else if let Some(rotate) = &self.pointer.rotate {
+            rotate.targets.contains(id)
+        } else if let Some(pinch) = &self.pointer.pinch {
+            pinch.targets.contains(id)
+        } else {
+            self.selection_drag_moves(id)
+        }
+    }
+
+    pub(super) fn move_sel_scale(&mut self, x: f32, y: f32) -> bool {
+        let Some(scale) = &mut self.pointer.scale else {
+            return false;
+        };
+        scale.factor = (dist(scale.anchor, (x as f64, y as f64)) / scale.start).clamp(0.05, 20.0);
+        true
+    }
+
+    pub(super) fn finish_sel_scale(&mut self, x: f32, y: f32) -> bool {
+        if !self.move_sel_scale(x, y) {
+            return false;
+        }
+        let scale = self.pointer.scale.take().expect("Skalieren läuft");
+        if (scale.factor - 1.0).abs() < 1e-3 {
+            return true;
+        }
+        let command = Command::Transform {
+            transform: Transform {
+                anchor_x: scale.anchor.0,
+                anchor_y: scale.anchor.1,
+                scale: scale.factor,
+                ..Default::default()
+            },
+        };
+        if let Ok(changed) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
+            && changed != self.elements()
+        {
+            self.snapshot();
+            *self.elements_mut() = changed;
+            self.selection_scene = None;
+            self.invalidate_shapes();
+        }
+        true
+    }
+
+    // ------------------------------------------------------------ Holding and right-click
+
+    /// A pen sample: holding with the finger (resting hand) no longer counts.
+    pub(super) fn note_pen_sample(&mut self, ui: &Ui) {
+        self.pointer.pen_at = Some(ui.input(|i| i.time));
+        if self
+            .pointer
+            .hold
+            .as_ref()
+            .is_some_and(|hold| hold.source != Source::Stift)
+        {
+            self.pointer.hold = None;
+        }
+    }
+
+    /// Is the hand resting? Shortly after the pen, a finger touch is not a hold gesture.
+    pub(super) fn palm_likely(&self, ui: &Ui) -> bool {
+        let now = ui.input(|i| i.time);
+        self.pointer.pen_at.is_some_and(|t| now - t < PALM_S)
+    }
+
+    pub(super) fn begin_press_hold(
+        &mut self,
+        ui: &Ui,
+        source: Source,
+        screen: Pos2,
+        x: f32,
+        y: f32,
+    ) {
+        let now = ui.input(|i| i.time);
+        if source == Source::Touch && self.pointer.pen_at.is_some_and(|t| now - t < PALM_S) {
+            return;
+        }
+        self.pointer.hold = Some(PressHold {
+            source,
+            screen,
+            since: now,
+            x: x as f64,
+            y: y as f64,
+        });
+    }
+
+    /// May a pen held still open the menu? Only while nothing else is running and the stroke is a dot.
+    fn pen_hold_allowed(&self) -> bool {
+        let slop = (TAP_SLOP * 1.5 / self.zoom.max(0.01)) as f64;
+        let still = self.live.as_ref().is_none_or(|p| {
+            let (x0, y0) = (
+                p.first().copied().unwrap_or(0.0),
+                p.get(1).copied().unwrap_or(0.0),
+            );
+            p.chunks(3)
+                .all(|c| c.len() < 2 || ((c[0] - x0).powi(2) + (c[1] - y0).powi(2)).sqrt() <= slop)
+        });
+        still
+            && self.pointer.rotate.is_none()
+            && self.pointer.scale.is_none()
+            && self.pointer.rect.is_none()
+            && self.drag_sel.is_none()
+            && self.object_touch.is_none()
+            && self.shape_touch.is_none()
+            && self.text_edit.is_none()
+            && self.erase_session.is_none()
+    }
+
+    pub(super) fn move_press_hold(&mut self, screen: Pos2) {
+        if self
+            .pointer
+            .hold
+            .as_ref()
+            .is_some_and(|hold| hold.screen.distance(screen) > TAP_SLOP * 1.5)
+        {
+            self.pointer.hold = None;
+        }
+    }
+
+    /// Once per frame: a finger held still opens the menu.
+    pub(super) fn tick_press_hold(&mut self, ui: &Ui) {
+        let Some(hold) = &self.pointer.hold else {
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        let alive = match hold.source {
+            // The finger must still be down, and neither pen nor stroke may have come in between.
+            Source::Touch => {
+                ui.input(|i| i.any_touches())
+                    && self.live.is_none()
+                    && self.pointer.pen_at.is_none_or(|t| t < hold.since)
+            }
+            Source::Stift => self.pen_hold_allowed(),
+            _ => false,
+        };
+        if !alive {
+            self.pointer.hold = None;
+            return;
+        }
+        if now - hold.since < HOLD_S {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(
+                    HOLD_S - (now - hold.since),
+                ));
+            return;
+        }
+        let hold = self.pointer.hold.take().expect("Halten läuft");
+        if hold.source == Source::Stift {
+            // The started dot was not drawing: discard it; on an object open its menu, otherwise the insert menu.
+            let zoom = self.zoom;
+            self.secondary_click(hold.screen, hold.x as f32, hold.y as f32, zoom);
+            return;
+        }
+        self.pan_from = None;
+        self.hand_tap = None;
+        self.fling_tracker.clear();
+        // Finger on PDF text: select a word (dragging extends), otherwise the page menu.
+        if hold.source == Source::Touch && self.begin_pdf_text_hold(hold.x, hold.y) {
+            return;
+        }
+        self.open_canvas_menu(hold.screen, hold.x, hold.y);
+    }
+
+    pub(super) fn open_canvas_menu(&mut self, screen: Pos2, x: f64, y: f64) {
+        // Read-only: there is nothing to insert.
+        if self.read_only {
+            return;
+        }
+        self.pointer.menu = Some(CanvasMenu {
+            screen,
+            page: self.page_ref().id.clone(),
+            x,
+            y,
+        });
+    }
+
+    /// Right-click: on an object its menu, otherwise the insert menu.
+    pub(super) fn secondary_click(&mut self, screen: Pos2, x: f32, y: f32, zoom: f32) {
+        self.cancel_canvas_input();
+        let hit = self
+            .query_scene()
+            .touch_object_for_context(x as f64, y as f64, 8.0 / zoom as f64)
+            .map(str::to_owned);
+        match hit {
+            Some(id) => {
+                let locked = self
+                    .elements()
+                    .iter()
+                    .any(|e| e.id() == Some(id.as_str()) && e.locked());
+                if locked {
+                    self.object_context_locked = Some(id);
+                } else if !self.sel.contains(&id) {
+                    self.sel = vec![id];
+                }
+                self.object_context = Some(screen);
+            }
+            None => self.open_canvas_menu(screen, x as f64, y as f64),
+        }
+    }
+
+    pub(super) fn canvas_menu_ui(&mut self, ui: &Ui, th: &Theme) -> Option<EdAction> {
+        let menu = self.pointer.menu.as_ref()?;
+        if menu.page != self.page_ref().id {
+            self.pointer.menu = None;
+            return None;
+        }
+        let (screen, x, y) = (menu.screen, menu.x, menu.y);
+        let mut choice = None;
+        let area = egui::Area::new(ui.scope_id().with("canvas_menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen + vec2(4.0, 4.0))
+            .show(ui.ctx(), |ui| {
+                menu_frame(ui, th).show(ui, |ui| {
+                    let endless = self.is_endless_page();
+                    let any = !self.elements().is_empty();
+                    let (can_undo, can_redo) = (self.can_undo(), self.can_redo());
+                    // Order like the legacy Android app's menu, followed by the functions that only exist here.
+                    for (index, icon, label, hint, enabled) in [
+                        (6, "a_addComment", "Kommentar hier einfügen", "", true),
+                        // Always possible: the system clipboard may also have content.
+                        (
+                            0,
+                            "mi_ContentPaste",
+                            "Einfügen",
+                            crate::theme::key_hint("Strg+V"),
+                            true,
+                        ),
+                        (
+                            1,
+                            "r_text",
+                            "Text hier schreiben",
+                            "oder einfach tippen",
+                            true,
+                        ),
+                        (
+                            7,
+                            "r_undo",
+                            "Rückgängig",
+                            crate::theme::key_hint("Strg+Z"),
+                            can_undo,
+                        ),
+                        (
+                            8,
+                            "r_redo",
+                            "Wiederholen",
+                            crate::theme::key_hint("Strg+Y"),
+                            can_redo,
+                        ),
+                        (9, "r_text", "Datum einfügen", "", true),
+                        (5, "r_task", "Aufgabe einfügen …", "", true),
+                        (2, "r_image", "Bild hier einfügen …", "", true),
+                        (3, "r_pdf", "PDF hier einfügen …", "", endless),
+                        (4, "r_lasso", "Alles auswählen", "", any),
+                    ] {
+                        if index == 4 {
+                            menu_separator(ui, th);
+                        }
+                        if menu_row(ui, &mut self.text_icons, th, icon, label, hint, enabled)
+                            .clicked()
+                        {
+                            choice = Some(index);
+                        }
+                    }
+                });
+            });
+        let outside = ui.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !area.response.rect.contains(p))
+        });
+        let mut act = None;
+        let mut open_task = false;
+        if let Some(choice) = choice {
+            self.set_caret(x, y);
+            let result = match choice {
+                0 => {
+                    self.pending_paste_at = Some((x, y));
+                    Ok(())
+                }
+                1 => {
+                    self.select_tool(Tool::Text);
+                    self.open_text(x, y);
+                    Ok(())
+                }
+                2 => self.pick_image(ui.ctx()),
+                3 => self.pick_pdf(ui.ctx()),
+                5 => {
+                    open_task = true;
+                    Ok(())
+                }
+                6 => {
+                    self.add_comment_at([x, y]);
+                    Ok(())
+                }
+                7 => {
+                    self.do_undo();
+                    Ok(())
+                }
+                8 => {
+                    self.do_redo();
+                    Ok(())
+                }
+                9 => self.insert_date(),
+                _ => {
+                    self.sel = self
+                        .elements()
+                        .iter()
+                        .filter(|e| !e.locked())
+                        .filter_map(|e| e.id().map(str::to_owned))
+                        .collect();
+                    Ok(())
+                }
+            };
+            act = result.err().map(EdAction::Toast);
+            if open_task {
+                act = Some(EdAction::TaskPicker);
+            }
+        }
+        if choice.is_some() || outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pointer.menu = None;
+        }
+        act
+    }
+
+    // ------------------------------------------------------------ Drawing
+
+    pub(super) fn paint_pointer(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        th: &Theme,
+        view: View,
+    ) {
+        // Selection rectangle
+        if let Some(rect) = &self.pointer.rect {
+            let r = Rect::from_two_pos(
+                view.to_screen(rect.from.0 as f32, rect.from.1 as f32),
+                view.to_screen(rect.to.0 as f32, rect.to.1 as f32),
+            );
+            painter.rect(
+                r,
+                CornerRadius::same(2),
+                th.acc.gamma_multiply(0.14),
+                Stroke::new(1.0, th.acc),
+                StrokeKind::Inside,
+            );
+        }
+        // Selection handles: corners for scaling, top for rotating. During a preview only the angle.
+        if self.lasso.is_none()
+            && self.object_touch.is_none()
+            && let Some(b) = self.sel_frame()
+        {
+            let previewing = self.selection_preview().is_some();
+            if !previewing
+                && self.selected_touch_shape().is_none()
+                && self.selected_touch_image().is_none()
+            {
+                for (x, y) in [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)] {
+                    let c = view.to_screen(x as f32, y as f32);
+                    painter.circle_filled(c, 4.5, th.surface);
+                    painter.circle_stroke(c, 4.5, Stroke::new(1.5, th.acc));
+                }
+            }
+            if let Some(rotate) = &self.pointer.rotate {
+                let at = view.to_screen(rotate.center.0 as f32, b.t as f32 - 26.0 / view.zoom);
+                let label = format!("{:.0}°", rotate.degrees);
+                let galley =
+                    painter.layout_no_wrap(label, egui::FontId::proportional(12.0), th.onacc);
+                let pill =
+                    Rect::from_center_size(at + vec2(0.0, -6.0), galley.size() + vec2(12.0, 6.0));
+                painter.rect_filled(pill, CornerRadius::same(9), th.acc);
+                painter.galley(pill.min + vec2(6.0, 3.0), galley, th.onacc);
+            } else if !previewing && let Some((hx, hy)) = self.rot_handle() {
+                let top = view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32);
+                let handle = view.to_screen(hx as f32, hy as f32);
+                painter.line_segment([top, handle], Stroke::new(1.2, th.acc));
+                painter.circle(handle, 7.0, th.surface, Stroke::new(1.5, th.acc));
+                self.text_icons
+                    .paint(painter, handle, 10.0, "r_rotate", th.acc);
+            }
+            if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
+                let (x, y) = view.to_page(pos);
+                if self
+                    .rot_handle()
+                    .is_some_and(|h| dist(h, (x as f64, y as f64)) <= 12.0 / view.zoom as f64)
+                    || self.pointer.rotate.is_some()
+                {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                } else if let Some((corner, _)) = self.sel_corner(x as f64, y as f64, 12.0) {
+                    let diagonal = (corner.0 == b.l) == (corner.1 == b.t);
+                    ui.ctx().set_cursor_icon(if diagonal {
+                        egui::CursorIcon::ResizeNwSe
+                    } else {
+                        egui::CursorIcon::ResizeNeSw
+                    });
+                }
+            }
+        }
+        // Lock on locked objects: selected or under the pointer
+        let hover = ui
+            .input(|i| i.pointer.hover_pos())
+            .map(|pos| view.to_page(pos));
+        let mut badges = Vec::new();
+        for element in self.elements() {
+            if !element.locked() {
+                continue;
+            }
+            let Some(b) = kritzel_core::selection::bounds(element) else {
+                continue;
+            };
+            let selected = element
+                .id()
+                .is_some_and(|id| self.sel.iter().any(|s| s == id));
+            let hovered = hover.is_some_and(|(x, y)| {
+                (x as f64) >= b.l && (x as f64) <= b.r && (y as f64) >= b.t && (y as f64) <= b.b
+            });
+            // Setting "immer zeigen" (always show; tablet default): faded; full when selected or under the pointer.
+            let faint = self.lock_badge && !selected;
+            if selected || hovered || faint {
+                let pos = view.to_screen(b.r as f32, b.t as f32) + vec2(-14.0, 14.0);
+                badges.push((pos, if faint && !hovered { 0.35 } else { 1.0 }));
+            }
+        }
+        for (c, alpha) in badges {
+            painter.circle(
+                c,
+                11.0,
+                th.surface.gamma_multiply(alpha),
+                Stroke::new(1.0, th.line2.gamma_multiply(alpha)),
+            );
+            self.text_icons
+                .paint(painter, c, 14.0, "r_lock", th.ink.gamma_multiply(alpha));
+        }
+        // Insertion caret, blinking
+        if let Some((x, y)) = self.caret_point() {
+            let t = ui.input(|i| i.time);
+            if (t * 2.0).floor() as i64 % 2 == 0 {
+                let top = view.to_screen(x as f32, y as f32);
+                let h = (22.0 * view.zoom).clamp(12.0, 60.0);
+                painter.line_segment([top, top + vec2(0.0, h)], Stroke::new(1.6, th.acc));
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+        }
+    }
+}
+
+/// Frame of the menus on the canvas, like the ribbon dropdowns.
+pub(super) fn menu_frame(ui: &Ui, th: &Theme) -> egui::Frame {
+    egui::Frame::popup(ui.style())
+        .fill(th.surface)
+        .stroke(Stroke::new(1.0, th.line2))
+        .corner_radius(12)
+        .inner_margin(6)
+}
+
+pub(super) fn menu_separator(ui: &mut Ui, th: &Theme) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 9.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            pos2(r.left() + 8.0, r.center().y),
+            pos2(r.right() - 8.0, r.center().y),
+        ],
+        Stroke::new(1.0, th.line),
+    );
+}
+
+/// Row with icon, label and a subtle hint on the right (keyboard shortcut).
+pub(super) fn menu_row(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    hint: &str,
+    enabled: bool,
+) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width().max(232.0), 34.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if enabled && resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    let fg = if enabled {
+        th.ink
+    } else {
+        th.ink.gamma_multiply(0.38)
+    };
+    let danger = matches!(icon, "r_del" | "mi_Delete");
+    let fg = if danger && enabled { th.err } else { fg };
+    icons.paint(
+        ui.painter(),
+        pos2(r.left() + 20.0, r.center().y),
+        18.0,
+        icon,
+        fg,
+    );
+    ui.painter().text(
+        pos2(r.left() + 40.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font(13.0, W::Medium),
+        fg,
+    );
+    if !hint.is_empty() {
+        ui.painter().text(
+            pos2(r.right() - 10.0, r.center().y),
+            Align2::RIGHT_CENTER,
+            hint,
+            font(11.5, W::Regular),
+            th.muted,
+        );
+    }
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{editor_with, frame_with};
+    use super::*;
+    use crate::pen::{Phase, Sample};
+
+    fn mouse(phase: Phase, pos: Pos2) -> Sample {
+        Sample {
+            time_ms: None,
+            src: Source::Maus,
+            phase,
+            pos,
+            pressure: 0.5,
+            captured_at: None,
+        }
+    }
+
+    fn images() -> Editor {
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"i","id":"a","x":100,"y":100,"w":100,"h":100,"file":"a.png"},
+                {"t":"i","id":"b","x":100,"y":250,"w":100,"h":100,"file":"b.png"},
+                {"t":"i","id":"c","x":100,"y":400,"w":100,"h":100,"file":"c.png"}
+            ]),
+            Tool::Pen("FOUNTAIN"),
+        );
+        ed.stylus_only = true;
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed
+    }
+
+    fn click(ed: &mut Editor, ctx: &egui::Context, pos: Pos2) {
+        frame_with(ed, ctx, vec![], vec![mouse(Phase::Down, pos)]);
+        frame_with(ed, ctx, vec![], vec![mouse(Phase::Up, pos)]);
+    }
+
+    #[test]
+    fn mouse_clicks_select_objects_and_modifiers_extend_the_selection() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        click(&mut ed, &ctx, pos2(150.0, 150.0));
+        assert_eq!(ed.sel, ["a"]);
+        assert!(ed.elements().len() == 3 && !ed.dirty, "Maus zeichnet nicht");
+        ed.pointer.mods = egui::Modifiers::SHIFT;
+        assert_eq!(ed.click_selection("c", ed.sel.clone()), ["a", "b", "c"]);
+        ed.pointer.mods = egui::Modifiers::COMMAND;
+        assert_eq!(
+            ed.click_selection("b", vec!["a".into(), "b".into(), "c".into()]),
+            ["a", "c"]
+        );
+    }
+
+    #[test]
+    fn dragging_on_free_space_selects_with_a_rectangle_also_locked_objects() {
+        let mut ed = images();
+        if let Element::Image(image) = &mut ed.elements_mut()[2] {
+            image.lk = Some(true);
+        }
+        let ctx = egui::Context::default();
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![mouse(Phase::Down, pos2(40.0, 220.0))],
+        );
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![mouse(Phase::Move, pos2(300.0, 450.0))],
+        );
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![mouse(Phase::Up, pos2(300.0, 450.0))],
+        );
+        assert_eq!(ed.sel, ["b", "c"]);
+        // Unlock via the selection bar: everything in the selection.
+        ed.lock_sel();
+        assert!(ed.elements().iter().all(|e| !e.locked()));
+        // A click on empty space sets the insertion caret and clears the selection.
+        click(&mut ed, &ctx, pos2(500.0, 120.0));
+        assert!(ed.sel.is_empty());
+        let (x, y) = ed.caret_point().unwrap();
+        assert!((x - 500.0).abs() < 1.0 && (y - 120.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn corner_drag_scales_the_whole_selection_around_the_opposite_corner() {
+        let mut ed = images();
+        ed.sel = vec!["a".into(), "b".into()];
+        let ctx = egui::Context::default();
+        // Drag the bottom right corner of the selection (including the 6 point margin) outward.
+        let corner = pos2(206.0, 356.0);
+        frame_with(&mut ed, &ctx, vec![], vec![mouse(Phase::Down, corner)]);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![mouse(Phase::Move, pos2(318.0, 618.0))],
+        );
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![mouse(Phase::Up, pos2(318.0, 618.0))],
+        );
+        let Element::Image(a) = &ed.elements()[0] else {
+            panic!()
+        };
+        assert!((a.w - 200.0).abs() < 2.0, "{}", a.w);
+        assert_eq!(
+            (a.x, a.y),
+            (94.0 + (100.0 - 94.0) * 2.0, 94.0 + (100.0 - 94.0) * 2.0)
+        );
+        assert!(!ed.undo.is_empty());
+    }
+
+    #[test]
+    fn typing_after_a_click_on_free_space_starts_a_text_field_there() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        click(&mut ed, &ctx, pos2(400.0, 300.0));
+        assert!(ed.caret_point().is_some());
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::Text("Hallo".into())],
+            vec![],
+        );
+        let draft = ed.text_edit.as_ref().expect("Textfeld offen");
+        assert_eq!(draft.value.text, "Hallo");
+        assert!((draft.value.x - 400.0).abs() < 1.0);
+        assert!(ed.tool == Tool::Text && ed.caret_point().is_none());
+    }
+
+    #[test]
+    fn right_click_on_free_space_opens_the_paste_menu() {
+        let mut ed = images();
+        ed.secondary_click(pos2(600.0, 300.0), 600.0, 300.0, 1.0);
+        assert!(ed.pointer.menu.is_some());
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(
+            ed.pointer.menu.is_some(),
+            "Menü bleibt offen und wird gezeichnet"
+        );
+        ed.pointer.menu = None;
+        ed.secondary_click(pos2(150.0, 150.0), 150.0, 150.0, 1.0);
+        assert!(ed.object_context.is_some());
+        assert_eq!(ed.sel, ["a"]);
+    }
+
+    #[test]
+    fn the_handle_above_the_selection_rotates_it_and_snaps_to_fifteen_degrees() {
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[100,200,0.5,300,200,0.5]}
+            ]),
+            Tool::Lasso,
+        );
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.sel = vec!["a".into()];
+        let (hx, hy) = ed.rot_handle().unwrap();
+        assert!((hx - 200.0).abs() < 1.0 && hy < 190.0);
+        assert!(
+            !ed.start_sel_rotate(hx as f32 + 40.0, hy as f32),
+            "neben dem Griff"
+        );
+        assert!(ed.start_sel_rotate(hx as f32, hy as f32));
+        // Quarter circle to the right, just short of 90°: snaps.
+        let (cx, cy) = ed.pointer.rotate.as_ref().unwrap().center;
+        let r = cy - hy;
+        let a = (91.5f64 - 90.0).to_radians();
+        assert!(ed.move_sel_rotate((cx + r * a.cos()) as f32, (cy + r * a.sin()) as f32));
+        assert_eq!(ed.pointer.rotate.as_ref().unwrap().degrees, 90.0);
+        assert!(ed.finish_sel_rotate((cx + r * a.cos()) as f32, (cy + r * a.sin()) as f32));
+        let Element::Stroke(stroke) = &ed.elements()[0] else {
+            panic!("Strich fehlt")
+        };
+        // The horizontal stroke now stands vertically around the center.
+        assert!((stroke.p[0] - 200.0).abs() < 0.5 && (stroke.p[3] - 200.0).abs() < 0.5);
+        assert!((stroke.p[1] - 100.0).abs() < 0.5 && (stroke.p[4] - 300.0).abs() < 0.5);
+        assert!(ed.can_undo());
+        ed.do_undo();
+        let Element::Stroke(stroke) = &ed.elements()[0] else {
+            panic!("Strich fehlt")
+        };
+        assert_eq!(stroke.p[1], 200.0);
+    }
+
+    fn frame_at(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        time: f64,
+        events: Vec<egui::Event>,
+        samples: Vec<Sample>,
+    ) {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ed.canvas(
+                    ui,
+                    &Theme::LIGHT,
+                    &crate::pen::PenFrame {
+                        samples: samples.clone(),
+                        near: false,
+                    },
+                    false,
+                    true,
+                );
+            },
+        );
+        out.textures_delta.clear();
+    }
+
+    fn finger(phase: egui::TouchPhase, pos: Pos2) -> egui::Event {
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos,
+            force: None,
+        }
+    }
+
+    fn touch(phase: Phase, pos: Pos2) -> Sample {
+        Sample {
+            src: Source::Touch,
+            ..mouse(phase, pos)
+        }
+    }
+
+    fn stylus(phase: Phase, pos: Pos2) -> Sample {
+        Sample {
+            src: Source::Stift,
+            ..mouse(phase, pos)
+        }
+    }
+
+    #[test]
+    fn a_resting_hand_while_writing_never_opens_the_paste_menu() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.stylus_only = true;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let palm = pos2(500.0, 500.0);
+        // The hand rests first, then the pen writes a longer stroke.
+        frame_at(
+            &mut ed,
+            &ctx,
+            0.0,
+            vec![finger(egui::TouchPhase::Start, palm)],
+            vec![touch(Phase::Down, palm)],
+        );
+        frame_at(
+            &mut ed,
+            &ctx,
+            0.1,
+            vec![],
+            vec![stylus(Phase::Down, pos2(100.0, 100.0))],
+        );
+        for i in 1..12 {
+            let x = 100.0 + i as f32 * 20.0;
+            frame_at(
+                &mut ed,
+                &ctx,
+                0.1 + i as f64 * 0.1,
+                vec![],
+                vec![stylus(Phase::Move, pos2(x, 120.0))],
+            );
+        }
+        assert!(ed.pointer.menu.is_none(), "kein Menü mitten im Strich");
+        frame_at(
+            &mut ed,
+            &ctx,
+            1.4,
+            vec![],
+            vec![stylus(Phase::Up, pos2(320.0, 120.0))],
+        );
+        // Shortly after the pen the hand touches down again: that is not a hold either.
+        frame_at(
+            &mut ed,
+            &ctx,
+            1.5,
+            vec![finger(egui::TouchPhase::Move, palm)],
+            vec![touch(Phase::Up, palm)],
+        );
+        frame_at(
+            &mut ed,
+            &ctx,
+            1.6,
+            vec![finger(egui::TouchPhase::Start, palm)],
+            vec![touch(Phase::Down, palm)],
+        );
+        frame_at(&mut ed, &ctx, 2.4, vec![], vec![]);
+        assert!(ed.pointer.menu.is_none());
+        assert_eq!(ed.elements().len(), 1, "der Strich bleibt");
+    }
+
+    #[test]
+    fn a_still_palm_seen_by_egui_as_long_press_does_not_open_the_menu_at_a_held_shape() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.stylus_only = true;
+        ed.shape_recognition = true;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let palm = pos2(600.0, 450.0);
+        frame_at(
+            &mut ed,
+            &ctx,
+            0.0,
+            vec![egui::Event::PointerMoved(palm)],
+            vec![],
+        );
+        // egui-winit reports the hand as a touch and additionally as a pressed pointer.
+        frame_at(
+            &mut ed,
+            &ctx,
+            0.01,
+            vec![
+                egui::Event::PointerMoved(palm),
+                egui::Event::PointerButton {
+                    pos: palm,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                finger(egui::TouchPhase::Start, palm),
+            ],
+            vec![touch(Phase::Down, palm)],
+        );
+        // Draw a square and hold still at the end so that it becomes a shape.
+        let corners = [
+            (100.0, 100.0),
+            (300.0, 100.0),
+            (300.0, 250.0),
+            (100.0, 250.0),
+            (100.0, 102.0),
+        ];
+        frame_at(
+            &mut ed,
+            &ctx,
+            0.05,
+            vec![],
+            vec![stylus(Phase::Down, pos2(100.0, 100.0))],
+        );
+        let mut t = 0.05;
+        for w in corners.windows(2) {
+            for k in 1..=8 {
+                let f = k as f32 / 8.0;
+                let p = pos2(
+                    w[0].0 + (w[1].0 - w[0].0) * f,
+                    w[0].1 + (w[1].1 - w[0].1) * f,
+                );
+                t += 0.016;
+                frame_at(&mut ed, &ctx, t, vec![], vec![stylus(Phase::Move, p)]);
+            }
+        }
+        for _ in 0..60 {
+            t += 0.02;
+            frame_at(&mut ed, &ctx, t, vec![], vec![]);
+        }
+        assert!(
+            ed.pointer.menu.is_none(),
+            "kein Einfügemenü nach dem Halten am Formende"
+        );
+        frame_at(
+            &mut ed,
+            &ctx,
+            t + 0.02,
+            vec![],
+            vec![stylus(Phase::Up, pos2(100.0, 102.0))],
+        );
+        assert!(ed.pointer.menu.is_none());
+        assert_eq!(ed.elements().len(), 1);
+    }
+
+    #[test]
+    fn holding_the_writing_pen_still_makes_a_thick_dot_without_a_menu() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let at = pos2(300.0, 300.0);
+        frame_at(&mut ed, &ctx, 0.0, vec![], vec![stylus(Phase::Down, at)]);
+        frame_at(&mut ed, &ctx, 1.5, vec![], vec![]);
+        assert!(ed.pointer.menu.is_none(), "kein Menü beim Punkt");
+        frame_at(&mut ed, &ctx, 1.6, vec![], vec![stylus(Phase::Up, at)]);
+        assert!(ed.pointer.menu.is_none());
+        assert_eq!(ed.elements().len(), 1, "der Punkt bleibt");
+    }
+
+    #[test]
+    fn holding_the_pen_still_opens_the_paste_menu_and_drops_the_dot() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Lasso);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let at = pos2(300.0, 300.0);
+        frame_at(&mut ed, &ctx, 0.0, vec![], vec![stylus(Phase::Down, at)]);
+        frame_at(
+            &mut ed,
+            &ctx,
+            0.3,
+            vec![],
+            vec![stylus(Phase::Move, at + vec2(1.0, 1.0))],
+        );
+        assert!(ed.pointer.menu.is_none());
+        frame_at(&mut ed, &ctx, 0.7, vec![], vec![]);
+        assert!(ed.pointer.menu.is_some(), "Stift still gehalten");
+        assert!(ed.live.is_none());
+        frame_at(&mut ed, &ctx, 0.8, vec![], vec![stylus(Phase::Up, at)]);
+        assert!(ed.elements().is_empty(), "kein Punkt");
+        assert!(ed.pointer.menu.is_some());
+    }
+
+    /// Visual check: `cargo test --lib transform_snapshot -- --ignored`, images under `target/onenote-qa/`.
+    #[test]
+    #[ignore]
+    fn transform_snapshot() {
+        use crate::qa_render;
+        for (name, degrees, scale) in [
+            ("auswahl-ruhe", None, None),
+            ("auswahl-drehen", Some(30.0), None),
+            ("auswahl-skalieren", None, Some(1.6)),
+        ] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            Theme::LIGHT.apply(&ctx);
+            let mut ed = editor_with(
+                serde_json::json!([
+                    {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":2.5,"p":[150,200,0.5,250,180,0.6,330,230,0.5]},
+                    {"t":"f","id":"box","k":"RECT","pen":"BALLPOINT","c":-14575885,"w":2,"p":[180,240,300,320]},
+                    {"t":"x","id":"t","text":"Notiz","x":160,"y":330,"size":22,"c":-16777216}
+                ]),
+                Tool::Lasso,
+            );
+            ed.zoom = 1.0;
+            ed.offset = Vec2::ZERO;
+            ed.sel = vec!["a".into(), "box".into(), "t".into()];
+            if let Some(degrees) = degrees {
+                let (hx, hy) = ed.rot_handle().unwrap();
+                ed.start_sel_rotate(hx as f32, hy as f32);
+                ed.pointer.rotate.as_mut().unwrap().degrees = degrees;
+            }
+            if let Some(scale) = scale {
+                let b = ed.sel_frame().unwrap();
+                assert!(ed.start_sel_scale(Source::Stift, b.r as f32, b.b as f32));
+                ed.pointer.scale.as_mut().unwrap().factor = scale;
+            }
+            let mut output = None;
+            for frame in 0..4 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(640.0, 480.0, frame), |ui| {
+                    ed.canvas(
+                        ui,
+                        &Theme::LIGHT,
+                        &crate::pen::PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                        true,
+                    );
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), 640.0, 480.0, name);
+        }
+    }
+
+    /// Visual check of a rotated image: `cargo test --lib turned_image_snapshot -- --ignored`.
+    #[test]
+    #[ignore]
+    fn turned_image_snapshot() {
+        use crate::qa_render;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut ed = editor_with(serde_json::json!([]), Tool::Lasso);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_fn(160, 100, |x, y| {
+            if (x / 20 + y / 20) % 2 == 0 {
+                image::Rgba([40, 110, 220, 255])
+            } else {
+                image::Rgba([250, 200, 60, 255])
+            }
+        })
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+        let page = ed.page_ref().id.clone();
+        kritzel_core::assets::insert_image(
+            &mut ed.file,
+            &page,
+            "bild",
+            "png",
+            png.into_inner(),
+            (160, 100),
+        )
+        .unwrap();
+        if let Element::Image(image) = &mut ed.elements_mut()[0] {
+            (image.x, image.y, image.w, image.h) = (200.0, 150.0, 240.0, 150.0);
+            image.set_rotation(30_f64.to_radians());
+        }
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.sel = vec!["bild".into()];
+        let mut output = None;
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(640.0, 480.0, frame), |ui| {
+                ed.canvas(
+                    ui,
+                    &Theme::LIGHT,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                    true,
+                );
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 640.0, 480.0, "bild-gedreht");
+    }
+}

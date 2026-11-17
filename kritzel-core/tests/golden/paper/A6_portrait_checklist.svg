@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="105mm" height="148mm" viewBox="0 0 105 148">
+<title>checklist – A6 portrait – white</title>
+<style>.bg{fill:var(--paper-bg,#FFFFFF)}.line{stroke:var(--paper-line,#D1D2D4)}.major{stroke:var(--paper-major,#A8AAAE)}.accent{stroke:var(--paper-accent,#EA9D96)}path{fill:none}</style>
+<rect class="bg" id="background" width="105" height="148"/>
+<g id="pattern">
+<path class="major" stroke-width="0.3" d="M0 12L105 12"/>
+<path class="line" stroke-width="0.2" d="M0 20.73L105 20.73M0 29.46L105 29.46M0 38.19L105 38.19M0 46.92L105 46.92M0 55.65L105 55.65M0 64.38L105 64.38M0 73.11L105 73.11M0 81.84L105 81.84M0 90.57L105 90.57M0 99.3L105 99.3M0 108.03L105 108.03M0 116.76L105 116.76M0 125.49L105 125.49M0 134.22L105 134.22"/>
+<path class="major" stroke-width="0.25" d="M8 14.365h4v4h-4zM8 23.095h4v4h-4zM8 31.825h4v4h-4zM8 40.555h4v4h-4zM8 49.285h4v4h-4zM8 58.015h4v4h-4zM8 66.745h4v4h-4zM8 75.475h4v4h-4zM8 84.205h4v4h-4zM8 92.935h4v4h-4zM8 101.665h4v4h-4zM8 110.395h4v4h-4zM8 119.125h4v4h-4zM8 127.855h4v4h-4z"/>
+</g></svg>

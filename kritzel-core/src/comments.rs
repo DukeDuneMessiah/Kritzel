@@ -1,0 +1,380 @@
+//! Numbering, hits and editing of the legacy Android comment markers.
+use crate::geom::Bounds;
+use crate::model::{Comment, Element};
+
+pub const WIDTH: f64 = 420.0;
+pub const HEIGHT: f64 = 300.0;
+pub const MARKER_RADIUS: f64 = 14.0;
+pub const DEFAULT_COLOR: i64 = 0xffffb300_u32 as i32 as i64;
+
+pub fn new_comment(
+    elements: &[Element],
+    id: String,
+    position: [f64; 2],
+    page_size: Option<[f64; 2]>,
+    color: i64,
+) -> Result<Comment, String> {
+    if id.is_empty()
+        || elements.iter().any(|e| e.id() == Some(&id))
+        || position.iter().any(|value| !value.is_finite())
+    {
+        return Err("Ungültige Kommentarmarke.".into());
+    }
+    let number = elements
+        .iter()
+        .filter_map(|element| match element {
+            Element::Comment(comment) if comment.n.is_finite() => Some(comment.n),
+            _ => None,
+        })
+        .fold(0.0_f64, f64::max)
+        + 1.0;
+    let [x, y] = match page_size {
+        Some([w, h]) if w.is_finite() && w > 0.0 && h.is_finite() && h > 0.0 => {
+            let clamp = |value: f64, size: f64| {
+                let margin = MARKER_RADIUS.min(size / 2.0);
+                value.clamp(margin, size - margin)
+            };
+            [clamp(position[0], w), clamp(position[1], h)]
+        }
+        Some(_) => return Err("Ungültige Seitengrösse.".into()),
+        None => position,
+    };
+    Ok(Comment {
+        id,
+        x,
+        y,
+        n: number,
+        col: Some(color),
+        text: None,
+        ink: None,
+        extra: Default::default(),
+    })
+}
+
+/// What a comment refers to (as in Word: highlighted text or a selection). Stored in the extra field `anchor`
+/// of the marker; the legacy Android app keeps it as an unknown field. Without an anchor the marker stands alone.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "k", rename_all = "snake_case")]
+pub enum Anchor {
+    /// Fixed areas of the page (highlighted PDF text), each `[l, t, r, b]` in page points.
+    Area { r: Vec<[f64; 4]> },
+    /// Highlighted characters `from..to` of a text box. The areas are relative to the top left corner of the box and
+    /// move along when it is moved.
+    Text {
+        id: String,
+        from: usize,
+        to: usize,
+        r: Vec<[f64; 4]>,
+    },
+    /// Selected elements (strokes, shapes, images, text boxes …): the enclosing area, which follows them.
+    Elements { ids: Vec<String> },
+}
+
+const ANCHOR_KEY: &str = "anchor";
+
+/// Anchor of a comment, if it has one.
+pub fn anchor(comment: &Comment) -> Option<Anchor> {
+    serde_json::from_value(comment.extra.get(ANCHOR_KEY)?.clone()).ok()
+}
+
+/// Sets or (with `None`) removes the anchor.
+pub fn set_anchor(comment: &mut Comment, anchor: Option<&Anchor>) {
+    match anchor.and_then(|a| serde_json::to_value(a).ok()) {
+        Some(value) => {
+            comment.extra.insert(ANCHOR_KEY.into(), value);
+        }
+        None => {
+            comment.extra.remove(ANCHOR_KEY);
+        }
+    }
+}
+
+fn rect([l, t, r, b]: [f64; 4]) -> Option<Bounds> {
+    let bounds = Bounds {
+        l: l.min(r),
+        t: t.min(b),
+        r: l.max(r),
+        b: t.max(b),
+    };
+    [l, t, r, b].iter().all(|v| v.is_finite()).then_some(bounds)
+}
+
+/// Areas the comment highlights, in page points. Empty without an anchor or if the referenced content is missing
+/// (deleted): the comment then stays as a plain marker.
+pub fn anchor_rects(comment: &Comment, elements: &[Element]) -> Vec<Bounds> {
+    match anchor(comment) {
+        None => Vec::new(),
+        Some(Anchor::Area { r }) => r.into_iter().filter_map(rect).collect(),
+        Some(Anchor::Text { id, r, .. }) => {
+            let Some((x, y)) = elements.iter().find_map(|e| match e {
+                Element::Text(t) if t.id == id => Some((t.x, t.y)),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            r.into_iter()
+                .filter_map(|[l, t, r, b]| rect([l + x, t + y, r + x, b + y]))
+                .collect()
+        }
+        Some(Anchor::Elements { ids }) => {
+            const PAD: f64 = 4.0;
+            elements
+                .iter()
+                .filter(|e| e.id().is_some_and(|id| ids.iter().any(|i| i == id)))
+                .filter(|e| !matches!(e, Element::Comment(_)))
+                .filter_map(crate::selection::bounds)
+                .reduce(Bounds::union)
+                .map(|b| Bounds {
+                    l: b.l - PAD,
+                    t: b.t - PAD,
+                    r: b.r + PAD,
+                    b: b.b + PAD,
+                })
+                .into_iter()
+                .collect()
+        }
+    }
+}
+
+/// New marker with an anchor: at the top right of the first area (start of the highlight, as Word highlights it),
+/// slightly offset so it does not cover the text. The marker can be moved freely afterwards.
+pub fn new_anchored(
+    elements: &[Element],
+    id: String,
+    anchor: Anchor,
+    page_size: Option<[f64; 2]>,
+    color: i64,
+) -> Result<Comment, String> {
+    let mut probe = Comment {
+        id: String::new(),
+        x: 0.0,
+        y: 0.0,
+        n: 0.0,
+        col: None,
+        text: None,
+        ink: None,
+        extra: Default::default(),
+    };
+    set_anchor(&mut probe, Some(&anchor));
+    let first = anchor_rects(&probe, elements)
+        .into_iter()
+        .next()
+        .ok_or("Der Bezug des Kommentars ist leer.")?;
+    let position = [first.r + MARKER_RADIUS * 0.6, first.t - MARKER_RADIUS * 0.6];
+    let mut comment = new_comment(elements, id, position, page_size, color)?;
+    set_anchor(&mut comment, Some(&anchor));
+    Ok(comment)
+}
+
+/// Drags a marker to a new place (inside the page, as when creating it). Returns the changed element list.
+pub fn move_marker(
+    elements: &[Element],
+    id: &str,
+    position: [f64; 2],
+    page_size: Option<[f64; 2]>,
+) -> Result<Vec<Element>, String> {
+    if position.iter().any(|v| !v.is_finite()) {
+        return Err("Ungültige Stelle.".into());
+    }
+    let [x, y] = match page_size {
+        Some([w, h]) if w > 0.0 && h > 0.0 => {
+            let margin = |size: f64| MARKER_RADIUS.min(size / 2.0);
+            [
+                position[0].clamp(margin(w), w - margin(w)),
+                position[1].clamp(margin(h), h - margin(h)),
+            ]
+        }
+        _ => position,
+    };
+    let mut result = elements.to_vec();
+    let comment = result
+        .iter_mut()
+        .find_map(|e| match e {
+            Element::Comment(c) if c.id == id => Some(c),
+            _ => None,
+        })
+        .ok_or("Kommentar nicht gefunden.")?;
+    comment.x = x;
+    comment.y = y;
+    Ok(result)
+}
+
+pub fn hit(elements: &[Element], x: f64, y: f64, slop: f64) -> Option<&Comment> {
+    if ![x, y, slop].iter().all(|v| v.is_finite()) || slop < 0.0 {
+        return None;
+    }
+    elements.iter().rev().find_map(|element| match element {
+        Element::Comment(comment)
+            if (comment.x - x).hypot(comment.y - y) <= MARKER_RADIUS + slop =>
+        {
+            Some(comment)
+        }
+        _ => None,
+    })
+}
+
+/// Finishes a comment page. With an outdated draft the current content is protected.
+pub fn finish(
+    elements: &[Element],
+    original: Option<&Comment>,
+    draft: Comment,
+    delete: bool,
+) -> Result<Option<Vec<Element>>, String> {
+    let index = elements
+        .iter()
+        .position(|element| element.id() == Some(draft.id.as_str()));
+    match (index, original) {
+        (None, None) => {}
+        (Some(index), Some(original)) if matches!(&elements[index], Element::Comment(current) if current == original) =>
+            {}
+        _ => return Err("Dieser Kommentar hat sich geändert.".into()),
+    }
+    if !delete && original == Some(&draft) {
+        return Ok(None);
+    }
+    let empty = draft
+        .text
+        .as_deref()
+        .is_none_or(|text| text.trim().is_empty())
+        && draft.ink.as_ref().is_none_or(Vec::is_empty);
+    if delete || empty {
+        return Ok(index.map(|index| {
+            let mut result = elements.to_vec();
+            result.remove(index);
+            result
+        }));
+    }
+    let mut result = elements.to_vec();
+    if let Some(index) = index {
+        result[index] = Element::Comment(draft);
+    } else {
+        result.push(Element::Comment(draft));
+    }
+    Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbered_comment_clamps_position_and_keeps_unknown_data_through_an_edit() {
+        let first = serde_json::from_value(serde_json::json!({
+            "t":"c","id":"first","x":50,"y":50,"n":8,"text":"Original","future":{"extra":true}
+        }))
+        .unwrap();
+        let mut page = vec![first];
+        let mut draft = new_comment(
+            &page,
+            "new".into(),
+            [-3.0, 110.0],
+            Some([100.0, 100.0]),
+            DEFAULT_COLOR,
+        )
+        .unwrap();
+        assert_eq!((draft.x, draft.y, draft.n), (14.0, 86.0, 9.0));
+        assert!(finish(&page, None, draft.clone(), false).unwrap().is_none());
+        draft.text = Some("Notiz".into());
+        page = finish(&page, None, draft, false).unwrap().unwrap();
+        let original = hit(&page, 53.0, 53.0, 0.0).unwrap();
+        let mut edited = original.clone();
+        edited.text = Some("Überarbeitet".into());
+        let result = finish(&page, Some(original), edited.clone(), false)
+            .unwrap()
+            .unwrap();
+        let current = hit(&result, 53.0, 53.0, 0.0).unwrap();
+        assert_eq!(current.extra["future"]["extra"], true);
+        assert!(finish(&result, Some(original), edited, false).is_err());
+        assert_eq!(
+            finish(&result, Some(current), current.clone(), true)
+                .unwrap()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn anchors_highlight_pdf_text_text_fields_and_selections_and_follow_them() {
+        let mut page: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"s","id":"s1","pen":"BALLPOINT","c":-16777216,"w":2,"p":[100,100,0.5,140,120,0.5]},
+            {"t":"x","id":"t1","text":"Hallo Welt","x":200,"y":300,"size":16,"c":-16777216}
+        ]))
+        .unwrap();
+        // Selection: area around the stroke (with margin), marker at its top right.
+        let comment = new_anchored(
+            &page,
+            "c1".into(),
+            Anchor::Elements {
+                ids: vec!["s1".into()],
+            },
+            Some([595.0, 842.0]),
+            DEFAULT_COLOR,
+        )
+        .unwrap();
+        let rects = anchor_rects(&comment, &page);
+        assert_eq!(rects.len(), 1);
+        assert!(rects[0].l < 100.0 && rects[0].r > 140.0);
+        assert!(comment.x > rects[0].r && comment.y < rects[0].t);
+        // Round trip through JSON: the anchor is kept.
+        let back: Comment =
+            serde_json::from_value(serde_json::to_value(&comment).unwrap()).unwrap();
+        assert_eq!(anchor(&back), anchor(&comment));
+        // Highlighted characters in the text box: areas move with the box.
+        let text = Comment {
+            extra: Default::default(),
+            ..comment.clone()
+        };
+        let mut text = text;
+        set_anchor(
+            &mut text,
+            Some(&Anchor::Text {
+                id: "t1".into(),
+                from: 0,
+                to: 5,
+                r: vec![[0.0, 0.0, 40.0, 18.0]],
+            }),
+        );
+        assert_eq!(anchor_rects(&text, &page)[0].l, 200.0);
+        if let Element::Text(t) = &mut page[1] {
+            t.x += 50.0;
+        }
+        assert_eq!(anchor_rects(&text, &page)[0].l, 250.0);
+        // Fixed area (PDF text) and deleted referenced content.
+        let mut pdf = text.clone();
+        set_anchor(
+            &mut pdf,
+            Some(&Anchor::Area {
+                r: vec![[10.0, 20.0, 60.0, 30.0]],
+            }),
+        );
+        assert_eq!(anchor_rects(&pdf, &[])[0].r, 60.0);
+        assert!(anchor_rects(&comment, &[]).is_empty());
+        set_anchor(&mut pdf, None);
+        assert!(anchor(&pdf).is_none());
+        // Empty anchor: no marker.
+        assert!(new_anchored(
+            &page,
+            "c2".into(),
+            Anchor::Elements { ids: vec![] },
+            None,
+            DEFAULT_COLOR
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn markers_move_inside_the_page() {
+        let page: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"c","id":"m","x":50,"y":50,"n":1,"text":"x"}
+        ]))
+        .unwrap();
+        let moved = move_marker(&page, "m", [500.0, -20.0], Some([300.0, 400.0])).unwrap();
+        let Element::Comment(c) = &moved[0] else {
+            panic!()
+        };
+        assert_eq!((c.x, c.y), (300.0 - MARKER_RADIUS, MARKER_RADIUS));
+        assert!(move_marker(&page, "fehlt", [1.0, 1.0], None).is_err());
+        assert!(move_marker(&page, "m", [f64::NAN, 1.0], None).is_err());
+    }
+}

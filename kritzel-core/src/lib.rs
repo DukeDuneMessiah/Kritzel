@@ -1,0 +1,99 @@
+//! Kritzel core: shared logic for all UIs (desktop, Android, later iOS).
+//!
+//! Rules are in `ARCHITECTURE.md`: no UI, no platform API, input/output via bytes and structs.
+
+pub mod archive;
+pub mod assets;
+pub mod backup;
+pub mod block_cat_sync;
+pub mod block_categories;
+pub mod block_commands;
+pub mod block_sync;
+pub mod blocks;
+pub mod chart;
+pub mod clip;
+pub mod clipboard;
+pub mod comments;
+pub mod conflict;
+pub mod cover_tools;
+pub mod curve_warp;
+pub mod diagram;
+pub mod diagram_edit;
+pub mod direct_pen;
+pub mod endless;
+pub mod eraser;
+pub mod eraser_dynamics;
+pub mod file_browser;
+pub mod folder_sync;
+pub mod folders;
+pub mod geom;
+pub mod history;
+pub mod ink_alignment;
+pub mod ink_geometry;
+pub mod ink_grouping;
+pub mod ink_input;
+pub mod ink_search;
+pub mod ink_style;
+pub mod ink_text;
+pub mod library;
+pub mod linked_table;
+pub mod marker;
+pub mod math_mode;
+pub mod math_shapes;
+pub mod math_symbols;
+pub mod merge;
+pub mod model;
+pub mod nextcloud;
+pub mod nextcloud_client;
+pub mod notebook_copy;
+pub mod notebook_locations;
+pub mod notebook_new;
+mod num;
+pub mod object_touch;
+pub mod onedrive;
+pub mod onenote;
+pub mod page_template;
+pub mod page_templates;
+pub mod palette;
+pub mod paper;
+#[cfg(feature = "pdf")]
+pub mod pdf;
+pub mod pdf_export;
+#[cfg(feature = "pdf")]
+pub mod pdf_nav;
+#[cfg(feature = "pdf")]
+pub mod pdf_overlay;
+pub mod pdf_select;
+pub mod pen_presets;
+pub mod pen_sets;
+pub mod pen_shortcuts;
+pub mod pen_symbol;
+#[path = "ink_predictor.rs"]
+pub mod predict;
+pub mod ruler;
+pub mod scroll_view;
+pub mod search;
+pub mod selection;
+pub mod selection_bar;
+pub mod settings;
+pub mod shape_hold;
+pub mod shape_recognition;
+pub mod shapes;
+mod sidecar;
+pub mod snap;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod storage;
+pub mod stroke_tools;
+pub mod study;
+pub mod sync_all;
+pub mod sync_decision;
+pub mod sync_plan;
+pub mod sync_state;
+pub mod task_clip;
+pub mod text;
+pub mod text_marker;
+pub mod tip_gestures;
+pub mod toolbar;
+
+pub use archive::{read_meta, ArchiveError, KritzelFile};
+pub use model::{DocMeta, Element, Page, PageRef};

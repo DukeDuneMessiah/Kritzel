@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="148mm" viewBox="0 0 210 148">
+<title>cornell – A5 landscape – white</title>
+<style>.bg{fill:var(--paper-bg,#FFFFFF)}.line{stroke:var(--paper-line,#D1D2D4)}.major{stroke:var(--paper-major,#A8AAAE)}.accent{stroke:var(--paper-accent,#EA9D96)}path{fill:none}</style>
+<rect class="bg" id="background" width="210" height="148"/>
+<g id="pattern">
+<path class="major" stroke-width="0.35" d="M0 15L210 15M0 115.44L210 115.44M52.5 15L52.5 115.44"/>
+<path class="line" stroke-width="0.2" d="M0 22.1L210 22.1M0 29.2L210 29.2M0 36.3L210 36.3M0 43.4L210 43.4M0 50.5L210 50.5M0 57.6L210 57.6M0 64.7L210 64.7M0 71.8L210 71.8M0 78.9L210 78.9M0 86L210 86M0 93.1L210 93.1M0 100.2L210 100.2M0 107.3L210 107.3"/>
+</g></svg>

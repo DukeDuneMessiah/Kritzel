@@ -1,0 +1,23 @@
+#0A60EE #7CA2E2 #003792 #2C66FF #175FAE
+#12A5C4 #3DB3CC #05596B #03ACEC #19818A
+#17875A #44C08E #073623 #12BF8B #165535
+#E0A800 #DCB337 #7A5B00 #FAD400 #9E6C0F
+#F08A1C #DAA063 #A35603 #FFAC27 #BB601E
+#E5384D #E3A0A8 #A90E21 #F65A5D #C02A4B
+#8F4BE0 #C6AEE3 #5C16AF #B66DF1 #6733C5
+#7A8190 #B4B6BC #4A4F5A #9499A9 #636A74
+Uni 3 0 #E0A800
+Uni/Mathe 3 2 #7A5B00
+Uni/Physik 5 1 #E3A0A8
+Uni/Mathe/Sub 3 0 #E0A800
+Andere -1 0 null
+{"folders":{"Uni":{"accent":0,"color":3,"t":1000,"zz":"x"},"Uni/Mathe":{"accent":2,"color":-1,"t":2000},"Uni/Physik":{"accent":1,"color":5,"t":1500}},"v":1}
+{"folders":{"Studium":{"accent":0,"color":3,"t":5000,"zz":"x"},"Studium/Mathe":{"accent":2,"color":-1,"t":5000},"Studium/Physik":{"accent":1,"color":5,"t":5000},"Uni":{"accent":0,"color":-1,"gone":true,"t":5000},"Uni/Mathe":{"accent":0,"color":-1,"gone":true,"t":5000},"Uni/Physik":{"accent":0,"color":-1,"gone":true,"t":5000}},"v":1}
+{"folders":{"Uni":{"accent":0,"color":3,"t":1000,"zz":"x"},"Uni/Mathe":{"accent":0,"color":-1,"gone":true,"t":6000},"Uni/Physik":{"accent":1,"color":5,"t":1500}},"v":1}
+{"folders":{"w":{"accent":2,"color":2,"t":8},"x":{"accent":0,"color":4,"t":100},"y":{"accent":1,"color":2,"t":100}},"v":1}
+{"folders":{"w":{"accent":2,"color":2,"t":8},"x":{"accent":0,"color":4,"t":100},"y":{"accent":1,"color":2,"t":100},"z":{"accent":0,"color":-1,"gone":true,"t":5}},"v":1}
+{"folders":{"Uni/Mathe":{"accent":4,"color":2,"t":2001}},"v":1}
+true
+truetruefalse
+Uni/Bio=0 Uni/chemie=2 Uni/Mathe=1 Uni/Physik=4 Uni/Zoo=3 Uni/Ärzte=0 Uni=0 Andere/X=0 Neu/Y=0
+5/1 3/2 3/0

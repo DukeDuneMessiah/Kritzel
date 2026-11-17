@@ -1,0 +1,371 @@
+//! PDF output of a notebook (legacy Android `PdfExporter`): every page comes as a fully drawn JPEG image, so the PDF
+//! looks exactly like the view (text, PDF backgrounds, covers). The hosts draw the pages; the core decides
+//! which areas become pages and writes the PDF without further dependencies.
+use crate::{
+    endless,
+    geom::Bounds,
+    model::{DocMeta, Element},
+};
+
+/// A fully drawn page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageImage {
+    /// Page size in the PDF in points.
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub px_w: u32,
+    pub px_h: u32,
+    /// JPEG (Baseline, RGB).
+    pub jpeg: Vec<u8>,
+}
+
+/// Area of a notebook page that becomes a PDF page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slice {
+    pub page: usize,
+    pub rect: Bounds,
+}
+
+/// Margin around the content of an endless surface.
+const MARGIN: f64 = 24.0;
+
+/// Which areas become PDF pages: paper pages whole; an endless surface in its export frame or, without a
+/// frame, its content in strips with the aspect ratio of A4 (portrait).
+pub fn slices<'a>(
+    meta: &DocMeta,
+    elements: impl Fn(&str) -> &'a [Element],
+    frames: impl Fn(&str) -> Vec<Bounds>,
+) -> Vec<Slice> {
+    let mut out = Vec::new();
+    for (index, page) in meta.pages.iter().enumerate() {
+        if page.endless != Some(true) {
+            if page.w > 0.0 && page.h > 0.0 {
+                out.push(Slice {
+                    page: index,
+                    rect: Bounds {
+                        l: 0.0,
+                        t: 0.0,
+                        r: page.w,
+                        b: page.h,
+                    },
+                });
+            }
+            continue;
+        }
+        let framed = frames(&page.id);
+        if !framed.is_empty() {
+            out.extend(framed.into_iter().map(|rect| Slice { page: index, rect }));
+            continue;
+        }
+        let Some(content) = endless::content_bounds(elements(&page.id), &[]) else {
+            continue;
+        };
+        let (l, t) = (content.l - MARGIN, content.t - MARGIN);
+        let width = (content.r - content.l + 2.0 * MARGIN).max(200.0);
+        let height = width * 297.0 / 210.0;
+        let bottom = content.b + MARGIN;
+        let mut top = t;
+        while top < bottom {
+            out.push(Slice {
+                page: index,
+                rect: Bounds {
+                    l,
+                    t: top,
+                    r: l + width,
+                    b: top + height,
+                },
+            });
+            top += height;
+        }
+    }
+    out
+}
+
+/// Settings of the export dialog (setting `pdfExport`, kept between two exports).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ExportOptions {
+    /// Vector: strokes, shapes and text stay sharp and small (`pdf_overlay::export_vector_with`). Pages with a
+    /// PDF background and endless surfaces then go out as images (see [`vector_blocker`]).
+    pub vector: bool,
+    /// Resolution of the image output in dots per inch (100 draft, 200 default, 300 high).
+    pub dpi: u32,
+    /// Handwriting, shapes and charts.
+    pub drawings: bool,
+    pub text: bool,
+    pub images: bool,
+    /// Lines, squares and dots of the page template (the paper color stays).
+    pub template: bool,
+    /// Inserted PDF pages as background.
+    pub pdf_backgrounds: bool,
+    /// Comments (vector: markers with a number and comment pages).
+    pub comments: bool,
+    /// Print study covers (tape) too. Default no: the PDF shows everything.
+    pub covers: bool,
+    /// Open with the system's program after saving.
+    pub open_after: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        ExportOptions {
+            vector: true,
+            dpi: 200,
+            drawings: true,
+            text: true,
+            images: true,
+            template: true,
+            pdf_backgrounds: true,
+            comments: true,
+            covers: false,
+            open_after: false,
+        }
+    }
+}
+
+/// Resolutions of the image output for the choice in the dialog.
+pub const DPI_CHOICES: [(u32, &str); 3] = [(100, "Entwurf"), (200, "Standard"), (300, "Hoch")];
+
+/// Which pages are exported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageChoice {
+    All,
+    /// Only this page (index from 0).
+    One(usize),
+    /// From–to inclusive (index from 0).
+    Range(usize, usize),
+}
+
+impl PageChoice {
+    /// Page indices in notebook order, only valid ones.
+    pub fn indices(self, count: usize) -> Vec<usize> {
+        match self {
+            PageChoice::All => (0..count).collect(),
+            PageChoice::One(i) => (i < count).then_some(i).into_iter().collect(),
+            PageChoice::Range(a, b) => {
+                let (a, b) = (a.min(b), a.max(b));
+                (a..=b.min(count.saturating_sub(1)))
+                    .filter(|i| *i < count)
+                    .collect()
+            }
+        }
+    }
+}
+
+/// Why this notebook cannot be exported as a vector PDF (`None`: it can).
+pub fn vector_blocker(meta: &DocMeta) -> Option<&'static str> {
+    if meta.pages.iter().any(|p| p.endless == Some(true)) {
+        Some("Endlosflächen gehen als Bild.")
+    } else if meta.pages.iter().any(|p| p.extra.contains_key("src")) {
+        Some("Seiten mit PDF-Hintergrund gehen als Bild.")
+    } else {
+        None
+    }
+}
+
+/// Like [`vector_blocker`], but only for the selected pages and according to the options (without PDF backgrounds
+/// such pages go out as vectors). For the dialog: checks without copying the notebook.
+pub fn vector_blocker_for(
+    meta: &DocMeta,
+    pages: &[usize],
+    options: &ExportOptions,
+) -> Option<&'static str> {
+    let chosen = || pages.iter().filter_map(|&i| meta.pages.get(i));
+    if chosen().any(|p| p.endless == Some(true)) {
+        Some("Endlosflächen gehen als Bild.")
+    } else if options.pdf_backgrounds && chosen().any(|p| p.extra.contains_key("src")) {
+        Some("Seiten mit PDF-Hintergrund gehen als Bild.")
+    } else {
+        None
+    }
+}
+
+/// Copy of the notebook with the selected pages and content, ready for vector or image export.
+/// Study covers stay in the copy; [`ExportOptions::covers`] decides whether they are printed.
+pub fn prepare(
+    file: &crate::archive::KritzelFile,
+    pages: &[usize],
+    options: &ExportOptions,
+) -> crate::archive::KritzelFile {
+    let mut out = file.clone();
+    let keep: Vec<_> = pages
+        .iter()
+        .filter_map(|&i| file.meta.pages.get(i).cloned())
+        .collect();
+    out.meta.pages = keep;
+    let ids: std::collections::HashSet<String> =
+        out.meta.pages.iter().map(|p| p.id.clone()).collect();
+    out.pages.retain(|id, _| ids.contains(id));
+    for page in &mut out.meta.pages {
+        if !options.template {
+            page.tpl = "BLANK".into();
+        }
+        if !options.pdf_backgrounds {
+            page.extra.remove("src");
+            page.extra.remove("idx");
+        }
+    }
+    for page in out.pages.values_mut() {
+        page.elements.retain(|e| match e {
+            Element::Stroke(_) | Element::Shape(_) | Element::Diagram(_) => options.drawings,
+            Element::Text(_) => options.text,
+            Element::Image(_) => options.images,
+            Element::Comment(_) => options.comments,
+            Element::Unknown(_) => true,
+        });
+    }
+    out
+}
+
+pub(crate) fn pdf_text_string(text: &str) -> String {
+    // UTF-16BE with BOM as a hex string: safe for umlauts and special characters.
+    let mut out = String::from("<FEFF");
+    for unit in text.encode_utf16() {
+        out.push_str(&format!("{unit:04X}"));
+    }
+    out.push('>');
+    out
+}
+
+/// Writes the pages as PDF.
+pub fn write(pages: &[PageImage], title: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets: Vec<usize> = Vec::new();
+    let object = |out: &mut Vec<u8>, offsets: &mut Vec<usize>, body: &[u8]| {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", offsets.len()).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    };
+    // 1 catalog, 2 page tree, 3 info, then per page: page, content, image.
+    let page_ids: Vec<usize> = (0..pages.len()).map(|i| 4 + i * 3).collect();
+    object(&mut out, &mut offsets, b"<< /Type /Catalog /Pages 2 0 R >>");
+    let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
+    object(
+        &mut out,
+        &mut offsets,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
+        )
+        .as_bytes(),
+    );
+    object(
+        &mut out,
+        &mut offsets,
+        format!(
+            "<< /Title {} /Producer {} >>",
+            pdf_text_string(title),
+            pdf_text_string("Kritzel")
+        )
+        .as_bytes(),
+    );
+    for (i, page) in pages.iter().enumerate() {
+        let (w, h) = (page.width_pt.max(1.0), page.height_pt.max(1.0));
+        let (page_id, content_id, image_id) = (4 + i * 3, 5 + i * 3, 6 + i * 3);
+        debug_assert_eq!(offsets.len() + 1, page_id);
+        object(
+            &mut out,
+            &mut offsets,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] \
+                 /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Contents {content_id} 0 R >>"
+            )
+            .as_bytes(),
+        );
+        let content = format!("q {w:.2} 0 0 {h:.2} 0 0 cm /Im0 Do Q");
+        object(
+            &mut out,
+            &mut offsets,
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            )
+            .as_bytes(),
+        );
+        let mut image = format!(
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB \
+             /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+            page.px_w,
+            page.px_h,
+            page.jpeg.len()
+        )
+        .into_bytes();
+        image.extend_from_slice(&page.jpeg);
+        image.extend_from_slice(b"\nendstream");
+        object(&mut out, &mut offsets, &image);
+    }
+    let xref = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes(),
+    );
+    for offset in &offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_a_valid_pdf_with_one_image_per_page_and_a_unicode_title() {
+        let page = PageImage {
+            width_pt: 595.0,
+            height_pt: 842.0,
+            px_w: 2,
+            px_h: 3,
+            jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9],
+        };
+        let pdf = write(&[page.clone(), page], "Übung 5");
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.starts_with("%PDF-1.4"));
+        assert!(text.contains("/Count 2"));
+        assert!(text.contains("/MediaBox [0 0 595.00 842.00]"));
+        assert!(text.contains("/Title <FEFF00DC0062"));
+        // Every entry of the cross-reference table points to its object.
+        let xref = text.rfind("xref\n").unwrap();
+        for (i, line) in text[xref..].lines().skip(3).take(9).enumerate() {
+            let offset: usize = line[..10].parse().unwrap();
+            assert!(
+                text[offset..].starts_with(&format!("{} 0 obj", i + 1)),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn paper_pages_export_whole_and_endless_content_in_a4_strips() {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id":"n","title":"T","pages":[
+                {"id":"a","w":595,"h":842,"tpl":"BLANK"},
+                {"id":"e","w":2000,"h":2000,"tpl":"BLANK","endless":true}
+            ]
+        }))
+        .unwrap();
+        let strokes: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"s","id":"s","pen":"BALLPOINT","c":-16777216,"w":2,"p":[100,100,0.5,500,1400,0.5]}
+        ]))
+        .unwrap();
+        let slices = slices(
+            &meta,
+            |id| if id == "e" { &strokes } else { &[] },
+            |_| vec![],
+        );
+        assert_eq!(slices[0].rect.r, 595.0);
+        let strips: Vec<_> = slices.iter().filter(|s| s.page == 1).collect();
+        assert_eq!(strips.len(), 3, "{strips:?}");
+        let w = strips[0].rect.r - strips[0].rect.l;
+        assert!(((strips[0].rect.b - strips[0].rect.t) / w - 297.0 / 210.0).abs() < 1e-9);
+        assert!(strips[0].rect.l < 100.0 && strips[0].rect.t < 100.0);
+    }
+}

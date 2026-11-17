@@ -1,0 +1,36 @@
+# Build output
+/target/
+/kritzel-desktop/web/pkg/
+node_modules/
+dist/
+build/
+__pycache__/
+.build-tools/
+
+# Android / signing
+.gradle/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Misc
+.idea/
+*.exe
+*.zip
+.env*
+# Windows download markers (alternate data streams, created when copying from Windows)
+*:Zone.Identifier
+
+# Private, local-only material (never published)
+/privat/
+
+# Training and comparison data stay local. Only READMEs and folder placeholders are tracked.
+# Contributors can drop their own recordings here; they are never committed.
+/trainingsdaten/**
+!/trainingsdaten/**/
+!/trainingsdaten/**/README.md
+!/trainingsdaten/**/.gitkeep
+/docs/stift-latenz/*.log
+/docs/stift-latenz/trace-*.csv

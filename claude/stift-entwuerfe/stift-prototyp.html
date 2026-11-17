@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stift-Prototyp: Strich-Effekte</title>
+<style>
+ body{font-family:system-ui,sans-serif;margin:24px;background:#fff;color:#222}
+ .bar{display:flex;align-items:center;gap:8px;margin:0 0 14px;flex-wrap:wrap}
+ button{font:inherit;padding:6px 14px;border:1px solid #aaa;border-radius:8px;background:#fff;cursor:pointer}
+ .grid{display:grid;grid-template-columns:90px minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center;max-width:760px}
+ canvas{width:100%;border:1px solid #ddd;border-radius:8px}
+ .hint{color:#666;font-size:13px}
+</style>
+</head>
+<body>
+<h1 style="font-size:20px;font-weight:500">Stift-Prototyp: Strich-Effekte</h1>
+<p class="hint">Referenz für die Umsetzung in Kritzel. Links der heutige Strich, rechts mit Effekten. Zahlen und Formeln stehen im Skript unten.</p>
+<div class="bar">
+  <span>Stifteffekte</span>
+  <button id="l0">Aus</button><button id="l1">Dezent</button><button id="l2">Kräftig</button>
+</div>
+<div class="grid">
+  <span></span><span class="hint">Heute</span><span class="hint">Neu</span>
+  <span>Kugel</span><canvas id="a0"></canvas><canvas id="b0"></canvas>
+  <span>Füller</span><canvas id="a1"></canvas><canvas id="b1"></canvas>
+  <span>Bleistift</span><canvas id="a2"></canvas><canvas id="b2"></canvas>
+</div>
+<script>
+(function(){
+var W=330,H=96,S=3;
+var pens=[
+ {k:'BALLPOINT',w:2.2,col:[28,28,36],f:function(p){return 0.9+0.2*p}},
+ {k:'FOUNTAIN',w:3.0,col:[24,48,140],f:function(p){return 0.12+1.5*Math.pow(p,0.85)}},
+ {k:'PENCIL',w:2.8,col:[58,58,62],f:function(p){return 0.4+0.7*p}}
+];
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function hash(n,seed){var x=Math.sin(n*127.1+seed*311.7)*43758.5453;return x-Math.floor(x)}
+function vnoise(i,seed,k){var a=Math.floor(i/k),f=i/k-a;f=f*f*(3-2*f);return hash(a,seed)*(1-f)+hash(a+1,seed)*f}
+var N=420;
+var raw=[];
+for(var i=0;i<=N;i++){
+ var s=i/N, t=s+0.035*Math.sin(s*11)+0.02*Math.sin(s*27);
+ var x=16+t*296+11*Math.sin(t*38);
+ var y=50+(9+7*Math.sin(t*9))*Math.cos(t*38);
+ var p=clamp(0.5+0.45*Math.sin(t*38+0.5),0.05,1);
+ raw.push({x:x,y:y,p:p});
+}
+var sp=[],tot=0;
+for(var i=0;i<raw.length;i++){var d=i?Math.hypot(raw[i].x-raw[i-1].x,raw[i].y-raw[i-1].y):0;sp.push(d);tot+=d}
+var avg=tot/raw.length;
+var spd=sp.map(function(v,i){var a=0,c=0;for(var j=i-1;j<=i+1;j++){if(j>=0&&j<sp.length){a+=sp[j];c++}}return a/c/avg});
+function render(cv,pen,idx,L){
+ cv.width=W*S;cv.height=H*S;
+ var c=cv.getContext('2d');c.scale(S,S);
+ c.fillStyle='#fbf8f1';c.fillRect(0,0,W,H);
+ c.strokeStyle='rgba(120,140,170,0.14)';c.lineWidth=0.5;
+ for(var g=24;g<H;g+=24){c.beginPath();c.moveTo(0,g);c.lineTo(W,g);c.stroke()}
+ var n=raw.length,pts=[];
+ for(var i=0;i<n;i++){
+  var q=raw[i],r=pen.w*pen.f(q.p)/2,a=1,aL=1,aR=1;
+  if(L>0&&pen.k==='FOUNTAIN'){
+   var flow=clamp(1-spd[i],-1,1);
+   r*=1+(flow>0?0.12:0.10)*flow*L;
+   a=1-L*0.14*(1-flow)/2;
+   var e=Math.min(i,n-1-i);
+   if(e<3)r*=1+0.15*L*(1-e/3);
+  }
+  if(L>0&&pen.k==='PENCIL'){
+   var amt=0.30*(1-q.p)+0.10;
+   aL=clamp(1-L*amt*vnoise(i,idx+1,5)*1.6,0.4,1);
+   aR=clamp(1-L*amt*vnoise(i,idx+9,5)*1.6,0.4,1);
+  }
+  pts.push({x:q.x,y:q.y,r:Math.max(r,0.35),a:a,aL:aL,aR:aR});
+ }
+ function nrm(i){
+  var a=pts[Math.max(0,i-1)],b=pts[Math.min(n-1,i+1)];
+  var dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy)||1;
+  return [-dy/l,dx/l,dx/l,dy/l];
+ }
+ var col=pen.col;
+ function fill(poly,al){
+  c.fillStyle='rgba('+col[0]+','+col[1]+','+col[2]+','+al+')';
+  c.beginPath();c.moveTo(poly[0][0],poly[0][1]);
+  for(var k=1;k<poly.length;k++)c.lineTo(poly[k][0],poly[k][1]);
+  c.closePath();c.fill();
+ }
+ for(var i=0;i<n-1;i++){
+  var A=pts[i],B=pts[i+1],na=nrm(i),nb=nrm(i+1);
+  var ex=0.3;
+  var ax=A.x-na[2]*ex,ay=A.y-na[3]*ex,bx=B.x+nb[2]*ex,by=B.y+nb[3]*ex;
+  if(pen.k==='PENCIL'){
+   fill([[ax,ay],[bx,by],[bx+nb[0]*B.r,by+nb[1]*B.r],[ax+na[0]*A.r,ay+na[1]*A.r]],(A.aL+B.aL)/2);
+   fill([[ax,ay],[bx,by],[bx-nb[0]*B.r,by-nb[1]*B.r],[ax-na[0]*A.r,ay-na[1]*A.r]],(A.aR+B.aR)/2);
+  }else{
+   fill([[ax+na[0]*A.r,ay+na[1]*A.r],[bx+nb[0]*B.r,by+nb[1]*B.r],[bx-nb[0]*B.r,by-nb[1]*B.r],[ax-na[0]*A.r,ay-na[1]*A.r]],(A.a+B.a)/2);
+  }
+ }
+ [pts[0],pts[n-1]].forEach(function(P){
+  c.fillStyle='rgba('+col[0]+','+col[1]+','+col[2]+','+(pen.k==='PENCIL'?(P.aL+P.aR)/2:P.a)+')';
+  c.beginPath();c.arc(P.x,P.y,P.r,0,Math.PI*2);c.fill();
+ });
+}
+var level=1;
+function draw(){
+ for(var k=0;k<3;k++){
+  render(document.getElementById('a'+k),pens[k],k,0);
+  render(document.getElementById('b'+k),pens[k],k,[0,1,1.8][level]);
+ }
+ [0,1,2].forEach(function(i){
+  var b=document.getElementById('l'+i);
+  b.style.background=i===level?'#e8e8e8':'#fff';
+ });
+}
+[0,1,2].forEach(function(i){document.getElementById('l'+i).onclick=function(){level=i;draw()}});
+draw();
+})();
+</script>
+</body>
+</html>

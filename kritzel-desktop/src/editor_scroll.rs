@@ -1,0 +1,476 @@
+//! Continuous view ("Seiten im Heft: Scrollen" / pages in notebook: scroll), like the legacy web app.
+//! Rules in `kritzel_core::scroll_view`; here the binding:
+//!
+//! - `offset` stays the origin of the **current** page (like `ox`/`oy` of the web app). Pen, lasso, text,
+//!   eraser etc. therefore work unchanged on exactly one page.
+//! - All pages in the window are drawn; shapes are additionally kept ready for one window height above and below
+//!   (no gaps when zooming out).
+//! - The current page follows scrolling: the page under the hovering pointer, otherwise the one in the window center.
+//!   Never during a stroke, a selection, an open text box etc. A press on another page makes it current first and
+//!   does not draw yet.
+//! - Momentum after a finger swipe.
+//!
+//! Undo applies per page as when flipping (a page switch clears the stack), like in the web app.
+
+use super::*;
+use kritzel_core::scroll_view::{DocLayout, GAP, clamp_axis};
+
+/// Where the view goes after a page switch.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Align {
+    /// The screen stays put (following while scrolling).
+    Keep,
+    /// Zoom stays, page start at the top of the window (jump via page bar, page down …).
+    Top,
+}
+
+impl Editor {
+    /// Continuous scrolling: setting on, more than one page, not an endless page.
+    pub(super) fn scroll_mode(&self) -> bool {
+        let pages = &self.file.meta.pages;
+        self.scroll_pages && pages.len() > 1 && self.can_add_paper_pages()
+    }
+
+    /// Toggling possible (for the button): more than one page, not an endless page.
+    pub(super) fn scroll_possible(&self) -> bool {
+        let pages = &self.file.meta.pages;
+        pages.len() > 1 && self.can_add_paper_pages()
+    }
+
+    pub(super) fn doc_layout(&self) -> DocLayout {
+        let sizes: Vec<(f64, f64)> = self.file.meta.pages.iter().map(|p| (p.w, p.h)).collect();
+        DocLayout::new(&sizes)
+    }
+
+    /// Origin of the whole notebook (relative to the canvas), from the origin of the current page.
+    fn doc_origin(&self, lay: &DocLayout) -> Vec2 {
+        let (lx, ly) = lay.origin(self.page);
+        self.offset - vec2(lx as f32, ly as f32) * self.zoom
+    }
+
+    fn set_doc_origin(&mut self, lay: &DocLayout, v: Vec2) {
+        let (lx, ly) = lay.origin(self.page);
+        self.offset = v + vec2(lx as f32, ly as f32) * self.zoom;
+    }
+
+    /// Keep the whole notebook in the window (margin 24; if it fits: centered).
+    pub(super) fn scroll_clamp(&mut self, rect: Rect) {
+        let lay = self.doc_layout();
+        let v = self.doc_origin(&lay);
+        let z = self.zoom as f64;
+        let clamped = vec2(
+            // With margin comments, the space to the right of the pages belongs to the notebook.
+            // Floating bars on the left: computation uses the free part next to them, but the page may run underneath.
+            clamp_axis(
+                (v.x - self.inset_left) as f64,
+                (rect.width() - self.inset_left) as f64,
+                lay.w * z + self.margin_reserve(rect.width() - self.inset_left) as f64,
+            ) as f32
+                + self.inset_left,
+            clamp_axis(v.y as f64, rect.height() as f64, lay.h * z) as f32,
+        );
+        if clamped != v {
+            self.set_doc_origin(&lay, clamped);
+        }
+    }
+
+    /// May the current page change right now? Not in the middle of an edit.
+    fn may_follow(&self) -> bool {
+        // Not `drawing()`: that also counts panning; while panning, the page follows as in the web app.
+        self.live.is_none()
+            && !self.erasing
+            && self.lasso.is_none()
+            && self.sel.is_empty()
+            && self.drag_sel.is_none()
+            && self.text_edit.is_none()
+            && self.text_tap.is_none()
+            // A page switch saves and closes the open comment: the pointer over the comment window
+            // (or while dragging a marker) would otherwise quickly be over another page.
+            && self.comment.is_none()
+            && self.comment_drag.is_none()
+            && self.shape_draft.is_none()
+            && self.study.drag.is_none()
+            && self.object_touch.is_none()
+            && self.shape_touch.is_none()
+            && self.ruler_drag.is_none()
+            && self.pending_dot.is_none()
+    }
+
+    /// Page at a screen position (canvas `rect`).
+    pub(super) fn page_at_screen(&self, rect: Rect, pos: Pos2) -> usize {
+        let lay = self.doc_layout();
+        let v = self.doc_origin(&lay);
+        let y = ((pos.y - rect.min.y - v.y) / self.zoom) as f64;
+        lay.page_at(y)
+    }
+
+    /// Let the current page follow scrolling: the page under the hovering pointer, otherwise the window center.
+    /// Only if the view or the hovering pointer changed (like the web app, which follows while scrolling and
+    /// hovering); otherwise a press on another page would jump back in the next frame.
+    pub(super) fn follow_scroll(&mut self, rect: Rect, hover: Option<Pos2>) {
+        // Only remember the state once following is allowed: during a pan or stroke the
+        // change stays pending and is caught up afterwards.
+        if !self.may_follow() {
+            return;
+        }
+        let lay = self.doc_layout();
+        let now = (self.doc_origin(&lay), self.zoom, hover);
+        if self.follow_seen == Some(now) {
+            return;
+        }
+        self.follow_seen = Some(now);
+        let at = hover.filter(|p| rect.contains(*p)).unwrap_or(rect.center());
+        let i = self.page_at_screen(rect, at);
+        if i != self.page {
+            self.go_aligned(i, Align::Keep);
+        }
+    }
+
+    /// Page switch in the continuous view (otherwise like `go`).
+    pub(super) fn go_aligned(&mut self, i: usize, align: Align) {
+        if !self.scroll_mode() || self.fit_pending {
+            self.go(i);
+            return;
+        }
+        let lay = self.doc_layout();
+        let v = self.doc_origin(&lay);
+        // When following, a pan with the hand/finger keeps going, and the finished shapes stay valid
+        // (only the current page changes); `go` would otherwise reset both.
+        let (pan, tap) = (self.pan_from, self.hand_tap.take());
+        let study_tap = self.study.nav_tap.take();
+        let cache = (align == Align::Keep).then(|| std::mem::take(&mut self.cache));
+        self.go(i);
+        self.fit_pending = false;
+        if align == Align::Keep {
+            (self.pan_from, self.hand_tap) = (pan, tap);
+            self.study.nav_tap = study_tap;
+        }
+        if let Some(cache) = cache {
+            self.cache = cache;
+        }
+        let v = match align {
+            Align::Keep => v,
+            Align::Top => {
+                let (_, ly) = lay.origin(self.page);
+                vec2(v.x, GAP as f32 - ly as f32 * self.zoom)
+            }
+        };
+        self.set_doc_origin(&lay, v);
+        if let Some(rect) = self.canvas_rect {
+            self.scroll_clamp(rect);
+        }
+        // The new state counts as seen: otherwise the view would jump back to the page in the window center in the next
+        // frame (e.g. after a press on another page).
+        let hover = self.follow_seen.and_then(|(_, _, h)| h);
+        self.follow_seen = Some((self.doc_origin(&lay), self.zoom, hover));
+    }
+
+    /// After fitting (open, "Seite einpassen" / fit page): same zoom as when flipping, notebook centered horizontally.
+    pub(super) fn scroll_after_fit(&mut self, rect: Rect) {
+        let lay = self.doc_layout();
+        let (_, ly) = lay.origin(self.page);
+        let x = self.inset_left + (rect.width() - self.inset_left - lay.w as f32 * self.zoom) / 2.0;
+        let y = self.offset.y - ly as f32 * self.zoom;
+        self.set_doc_origin(&lay, vec2(x, y));
+        self.scroll_clamp(rect);
+    }
+
+    /// Pages that are drawn: index and view (origin of the page). Flipping: only the current one.
+    /// `extra` extends the area (screen points) beyond the window.
+    pub(super) fn drawn_pages(&self, rect: Rect, view: View, extra: f32) -> Vec<(usize, View)> {
+        if !self.scroll_mode() {
+            return vec![(self.page, view)];
+        }
+        let lay = self.doc_layout();
+        let (cx, cy) = lay.origin(self.page);
+        let area = rect.expand2(vec2(0.0, extra));
+        (0..lay.origins.len())
+            .filter_map(|j| {
+                let (x, y) = lay.origin(j);
+                let (w, h) = lay.sizes[j];
+                let origin = view.origin + vec2((x - cx) as f32, (y - cy) as f32) * view.zoom;
+                let page_rect = Rect::from_min_size(origin, vec2(w as f32, h as f32) * view.zoom);
+                area.intersects(page_rect).then_some((
+                    j,
+                    View {
+                        origin,
+                        zoom: view.zoom,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Momentum: let it run one step further (once per frame).
+    pub(super) fn fling_step(&mut self, ctx: &egui::Context, rect: Rect) {
+        let Some(mut fling) = self.fling else { return };
+        if !self.scroll_mode() {
+            self.fling = None;
+            return;
+        }
+        let dt = ctx.input(|i| i.stable_dt) as f64;
+        let lay = self.doc_layout();
+        let before = self.doc_origin(&lay);
+        let want = fling.step(dt);
+        self.offset += vec2(want.0 as f32, want.1 as f32);
+        self.scroll_clamp(rect);
+        let after = self.doc_origin(&lay);
+        let moved = ((after.x - before.x) as f64, (after.y - before.y) as f64);
+        self.follow_scroll(rect, None);
+        self.fling = fling.after_step(dt, want, moved).then_some(fling);
+        if self.fling.is_some() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Time of a pen point in ms for momentum; without device time, the frame time.
+pub(super) fn sample_time_ms(ui: &Ui, s: &crate::pen::Sample) -> f64 {
+    s.time_ms.unwrap_or_else(|| ui.input(|i| i.time) * 1000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{editor_pages, frame_with, pen, touch};
+    use super::*;
+    use crate::pen::Phase;
+
+    fn frame(ed: &mut Editor, ctx: &egui::Context, samples: Vec<crate::pen::Sample>) {
+        frame_with(ed, ctx, vec![], samples);
+    }
+
+    /// Drag with the finger (only the pen draws) by `dy` screen points, slowly (no momentum).
+    fn drag(ed: &mut Editor, ctx: &egui::Context, dy: f32) {
+        let a = egui::pos2(400.0, 300.0);
+        frame(ed, ctx, vec![touch(Phase::Down, a, 0.0)]);
+        let steps = 20;
+        for k in 1..=steps {
+            let p = a + vec2(0.0, dy * k as f32 / steps as f32);
+            frame(ed, ctx, vec![touch(Phase::Move, p, k as f64 * 100.0)]);
+        }
+        frame(ed, ctx, vec![touch(Phase::Up, a + vec2(0.0, dy), 5000.0)]);
+        frame(ed, ctx, vec![]);
+    }
+
+    fn scrolling(pages: usize) -> (Editor, egui::Context) {
+        let mut ed = editor_pages(pages, Tool::Pen("BALLPOINT"));
+        ed.scroll_pages = true;
+        let ctx = egui::Context::default();
+        frame(&mut ed, &ctx, vec![]);
+        frame(&mut ed, &ctx, vec![]);
+        (ed, ctx)
+    }
+
+    #[test]
+    fn seitliches_wischen_bleibt_in_jedem_bild_innerhalb_der_grenzen() {
+        let (mut ed, ctx) = scrolling(3);
+        let rect = ed.canvas_rect.unwrap();
+        let lay = ed.doc_layout();
+        let content = lay.w as f32 * ed.zoom;
+        let margin = kritzel_core::scroll_view::MARGIN as f32;
+        let (lo, hi) = if content + 2.0 * margin <= rect.width() {
+            let c = (rect.width() - content) / 2.0;
+            (c, c)
+        } else {
+            (rect.width() - content - margin, margin)
+        };
+        let a = egui::pos2(400.0, 300.0);
+        frame(&mut ed, &ctx, vec![touch(Phase::Down, a, 0.0)]);
+        for k in 1..=12 {
+            // Far to the left and right, much more than the allowed slack.
+            let dx = if k % 2 == 0 { 260.0 } else { -260.0 };
+            frame(
+                &mut ed,
+                &ctx,
+                vec![touch(
+                    Phase::Move,
+                    a + vec2(dx, 3.0 * k as f32),
+                    k as f64 * 40.0,
+                )],
+            );
+            let x = ed.doc_origin(&lay).x;
+            assert!(
+                x >= lo - 0.01 && x <= hi + 0.01,
+                "Bild {k}: {x} ausserhalb {lo}..{hi}"
+            );
+        }
+        frame(&mut ed, &ctx, vec![touch(Phase::Up, a, 600.0)]);
+    }
+
+    #[test]
+    fn standard_bleibt_blaettern_und_eine_seite_scrollt_nicht() {
+        let ed = editor_pages(3, Tool::Pen("BALLPOINT"));
+        assert!(!ed.scroll_mode(), "Standard: Blättern");
+        let (ed, _) = scrolling(1);
+        assert!(!ed.scroll_mode(), "eine Seite: wie bisher");
+        assert!(!ed.scroll_possible());
+    }
+
+    #[test]
+    fn fortlaufend_durch_mehrere_seiten_und_zurueck() {
+        let (mut ed, ctx) = scrolling(3);
+        assert!(ed.scroll_mode());
+        assert_eq!(ed.page, 0);
+        for _ in 0..6 {
+            drag(&mut ed, &ctx, -400.0);
+        }
+        assert_eq!(ed.page, 2, "bis zur letzten Seite");
+        for _ in 0..6 {
+            drag(&mut ed, &ctx, 400.0);
+        }
+        assert_eq!(ed.page, 0, "und zurück");
+        // Clamped: at the top at most the margin.
+        let lay = ed.doc_layout();
+        assert!(ed.doc_origin(&lay).y <= kritzel_core::scroll_view::MARGIN as f32 + 0.01);
+    }
+
+    /// Continuous view: the current page otherwise follows the hovering pointer. If another page lay under the
+    /// comment window, merely moving the mouse over it closed the comment (a page switch saves it).
+    #[test]
+    fn offener_kommentar_bleibt_wenn_der_zeiger_ueber_eine_andere_seite_faehrt() {
+        let (mut ed, ctx) = scrolling(3);
+        ed.add_comment_at_center();
+        assert!(ed.comment.is_some());
+        let rect = ed.canvas_rect.unwrap();
+        // View such that page 1 is at the top and page 2 in the middle.
+        let lay = ed.doc_layout();
+        let v = ed.doc_origin(&lay);
+        let p1_bottom = (lay.origin(0).1 + lay.sizes[0].1) as f32 * ed.zoom;
+        ed.set_doc_origin(&lay, vec2(v.x, rect.height() * 0.5 - p1_bottom));
+        let (top, bottom) = (
+            rect.center_top() + vec2(0.0, 30.0),
+            rect.center_bottom() - vec2(0.0, 30.0),
+        );
+        assert_ne!(
+            ed.page_at_screen(rect, top),
+            ed.page_at_screen(rect, bottom)
+        );
+        for at in [top, bottom, top, rect.center()] {
+            frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(at)], vec![]);
+            assert!(
+                ed.comment.is_some(),
+                "Zeiger bei {at:?} schliesst den Kommentar"
+            );
+        }
+        // Only after closing does the page follow the pointer again.
+        ed.finish_open_comment().unwrap();
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerMoved(bottom)],
+            vec![],
+        );
+        assert_eq!(ed.page, ed.page_at_screen(rect, bottom));
+    }
+
+    #[test]
+    fn strich_landet_auf_seite_zwei_erster_druck_auf_andere_seite_zeichnet_nicht() {
+        let (mut ed, ctx) = scrolling(3);
+        while ed.page == 0 {
+            drag(&mut ed, &ctx, -200.0);
+        }
+        assert_eq!(ed.page, 1);
+        let rect = ed.canvas_rect.unwrap();
+        let mid = rect.center();
+        frame(&mut ed, &ctx, vec![pen(Phase::Down, mid)]);
+        frame(
+            &mut ed,
+            &ctx,
+            vec![pen(Phase::Move, mid + vec2(30.0, 10.0))],
+        );
+        frame(&mut ed, &ctx, vec![pen(Phase::Up, mid + vec2(30.0, 10.0))]);
+        assert_eq!(ed.file.pages["p2"].elements.len(), 1, "Strich auf Seite 2");
+        assert!(
+            ed.file.pages["p1"].elements.is_empty(),
+            "Seite 1 unverändert"
+        );
+        // Place the view so that the end of page 1 is visible at the top of the window (window center on page 2).
+        let lay = ed.doc_layout();
+        let v = ed.doc_origin(&lay);
+        let p1_bottom = (lay.origin(0).1 + lay.sizes[0].1) as f32 * ed.zoom;
+        ed.set_doc_origin(&lay, vec2(v.x, 80.0 - p1_bottom));
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 1, "Fenstermitte auf Seite 2");
+        let at = egui::pos2(mid.x, rect.min.y + 40.0);
+        assert_eq!(
+            ed.page_at_screen(rect, at),
+            0,
+            "Druckstelle liegt auf Seite 1"
+        );
+        frame(&mut ed, &ctx, vec![pen(Phase::Down, at)]);
+        frame(&mut ed, &ctx, vec![pen(Phase::Move, at + vec2(20.0, 0.0))]);
+        frame(&mut ed, &ctx, vec![pen(Phase::Up, at + vec2(20.0, 0.0))]);
+        assert_eq!(ed.page, 0, "wird aktuell");
+        assert!(
+            ed.file.pages["p1"].elements.is_empty(),
+            "erster Druck zeichnet nicht"
+        );
+    }
+
+    #[test]
+    fn schwung_nach_schnellem_wisch_nicht_nach_stillhalten() {
+        let (mut ed, ctx) = scrolling(4);
+        let a = egui::pos2(400.0, 500.0);
+        frame(&mut ed, &ctx, vec![touch(Phase::Down, a, 0.0)]);
+        for k in 1..=5 {
+            frame(
+                &mut ed,
+                &ctx,
+                vec![touch(
+                    Phase::Move,
+                    a - vec2(0.0, 30.0 * k as f32),
+                    k as f64 * 10.0,
+                )],
+            );
+        }
+        frame(
+            &mut ed,
+            &ctx,
+            vec![touch(Phase::Up, a - vec2(0.0, 150.0), 55.0)],
+        );
+        assert!(ed.fling.is_some(), "Schwung nach schnellem Wisch");
+        let lay = ed.doc_layout();
+        let before = ed.doc_origin(&lay).y;
+        for _ in 0..5 {
+            frame(&mut ed, &ctx, vec![]);
+        }
+        assert!(ed.doc_origin(&lay).y < before, "läuft weiter");
+        // A tap stops it.
+        frame(&mut ed, &ctx, vec![touch(Phase::Down, a, 1000.0)]);
+        assert!(ed.fling.is_none());
+        frame(&mut ed, &ctx, vec![touch(Phase::Up, a, 1010.0)]);
+        // Holding still before release: no momentum.
+        frame(&mut ed, &ctx, vec![touch(Phase::Down, a, 2000.0)]);
+        for k in 1..=5 {
+            frame(
+                &mut ed,
+                &ctx,
+                vec![touch(
+                    Phase::Move,
+                    a - vec2(0.0, 30.0 * k as f32),
+                    2000.0 + k as f64 * 10.0,
+                )],
+            );
+        }
+        frame(
+            &mut ed,
+            &ctx,
+            vec![touch(Phase::Up, a - vec2(0.0, 150.0), 2300.0)],
+        );
+        assert!(ed.fling.is_none(), "nach Stillhalten kein Schwung");
+    }
+
+    #[test]
+    fn umschalten_behaelt_die_seite() {
+        let (mut ed, ctx) = scrolling(3);
+        while ed.page < 2 {
+            drag(&mut ed, &ctx, -400.0);
+        }
+        ed.scroll_pages = false;
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 2, "Blättern: dieselbe Seite");
+        ed.scroll_pages = true;
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 2, "zurück zu Scrollen: dieselbe Seite");
+    }
+}

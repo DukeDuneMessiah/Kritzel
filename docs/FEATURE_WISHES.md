@@ -1,0 +1,187 @@
+# Requested features and how they fit into Kritzel
+
+As of 2026-11-05. Feature request package, compared with the existing project.
+
+## Binding order
+
+Refinement of 2026-11-05: **first make the input/rendering pipeline faster, then improve the model.** Investigate Windows and
+Linux; do not assume an unproven higher OneNote scan rate or a precautionary driver fork. (Deep dive and the open output
+separation are described in the latency reports of 2026-11-05/06, kept locally and not published.)
+
+Recorded as binding for the later prediction: a real time-based 3–5 second window with short contacts, stroke duration/length,
+pauses and context changes. Current user observation roughly 60 ms for lines versus 20–30 ms for writing; determine again after
+pipeline improvements. Very fast movement, turns and deceleration should limit the look-ahead. Flickering, tip snap-backs and
+overshoot remain separate acceptance criteria.
+
+1. **Now: investigate and improve drawing speed, prediction and a calm stroke tip.**
+   This is the explicitly prioritized work on the shared drawing core.
+2. **Complete the remaining features** in the shared Rust core and UI ([ARCHITECTURE.md](../ARCHITECTURE.md)).
+3. Then complete the additional features of this package.
+4. Only then evolve the appearance, with OneNote as inspiration. **Not a 1:1 OneNote clone.**
+
+The current Kritzel UI remains the template during the migration. The "very high" priorities in the supplied package describe
+wishes within the project as planned at the time; they do not override this order. Domain logic goes into Rust, bindings stay
+thin. Reuse existing models/history.
+
+## Full scope and mapping
+
+The IDs F01–F18, origin A/V/N/E/O, detailed rules and 16 acceptance cases were defined in the original feature package (kept
+locally, not published). This table maps **every area** to an existing part of Kritzel; it does not replace any detailed
+requirement. "Present" means the code read or the documented partial state, not a complete device acceptance.
+
+| ID | Wish and relevant refinement | Existing basis / responsibility | Remaining work / phase |
+|---|---|---|---|
+| F01 | Notebook tabs; safe switching, contents and save operations preserved | Desktop `main.rs`, `library.rs`, `editor_split.rs`; Android `EditorScreen` | Align tab lifecycle, reopening/view and many tabs; existing navigation first as parity |
+| F02 | Compact shared top bar; pens on the left; no necessary horizontal pen scroll bar, no detached groups | Android `EditorToolbar.kt`, desktop `editor.rs`, references R02/R04–R11 | Existing Android bars complete first; new compact design only after the features, check small windows/touch and menu overlap |
+| F03 | Profiles with stable identity, color/type in the icon; add/duplicate/remove/order; persistence, import/export | Android `AppSettings.kt`, favorites/`PenBar`; desktop `settings_ui.rs`; core `settings.rs` | Android favorite/set rules first; additional profile properties/import centrally in Rust. Reuse the property UI, no duplicated large dialog |
+| F04 | A profile switches matching styles for subsequent ink, shapes and texts together | Desktop `editor_tools.rs`, shared settings; old companion style adapters as behavior source | Separate the complete style switch matrix and profiles/object editing; old objects unchanged; marker opacity must not stick to the next pen |
+| F05 | Direct pressure-sensitive ink, low latency, smoothing without strong lag, large documents | Core `predict.rs`, `stroke_tools.rs`, desktop `pen.rs`, `ink.rs`, `render.rs`; Android `ink/InkPageView.kt` | **Now** analyze/measure; compare raw data, smoothing, prediction and presentation separately; physical acceptance open |
+| F06 | Small colored dot on hover, size matching width/zoom, other tool cursors matching | Desktop cursor in the editor; companion `integration/pen-cursor.ts` as reference | Check contrast/switching off, pressure/zoom and real hover; must not get its own delayed tracking |
+| F07 | Draw and hold with the normal pen, preview before lift, editable shape, one undo | **Android already has** `holdRunnable`, `trySnapShape`, `trySnapPolyline`, `ShapeRecognizer`, `ShapeAssist` | Existing rules **parity first**, do not postpone. Additional configurable time/tolerance, arrow coverage and more recognition afterwards. An immediate lift stays ink; check timer/cancel/negative writing |
+| F08 | Typed text in handwriting style, stays editable/copyable/searchable | Desktop `editor_media.rs`, core `model.rs`; current text editing | Handwriting font, multi-line texts/characters, persistent style and export after parity. No handwriting recognition needed for it; rich text separately optional |
+| F09 | Geometrically editable sketchy shapes; reproducible outline | Core `shapes.rs`, desktop `editor_tools.rs`; Excalidraw as reference | First complete the existing shapes; then persistent style parameters/seed and shared Rust geometry. Zoom/reload must not re-roll the variation |
+| F10 | Type-dependent context bar for ink/image/PDF/shape/text/mixed, groups, transforms, crop/lock/z-order | Core `selection.rs`, `clipboard.rs`, desktop `editor_clipboard.rs`; Android `SelectionBar` | Since 2026-11-09 basis in the core (`selection_bar.rs`): one order for every selection, specific buttons per kind (ink, shape, handwriting, text while writing), mixed only common items, common part on the right, two looks. Open: image (crop), PDF, diagram/table into the model, groups/bindings, Android actions cover, stroke style, snippet. Menus do not collide; cut only after a successful copy |
+| F11 | Straighten a whole handwriting selection together, conservative angle, preview/cancel/one undo | `ink_alignment.rs`, shared lasso bar and UniFFI | Implemented. An ambiguous selection starts at 0°, manual correction remains available. Device comparison with real handwriting open. |
+| F12 | Canvas open to the right/bottom, origin top left, switchable mode/home, visual edge springs | Core `endless.rs`, shared Rust UI and UniFFI | Single endless notebooks and converting a paper page, camera per notebook, "show content", home and access to negative old content implemented. Edge spring and device check open. |
+| F13 | Task sheet/PDF clip, freely combine image/text/ink; preserve originals, crop/rotation and sharpness | Core `assets.rs`, `pdf.rs`, `clip.rs`; Android `TaskPicker`, desktop `editor_media.rs` | Existing task/PDF features first; freely placed clips, OS clipboard/drop and a bounded zoom-dependent render cache. Original and annotations separate |
+| F14 | Switch grid/paper quickly; light/dark; optional full view | Core settings, desktop `render.rs`, `settings_ui.rs` | Android backgrounds/pages first; further display options afterwards. Copilot in the reference image does not justify an AI feature |
+| F15 | Reliable open format, links/embedding, exchange, conflicts and file references | `.kritzel` v1, core `archive.rs`, `merge.rs`, `storage.rs`, `sidecar.rs`; architecture §§5–6 | Keep v1, version new attributes/preserve unknown data; links/export according to the existing model. Excalidraw/Obsidian import optional; no vault requirement |
+| F16 | Freely positionable contents; "card" not yet clearly defined | Existing `Element` types and library cards | Do not invent a new card/minimap type; specify the special meaning when implementing |
+| F17 | Keyboard/touch, palm rules, focus/tab/window switching, consistent undo, load cases | Desktop `pen.rs`, editor/split tests; Android gestures | Throughout: one completion per gesture, old timers/jobs do not change another document; device and error checks remain necessary |
+| F18 | Extensible tools, styles and actions; one scene/history/render basis | `kritzel-core` + UniFFI/WASM + shared egui UI, engine planned | Pure rules/contracts in Rust; no second Kotlin/TS geometry. A scripting runtime is not decided by the wish |
+| F19 | Linked subject folders, each with its own physical storage location | User feedback 2026-11-06 | Desktop: link and switch storage locations in the library, freely named subfolder per subject. File paths validated and configuration stored persistently. Browser folder access follows with the browser host. |
+| F20 | Switchable OneNote view with subject folder choice, notebook tabs, tab groups and one ribbon | User feedback 2026-11-06/07, OneNote reference images | The previous switch is under **Settings → Appearance**. The new window header and the ribbon are planned after the ongoing bug fixes and the porting. |
+| F21 | Linked files as editable objects in the endless notebook, XLSX and CSV first | User feedback on linked tables in the subject folder | After the ongoing feature porting. Cell editing writes back into the same source file. Further table formats and code snippets follow separately. |
+
+## F19 and F20 after the user feedback of 2026-11-06
+
+1. **Link storage locations.** A subject like "Mathe" points to a freely chosen folder. Inside it the user sets the name of the
+   subfolder for `.kritzel` files, e.g. `00_Kritzel` or `01_Notizen`. Another subject folder can be in a completely different
+   place. Existing libraries in `_data` stay accessible. Creating, opening, autosave and trash must use the same assigned storage
+   location. Temporarily missing folders stay linked. The app shows the error instead of creating an empty notebook in the wrong
+   place.
+2. **One title row like in a browser.** The subject folder switcher stays fixed on the left. Next to it are the tabs of the
+   chosen storage location, named after their notebook titles, e.g. "Woche 1" and "Woche 2". Users can combine tabs into
+   groups. On the desktop the window buttons sit in the same row. When switching, page and camera are restored per notebook.
+   The tab identity also includes the storage location.
+3. **One ribbon.** Pens and context-dependent functions share the row directly below the tabs. Hand tool, endless page
+   navigation and paper page options get unique places and labels. Both views use the same editor commands and the same
+   notebook format.
+4. **Check window functions.** Accept moving, maximizing, minimizing, closing, snap and scaling separately under Windows and
+   Linux/Wayland. In the browser the title row is drawn inside the app.
+
+Order for this pass: finish the current input, endless page and porting work, then F19 first and F20 on top of it. The
+interaction reference was a set of OneNote screenshots (kept locally, not published).
+
+**First F20 state of 2026-11-07.** The alternative view uses the same tool and favorite commands. The tabs belong to the active
+subject storage location and remain available during the app session. When switching, the active notebook is saved together
+with a notebook possibly open alongside. On activation, the tab reads the current file state and restores the remembered page
+and camera. Undo history and the parallel view belong to the open editor and are rebuilt on a tab switch.
+
+### F20: decision of 2026-11-07: concept A with pill tabs
+
+In the [clickable prototype](referenzen/Wunschlayout_Mocku_zum_testen/Prototyp_Oberflaeche.html) **concept A** was chosen. The
+tabs are shown as **pills**. Concept C with permanently visible pens was the second choice and is not built. Planned features
+stay visible but greyed out. Tapping one says what is still missing.
+
+- **Header bar, 40 pt:** on the left the subject with storage locations, library and new notebooks. Next to it the notebooks of
+  the storage location as pills, subfolders as tab groups. Then `▾` for the overflow and `+`. On the right the sections
+  **Draw, Insert, Page, Learn**.
+- **Ribbon, 50 pt:** a line in the tab color runs along the top. On the left always undo, redo, hand, lasso and text. On the
+  right always search, second notebook, full view, share and settings. In between, the row shows the chosen section.
+- **Pens like in the concept image:** they hang from the top edge. The selected pen slides down. Tapping again opens the
+  properties with type, color and width. `+` adds a new pen to the palette, dragging sorts. The arrow next to it switches the set.
+- **Narrow windows:** first the rear groups lose their labels. Then pens are shortened, at least three remain, the active one
+  always. Then groups move into `⋯`. Below 900 pt the right-hand commands go there too. Below 640 pt the sections become a picker.
+
+**Implemented on 2026-11-07:** `notebook_tabs.rs` for the header, `editor_ribbon.rs` for the ribbon and `pen_art.rs` for the
+pens. The paper background per page now comes from the core (`page_template.rs`). Checked headless with click tests on pens,
+eraser and sections. Windowless GPU captures are produced by `cargo test -p kritzel-desktop --lib snapshots -- --ignored` into
+`target/onenote-qa/`. Open: window buttons in the header bar with its own title bar, tab management (rename, color, move into a
+group), pen names, opacity, profile import and export (F03), the full view (F14) and the device check under Windows and Linux.
+
+### F20: arrangement and many tabs (user wish 2026-11-07)
+
+The layout mockups were a template for experimenting, not a requirement (the images are kept locally; the
+[clickable prototype](referenzen/Wunschlayout_Mocku_zum_testen/Prototyp_Oberflaeche.html) is published).
+
+- Concept 1: notebook, tabs and menu in one row, tools directly below.
+- Concept 2: menu at the top, tools below, notebook and tabs at the bottom directly above the page.
+- Overflow like in OneNote, as an option for many tabs:
+  - Tabs stand in one row as long as they fit. Behind them follow `▾` and `+`.
+  - `▾` opens a list with the last visible tab, all tabs without space and the groups (in the image "Labor" and "Theorie").
+  - If a tab is chosen there, for example "New Section 16", it replaces the last visible tab. That way it is always visible
+    which tab you are in.
+
+The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontally.
+
+## F21 · Linked tables and files in the endless notebook
+
+- Choose a file like `Mathe/Messdaten.xlsx` from the subject folder and embed it as a freely placeable object on the endless
+  surface. The notebook in `Mathe/01 Kritzel/` stores the link, position, size, worksheet and the visible cell range. The file
+  can still be opened separately in Excel or another office application.
+- Read and edit cells directly on the endless surface. On save, Kritzel writes into the linked original file. Make external
+  changes visible on reload. On simultaneous editing, a missing file or expired permission, show the state and keep unsaved
+  changes. Moved sources should be reassignable.
+- XLSX first. Changes must not lose unrelated sheets, formulas and formatting. Add charts as a later stage and store them in
+  the same workbook. CSV should also be directly editable, preserving delimiter, encoding and line endings. Check further open
+  table formats like ODS later.
+- The Rust core manages the file reference, cell changes and conflict rules. The hosts handle file choice, access and safe
+  saving. References within a subject storage location should be resolvable relatively after a joint move. The browser needs
+  its own file access with explicit permission.
+- Code snippets as linked objects are a later, low-priority wish.
+- **As of 2026-11-08:** core `linked_table::Csv` reads UTF-8 CSV (with BOM, `;`/`,`/tab, line breaks in cells), changes cells
+  and writes unchanged lines back byte for byte.
+- **As of 2026-11-08, surface (desktop/new browser):** Einfügen › Tabelle (classic: media menu › Tabelle (CSV) verknüpfen)
+  chooses a CSV and places it at the insertion mark. On the page it is an image element with a `table` link
+  (`linked_table::TableLink`: path, embedded copy `tables/…csv`, width), so that Android and older clients show it as an image.
+  Right-click › "Tabelle bearbeiten" (edit table) opens the cell editor (append rows/columns); saving writes back atomically into
+  the source via a sibling file, detects files changed in the meantime (reload / overwrite anyway) and keeps the edit if the
+  file is locked. "Aus Datei aktualisieren" (update from file) and opening the notebook sync with the source. Without a path
+  (browser) the table stays editable in the notebook.
+- **XLSX since 2026-11-08:** `linked_table::xlsx::Xlsx` reads a sheet (shared and formatted texts, numbers with decimal comma,
+  date and percent formats, 1904 date system) and writes only changed cells into the sheet XML via text replacement. The cell
+  style stays; other sheets, formulas, formats, charts and macros are copied unchanged. Formula cells are locked, Excel
+  recalculates on open (`fullCalcOnLoad`). The worksheet can be chosen in the editor; the link remembers it.
+- **Editing directly on the surface since 2026-11-08 (user correction):** no separate window any more. Tapping/clicking a
+  selected table, typing into it with the text tool or right-click › "Tabelle bearbeiten" opens the cell directly on the page
+  (`editor_table_inline.rs`, layout from `linked_table::layout`, congruent with the image). Tab/Shift+Tab, Enter and arrows
+  switch cells, Enter in the last row and "+" on the right/bottom append rows and columns, Esc or tapping next to it ends. Every
+  cell left is written into the source file immediately (with conflict detection); on ending, one undo step is created.
+  Einfügen › Tabelle offers "Neue Excel-Tabelle …" and "Neue CSV-Tabelle …" (new Excel/CSV table; location in the notebook
+  folder, `xlsx::blank`, `Csv::blank`). Tables are scaled but not rotated or distorted. The list view remains for large tables
+  (right-click › "Alle Zeilen in Liste …").
+- **Charts from tables since 2026-11-08:** while editing, mark a range (drag over cells, Shift+click or Shift+arrows) and choose
+  line, columns, scatter or pie in the bar above the table; without a selection the whole table. Also right-click on a table ›
+  "Diagramm aus Tabelle" (chart from table). Read like Excel: the first column is the labels (as numbers for scatter/line with
+  numbers), further columns are series, a text row at the top names them. The chart sits to the right of or below the table, is
+  redrawn on every table change (core `chart`), can be changed to another type via right-click and scaled, not rotated. Open:
+  axis titles, chart title, changing the range afterwards, writing the chart into the Excel workbook.
+- **Relative paths since 2026-11-08:** the link additionally stores `rel`, the path relative to the notebook folder
+  (`linked_table::relative_path`, `source_candidates`). If the absolute path is gone (other device, storage location moved), the
+  host uses the relative one. Example notebook: `claude/beispiele/tabellen-diagramme/`.
+  Open: choose a cell range, displayed number formats beyond date/percent, relative paths within the subject storage location,
+  editing directly on the surface instead of in the dialog, ODS, Android binding via UniFFI.
+
+## Corrections and limits from the feedback
+
+- Early suggestions with horizontal pen scrolling or restoring old shape styles are obsolete.
+- Changes in the existing properties menu should reliably reach the active profile; editing selected old objects must not
+  accidentally overwrite the profile.
+- Profile name/color/type are not hard-wired slots; quick changes must not get lost against each other.
+- Navigation springs are a view transform, not a displacement of all strokes or a document migration.
+- Hold needs a real timer without new movement events and protection against late results.
+- Handwriting style for text, geometric recognition and OCR are separate features.
+- Partial erasing and paper lines are partly "optional" in the old package, but already exist in Kritzel; Android parity is not
+  downgraded by that old classification.
+
+## Acceptance and open meanings
+
+The 16 concrete acceptance cases of the original feature package (section 21) are merged with parity cases during
+implementation. No imported checkbox counts as passed. 10,000 strokes/200,000 samples and 30 PDF pages are proposed load cases,
+not a performance promise. 90 % shape recognition or below 1 % false triggers are earlier planning goals, not measurement
+results.
+
+OCR, semantic/formula recognition beyond geometry, mixed rich text, textures, Excalidraw/Obsidian import and a special
+card/minimap type remain optional. Check the origin of original icons, fonts or third-party modules separately before taking
+them over. Technical source paths are in [RESEARCH.md](RESEARCH.md).

@@ -1,0 +1,558 @@
+//! Time and movement limits for touch control of an object.
+use crate::{
+    geom,
+    model::{Element, Image, Shape},
+    selection::{self, Transform},
+    snap::CardinalSnap,
+};
+
+type Point = [f64; 2];
+
+#[derive(Clone, Copy)]
+pub struct ShapeGrip {
+    pub point: Point,
+    kind: GripKind,
+}
+
+#[derive(Clone, Copy)]
+enum GripKind {
+    Endpoint {
+        index: usize,
+        axis: Point,
+    },
+    Frame {
+        axis: Point,
+        anchor: Point,
+        spans: Point,
+    },
+}
+
+fn project([x, y]: Point, [a, b]: Point) -> Point {
+    [a * x + b * y, a * y - b * x]
+}
+
+fn unproject([x, y]: Point, [a, b]: Point) -> Point {
+    [a * x - b * y, b * x + a * y]
+}
+
+pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
+    if !shape.p.iter().all(|v| v.is_finite()) {
+        return vec![];
+    }
+    match shape.k.as_str() {
+        "LINE" | "ARROW" | "DOUBLE_ARROW" => {
+            let axis = geom::primary_shape_axis(shape);
+            return shape
+                .p
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .take(2)
+                .enumerate()
+                .map(|(index, &point)| ShapeGrip {
+                    point,
+                    kind: GripKind::Endpoint { index, axis },
+                })
+                .collect();
+        }
+        "RECT" | "POLY" | "DIAMOND" | "STAR" | "ELLIPSE" => {}
+        k if geom::is_math_shape(k) => {}
+        _ => return vec![],
+    }
+    let axis = if (shape.k == "POLY" && shape.p.len() == 8)
+        || shape.k == "ELLIPSE"
+        || geom::is_math_shape(&shape.k)
+    {
+        geom::primary_shape_axis(shape)
+    } else {
+        [1.0, 0.0]
+    };
+    let outline = geom::shape_points(&shape.k, &shape.p, shape.w);
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+    for &[x, y, _] in outline.as_chunks::<3>().0 {
+        let point = project([x, y], axis);
+        for i in 0..2 {
+            low[i] = low[i].min(point[i]);
+            high[i] = high[i].max(point[i]);
+        }
+    }
+    if (0..2).any(|i| !(high[i] - low[i]).is_finite() || high[i] <= low[i]) {
+        return vec![];
+    }
+    let middle = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
+    [
+        (0, 0),
+        (2, 0),
+        (2, 2),
+        (0, 2),
+        (1, 0),
+        (2, 1),
+        (1, 2),
+        (0, 1),
+    ]
+    .into_iter()
+    .map(|(x, y)| {
+        let xs = [low[0], middle[0], high[0]];
+        let ys = [low[1], middle[1], high[1]];
+        let anchor = [xs[2 - x], ys[2 - y]];
+        let point = [xs[x], ys[y]];
+        ShapeGrip {
+            point: unproject(point, axis),
+            kind: GripKind::Frame {
+                axis,
+                anchor,
+                spans: [point[0] - anchor[0], point[1] - anchor[1]],
+            },
+        }
+    })
+    .collect()
+}
+
+impl ShapeGrip {
+    /// Which end point of a line (0 start, 1 end) is moved with this handle; `None` for frame handles.
+    pub fn endpoint_index(self) -> Option<usize> {
+        match self.kind {
+            GripKind::Endpoint { index, .. } => Some(index),
+            GripKind::Frame { .. } => None,
+        }
+    }
+
+    pub fn direction(self) -> Point {
+        match self.kind {
+            GripKind::Endpoint { axis, .. } => axis,
+            GripKind::Frame { axis, spans, .. } => {
+                unproject(spans.map(|v| if v == 0.0 { 0.0 } else { v.signum() }), axis)
+            }
+        }
+    }
+
+    pub fn resize(self, shape: &Shape, delta: Point, min_size: f64) -> Option<Shape> {
+        if !delta.iter().all(|v| v.is_finite()) || !min_size.is_finite() || min_size <= 0.0 {
+            return None;
+        }
+        if delta[0].hypot(delta[1]) < min_size / 4.0 {
+            return Some(shape.clone());
+        }
+        let mut resized = shape.clone();
+        match self.kind {
+            GripKind::Endpoint { index, .. } => {
+                let point = resized.p.get_mut(2 * index..2 * index + 2)?;
+                point[0] += delta[0];
+                point[1] += delta[1];
+            }
+            GripKind::Frame {
+                axis,
+                anchor,
+                spans,
+            } => {
+                let delta = project(delta, axis);
+                let scale = std::array::from_fn::<_, 2, _>(|i| {
+                    if spans[i] == 0.0 {
+                        1.0
+                    } else {
+                        (1.0 + delta[i] / spans[i])
+                            .clamp((min_size / spans[i].abs()).min(1.0), 100.0)
+                    }
+                });
+                for point in resized.p.as_chunks_mut::<2>().0 {
+                    let [x, y] = project(*point, axis);
+                    *point = unproject(
+                        [
+                            anchor[0] + (x - anchor[0]) * scale[0],
+                            anchor[1] + (y - anchor[1]) * scale[1],
+                        ],
+                        axis,
+                    );
+                }
+            }
+        }
+        resized.p.iter().all(|v| v.is_finite()).then_some(resized)
+    }
+}
+
+pub struct ShapePinch {
+    start: Point,
+    scale: f64,
+    angle: f64,
+    rotated: bool,
+    snap: CardinalSnap,
+}
+
+impl ShapePinch {
+    pub fn new(start: Point) -> Self {
+        Self {
+            start,
+            scale: 1.0,
+            angle: 0.0,
+            rotated: false,
+            snap: CardinalSnap::default(),
+        }
+    }
+
+    pub fn preview(
+        &mut self,
+        shape: &Shape,
+        center: Point,
+        scale_delta: f64,
+        angle_delta: f64,
+    ) -> Option<Shape> {
+        if !center.iter().all(|v| v.is_finite())
+            || !scale_delta.is_finite()
+            || scale_delta <= 0.0
+            || !angle_delta.is_finite()
+        {
+            return None;
+        }
+        self.scale = (self.scale * scale_delta).clamp(0.05, 20.0);
+        self.angle = (self.angle + angle_delta) % std::f64::consts::TAU;
+        self.rotated |= self.angle.abs() >= 2_f64.to_radians();
+        let [x, y] = geom::primary_shape_axis(shape);
+        let heading = y.atan2(x) + self.angle;
+        let angle = if self.rotated {
+            self.snap
+                .target(heading)
+                .map_or(self.angle, |target| self.angle + (target - heading))
+        } else {
+            self.angle
+        };
+        let transform = Transform {
+            anchor_x: self.start[0],
+            anchor_y: self.start[1],
+            dx: center[0] - self.start[0],
+            dy: center[1] - self.start[1],
+            scale: self.scale,
+            degrees: angle.to_degrees(),
+        };
+        let Element::Shape(mut preview) =
+            selection::transform(&Element::Shape(shape.clone()), transform).ok()?
+        else {
+            return None;
+        };
+        preview.w = shape.w;
+        Some(preview)
+    }
+}
+
+/// Handle of a single image, as for shapes: corners scale with a fixed aspect ratio, edge midpoints
+/// stretch. The handles follow the image's rotation; the opposite corner or edge stays in place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageGrip {
+    pub point: Point,
+    /// Position in the unrotated image: -1 left/top, 0 center, 1 right/bottom.
+    pub sx: i8,
+    pub sy: i8,
+}
+
+pub fn image_grips(image: &Image) -> Vec<ImageGrip> {
+    let (cx, cy) = (image.x + image.w / 2.0, image.y + image.h / 2.0);
+    let turn = geom::rotation(cx, cy, image.rotation().to_degrees());
+    let mut grips = Vec::with_capacity(8);
+    for (sx, sy) in [
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+    ] {
+        // Tables only at the corners: stretching would distort the text.
+        if crate::linked_table::keeps_shape(image) && (sx == 0 || sy == 0) {
+            continue;
+        }
+        let (x, y) = turn(
+            cx + f64::from(sx) * image.w / 2.0,
+            cy + f64::from(sy) * image.h / 2.0,
+        );
+        grips.push(ImageGrip {
+            point: [x, y],
+            sx,
+            sy,
+        });
+    }
+    grips
+}
+
+impl ImageGrip {
+    /// The image when this handle is dragged to `point`; `min` is the smallest edge length.
+    pub fn resize(self, base: &Image, point: Point, min: f64) -> Option<Image> {
+        if !point.iter().all(|v| v.is_finite()) || base.w <= 0.0 || base.h <= 0.0 {
+            return None;
+        }
+        let rot = base.rotation();
+        let (cx, cy) = (base.x + base.w / 2.0, base.y + base.h / 2.0);
+        // In image coordinates (unrotated, origin at the center).
+        let (lx, ly) = geom::rotation(0.0, 0.0, -rot.to_degrees())(point[0] - cx, point[1] - cy);
+        let (hw, hh) = (base.w / 2.0, base.h / 2.0);
+        let (sx, sy) = (f64::from(self.sx), f64::from(self.sy));
+        let (mut w, mut h) = (base.w, base.h);
+        if self.sx != 0 && self.sy != 0 {
+            // Corner: along the diagonal from the fixed corner, the aspect ratio stays.
+            let (fx, fy) = (-sx * hw, -sy * hh);
+            let (dx, dy) = (sx * base.w, sy * base.h);
+            let f = (((lx - fx) * dx + (ly - fy) * dy) / (dx * dx + dy * dy))
+                .max(min / base.w.min(base.h));
+            w = base.w * f;
+            h = base.h * f;
+        } else if self.sx != 0 {
+            w = ((lx + sx * hw) * sx).max(min);
+        } else {
+            h = ((ly + sy * hh) * sy).max(min);
+        }
+        // New center such that the opposite edge stays in place.
+        let mx = if self.sx == 0 {
+            0.0
+        } else {
+            -sx * hw + sx * w / 2.0
+        };
+        let my = if self.sy == 0 {
+            0.0
+        } else {
+            -sy * hh + sy * h / 2.0
+        };
+        let (ox, oy) = geom::rotation(0.0, 0.0, rot.to_degrees())(mx, my);
+        let mut image = base.clone();
+        image.w = (w * 100.0).round() / 100.0;
+        image.h = (h * 100.0).round() / 100.0;
+        image.x = ((cx + ox - image.w / 2.0) * 100.0).round() / 100.0;
+        image.y = ((cy + oy - image.h / 2.0) * 100.0).round() / 100.0;
+        Some(image)
+    }
+}
+
+/// Two fingers on any selection (images, strokes, text, several objects): the same gesture as
+/// [`ShapePinch`], as a transform of the whole selection. Rotation snaps to multiples of 90°.
+#[derive(Clone, Debug)]
+pub struct SelectionPinch {
+    start: Point,
+    /// Own orientation of the selection (a single image), against which snapping is measured.
+    base: f64,
+    scale: f64,
+    angle: f64,
+    rotated: bool,
+    snap: CardinalSnap,
+}
+
+impl SelectionPinch {
+    /// `start` is the finger center in page coordinates, relative to the position before an already running move.
+    pub fn new(start: Point) -> Self {
+        Self::with_base(start, 0.0)
+    }
+
+    /// Like [`Self::new`], but snaps the orientation `base + rotation` to multiples of 90°
+    /// (see `selection::own_rotation`): an image that is already slanted lands at 0°, 90° … instead of slanted.
+    pub fn with_base(start: Point, base: f64) -> Self {
+        Self {
+            start,
+            base: if base.is_finite() { base } else { 0.0 },
+            scale: 1.0,
+            angle: 0.0,
+            rotated: false,
+            snap: CardinalSnap::default(),
+        }
+    }
+
+    /// Takes the change of an image and returns the transform since the start of the gesture.
+    pub fn update(
+        &mut self,
+        center: Point,
+        scale_delta: f64,
+        angle_delta: f64,
+    ) -> Option<Transform> {
+        if !center.iter().all(|v| v.is_finite())
+            || !scale_delta.is_finite()
+            || scale_delta <= 0.0
+            || !angle_delta.is_finite()
+        {
+            return None;
+        }
+        self.scale = (self.scale * scale_delta).clamp(0.05, 20.0);
+        self.angle = (self.angle + angle_delta) % std::f64::consts::TAU;
+        self.rotated |= self.angle.abs() >= 2_f64.to_radians();
+        let angle = if self.rotated {
+            self.snap
+                .target(self.base + self.angle)
+                .map_or(self.angle, |heading| heading - self.base)
+        } else {
+            0.0
+        };
+        Some(Transform {
+            anchor_x: self.start[0],
+            anchor_y: self.start[1],
+            dx: center[0] - self.start[0],
+            dy: center[1] - self.start[1],
+            scale: self.scale,
+            degrees: angle.to_degrees(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GestureState {
+    Tap,
+    Drag,
+    Context,
+}
+
+pub struct ObjectTouch {
+    start: [f64; 2],
+    deadline: u64,
+    state: GestureState,
+}
+
+impl ObjectTouch {
+    pub fn new(now_ms: u64, x: f64, y: f64) -> Self {
+        Self {
+            start: [x, y],
+            deadline: now_ms.saturating_add(500),
+            state: GestureState::Tap,
+        }
+    }
+
+    pub fn moved(&mut self, x: f64, y: f64) -> GestureState {
+        if self.state == GestureState::Tap && (x - self.start[0]).hypot(y - self.start[1]) >= 8.0 {
+            self.state = GestureState::Drag;
+        }
+        self.state
+    }
+
+    pub fn tick(&mut self, now_ms: u64) -> bool {
+        if self.deadline().is_some_and(|deadline| now_ms >= deadline) {
+            self.state = GestureState::Context;
+            return true;
+        }
+        false
+    }
+
+    pub fn deadline(&self) -> Option<u64> {
+        (self.state == GestureState::Tap).then_some(self.deadline)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinch_snaps_the_heading_of_a_tilted_image_not_the_turn() {
+        let base = 7_f64.to_radians();
+        let mut pinch = SelectionPinch::with_base([0.0, 0.0], base);
+        // Rotated 80° further: orientation 87°, snaps to 90°, so an 83° change.
+        let tf = pinch.update([0.0, 0.0], 1.0, 80_f64.to_radians()).unwrap();
+        assert!((tf.degrees - 83.0).abs() < 1e-6, "{}", tf.degrees);
+        // Small change of −5°: orientation 2°, snaps to 0°.
+        let mut pinch = SelectionPinch::with_base([0.0, 0.0], base);
+        let tf = pinch
+            .update([0.0, 0.0], 1.0, (-5_f64).to_radians())
+            .unwrap();
+        assert!((tf.degrees + 7.0).abs() < 1e-6, "{}", tf.degrees);
+        // Without its own orientation, as before.
+        let mut pinch = SelectionPinch::new([0.0, 0.0]);
+        let tf = pinch.update([0.0, 0.0], 1.0, 88_f64.to_radians()).unwrap();
+        assert!((tf.degrees - 90.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pinch_snaps_the_shape_heading_and_releases_past_the_snap_band() {
+        let Element::Shape(shape) = crate::shapes::shape_from_drag(
+            "LINE",
+            (0., 0.),
+            (100., 20.),
+            "line",
+            "BALLPOINT",
+            -1,
+            2.,
+        )
+        .unwrap() else {
+            unreachable!()
+        };
+        let mut pinch = ShapePinch::new([0., 0.]);
+        assert_eq!(pinch.preview(&shape, [0., 0.], 1., 0.).unwrap().p, shape.p);
+        let aim = std::f64::consts::FRAC_PI_2 - 0.2_f64.atan();
+        for delta in [aim - 4_f64.to_radians(), 10_f64.to_radians()] {
+            let preview = pinch.preview(&shape, [0., 0.], 1., delta).unwrap();
+            assert_eq!(preview.p[2], 0.);
+        }
+        let preview = pinch
+            .preview(&shape, [0., 0.], 1., 3_f64.to_radians())
+            .unwrap();
+        assert!(preview.p[2] < -10.);
+    }
+
+    #[test]
+    fn slight_motion_allows_hold_and_drag_cancels_it() {
+        let mut hold = ObjectTouch::new(100, 10.0, 20.0);
+        assert_eq!(hold.moved(13.0, 22.0), GestureState::Tap);
+        assert!(!hold.tick(599));
+        assert!(hold.tick(600));
+        assert_eq!(hold.moved(80.0, 80.0), GestureState::Context);
+        assert!(!hold.tick(1000));
+        let mut drag = ObjectTouch::new(100, 10.0, 20.0);
+        assert_eq!(drag.moved(18.0, 20.0), GestureState::Drag);
+        assert!(drag.deadline().is_none());
+        assert!(!drag.tick(1000));
+    }
+
+    #[test]
+    fn two_fingers_turn_scale_and_move_a_whole_selection() {
+        let mut pinch = SelectionPinch::new([100.0, 100.0]);
+        let tf = pinch
+            .update([110.0, 100.0], 2.0, 0.5_f64.to_radians())
+            .unwrap();
+        assert_eq!(
+            (tf.scale, tf.degrees, tf.dx),
+            (2.0, 0.0, 10.0),
+            "kleine Drehung zählt noch nicht"
+        );
+        let tf = pinch
+            .update([110.0, 100.0], 1.0, 40_f64.to_radians())
+            .unwrap();
+        assert!((tf.degrees - 40.5).abs() < 1e-9);
+        let tf = pinch
+            .update([110.0, 100.0], 1.0, 47_f64.to_radians())
+            .unwrap();
+        assert!((tf.degrees - 90.0).abs() < 1e-9, "rastet bei 90° ein");
+        let (x, y) = tf.point(150.0, 100.0);
+        assert!((x - 110.0).abs() < 1e-9 && (y - 200.0).abs() < 1e-9);
+        assert!(pinch.update([f64::NAN, 0.0], 1.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn image_grips_keep_the_opposite_edge_also_when_turned() {
+        let mut image: Image = serde_json::from_value(serde_json::json!(
+            {"id":"b","file":"b.png","x":100,"y":100,"w":200,"h":100}
+        ))
+        .unwrap();
+        let grips = image_grips(&image);
+        assert_eq!(grips.len(), 8);
+        // Stretch the right edge: the left one stays in place.
+        let right = grips.iter().find(|g| (g.sx, g.sy) == (1, 0)).unwrap();
+        let wide = right.resize(&image, [400.0, 170.0], 8.0).unwrap();
+        assert_eq!(
+            (wide.x, wide.y, wide.w, wide.h),
+            (100.0, 100.0, 300.0, 100.0)
+        );
+        // Bottom right corner: the aspect ratio stays, the top left stays in place.
+        let corner = grips.iter().find(|g| (g.sx, g.sy) == (1, 1)).unwrap();
+        let big = corner.resize(&image, [500.0, 300.0], 8.0).unwrap();
+        assert_eq!((big.x, big.y, big.w, big.h), (100.0, 100.0, 400.0, 200.0));
+        // Rotated by 90°: the right handle is now at the bottom and stretches downward.
+        image.set_rotation(std::f64::consts::FRAC_PI_2);
+        let grips = image_grips(&image);
+        let right = grips.iter().find(|g| (g.sx, g.sy) == (1, 0)).unwrap();
+        assert!((right.point[0] - 200.0).abs() < 1e-3 && (right.point[1] - 250.0).abs() < 1e-3);
+        let long = right.resize(&image, [200.0, 350.0], 8.0).unwrap();
+        assert!((long.w - 300.0).abs() < 0.02 && (long.h - 100.0).abs() < 0.02);
+        let top = image_grips(&long)
+            .into_iter()
+            .find(|g| (g.sx, g.sy) == (-1, 0))
+            .unwrap();
+        assert!(
+            (top.point[1] - 50.0).abs() < 0.05,
+            "obere Kante bleibt: {:?}",
+            top.point
+        );
+    }
+}

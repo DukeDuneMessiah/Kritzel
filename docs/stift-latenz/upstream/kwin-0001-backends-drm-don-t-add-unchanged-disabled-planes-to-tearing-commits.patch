@@ -1,0 +1,39 @@
+From 2d5f90a71e832f9ee7f5d85a856d848510c7523a Mon Sep 17 00:00:00 2001
+From: nick <noreply@github.clm>
+Date: Sun, 15 Nov 2026 00:58:35 +0100
+Subject: [PATCH] backends/drm: don't add unchanged disabled planes to tearing
+ commits
+
+i915 rejects an async flip as soon as the atomic commit contains a plane that
+can't do async flips, even if that plane is disabled and stays disabled. As we
+add all planes of the pipeline to every commit, tearing never worked on Intel
+with atomic modesetting, and we always fell back to VSync:
+
+[drm:intel_atomic_check [i915]] [PLANE:66:plane 2A] async flip not supported
+[drm:drm_atomic_check_only.cold] atomic driver check for ... failed: -22
+
+Leave planes that are already disabled out of the commit when tearing.
+---
+ src/backends/drm/drm_pipeline.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/backends/drm/drm_pipeline.cpp b/src/backends/drm/drm_pipeline.cpp
+index 3a69f8d..a0ec3e0 100644
+--- a/src/backends/drm/drm_pipeline.cpp
++++ b/src/backends/drm/drm_pipeline.cpp
+@@ -248,6 +248,12 @@ static const std::map<YUVMatrixCoefficients, DrmPlane::ColorEncoding> s_coeffici
+ std::expected<void, OutputError> DrmPipeline::prepareAtomicPlane(DrmAtomicCommit *commit, DrmPlane *plane, DrmPipelineLayer *layer, const std::shared_ptr<OutputFrame> &frame)
+ {
+     if (!layer->isEnabled()) {
++        const bool tearing = m_pending.presentationMode == PresentationMode::Async || m_pending.presentationMode == PresentationMode::AdaptiveAsync;
++        if (tearing && !plane->currentBuffer()) {
++            // i915 rejects async flips if the commit contains a plane that can't do
++            // them, even if that plane is disabled and stays disabled
++            return {};
++        }
+         plane->disable(commit);
+         return {};
+     }
+-- 
+2.56.1
+
