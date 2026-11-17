@@ -34,3 +34,8 @@ local.properties
 !/trainingsdaten/**/.gitkeep
 /docs/stift-latenz/*.log
 /docs/stift-latenz/trace-*.csv
+
+# Local Claude/agent files (settings, plans) never get committed
+/.claude/
+CLAUDE.local.md
+*.plan.local.md
