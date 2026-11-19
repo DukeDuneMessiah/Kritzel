@@ -56,12 +56,12 @@ impl App {
         };
         let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_new_folder"), |ui| {
             ui.set_width(360.0);
-            ui.heading(title);
+            ui.heading(crate::i18n::tx(&title));
             ui.add_space(8.0);
-            ui.label("Name (Unterordner mit /)");
+            ui.label(crate::i18n::t("Name (Unterordner mit /)"));
             let field = ui.add(
                 egui::TextEdit::singleline(&mut dialog.name)
-                    .hint_text("z. B. Mathe")
+                    .hint_text(crate::i18n::t("z. B. Mathe"))
                     .desired_width(f32::INFINITY),
             );
             if !dialog.focused {
@@ -80,9 +80,12 @@ impl App {
                 None if dialog.parent.is_empty() => "Standardfarbe".into(),
                 None => "wie Oberordner".into(),
             };
-            ui.label(egui::RichText::new(format!("Farbe: {color_name}")).color(th.muted));
+            ui.label(
+                egui::RichText::new(crate::i18n::trs(format!("Farbe: {color_name}")))
+                    .color(th.muted),
+            );
             ui.horizontal(|ui| {
-                let auto = ui.selectable_label(dialog.color.is_none(), "Auto");
+                let auto = ui.selectable_label(dialog.color.is_none(), crate::i18n::t("Auto"));
                 if auto.clicked() {
                     dialog.color = None;
                 }
@@ -102,18 +105,18 @@ impl App {
             });
             if let Some(error) = &dialog.error {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(error).color(th.err));
+                ui.label(egui::RichText::new(crate::i18n::tx(error)).color(th.err));
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let empty = kritzel_core::library::normalize_folder(&dialog.name).is_empty();
                 if ui
-                    .add_enabled(!empty, egui::Button::new("Anlegen"))
+                    .add_enabled(!empty, egui::Button::new(crate::i18n::t("Anlegen")))
                     .clicked()
                 {
                     create = true;
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     cancel = true;
                 }
             });

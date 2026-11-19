@@ -589,10 +589,10 @@ impl Split {
         if pdf.is_some() {
             egui::Popup::menu(&resp).app_menu().show(|ui| {
                 if ui
-                    .button("Als Kritzel-Heft in der Ablage speichern")
-                    .on_hover_text(
+                    .button(crate::i18n::t("Als Kritzel-Heft in der Ablage speichern"))
+                    .on_hover_text(crate::i18n::t(
                         "Kopie mit allen Notizen; die PDF bleibt unverändert, wo sie ist.",
-                    )
+                    ))
                     .clicked()
                 {
                     act = Some(PdfBadgeAction::ToNotebook);
@@ -600,7 +600,7 @@ impl Split {
                 if ui
                     .add_enabled(
                         ed.dirty,
-                        egui::Button::new("Ungespeicherte Notizen verwerfen"),
+                        egui::Button::new(crate::i18n::t("Ungespeicherte Notizen verwerfen")),
                     )
                     .clicked()
                 {
@@ -615,7 +615,7 @@ impl Split {
     fn show_tab(&self, ui: &mut Ui, tab: Rect, th: &Theme, icons: &mut Icons) -> bool {
         let resp = ui
             .interact(tab, ui.scope_id().with("split_show"), Sense::click())
-            .on_hover_text("Zweites Heft einblenden");
+            .on_hover_text(crate::i18n::t("Zweites Heft einblenden"));
         let p = ui.painter();
         p.rect_filled(
             tab,

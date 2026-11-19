@@ -551,14 +551,14 @@ impl Editor {
                     on_color,
                 );
                 ui.label(
-                    egui::RichText::new(format!("Kommentar {}", draft.marker.n))
+                    egui::RichText::new(crate::i18n::trs(format!("Kommentar {}", draft.marker.n)))
                         .font(font(17.0, W::Semi))
                         .color(th.ink),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let done = ui.add(
                         egui::Button::new(
-                            egui::RichText::new("Fertig")
+                            egui::RichText::new(crate::i18n::t("Fertig"))
                                 .font(font(15.0, W::Semi))
                                 .color(th.onacc),
                         )
@@ -572,7 +572,7 @@ impl Editor {
                     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
                     icons.paint(ui.painter(), r.center(), 24.0, "mi_Delete", th.ink);
                     if resp
-                        .on_hover_text("Kommentar löschen")
+                        .on_hover_text(crate::i18n::t("Kommentar löschen"))
                         .clicked()
                     {
                         result = Some(if draft.original.is_some() {
@@ -593,7 +593,7 @@ impl Editor {
                         "m_undo",
                         if can_undo { th.ink } else { th.ink.gamma_multiply(0.35) },
                     );
-                    if can_undo && resp.on_hover_text("Rückgängig").clicked() {
+                    if can_undo && resp.on_hover_text(crate::i18n::t("Rückgängig")).clicked() {
                         draft.ink.do_undo();
                     }
                 });
@@ -606,7 +606,7 @@ impl Editor {
                 .show(ui, |ui| {
                     ui.add(
                         egui::TextEdit::multiline(&mut draft.text)
-                            .hint_text("Text (optional)")
+                            .hint_text(crate::i18n::t("Text (optional)"))
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
                             .frame(egui::Frame::NONE)
@@ -616,7 +616,7 @@ impl Editor {
             // Color of the marker
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Farbe")
+                    egui::RichText::new(crate::i18n::t("Farbe"))
                         .font(font(15.0, W::Semi))
                         .color(th.ink),
                 );
@@ -674,7 +674,7 @@ impl Editor {
                     ui.painter().rect_filled(chip, CornerRadius::same(14), th.hover());
                 }
                 icons.paint(ui.painter(), r.center(), 26.0, "g_erase", if on { th.acc } else { th.ink });
-                if resp.on_hover_text("Radierer").clicked() {
+                if resp.on_hover_text(crate::i18n::t("Radierer")).clicked() {
                     draft.ink.select_tool(Tool::Eraser);
                 }
             });
@@ -723,7 +723,7 @@ impl Editor {
             }
             ui.label(
                 egui::RichText::new(
-                    "Schreibe mit dem Stift auf das Blatt. Das Symbol bleibt auf der Seite, ein Tipp darauf öffnet den Kommentar wieder.",
+                    crate::i18n::t("Schreibe mit dem Stift auf das Blatt. Das Symbol bleibt auf der Seite, ein Tipp darauf öffnet den Kommentar wieder."),
                 )
                 .font(font(13.0, W::Regular))
                 .color(th.muted),
@@ -732,11 +732,11 @@ impl Editor {
             // (back/swipe closes and saves, moving is done with the lasso).
             if !cfg!(target_os = "android") {
                 ui.horizontal(|ui| {
-                    if ui.button("Abbrechen").clicked() {
+                    if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                         result = Some(Finish::Cancel);
                     }
                     if ui
-                        .add_enabled(draft.original.is_some(), egui::Button::new("Verschieben"))
+                        .add_enabled(draft.original.is_some(), egui::Button::new(crate::i18n::t("Verschieben")))
                         .clicked()
                     {
                         result = Some(Finish::Move);

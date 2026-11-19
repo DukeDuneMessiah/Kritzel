@@ -389,7 +389,7 @@ impl Editor {
                         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new("Seitenaufteilung")
+                                egui::RichText::new(crate::i18n::t("Seitenaufteilung"))
                                     .font(font(14.0, W::Semi))
                                     .color(th.ink),
                             );
@@ -406,7 +406,7 @@ impl Editor {
                         ui.horizontal_wrapped(|ui| {
                             for paper in Paper::ALL {
                                 if ui
-                                    .selectable_label(layout.paper == paper, paper.label())
+                                    .selectable_label(layout.paper == paper, crate::i18n::tx(paper.label()))
                                     .clicked()
                                     && layout.paper != paper
                                 {
@@ -417,7 +417,7 @@ impl Editor {
                             ui.separator();
                             for (landscape, label) in [(false, "Hoch"), (true, "Quer")] {
                                 if ui
-                                    .selectable_label(layout.landscape == landscape, label)
+                                    .selectable_label(layout.landscape == landscape, crate::i18n::tx(label))
                                     .clicked()
                                     && layout.landscape != landscape
                                 {
@@ -433,8 +433,8 @@ impl Editor {
                                     Fit::OnePage => "Alles verkleinert auf ein Blatt",
                                 };
                                 if ui
-                                    .selectable_label(layout.fit == fit, fit.label())
-                                    .on_hover_text(tip)
+                                    .selectable_label(layout.fit == fit, crate::i18n::tx(fit.label()))
+                                    .on_hover_text(crate::i18n::tx(tip))
                                     .clicked()
                                     && layout.fit != fit
                                 {
@@ -445,15 +445,15 @@ impl Editor {
                         });
                         ui.horizontal(|ui| {
                             if ui
-                                .button("Neu anordnen")
-                                .on_hover_text("Rahmen nach den Einstellungen neu verteilen, Umbrüche zwischen den Zeilen")
+                                .button(crate::i18n::t("Neu anordnen"))
+                                .on_hover_text(crate::i18n::t("Rahmen nach den Einstellungen neu verteilen, Umbrüche zwischen den Zeilen"))
                                 .clicked()
                             {
                                 relayout = true;
                             }
                             if ui
-                                .button("+ Seite")
-                                .on_hover_text("Einen Rahmen in Originalgrösse in der Mitte des Fensters")
+                                .button(crate::i18n::t("+ Seite"))
+                                .on_hover_text(crate::i18n::t("Einen Rahmen in Originalgrösse in der Mitte des Fensters"))
                                 .clicked()
                             {
                                 add = true;
@@ -462,7 +462,7 @@ impl Editor {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        egui::RichText::new("Exportieren …").color(th.onacc),
+                                        egui::RichText::new(crate::i18n::t("Exportieren …")).color(th.onacc),
                                     )
                                     .fill(th.acc),
                                 )
@@ -470,7 +470,7 @@ impl Editor {
                             {
                                 export = true;
                             }
-                            if ui.button("Fertig").clicked() {
+                            if ui.button(crate::i18n::t("Fertig")).clicked() {
                                 close = true;
                             }
                         });

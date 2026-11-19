@@ -101,8 +101,10 @@ impl Editor {
         };
         let mut cancelled = false;
         let modal = crate::material::modal(ui.ctx(), egui::Id::unique("pdf_clip"), |ui| {
-            ui.heading("PDF-Ausschnitt");
-            ui.label("Ziehe einen Rahmen um den gewünschten Inhalt.");
+            ui.heading(crate::i18n::t("PDF-Ausschnitt"));
+            ui.label(crate::i18n::t(
+                "Ziehe einen Rahmen um den gewünschten Inhalt.",
+            ));
             let available = ui.ctx().content_rect().size();
             let aspect = (draft.source.w / draft.source.h) as f32;
             let height = (available.y * 0.62).min((available.x * 0.8) / aspect);
@@ -136,14 +138,14 @@ impl Editor {
                 painter.rect_stroke(selected, 0.0, Stroke::new(2.0, th.acc), StrokeKind::Inside);
             }
             if let Some(error) = &draft.error {
-                ui.label(error);
+                ui.label(crate::i18n::tx(error));
             }
             ui.add_enabled(
                 draft.pending.is_none(),
                 egui::Checkbox::new(&mut draft.remove_bg, "Weissen Hintergrund freistellen"),
             );
             ui.horizontal(|ui| {
-                cancelled = ui.button("Abbrechen").clicked();
+                cancelled = ui.button(crate::i18n::t("Abbrechen")).clicked();
                 if let Some(bounds) = draft.bounds {
                     let label = if draft.right_source {
                         "Ins linke Heft einfügen"
@@ -155,7 +157,7 @@ impl Editor {
                             draft.pending.is_none()
                                 && draft.start.is_none()
                                 && bounds.is_positive(),
-                            egui::Button::new(label),
+                            egui::Button::new(crate::i18n::tx(label)),
                         )
                         .clicked()
                     {
@@ -168,9 +170,11 @@ impl Editor {
                             draft.pending.is_none()
                                 && draft.start.is_none()
                                 && bounds.is_positive(),
-                            egui::Button::new("Kopieren"),
+                            egui::Button::new(crate::i18n::t("Kopieren")),
                         )
-                        .on_hover_text("In die Zwischenablage, dann an beliebiger Stelle einfügen")
+                        .on_hover_text(crate::i18n::t(
+                            "In die Zwischenablage, dann an beliebiger Stelle einfügen",
+                        ))
                         .clicked()
                     {
                         draft.error = None;

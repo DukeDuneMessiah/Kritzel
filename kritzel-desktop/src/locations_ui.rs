@@ -202,14 +202,14 @@ impl App {
                 ui.set_width(width);
                 crate::material::style_if_android(ui, th);
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                ui.label(egui::RichText::new("Fächer und Ablagen").font(font(21.0, W::Semi)).color(th.ink));
+                ui.label(egui::RichText::new(crate::i18n::t("Fächer und Ablagen")).font(font(21.0, W::Semi)).color(th.ink));
                 let sub = self.cfg.settings.notebook_subfolder.trim().to_string();
                 ui.label(
-                    egui::RichText::new(format!(
+                    egui::RichText::new(crate::i18n::trs(format!(
                         "Jedes Fach ist ein Ordner, z. B. Mathe. Kritzel legt seine Hefte darin im Unterordner „{}“ ab; \
                          PDFs und andere Unterlagen bleiben, wo sie sind.",
                         if sub.is_empty() { "00_Kritzel" } else { &sub }
-                    ))
+                    )))
                     .font(font(13.0, W::Regular))
                     .color(th.muted),
                 );
@@ -258,16 +258,16 @@ impl App {
                             action = Some(Action::Reorder(self.cfg.locations.entries[from].id.clone(), to));
                         }
                         if self.cfg.locations.entries.is_empty() && self.cfg.root.is_none() {
-                            ui.label(egui::RichText::new("Noch kein Fach verknüpft.").color(th.muted));
+                            ui.label(egui::RichText::new(crate::i18n::t("Noch kein Fach verknüpft.")).color(th.muted));
                         }
                     });
                 ui.add_space(4.0);
                 // Subfolder for new subjects (same setting as under Settings › storage location).
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Unterordner für neue Fächer").font(font(13.5, W::Medium)).color(th.ink));
+                    ui.label(egui::RichText::new(crate::i18n::t("Unterordner für neue Fächer")).font(font(13.5, W::Medium)).color(th.ink));
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut self.cfg.settings.notebook_subfolder)
-                            .hint_text("00_Kritzel")
+                            .hint_text(crate::i18n::t("00_Kritzel"))
                             .desired_width(150.0),
                     );
                     if edit.changed() {
@@ -277,7 +277,7 @@ impl App {
                         self.locations_ui.subfolder_dirty = false;
                         if let Err(error) = self.cfg.save() {
                             action = None;
-                            ui.label(egui::RichText::new(error).color(th.err));
+                            ui.label(egui::RichText::new(crate::i18n::tx(&error)).color(th.err));
                         }
                     }
                 });
@@ -285,7 +285,7 @@ impl App {
                     self.cfg.settings.notebook_subfolder.trim(),
                 );
                 if let Err(error) = &valid {
-                    ui.label(egui::RichText::new(error).font(font(12.0, W::Regular)).color(th.err));
+                    ui.label(egui::RichText::new(crate::i18n::tx(error)).font(font(12.0, W::Regular)).color(th.err));
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -293,13 +293,13 @@ impl App {
                         .add_enabled(
                             self.locations_ui.picker.is_none() && valid.is_ok(),
                             egui::Button::new(
-                                egui::RichText::new("+  Fach hinzufügen …").font(font(14.0, W::Semi)).color(th.onacc),
+                                egui::RichText::new(crate::i18n::t("+  Fach hinzufügen …")).font(font(14.0, W::Semi)).color(th.onacc),
                             )
                             .fill(th.acc)
                             .corner_radius(18.0)
                             .min_size(vec2(0.0, 36.0)),
                         )
-                        .on_hover_text("Ordner wählen, z. B. Mathe. Der Unterordner für Hefte wird angelegt.");
+                        .on_hover_text(crate::i18n::t("Ordner wählen, z. B. Mathe. Der Unterordner für Hefte wird angelegt."));
                     if add.clicked() {
                         action = Some(Action::Pick);
                     }
@@ -307,20 +307,20 @@ impl App {
                         .add_enabled(
                             valid.is_ok(),
                             egui::Button::new(
-                                egui::RichText::new("Nextcloud-Ordner …").font(font(14.0, W::Semi)),
+                                egui::RichText::new(crate::i18n::t("Nextcloud-Ordner …")).font(font(14.0, W::Semi)),
                             )
                             .corner_radius(18.0)
                             .min_size(vec2(0.0, 36.0)),
                         )
                         .on_hover_text(
-                            "Ein Fach direkt aus der Nextcloud, ohne Nextcloud-Client (z. B. am Tablet): gleiche Ordner und Dateinamen wie am PC.",
+                            crate::i18n::t("Ein Fach direkt aus der Nextcloud, ohne Nextcloud-Client (z. B. am Tablet): gleiche Ordner und Dateinamen wie am PC."),
                         );
                     if remote.clicked() {
                         action = Some(Action::BrowseRemote);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add(egui::Button::new(egui::RichText::new("Fertig").font(font(14.0, W::Medium))).corner_radius(18.0).min_size(vec2(84.0, 36.0)))
+                            .add(egui::Button::new(egui::RichText::new(crate::i18n::t("Fertig")).font(font(14.0, W::Medium))).corner_radius(18.0).min_size(vec2(84.0, 36.0)))
                             .clicked()
                         {
                             close = true;
@@ -560,7 +560,7 @@ pub(super) fn location_order_handle(
     let drag = ui.interact(rect, ui.scope_id().with((id, index)), egui::Sense::drag());
     drag.dnd_set_drag_payload(LocationDrag(index));
     drag.on_hover_cursor(egui::CursorIcon::Grab)
-        .on_hover_text("Fach verschieben");
+        .on_hover_text(crate::i18n::t("Fach verschieben"));
     for dy in [-4.0, 0.0, 4.0] {
         let pos = rect.center() + vec2(0.0, dy);
         ui.painter().line_segment(
@@ -576,7 +576,7 @@ fn location_order_buttons(ui: &mut egui::Ui, index: usize, count: usize) -> Opti
         ((index + 1 < count).then_some(index + 1), "Nach unten"),
     ] {
         if ui
-            .add_enabled(to.is_some(), egui::Button::new(label))
+            .add_enabled(to.is_some(), egui::Button::new(crate::i18n::tx(label)))
             .clicked()
         {
             return to;
@@ -658,7 +658,7 @@ fn location_card(
                 ui.scope_id().with(("location_more", id)),
                 egui::Sense::click(),
             )
-            .on_hover_text("Mehr");
+            .on_hover_text(crate::i18n::t("Mehr"));
         if more_resp.hovered() {
             ui.painter().circle_filled(more.center(), 16.0, th.line);
         }
@@ -675,10 +675,10 @@ fn location_card(
                 ui.close();
             }
             if ui
-                .button("Verknüpfung lösen")
-                .on_hover_text(
+                .button(crate::i18n::t("Verknüpfung lösen"))
+                .on_hover_text(crate::i18n::t(
                     "Ordner und Hefte bleiben erhalten; Kritzel zeigt das Fach nur nicht mehr an.",
-                )
+                ))
                 .clicked()
             {
                 act = Some(CardAction::Unlink);
@@ -815,14 +815,14 @@ fn remote_browser_ui(
     let mut go_to: Option<String> = None;
     let mut cancel = false;
     ui.label(
-        egui::RichText::new("Nextcloud-Ordner wählen")
+        egui::RichText::new(crate::i18n::t("Nextcloud-Ordner wählen"))
             .font(font(15.0, W::Semi))
             .color(th.ink),
     );
     ui.label(
         egui::RichText::new(
-            "Wähle das Fach, z. B. Physik 2. Kritzel legt eine Kopie des ganzen Ordners (auch PDFs) auf dieses Gerät und \
-             gleicht sie ab; die Hefte liegen darin im Unterordner wie am PC.",
+            crate::i18n::t("Wähle das Fach, z. B. Physik 2. Kritzel legt eine Kopie des ganzen Ordners (auch PDFs) auf dieses Gerät und \
+             gleicht sie ab; die Hefte liegen darin im Unterordner wie am PC."),
         )
         .font(font(12.5, W::Regular))
         .color(th.muted),
@@ -850,15 +850,18 @@ fn remote_browser_ui(
         && let Some(local) = client_local_path(&browser.account.server, &browser.path, client)
     {
         ui.label(
-            egui::RichText::new(format!(
+            egui::RichText::new(crate::i18n::trs(format!(
                 "Dieser Ordner ist auf diesem Gerät schon über den Nextcloud-Client da ({}). Dann besser den lokalen Ordner \
                  als Fach verknüpfen, sonst liegt er doppelt hier.",
                 kritzel_core::file_browser::display_path(&local)
-            ))
+            )))
             .font(font(12.5, W::Regular))
             .color(th.acc),
         );
-        if ui.button("Lokalen Ordner verknüpfen").clicked() {
+        if ui
+            .button(crate::i18n::t("Lokalen Ordner verknüpfen"))
+            .clicked()
+        {
             *action = Some(Action::Link(local));
         }
     }
@@ -867,15 +870,16 @@ fn remote_browser_ui(
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if browser.loading.is_some() {
-                ui.label(egui::RichText::new("Lädt …").color(th.muted));
+                ui.label(egui::RichText::new(crate::i18n::t("Lädt …")).color(th.muted));
             } else if !browser.error.is_empty() {
-                ui.label(egui::RichText::new(&browser.error).color(th.err));
+                ui.label(egui::RichText::new(crate::i18n::tx(&browser.error)).color(th.err));
             } else if browser.folders.is_empty() {
-                ui.label(egui::RichText::new("Keine Unterordner.").color(th.muted));
+                ui.label(egui::RichText::new(crate::i18n::t("Keine Unterordner.")).color(th.muted));
             }
             for name in &browser.folders {
                 let button = egui::Button::new(
-                    egui::RichText::new(format!("{name}  ›")).font(font(14.0, W::Medium)),
+                    egui::RichText::new(crate::i18n::trs(format!("{name}  ›")))
+                        .font(font(14.0, W::Medium)),
                 )
                 .min_size(vec2(ui.available_width(), 34.0));
                 if ui.add(button).clicked() {
@@ -896,14 +900,14 @@ fn remote_browser_ui(
         if ui
             .add_enabled(
                 !browser.path.is_empty(),
-                egui::Button::new("Zurück").corner_radius(18.0),
+                egui::Button::new(crate::i18n::t("Zurück")).corner_radius(18.0),
             )
             .clicked()
         {
             go_to = Some(parent);
         }
         if ui
-            .add(egui::Button::new("Abbrechen").corner_radius(18.0))
+            .add(egui::Button::new(crate::i18n::t("Abbrechen")).corner_radius(18.0))
             .clicked()
         {
             cancel = true;
@@ -913,7 +917,7 @@ fn remote_browser_ui(
                 .add_enabled(
                     !browser.path.is_empty() && browser.loading.is_none(),
                     egui::Button::new(
-                        egui::RichText::new("Diesen Ordner verknüpfen")
+                        egui::RichText::new(crate::i18n::t("Diesen Ordner verknüpfen"))
                             .font(font(14.0, W::Semi))
                             .color(th.onacc),
                     )
@@ -921,9 +925,9 @@ fn remote_browser_ui(
                     .corner_radius(18.0)
                     .min_size(vec2(0.0, 36.0)),
                 )
-                .on_hover_text(
+                .on_hover_text(crate::i18n::t(
                     "Das ganze Konto lässt sich nicht verknüpfen, nur ein Ordner darin.",
-                );
+                ));
             if link.clicked() {
                 *action = Some(Action::LinkRemote(browser.path.clone()));
             }

@@ -63,7 +63,7 @@ impl Editor {
         let label = "Beenden";
         let width = ui
             .painter()
-            .layout_no_wrap(label.to_owned(), font(15.0, W::Semi), th.ink)
+            .layout_no_wrap(crate::i18n::tx(label), font(15.0, W::Semi), th.ink)
             .size()
             .x;
         let r = Rect::from_min_size(
@@ -117,20 +117,23 @@ impl Editor {
         let (mut keep, mut resume, mut discard) = (false, false, false);
         crate::material::modal(ui.ctx(), egui::Id::unique("kritzel_present_end"), |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Präsentation beenden").font(font(17.0, W::Semi)));
+            ui.label(
+                egui::RichText::new(crate::i18n::t("Präsentation beenden"))
+                    .font(font(17.0, W::Semi)),
+            );
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(
-                    "Du hast während der Präsentation gezeichnet. Sollen die Zeichnungen übernommen werden?",
+                    crate::i18n::t("Du hast während der Präsentation gezeichnet. Sollen die Zeichnungen übernommen werden?"),
                 )
                 .color(th.muted),
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                keep = ui.button("Übernehmen").clicked();
-                resume = ui.button("Weiter").clicked();
+                keep = ui.button(crate::i18n::t("Übernehmen")).clicked();
+                resume = ui.button(crate::i18n::t("Weiter")).clicked();
                 discard = ui
-                    .button(egui::RichText::new("Verwerfen").color(th.err))
+                    .button(egui::RichText::new(crate::i18n::t("Verwerfen")).color(th.err))
                     .clicked();
             });
         });

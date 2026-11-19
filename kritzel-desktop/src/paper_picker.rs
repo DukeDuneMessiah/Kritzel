@@ -79,7 +79,10 @@ pub fn show(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2], max_he
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for (color, name) in kritzel_core::endless::PAPER_COLORS {
             let on = choice.paper.unwrap_or(0xFF_FFFF) == color;
-            if swatch(ui, th, color, on).on_hover_text(name).clicked() {
+            if swatch(ui, th, color, on)
+                .on_hover_text(crate::i18n::tx(name))
+                .clicked()
+            {
                 choice.paper = (color != 0xFF_FFFF).then_some(color);
             }
         }
@@ -112,7 +115,7 @@ pub fn show(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2], max_he
 
 fn section(ui: &mut Ui, th: &Theme, text: &str) {
     ui.label(
-        egui::RichText::new(text)
+        egui::RichText::new(crate::i18n::tx(text))
             .font(font(13.0, W::Semi))
             .color(th.muted),
     );
@@ -150,7 +153,7 @@ fn tile(ui: &mut Ui, th: &Theme, choice: &Choice, style: &paper::Style, size: [f
         paper: choice.paper,
     };
     sheet(ui, th, &bg, style.label, on, tile_width(), 12.0)
-        .on_hover_text(style.label)
+        .on_hover_text(crate::i18n::tx(style.label))
         .clicked()
 }
 
@@ -218,11 +221,11 @@ fn spacing_row(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2]) {
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(crate::i18n::trs(format!(
                     "{}: {} mm",
                     spacing.label,
                     format!("{value:.1}").replace('.', ",")
-                ))
+                )))
                 .font(font(14.0, W::Regular))
                 .color(th.ink),
             );

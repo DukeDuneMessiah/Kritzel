@@ -787,8 +787,11 @@ impl Editor {
             if let Some(rotate) = &self.pointer.rotate {
                 let at = view.to_screen(rotate.center.0 as f32, b.t as f32 - 26.0 / view.zoom);
                 let label = format!("{:.0}°", rotate.degrees);
-                let galley =
-                    painter.layout_no_wrap(label, egui::FontId::proportional(12.0), th.onacc);
+                let galley = painter.layout_no_wrap(
+                    crate::i18n::tx(&label),
+                    egui::FontId::proportional(12.0),
+                    th.onacc,
+                );
                 let pill =
                     Rect::from_center_size(at + vec2(0.0, -6.0), galley.size() + vec2(12.0, 6.0));
                 painter.rect_filled(pill, CornerRadius::same(9), th.acc);
@@ -898,7 +901,7 @@ pub(super) fn menu_width<'a>(ui: &Ui, rows: impl IntoIterator<Item = (&'a str, &
 fn row_width(ui: &Ui, label: &str, hint: &str) -> f32 {
     let text = |s: &str, f: egui::FontId| {
         ui.painter()
-            .layout_no_wrap(s.to_owned(), f, Color32::WHITE)
+            .layout_no_wrap(crate::i18n::tx(s), f, Color32::WHITE)
             .size()
             .x
     };
@@ -950,9 +953,9 @@ pub(super) fn quick_row(
             );
             let keys = crate::theme::key_hint(keys);
             let resp = if keys.is_empty() {
-                resp.on_hover_text(label)
+                resp.on_hover_text(crate::i18n::tx(label))
             } else {
-                resp.on_hover_text(format!("{label} ({keys})"))
+                resp.on_hover_text(crate::i18n::trs(format!("{label} ({keys})")))
             };
             if enabled && resp.hovered() {
                 ui.painter()

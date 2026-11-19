@@ -118,7 +118,7 @@ pub(super) fn button(
     paint: impl FnOnce(&egui::Painter, Rect),
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, lk.btn), Sense::click());
-    let resp = resp.on_hover_text(tip);
+    let resp = resp.on_hover_text(crate::i18n::tx(tip));
     if on || (resp.hovered() && ui.is_enabled()) {
         ui.painter().rect_filled(
             rect.shrink(1.0),
@@ -575,13 +575,16 @@ impl Editor {
                     }
                 }
                 egui::Popup::menu(&resp).app_menu().show(|ui| {
-                    ui.label(RichText::new("Füllfarbe").color(th.muted));
+                    ui.label(RichText::new(crate::i18n::t("Füllfarbe")).color(th.muted));
                     ui.horizontal(|ui| {
-                        if line.is_some() && ui.button("Wie Linie").clicked() {
+                        if line.is_some() && ui.button(crate::i18n::t("Wie Linie")).clicked() {
                             command = line.map(|c| Command::FillColor { color: c });
                             ui.close();
                         }
-                        if ui.add_enabled(filled, egui::Button::new("Keine")).clicked() {
+                        if ui
+                            .add_enabled(filled, egui::Button::new(crate::i18n::t("Keine")))
+                            .clicked()
+                        {
                             command = Some(Command::ToggleFill);
                             ui.close();
                         }
@@ -767,7 +770,7 @@ impl Editor {
             }
         }
         egui::Popup::menu(&resp).app_menu().show(|ui| {
-            ui.label(RichText::new("Farbe").color(th.muted));
+            ui.label(RichText::new(crate::i18n::t("Farbe")).color(th.muted));
             for row in colors.chunks(6) {
                 ui.horizontal(|ui| {
                     for &c in row {
@@ -815,7 +818,7 @@ impl Editor {
         let mut command = None;
         let steps: &[f64] = if marker { &MARKER_STEPS } else { &PEN_STEPS };
         egui::Popup::menu(&resp).app_menu().show(|ui| {
-            ui.label(RichText::new("Stärke").color(th.muted));
+            ui.label(RichText::new(crate::i18n::t("Stärke")).color(th.muted));
             for &step in steps {
                 let (rect, row) = ui.allocate_exact_size(
                     vec2(ui.available_width().max(180.0), 32.0),

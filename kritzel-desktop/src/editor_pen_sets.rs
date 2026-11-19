@@ -39,7 +39,11 @@ impl Editor {
         let width = 292.0;
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(egui::RichText::new("Stift-Sets").color(th.muted).size(11.0));
+        ui.label(
+            egui::RichText::new(crate::i18n::t("Stift-Sets"))
+                .color(th.muted)
+                .size(11.0),
+        );
         egui::ScrollArea::vertical()
             .max_height(row_h * 7.5)
             .show(ui, |ui| {
@@ -91,27 +95,36 @@ impl Editor {
                             ui.close();
                         }
                         ui.menu_button(egui::RichText::new("⋯").size(18.0), |ui| {
-                            if ui.button("Umbenennen …").clicked() {
+                            if ui.button(crate::i18n::t("Umbenennen …")).clicked() {
                                 let name = self.set_summary(index).0;
                                 self.set_dialog = Some(SetDialog::Rename(index, name));
                                 ui.close();
                             }
                             if ui
-                                .add_enabled(count < MAX_SETS, egui::Button::new("Duplizieren"))
+                                .add_enabled(
+                                    count < MAX_SETS,
+                                    egui::Button::new(crate::i18n::t("Duplizieren")),
+                                )
                                 .clicked()
                             {
                                 self.pending_set_command = Some(Command::Duplicate(index));
                                 ui.close();
                             }
                             if ui
-                                .add_enabled(index > 0, egui::Button::new("Nach oben"))
+                                .add_enabled(
+                                    index > 0,
+                                    egui::Button::new(crate::i18n::t("Nach oben")),
+                                )
                                 .clicked()
                             {
                                 self.pending_set_command = Some(Command::Move(index, index - 1));
                                 ui.close();
                             }
                             if ui
-                                .add_enabled(index + 1 < count, egui::Button::new("Nach unten"))
+                                .add_enabled(
+                                    index + 1 < count,
+                                    egui::Button::new(crate::i18n::t("Nach unten")),
+                                )
                                 .clicked()
                             {
                                 self.pending_set_command = Some(Command::Move(index, index + 1));
@@ -122,7 +135,8 @@ impl Editor {
                                 .add_enabled(
                                     count > 1,
                                     egui::Button::new(
-                                        egui::RichText::new("Löschen …").color(th.err),
+                                        egui::RichText::new(crate::i18n::t("Löschen …"))
+                                            .color(th.err),
                                     ),
                                 )
                                 .clicked()
@@ -137,16 +151,16 @@ impl Editor {
         ui.separator();
         let room = count < MAX_SETS;
         if ui
-            .add_enabled(room, egui::Button::new("Neues Set"))
+            .add_enabled(room, egui::Button::new(crate::i18n::t("Neues Set")))
             .clicked()
         {
             self.pending_set_command = Some(Command::New(format!("Set {}", count + 1)));
             ui.close();
         }
         ui.add_enabled_ui(room, |ui| {
-            ui.menu_button("Aus Vorlage", |ui| {
+            ui.menu_button(crate::i18n::t("Aus Vorlage"), |ui| {
                 for (key, label) in TEMPLATES {
-                    if ui.button(label).clicked() {
+                    if ui.button(crate::i18n::tx(label)).clicked() {
                         self.pending_set_command = Some(Command::Template(key.into()));
                         ui.close();
                     }
@@ -155,16 +169,20 @@ impl Editor {
         });
         ui.separator();
         if ui
-            .button("Importieren …")
-            .on_hover_text("Stifte aus einer Datei (.kritzel-pens) an das aktuelle Set anhängen")
+            .button(crate::i18n::t("Importieren …"))
+            .on_hover_text(crate::i18n::t(
+                "Stifte aus einer Datei (.kritzel-pens) an das aktuelle Set anhängen",
+            ))
             .clicked()
         {
             act = Some(EdAction::PenLooks(true));
             ui.close();
         }
         if ui
-            .button("Exportieren …")
-            .on_hover_text("Das aktuelle Set als Datei (.kritzel-pens) weitergeben")
+            .button(crate::i18n::t("Exportieren …"))
+            .on_hover_text(crate::i18n::t(
+                "Das aktuelle Set als Datei (.kritzel-pens) weitergeben",
+            ))
             .clicked()
         {
             act = Some(EdAction::PenLooks(false));
@@ -183,7 +201,7 @@ impl Editor {
             ui.set_width(340.0);
             match &mut dialog {
                 SetDialog::Rename(index, name) => {
-                    ui.heading("Stift-Set umbenennen");
+                    ui.heading(crate::i18n::t("Stift-Set umbenennen"));
                     let field = ui.add(
                         egui::TextEdit::singleline(name)
                             .char_limit(kritzel_core::pen_sets::MAX_NAME)
@@ -192,36 +210,37 @@ impl Editor {
                     field.request_focus();
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     ui.horizontal(|ui| {
-                        if ui.button("OK").clicked() || enter {
+                        if ui.button(crate::i18n::t("OK")).clicked() || enter {
                             if !name.trim().is_empty() {
                                 self.pending_set_command =
                                     Some(Command::Rename(*index, name.clone()));
                             }
                             done = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
                         }
                     });
                 }
                 SetDialog::Delete(index) => {
                     let (name, pens, _) = self.set_summary(*index);
-                    ui.heading("Stift-Set löschen?");
-                    ui.label(format!(
+                    ui.heading(crate::i18n::t("Stift-Set löschen?"));
+                    ui.label(crate::i18n::trs(format!(
                             "„{name}“ mit {pens} {} wird gelöscht. Das lässt sich nicht rückgängig machen.",
                             if pens == 1 { "Stift" } else { "Stiften" }
-                        ));
+                        )));
                     ui.horizontal(|ui| {
                         if ui
                             .button(
-                                egui::RichText::new("Löschen").color(crate::theme::Theme::DARK.err),
+                                egui::RichText::new(crate::i18n::t("Löschen"))
+                                    .color(crate::theme::Theme::DARK.err),
                             )
                             .clicked()
                         {
                             self.pending_set_command = Some(Command::Delete(*index));
                             done = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
                         }
                     });

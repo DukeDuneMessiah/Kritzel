@@ -793,7 +793,7 @@ impl Editor {
                         *chosen = Some(i);
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        ui.label(format!("{}", i + 1));
+                        ui.label(crate::i18n::trs(format!("{}", i + 1)));
                     });
                 });
             }
@@ -1278,9 +1278,9 @@ impl Editor {
                         }
                     }
                     if n == 1 && paper_page {
-                        ui.menu_button("Papierfarbe", |ui| {
+                        ui.menu_button(crate::i18n::t("Papierfarbe"), |ui| {
                             for (color, name) in kritzel_core::endless::PAPER_COLORS {
-                                if ui.button(name).clicked() {
+                                if ui.button(crate::i18n::tx(name)).clicked() {
                                     paper_choice = Some(color);
                                     ui.close();
                                 }
@@ -1472,7 +1472,7 @@ impl Editor {
                 );
                 ui.add_space(10.0);
                 ui.label(
-                    egui::RichText::new("Seitenformat")
+                    egui::RichText::new(crate::i18n::t("Seitenformat"))
                         .font(crate::theme::font(13.0, crate::theme::W::Semi))
                         .color(th.muted),
                 );
@@ -1572,7 +1572,7 @@ impl Editor {
                     );
                     ui.add_space(10.0);
                     ui.label(
-                        egui::RichText::new("Anwenden auf")
+                        egui::RichText::new(crate::i18n::t("Anwenden auf"))
                             .font(crate::theme::font(13.0, crate::theme::W::Semi))
                             .color(th.muted),
                     );
@@ -1591,7 +1591,7 @@ impl Editor {
                     if pdf_page {
                         ui.add_space(6.0);
                         ui.label(
-                            egui::RichText::new("Diese Seite ist eine PDF-Seite und behält ihren Hintergrund. Bei „Ab dieser Seite“ und „Alle Seiten“ werden nur die Notizseiten geändert.")
+                            egui::RichText::new(crate::i18n::t("Diese Seite ist eine PDF-Seite und behält ihren Hintergrund. Bei „Ab dieser Seite“ und „Alle Seiten“ werden nur die Notizseiten geändert."))
                                 .small()
                                 .color(th.muted),
                         );
@@ -1652,7 +1652,7 @@ impl Editor {
             // "Neue Seite").
             let screen = ui.ctx().content_rect();
             let mut close = false;
-            egui::Window::new("Seiten")
+            egui::Window::new(crate::i18n::t("Seiten"))
                 .id(egui::Id::unique(("page_overview_full", &self.file.meta.id)))
                 .title_bar(false)
                 .collapsible(false)
@@ -1693,7 +1693,7 @@ impl Editor {
                             if selecting {
                                 if ui
                                     .button(
-                                        egui::RichText::new("Fertig")
+                                        egui::RichText::new(crate::i18n::t("Fertig"))
                                             .size(18.0)
                                             .strong()
                                             .color(th.acc),
@@ -1704,7 +1704,11 @@ impl Editor {
                                     self.media.page_sel.clear();
                                 }
                                 if ui
-                                    .button(egui::RichText::new("Alle").size(18.0).color(th.acc))
+                                    .button(
+                                        egui::RichText::new(crate::i18n::t("Alle"))
+                                            .size(18.0)
+                                            .color(th.acc),
+                                    )
                                     .clicked()
                                 {
                                     self.media.page_sel = (0..total).collect();
@@ -1712,7 +1716,7 @@ impl Editor {
                             } else {
                                 if ui
                                     .button(
-                                        egui::RichText::new("Auswählen")
+                                        egui::RichText::new(crate::i18n::t("Auswählen"))
                                             .size(18.0)
                                             .strong()
                                             .color(th.acc),
@@ -1722,9 +1726,11 @@ impl Editor {
                                     self.media.page_select = true;
                                 }
                                 ui.label(
-                                    egui::RichText::new(format!("{total} Seiten"))
-                                        .size(18.0)
-                                        .color(th.ink.gamma_multiply(0.7)),
+                                    egui::RichText::new(crate::i18n::trs(format!(
+                                        "{total} Seiten"
+                                    )))
+                                    .size(18.0)
+                                    .color(th.ink.gamma_multiply(0.7)),
                                 );
                             }
                         });
@@ -1757,7 +1763,8 @@ impl Editor {
                                         if ui
                                             .add_enabled(
                                                 i > 0,
-                                                egui::Button::new("‹  Vor").frame(false),
+                                                egui::Button::new(crate::i18n::t("‹  Vor"))
+                                                    .frame(false),
                                             )
                                             .clicked()
                                         {
@@ -1766,7 +1773,8 @@ impl Editor {
                                         if ui
                                             .add_enabled(
                                                 i + 1 < total,
-                                                egui::Button::new("Zurück  ›").frame(false),
+                                                egui::Button::new(crate::i18n::t("Zurück  ›"))
+                                                    .frame(false),
                                             )
                                             .clicked()
                                         {
@@ -1775,7 +1783,10 @@ impl Editor {
                                         ui.separator();
                                     }
                                     if ui
-                                        .add(egui::Button::new("Duplizieren").frame(false))
+                                        .add(
+                                            egui::Button::new(crate::i18n::t("Duplizieren"))
+                                                .frame(false),
+                                        )
                                         .clicked()
                                     {
                                         op = Some((2, 0));
@@ -1784,7 +1795,8 @@ impl Editor {
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                egui::RichText::new("Löschen").color(th.err),
+                                                egui::RichText::new(crate::i18n::t("Löschen"))
+                                                    .color(th.err),
                                             )
                                             .frame(false),
                                         )
@@ -1838,12 +1850,12 @@ impl Editor {
             }
         } else if self.media.overview {
             let mut open = true;
-            egui::Window::new("Seitenübersicht")
+            egui::Window::new(crate::i18n::t("Seitenübersicht"))
                 .id(egui::Id::unique(("page_overview", &self.file.meta.id)))
                 .open(&mut open)
                 .default_size(vec2(850.0, 600.0))
                 .show(ui.ctx(), |ui| {
-                    if ui.button("Seite hinzufügen").clicked() {
+                    if ui.button(crate::i18n::t("Seite hinzufügen")).clicked() {
                         self.insert_page_at(self.file.meta.pages.len());
                     }
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1860,19 +1872,21 @@ impl Editor {
         let mut insert = false;
         let mut dismiss = false;
         if let Some(text) = &mut self.media.text {
-            egui::Window::new("PDF-Text einfügen")
+            egui::Window::new(crate::i18n::t("PDF-Text einfügen"))
                 .id(egui::Id::unique(("pdf_text", &self.file.meta.id)))
                 .default_size(vec2(560.0, 380.0))
                 .show(ui.ctx(), |ui| {
-                    ui.label("Text der aktuellen PDF-Seite. Vor dem Einfügen bearbeiten:");
+                    ui.label(crate::i18n::t(
+                        "Text der aktuellen PDF-Seite. Vor dem Einfügen bearbeiten:",
+                    ));
                     ui.add(
                         egui::TextEdit::multiline(text)
                             .desired_width(520.0)
                             .desired_rows(12),
                     );
                     ui.horizontal(|ui| {
-                        insert = ui.button("Einfügen").clicked();
-                        dismiss = ui.button("Abbrechen").clicked();
+                        insert = ui.button(crate::i18n::t("Einfügen")).clicked();
+                        dismiss = ui.button(crate::i18n::t("Abbrechen")).clicked();
                     });
                 });
         }

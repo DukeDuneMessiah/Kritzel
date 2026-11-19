@@ -71,13 +71,13 @@ impl Editor {
         };
         let id = ui.scope_id().with(("ink_alignment", &self.file.meta.id));
         let modal = crate::material::modal(ui.ctx(), id, |ui| {
-            ui.heading("Handschrift ausrichten");
+            ui.heading(crate::i18n::t("Handschrift ausrichten"));
             if let Some(suggestion) = draft.alignment.suggestion {
-                ui.label(format!("Vorschlag {suggestion:+.2}°"));
+                ui.label(crate::i18n::trs(format!("Vorschlag {suggestion:+.2}°")));
             } else {
-                ui.label(
+                ui.label(crate::i18n::t(
                     "Keine eindeutige Schreiblinie. Den Winkel kannst du von Hand einstellen.",
-                );
+                ));
             }
             if ui
                 .add(
@@ -116,10 +116,10 @@ impl Editor {
             }
             Ok(ui
                 .horizontal(|ui| {
-                    if ui.button("Abbrechen").clicked() {
+                    if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                         Some(false)
                     } else if ui
-                        .add(egui::Button::new("Übernehmen").fill(th.accc))
+                        .add(egui::Button::new(crate::i18n::t("Übernehmen")).fill(th.accc))
                         .clicked()
                     {
                         Some(true)

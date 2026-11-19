@@ -65,14 +65,14 @@ fn bar_icon(
         icon,
         tint.unwrap_or(th.muted),
     );
-    resp.on_hover_text(tip).clicked()
+    resp.on_hover_text(crate::i18n::tx(tip)).clicked()
 }
 
 /// Text button of the bar (merge, solve tasks, correct).
 fn bar_text(ui: &mut Ui, th: &Theme, x: &mut f32, cy: f32, label: &str) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font(14.0, W::Medium), th.acc);
+        .layout_no_wrap(crate::i18n::tx(label), font(14.0, W::Medium), th.acc);
     let w = galley.size().x + 24.0;
     let rect = Rect::from_center_size(pos2(*x - w / 2.0 + 24.0, cy), vec2(w, 40.0));
     *x -= w;
@@ -358,16 +358,16 @@ impl Library {
                     material::title(ui, th, "An Heft anhängen");
                     if targets.is_empty() {
                         ui.label(
-                            egui::RichText::new(
+                            egui::RichText::new(crate::i18n::t(
                                 "Es gibt noch kein Heft, an das sich die Seite anhängen lässt.",
-                            )
+                            ))
                             .font(font(15.0, W::Regular))
                             .color(th.muted),
                         );
                     } else {
                         ui.label(
                             egui::RichText::new(
-                                "Die Notiz kommt als neue Seite ans Ende des gewählten Hefts. Sie liegt danach 30 Tage im Papierkorb.",
+                                crate::i18n::t("Die Notiz kommt als neue Seite ans Ende des gewählten Hefts. Sie liegt danach 30 Tage im Papierkorb."),
                             )
                             .font(font(14.0, W::Regular))
                             .color(th.muted),
@@ -416,7 +416,7 @@ impl Library {
                     material::title(ui, th, &format!("{n} Heft(e) in den Papierkorb?"));
                     ui.label(
                         egui::RichText::new(
-                            "Im Papierkorb bleiben sie 30 Tage lang und lassen sich dort wiederherstellen.",
+                            crate::i18n::t("Im Papierkorb bleiben sie 30 Tage lang und lassen sich dort wiederherstellen."),
                         )
                         .font(font(15.0, W::Regular))
                         .color(th.muted),
@@ -450,7 +450,7 @@ impl Library {
                         "wie Oberordner / Standardfarbe"
                     };
                     ui.label(
-                        egui::RichText::new(format!("Grundfarbe: {hint}"))
+                        egui::RichText::new(crate::i18n::trs(format!("Grundfarbe: {hint}")))
                             .font(font(14.0, W::Medium))
                             .color(th.muted),
                     );
@@ -463,7 +463,7 @@ impl Library {
                     });
                     ui.add_space(10.0);
                     ui.label(
-                        egui::RichText::new("Stufe")
+                        egui::RichText::new(crate::i18n::t("Stufe"))
                             .font(font(14.0, W::Medium))
                             .color(th.muted),
                     );

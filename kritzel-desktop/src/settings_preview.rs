@@ -10,8 +10,8 @@
 
 use crate::theme::{Theme, W, font};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Shape,
-    Stroke, StrokeKind, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
+    pos2, vec2,
 };
 use std::f32::consts::TAU;
 
@@ -62,10 +62,6 @@ fn ink(th: &Theme) -> Color32 {
     } else {
         Color32::from_rgb(0x15, 0x65, 0xC0)
     }
-}
-
-fn hand(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("hand".into()))
 }
 
 fn smoothstep(x: f32) -> f32 {
@@ -127,7 +123,7 @@ pub(crate) fn tiles<T: PartialEq + Clone>(
             p.text(
                 pos2(rect.center().x, picture.bottom() + 14.0),
                 Align2::CENTER_CENTER,
-                *label,
+                crate::i18n::tx(label),
                 font(13.0, if on { W::Semi } else { W::Medium }),
                 if on { th.acc } else { th.ink },
             );
@@ -431,11 +427,11 @@ pub(crate) fn animated(ui: &mut egui::Ui, th: &Theme, anim: Anim) {
         p.text(
             rect.right_bottom() + vec2(-12.0, -10.0),
             Align2::RIGHT_BOTTOM,
-            if cfg!(target_os = "android") {
+            crate::i18n::t(if cfg!(target_os = "android") {
                 "Antippen: nochmal zeigen"
             } else {
                 "Klick oder Maus darauf: nochmal zeigen"
-            },
+            }),
             font(10.5, W::Regular),
             th.muted.gamma_multiply(0.7),
         );
@@ -517,34 +513,38 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
             }
         }
         Anim::Prediction(ms) => {
-            let c = area.center();
-            let (a, b) = (area.width() * 0.36, area.height() * 0.42);
-            let tau = t * TAU * 2.0;
-            let at = |s: f32| pos2(c.x + a * s.sin(), c.y + b * (2.0 * s).sin() * 0.9);
-            // Without prediction the stroke ends where the screen is, about one frame behind the pen.
-            let lag = 0.42;
-            let trail: Vec<Pos2> = (0..60)
-                .map(|i| at(tau - lag - 2.2 + i as f32 * 2.2 / 59.0))
-                .collect();
-            line(trail, 2.6, ink);
-            if let Some(ms) = ms {
-                let reach = lag * (ms as f32 / 45.0).min(1.0) * 0.92;
-                let ahead: Vec<Pos2> = (0..20)
-                    .map(|i| at(tau - lag + i as f32 * reach / 19.0))
-                    .collect();
-                p.extend(Shape::dashed_line(
-                    &ahead,
-                    Stroke::new(2.6, ink.gamma_multiply(0.45)),
-                    5.0,
-                    3.0,
-                ));
+            // The pen moves straight from left to right; the drawn line lags one frame behind it. With prediction
+            // a lighter piece reaches ahead towards the tip.
+            let y = area.center().y - 4.0;
+            let (x0, x1) = (area.left() + 20.0, area.right() - 40.0);
+            let tip_x = x0 + (x1 - x0) * smoothstep(t.min(0.85) / 0.85);
+            let lag = 46.0;
+            let drawn = (tip_x - lag).max(x0);
+            let wave = |x: f32| y + ((x - x0) * 0.05).sin() * 9.0;
+            let path = |a: f32, b: f32| -> Vec<Pos2> {
+                let n = ((b - a) / 3.0).max(1.0) as usize;
+                (0..=n)
+                    .map(|i| {
+                        let x = a + (b - a) * i as f32 / n as f32;
+                        pos2(x, wave(x))
+                    })
+                    .collect()
+            };
+            if drawn > x0 + 1.0 {
+                line(path(x0, drawn), 2.8, ink);
             }
-            pen_tip(p, at(tau), th);
+            if let Some(ms) = ms {
+                let ahead = (lag * (ms as f32 / 45.0).min(1.0) * 0.92).min(tip_x - drawn);
+                if ahead > 1.0 {
+                    line(path(drawn, drawn + ahead), 2.8, ink.gamma_multiply(0.45));
+                }
+            }
+            pen_tip(p, pos2(tip_x, wave(tip_x)), th);
             match ms {
-                None => "Aus: zwischen Strich und Stiftspitze bleibt eine Lücke",
-                Some(ms) if ms < 25 => "Wenig voraus: ruhig, kleine Lücke bleibt",
-                Some(ms) if ms < 50 => "Vorhersage zeichnet die Lücke bis zur Spitze voraus",
-                Some(_) => "Viel voraus: ganz nah am Stift, bei Kurven etwas unruhiger",
+                None => "Aus: der Strich hängt ein kleines Stück hinter der Stiftspitze",
+                Some(ms) if ms < 25 => "Wenig voraus: ruhig, ein kleines Stück fehlt noch",
+                Some(ms) if ms < 50 => "Die Vorhersage zeichnet das fehlende Stück bis zur Spitze",
+                Some(_) => "Viel voraus: ganz nah am Stift, in Kurven etwas unruhiger",
             }
         }
         Anim::DrawHold(on) => {
@@ -595,48 +595,47 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
             }
         }
         Anim::Math(on) => {
-            let c = area.center() - vec2(area.width() * 0.12, 0.0);
-            p.text(
-                c - vec2(0.0, 26.0),
-                Align2::CENTER_CENTER,
-                "a + 1",
-                hand(30.0),
-                ink,
-            );
-            p.text(
-                c + vec2(0.0, 26.0),
-                Align2::CENTER_CENTER,
-                "b",
-                hand(30.0),
-                ink,
-            );
-            let rough = [
-                c + vec2(-62.0, 6.0),
-                c + vec2(-20.0, -1.0),
-                c + vec2(18.0, 4.0),
-                c + vec2(70.0, -9.0),
-            ];
-            let tidy = [
-                c + vec2(-44.0, 0.0),
-                c + vec2(-15.0, 0.0),
-                c + vec2(15.0, 0.0),
-                c + vec2(44.0, 0.0),
-            ];
-            if t < 0.45 {
-                let k = t / 0.45;
-                let n = ((4.0 * k) as usize).clamp(1, 3);
-                let mut pts = rough[..=n].to_vec();
-                let last = pts.len() - 1;
-                pts[last] = rough[n - 1].lerp(rough[n], (4.0 * k).fract());
-                line(pts, 2.6, ink);
-                "Bruchstrich schräg und zu lang gezeichnet …"
+            // Real strokes, tidied by the real math mode (`editor::math_demo`): fraction, equals sign, root and
+            // double underline.
+            let (before, after) = crate::editor::math_demo();
+            let bounds = before
+                .iter()
+                .chain(after.iter())
+                .filter_map(kritzel_core::selection::bounds)
+                .reduce(kritzel_core::geom::Bounds::union);
+            if let Some(b) = bounds {
+                let (w, h) = ((b.r - b.l) as f32, (b.b - b.t) as f32);
+                let k = (area.width() / w).min(area.height() / h) * 0.95;
+                let origin = area.center() - vec2(w, h) * k / 2.0;
+                let (l, top) = (b.l as f32, b.t as f32);
+                let to_screen = move |x: f32, y: f32| origin + vec2(x - l, y - top) * k;
+                let textures = Default::default();
+                let draw = |list: &[kritzel_core::model::Element], count: usize, alpha: f32| {
+                    let mut painter = p.clone();
+                    painter.multiply_opacity(alpha);
+                    for e in list.iter().take(count) {
+                        painter.add(crate::render::element(
+                            e, k, &to_screen, &painter, &textures,
+                        ));
+                    }
+                };
+                if t < 0.55 {
+                    let count = ((before.len() as f32) * t / 0.5).ceil() as usize;
+                    draw(before, count.min(before.len()), 1.0);
+                } else if on {
+                    let fade = smoothstep((t - 0.6) / 0.2);
+                    draw(before, before.len(), 1.0 - fade);
+                    draw(after, after.len(), fade);
+                } else {
+                    draw(before, before.len(), 1.0);
+                }
+            }
+            if t < 0.55 {
+                "Schnell und schief von Hand geschrieben …"
             } else if on {
-                let k = smoothstep((t - 0.5) / 0.3);
-                line(lerp_points(&rough, &tidy, k), 2.6, ink);
-                "Ein: gerade, mittig und so breit wie Zähler und Nenner"
+                "Ein: Bruchstrich, Gleichheitszeichen, Wurzel und Doppelstrich werden sauber"
             } else {
-                line(rough.to_vec(), 2.6, ink);
-                "Aus: bleibt, wie gezeichnet"
+                "Aus: alles bleibt, wie gezeichnet"
             }
         }
         Anim::Lasso(mode) => {

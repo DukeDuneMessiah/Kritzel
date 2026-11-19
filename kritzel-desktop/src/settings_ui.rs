@@ -134,7 +134,7 @@ impl App {
             palette: std::mem::take(&mut self.settings_palette),
         };
         let mut actions = PageResult::default();
-        egui::Window::new("Einstellungen")
+        egui::Window::new(crate::i18n::t("Einstellungen"))
             .id(egui::Id::unique("settings_page"))
             .title_bar(false)
             .resizable(false)
@@ -215,6 +215,9 @@ impl App {
             crate::web::export_notebook();
         }
         if self.cfg.settings != before {
+            if self.cfg.settings.language != before.language {
+                crate::i18n::set(crate::i18n::from_setting(&self.cfg.settings.language));
+            }
             self.apply_prediction();
             if let Some(ed) = &mut self.editor {
                 ed.apply_settings_options(&before, &self.cfg.settings);
@@ -247,10 +250,10 @@ fn render_page(
                 ui.painter().rect_filled(rect, 10., th.hover());
             }
             icons.paint(ui.painter(), rect.center(), 22., "r_chevl", th.ink);
-            if back.on_hover_text("Zurück (Esc)").clicked() {
+            if back.on_hover_text(crate::i18n::t("Zurück (Esc)")).clicked() {
                 result.close = true;
             }
-            ui.label(egui::RichText::new("Einstellungen").font(font(22., W::Semi)));
+            ui.label(egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)));
         });
         ui.add_space(6.);
         let wide = ui.available_width() >= 860.;
@@ -303,9 +306,9 @@ fn render_page(
                         .show(ui, |ui| {
                             ui.set_width((width - 14.).max(140.));
                             ui.label(
-                                egui::RichText::new(
+                                egui::RichText::new(crate::i18n::t(
                                     SECTIONS[state.section.min(SECTIONS.len() - 1)].0,
-                                )
+                                ))
                                 .font(font(18., W::Semi)),
                             );
                             ui.add_space(2.);
@@ -367,7 +370,7 @@ fn nav_item(
 fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.into(), font(13., W::Medium), th.ink);
+        .layout_no_wrap(crate::i18n::tx(label), font(13., W::Medium), th.ink);
     let (rect, response) =
         ui.allocate_exact_size(vec2(galley.size().x + 28., 34.), egui::Sense::click());
     ui.painter().rect_filled(
@@ -433,7 +436,7 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
         .iter()
         .map(|(_, label)| {
             ui.painter()
-                .layout_no_wrap((*label).into(), font(13., W::Medium), th.ink)
+                .layout_no_wrap(crate::i18n::tx(label), font(13., W::Medium), th.ink)
                 .size()
                 .x
                 + 24.
@@ -463,7 +466,7 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
-            *label,
+            crate::i18n::tx(label),
             font(13., if on { W::Semi } else { W::Medium }),
             if on || response.hovered() {
                 th.ink
@@ -527,12 +530,12 @@ impl Card<'_> {
             None if beside => (width - 340.).max(width * 0.5).max(200.),
             None => width,
         };
-        let title_g = ui
-            .painter()
-            .layout(title.into(), font(14., W::Medium), th.ink, text_w);
+        let title_g =
+            ui.painter()
+                .layout(crate::i18n::tx(title), font(14., W::Medium), th.ink, text_w);
         let help_g = help.map(|h| {
             ui.painter()
-                .layout(h.into(), font(12.5, W::Regular), th.muted, text_w)
+                .layout(crate::i18n::tx(h), font(12.5, W::Regular), th.muted, text_w)
         });
         let text_h = title_g.size().y + help_g.as_ref().map_or(0., |g| 3. + g.size().y);
         let pad = 10.;
@@ -603,12 +606,12 @@ impl Card<'_> {
         let ui = &mut *self.ui;
         let width = ui.available_width();
         ui.add_space(10.);
-        let title_g = ui
-            .painter()
-            .layout(title.into(), font(14., W::Medium), th.ink, width);
+        let title_g =
+            ui.painter()
+                .layout(crate::i18n::tx(title), font(14., W::Medium), th.ink, width);
         let help_g = help.map(|h| {
             ui.painter()
-                .layout(h.into(), font(12.5, W::Regular), th.muted, width)
+                .layout(crate::i18n::tx(h), font(12.5, W::Regular), th.muted, width)
         });
         let title_h = title_g.size().y;
         let h = title_h + help_g.as_ref().map_or(0., |g| 3. + g.size().y);
@@ -643,7 +646,7 @@ impl Card<'_> {
 pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl FnOnce(&mut Card)) {
     ui.add_space(6.);
     ui.label(
-        egui::RichText::new(title.to_uppercase())
+        egui::RichText::new(crate::i18n::tx(title).to_uppercase())
             .font(font(11.5, W::Semi))
             .color(th.muted),
     );
@@ -672,7 +675,7 @@ fn card(
 ) {
     ui.add_space(6.);
     ui.label(
-        egui::RichText::new(title.to_uppercase())
+        egui::RichText::new(crate::i18n::tx(title).to_uppercase())
             .font(font(11.5, W::Semi))
             .color(th.muted),
     );
@@ -764,10 +767,10 @@ fn canvas_settings(
                     "Papierseite als Endlosblatt weiterführen",
                     Some("Dieses Heft hat genau eine Papierseite ohne PDF."),
                     |ui| {
-                        if ui.button("OneNote-Endlosheft").clicked() {
+                        if ui.button(crate::i18n::t("OneNote-Endlosheft")).clicked() {
                             convert = Some(CanvasMode::OneNote);
                         }
-                        if ui.button("Freies Endlosheft").clicked() {
+                        if ui.button(crate::i18n::t("Freies Endlosheft")).clicked() {
                             convert = Some(CanvasMode::Free);
                         }
                     },
@@ -826,6 +829,17 @@ fn render_section(
         0 => {
             card(ui, "Darstellung", th, result, |c| {
                 use crate::settings_preview::{Mock, tiles};
+                // Bilingual title: whoever does not understand the current language still finds it.
+                c.choice(
+                    &mut s.language,
+                    &[
+                        (String::new(), "Automatisch"),
+                        ("de".to_string(), "Deutsch"),
+                        ("en".to_string(), "English"),
+                    ],
+                    "Sprache · Language",
+                    Some("Automatisch folgt der Sprache des Systems."),
+                );
                 c.stacked(
                     "Farbschema",
                     Some("Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ wechselt mit dem Betriebssystem."),
@@ -907,7 +921,7 @@ fn render_section(
                     c.block(|ui| {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new("Noch keine eigenen Tasten. Die Seitentaste kann als Halte-Radierer dienen, siehe unten.")
+                                egui::RichText::new(crate::i18n::t("Noch keine eigenen Tasten. Die Seitentaste kann als Halte-Radierer dienen, siehe unten."))
                                     .color(th.muted),
                             )
                             .wrap(),
@@ -929,11 +943,11 @@ fn render_section(
                                     .desired_width(170.)
                                     .align(egui::Align2::LEFT_CENTER)
                                     .font(egui::TextStyle::Monospace)
-                                    .hint_text("Signal oder A>B"),
+                                    .hint_text(crate::i18n::t("Signal oder A>B")),
                             )
-                            .on_hover_text(
+                            .on_hover_text(crate::i18n::t(
                                 "Signalname; zwei Signale mit > ergeben eine Kombination.",
-                            );
+                            ));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -943,7 +957,10 @@ fn render_section(
                                         ui.painter().rect_filled(rect, 8., th.hover());
                                     }
                                     icons.paint(ui.painter(), rect.center(), 18., "r_del", th.err);
-                                    if del.on_hover_text("Belegung entfernen").clicked() {
+                                    if del
+                                        .on_hover_text(crate::i18n::t("Belegung entfernen"))
+                                        .clicked()
+                                    {
                                         remove = Some(index);
                                     }
                                 },
@@ -951,12 +968,12 @@ fn render_section(
                         });
                         ui.add_space(6.);
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("Aktion").color(th.muted));
+                            ui.label(egui::RichText::new(crate::i18n::t("Aktion")).color(th.muted));
                             action_picker(ui, ("binding_action", index), &mut b.action, true);
                             if kritzel_core::pen_shortcuts::holdable(&b.action) {
                                 ui.add_space(10.);
                                 toggle(ui, th, &mut b.hold, "Nur solange gedrückt");
-                                ui.label("Nur solange gedrückt");
+                                ui.label(crate::i18n::t("Nur solange gedrückt"));
                             }
                         });
                         ui.add_space(9.);
@@ -989,9 +1006,9 @@ fn render_section(
                             (double("BTN:SECONDARY"), "Doppelklick Taste 2", "REDO", false),
                         ] {
                             let absent = !all.iter().any(|b| b.signal == signal);
-                            let button = ui.add_enabled(absent, egui::Button::new(label));
+                            let button = ui.add_enabled(absent, egui::Button::new(crate::i18n::tx(label)));
                             let button = if signal.contains('>') {
-                                button.on_hover_text("Zweimal schnell drücken löst eine eigene Aktion aus. Die Einzelaktion wartet dafür kurz; Halten wirkt sofort.")
+                                button.on_hover_text(crate::i18n::t("Zweimal schnell drücken löst eine eigene Aktion aus. Die Einzelaktion wartet dafür kurz; Halten wirkt sofort."))
                             } else {
                                 button
                             };
@@ -1009,7 +1026,7 @@ fn render_section(
                     if state.learn {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new("Für einen Doppelklick eine angelernte Taste zweimal eintragen, z. B. KEY:F13>KEY:F13.")
+                                egui::RichText::new(crate::i18n::t("Für einen Doppelklick eine angelernte Taste zweimal eintragen, z. B. KEY:F13>KEY:F13."))
                                     .color(th.muted)
                                     .size(12.5),
                             )
@@ -1019,7 +1036,7 @@ fn render_section(
                     if state.learn {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new("Drücke jetzt die Stifttaste oder die Taste, die dein Stift sendet.")
+                                egui::RichText::new(crate::i18n::t("Drücke jetzt die Stifttaste oder die Taste, die dein Stift sendet."))
                                     .color(th.acc),
                             )
                             .wrap(),
@@ -1028,7 +1045,7 @@ fn render_section(
                     ui.add_space(6.);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(format!("Letztes Signal: {}", info.last_signal))
+                            egui::RichText::new(crate::i18n::trs(format!("Letztes Signal: {}", info.last_signal)))
                                 .color(th.muted)
                                 .size(12.5),
                         )
@@ -1057,8 +1074,8 @@ fn render_section(
                     "Favoriten-Set",
                     Some("Das aktuelle Set als kleine Datei weitergeben (.kritzel-pens) oder Stifte aus einer Datei anhängen. Es wird nichts ausgeführt; Doppelte und alles über 16 Stifte werden übersprungen."),
                     |ui| {
-                        export = ui.button("Exportieren …").clicked();
-                        import = ui.button("Importieren …").clicked();
+                        export = ui.button(crate::i18n::t("Exportieren …")).clicked();
+                        import = ui.button(crate::i18n::t("Importieren …")).clicked();
                     },
                 );
                 look_import |= import;
@@ -1148,7 +1165,12 @@ fn render_section(
                 c.row("Erkannte Geräte", Some(&info.backend), |_| {});
                 if let Some(error) = &info.error {
                     c.block(|ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(error).color(th.err)).wrap());
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::i18n::tx(error)).color(th.err),
+                            )
+                            .wrap(),
+                        );
                     });
                 }
             });
@@ -1445,8 +1467,8 @@ fn render_section(
                         "Hefte im Browser",
                         Some("Bleiben lokal in diesem Browser. Grosse Hefte regelmässig exportieren."),
                         |ui| {
-                            export = ui.button("Heft exportieren").clicked();
-                            pick = ui.button("Heft öffnen …").clicked();
+                            export = ui.button(crate::i18n::t("Heft exportieren")).clicked();
+                            pick = ui.button(crate::i18n::t("Heft öffnen …")).clicked();
                         },
                     );
                 });
@@ -1457,13 +1479,13 @@ fn render_section(
                 let mut locations = false;
                 card(ui, "Ablage", th, result, |c| {
                     c.row("Kritzel-Ordner", Some(&info.root), |ui| {
-                        pick = ui.button("Ordner wählen …").clicked();
+                        pick = ui.button(crate::i18n::t("Ordner wählen …")).clicked();
                     });
                     c.row(
                         "Fächer und Ablagen",
                         Some("Jedes Fach verweist auf einen eigenen Ordner mit Unterordner für Hefte."),
                         |ui| {
-                            locations = ui.button("Ablagen verwalten …").clicked();
+                            locations = ui.button(crate::i18n::t("Ablagen verwalten …")).clicked();
                         },
                     );
                     let invalid = kritzel_core::notebook_locations::validate_subdirectory(
@@ -1478,7 +1500,7 @@ fn render_section(
                         |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut s.notebook_subfolder)
-                                    .hint_text("00_Kritzel")
+                                    .hint_text(crate::i18n::t("00_Kritzel"))
                                     .desired_width(160.),
                             );
                         },
@@ -1572,7 +1594,7 @@ fn palette_section(
         c.block(|ui| {
             ui.label(
                 egui::RichText::new(
-                    "Die gewählte Palette erscheint im Stiftmenü, in der Werkzeugzeile und in der Auswahlleiste.",
+                    crate::i18n::t("Die gewählte Palette erscheint im Stiftmenü, in der Werkzeugzeile und in der Auswahlleiste."),
                 )
                 .font(font(12.5, W::Regular))
                 .color(th.muted),
@@ -1653,10 +1675,10 @@ fn palette_section(
         let full = colors.len() >= MAX_COLORS;
         c.block(|ui| {
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(crate::i18n::trs(format!(
                     "{} von {MAX_COLORS} Farben. Antippen lädt die Farbe in den Farbwähler, ziehen ordnet um, × entfernt sie.",
                     colors.len()
-                ))
+                )))
                 .font(font(12.5, W::Regular))
                 .color(th.muted),
             );
@@ -1664,7 +1686,7 @@ fn palette_section(
             if colors.is_empty() {
                 ui.label(
                     egui::RichText::new(
-                        "Noch leer. Unten eine Farbe mischen und hinzufügen oder ihren Punkt hierher ziehen.",
+                        crate::i18n::t("Noch leer. Unten eine Farbe mischen und hinzufügen oder ihren Punkt hierher ziehen."),
                     )
                     .color(th.muted),
                 );
@@ -1711,10 +1733,10 @@ fn palette_section(
                         if response.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                         }
-                        let response = response.on_hover_text(format!(
+                        let response = response.on_hover_text(crate::i18n::trs(format!(
                             "{} · antippen: in den Farbwähler, ziehen: umordnen",
                             kritzel_core::palette::hex(color)
-                        ));
+                        )));
                         if response.clicked() {
                             let at = pointer.or(response.interact_pointer_pos());
                             if at.is_some_and(|p| badge.expand(2.).contains(p)) {
@@ -1819,10 +1841,10 @@ fn palette_section(
             Some("GIMP-Palette (.gpl) wie in Xournal++, GIMP, Inkscape und Krita. Import legt eine neue Palette an."),
             |ui| {
                 export = ui
-                    .add_enabled(!palette.colors.is_empty(), egui::Button::new("Exportieren …"))
+                    .add_enabled(!palette.colors.is_empty(), egui::Button::new(crate::i18n::t("Exportieren …")))
                     .clicked();
                 import = ui
-                    .add_enabled(customs.len() < MAX_PALETTES, egui::Button::new("Importieren …"))
+                    .add_enabled(customs.len() < MAX_PALETTES, egui::Button::new(crate::i18n::t("Importieren …")))
                     .clicked();
             },
         );
@@ -1841,10 +1863,10 @@ fn palette_section(
             }),
             |ui| {
                 let label = if confirm {
-                    egui::RichText::new("Wirklich löschen")
+                    egui::RichText::new(crate::i18n::t("Wirklich löschen"))
                         .color(Color32::from_rgb(0xE5, 0x38, 0x4D))
                 } else {
-                    egui::RichText::new("Löschen")
+                    egui::RichText::new(crate::i18n::t("Löschen"))
                 };
                 delete = ui.button(label).clicked();
             },
@@ -1888,7 +1910,7 @@ fn palette_section(
             // The dot can be dragged and dropped between two colors of the palette.
             let (dot, response) = ui.allocate_exact_size(vec2(34., 34.), egui::Sense::drag());
             add = ui
-                .add_enabled(!full, egui::Button::new("Hinzufügen"))
+                .add_enabled(!full, egui::Button::new(crate::i18n::t("Hinzufügen")))
                 .clicked();
             let lifted = state.drag == Some(ColorDrag::New(color));
             let fill = palette_color(color);
@@ -1906,7 +1928,7 @@ fn palette_section(
             if response.hovered() && state.drag.is_none() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            let response = response.on_hover_text("In die Palette oben ziehen");
+            let response = response.on_hover_text(crate::i18n::t("In die Palette oben ziehen"));
             if response.drag_started() {
                 lift = Some(color);
             }

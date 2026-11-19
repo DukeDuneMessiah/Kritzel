@@ -61,7 +61,7 @@ pub(super) fn dialog<R>(
 
 pub(super) fn title(ui: &mut Ui, th: &Theme, text: &str) {
     ui.label(
-        egui::RichText::new(text)
+        egui::RichText::new(crate::i18n::tx(text))
             .font(font(24.0, W::Regular))
             .color(th.ink),
     );
@@ -94,7 +94,7 @@ pub(super) fn text_field(
                         .font(font(17.0, W::Regular))
                         .text_color(th.ink)
                         .hint_text(
-                            egui::RichText::new(hint)
+                            egui::RichText::new(crate::i18n::tx(hint))
                                 .font(font(17.0, W::Regular))
                                 .color(th.muted),
                         )
@@ -221,7 +221,7 @@ pub(super) fn slider(
 pub(super) fn chip(ui: &mut Ui, th: &Theme, selected: bool, label: &str) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font(14.0, W::Medium), th.ink);
+        .layout_no_wrap(crate::i18n::tx(label), font(14.0, W::Medium), th.ink);
     let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 32.0), Sense::click());
     let p = ui.painter();
     if selected {

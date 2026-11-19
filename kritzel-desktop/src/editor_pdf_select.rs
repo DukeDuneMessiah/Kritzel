@@ -391,14 +391,15 @@ impl Editor {
             // Like in Word: "Kommentieren" (comment) above the selection.
             let anchor = view.to_screen(first.l as f32, first.t as f32);
             let label = "Kommentieren";
-            let galley = painter.layout_no_wrap(label.into(), font(13.0, W::Semi), th.onacc);
+            let galley =
+                painter.layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Semi), th.onacc);
             let pill = Rect::from_min_size(
                 anchor - vec2(0.0, galley.size().y + 22.0),
                 galley.size() + vec2(28.0, 12.0),
             );
             let response = ui
                 .interact(pill, ui.scope_id().with("pdf_text_comment"), Sense::click())
-                .on_hover_text("Kommentar zum markierten Text");
+                .on_hover_text(crate::i18n::t("Kommentar zum markierten Text"));
             painter.rect_filled(
                 pill.translate(vec2(0.0, 2.0)),
                 CornerRadius::same(14),

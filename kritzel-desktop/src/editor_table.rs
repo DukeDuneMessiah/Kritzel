@@ -379,7 +379,7 @@ impl Editor {
         let modal = crate::material::modal(ui.ctx(), egui::Id::unique("table_editor"), |ui| {
             ui.set_max_width((screen.x * 0.85).max(320.0));
             ui.horizontal(|ui| {
-                ui.heading("Tabelle bearbeiten");
+                ui.heading(crate::i18n::t("Tabelle bearbeiten"));
                 ui.add_space(8.0);
                 let source = match &edit.path {
                     Some(path) if edit.write_source => format!(
@@ -388,7 +388,7 @@ impl Editor {
                     ),
                     _ => "nur im Heft gespeichert".into(),
                 };
-                ui.label(egui::RichText::new(source).color(th.muted))
+                ui.label(egui::RichText::new(crate::i18n::tx(&source)).color(th.muted))
                     .on_hover_text(
                         edit.path
                             .as_ref()
@@ -414,7 +414,7 @@ impl Editor {
                     },
                 )
                 .response
-                .on_disabled_hover_text("Erst speichern oder abbrechen.");
+                .on_disabled_hover_text(crate::i18n::t("Erst speichern oder abbrechen."));
                 if let Some(name) = chosen.filter(|n| *n != current) {
                     match Table::parse("xlsx", &edit.base, Some(&name)) {
                         Ok(table) => {
@@ -495,9 +495,9 @@ impl Editor {
                                         }
                                         let response = ui.add(field);
                                         if locked {
-                                            response.on_hover_text(
+                                            response.on_hover_text(crate::i18n::t(
                                                 "Geteilte oder Matrixformel: in Excel bearbeiten.",
-                                            );
+                                            ));
                                         } else if is_formula && !response.has_focus() {
                                             response.on_hover_text(formula);
                                         } else if response.changed()
@@ -512,31 +512,35 @@ impl Editor {
                 });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Zeile hinzufügen").clicked() {
+                if ui.button(crate::i18n::t("Zeile hinzufügen")).clicked() {
                     edit.table.add_row();
                     edit.changed = true;
                 }
-                if ui.button("Spalte hinzufügen").clicked() {
+                if ui.button(crate::i18n::t("Spalte hinzufügen")).clicked() {
                     edit.table.add_column();
                     edit.changed = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if edit.conflict {
-                        if ui.button("Trotzdem überschreiben").clicked() {
+                        if ui
+                            .button(crate::i18n::t("Trotzdem überschreiben"))
+                            .clicked()
+                        {
                             choice = Some(Choice::Save(true));
                         }
-                        if ui.button("Neu laden").clicked() {
+                        if ui.button(crate::i18n::t("Neu laden")).clicked() {
                             choice = Some(Choice::Reload);
                         }
                         ui.colored_label(th.err, "Die Datei wurde inzwischen geändert.");
                     } else {
-                        let save =
-                            egui::Button::new(egui::RichText::new("Speichern").color(th.onacc))
-                                .fill(th.acc);
+                        let save = egui::Button::new(
+                            egui::RichText::new(crate::i18n::t("Speichern")).color(th.onacc),
+                        )
+                        .fill(th.acc);
                         if ui.add_enabled(edit.changed, save).clicked() {
                             choice = Some(Choice::Save(false));
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             choice = Some(Choice::Cancel);
                         }
                     }

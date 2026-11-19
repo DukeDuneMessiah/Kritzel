@@ -981,7 +981,8 @@ impl Editor {
         let label = format!("{deg:.1}°").replace('.', ",");
         let end = to_screen(b.0 as f32, b.1 as f32);
         let at = end + vec2(14.0, -18.0);
-        let galley = painter.layout_no_wrap(label, font(13.0, W::Semi), Color32::WHITE);
+        let galley =
+            painter.layout_no_wrap(crate::i18n::tx(&label), font(13.0, W::Semi), Color32::WHITE);
         let rect = Rect::from_min_size(at, galley.size()).expand2(vec2(6.0, 3.0));
         painter.rect_filled(rect, 6.0, Color32::from_black_alpha(190));
         painter.galley(at, galley, Color32::WHITE);

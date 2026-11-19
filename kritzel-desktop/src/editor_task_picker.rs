@@ -267,14 +267,18 @@ impl TaskPicker {
         let head = Rect::from_min_size(full.min, vec2(full.width(), 56.0));
         let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(8.0, 8.0))));
         bar.horizontal_centered(|ui| {
-            if ui.button("←").on_hover_text("Zurück").clicked() {
+            if ui
+                .button("←")
+                .on_hover_text(crate::i18n::t("Zurück"))
+                .clicked()
+            {
                 if self.source.is_some() {
                     self.choosing = false;
                 } else {
                     *close = true;
                 }
             }
-            ui.label(egui::RichText::new("Aufgabenblatt wählen").size(20.0));
+            ui.label(egui::RichText::new(crate::i18n::t("Aufgabenblatt wählen")).size(20.0));
         });
         let body = Rect::from_min_max(pos2(full.left(), head.bottom()), full.max);
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -284,7 +288,7 @@ impl TaskPicker {
         if self.docs.is_empty() {
             list.add_space(24.0);
             list.label(
-                "Es gibt noch kein PDF-Heft in der Bibliothek. Importiere zuerst das Aufgabenblatt.",
+                crate::i18n::t("Es gibt noch kein PDF-Heft in der Bibliothek. Importiere zuerst das Aufgabenblatt."),
             );
             return;
         }
@@ -401,7 +405,11 @@ impl TaskPicker {
         let mut fit = false;
         let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(8.0, 6.0))));
         bar.horizontal_centered(|ui| {
-            if ui.button("✕").on_hover_text("Schliessen").clicked() {
+            if ui
+                .button("✕")
+                .on_hover_text(crate::i18n::t("Schliessen"))
+                .clicked()
+            {
                 *close = true;
             }
             let hint = if self.bounds.is_some() {
@@ -418,10 +426,10 @@ impl TaskPicker {
                             .strong(),
                     );
                     ui.label(
-                        egui::RichText::new(format!(
+                        egui::RichText::new(crate::i18n::trs(format!(
                             "Seite {} von {pages} · {hint}",
                             self.page + 1
-                        ))
+                        )))
                         .size(12.0)
                         .color(th.acc),
                     );
@@ -434,25 +442,33 @@ impl TaskPicker {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(self.page + 1 < pages, egui::Button::new("↓"))
-                    .on_hover_text("Nächste Seite")
+                    .on_hover_text(crate::i18n::t("Nächste Seite"))
                     .clicked()
                 {
                     go_page = Some(self.page + 1);
                 }
                 if ui
                     .add_enabled(self.page > 0, egui::Button::new("↑"))
-                    .on_hover_text("Vorherige Seite")
+                    .on_hover_text(crate::i18n::t("Vorherige Seite"))
                     .clicked()
                 {
                     go_page = Some(self.page - 1);
                 }
-                if ui.button("+").on_hover_text("Vergrössern").clicked() {
+                if ui
+                    .button("+")
+                    .on_hover_text(crate::i18n::t("Vergrössern"))
+                    .clicked()
+                {
                     zoom_step = Some(1.4);
                 }
-                if ui.button("−").on_hover_text("Verkleinern").clicked() {
+                if ui
+                    .button("−")
+                    .on_hover_text(crate::i18n::t("Verkleinern"))
+                    .clicked()
+                {
                     zoom_step = Some(1.0 / 1.4);
                 }
-                if ui.button("Ganze Seite").clicked() {
+                if ui.button(crate::i18n::t("Ganze Seite")).clicked() {
                     fit = true;
                 }
                 if ui
@@ -464,13 +480,15 @@ impl TaskPicker {
                             "Auswählen"
                         },
                     )
-                    .on_hover_text("Zwischen Rahmen ziehen und Seite verschieben wechseln")
+                    .on_hover_text(crate::i18n::t(
+                        "Zwischen Rahmen ziehen und Seite verschieben wechseln",
+                    ))
                     .clicked()
                 {
                     self.move_mode = !self.move_mode;
                 }
                 if ui
-                    .selectable_label(self.remove_bg, "Ohne Hintergrund")
+                    .selectable_label(self.remove_bg, crate::i18n::t("Ohne Hintergrund"))
                     .clicked()
                 {
                     self.remove_bg = !self.remove_bg;
@@ -601,7 +619,10 @@ impl TaskPicker {
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(buttons));
             row.horizontal_centered(|ui| {
                 if ui
-                    .add_sized(vec2(130.0, 44.0), egui::Button::new("Abbrechen"))
+                    .add_sized(
+                        vec2(130.0, 44.0),
+                        egui::Button::new(crate::i18n::t("Abbrechen")),
+                    )
                     .clicked()
                 {
                     self.bounds = None;
@@ -615,7 +636,7 @@ impl TaskPicker {
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new(label)
+                        egui::Button::new(crate::i18n::tx(label))
                             .fill(th.acc)
                             .min_size(vec2(190.0, 44.0)),
                     )

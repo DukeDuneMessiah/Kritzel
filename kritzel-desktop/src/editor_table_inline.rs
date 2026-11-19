@@ -735,7 +735,7 @@ impl Editor {
                 ui.scope_id().with(hint),
                 Sense::hover(),
             )
-            .on_hover_text(hint);
+            .on_hover_text(crate::i18n::tx(hint));
         }
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(500));

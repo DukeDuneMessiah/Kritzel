@@ -279,33 +279,33 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut gallery.name)
-                    .hint_text("Name für die Auswahl")
+                    .hint_text(crate::i18n::t("Name für die Auswahl"))
                     .desired_width(200.0)
                     .margin(vec2(14.0, 8.0)),
             );
             if ui
-                .add_enabled(!editor.sel.is_empty(), egui::Button::new("Auswahl speichern"))
+                .add_enabled(!editor.sel.is_empty(), egui::Button::new(crate::i18n::t("Auswahl speichern")))
                 .on_disabled_hover_text(
-                    "Wähle Striche, Formen oder Text mit dem Lasso, um einen Baustein zu speichern.",
+                    crate::i18n::t("Wähle Striche, Formen oder Text mit dem Lasso, um einen Baustein zu speichern."),
                 )
                 .clicked()
             {
                 gallery.error = gallery.save_selection(editor).err();
             }
             if let Some(error) = &gallery.error {
-                ui.label(egui::RichText::new(error).color(th.err));
+                ui.label(egui::RichText::new(crate::i18n::tx(error)).color(th.err));
             }
             if gallery.unreadable > 0 {
-                ui.label(format!("{} Datei(en) nicht lesbar", gallery.unreadable));
+                ui.label(crate::i18n::trs(format!("{} Datei(en) nicht lesbar", gallery.unreadable)));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Schliessen").clicked() {
+                if ui.button(crate::i18n::t("Schliessen")).clicked() {
                     close = true;
                 }
                 // Full screen: snippets as a grid, for viewing, sorting and categorizing.
                 if ui
                     .button(if gallery.expanded { "Verkleinern" } else { "Vergrössern" })
-                    .on_hover_text("Bausteine auf dem ganzen Bildschirm zeigen")
+                    .on_hover_text(crate::i18n::t("Bausteine auf dem ganzen Bildschirm zeigen"))
                     .clicked()
                 {
                     gallery.expanded = !gallery.expanded;
@@ -321,7 +321,7 @@ impl Editor {
             if ui
                 .selectable_label(
                     gallery.filter == BlockFilter::All,
-                    format!("Alle · {}", gallery.entries.len()),
+                    crate::i18n::trs(format!("Alle · {}", gallery.entries.len())),
                 )
                 .clicked()
             {
@@ -330,7 +330,7 @@ impl Editor {
             for info in &infos {
                 let on = gallery.filter == BlockFilter::Category(info.key.clone());
                 if ui
-                    .selectable_label(on, format!("{} · {}", info.name, info.n))
+                    .selectable_label(on, crate::i18n::trs(format!("{} · {}", info.name, info.n)))
                     .clicked()
                 {
                     gallery.filter = BlockFilter::Category(info.key.clone());
@@ -341,15 +341,15 @@ impl Editor {
                 && ui
                     .selectable_label(
                         gallery.filter == BlockFilter::NoCategory,
-                        format!("Ohne · {without}"),
+                        crate::i18n::trs(format!("Ohne · {without}")),
                     )
                     .clicked()
             {
                 gallery.filter = BlockFilter::NoCategory;
             }
             if ui
-                .button("Kategorie …")
-                .on_hover_text("Neue Kategorie anlegen")
+                .button(crate::i18n::t("Kategorie …"))
+                .on_hover_text(crate::i18n::t("Neue Kategorie anlegen"))
                 .clicked()
             {
                 gallery.dialog = Some(BlockDialog::NewCategory(String::new()));
@@ -392,7 +392,7 @@ impl Editor {
                     if gallery.entries.is_empty() {
                         ui.label(
                             egui::RichText::new(
-                                "Noch keine Bausteine. Wähle etwas mit dem Lasso und speichere es mit „Auswahl speichern“.",
+                                crate::i18n::t("Noch keine Bausteine. Wähle etwas mit dem Lasso und speichere es mit „Auswahl speichern“."),
                             )
                             .color(th.muted),
                         );
@@ -457,13 +457,13 @@ impl Editor {
                                 .app_menu()
                                 .show(|ui| {
                                     for (code, label) in [(0u8, "Kategorie …"), (1, "Umbenennen"), (2, "Löschen")] {
-                                        if ui.button(label).clicked() {
+                                        if ui.button(crate::i18n::tx(label)).clicked() {
                                             menu_action = Some((index, code));
                                             ui.close();
                                         }
                                     }
                                 });
-                            if resp.on_hover_text("Einfügen").clicked() {
+                            if resp.on_hover_text(crate::i18n::t("Einfügen")).clicked() {
                                 insert = Some(index);
                             }
                         });
@@ -539,24 +539,24 @@ impl BlockGallery {
             ui.set_width(320.0);
             match &mut dialog {
                 BlockDialog::Rename(index, text) => {
-                    ui.heading("Baustein umbenennen");
+                    ui.heading(crate::i18n::t("Baustein umbenennen"));
                     let field =
                         ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
                     if !self.dialog_focused {
                         field.request_focus();
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("OK").clicked() {
+                        if ui.button(crate::i18n::t("OK")).clicked() {
                             result = self.rename_block(*index, text);
                             done = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
                         }
                     });
                 }
                 BlockDialog::Assign(index, text) => {
-                    ui.heading("Kategorie für den Baustein");
+                    ui.heading(crate::i18n::t("Kategorie für den Baustein"));
                     for name in &existing {
                         let same = kritzel_core::block_categories::cat_key(text)
                             == kritzel_core::block_categories::cat_key(name);
@@ -564,35 +564,37 @@ impl BlockGallery {
                             *text = name.clone();
                         }
                     }
-                    ui.label(egui::RichText::new("Oder neue Kategorie").color(th.muted));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Oder neue Kategorie")).color(th.muted),
+                    );
                     ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
                     ui.horizontal(|ui| {
-                        if ui.button("Zuweisen").clicked() {
+                        if ui.button(crate::i18n::t("Zuweisen")).clicked() {
                             result = self.categorize_block(*index, text);
                             done = true;
                         }
-                        if ui.button("Ohne Kategorie").clicked() {
+                        if ui.button(crate::i18n::t("Ohne Kategorie")).clicked() {
                             result = self.categorize_block(*index, "");
                             done = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
                         }
                     });
                 }
                 BlockDialog::NewCategory(text) => {
-                    ui.heading("Neue Kategorie");
+                    ui.heading(crate::i18n::t("Neue Kategorie"));
                     let field =
                         ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
                     if !self.dialog_focused {
                         field.request_focus();
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Anlegen").clicked() {
+                        if ui.button(crate::i18n::t("Anlegen")).clicked() {
                             result = self.add_category(text);
                             done = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
                         }
                     });

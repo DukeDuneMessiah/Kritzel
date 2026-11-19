@@ -139,11 +139,14 @@ mod read_only;
 mod ribbon;
 #[path = "editor_task_picker.rs"]
 mod task_picker;
+pub(crate) use math::math_demo;
 pub use ribbon::Ribbon;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
 #[path = "editor_print_frames.rs"]
 mod frame_edit;
+#[path = "editor_handwriting.rs"]
+pub(crate) mod handwriting;
 #[path = "editor_math.rs"]
 mod math;
 #[path = "editor_page_templates.rs"]
@@ -1804,7 +1807,7 @@ impl Editor {
                 ui.scope_id().with((icon, title, c.x as i32, c.y as i32)),
                 Sense::click(),
             )
-            .on_hover_text(title);
+            .on_hover_text(crate::i18n::tx(title));
         if resp.hovered() && !disabled {
             ui.painter().circle_filled(c, 19.0, th.surface2);
         }
@@ -1840,7 +1843,7 @@ impl Editor {
                 ui.scope_id().with((icon, title, c.y as i32)),
                 Sense::click_and_drag(),
             )
-            .on_hover_text(title);
+            .on_hover_text(crate::i18n::tx(title));
         let p = ui.painter();
         if on {
             p.rect_filled(r, CornerRadius::same(12), th.accc);
@@ -1954,7 +1957,7 @@ impl Editor {
             let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
             let resp = ui
                 .interact(r, ui.scope_id().with(("pen", k)), Sense::click())
-                .on_hover_text(name);
+                .on_hover_text(crate::i18n::tx(name));
             if on {
                 p.rect_filled(r, CornerRadius::same(12), th.accc);
             } else if resp.hovered() {
@@ -1989,10 +1992,10 @@ impl Editor {
             let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
             let resp = ui
                 .interact(r, ui.scope_id().with("pen_extra"), Sense::click())
-                .on_hover_text(format!(
+                .on_hover_text(crate::i18n::trs(format!(
                     "{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)",
                     kritzel_core::pen_presets::kind_label(k)
-                ));
+                )));
             if on {
                 p.rect_filled(r, CornerRadius::same(12), th.accc);
             } else if resp.hovered() {
@@ -2085,7 +2088,7 @@ impl Editor {
         );
         let presp = ui
             .interact(pill, ui.scope_id().with("widthpill"), Sense::click())
-            .on_hover_text("Farbe und Dicke");
+            .on_hover_text(crate::i18n::t("Farbe und Dicke"));
         p.rect_filled(
             pill,
             CornerRadius::same(12),
@@ -2244,7 +2247,9 @@ impl Editor {
                         "",
                         true,
                     )
-                    .on_hover_text("Kopiert die Seite als Bild in die Zwischenablage")
+                    .on_hover_text(crate::i18n::t(
+                        "Kopiert die Seite als Bild in die Zwischenablage",
+                    ))
                     .clicked()
                     {
                         act = Some(EdAction::SharePageImage);
@@ -2643,7 +2648,7 @@ impl Editor {
                 } else {
                     "Nur ausgeklappt anzeigen"
                 };
-                if ui.button(label).clicked() {
+                if ui.button(crate::i18n::tx(label)).clicked() {
                     act = Some(EdAction::ToolbarMore(kritzel_core::toolbar::set_more(
                         &self.toolbar_more,
                         rail_key(id),
@@ -2945,23 +2950,26 @@ impl Editor {
                 if response.clicked() {
                     selected = Some(preset.clone());
                 }
-                let response = response.on_hover_text(format!(
+                let response = response.on_hover_text(crate::i18n::trs(format!(
                     "{} · {} pt · ziehen: umordnen",
                     preset.kind, preset.width
-                ));
+                )));
                 egui::Popup::context_menu(&response).app_menu().show(|ui| {
-                    if ui.button("Bearbeiten …").clicked() {
+                    if ui.button(crate::i18n::t("Bearbeiten …")).clicked() {
                         edit_fav = Some((index, rect));
                         ui.close();
                     }
-                    if ui.button("Mit aktuellem Stift ersetzen").clicked() {
+                    if ui
+                        .button(crate::i18n::t("Mit aktuellem Stift ersetzen"))
+                        .clicked()
+                    {
                         command = Some(kritzel_core::pen_presets::Command::Replace(
                             index,
                             current.clone(),
                         ));
                         ui.close();
                     }
-                    if ui.button("Entfernen").clicked() {
+                    if ui.button(crate::i18n::t("Entfernen")).clicked() {
                         command = Some(kritzel_core::pen_presets::Command::Remove(index));
                         ui.close();
                     }
@@ -3129,7 +3137,7 @@ impl Editor {
         icons.paint(ui.painter(), add.center(), 24., "m_add", th.ink);
         if ui
             .interact(add, ui.scope_id().with("preset_add"), Sense::click())
-            .on_hover_text("Aktuellen Stift speichern")
+            .on_hover_text(crate::i18n::t("Aktuellen Stift speichern"))
             .clicked()
         {
             self.edit_presets(kritzel_core::pen_presets::Command::Add(
@@ -3272,7 +3280,7 @@ impl Editor {
                     ui.scope_id().with(("s1", slot)),
                     Sense::click(),
                 )
-                .on_hover_text(title)
+                .on_hover_text(crate::i18n::tx(title))
                 .clicked()
             {
                 clicked = Some(code);
@@ -3287,7 +3295,7 @@ impl Editor {
                     ui.scope_id().with(("s2", slot)),
                     Sense::click(),
                 )
-                .on_hover_text(title)
+                .on_hover_text(crate::i18n::tx(title))
                 .clicked()
             {
                 clicked = Some(code);
@@ -3666,7 +3674,8 @@ impl Editor {
                     .position(|tr| tr.bottom() + 14.0 >= middle)
                     .unwrap_or(rs.len().saturating_sub(1));
                 let label = format!("{} / {}", page + 1, rs.len());
-                let galley = bar.layout_no_wrap(label, font(12.0, W::Semi), th.onacc);
+                let galley =
+                    bar.layout_no_wrap(crate::i18n::tx(&label), font(12.0, W::Semi), th.onacc);
                 let pill = Rect::from_center_size(
                     pos2(
                         thumb.left() - 8.0 - galley.size().x / 2.0 - 8.0,
@@ -3718,31 +3727,41 @@ impl Editor {
         .app_menu()
         .show(|ui| {
             ui.label(
-                egui::RichText::new(format!("Seite {} von {pages}", index + 1)).color(th.muted),
+                egui::RichText::new(crate::i18n::trs(format!("Seite {} von {pages}", index + 1)))
+                    .color(th.muted),
             );
             if ui
-                .add_enabled(can_add, egui::Button::new("Neue Seite darüber"))
+                .add_enabled(
+                    can_add,
+                    egui::Button::new(crate::i18n::t("Neue Seite darüber")),
+                )
                 .clicked()
             {
                 choice = Some(Choice::Above);
             }
             if ui
-                .add_enabled(can_add, egui::Button::new("Neue Seite darunter"))
+                .add_enabled(
+                    can_add,
+                    egui::Button::new(crate::i18n::t("Neue Seite darunter")),
+                )
                 .clicked()
             {
                 choice = Some(Choice::Below);
             }
             if ui
-                .add_enabled(can_add, egui::Button::new("Duplizieren"))
+                .add_enabled(can_add, egui::Button::new(crate::i18n::t("Duplizieren")))
                 .clicked()
             {
                 choice = Some(Choice::Duplicate);
             }
             ui.separator();
-            let delete = egui::Button::new(egui::RichText::new("Löschen …").color(th.err));
+            let delete =
+                egui::Button::new(egui::RichText::new(crate::i18n::t("Löschen …")).color(th.err));
             if ui
                 .add_enabled(can_add && pages > 1, delete)
-                .on_disabled_hover_text("Die letzte Seite eines Hefts bleibt bestehen.")
+                .on_disabled_hover_text(crate::i18n::t(
+                    "Die letzte Seite eines Hefts bleibt bestehen.",
+                ))
                 .clicked()
             {
                 choice = Some(Choice::Delete);
@@ -3797,7 +3816,7 @@ impl Editor {
         let label = "Neue Seite · 1 s halten";
         let text_w = ui
             .painter()
-            .layout_no_wrap(label.to_owned(), font(16.0, W::Semi), th.ink)
+            .layout_no_wrap(crate::i18n::tx(label), font(16.0, W::Semi), th.ink)
             .size()
             .x;
         let r = Rect::from_center_size(
@@ -3888,11 +3907,14 @@ impl Editor {
             }
         );
         let p = ui.painter();
-        let w = p
-            .layout_no_wrap(text.clone(), font(14.0, W::Medium), Color32::WHITE)
+        let w =
+            p.layout_no_wrap(
+                crate::i18n::tx(&text),
+                font(14.0, W::Medium),
+                Color32::WHITE,
+            )
             .size()
-            .x
-            + 28.0;
+            .x + 28.0;
         let h = 34.0;
         let top = if o > 0.0 {
             canvas.bottom() - h - 24.0
@@ -3972,7 +3994,7 @@ impl Editor {
                 ui.scope_id().with("navup"),
                 Sense::click(),
             )
-            .on_hover_text("Vorherige Seite")
+            .on_hover_text(crate::i18n::t("Vorherige Seite"))
             .clicked()
             && self.page > 0
         {
@@ -3985,7 +4007,7 @@ impl Editor {
                 ui.scope_id().with("navdown"),
                 Sense::click(),
             )
-            .on_hover_text("Nächste Seite")
+            .on_hover_text(crate::i18n::t("Nächste Seite"))
             .clicked()
             && self.page + 1 < n
         {
@@ -4011,8 +4033,12 @@ impl Editor {
                 ui.spacing_mut().button_padding = vec2(16.0, 10.0);
                 ui.spacing_mut().slider_width = 260.0;
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.eraser_pixel, false, "Ganzer Strich");
-                    ui.selectable_value(&mut self.eraser_pixel, true, "Pixel");
+                    ui.selectable_value(
+                        &mut self.eraser_pixel,
+                        false,
+                        crate::i18n::t("Ganzer Strich"),
+                    );
+                    ui.selectable_value(&mut self.eraser_pixel, true, crate::i18n::t("Pixel"));
                 });
                 ui.add(egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0).text("Grösse"));
             });
@@ -4050,7 +4076,7 @@ impl Editor {
                 ui.scope_id().with("palette_pick"),
                 Sense::click(),
             )
-            .on_hover_text("Palette wählen")
+            .on_hover_text(crate::i18n::t("Palette wählen"))
             .clicked()
         {
             self.pen_palette_menu = !self.pen_palette_menu;
@@ -4088,7 +4114,7 @@ impl Editor {
                 ui.scope_id().with("pc_mix"),
                 Sense::click(),
             )
-            .on_hover_text("Eigene Farbe mischen (mit Hex-Wert)");
+            .on_hover_text(crate::i18n::t("Eigene Farbe mischen (mit Hex-Wert)"));
         p.circle_stroke(
             plus_at,
             14.5,
@@ -4239,7 +4265,7 @@ impl Editor {
                 ui.scope_id().with("wminus"),
                 Sense::click(),
             )
-            .on_hover_text("Dünner")
+            .on_hover_text(crate::i18n::t("Dünner"))
             .clicked()
             && idx > 0
         {
@@ -4251,7 +4277,7 @@ impl Editor {
                 ui.scope_id().with("wplus"),
                 Sense::click(),
             )
-            .on_hover_text("Dicker")
+            .on_hover_text(crate::i18n::t("Dicker"))
             .clicked()
             && idx + 1 < steps.len()
         {
@@ -4296,7 +4322,7 @@ impl Editor {
                         ui.set_width(menu.width().max(300.0) - 24.0);
                         if let Some(picker) = mixer {
                             ui.label(
-                                egui::RichText::new("EIGENE FARBE")
+                                egui::RichText::new(crate::i18n::t("EIGENE FARBE"))
                                     .font(font(10.5, W::Semi))
                                     .color(th.muted),
                             );
@@ -4305,27 +4331,27 @@ impl Editor {
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 let primary = egui::Button::new(
-                                    egui::RichText::new("Verwenden und merken")
+                                    egui::RichText::new(crate::i18n::t("Verwenden und merken"))
                                         .color(th.onacc)
                                         .strong(),
                                 )
                                 .fill(th.acc);
                                 if ui
                                     .add(primary)
-                                    .on_hover_text(
+                                    .on_hover_text(crate::i18n::t(
                                         "Als Stiftfarbe nehmen und in die eigene Palette legen",
-                                    )
+                                    ))
                                     .clicked()
                                 {
                                     add = Some(picker.color());
                                 }
-                                if ui.button("Abbrechen").clicked() {
+                                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                                     close = true;
                                 }
                             });
                         } else {
                             ui.label(
-                                egui::RichText::new("PALETTE")
+                                egui::RichText::new(crate::i18n::t("PALETTE"))
                                     .font(font(10.5, W::Semi))
                                     .color(th.muted),
                             );
@@ -4348,9 +4374,9 @@ impl Editor {
                                     }
                                 });
                             ui.label(
-                                egui::RichText::new(
+                                egui::RichText::new(crate::i18n::t(
                                     "Eigene Paletten, Import und Export: Einstellungen → Farben.",
-                                )
+                                ))
                                 .font(font(11.5, W::Regular))
                                 .color(th.muted),
                             );
@@ -4429,13 +4455,15 @@ impl Editor {
             |ui| {
                 ui.set_width(360.0);
                 ui.label(
-                    egui::RichText::new(format!("Seite {number} von {total} löschen?"))
-                        .font(font(17.0, W::Semi)),
+                    egui::RichText::new(crate::i18n::trs(format!(
+                        "Seite {number} von {total} löschen?"
+                    )))
+                    .font(font(17.0, W::Semi)),
                 );
                 ui.add_space(4.0);
                 ui.label(
                 egui::RichText::new(
-                    "Der Inhalt bleibt als Sicherung im Heft, lässt sich hier aber nicht rückgängig machen.",
+                    crate::i18n::t("Der Inhalt bleibt als Sicherung im Heft, lässt sich hier aber nicht rückgängig machen."),
                 )
                 .color(th.muted),
             );
@@ -4444,14 +4472,14 @@ impl Editor {
                     confirm = ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("Löschen")
+                                egui::RichText::new(crate::i18n::t("Löschen"))
                                     .color(Color32::WHITE)
                                     .strong(),
                             )
                             .fill(th.err),
                         )
                         .clicked();
-                    cancel = ui.button("Abbrechen").clicked();
+                    cancel = ui.button(crate::i18n::t("Abbrechen")).clicked();
                 });
             },
         );

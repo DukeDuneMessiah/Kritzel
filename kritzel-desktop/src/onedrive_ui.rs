@@ -650,7 +650,7 @@ impl OneDrive {
                 crate::material::title(ui, th, "Sicherung und Cloud");
                 let body = |ui: &mut egui::Ui, text: &str| {
                     ui.label(
-                        RichText::new(text)
+                        RichText::new(crate::i18n::tx(text))
                             .font(font(14.0, W::Regular))
                             .color(th.ink),
                     );
@@ -658,7 +658,7 @@ impl OneDrive {
                 };
                 let hint = |ui: &mut egui::Ui, text: &str| {
                     ui.label(
-                        RichText::new(text)
+                        RichText::new(crate::i18n::tx(text))
                             .font(font(12.0, W::Regular))
                             .color(th.muted),
                     );
@@ -667,7 +667,7 @@ impl OneDrive {
                 let link = |ui: &mut egui::Ui, text: &str| {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(text)
+                            RichText::new(crate::i18n::tx(text))
                                 .font(font(16.0, W::Medium))
                                 .color(th.acc)
                                 .underline(),
@@ -993,7 +993,7 @@ impl OneDrive {
                 if !self.message.is_empty() {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(&self.message)
+                        RichText::new(crate::i18n::tx(&self.message))
                             .font(font(13.0, W::Regular))
                             .color(th.muted),
                     );

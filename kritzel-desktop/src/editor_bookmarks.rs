@@ -95,7 +95,7 @@ impl Editor {
         let mut jump = None;
         let mut set = false;
         let mut remove = false;
-        egui::Window::new("Lesezeichen")
+        egui::Window::new(crate::i18n::t("Lesezeichen"))
             .id(egui::Id::unique(("bookmarks", &self.file.meta.id)))
             .collapsible(false)
             .resizable(false)
@@ -106,11 +106,15 @@ impl Editor {
                     .max_height(520.0)
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new(format!("Diese Seite ({})", current + 1)).strong(),
+                            egui::RichText::new(crate::i18n::trs(format!(
+                                "Diese Seite ({})",
+                                current + 1
+                            )))
+                            .strong(),
                         );
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.name)
-                                .hint_text("Name (optional)")
+                                .hint_text(crate::i18n::t("Name (optional)"))
                                 .desired_width(f32::INFINITY),
                         );
                         ui.horizontal(|ui| {
@@ -124,20 +128,25 @@ impl Editor {
                             {
                                 set = true;
                             }
-                            if has_mark && ui.button("Entfernen").clicked() {
+                            if has_mark && ui.button(crate::i18n::t("Entfernen")).clicked() {
                                 remove = true;
                             }
                         });
                         ui.separator();
-                        ui.label(egui::RichText::new("Meine Lesezeichen").strong());
+                        ui.label(egui::RichText::new(crate::i18n::t("Meine Lesezeichen")).strong());
                         if marks.is_empty() {
-                            ui.label(egui::RichText::new("Noch keine.").color(th.muted));
+                            ui.label(
+                                egui::RichText::new(crate::i18n::t("Noch keine.")).color(th.muted),
+                            );
                         }
                         for (i, label) in &marks {
                             if ui
                                 .add(
-                                    egui::Button::new(format!("Seite {}: {label}", i + 1))
-                                        .frame(false),
+                                    egui::Button::new(crate::i18n::trs(format!(
+                                        "Seite {}: {label}",
+                                        i + 1
+                                    )))
+                                    .frame(false),
                                 )
                                 .clicked()
                             {
@@ -146,7 +155,10 @@ impl Editor {
                         }
                         if !draft.outline.is_empty() {
                             ui.separator();
-                            ui.label(egui::RichText::new("Inhaltsverzeichnis der PDF").strong());
+                            ui.label(
+                                egui::RichText::new(crate::i18n::t("Inhaltsverzeichnis der PDF"))
+                                    .strong(),
+                            );
                             for (title, page, level) in &draft.outline {
                                 ui.horizontal(|ui| {
                                     ui.add_space(f32::from(*level) * 16.0);
@@ -163,7 +175,7 @@ impl Editor {
                         }
                     });
                 ui.add_space(6.0);
-                if ui.button("Schliessen").clicked() {
+                if ui.button(crate::i18n::t("Schliessen")).clicked() {
                     close = true;
                 }
             });

@@ -18,6 +18,7 @@ mod folder_mirror;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_capture;
 mod host;
+pub mod i18n;
 mod icons;
 mod icons_gen;
 mod icons_local;
@@ -564,6 +565,7 @@ impl App {
     }
 
     fn build(mut cfg: Config, pen: PenInput, arg: Option<PathBuf>) -> Self {
+        i18n::set(i18n::from_setting(&cfg.settings.language));
         #[cfg(target_arch = "wasm32")]
         {
             cfg.root = Some(PathBuf::from("browser"));
@@ -681,7 +683,8 @@ impl App {
     }
 
     fn toast(&mut self, s: impl Into<String>) {
-        self.toast = Some((s.into(), Instant::now()));
+        // Every message of the app (also errors from the core) goes through here: translate once.
+        self.toast = Some((i18n::trs(s.into()), Instant::now()));
     }
 
     fn refresh_library_location(&mut self) {
@@ -1515,7 +1518,7 @@ impl eframe::App for App {
                             .inner_margin(egui::Margin::symmetric(10, 5))
                             .show(ui, |ui| {
                                 ui.label(
-                                    egui::RichText::new(label)
+                                    egui::RichText::new(crate::i18n::tx(&label))
                                         .font(theme::font(12.0, theme::W::Medium))
                                         .color(if paused {
                                             Color32::from_rgb(0xE0, 0x8A, 0x00)
@@ -1562,13 +1565,15 @@ impl eframe::App for App {
                     .max_rect(bar),
             );
             toolbar.horizontal(|ui| {
-                ui.label("Kritzel · Rust-Webvorschau");
+                ui.label(crate::i18n::t("Kritzel · Rust-Webvorschau"));
                 let (supported, stored, pending, busy) = crate::web::folder_status();
                 let mounted = crate::host::fs::mounted_name();
                 if supported {
                     if ui
-                        .add_enabled(!busy, egui::Button::new("Ordner wählen …"))
-                        .on_hover_text("Kritzel-Ordner mit _data verbinden, wie am Desktop")
+                        .add_enabled(!busy, egui::Button::new(crate::i18n::t("Ordner wählen …")))
+                        .on_hover_text(crate::i18n::t(
+                            "Kritzel-Ordner mit _data verbinden, wie am Desktop",
+                        ))
                         .clicked()
                     {
                         crate::web::pick_folder();
@@ -1577,7 +1582,9 @@ impl eframe::App for App {
                         if ui
                             .add_enabled(
                                 !busy,
-                                egui::Button::new(format!("„{name}“ wieder verbinden")),
+                                egui::Button::new(crate::i18n::trs(format!(
+                                    "„{name}“ wieder verbinden"
+                                ))),
                             )
                             .clicked()
                         {
@@ -1585,10 +1592,10 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if ui.button("Heft öffnen …").clicked() {
+                if ui.button(crate::i18n::t("Heft öffnen …")).clicked() {
                     crate::web::open_dialog();
                 }
-                if ui.button("Heft exportieren").clicked() {
+                if ui.button(crate::i18n::t("Heft exportieren")).clicked() {
                     crate::web::export_notebook();
                 }
                 let status = match (&mounted, busy) {
@@ -1600,7 +1607,7 @@ impl eframe::App for App {
                     }
                     (None, _) => "Lokal im Browser · Ordner nur mit Edge oder Chrome".into(),
                 };
-                ui.label(status);
+                ui.label(crate::i18n::tx(&status));
             });
             ui.new_child(egui::UiBuilder::new().id_salt("browser_body").max_rect(
                 Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max),
@@ -2151,7 +2158,8 @@ impl eframe::App for App {
                                                     (done + 1).min(total)
                                                 )
                                             });
-                                            cancel = ui.button("Abbrechen").clicked();
+                                            cancel =
+                                                ui.button(crate::i18n::t("Abbrechen")).clicked();
                                         });
                                     });
                                 });
@@ -2638,7 +2646,7 @@ fn loading_overlay(ui: &egui::Ui, th: &Theme, rect: Rect, opening: &Opening) {
         );
         // Notice as a pill so it is readable on light and dark paper.
         let galley = painter.layout_no_wrap(
-            format!("„{}“ wird geladen …", opening.title),
+            crate::i18n::trs(format!("„{}“ wird geladen …", opening.title)),
             theme::font(14.0, theme::W::Medium),
             th.ink.gamma_multiply(fade),
         );

@@ -122,13 +122,13 @@ impl ExportDialog {
                 crate::material::style_if_android(ui, th);
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 ui.label(
-                    RichText::new("Als PDF exportieren")
+                    RichText::new(crate::i18n::t("Als PDF exportieren"))
                         .font(font(21.0, W::Semi))
                         .color(th.ink),
                 );
                 ui.label(
                     RichText::new(
-                        "Seiten und Inhalte wählen. Den Speicherort fragt Kritzel danach; die Wahl bleibt für den nächsten Export.",
+                        crate::i18n::t("Seiten und Inhalte wählen. Den Speicherort fragt Kritzel danach; die Wahl bleibt für den nächsten Export."),
                     )
                     .font(font(13.0, W::Regular))
                     .color(th.muted),
@@ -143,7 +143,7 @@ impl ExportDialog {
                                 ui.add(
                                     egui::TextEdit::singleline(name)
                                         .desired_width(200.0)
-                                        .hint_text("Kritzel"),
+                                        .hint_text(crate::i18n::t("Kritzel")),
                                 );
                             });
                         });
@@ -165,7 +165,7 @@ impl ExportDialog {
                                 let (from, to) = (&mut self.from, &mut self.to);
                                 c.row("Von – bis", None, |ui| {
                                     ui.add(egui::DragValue::new(to).range(1..=max));
-                                    ui.label("bis");
+                                    ui.label(crate::i18n::t("bis"));
                                     ui.add(egui::DragValue::new(from).range(1..=max));
                                 });
                             }
@@ -261,7 +261,7 @@ impl ExportDialog {
                             .add_enabled(
                                 ok,
                                 egui::Button::new(
-                                    RichText::new("Exportieren …")
+                                    RichText::new(crate::i18n::t("Exportieren …"))
                                         .font(font(14.0, W::Semi))
                                         .color(th.onacc),
                                 )
@@ -269,9 +269,9 @@ impl ExportDialog {
                                 .corner_radius(10.0)
                                 .min_size(egui::vec2(120.0, 36.0)),
                             )
-                            .on_hover_text("Speicherort wählen und die PDF schreiben");
+                            .on_hover_text(crate::i18n::t("Speicherort wählen und die PDF schreiben"));
                         let cancel = ui.add(
-                            egui::Button::new(RichText::new("Abbrechen").font(font(14.0, W::Medium)))
+                            egui::Button::new(RichText::new(crate::i18n::t("Abbrechen")).font(font(14.0, W::Medium)))
                                 .corner_radius(10.0)
                                 .min_size(egui::vec2(100.0, 36.0)),
                         );

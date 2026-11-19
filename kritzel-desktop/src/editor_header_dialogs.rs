@@ -39,14 +39,14 @@ impl Editor {
                 ui.set_width(340.0);
                 match &mut dialog {
                     HeaderDialog::Rename(name) => {
-                        ui.heading("Heft umbenennen");
+                        ui.heading(crate::i18n::t("Heft umbenennen"));
                         let field =
                             ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
                         field.request_focus();
                         let enter =
                             field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.horizontal(|ui| {
-                            if ui.button("OK").clicked() || enter {
+                            if ui.button(crate::i18n::t("OK")).clicked() || enter {
                                 let title = name.trim();
                                 if !title.is_empty() && title != self.file.meta.title {
                                     self.file.meta.title = title.to_owned();
@@ -54,13 +54,13 @@ impl Editor {
                                 }
                                 done = true;
                             }
-                            if ui.button("Abbrechen").clicked() {
+                            if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                                 done = true;
                             }
                         });
                     }
                     HeaderDialog::Jump(text) => {
-                        ui.heading(format!("Zu Seite springen (1 – {pages})"));
+                        ui.heading(crate::i18n::trs(format!("Zu Seite springen (1 – {pages})")));
                         let field =
                             ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
                         field.request_focus();
@@ -69,32 +69,32 @@ impl Editor {
                         let enter =
                             field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.horizontal(|ui| {
-                            if ui.button("Springen").clicked() || enter {
+                            if ui.button(crate::i18n::t("Springen")).clicked() || enter {
                                 if let Ok(n) = text.parse::<usize>() {
                                     let target = n.clamp(1, pages.max(1)) - 1;
                                     self.go_aligned(target, scroll::Align::Top);
                                 }
                                 done = true;
                             }
-                            if ui.button("Abbrechen").clicked() {
+                            if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                                 done = true;
                             }
                         });
                     }
                     HeaderDialog::Extract(chosen) => {
-                        ui.heading("Seiten auswählen");
-                        ui.label("Wähle Seiten und lege daraus ein neues Heft an. Als PDF geht es über „Als PDF exportieren“ (Seiten wählbar).");
+                        ui.heading(crate::i18n::t("Seiten auswählen"));
+                        ui.label(crate::i18n::t("Wähle Seiten und lege daraus ein neues Heft an. Als PDF geht es über „Als PDF exportieren“ (Seiten wählbar)."));
                         egui::ScrollArea::vertical()
                             .max_height(300.0)
                             .show(ui, |ui| {
                                 for (i, on) in chosen.iter_mut().enumerate() {
-                                    ui.checkbox(on, format!("Seite {}", i + 1));
+                                    ui.checkbox(on, crate::i18n::trs(format!("Seite {}", i + 1)));
                                 }
                             });
                         let any = chosen.iter().any(|on| *on);
                         ui.horizontal(|ui| {
                             if ui
-                                .add_enabled(any, egui::Button::new("Neues Heft"))
+                                .add_enabled(any, egui::Button::new(crate::i18n::t("Neues Heft")))
                                 .clicked()
                             {
                                 let ids: Vec<String> = self
@@ -109,7 +109,7 @@ impl Editor {
                                 act = Some(EdAction::ExtractPages(ids));
                                 done = true;
                             }
-                            if ui.button("Abbrechen").clicked() {
+                            if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                                 done = true;
                             }
                         });

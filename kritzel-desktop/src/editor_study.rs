@@ -406,7 +406,7 @@ impl Editor {
                                             ("Alle im Heft abdecken", false),
                                             ("Alle im Heft aufdecken", true),
                                         ] {
-                                            if ui.button(label).clicked() {
+                                            if ui.button(crate::i18n::tx(label)).clicked() {
                                                 action = Some(Action::RevealNotebook(reveal));
                                                 ui.close();
                                             }
@@ -465,7 +465,10 @@ impl Editor {
                                     for (i, label) in
                                         [(0, "Washi-Tape"), (1, "Schlicht"), (2, "Markerband")]
                                     {
-                                        if ui.selectable_label(style == i, label).clicked() {
+                                        if ui
+                                            .selectable_label(style == i, crate::i18n::tx(label))
+                                            .clicked()
+                                        {
                                             action = Some(Action::SetStyle(i));
                                             ui.close();
                                         }
@@ -711,7 +714,7 @@ pub(super) fn bar_item(
 ) -> egui::Response {
     let label_w = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font(11.0, W::Medium), th.ink)
+        .layout_no_wrap(crate::i18n::tx(label), font(11.0, W::Medium), th.ink)
         .size()
         .x;
     let (r, resp) = ui.allocate_exact_size(

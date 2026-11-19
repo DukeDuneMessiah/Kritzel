@@ -117,11 +117,11 @@ impl ColorPicker {
                 .font(font(15.0, W::Medium))
                 .desired_width(110.0)
                 .char_limit(9)
-                .hint_text("#RRGGBB")
+                .hint_text(crate::i18n::t("#RRGGBB"))
                 .margin(egui::Margin::symmetric(10, 7));
             let field = ui
                 .add(edit)
-                .on_hover_text("Hex-Wert, z. B. #2F6BFF oder #F80");
+                .on_hover_text(crate::i18n::t("Hex-Wert, z. B. #2F6BFF oder #F80"));
             if !valid {
                 ui.painter().rect_stroke(
                     field.rect,

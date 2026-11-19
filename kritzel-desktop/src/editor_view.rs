@@ -128,32 +128,37 @@ impl Editor {
         egui::Popup::from_response(response)
             .open_bool(&mut self.endless_menu_open)
             .show(|ui| {
-                ui.label("Endlosblatt");
+                ui.label(crate::i18n::t("Endlosblatt"));
                 for (value, label) in [
                     (None, "App-Standard"),
                     (Some(CanvasMode::Free), "Alle Richtungen"),
                     (Some(CanvasMode::OneNote), "OneNote"),
                 ] {
-                    if ui.selectable_label(current == value, label).clicked() {
+                    if ui
+                        .selectable_label(current == value, crate::i18n::tx(label))
+                        .clicked()
+                    {
                         mode = Some(value);
                         ui.close();
                     }
                 }
                 ui.separator();
-                if ui.button("Inhalt anzeigen").clicked() {
+                if ui.button(crate::i18n::t("Inhalt anzeigen")).clicked() {
                     fit = true;
                     ui.close();
                 }
                 if ui
-                    .button("Ausgaberahmen …")
-                    .on_hover_text("Druckseiten der Fläche als Vorschau zeigen und anpassen")
+                    .button(crate::i18n::t("Ausgaberahmen …"))
+                    .on_hover_text(crate::i18n::t(
+                        "Druckseiten der Fläche als Vorschau zeigen und anpassen",
+                    ))
                     .clicked()
                 {
                     frames = true;
                     ui.close();
                 }
                 ui.separator();
-                ui.label("Hintergrund");
+                ui.label(crate::i18n::t("Hintergrund"));
                 ui.horizontal_wrapped(|ui| {
                     for tpl in kritzel_core::page_template::TEMPLATES {
                         if ui
@@ -164,11 +169,11 @@ impl Editor {
                         }
                     }
                 });
-                ui.label("Papierfarbe");
+                ui.label(crate::i18n::t("Papierfarbe"));
                 ui.horizontal_wrapped(|ui| {
                     for (color, name) in kritzel_core::endless::PAPER_COLORS {
                         if paper_swatch(ui, color, paper.unwrap_or(0xFFFFFF) == color)
-                            .on_hover_text(name)
+                            .on_hover_text(crate::i18n::tx(name))
                             .clicked()
                         {
                             paper_change = Some((None, Some(Some(color))));

@@ -224,7 +224,7 @@ fn fach_row(ui: &mut egui::Ui, th: &Theme, active: bool, name: &str) -> egui::Re
 fn truncate(ui: &egui::Ui, text: &str, max: f32, size: f32) -> (String, f32) {
     let width = |t: &str| {
         ui.painter()
-            .layout_no_wrap(t.into(), font(size, W::Semi), Color32::WHITE)
+            .layout_no_wrap(crate::i18n::tx(t), font(size, W::Semi), Color32::WHITE)
             .size()
             .x
     };
@@ -384,7 +384,7 @@ impl App {
         tab: &crate::library::TabEntry,
     ) -> Option<HeadAction> {
         if tab.placeholder {
-            ui.label("Das Heft wird beim Öffnen geladen.");
+            ui.label(crate::i18n::t("Das Heft wird beim Öffnen geladen."));
             return None;
         }
         let folders = self.lib.all_folders();
@@ -403,19 +403,21 @@ impl App {
         let mut act = None;
         ui.set_width(268.0);
         ui.label(
-            egui::RichText::new("NAME")
+            egui::RichText::new(crate::i18n::t("NAME"))
                 .color(th.muted)
                 .font(font(10.5, W::Semi)),
         );
         ui.horizontal(|ui| {
             let field = ui.add(egui::TextEdit::singleline(&mut edit.name).desired_width(145.0));
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Übernehmen").clicked() || enter) && edit.name.trim() != tab.title {
+            if (ui.button(crate::i18n::t("Übernehmen")).clicked() || enter)
+                && edit.name.trim() != tab.title
+            {
                 act = Some(HeadAction::Rename(tab.path.clone(), edit.name.clone()));
             }
         });
         ui.label(
-            egui::RichText::new("FARBE")
+            egui::RichText::new(crate::i18n::t("FARBE"))
                 .color(th.muted)
                 .font(font(10.5, W::Semi)),
         );
@@ -433,18 +435,21 @@ impl App {
                 }
             }
         });
-        if tab.color.is_some() && ui.button("Automatische Farbe").clicked() {
+        if tab.color.is_some() && ui.button(crate::i18n::t("Automatische Farbe")).clicked() {
             act = Some(HeadAction::Color(tab.path.clone(), None));
         }
         ui.separator();
         ui.label(
-            egui::RichText::new("IN GRUPPE VERSCHIEBEN")
+            egui::RichText::new(crate::i18n::t("IN GRUPPE VERSCHIEBEN"))
                 .color(th.muted)
                 .font(font(10.5, W::Semi)),
         );
         let current = self.tab_group.clone();
         if ui
-            .add_enabled(!current.is_empty(), egui::Button::new("Oberste Ebene"))
+            .add_enabled(
+                !current.is_empty(),
+                egui::Button::new(crate::i18n::t("Oberste Ebene")),
+            )
             .clicked()
         {
             act = Some(HeadAction::Move(tab.path.clone(), String::new()));
@@ -454,7 +459,10 @@ impl App {
             .show(ui, |ui| {
                 for folder in &folders {
                     if ui
-                        .add_enabled(*folder != current, egui::Button::new(format!("▸ {folder}")))
+                        .add_enabled(
+                            *folder != current,
+                            egui::Button::new(crate::i18n::trs(format!("▸ {folder}"))),
+                        )
                         .clicked()
                     {
                         act = Some(HeadAction::Move(tab.path.clone(), folder.clone()));
@@ -464,14 +472,19 @@ impl App {
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut edit.group)
-                    .hint_text("Neue Gruppe")
+                    .hint_text(crate::i18n::t("Neue Gruppe"))
                     .desired_width(150.0),
             );
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let name = kritzel_core::library::normalize_folder(&edit.group);
             if ui
-                .add_enabled(!name.is_empty(), egui::Button::new("Anlegen"))
-                .on_hover_text("Legt einen Unterordner an und verschiebt das Heft hinein")
+                .add_enabled(
+                    !name.is_empty(),
+                    egui::Button::new(crate::i18n::t("Anlegen")),
+                )
+                .on_hover_text(crate::i18n::t(
+                    "Legt einen Unterordner an und verschiebt das Heft hinein",
+                ))
                 .clicked()
                 || enter && !name.is_empty()
             {
@@ -487,7 +500,9 @@ impl App {
         if ui
             .add_sized(
                 vec2(ui.available_width(), 48.0),
-                egui::Button::new(egui::RichText::new("In den Papierkorb").color(th.err)),
+                egui::Button::new(
+                    egui::RichText::new(crate::i18n::t("In den Papierkorb")).color(th.err),
+                ),
             )
             .clicked()
         {
@@ -642,7 +657,7 @@ impl App {
         let fach = Rect::from_min_size(bar.min, vec2(fach_w, bar.height()));
         let resp = ui
             .interact(fach, ui.scope_id().with("head_fach"), egui::Sense::click())
-            .on_hover_text("Fach wechseln, Bibliothek, neues Heft");
+            .on_hover_text(crate::i18n::t("Fach wechseln, Bibliothek, neues Heft"));
         if resp.hovered() {
             ui.painter()
                 .rect_filled(fach, CornerRadius::ZERO, th.hover());
@@ -669,7 +684,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 ui.label(
-                    egui::RichText::new("FÄCHER")
+                    egui::RichText::new(crate::i18n::t("FÄCHER"))
                         .color(th.muted)
                         .font(font(10.5, W::Semi)),
                 );
@@ -699,38 +714,38 @@ impl App {
                             }
                         }
                     });
-                if ui.button("Fächer verwalten …").clicked() {
+                if ui.button(crate::i18n::t("Fächer verwalten …")).clicked() {
                     act = Some(HeadAction::Locations);
                     ui.close();
                 }
                 ui.separator();
             }
-            if ui.button("Bibliothek öffnen").clicked() {
+            if ui.button(crate::i18n::t("Bibliothek öffnen")).clicked() {
                 act = Some(HeadAction::Library);
                 ui.close();
             }
             ui.separator();
-            if ui.button("Neues Heft").clicked() {
+            if ui.button(crate::i18n::t("Neues Heft")).clicked() {
                 act = Some(HeadAction::NewNote(Some(false)));
                 ui.close();
             }
-            if ui.button("Neues Endlosheft").clicked() {
+            if ui.button(crate::i18n::t("Neues Endlosheft")).clicked() {
                 act = Some(HeadAction::NewNote(Some(true)));
                 ui.close();
             }
-            if ui.button("Schnelle Notiz").clicked() {
+            if ui.button(crate::i18n::t("Schnelle Notiz")).clicked() {
                 act = Some(HeadAction::QuickNote);
                 ui.close();
             }
-            if ui.button("PDF öffnen …").clicked() {
+            if ui.button(crate::i18n::t("PDF öffnen …")).clicked() {
                 act = Some(HeadAction::ImportPdf);
                 ui.close();
             }
-            if ui.button("OneNote importieren …").clicked() {
+            if ui.button(crate::i18n::t("OneNote importieren …")).clicked() {
                 act = Some(HeadAction::ImportOneNote);
                 ui.close();
             }
-            if ui.button("Neue Gruppe …").clicked() {
+            if ui.button(crate::i18n::t("Neue Gruppe …")).clicked() {
                 act = Some(HeadAction::NewGroup);
                 ui.close();
             }
@@ -743,7 +758,7 @@ impl App {
                 let label = self.ribbon.label();
                 let w = 16.0
                     + ui.painter()
-                        .layout_no_wrap(label.into(), font(13.0, W::Semi), th.ink)
+                        .layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Semi), th.ink)
                         .size()
                         .x
                     + 20.0;
@@ -754,7 +769,7 @@ impl App {
                         ui.scope_id().with("head_ribbon_pick"),
                         egui::Sense::click(),
                     )
-                    .on_hover_text("Bereich wählen");
+                    .on_hover_text(crate::i18n::t("Bereich wählen"));
                 ui.painter().text(
                     pos2(r.left() + 8.0, cy),
                     Align2::LEFT_CENTER,
@@ -772,7 +787,10 @@ impl App {
                 egui::Popup::menu(&resp).app_menu().show(|ui| {
                     for ribbon in Ribbon::ALL {
                         if ui
-                            .selectable_label(self.ribbon == ribbon, ribbon.label())
+                            .selectable_label(
+                                self.ribbon == ribbon,
+                                crate::i18n::tx(ribbon.label()),
+                            )
                             .clicked()
                         {
                             act = Some(HeadAction::Ribbon(ribbon));
@@ -785,7 +803,7 @@ impl App {
                 for ribbon in Ribbon::ALL.iter().rev() {
                     let on = self.ribbon == *ribbon;
                     let galley = ui.painter().layout_no_wrap(
-                        ribbon.label().into(),
+                        crate::i18n::tx(ribbon.label()),
                         font(13.0, if on { W::Bold } else { W::Medium }),
                         th.ink,
                     );
@@ -876,7 +894,7 @@ impl App {
             let r = pill_rect(x, back_w);
             let resp = ui
                 .interact(r, ui.scope_id().with("head_back"), egui::Sense::click())
-                .on_hover_text("Zurück zur übergeordneten Ebene");
+                .on_hover_text(crate::i18n::t("Zurück zur übergeordneten Ebene"));
             ui.painter().rect_filled(
                 r,
                 CornerRadius::same(14),
@@ -971,7 +989,7 @@ impl App {
                 );
                 let more = ui
                     .interact(button, resp.id.with("more"), egui::Sense::click())
-                    .on_hover_text("Heft verwalten");
+                    .on_hover_text(crate::i18n::t("Heft verwalten"));
                 self.icons.paint(p, button.center(), 16.0, "m_more", fg);
                 more.clicked()
             };
@@ -1005,7 +1023,7 @@ impl App {
             let r = Rect::from_min_size(pos2(x, cy - PILL_H / 2.0), vec2(UTIL_W, PILL_H));
             let resp = ui
                 .interact(r, ui.scope_id().with(id), egui::Sense::click())
-                .on_hover_text(tip);
+                .on_hover_text(crate::i18n::tx(tip));
             ui.painter().rect_filled(
                 r,
                 CornerRadius::same(14),
@@ -1055,7 +1073,7 @@ impl App {
                                         }
                                     })
                                     .response
-                                    .on_hover_text("Heft verwalten");
+                                    .on_hover_text(crate::i18n::t("Heft verwalten"));
                                 });
                             });
                         }
@@ -1063,7 +1081,10 @@ impl App {
                 if !groups.is_empty() {
                     ui.separator();
                     for g in &groups {
-                        if ui.button(format!("▸ {}", g.name)).clicked() {
+                        if ui
+                            .button(crate::i18n::trs(format!("▸ {}", g.name)))
+                            .clicked()
+                        {
                             act = Some(HeadAction::Group(g.folder.clone()));
                             ui.close();
                         }
@@ -1093,7 +1114,7 @@ impl App {
                         ui.scope_id().with(("head_group", &g.folder)),
                         egui::Sense::click(),
                     )
-                    .on_hover_text(format!("Gruppe {} (Unterordner)", g.name));
+                    .on_hover_text(crate::i18n::trs(format!("Gruppe {} (Unterordner)", g.name)));
                 if resp.hovered() {
                     ui.painter()
                         .rect_filled(r, CornerRadius::same(14), th.hover());

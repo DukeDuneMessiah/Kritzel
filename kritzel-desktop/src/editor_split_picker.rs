@@ -237,7 +237,7 @@ impl Picker {
         child.add_sized(
             field.size(),
             egui::TextEdit::singleline(&mut self.filter)
-                .hint_text(hint)
+                .hint_text(crate::i18n::tx(hint))
                 .frame(egui::Frame::NONE)
                 .align(egui::Align2::LEFT_CENTER),
         );
@@ -386,7 +386,9 @@ impl Picker {
         );
         let browse_resp = ui
             .interact(browse, ui.scope_id().with("split_browse"), Sense::click())
-            .on_hover_text("PDF über die Dateiauswahl des Systems wählen");
+            .on_hover_text(crate::i18n::t(
+                "PDF über die Dateiauswahl des Systems wählen",
+            ));
         ui.painter().rect(
             browse,
             CornerRadius::same(16),
@@ -486,7 +488,7 @@ impl Picker {
                 ui.spacing_mut().item_spacing.y = GAP;
                 if let Some(error) = &self.error {
                     ui.add_space(24.0);
-                    ui.label(egui::RichText::new(error).color(th.err));
+                    ui.label(egui::RichText::new(crate::i18n::tx(error)).color(th.err));
                     return;
                 }
                 let items: Vec<&fb::Entry> = self
@@ -531,7 +533,7 @@ impl Picker {
                         let br = ui
                             .interact(b, ui.scope_id().with(("import", &item.path)), Sense::click())
                             .on_hover_text(
-                                "Legt ein eigenständiges Kritzel-Heft mit allen Seiten in der Ablage an.",
+                                crate::i18n::t("Legt ein eigenständiges Kritzel-Heft mit allen Seiten in der Ablage an."),
                             );
                         ui.painter().rect(
                             b,

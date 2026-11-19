@@ -90,14 +90,16 @@ impl Editor {
         let modal = crate::material::modal(ui.ctx(), egui::Id::unique("notebook_search"), |ui| {
             let available = ui.ctx().content_rect().size();
             ui.set_width((available.x - 48.0).clamp(160.0, 520.0));
-            ui.heading("Im Heft suchen");
+            ui.heading(crate::i18n::t("Im Heft suchen"));
             ui.label(&editor.file.meta.title);
-            ui.label("Durchsucht getippten Text, Kommentare und PDF-Text.");
+            ui.label(crate::i18n::t(
+                "Durchsucht getippten Text, Kommentare und PDF-Text.",
+            ));
             let busy = search.task.is_some();
             let response = ui.add_enabled(
                 !busy,
                 egui::TextEdit::singleline(&mut search.query)
-                    .hint_text("Suchbegriff")
+                    .hint_text(crate::i18n::t("Suchbegriff"))
                     .desired_width(f32::INFINITY),
             );
             if std::mem::take(&mut search.focus) {
@@ -110,7 +112,10 @@ impl Editor {
                 response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
                 let ready = !busy && !search.query.trim().is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Suchen")).clicked() || (ready && enter)
+                if ui
+                    .add_enabled(ready, egui::Button::new(crate::i18n::t("Suchen")))
+                    .clicked()
+                    || (ready && enter)
                 {
                     search.report = None;
                     search.task = Some(SearchTask::start(
@@ -122,18 +127,18 @@ impl Editor {
                 if busy {
                     ui.spinner();
                 }
-                close = ui.button("Schliessen").clicked();
+                close = ui.button(crate::i18n::t("Schliessen")).clicked();
             });
             match &search.report {
                 Some(Ok(report)) => {
                     if report.unreadable_pdf_pages > 0 {
-                        ui.label(format!(
+                        ui.label(crate::i18n::trs(format!(
                             "{} PDF-Seite(n) konnten nicht gelesen werden.",
                             report.unreadable_pdf_pages
-                        ));
+                        )));
                     }
                     if report.hits.is_empty() {
-                        ui.label("Keine Treffer.");
+                        ui.label(crate::i18n::t("Keine Treffer."));
                     }
                     egui::ScrollArea::vertical()
                         .max_height(available.y * 0.42)
@@ -145,10 +150,10 @@ impl Editor {
                                     TextKind::Pdf => "PDF",
                                 };
                                 if ui
-                                    .button(format!(
+                                    .button(crate::i18n::trs(format!(
                                         "Seite {} · {kind}\n{}",
                                         hit.page_number, hit.excerpt
-                                    ))
+                                    )))
                                     .clicked()
                                 {
                                     pick = Some((hit.page_id.clone(), hit.kind));
@@ -157,7 +162,7 @@ impl Editor {
                         });
                 }
                 Some(Err(error)) => {
-                    ui.label(error);
+                    ui.label(crate::i18n::tx(error));
                 }
                 None => {}
             }

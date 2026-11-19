@@ -27,6 +27,94 @@ fn pts_f32(p: &[f64]) -> Vec<f32> {
     p.iter().map(|v| *v as f32).collect()
 }
 
+/// Handwritten example for the math mode preview in the settings (user feedback 2026-11-19: the old picture was no
+/// real demonstration): a fraction with a slanted, too long bar, an equals sign of two crooked strokes, a root over
+/// "x" and a double underline. Returns the raw strokes in writing order and the page after math mode, computed once
+/// with the real rules of the core (`try_math`).
+pub(crate) fn math_demo() -> &'static (Vec<Element>, Vec<Element>) {
+    static DEMO: std::sync::OnceLock<(Vec<Element>, Vec<Element>)> = std::sync::OnceLock::new();
+    DEMO.get_or_init(|| {
+        const BLUE: u32 = 0xff4c95ff;
+        let stroke = |id: &str, pts: &[(f64, f64)]| -> Element {
+            // Hand-drawn: 10 points per segment with a slight tremor.
+            let mut p = Vec::new();
+            for (i, w) in pts.windows(2).enumerate() {
+                for j in 0..10 {
+                    let f = f64::from(j) / 10.0;
+                    p.extend([
+                        w[0].0 + (w[1].0 - w[0].0) * f,
+                        w[0].1
+                            + (w[1].1 - w[0].1) * f
+                            + 0.25 * f64::from((i + j as usize) as i32 % 3 - 1),
+                        0.55,
+                    ]);
+                }
+            }
+            let last = pts[pts.len() - 1];
+            p.extend([last.0, last.1, 0.55]);
+            serde_json::from_value(serde_json::json!({
+                "t":"s","id":id,"pen":"FOUNTAIN","c":BLUE as i32,"w":1.4,"p":p
+            }))
+            .expect("Strich")
+        };
+        let ink = super::handwriting::ink;
+        let mut strokes: Vec<Element> = Vec::new();
+        strokes.extend(ink("zaehler", "x² + 1", 100.0, 222.0, 22.0, BLUE));
+        strokes.extend(ink("nenner", "2x", 116.0, 292.0, 22.0, BLUE));
+        strokes.push(stroke(
+            "bruch",
+            &[(88.0, 250.0), (130.0, 246.0), (186.0, 239.0)],
+        ));
+        strokes.push(stroke("gleich1", &[(202.0, 247.0), (224.0, 244.0)]));
+        strokes.push(stroke("gleich2", &[(203.0, 259.0), (226.0, 257.0)]));
+        // Root as in the example notebook (shape of a real hand stroke), larger, around "x".
+        let k = 1.6;
+        let (ox, oy) = (240.0, 226.0);
+        let at = |x: f64, y: f64| (ox + (x - 109.8) * k, oy + (y - 431.7) * k);
+        strokes.extend(ink(
+            "radikand",
+            "x",
+            (ox + (128.0 - 109.8) * k) as f32,
+            274.0,
+            18.0,
+            BLUE,
+        ));
+        strokes.push(stroke(
+            "wurzel",
+            &[
+                at(109.8, 441.7),
+                at(118.0, 439.9),
+                at(116.5, 447.4),
+                at(121.0, 431.7),
+                at(124.6, 432.0),
+                at(142.0, 433.2),
+                at(141.2, 439.3),
+            ],
+        ));
+        // Result double underlined: two crooked lines directly below the root.
+        strokes.push(stroke(
+            "unter1",
+            &[(236.0, 287.0), (270.0, 289.0), (306.0, 286.5)],
+        ));
+        strokes.push(stroke(
+            "unter2",
+            &[(239.0, 294.5), (272.0, 296.5), (309.0, 295.0)],
+        ));
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "mathe-vorschau", "pages": [{"id": "p", "w": 600, "h": 800, "tpl": "BLANK"}]
+        }))
+        .expect("Seite");
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.math_mode = true;
+        for st in &strokes {
+            if !ed.try_math(st) {
+                ed.append_element(st.clone());
+            }
+        }
+        (strokes, ed.elements().to_vec())
+    })
+}
+
 impl Editor {
     /// Does the stroke go through math mode? Then it has been taken over and the caller does nothing more.
     pub(super) fn try_math(&mut self, element: &Element) -> bool {
@@ -153,15 +241,15 @@ impl Editor {
 
     /// Menu on long press (or right-click) on "Mathe": switch functions on and off individually.
     pub(super) fn math_menu_items(&mut self, ui: &mut Ui) {
-        ui.label("Mathe-Modus: Das wird angepasst");
+        ui.label(crate::i18n::t("Mathe-Modus: Das wird angepasst"));
         let (mut root, mut bar, mut under) = (
             !self.math.no_root,
             !self.math.no_bar,
             !self.math.no_underline,
         );
-        ui.checkbox(&mut bar, "Bruchstriche");
-        ui.checkbox(&mut root, "Wurzeln");
-        ui.checkbox(&mut under, "Doppelte Unterstreichung");
+        ui.checkbox(&mut bar, crate::i18n::t("Bruchstriche"));
+        ui.checkbox(&mut root, crate::i18n::t("Wurzeln"));
+        ui.checkbox(&mut under, crate::i18n::t("Doppelte Unterstreichung"));
         self.math.no_root = !root;
         self.math.no_bar = !bar;
         self.math.no_underline = !under;
@@ -172,18 +260,20 @@ impl Editor {
             !self.math.no_implies,
             !self.math.no_brackets,
         );
-        ui.checkbox(&mut eq, "Gleich (=): zwei Striche untereinander")
-            .on_hover_text("Zwei kurze Striche ohne Schrift darüber und darunter werden ein sauberes Gleichheitszeichen");
-        ui.checkbox(&mut cmp, "Grösser/Kleiner gleich (≥ ≤)")
-            .on_hover_text(
+        ui.checkbox(&mut eq, crate::i18n::t("Gleich (=): zwei Striche untereinander"))
+            .on_hover_text(crate::i18n::t("Zwei kurze Striche ohne Schrift darüber und darunter werden ein sauberes Gleichheitszeichen"));
+        ui.checkbox(&mut cmp, crate::i18n::t("Grösser/Kleiner gleich (≥ ≤)"))
+            .on_hover_text(crate::i18n::t(
                 "Ein Winkel („>“ oder „<“) mit einem Strich darunter, in beliebiger Reihenfolge",
-            );
-        ui.checkbox(&mut imp, "Gleichpfeil (⇒)")
-            .on_hover_text("Ein „>“ direkt hinter einem Gleichheitszeichen");
-        ui.checkbox(&mut br, "Klammern (Zeichnen und Halten)")
-            .on_hover_text(
+            ));
+        ui.checkbox(&mut imp, crate::i18n::t("Gleichpfeil (⇒)"))
+            .on_hover_text(crate::i18n::t(
+                "Ein „>“ direkt hinter einem Gleichheitszeichen",
+            ));
+        ui.checkbox(&mut br, crate::i18n::t("Klammern (Zeichnen und Halten)"))
+            .on_hover_text(crate::i18n::t(
                 "Klammern, eckige und geschweifte Klammern, Betragsstriche per Halten erkennen",
-            );
+            ));
         self.math.no_equals = !eq;
         self.math.no_compare = !cmp;
         self.math.no_implies = !imp;
@@ -268,6 +358,35 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_demo_is_tidied_by_the_real_math_mode() {
+        let (before, after) = super::math_demo();
+        for e in after {
+            let mark = match e {
+                Element::Stroke(s) => kritzel_core::math_mode::mark_in(&s.extra),
+                Element::Shape(s) => kritzel_core::math_mode::mark_in(&s.extra),
+                _ => None,
+            };
+            eprintln!("{:?} {:?}", e.id(), mark);
+        }
+        let ids: Vec<&str> = after.iter().filter_map(|e| e.id()).collect();
+        assert!(!ids.contains(&"bruch"), "hand bar replaced: {ids:?}");
+        assert!(!ids.contains(&"wurzel"), "hand root replaced: {ids:?}");
+        let marks: Vec<_> = after
+            .iter()
+            .filter_map(|e| match e {
+                Element::Stroke(s) => kritzel_core::math_mode::mark_in(&s.extra),
+                Element::Shape(s) => kritzel_core::math_mode::mark_in(&s.extra),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            marks.len() >= 6,
+            "bar, equals, root, two underlines: {marks:?}"
+        );
+        assert!(after.len() < before.len() + 3);
+    }
 
     fn editor() -> Editor {
         let mut ed = Editor::new(

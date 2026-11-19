@@ -67,17 +67,17 @@ impl Editor {
         let mut toast = None;
         if let Some(mut name) = self.media.tpl_save.clone() {
             let (mut save, mut cancel) = (false, false);
-            egui::Window::new("Seite als Vorlage speichern")
+            egui::Window::new(crate::i18n::t("Seite als Vorlage speichern"))
                 .id(egui::Id::unique(("page_tpl_save", &self.file.meta.id)))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |ui| {
-                    ui.label("Hintergrund, Format und Inhalt der Seite werden zur Vorlage für neue Seiten.");
+                    ui.label(crate::i18n::t("Hintergrund, Format und Inhalt der Seite werden zur Vorlage für neue Seiten."));
                     ui.add_space(6.0);
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut name)
-                            .hint_text("Name der Vorlage")
+                            .hint_text(crate::i18n::t("Name der Vorlage"))
                             .desired_width(300.0),
                     );
                     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -85,10 +85,10 @@ impl Editor {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             cancel = true;
                         }
-                        if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Speichern")).clicked() {
+                        if ui.add_enabled(!name.trim().is_empty(), egui::Button::new(crate::i18n::t("Speichern"))).clicked() {
                             save = true;
                         }
                     });
@@ -109,14 +109,14 @@ impl Editor {
             let mut close = false;
             let mut remove = None;
             let infos = store::list();
-            egui::Window::new("Vorlagen löschen")
+            egui::Window::new(crate::i18n::t("Vorlagen löschen"))
                 .id(egui::Id::unique(("page_tpl_delete", &self.file.meta.id)))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |ui| {
                     if infos.is_empty() {
-                        ui.label("Es gibt keine eigenen Vorlagen.");
+                        ui.label(crate::i18n::t("Es gibt keine eigenen Vorlagen."));
                     }
                     for info in &infos {
                         ui.horizontal(|ui| {
@@ -125,7 +125,10 @@ impl Editor {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .button(egui::RichText::new("Löschen").color(th.err))
+                                        .button(
+                                            egui::RichText::new(crate::i18n::t("Löschen"))
+                                                .color(th.err),
+                                        )
                                         .clicked()
                                     {
                                         remove = Some(info.id.clone());
@@ -135,7 +138,7 @@ impl Editor {
                         });
                     }
                     ui.add_space(8.0);
-                    if ui.button("Schliessen").clicked() {
+                    if ui.button(crate::i18n::t("Schliessen")).clicked() {
                         close = true;
                     }
                 });
@@ -186,7 +189,7 @@ impl Editor {
                     .inner_margin(egui::Margin::same(14))
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new("Neue Seite")
+                            egui::RichText::new(crate::i18n::t("Neue Seite"))
                                 .font(font(13.0, W::Semi))
                                 .color(th.muted),
                         );
@@ -209,7 +212,7 @@ impl Editor {
                                 if crate::paper_picker::sheet(
                                     ui, th, &bg, label, false, width, 11.5,
                                 )
-                                .on_hover_text(format!("Neue Seite: {label}"))
+                                .on_hover_text(crate::i18n::trs(format!("Neue Seite: {label}")))
                                 .clicked()
                                 {
                                     choice = Some((true, template.to_owned()));
@@ -257,7 +260,7 @@ impl Editor {
                         if !own.is_empty() {
                             ui.add_space(6.0);
                             ui.label(
-                                egui::RichText::new("Eigene Vorlagen")
+                                egui::RichText::new(crate::i18n::t("Eigene Vorlagen"))
                                     .font(font(13.0, W::Semi))
                                     .color(th.muted),
                             );

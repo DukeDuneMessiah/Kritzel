@@ -1,0 +1,1139 @@
+# German interface text (key) TAB English. Placeholders: {} in order, {0} {1} … to reorder. \n = line break.
+Einstellungen	Settings
+Hex-Wert, z. B. #2F6BFF oder #F80	Hex value, e.g. #2F6BFF or #F80
+ungültig	invalid
+noch leer	still empty
+leer	empty
+Kritzel: Systemablage Bild: {}	Kritzel: system clipboard image: {}
+Link öffnen: Java-Helfer fehlt.	Open link: Java helper missing.
+Link konnte nicht geöffnet werden ({})	Could not open the link ({})
+Teilen: Java-Helfer fehlt.	Share: Java helper missing.
+Teilen braucht mindestens Android 10.	Sharing needs at least Android 10.
+Teilen: Android hat die Datei nicht angelegt.	Share: Android did not create the file.
+Teilen: Datei liess sich nicht öffnen.	Share: the file could not be opened.
+Teilen fehlgeschlagen: {}	Sharing failed: {}
+Der gewählte Speicherort ist nicht mehr bekannt.	The chosen location is no longer known.
+PDF konnte nicht geöffnet werden ({})	Could not open the PDF ({})
+PDF teilen	Share PDF
+PDF konnte nicht geteilt werden ({})	Could not share the PDF ({})
+Speichern: Java-Helfer fehlt.	Save: Java helper missing.
+Speichern am gewählten Ort fehlgeschlagen.	Saving at the chosen location failed.
+Kugelschreiber	Ballpoint
+Füller	Fountain pen
+Bleistift	Pencil
+Textmarker	Highlighter
+Speichern fehlgeschlagen: {}	Saving failed: {}
+Speichern im Hintergrund abgebrochen.	Saving in the background was cancelled.
+Zurück	Back
+Endlosfläche	Endless canvas
+Seite {} von {}	Page {} of {}
+{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)	{} (tap again: brush, calligraphy nib, colored pencil)
+Farbe und Dicke	Color and width
+Endlosblatt – Ansicht und Inhalt	Endless page – view and content
+Seiten: Scrollen (zu Blättern wechseln)	Pages: scrolling (switch to flipping)
+Seiten: Blättern (zu Scrollen wechseln)	Pages: flipping (switch to scrolling)
+Seiten	Pages
+Teilen und exportieren	Share and export
+Bild einfügen	Insert image
+Zum Ursprung des Endlosblatts	Back to the origin of the endless page
+Seite einpassen	Fit page
+Kommentar einfügen	Insert comment
+Suchen	Search
+Wiederholen	Redo
+Rückgängig	Undo
+{}: wird nach der Port-Liste aus der Android-App übernommen.	{}: will be ported from the Android app according to the port list.
+Als PDF exportieren …	Export as PDF …
+Seite als Bild teilen	Share page as image
+Kopiert die Seite als Bild in die Zwischenablage	Copies the page as an image to the clipboard
+Radierer (nochmal tippen: Pixel / ganzer Strich)	Eraser (tap again: pixel / whole stroke)
+Lasso	Lasso
+Text	Text
+Formen (nochmal tippen: Auswahl)	Shapes (tap again: choice)
+PDF-Text einfügen	Insert PDF text
+PDF-Text markieren und kopieren	Select and copy PDF text
+Lineal	Ruler
+Zeichnen und Halten: Stift am Ende ruhig halten macht eine Form	Draw and hold: holding the pen still at the end makes a shape
+Mathe-Modus: Bruchstriche, Wurzeln und Unterstreichungen werden angepasst	Math mode: fraction bars, roots and underlines are tidied up
+Einrasten (an: Formen rasten an anderen ein, mit Führungslinien)	Snapping (on: shapes snap to others, with guide lines)
+Nur der Stift zeichnet: Finger verschieben und zoomen	Only the pen draws: fingers pan and zoom
+Abdecken (Klebeband): Bereich aufziehen	Cover (tape): drag out an area
+Lernmodus: Abdeckungen decken zu, Tippen deckt auf	Study mode: covers hide, tapping reveals
+Immer in der Kopfzeile anzeigen	Always show in the header bar
+Radierer: Pixel	Eraser: pixel
+Radierer: ganzer Strich	Eraser: whole stroke
+Nächstes Stift-Set (lange drücken: alle Sets)	Next pen set (long press: all sets)
+Stift-Sets (Rechtsklick: nächstes Set)	Pen sets (right-click: next set)
+Mit aktuellem Stift ersetzen	Replace with current pen
+Nach links	To the left
+Nach oben	Up
+Nach rechts	To the right
+Nach unten	Down
+Halten:\nändern	Hold:\nchange
+Aktuellen Stift speichern	Save current pen
+Seite hinzufügen	Add page
+Seitenübersicht	Page overview
+Seite duplizieren	Duplicate page
+Neue Seite darüber	New page above
+Neue Seite darunter	New page below
+Löschen …	Delete …
+Die letzte Seite eines Hefts bleibt bestehen.	The last page of a notebook stays.
+Neue Seite · 1 s halten	New page · hold 1 s
+Nächste Seite	Next page
+Vorherige Seite	Previous page
+Grösse	Size
+Palette wählen	Choose palette
+Eigene Farbe mischen (mit Hex-Wert)	Mix your own color (with hex value)
+Gepunktet	Dotted
+Dünner	Thinner
+Verwenden und merken	Use and remember
+Als Stiftfarbe nehmen und in die eigene Palette legen	Use as pen color and add it to your own palette
+Abbrechen	Cancel
+Eigene Paletten, Import und Export: Einstellungen → Farben.	Own palettes, import and export: Settings → Colors.
+Seite {} von {} löschen?	Delete page {} of {}?
+Der Inhalt bleibt als Sicherung im Heft, lässt sich hier aber nicht rückgängig machen.	The content stays in the notebook as a backup, but this cannot be undone here.
+Löschen	Delete
+Im Endlosheft gibt es keine Seiten zum Löschen.	The endless notebook has no pages to delete.
+Zum Ausrichten nur Handschrift auswählen.	To straighten, select only handwriting.
+Die Auswahl hat sich geändert. Bitte erneut ausrichten.	The selection has changed. Please straighten again.
+Keine eindeutige Schreiblinie. Den Winkel kannst du von Hand einstellen.	No clear writing line. You can set the angle by hand.
+Übernehmen	Apply
+Bausteine konnten nicht geladen werden: {}	Snippets could not be loaded: {}
+Baustein konnte nicht gespeichert werden: {}	Snippet could not be saved: {}
+Kategorie konnte nicht gespeichert werden: {}	Category could not be saved: {}
+Name für die Auswahl	Name for the selection
+Auswahl speichern	Save selection
+Wähle Striche, Formen oder Text mit dem Lasso, um einen Baustein zu speichern.	Select strokes, shapes or text with the lasso to save a snippet.
+{} Datei(en) nicht lesbar	{} file(s) unreadable
+Schliessen	Close
+Vergrössern	Enlarge
+Bausteine auf dem ganzen Bildschirm zeigen	Show snippets on the whole screen
+Alle · {}	All · {}
+Neue Kategorie anlegen	Create new category
+Diagramm\neinfügen	Insert\nchart
+Noch keine Bausteine. Wähle etwas mit dem Lasso und speichere es mit „Auswahl speichern“.	No snippets yet. Select something with the lasso and save it with “Save selection”.
+Alle Bausteine haben eine Kategorie.	All snippets have a category.
+Diese Kategorie ist leer. Weise Bausteine zu: lange auf einen Baustein drücken, dann „Kategorie …“.	This category is empty. Assign snippets: long-press a snippet, then “Category …”.
+Einfügen	Insert
+Kategorie für den Baustein	Category for the snippet
+Oder neue Kategorie	Or a new category
+Neue Kategorie	New category
+Seite {}	Page {}
+Diese Seite ({})	This page ({})
+Name (optional)	Name (optional)
+Name ändern	Rename
+Noch keine.	None yet.
+Seite {}: {}	Page {}: {}
+Inhaltsverzeichnis der PDF	Table of contents of the PDF
+Tabelle nicht gefunden.	Table not found.
+Bitte zuerst ein Diagramm auswählen.	Please select a chart first.
+Die Tabelle zu diesem Diagramm fehlt auf der Seite.	The table of this chart is missing on the page.
+Der Hintergrund wird gerade entfernt.	The background is being removed.
+Bitte zuerst einen Ausschnitt auswählen.	Please select a clip first.
+Das Bild ist nicht im Heft gespeichert.	The image is not stored in the notebook.
+Das Original des Ausschnitts fehlt im Heft.	The original of the clip is missing in the notebook.
+Die Zwischenablage ist leer.	The clipboard is empty.
+Die Auswahl stammt aus einem anderen Kritzel-Fenster und ist zu groß für die Zwischenablage.	The selection comes from another Kritzel window and is too large for the clipboard.
+Stift über die gewünschte Stelle halten, dann einfügen.	Hold the pen over the desired spot, then paste.
+Text kopiert ({} Zeichen).	Text copied ({} characters).
+Zuerst etwas auswählen, das kein Kommentar ist.	First select something that is not a comment.
+Kommentar	Comment
+Die Kommentarseite hat sich geändert.	The comment page has changed.
+Kommentar {}	Comment {}
+Fertig	Done
+Kommentar löschen	Delete comment
+Text (optional)	Text (optional)
+Farbe	Color
+Radierer	Eraser
+Schreibe mit dem Stift auf das Blatt. Das Symbol bleibt auf der Seite, ein Tipp darauf öffnet den Kommentar wieder.	Write on the sheet with the pen. The symbol stays on the page; tapping it opens the comment again.
+Es gibt nichts zu ändern.	There is nothing to change.
+Dort liegt keine Zeichenfläche.	There is no canvas there.
+{}   |   Winkel = {}	{}   |   angle = {}
+Diagramm anfassen und ziehen. Tippe daneben, um fertig zu sein.	Grab the chart and drag. Tap next to it to finish.
+Zeichne jedes Zeichen einmal so, wie du es in Diagrammen schreibst. Sie werden danach als Beschriftung der Achsen verwendet.	Draw each character once the way you write it in charts. They are then used to label the axes.
+Zeichen {} von {}:  «{}»	Character {} of {}:  «{}»
+Neu zeichnen	Draw again
+Weiter	Next
+Achsen ändern	Change axes
+Diagramm einfügen	Insert chart
+Vorlage	Template
+Gaußsche Zahlenebene	Complex plane
+Re/Im-Ebene: x und y von −5 bis 5, Achsen im Nullpunkt, quadratisch, y-Achse mit j	Re/Im plane: x and y from −5 to 5, axes through the origin, square, y axis with j
+y-Achse mit j (j, 2j, …) statt Zahlen	y axis with j (j, 2j, …) instead of numbers
+{}-Achse	{} axis
+von 	from
+Gitter	Grid
+Kein	None
+Grob	Coarse
+Fein	Fine
+Nur Achsen	Axes only
+Ziffernhöhe	Digit height
+Achsen	Axes
+Glätten	Smooth
+Nächstes	Next
+Diagramm	Chart
+Kurve ziehen: eine Kurve anfassen und ziehen. Anderes Werkzeug oder Esc beendet.	Drag a curve: grab a curve and drag it. Another tool or Esc ends.
+Tippe auf eine Stelle im Diagramm, um die Werte zu lesen.	Tap a spot in the chart to read the values.
+Heft umbenennen	Rename notebook
+Zu Seite springen (1 – {})	Go to page (1 – {})
+Seiten auswählen	Select pages
+Wähle Seiten und lege daraus ein neues Heft an. Als PDF geht es über „Als PDF exportieren“ (Seiten wählbar).	Choose pages and make a new notebook of them. As a PDF use “Export as PDF” (pages selectable).
+Neues Heft	New notebook
+Link öffnen?	Open link?
+Öffnen	Open
+Mathe-Modus: Das wird angepasst	Math mode: this gets tidied up
+Zwei kurze Striche ohne Schrift darüber und darunter werden ein sauberes Gleichheitszeichen	Two short strokes with no writing above or below become a clean equals sign
+Grösser/Kleiner gleich (≥ ≤)	Greater/less than or equal (≥ ≤)
+Ein Winkel („>“ oder „<“) mit einem Strich darunter, in beliebiger Reihenfolge	An angle (“>” or “<”) with a stroke below it, in any order
+Ein „>“ direkt hinter einem Gleichheitszeichen	A “>” right after an equals sign
+Klammern (Zeichnen und Halten)	Brackets (draw and hold)
+Klammern, eckige und geschweifte Klammern, Betragsstriche per Halten erkennen	Recognize parentheses, square and curly brackets and absolute value bars by holding
+Entsperrt. Jetzt lässt es sich wieder verschieben.	Unlocked. It can be moved again now.
+Gesperrt. Mit dem Auswahlrechteck oder langem Halten wieder entsperren.	Locked. Unlock it again with the selection rectangle or a long press.
+Die PDF zu dieser Seite fehlt im Heft.	The PDF of this page is missing in the notebook.
+Im Bild liegt keine PDF-Seite. Zuerst zu einer PDF-Seite scrollen.	No PDF page in view. Scroll to a PDF page first.
+Diese Seite hat keinen PDF-Hintergrund.	This page has no PDF background.
+Keine Textebene gefunden. Gescannte PDF-Seiten benötigen OCR.	No text layer found. Scanned PDF pages need OCR.
+Dieses Heft ist schreibgeschützt; der Ausschnitt ist nicht eingefügt.	This notebook is read-only; the clip was not inserted.
+Bild kann nicht gelesen werden: {}	The image cannot be read: {}
+Bitte PNG, JPEG oder WebP wählen.	Please choose PNG, JPEG or WebP.
+PDF-Seiten können nur zu einem Heft mit Papierseiten hinzugefügt werden.	PDF pages can only be added to a notebook with paper pages.
+Eine PDF wird noch vorbereitet.	A PDF is still being prepared.
+{} PDF-Seite(n) werden vorbereitet …	Preparing {} PDF page(s) …
+Die Seite für die PDF ist nicht mehr geöffnet.	The page for the PDF is no longer open.
+{} PDF-Seite(n) eingefügt. Zurechtschieben und in der Auswahlleiste sperren.	{} PDF page(s) inserted. Move them into place and lock them in the selection bar.
+PDF-Seiten einfügen	Insert PDF pages
+Tabelle verknüpfen	Link table
+Excel und CSV	Excel and CSV
+Neue Seite	New page
+PDF-Seite kann nicht angezeigt werden	PDF page cannot be shown
+Zweites Heft daneben …	Second notebook alongside …
+Präsentation	Presentation
+Aufgabe einfügen …	Insert task …
+Seiten auswählen …	Select pages …
+Seite löschen …	Delete page …
+Seite aus Vorlage …	Page from template …
+Diagramm einfügen …	Insert chart …
+Neue Excel-Tabelle …	New Excel table …
+Neue CSV-Tabelle …	New CSV table …
+Tabelle (Excel/CSV) verknüpfen	Link table (Excel/CSV)
+Rahmen kopieren (Ausschnitt ziehen)	Copy frame (drag a clip)
+Im Heft suchen …	Search in notebook …
+Seite als Vorlage speichern …	Save page as template …
+Vorlagen löschen …	Delete templates …
+Lesezeichen und Inhaltsverzeichnis …	Bookmarks and table of contents …
+Abdecken	Cover
+Kommentar-Symbole ausblenden	Hide comment symbols
+Kommentar-Symbole einblenden	Show comment symbols
+Seiten: Blättern statt Scrollen	Pages: flip instead of scroll
+Seiten: Scrollen statt Blättern	Pages: scroll instead of flip
+In diesem Heft können keine Papierseiten eingefügt werden.	Paper pages cannot be inserted in this notebook.
+Seite einfügen	Insert page
+Wie diese Seite ({})	Like this page ({})
+Anwenden auf	Apply to
+Diese Seite	This page
+Ab dieser Seite	From this page on
+Alle Seiten	All pages
+Diese Seite ist eine PDF-Seite und behält ihren Hintergrund. Bei „Ab dieser Seite“ und „Alle Seiten“ werden nur die Notizseiten geändert.	This page is a PDF page and keeps its background. With “From this page on” and “All pages” only the note pages change.
+{} von {} ausgewählt	{} of {} selected
+Alle	All
+Auswählen	Select
+{} Seiten	{} pages
+‹  Vor	‹  Previous
+Zurück  ›	Next  ›
+Text der aktuellen PDF-Seite. Vor dem Einfügen bearbeiten:	Text of the current PDF page. Edit before inserting:
+Tabelle bearbeiten	Edit table
+Diagramm aus Tabelle	Chart from table
+Alle Zeilen in Liste …	All rows as a list …
+Aus Datei aktualisieren	Update from file
+Kopieren	Copy
+Nach vorne	Bring to front
+Nach hinten	Send to back
+Bitte zuerst eine Tabelle auswählen.	Please select a table first.
+Tabelle aus der Datei aktualisiert.	Table updated from the file.
+Die Tabelle ist schon aktuell.	The table is already up to date.
+Seite als Vorlage speichern	Save page as template
+Hintergrund, Format und Inhalt der Seite werden zur Vorlage für neue Seiten.	Background, format and content of the page become a template for new pages.
+Name der Vorlage	Template name
+Speichern	Save
+Vorlage „{}“ gespeichert	Template “{}” saved
+Vorlagen löschen	Delete templates
+Es gibt keine eigenen Vorlagen.	There are no own templates.
+Leer	Blank
+Neue Seite: {}	New page: {}
+Diese Seite hat keine gültige Vorschaugrösse.	This page has no valid preview size.
+Diese Seite hat keinen PDF-Hintergrund. Im Endlosheft zuerst zu einer PDF-Seite scrollen.	This page has no PDF background. In the endless notebook, scroll to a PDF page first.
+Ausschnitt kopiert. Rechtsklick oder langes Halten an der Zielstelle, dann Einfügen.	Clip copied. Right-click or long-press at the target, then paste.
+Das PDF-Heft wurde geschlossen.	The PDF notebook was closed.
+Ziehe einen Rahmen um den gewünschten Inhalt.	Drag a frame around the content you want.
+Ins linke Heft einfügen	Insert into the left notebook
+In die Zwischenablage, dann an beliebiger Stelle einfügen	To the clipboard, then paste anywhere
+Die Zielseite für den Ausschnitt ist nicht mehr geöffnet.	The target page for the clip is no longer open.
+Über den PDF-Text ziehen, um ihn zu kopieren.	Drag over the PDF text to copy it.
+Hier liegt keine PDF-Seite.	There is no PDF page here.
+Kein Text im PDF an dieser Stelle (vermutlich ein Scan oder ein Bild).	No text in the PDF here (probably a scan or an image).
+Hier liegt kein Text.	There is no text here.
+Nichts zu kopieren.	Nothing to copy.
+Text kopiert ({} Zeichen). Strg+C kopiert nochmals, Esc hebt die Markierung auf.	Text copied ({} characters). Ctrl+C copies again, Esc clears the selection.
+Kommentar zum markierten Text	Comment on the selected text
+Keine gespeicherten Stifte (Stern-Symbol)	No saved pens (star symbol)
+Stift-Sets	Pen sets
+Aus Vorlage	From template
+Importieren …	Import …
+Stifte aus einer Datei (.kritzel-pens) an das aktuelle Set anhängen	Append pens from a file (.kritzel-pens) to the current set
+Exportieren …	Export …
+Das aktuelle Set als Datei (.kritzel-pens) weitergeben	Share the current set as a file (.kritzel-pens)
+Stift-Set umbenennen	Rename pen set
+Stift-Set löschen?	Delete pen set?
+„{}“ mit {} {} wird gelöscht. Das lässt sich nicht rückgängig machen.	“{}” with {} {} will be deleted. This cannot be undone.
+Stift	Pen
+Alles auswählen	Select all
+Text schreiben	Write text
+Aufgabe …	Task …
+Bild …	Image …
+Hier einfügen	Insert here
+Präsentation beenden	End presentation
+Du hast während der Präsentation gezeichnet. Sollen die Zeichnungen übernommen werden?	You drew during the presentation. Keep the drawings?
+Beschädigtes Favoriten-Set: Originaldaten bleiben erhalten.	Damaged favorites set: the original data is kept.
+Diesen Stift gibt es schon (oder die Liste ist voll).	This pen already exists (or the list is full).
+Ausgaberahmen gibt es nur auf der Endlosfläche.	Output frames exist only on the endless canvas.
+Seitenaufteilung: Rahmen am Rand oder an der Nummer verschieben, an den Ecken in der Grösse ändern.	Page layout: move frames at their edge or number, resize them at the corners.
+Auf der Fläche ist noch nichts zum Drucken.	There is nothing to print on the canvas yet.
+A4 hoch	A4 portrait
+keine Seite	no page
+1 Seite	1 page
+Hoch	Portrait
+Quer	Landscape
+So breit wie das Papier, so viele Seiten nach unten wie nötig	As wide as the paper, as many pages downwards as needed
+Wie auf dem Bildschirm bei 100 %; breiter Inhalt auf Seiten nebeneinander	As on screen at 100 %; wide content on pages side by side
+Alles verkleinert auf ein Blatt	Everything scaled down onto one sheet
+Neu anordnen	Rearrange
+Rahmen nach den Einstellungen neu verteilen, Umbrüche zwischen den Zeilen	Redistribute the frames by the settings, breaks between the lines
++ Seite	+ Page
+Einen Rahmen in Originalgrösse in der Mitte des Fensters	A frame at real size in the middle of the window
+Vorschau der Druckseiten: Papier und Grösse wählen, Rahmen anpassen, dann „Exportieren …“.	Preview of the print pages: choose paper and size, adjust the frames, then “Export …”.
+Ausschnitt an: Rahmen ziehen. Nochmals auslösen (z. B. Doppeltipp) beendet ihn.	Clip on: drag a frame. Triggering it again (e.g. double tap) ends it.
+Rahmen um den Ausschnitt ziehen.	Drag a frame around the clip.
+Ausschnitt aus.	Clip off.
+Im Rahmen liegt nichts zum Kopieren.	There is nothing to copy in the frame.
+Der Ausschnitt wurde abgebrochen.	The clip was cancelled.
+Ausschnitt kopiert. Mit langem Halten an der Zielstelle einfügen.	Clip copied. Long-press at the target to paste.
+Ausschnitt kopiert. Mit Strg+V, Rechtsklick oder langem Halten einfügen.	Clip copied. Paste with Ctrl+V, right-click or a long press.
+Die PDF ist schreibgeschützt. Oben in der PDF auf „Bearbeiten“ tippen, um darauf zu schreiben.	The PDF is read-only. Tap “Edit” at the top of the PDF to write on it.
+Pinsel	Brush
+Kalligrafie	Calligraphy
+Buntstift	Colored pencil
+Zeichnen	Draw
+Seite	Page
+Lernen	Study
+Im Heft suchen	Search in notebook
+Zweites Heft daneben	Second notebook alongside
+Vollansicht	Full view
+Formen	Shapes
+Zeichnen und Halten	Draw and hold
+Mathe-Modus	Math mode
+Einrasten	Snapping
+Nur der Stift zeichnet	Only the pen draws
+Bild	Image
+PDF-Seiten	PDF pages
+Rahmen kopieren	Copy frame
+Bildschirmausschnitt aus anderem Programm	Screen clip from another program
+PDF-Text	PDF text
+Text markieren	Select text
+Tabelle	Table
+Link als eigenes Objekt, im Textfeld gibt es Links schon	Link as its own object; text boxes already have links
+Bilder und Text aus anderen Programmen einfügen (F13)	Insert images and text from other programs (F13)
+Seite löschen	Delete page
+Seite nach oben	Move page up
+Seite nach unten	Move page down
+Blättern oder Scrollen	Flip or scroll
+Zum Ursprung	To the origin
+Endlos-Modus	Endless mode
+Seite aufdecken	Reveal page
+Heft aufdecken	Reveal notebook
+Alles zudecken	Cover everything
+Aufgabe einfügen	Insert task
+PDF mit Abdeckungen	PDF with covers
+PDF-Ausgabe mit Abdeckungen	PDF output with covers
+Vorhandene Datei verknüpfen …	Link an existing file …
+{}: kommt noch. {}.	{}: coming soon. {}.
+Zweites Heft wechseln oder schliessen	Switch or close the second notebook
+Zweites Heft daneben öffnen	Open a second notebook alongside
+PDF daneben öffnen …	Open PDF alongside …
+A4 quer	A4 landscape
+A5 hoch	A5 portrait
+A5 quer	A5 landscape
+{} · kommt	{} · coming
+Seitenformat je Seite umstellen kommt noch (F14).	Changing the page format per page is coming (F14).
+Zu Endlosblatt umstellen	Convert to endless page
+Geht bei einer einzelnen Papierseite ohne PDF.	Works for a single paper page without PDF.
+Alle Richtungen	All directions
+Linie	Line
+Pfeil	Arrow
+Doppelpfeil	Double arrow
+Rechteck	Rectangle
+Ellipse	Ellipse
+Dreieck	Triangle
+Raute	Diamond
+Stern	Star
+Mathe	Math
+Rahmen ziehen; das Zeichen füllt ihn aus.	Drag a frame; the symbol fills it.
+Auf dunklem Papier werden Linien und Punkte hell.	On dark paper, lines and dots become light.
+Vollansicht beenden (Esc)	Exit full view (Esc)
+Vollansicht: nur die Seite, die Stifte schweben oben	Full view: only the page, the pens float at the top
+Weitere Vorlagen, Papierfarbe und Abstand	More templates, paper color and spacing
+Weitere Vorlagen gibt es für Papierseiten. Endlosflächen haben Leer, Liniert, Kariert und Gepunktet.	More templates exist for paper pages. Endless canvases have blank, lined, squared and dotted.
+{} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.	{} · {} pt. Tap again to open the properties, drag to reorder.
+Radierer · {}. Nochmal tippen öffnet Modus und Grösse.	Eraser · {}. Tap again to open mode and size.
+Dieses Set ist voll (16 Stifte).	This set is full (16 pens).
+Neuer Stift	New pen
+Radierer: Modus und Grösse	Eraser: mode and size
+Schrift und Grösse	Font and size
+Farbe und Dicke des aktiven Stifts	Color and width of the active pen
+Stift bearbeiten	Edit pen
+Aktueller Stift	Current pen
+Name · folgt später	Name · coming later
+Als Farbe dieses Stifts und in die eigene Palette	As this pen's color and into your own palette
+Deckkraft und Druckkurve · folgen später	Opacity and pressure curve · coming later
+In die Palette legen	Add to palette
+Als Stift speichern	Save as pen
+Dieses Set ist voll. Ein Set fasst bis zu 16 Stifte.	This set is full. A set holds up to 16 pens.
+Diesen Stift gibt es schon im Set. Ändere Art, Farbe oder Dicke.	This pen is already in the set. Change type, color or width.
+Stift liegt jetzt in der Palette. Ziehen sortiert ihn um.	The pen is in the palette now. Drag to reorder it.
+Zurück zu den Stiften	Back to the pens
+Der Heftinhalt konnte nicht durchsucht werden.	The notebook content could not be searched.
+Die Suche wurde beendet.	The search was stopped.
+Durchsucht getippten Text, Kommentare und PDF-Text.	Searches typed text, comments and PDF text.
+{} PDF-Seite(n) konnten nicht gelesen werden.	{} PDF page(s) could not be read.
+Keine Treffer.	No results.
+Seite {} · {}\n{}	Page {} · {}\n{}
+Breite automatisch	Automatic width
+Abdecken (Lernmodus)	Cover (study mode)
+Als Baustein speichern …	Save as snippet …
+Für diese Auswahl lässt sich kein Klebeband anlegen.	No tape can be created for this selection.
+Füllung ändern oder entfernen	Change or remove fill
+Form füllen	Fill shape
+Füllfarbe	Fill color
+Wie Linie	Like the line
+Keine	None
+Achsen und Bereich	Axes and range
+Diagramm glätten	Smooth chart
+Hintergrund wird entfernt …	Removing background …
+Farbe ändern	Change color
+Stärke ändern	Change width
+Stärke	Width
+In die PDF speichern fehlgeschlagen: {}	Saving into the PDF failed: {}
+{}. Ist die PDF in einem anderen Programm geöffnet? Sonst über das Menü der PDF als Heft speichern.	{}. Is the PDF open in another program? Otherwise save it as a notebook from the PDF's menu.
+Rechts ist keine PDF geöffnet.	No PDF is open on the right.
+PDF daneben öffnen	Open PDF alongside
+Öffnen fehlgeschlagen: {}	Opening failed: {}
+Dieses Heft ist bereits links geöffnet.	This notebook is already open on the left.
+Das Heft hat keine Seiten.	The notebook has no pages.
+PDF konnte nicht geöffnet werden: {}	Could not open the PDF: {}
+Rückgängig (rechts)	Undo (right)
+Wiederholen (rechts)	Redo (right)
+Anderes Heft oder andere PDF wählen	Choose another notebook or PDF
+Ausblenden (bleibt geöffnet)	Hide (stays open)
+Zweites Heft schliessen	Close second notebook
+Schreibgeschützt: nur ansehen, Text markieren und Ausschnitte kopieren. Klicken zum Beschriften.	Read-only: view, select text and copy clips. Click to annotate.
+Schreibschutz einschalten: der Stift verschiebt dann nur, Ausschnitt und Text markieren gehen weiter.	Switch on read-only: the pen then only pans, clip and text selection keep working.
+Schreibgeschützt · ansehen, markieren, ausschneiden	Read-only · view, select, clip
+Notizen werden in diese PDF gespeichert	Notes are saved into this PDF
+Notizen sind in dieser PDF gespeichert	Notes are saved in this PDF
+Nur ansehen · es wird nichts gespeichert	View only · nothing is saved
+Als Kritzel-Heft in der Ablage speichern	Save as Kritzel notebook in the storage
+Kopie mit allen Notizen; die PDF bleibt unverändert, wo sie ist.	Copy with all notes; the PDF stays unchanged where it is.
+Ungespeicherte Notizen verwerfen	Discard unsaved notes
+Zweites Heft einblenden	Show second notebook
+PDF schreibgeschützt: Stift verschiebt, Ausschnitt und Text markieren gehen weiter.	PDF read-only: the pen pans, clip and text selection keep working.
+Auf der PDF kann wieder geschrieben werden.	You can write on the PDF again.
+Ordner nicht lesbar: {}	Folder not readable: {}
+Ordner gibt es im Browser nicht.	Folders do not exist in the browser.
+Daneben öffnen	Open alongside
+Ein Heft oder eine Datei für die rechte Seite	A notebook or a file for the right side
+Kritzel-Hefte	Kritzel notebooks
+Ordner „{}“	Folder “{}”
+Hefte durchsuchen …	Search notebooks …
+In dieser Ablage gibt es kein weiteres Heft.	There is no other notebook in this storage.
+Kein Heft passt zur Suche.	No notebook matches the search.
+{} Seite(n)	{} page(s)
+Übergeordneter Ordner	Parent folder
+PDF über die Dateiauswahl des Systems wählen	Choose a PDF with the system's file picker
+In diesem Ordner suchen …	Search in this folder …
+Hier liegen keine PDFs, Hefte oder Ordner.	There are no PDFs, notebooks or folders here.
+Nichts passt zur Suche.	Nothing matches the search.
+Legt ein eigenständiges Kritzel-Heft mit allen Seiten in der Ablage an.	Creates a standalone Kritzel notebook with all pages in the storage.
+Als Heft übernehmen	Take over as notebook
+Keine Abdeckung\nauf dieser Seite	No cover\non this page
+{} von {}\naufgedeckt	{} of {}\nrevealed
+Schreiben	Write
+Seite zu	Page closed
+Seite auf	Page open
+Heft	Notebook
+Alle im Heft abdecken	Cover all in the notebook
+Alle im Heft aufdecken	Reveal all in the notebook
+Paletten wählst du in den Einstellungen unter „Farben“.	You choose palettes in the settings under “Colors”.
+Die Tabelle ist zu groß zum Zeichnen.	The table is too large to draw.
+Die Tabellendaten fehlen im Heft.	The table data is missing in the notebook.
+Die Quelldatei ist nicht erreichbar ({}). Änderungen bleiben im Heft.	The source file cannot be reached ({}). Changes stay in the notebook.
+Diese Tabelle ist nur im Heft gespeichert.	This table is stored only in the notebook.
+Speichern in der Quelldatei fehlgeschlagen ({}). Ist sie in einem anderen Programm geöffnet?	Saving into the source file failed ({}). Is it open in another program?
+Tabelle gespeichert und in {} zurückgeschrieben.	Table saved and written back to {}.
+Tabelle im Heft gespeichert.	Table saved in the notebook.
+verknüpft mit {}	linked to {}
+nur im Heft gespeichert	stored only in the notebook
+Erst speichern oder abbrechen.	Save or cancel first.
+Geteilte oder Matrixformel: in Excel bearbeiten.	Shared or array formula: edit in Excel.
+Zeile hinzufügen	Add row
+Spalte hinzufügen	Add column
+Trotzdem überschreiben	Overwrite anyway
+Neu laden	Reload
+Die Datei wurde inzwischen geändert.	The file has changed in the meantime.
+CSV-Tabelle	CSV table
+Neue Tabelle speichern	Save new table
+Tabelle.{}	Table.{}
+Tabelle nicht eingefügt.	Table not inserted.
+{} wurde ausserhalb geändert. Deine Eingaben bleiben im Heft; zum Abgleichen Rechtsklick › Aus Datei aktualisieren.	{} was changed outside. Your entries stay in the notebook; to sync: right-click › Update from file.
+Diagramm aus Auswahl	Chart from selection
+Spalte anfügen	Append column
+Zeile anfügen	Append row
+Aufgabenblatt konnte nicht geöffnet werden: {}	Could not open the task sheet: {}
+Das Aufgabenblatt hat keine Seiten.	The task sheet has no pages.
+Dieses Heft ist schreibgeschützt.	This notebook is read-only.
+Der Ausschnitt ist kein Bild.	The clip is not an image.
+Aufgabe nicht eingefügt.	Task not inserted.
+Neue Seite angelegt: Die Aufgabe liegt oben, darunter ist Platz zum Lösen.	New page created: the task is at the top, below there is room to solve it.
+Aufgabe hinzufügen	Add task
+Aufgabenblatt wählen	Choose task sheet
+Es gibt noch kein PDF-Heft in der Bibliothek. Importiere zuerst das Aufgabenblatt.	There is no PDF notebook in the library yet. Import the task sheet first.
+{} · {} Seiten	{} · {} pages
+Ecken ziehen zum Anpassen	Drag the corners to adjust
+Heft wechseln: hier tippen	Switch notebook: tap here
+Seite {} von {} · {}	Page {} of {} · {}
+Ganze Seite	Whole page
+Zwischen Rahmen ziehen und Seite verschieben wechseln	Switch between dragging a frame and moving the page
+Wird eingefügt …	Inserting …
+Text löschen	Delete text
+Auf die Seite tippen und direkt schreiben	Tap the page and write right away
+Keine Liste	No list
+Aufzählungspunkte	Bullet points
+Römisch klein	Roman lower case
+Römisch gross	Roman upper case
+gepunktet	dotted
+Fertig (Esc)	Done (Esc)
+Schriftgrösse	Font size
+Grösser	Larger
+Liste und Einzug	List and indent
+Ebene höher (Umschalt+Tab)	Level up (Shift+Tab)
+Keine Hervorhebung	No highlight
+Rahmen, Hintergrund und Schatten	Border, background and shadow
+Kein Hintergrund (durchsichtig)	No background (transparent)
+Rahmen	Border
+Rahmen hinzufügen	Add border
+Rahmen entfernen	Remove border
+Nur mit Rahmen oder Hintergrund	Only with a border or background
+Druckseiten der Fläche als Vorschau zeigen und anpassen	Show the print pages of the canvas as a preview and adjust them
+Als PDF exportieren	Export as PDF
+Seiten und Inhalte wählen. Den Speicherort fragt Kritzel danach; die Wahl bleibt für den nächsten Export.	Choose pages and content. Kritzel asks for the location afterwards; the choice is kept for the next export.
+Datei	File
+Alle ({})	All ({})
+Welche Seiten	Which pages
+Von – bis	From – to
+Striche, Formen und Text bleiben bei jedem Zoom scharf; Text ist auswählbar.	Strokes, shapes and text stay sharp at any zoom; text can be selected.
+Jede Seite als Bild, genau wie auf dem Bildschirm.	Every page as an image, exactly as on screen.
+Bildqualität	Image quality
+Punkte je Zoll; höher ist schärfer und grösser.	Dots per inch; higher is sharper and larger.
+Handschrift, Formen und Diagramme	Handwriting, shapes and charts
+Bilder und Tabellen	Images and tables
+Linien, Karos und Punkte; die Papierfarbe bleibt.	Lines, squares and dots; the paper color stays.
+PDF-Hintergründe	PDF backgrounds
+Im Vektor-Export mit Nummern auf der Seite und eigenen Kommentarseiten.	In the vector export with numbers on the page and separate comment pages.
+Lernabdeckungen (Klebeband)	Study covers (tape)
+Standard aus: Die PDF zeigt, was unter dem Klebeband steht.	Off by default: the PDF shows what is under the tape.
+PDF nach dem Export öffnen	Open the PDF after the export
+PDF danach teilen	Share the PDF afterwards
+Öffnet das Teilen-Menü; ersetzt „öffnen“.	Opens the share menu; replaces “open”.
+Vektor auf der Original-PDF	Vector on the original PDF
+Vektor, einzelne Seiten als Bild	Vector, single pages as images
+Keine Seite gewählt	No page chosen
+1 Seite · {}	1 page · {}
+{} Seiten · {}	{} pages · {}
+Speicherort wählen und die PDF schreiben	Choose a location and write the PDF
+Zuerst eine Ablage wählen.	Choose a storage first.
+Neuer Ordner	New folder
+Neuer Unterordner in „{}“	New subfolder in “{}”
+Name (Unterordner mit /)	Name (subfolder with /)
+z. B. Mathe	e.g. Math
+wie Oberordner	like the parent folder
+Farbe: {}	Color: {}
+Den Ordner „{}“ gibt es hier schon.	The folder “{}” already exists here.
+Ordner „{}“ angelegt	Folder “{}” created
+Im Browser lässt sich nur im Ordner _data schreiben.	In the browser only the _data folder can be written.
+An dieser Stelle liegt ein Ordner.	There is a folder at this location.
+GPU-Bild konnte nicht gelesen werden: {}	The GPU image could not be read: {}
+Verknüpfte Dateien gibt es im Browser nicht.	Linked files do not exist in the browser.
+Ungültiger Dateiname.	Invalid file name.
+Browserspeicher nicht verfügbar oder voll: {}	Browser storage not available or full: {}
+Kein Fenster	No window
+Kein lokaler Speicher	No local storage
+Verschieben zwischen Ordner und Browserspeicher ist nicht möglich.	Moving between a folder and the browser storage is not possible.
+Link konnte nicht geöffnet werden (Fehler {})	Could not open the link (error {})
+Dieses Ziel lässt sich auf dem Tablet nicht öffnen.	This target cannot be opened on the tablet.
+Link konnte nicht geöffnet werden ({}: {})	Could not open the link ({}: {})
+Kein Konfigurationsordner verfügbar.	No configuration folder available.
+Einstellungen konnten nicht gespeichert werden: {}	Settings could not be saved: {}
+Ordner	Folder
+Unbekannte Ablage	Unknown storage
+„{}“ liegt in der Nextcloud: bitte anmelden (Wolkensymbol › Nextcloud).	“{}” is in Nextcloud: please sign in (cloud icon › Nextcloud).
+Nextcloud-Ablage „{}“: {}	Nextcloud storage “{}”: {}
+Das Heft konnte nicht gelesen werden.	The notebook could not be read.
+{} verknüpfte Tabelle(n) aus ihren Dateien aktualisiert.	{} linked table(s) updated from their files.
+Im Papierkorb. Dort lässt es sich wiederherstellen.	In the trash. It can be restored there.
+Vollansicht: Esc oder das Symbol oben rechts beendet sie.	Full view: Esc or the icon at the top right ends it.
+Schnelle Notiz	Quick note
+Bildschirmausschnitt eingefügt.	Screen clip inserted.
+Ausschnitt in der Zwischenablage. Im Heft mit Strg+V einfügen.	Clip on the clipboard. Paste it into the notebook with Ctrl+V.
+Ausschnitt ziehen; danach im Heft mit Strg+V einfügen.	Drag the clip; then paste it into the notebook with Ctrl+V.
+Kritzel-Ordner wählen (enthält _data)	Choose the Kritzel folder (contains _data)
+Ordner „_data“ wurde angelegt.	Folder “_data” was created.
+„_data“ konnte nicht angelegt werden: {}	“_data” could not be created: {}
+Kritzel: Einfüge-Ereignis mit {} Zeichen	Kritzel: paste event with {} characters
+Abgleich pausiert, solange das Heft offen ist.	Sync paused while the notebook is open.
+Ordner wählen …	Choose folder …
+Kritzel-Ordner mit _data verbinden, wie am Desktop	Connect the Kritzel folder with _data, as on the desktop
+„{}“ wieder verbinden	Reconnect “{}”
+Heft öffnen …	Open notebook …
+Heft exportieren	Export notebook
+Ordner wird eingelesen …	Reading folder …
+Ordner „{}“ · speichert …	Folder “{}” · saving …
+Lokal im Browser · Ordner wählen für Dateien auf dem Gerät	Local in the browser · choose a folder for files on the device
+Lokal im Browser · Ordner nur mit Edge oder Chrome	Local in the browser · folders only with Edge or Chrome
+PDF als Heft in der Ablage angelegt.	PDF created as a notebook in the storage.
+PDF konnte nicht übernommen werden: {}	The PDF could not be taken over: {}
+Als Kritzel-Heft in der Ablage gespeichert; die PDF bleibt unverändert.	Saved as a Kritzel notebook in the storage; the PDF stays unchanged.
+Das Heft ist noch nicht gespeichert.	The notebook is not saved yet.
+Stiftlooks importieren	Import pen looks
+„Seite als Bild teilen“ gibt es im Browser noch nicht.	“Share page as image” does not exist in the browser yet.
+Bildschirmausschnitt gibt es hier nicht: mit dem Ausschneide-Werkzeug des Systems kopieren und mit Einfügen einsetzen.	Screen clip is not available here: copy with the system's snipping tool and insert it with Paste.
+{} ({})	{} ({})
+PDF gespeichert (Original-PDF, alles Vektor): {}	PDF saved (original PDF, all vector): {}
+Bild wird erstellt …	Creating image …
+PDF wird erstellt … Seite {} von {}	Creating PDF … page {} of {}
+Seite als Bild geteilt (Download/Kritzel).	Page shared as image (Download/Kritzel).
+Seite als Bild in der Zwischenablage.	Page as image on the clipboard.
+{} schnelle Notizen warten auf Sortierung	{} quick notes waiting to be sorted
+{} Heft(e) endgültig gelöscht.	{} notebook(s) permanently deleted.
+{} UI/s · UI-CPU {} ms · Geometrie-CPU {} ms · Punkte/Bild {} · {} · Druck {} · {} {} ms	{} UI/s · UI CPU {} ms · geometry CPU {} ms · points/frame {} · {} · pressure {} · {} {} ms
+ · {} Bilder/s · Licht in {} ms, im Mittel {}, Stichtag {} ({})	 · {} frames/s · light in {} ms, on average {}, cut-off {} ({})
+ · Spitze auf Cursor-Ebene, Stichtag {}{}	 · tip on the cursor plane, cut-off {}{}
+ · Eingabeabbrüche {}	 · input cancels {}
+„{}“ wird geladen …	Loading “{}” …
+Kritzel Neu	Kritzel Neu
+{} Im Browser geht die Bild-Ausgabe noch nicht; „PDF-Hintergründe“ ausschalten oder am Desktop exportieren.	{} Image output does not work in the browser yet; switch off “PDF backgrounds” or export on the desktop.
+Schnelle Notizen	Quick notes
+abruf:{}	fetch:{}
+Wird aus der Nextcloud geladen …	Loading from Nextcloud …
+Ordner fehlt	Folder missing
+Konfliktdatei des Nextcloud-Clients: beide Geräte hatten das Heft geändert.	Conflict file of the Nextcloud client: both devices had changed the notebook.
+Konfliktdatei nicht übernommen: {}	Conflict file not taken over: {}
+{} Datei(en) nicht lesbar: {}	{} file(s) unreadable: {}
+PDF-Quelle nicht gefunden.	PDF source not found.
+Keine PDF-Quelle.	No PDF source.
+Eine Ebene höher	One level up
+{} Heft(e) warten auf Abgleich	{} notebook(s) waiting for sync
+Alles mit {} abgeglichen	Everything synced with {}
+Nicht angemeldet (OneDrive oder Nextcloud)	Not signed in (OneDrive or Nextcloud)
+Keine Internetverbindung, Abgleich pausiert	No internet connection, sync paused
+Kein Cloud-Anbieter verbunden (Sync über den Ordner)	No cloud provider connected (sync via the folder)
+Mit dem Sync-Ordner abgleichen	Sync with the sync folder
+Mit Nextcloud abgleichen	Sync with Nextcloud
+Mit OneDrive abgleichen	Sync with OneDrive
+In allen Heften suchen	Search in all notebooks
+Ablagen wechseln und verknüpfen	Switch and link storages
+Ablage wechseln	Switch storage
+In allen Heften suchen …	Search in all notebooks …
+Die gewählte Ablage ist gerade nicht erreichbar.	The chosen storage cannot be reached right now.
+Wähle den Kritzel-Ordner oder verknüpfe einen Fachordner.	Choose the Kritzel folder or link a subject folder.
+Ablagen öffnen	Open storages
+Ordner wählen	Choose folder
+Favoriten	Favorites
+Schnelle Notizen · {}	Quick notes · {}
+Alle Hefte	All notebooks
+Neu	New
+PDF öffnen …	Open PDF …
+OneNote importieren …	Import OneNote …
+Notizbuch nach App-Standard	Notebook with the app default
+Notizbuch mit Papierseiten	Notebook with paper pages
+Notizbuch mit Vorlage …	Notebook with template …
+Vorlage, Papierfarbe, Abstand und Seitenformat wählen	Choose template, paper color, spacing and page format
+PDF als neues Heft anlegen	Create a new notebook from a PDF
+OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen	Take over OneNote sections (.one) or whole notebooks as notebooks
+Neuer Ordner …	New folder …
+Der Papierkorb ist leer.	The trash is empty.
+Keine Favoriten. Wähle ein Heft und tippe auf den Stern, oder halte einen Ordner gedrückt und wähle „Zu Favoriten“.	No favorites. Choose a notebook and tap the star, or long-press a folder and choose “To favorites”.
+Hier liegen deine schnellen Notizen, bis du sie sortierst. Tippe auf „Schnelle Notiz“, schreib los und räume später auf.	Your quick notes stay here until you sort them. Tap “Quick note”, start writing and tidy up later.
+Das Archiv ist leer. Halte einen Ordner gedrückt und wähle „Archivieren“.	The archive is empty. Long-press a folder and choose “Archive”.
+Noch keine Hefte. Tippe auf „Neu“.	No notebooks yet. Tap “New”.
+Zuletzt geöffnet	Recently opened
+Hefte	Notebooks
+{} ausgewählt	{} selected
+Zusammenfügen …	Merge …
+Aus Favoriten entfernen	Remove from favorites
+Zu Favoriten	To favorites
+In Ordner verschieben	Move to folder
+In den Papierkorb	Move to trash
+Aus dem Archiv holen	Take out of the archive
+Hefte zusammenfügen	Merge notebooks
+Die {} Hefte werden in der Reihenfolge ihrer Erstellung zu einem neuen Heft verbunden. Die Originale bleiben erhalten.	The {} notebooks are joined into a new notebook in the order they were created. The originals stay.
+Zusammengefügt	Merged
+Zusammenfügen	Merge
+Auch mit Strg-Klick	Also with Ctrl+click
+Verschieben nach	Move to
+Wie Oberordner	Like the parent folder
+Ohne eigene Farbe: wie der Oberordner, sonst Standardfarbe	Without its own color: like the parent folder, otherwise the default color
+Ordner löschen …	Delete folder …
+Ordner „{}“ löschen?	Delete folder “{}”?
+Die Hefte darin werden nicht gelöscht. Sie landen im übergeordneten Ordner.	The notebooks in it are not deleted. They move to the parent folder.
+Ordner löschen	Delete folder
+Nur in der Nextcloud · antippen lädt	Only in Nextcloud · tap to download
+An Heft anhängen	Append to notebook
+Noch {} Tage im Papierkorb	{} more days in the trash
+Heft verwalten	Manage notebook
+Endgültig löschen	Delete permanently
+Aus der Nextcloud laden	Download from Nextcloud
+Die Datei liegt nur in der Cloud (Dateien auf Abruf des Nextcloud-Clients).	The file is only in the cloud (files on demand of the Nextcloud client).
+Aufgaben lösen …	Solve tasks …
+Kein Heft vorhanden	No notebook available
+Legt die Notiz in den Papierkorb	Moves the note to the trash
+Konfliktdatei vom Nextcloud-Client	Conflict file from the Nextcloud client
+Als Konfliktkopie übernehmen	Take over as conflict copy
+Die Datei „… (conflicted copy …)“ wird ein eigenes Heft „… (Konflikt …)“. Danach wählst du wie bei jeder Konfliktkopie, welche Fassung bleibt.	The file “… (conflicted copy …)” becomes its own notebook “… (Konflikt …)”. Then, as with every conflict copy, you choose which version stays.
+In Nextcloud teilen …	Share in Nextcloud …
+Öffnet das Teilen-Fenster des Nextcloud-Clients.	Opens the share window of the Nextcloud client.
+Als Datei speichern (.kritzel) …	Save as file (.kritzel) …
+Der Nextcloud-Client läuft nicht.	The Nextcloud client is not running.
+{} Heft(e) endgültig löschen?	Permanently delete {} notebook(s)?
+Ja, endgültig löschen	Yes, delete permanently
+Heft lange drücken: Wiederherstellen oder endgültig löschen.	Long-press a notebook: restore or delete permanently.
+Rechtsklick auf ein Heft: Wiederherstellen oder endgültig löschen.	Right-click a notebook: restore or delete permanently.
+„{}“ nicht gelöscht: {}	“{}” not deleted: {}
+Keine Ablage gewählt.	No storage chosen.
+Papierkorb konnte nicht gelesen werden.	The trash could not be read.
+Ordner angelegt, Farbe nicht gespeichert: {}	Folder created, color not saved: {}
+{} konnte nicht gespeichert werden: {}	{} could not be saved: {}
+Kopie gelöscht. Sie liegt im Papierkorb.	Copy deleted. It is in the trash.
+Konflikt nicht geklärt: {}	Conflict not resolved: {}
+Das Heft ist keine Konfliktkopie.	The notebook is not a conflict copy.
+Kopie nicht entfernt: {}	Copy not removed: {}
+Diese Fassung gilt jetzt. Die bisherige liegt im Papierkorb.	This version applies now. The previous one is in the trash.
+Archiviert. Unter „Archiv“ wieder zu finden.	Archived. Find it again under “Archive”.
+Aus dem Archiv geholt.	Taken out of the archive.
+Der Ordner „Schnelle Notizen“ lässt sich nicht umbenennen.	The folder “Quick notes” cannot be renamed.
+Dort gibt es schon einen Ordner „{}“.	There already is a folder “{}” there.
+Ordner „{}“ übernommen, {} Heft(e) konnten nicht mitziehen.	Folder “{}” taken over, {} notebook(s) could not move along.
+Ordner „{}“ gespeichert.	Folder “{}” saved.
+Der Ordner „Schnelle Notizen“ lässt sich nicht löschen.	The folder “Quick notes” cannot be deleted.
+{} Heft(e) liessen sich nicht verschieben, der Ordner bleibt bestehen.	{} notebook(s) could not be moved, the folder stays.
+Ordner „{}“ gelöscht.	Folder “{}” deleted.
+Heft konnte nicht gelesen werden: {}	The notebook could not be read: {}
+Heft speichern	Save notebook
+Kritzel-Heft	Kritzel notebook
+Heft heruntergeladen.	Notebook downloaded.
+Heft gespeichert: {}	Notebook saved: {}
+Nicht angelegt: {}	Not created: {}
+An „{}“ angehängt (jetzt {} Seiten). Die Notiz liegt im Papierkorb.	Appended to “{}” (now {} pages). The note is in the trash.
+Anhängen nicht möglich: {}	Appending not possible: {}
+Nichts ausgewählt.	Nothing selected.
+{} Heft(e) im Papierkorb. Dort lassen sie sich wiederherstellen.	{} notebook(s) in the trash. They can be restored there.
+{} Eintrag/Einträge konnten nicht geändert werden.	{} entry/entries could not be changed.
+„{}“ mit {} Seiten erstellt	“{}” with {} pages created
+Zusammenfügen nicht möglich: {}	Merging not possible: {}
+PDF oder Heft (.kritzel) öffnen	Open PDF or notebook (.kritzel)
+PDF oder Kritzel-Heft	PDF or Kritzel notebook
+{}: {}	{}: {}
+Nicht geöffnet: {}	Not opened: {}
+Bibliothek	Library
+{} von {} Dateien in {} übernommen.	{} of {} files taken over into {}.
+ Nicht übernommen: {}	 Not taken over: {}
+Lösungsheft erstellen	Create solution notebook
+Liniert	Lined
+Kariert	Squared
+Name	Name
+Schnelle Notiz behalten?	Keep the quick note?
+Behalten: Sie liegt im Eingangskorb „Schnelle Notizen“, bis du sie sortierst. Verwerfen: Sie kommt in den Papierkorb (30 Tage wiederherstellbar).	Keep: it stays in the “Quick notes” inbox until you sort it. Discard: it goes to the trash (restorable for 30 days).
+Auszug nicht möglich: {}	Extract not possible: {}
+Als Datei speichern (.kritzel)	Save as file (.kritzel)
+Ordner verschieben	Move folder
+Aufgaben lösen	Solve tasks
+Ordner umbenennen	Rename folder
+Ordner „{}“ verschieben nach	Move folder “{}” to
+Es gibt noch kein Heft, an das sich die Seite anhängen lässt.	There is no notebook yet to which the page could be appended.
+Die Notiz kommt als neue Seite ans Ende des gewählten Hefts. Sie liegt danach 30 Tage im Papierkorb.	The note becomes a new page at the end of the chosen notebook. Afterwards it stays in the trash for 30 days.
+{} Heft(e) in den Papierkorb?	Move {} notebook(s) to the trash?
+Im Papierkorb bleiben sie 30 Tage lang und lassen sich dort wiederherstellen.	They stay in the trash for 30 days and can be restored there.
+{} Ordner	{} folders
+wie Oberordner / Standardfarbe	like the parent folder / default color
+Im Text gefunden	Found in the text
+Suche läuft …	Searching …
+Keine Treffer im Text.	No results in the text.
+Notiz	Note
+Seite {} · {}: {}	Page {} · {}: {}
+einige Hefte nicht lesbar	some notebooks unreadable
+einige PDF-Seiten ohne Text	some PDF pages without text
+Suche wegen knappem Speicher angehalten	Search stopped because memory is low
+Nextcloud-Ablage · {}	Nextcloud storage · {}
+ · Dateien auf Abruf	 · files on demand
+Fachordner „{}“ ist nicht erreichbar: {}	Subject folder “{}” cannot be reached: {}
+Ablageordner konnte nicht angelegt werden: {}	Storage folder could not be created: {}
+Ablageordner „{}“ ist nicht erreichbar: {}	Storage folder “{}” cannot be reached: {}
+Die Ablage muss ein Unterordner des gewählten Fachordners sein.	The storage must be a subfolder of the chosen subject folder.
+Fächer und Ablagen	Subjects and storages
+Bisheriger Kritzel-Ordner	Previous Kritzel folder
+Noch kein Fach verknüpft.	No subject linked yet.
+Unterordner für neue Fächer	Subfolder for new subjects
++  Fach hinzufügen …	+  Add subject …
+Ordner wählen, z. B. Mathe. Der Unterordner für Hefte wird angelegt.	Choose a folder, e.g. Math. The subfolder for notebooks is created.
+Nextcloud-Ordner …	Nextcloud folder …
+Ein Fach direkt aus der Nextcloud, ohne Nextcloud-Client (z. B. am Tablet): gleiche Ordner und Dateinamen wie am PC.	A subject straight from Nextcloud, without the Nextcloud client (e.g. on the tablet): same folders and file names as on the PC.
+Verknüpfung gelöst. Die lokale Kopie bleibt unter {}.	Link removed. The local copy stays in {}.
+Fachordner wählen (z. B. Mathe)	Choose subject folder (e.g. Math)
+Fach	Subject
+Fach „{}“ verknüpft · Hefte in {}/{}	Subject “{}” linked · notebooks in {}/{}
+Kein Ordner für die lokale Kopie.	No folder for the local copy.
+Nextcloud-Ordner „{}“ verknüpft · wird geladen …	Nextcloud folder “{}” linked · loading …
+Fach verschieben	Move subject
+Verknüpfung lösen	Remove link
+Ordner und Hefte bleiben erhalten; Kritzel zeigt das Fach nur nicht mehr an.	Folders and notebooks stay; Kritzel just no longer shows the subject.
+Nextcloud-Ordner wählen	Choose Nextcloud folder
+Lädt …	Loading …
+Keine Unterordner.	No subfolders.
+{}  ›	{}  ›
+{}/{}	{}/{}
+Diesen Ordner verknüpfen	Link this folder
+Das ganze Konto lässt sich nicht verknüpfen, nur ein Ordner darin.	The whole account cannot be linked, only a folder in it.
+Kein Grafikadapter für dieses Fenster.	No graphics adapter for this window.
+{} gelöscht	{} deleted
+Nextcloud-Ablage „{}“: {}.	Nextcloud storage “{}”: {}.
+ {} Datei(en) auf beiden Seiten geändert, die Fassung aus der Nextcloud liegt als „… (Konflikt …)“ daneben: {}.	 {} file(s) changed on both sides, the Nextcloud version lies next to it as “… (Konflikt …)”: {}.
+Der Ordner „{}“ fehlt in der Nextcloud.	The folder “{}” is missing in Nextcloud.
+Nextcloud-Ablage: Beide Seiten hatten das Heft geändert. Dies ist die Fassung aus der Nextcloud.	Nextcloud storage: both sides had changed the notebook. This is the version from Nextcloud.
+Die Ablage „{}“ gehört zu einem anderen Nextcloud-Konto ({}). Bitte dort anmelden.	The storage “{}” belongs to another Nextcloud account ({}). Please sign in there.
+Nextcloud-Ordner lesen …	Reading Nextcloud folder …
+in der Nextcloud nicht mehr da	no longer in Nextcloud
+Nextcloud-Ablage {}: {} Schritte, {} Fehler	Nextcloud storage {}: {} steps, {} errors
+Der Nextcloud-Client läuft nicht: Datei dort „Lokal verfügbar machen“.	The Nextcloud client is not running: make the file “available locally” there.
+Der Nextcloud-Client hat die Datei noch nicht geladen.	The Nextcloud client has not downloaded the file yet.
+Die Nextcloud leitet weiter: Bitte die genaue Adresse eingeben (mit https:// und gegebenenfalls Unterordner).	Nextcloud redirects: please enter the exact address (with https:// and the subfolder if needed).
+Dateien öffnen (WebDAV)	Open files (WebDAV)
+Achtung: Im Ordner „{}“ liegen schon {} Einträge, aber noch keine Kritzel-Ablage. Fertige PDFs landen dort in Unterordnern je Fach und ersetzen gleichnamige PDFs. Wenn das nicht gewünscht ist: abmelden und einen leeren Ordner wählen, z. B. „Kritzel-Sync“.	Caution: the folder “{}” already contains {} entries but no Kritzel storage yet. Finished PDFs go there into subfolders per subject and replace PDFs of the same name. If you do not want that: sign out and choose an empty folder, e.g. “Kritzel-Sync”.
+Nextcloud: Widerrufen nicht möglich: {}	Nextcloud: revoking not possible: {}
+Kein Ordner für die Anmeldung.	No folder for signing in.
+Ordner lesen	Read folder
+Datei suchen	Find file
+Datei {} gibt es nicht mehr	File {} no longer exists
+Hochgeladen, aber nicht wiedergefunden	Uploaded, but not found again
+Hochladen: Ordner fehlt	Upload: folder missing
+Nextcloud: keine Stücke (HTTP {}), lade in einem Stück	Nextcloud: no chunks (HTTP {}), uploading in one piece
+Ordner anlegen	Create folder
+Verschieben: Datei gibt es nicht mehr	Move: the file no longer exists
+Das Heft wird beim Öffnen geladen.	The notebook is loaded when it opens.
+Automatische Farbe	Automatic color
+Neue Gruppe	New group
+Legt einen Unterordner an und verschiebt das Heft hinein	Creates a subfolder and moves the notebook into it
+Datei konnte nicht umbenannt werden: {}	The file could not be renamed: {}
+Fach wechseln, Bibliothek, neues Heft	Switch subject, library, new notebook
+Fächer verwalten …	Manage subjects …
+Bibliothek öffnen	Open library
+Neue Gruppe …	New group …
+Bereich wählen	Choose section
+Zurück zur übergeordneten Ebene	Back to the parent level
+Weitere Tabs und Gruppen	More tabs and groups
+Neues Heft in dieser Ebene	New notebook on this level
+Keine Verbindung: {}	No connection: {}
+Keine Verbindung	No connection
+Microsoft lehnt die Anmeldung mit Code ab. In Azure (App-Registrierung › Authentifizierung) einmalig „Öffentliche Clientflows zulassen“ auf Ja stellen, dann erneut versuchen. Dieselbe App-ID wie in Android Alt ist richtig.	Microsoft rejects signing in with a code. In Azure (app registration › Authentication) set “Allow public client flows” to Yes once, then try again. The same app ID as in Android Alt is correct.
+Diese App-ID kennt Microsoft nicht. Bitte die Anwendungs-ID (Client-ID) aus Android Alt unter Einstellungen › OneDrive genau abschreiben.	Microsoft does not know this app ID. Please copy the application ID (client ID) from Android Alt under Settings › OneDrive exactly.
+Anmeldung nicht möglich	Sign-in not possible
+Zuerst die App-ID (Client-ID) eintragen.	Enter the app ID (client ID) first.
+Die Anmeldung wurde abgelehnt.	The sign-in was rejected.
+Der Code ist abgelaufen. Bitte neu anmelden.	The code has expired. Please sign in again.
+keine	none
+Anmeldung speichern: {}	Saving the sign-in: {}
+Nicht bei OneDrive angemeldet.	Not signed in to OneDrive.
+Kein Ordner für den Merkzettel.	No folder for the note.
+Endlos	Endless
+neu	new
+{} in der Cloud nicht lesbar	{} not readable in the cloud
+Gelöschte Hefte in der Cloud entfernen …	Removing deleted notebooks in the cloud …
+Endgültig löschen: {}	Delete permanently: {}
+Papierkorb: hat sich in der Cloud inzwischen geändert, beim nächsten Abgleich	Trash: has changed in the cloud in the meantime, at the next sync
+Papierkorb nicht abgeglichen: {}	Trash not synced: {}
+Upload nicht abgeschlossen	Upload not finished
+Ordner prüfen	Check folder
+Datei prüfen	Check file
+Die Datei in der Cloud gehört zu einem anderen Heft und wurde nicht ersetzt.	The file in the cloud belongs to another notebook and was not replaced.
+Das Heft ändert sich in der Cloud laufend; der nächste Abgleich versucht es erneut.	The notebook keeps changing in the cloud; the next sync will try again.
+Beide Geräte hatten Änderungen; auf dem Gerät, das abgleicht, gilt die eigene Fassung. Dies ist die Fassung aus der Cloud.	Both devices had changes; on the syncing device its own version applies. This is the version from the cloud.
+Ungültiger Pfad	Invalid path
+Ordnerfarben: änderten sich in der Cloud laufend, beim nächsten Abgleich	Folder colors: kept changing in the cloud, at the next sync
+Sicherung wird erstellt …	Creating backup …
+Sicherung wird hochgeladen …	Uploading backup …
+Sicherung: Datei änderte sich in der Cloud	Backup: the file changed in the cloud
+Bausteine: nicht lesbare Dateien, nichts überschrieben	Snippets: unreadable files, nothing overwritten
+Ordner verschieben: {}	Move folder: {}
+Ordner löschen: {}	Delete folder: {}
+Ordner „{}“ enthält noch Dateien: bleibt vorerst in OneDrive	Folder “{}” still contains files: stays in OneDrive for now
+Ordner prüfen: {}	Check folder: {}
+{}: Dateiname und Heft-Kennung passen nicht zusammen.	{}: file name and notebook ID do not match.
+{}: Die Datei in der Cloud gehört zu einem anderen Heft.	{}: the file in the cloud belongs to another notebook.
+PDF änderte sich in der Cloud	The PDF changed in the cloud
+Ordnerfarben nicht abgeglichen: {}	Folder colors not synced: {}
+Bausteine nicht abgeglichen: {}	Snippets not synced: {}
+Sicherung: {}	Backup: {}
+Die Anmeldung ist abgelaufen. Bitte neu anmelden.	The sign-in has expired. Please sign in again.
+Angemeldet als {}. Unter „Fächer und Ablagen“ jetzt den Nextcloud-Ordner wählen.	Signed in as {}. Now choose the Nextcloud folder under “Subjects and storages”.
+Angemeldet als {}, aber nicht gespeichert: {}	Signed in as {}, but not saved: {}
+Angemeldet als {}.	Signed in as {}.
+{} neu geladen	{} reloaded
+{} in den Papierkorb gelegt	{} moved to the trash
+{} endgültig gelöscht (30 Tage im Papierkorb)	{} permanently deleted (30 days in the trash)
+{} PDF(s) aus den Ordnern genommen	{} PDF(s) taken out of the folders
+Sicherung hochgeladen	Backup uploaded
+{} Ordner in {} verschoben	{} folder(s) moved in {}
+{} Ordner in {} entfernt	{} folder(s) removed in {}
+Alles abgeglichen.	Everything synced.
+Abgleich fertig: {}.	Sync finished: {}.
+ {} Heft(e) wurden auf beiden Seiten geändert ({}): Deine Fassung gilt, die von {} liegt als Kopie „… (Konflikt …)“ in der Bibliothek.	 {} notebook(s) were changed on both sides ({}): your version applies, the one from {} is in the library as a copy “… (Konflikt …)”.
+ {} Heft(e) ohne neue PDF (Vektor nicht möglich, z. B. PDF-Hintergrund): {}.	 {} notebook(s) without a new PDF (vector not possible, e.g. PDF background): {}.
+ {} Konfliktkopie(n) übergangen.	 {} conflict copy(ies) skipped.
+Sicherung und Cloud	Backup and cloud
+Tippe auf die Adresse: sie öffnet sich im Browser, der Code ist dann schon kopiert.	Tap the address: it opens in the browser, the code is already copied.
+Code kopiert, Seite wird geöffnet.	Code copied, opening the page.
+Warte auf die Anmeldung …	Waiting for the sign-in …
+Im Browser bei der Nextcloud anmelden und „Zugriff gewähren“ tippen. Öffnet sich nichts, hier tippen:	Sign in to Nextcloud in the browser and tap “Grant access”. If nothing opens, tap here:
+Anmeldeseite öffnen	Open sign-in page
+Seite wird geöffnet.	Opening the page.
+Warte auf die Freigabe …	Waiting for approval …
+Verbinde mit der Nextcloud …	Connecting to Nextcloud …
+Pausiert, solange ein Heft offen ist …	Paused while a notebook is open …
+Suche Änderungen …	Looking for changes …
+Abgleich {} von {} …	Syncing {} of {} …
+Angemeldet bei Nextcloud: {}	Signed in to Nextcloud: {}
+Die Anmeldung gilt für Nextcloud-Ablagen (Fächer direkt in der Nextcloud, unter „Fächer und Ablagen“). Der Kritzel-Ordner gleicht damit nicht ab.	The sign-in applies to Nextcloud storages (subjects directly in Nextcloud, under “Subjects and storages”). The Kritzel folder does not sync with it.
+Ganz abmelden	Sign out completely
+Kritzel-Ordner auch abgleichen	Also sync the Kritzel folder
+Bei Nextcloud abgemeldet.	Signed out of Nextcloud.
+OneDrive ist nicht verbunden.	OneDrive is not connected.
+Trage dieselbe Anwendungs-ID (Client-ID) ein wie in Android Alt (Einstellungen › OneDrive) und melde dich mit demselben Microsoft-Konto an. Hefte aus dem Ordner „Kritzel/_data“ erscheinen danach hier.	Enter the same application ID (client ID) as in Android Alt (Settings › OneDrive) and sign in with the same Microsoft account. Notebooks from the folder “Kritzel/_data” then appear here.
+Anwendungs-ID (Client-ID) aus Azure	Application ID (client ID) from Azure
+Für Nextcloud-Ablagen bei der Nextcloud anmelden.	Sign in to Nextcloud for Nextcloud storages.
+Nextcloud ist nicht verbunden.	Nextcloud is not connected.
+Die Anmeldung läuft im Browser (auch mit Hochschul-Konto und Zwei-Faktor). Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.	Signing in happens in the browser (also with a university account and two-factor). Kritzel gets its own app password, which you can revoke at any time in Nextcloud under Settings › Security.
+Ordner in der Nextcloud (Standard: Kritzel)	Folder in Nextcloud (default: Kritzel)
+Diesen Ordner nicht zusätzlich mit dem Nextcloud-Client synchronisieren, sonst gleichen zwei Programme dieselben Dateien ab.	Do not also sync this folder with the Nextcloud client, otherwise two programs sync the same files.
+Deine Ablage liegt in einem Nextcloud-Ordner. Bleibt der Nextcloud-Client dafür aktiv, kommen die Hefte doppelt in die Nextcloud (einmal über den Client, einmal über Kritzel). Für den direkten Abgleich diesen Ordner im Client ausnehmen.	Your storage is in a Nextcloud folder. If the Nextcloud client stays active for it, the notebooks reach Nextcloud twice (once through the client, once through Kritzel). For the direct sync, exclude this folder in the client.
+Achtung: Ohne https:// geht das App-Passwort unverschlüsselt über das Netz.	Caution: without https:// the app password travels unencrypted over the network.
+Verbunden mit {}: {}	Connected to {}: {}
+Hefte mit dem Ordner „{}/_data“ abgleichen: neue laden, Änderungen hochladen. Haben beide Seiten dasselbe Heft geändert, bleibt die Fassung von {} als Konfliktkopie erhalten.	Sync notebooks with the folder “{}/_data”: download new ones, upload changes. If both sides changed the same notebook, the version from {} is kept as a conflict copy.
+Noch nicht abgeglichen.	Not synced yet.
+Der Kritzel-Ordner gleicht nicht mehr mit der Nextcloud ab. Die Anmeldung bleibt für Nextcloud-Ablagen; ganz abmelden hier unter Nextcloud.	The Kritzel folder no longer syncs with Nextcloud. The sign-in stays for Nextcloud storages; sign out completely here under Nextcloud.
+In „{}“ gibt es keine OneNote-Abschnitte (.one).	There are no OneNote sections (.one) in “{}”.
+Das Fach gibt es nicht mehr.	The subject no longer exists.
+OneNote-Notizbuch oder Ordner wählen	Choose OneNote notebook or folder
+OneNote-Abschnitte oder Notizbuch wählen	Choose OneNote sections or notebook
+OneNote-Abschnitte wählen	Choose OneNote sections
+Zuerst einen Ordner wählen.	Choose a folder first.
+Keine Daten.	No data.
+Zielordner für die Hefte wählen	Choose the target folder for the notebooks
+OneNote importieren	Import OneNote
+Abschnitte wählen …	Choose sections …
+Ganzen Ordner wählen …	Choose whole folder …
+OneNote-Abschnitte (.one) oder ganzen Notizbuch-Ordner hierher ziehen	Drag OneNote sections (.one) or a whole notebook folder here
+oder	or
+oder hineinziehen	or drag them in
+{} (geöffnet)	{} (open)
+In die Kritzel-Bibliothek des Fachs	Into the subject's Kritzel library
+{} · erscheinen in Bibliothek und Tabs, Ordner sind Kritzel-Ordner	{} · appear in the library and as tabs, folders are Kritzel folders
+noch kein Ordner gewählt	no folder chosen yet
+Als Dateien in einen Ordner	As files into a folder
+Kritzel-Ordner	Kritzel folder
+Kein Ordner (direkt im Fach)	No folder (directly in the subject)
+Ändern …	Change …
+Ordnerstruktur übernehmen (Notizbuch und Abschnittsgruppen werden Kritzel-Ordner)	Keep the folder structure (notebook and section groups become Kritzel folders)
+Ordnerstruktur übernehmen (Notizbuch und Abschnittsgruppen werden Unterordner)	Keep the folder structure (notebook and section groups become subfolders)
+Alle Hefte direkt in diesen Ordner	All notebooks directly into this folder
+PDF-Seiten scharf aus der Original-PDF neu zeichnen (empfohlen)	Redraw PDF pages sharply from the original PDF (recommended)
+1 Abschnitt importieren	Import 1 section
+{} Abschnitte importieren	Import {} sections
+{} von {} Abschnitten · {}	{} of {} sections · {}
+Aus der Liste nehmen	Remove from the list
+Abschnitte einzeln wählen	Choose sections one by one
+Auch den Papierkorb von OneNote importieren	Also import OneNote's recycle bin
+OneNote wird importiert …	Importing OneNote …
+Abschnitt {} von {}	Section {} of {}
+PDF-Seiten {} von {} · 	PDF pages {} of {} ·
+Wird nach diesem Heft angehalten …	Stopping after this notebook …
+Import fertig	Import finished
+{} · öffnen	{} · open
+Im Explorer zeigen	Show in Explorer
+Im Ordner anzeigen	Show in folder
+Zu „{}“ wechseln	Switch to “{}”
+Seitenvorlagen gibt es im Browser noch nicht.	Page templates do not exist in the browser yet.
+Kein Ordner für Vorlagen.	No folder for templates.
+Ungültige Vorlage.	Invalid template.
+Letter hoch	Letter portrait
+Letter quer	Letter landscape
+Für die PDF-Ausgabe fehlt die GPU-Darstellung.	The GPU rendering for the PDF output is missing.
+Das Heft hat keinen Inhalt zum Exportieren.	The notebook has no content to export.
+Eine Seite liess sich nicht vollständig laden (PDF-Hintergrund oder Bild).	A page could not be loaded completely (PDF background or image).
+Seite konnte nicht als Bild erzeugt werden: {}	The page could not be created as an image: {}
+Seite teilen	Share page
+Seite konnte nicht gespeichert werden: {}	The page could not be saved: {}
+Stift (Tablet)	Pen (tablet)
+{} · Wacom HID-Tasten	{} · Wacom HID buttons
+{} benötigt sechs kommagetrennte Zahlen.	{} needs six comma-separated numbers.
+KRITZEL_HID_AXES: Maxima müssen grösser als Minima sein.	KRITZEL_HID_AXES: maxima must be greater than minima.
+Ungültige Stiftkalibrierung.	Invalid pen calibration.
+Das Gerät ist kein evdev-Stift.	The device is not an evdev pen.
+Ungültige evdev-Achsen.	Invalid evdev axes.
+Erwartet wird ein Stiftgerät unter /dev/input/eventN oder /dev/hidrawN.	A pen device under /dev/input/eventN or /dev/hidrawN is expected.
+kein WCOM4A00 (056a:4a00)	not a WCOM4A00 (056a:4a00)
+Direktleser benötigt Linux x86_64 oder aarch64.	The direct reader needs Linux x86_64 or aarch64.
+Ungültige WCOM4A00-Achsen.	Invalid WCOM4A00 axes.
+Für hidraw zuerst KRITZEL_HID_AXES setzen.	Set KRITZEL_HID_AXES first for hidraw.
+Kein evdev-Gerät gewählt.	No evdev device chosen.
+Linux evdev · direkter Stift	Linux evdev · direct pen
+Stiftgerät getrennt.	Pen device disconnected.
+Stiftgerät geschlossen.	Pen device closed.
+Unvollständiges evdev-Ereignis.	Incomplete evdev event.
+Raw HID: Pen-Deskriptor mit Usage 0x5A	Raw HID: pen descriptor with usage 0x5A
+Raw-HID-Stift getrennt.	Raw HID pen disconnected.
+Interner Fehler im Raw-HID-Leser.	Internal error in the raw HID reader.
+Ink lab: Achsen fehlen.	Ink lab: axes missing.
+Ink lab: Keine WCOM4A00-Berichte.	Ink lab: no WCOM4A00 reports.
+X11: winit-Eingabe; separater Tablet-Leser benötigt Wayland.	X11: winit input; a separate tablet reader needs Wayland.
+Kein Wayland-Fenster.	No Wayland window.
+Wayland-Stiftleser wurde nach einem internen Fehler beendet.	The Wayland pen reader stopped after an internal error.
+Kein Windows-Fenster für Stifteingabe.	No Windows window for pen input.
+Windows-Stifthistorie konnte nicht angebunden werden.	The Windows pen history could not be connected.
+{} lässt sich nicht starten: {}	{} cannot be started: {}
+Ausschnitt abgebrochen ({} endete mit {}).	Clip cancelled ({} ended with {}).
+Das Werkzeug hat kein Bild geliefert.	The tool did not deliver an image.
+Kein Werkzeug für Bildschirmausschnitte gefunden. Unter Linux Spectacle, GNOME Screenshot, grim und slurp oder maim installieren.	No tool for screen clips found. On Linux install Spectacle, GNOME Screenshot, grim and slurp, or maim.
+Ein Bildschirmausschnitt läuft schon.	A screen clip is already running.
+Das Ausschneide-Tool lässt sich nicht starten: {}	The snipping tool cannot be started: {}
+Klick oder Maus darauf: nochmal zeigen	Click or hover: show again
+Beim Schreiben: die Spitze folgt dem Stift direkt	While writing: the tip follows the pen directly
+Aus: der Strich bleibt genau, wie er gezeichnet wurde	Off: the stroke stays exactly as it was drawn
+Leicht: kleines Zittern verschwindet nach dem Abheben	Light: small tremor disappears after lifting
+Mittel: ruhiger Strich nach dem Abheben	Medium: calm stroke after lifting
+Stark: sehr glatt, feine Details werden weicher	Strong: very smooth, fine details become softer
+Aus: der Strich hängt ein kleines Stück hinter der Stiftspitze	Off: the stroke trails a little behind the pen tip
+Wenig voraus: ruhig, ein kleines Stück fehlt noch	A little ahead: calm, a small piece is still missing
+Die Vorhersage zeichnet das fehlende Stück bis zur Spitze	The prediction draws the missing piece up to the tip
+Viel voraus: ganz nah am Stift, in Kurven etwas unruhiger	Far ahead: very close to the pen, a bit restless in curves
+Kreis zeichnen …	Draw a circle …
+… und den Stift kurz ruhig halten	… and hold the pen still for a moment
+Stift halten …	Holding the pen …
+Ein: daraus wird ein sauberer Kreis (auch Linie, Rechteck, Pfeil …)	On: it becomes a clean circle (also line, rectangle, arrow …)
+Aus: der Strich bleibt Handschrift	Off: the stroke stays handwriting
+Schnell und schief von Hand geschrieben …	Written quickly and crookedly by hand …
+Ein: Bruchstrich, Gleichheitszeichen, Wurzel und Doppelstrich werden sauber	On: fraction bar, equals sign, root and double underline become clean
+Aus: alles bleibt, wie gezeichnet	Off: everything stays as drawn
+Ganz: nur was vollständig im Lasso liegt	Whole: only what lies completely inside the lasso
+Zur Hälfte: was mindestens zur Hälfte darin liegt	Half: what lies at least halfway inside
+Berührt: alles, was das Lasso streift	Touched: everything the lasso touches
+Aus: gleich breiter, glatter Strich	Off: evenly wide, smooth stroke
+Kräftig: deutlicher Wechsel von breit und schlank	Strong: clear change between wide and slim
+Ein: der Finger verschiebt die Seite, nur der Stift schreibt	On: the finger moves the page, only the pen writes
+Aus: auch der Finger zeichnet	Off: the finger draws too
+Allgemein	General
+Stift und Tasten	Pen and buttons
+Schreiben und Radieren	Writing and erasing
+Seiten und Hefte	Pages and notebooks
+Farben	Colors
+Ablage und Sicherung	Storage and backup
+Hilfe	Help
+{} · {} Tablet(s), {} Stift(e)	{} · {} tablet(s), {} pen(s)
+noch keines	none yet
+Keine erreichbare Ablage gewählt.	No reachable storage chosen.
+Palette importieren	Import palette
+Zurück (Esc)	Back (Esc)
+OneNote: oben und links begrenzt, rechts und unten offen.	OneNote: bounded at the top and left, open to the right and bottom.
+Neue Hefte als Endlosheft anlegen	Create new notebooks as endless notebooks
+Gilt für „Neues Heft“ in der Bibliothek.	Applies to “New notebook” in the library.
+Standard für Endlosflächen	Default for endless canvases
+Dieses Heft	This notebook
+Weicht nur für das geöffnete Heft vom Standard ab.	Differs from the default only for the open notebook.
+Papierseite als Endlosblatt weiterführen	Continue the paper page as an endless page
+Dieses Heft hat genau eine Papierseite ohne PDF.	This notebook has exactly one paper page without PDF.
+Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ wechselt mit dem Betriebssystem.	Dark is easy on the eyes in the evening, light looks like paper. “Like the system” follows the operating system.
+Wie das System	Like the system
+Hell	Light
+Dunkel	Dark
+OneNote-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	OneNote view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+OneNote-Ansicht	OneNote view
+Gleiche Grösse	Same size
+Vorschau der Hefte	Notebook previews
+Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch.	Same size: all cards equal, tall pages are cut off. Document format: the whole first page in its format, cards of different heights.
+Im Stapel liegt das Lösungsheft vorne	In a stack the solution notebook is in front
+Aus: das Aufgabenblatt liegt vorne (Aufgabenblatt mit seinen Lösungsheften als Stapel).	Off: the task sheet is in front (task sheet with its solution notebooks as a stack).
+Kopfzeile (klassische Ansicht)	Header bar (classic view)
+Immer in der Kopfzeile	Always in the header bar
+Ausgeschaltete Werkzeuge stehen nur im ausgeklappten Teil hinter dem Pfeil. Was nicht mehr in die Zeile passt, kommt von selbst dazu. Im Heft geht es auch durch Ziehen eines Werkzeugs oder mit langem Drücken darauf.	Tools that are switched off only appear in the expanded part behind the arrow. What no longer fits into the row joins them by itself. In the notebook it also works by dragging a tool or long-pressing it.
+Bilder pro Sekunde und Zeichenzeit im Editor (F12).	Frames per second and drawing time in the editor (F12).
+Noch keine eigenen Tasten. Die Seitentaste kann als Halte-Radierer dienen, siehe unten.	No own buttons yet. The side button can work as a hold eraser, see below.
+Signal oder A>B	Signal or A>B
+Signalname; zwei Signale mit > ergeben eine Kombination.	Signal name; two signals with > make a combination.
+Nur solange gedrückt	Only while pressed
+Anlernen abbrechen	Cancel learning
+Seitentaste 1 hinzufügen	Add side button 1
+Seitentaste 2 hinzufügen	Add side button 2
+Zweimal schnell drücken löst eine eigene Aktion aus. Die Einzelaktion wartet dafür kurz; Halten wirkt sofort.	Pressing twice quickly triggers its own action. The single action waits a moment for it; holding works at once.
+Für einen Doppelklick eine angelernte Taste zweimal eintragen, z. B. KEY:F13>KEY:F13.	For a double click enter a learned button twice, e.g. KEY:F13>KEY:F13.
+Drücke jetzt die Stifttaste oder die Taste, die dein Stift sendet.	Now press the pen button or the key your pen sends.
+Vorschlag für neue Tasten	Suggestion for new buttons
+Diese Aktion bekommt eine frisch angelernte Taste zuerst.	A freshly learned button gets this action first.
+Gedrückt halten radiert	Hold to erase
+Eine eigene Belegung der Seitentaste oben hat Vorrang.	An own assignment of the side button above takes precedence.
+Stiftlooks teilen	Share pen looks
+Favoriten-Set	Favorites set
+Das aktuelle Set als kleine Datei weitergeben (.kritzel-pens) oder Stifte aus einer Datei anhängen. Es wird nichts ausgeführt; Doppelte und alles über 16 Stifte werden übersprungen.	Share the current set as a small file (.kritzel-pens) or append pens from a file. Nothing is executed; duplicates and everything beyond 16 pens are skipped.
+Aus	Off
+Kräftig	Strong
+Tintenfluss und Körnung	Ink flow and grain
+Füller: langsam breiter und satter, schnell schlanker, mit Tintenpunkt am Anfang. Bleistift: feine Körnung, bei leichtem Druck stärker. Kugelschreiber und Textmarker bleiben glatt. Die Datei ändert sich nicht.	Fountain pen: slowly wider and richer, fast slimmer, with an ink dot at the start. Pencil: fine grain, stronger with light pressure. Ballpoint and highlighter stay smooth. The file does not change.
+Füller: Tintenpunkt am Strichende	Fountain pen: ink dot at the end of the stroke
+Beim Abheben wird das Ende des Füllerstrichs kurz etwas dicker, wie wenn Tinte stehen bleibt. Aus: das Ende bleibt, wie es beim Schreiben aussah.	When lifting, the end of the fountain pen stroke becomes a bit thicker, as if ink pooled. Off: the end stays as it looked while writing.
+Schwebender Stift	Hovering pen
+Werkzeugsymbol an der Stiftspitze	Tool symbol at the pen tip
+Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.	Shows a small, semi-transparent symbol of pen, eraser or lasso while hovering.
+Zweimal kurz mit der Spitze tippen löst die Aktion darunter aus.	Tapping twice quickly with the tip triggers the action below.
+Aktion bei Doppeltipp	Action on double tap
+Ein zweiter Doppeltipp schaltet ein gewähltes Werkzeug wieder zurück.	A second double tap switches a chosen tool back.
+Nach einem Rahmen zurück	Back after one frame
+Ausschnitt per Doppeltipp oder Taste	Clip by double tap or button
+Umschalter: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt.	Toggle: another double tap or button press ends the clip.
+Dreifachtipp wechselt den Stift	Triple tap switches the pen
+Dreimal kurz tippen wählt den nächsten Stift der Palette.	Tapping three times quickly chooses the next pen of the palette.
+Eingabegerät	Input device
+Erkannte Geräte	Detected devices
+Finger und Stift	Finger and pen
+Finger verschieben und zoomen die Ansicht.	Fingers pan and zoom the view.
+Fingertipp: Rückgängig und Wiederholen	Finger tap: undo and redo
+Kurz mit zwei Fingern auf die Seite tippen macht rückgängig, mit drei Fingern wiederholt.	A short tap with two fingers on the page undoes, with three fingers redoes.
+Drei Finger wischen: Kopieren und Einfügen	Three-finger swipe: copy and paste
+Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot.	Up copies the selection, down pastes. Lenovo often uses three fingers for the screenshot.
+Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck …	Holding the pen still for a moment at the end turns the stroke into a line, a circle, a rectangle …
+Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus.	Fraction bars, roots and double underlines are tidied up after the stroke. Draw and hold is off then.
+Glättung	Smoothing
+Wirkt nach dem Abheben, die laufende Spitze bleibt direkt.	Works after lifting; the running tip stays direct.
+Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt. Im Browser standardmässig aus.	Draws a short piece ahead so the line follows the pen more closely. Off by default in the browser.
+Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt.	Draws a short piece ahead so the line follows the pen more closely.
+Höchstens so weit voraus; weniger wirkt ruhiger, mehr näher am Stift.	At most this far ahead; less looks calmer, more is closer to the pen.
+Ganz	Whole
+Zur Hälfte	Half
+Berührt	Touched
+Lasso wählt aus	Lasso selects
+Ganz: alles muss im Lasso liegen. Zur Hälfte: wie bei Android. Berührt: ein Teil genügt.	Whole: everything must lie inside the lasso. Half: as on Android. Touched: a part is enough.
+Automatisch	Automatic
+Automatisch folgt der Sprache des Systems.	Automatic follows the language of the system.

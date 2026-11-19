@@ -560,18 +560,18 @@ impl Editor {
         let id = ui.scope_id().with("glyph_setup");
         let modal = crate::material::modal(ui.ctx(), id, |ui| {
             ui.set_width(300.0);
-            ui.heading("Eigene Ziffern");
+            ui.heading(crate::i18n::t("Eigene Ziffern"));
             ui.label(
-                "Zeichne jedes Zeichen einmal so, wie du es in Diagrammen schreibst. Sie werden danach als Beschriftung der Achsen verwendet.",
+                crate::i18n::t("Zeichne jedes Zeichen einmal so, wie du es in Diagrammen schreibst. Sie werden danach als Beschriftung der Achsen verwendet."),
             );
             ui.add_space(6.0);
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(crate::i18n::trs(format!(
                     "Zeichen {} von {}:  «{}»",
                     setup.index + 1,
                     chars.len(),
                     c
-                ))
+                )))
                 .strong(),
             );
             let (rect, resp) = ui.allocate_exact_size(vec2(300.0, 220.0), Sense::drag());
@@ -615,11 +615,11 @@ impl Editor {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Neu zeichnen").clicked() {
+                if ui.button(crate::i18n::t("Neu zeichnen")).clicked() {
                     setup.strokes.clear();
                 }
                 if ui
-                    .add_enabled(setup.index > 0, egui::Button::new("Zurück"))
+                    .add_enabled(setup.index > 0, egui::Button::new(crate::i18n::t("Zurück")))
                     .clicked()
                 {
                     setup.index -= 1;
@@ -630,7 +630,10 @@ impl Editor {
                 if ui
                     .add_enabled(
                         !setup.strokes.is_empty(),
-                        egui::Button::new(egui::RichText::new(label).color(th.onacc)).fill(th.acc),
+                        egui::Button::new(
+                            egui::RichText::new(crate::i18n::tx(label)).color(th.onacc),
+                        )
+                        .fill(th.acc),
                     )
                     .clicked()
                 {
@@ -652,7 +655,7 @@ impl Editor {
                         }
                     }
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     close = true;
                 }
             });
@@ -698,20 +701,20 @@ impl Editor {
             let spec = &mut dialog.spec;
             if dialog.id.is_none() {
                 ui.horizontal(|ui| {
-                    ui.label("Art");
-                    ui.selectable_value(&mut spec.kind, 0, "x / y");
-                    ui.selectable_value(&mut spec.kind, 1, "x / y / z");
+                    ui.label(crate::i18n::t("Art"));
+                    ui.selectable_value(&mut spec.kind, 0, crate::i18n::t("x / y"));
+                    ui.selectable_value(&mut spec.kind, 1, crate::i18n::t("x / y / z"));
                 });
                 // Presets: they only fill the fields, everything stays editable afterwards.
                 ui.horizontal(|ui| {
-                    ui.label("Vorlage");
-                    if ui.button("Standard").clicked() {
+                    ui.label(crate::i18n::t("Vorlage"));
+                    if ui.button(crate::i18n::t("Standard")).clicked() {
                         *spec = Spec::default();
                     }
                     if ui
-                        .button("Gaußsche Zahlenebene")
+                        .button(crate::i18n::t("Gaußsche Zahlenebene"))
                         .on_hover_text(
-                            "Re/Im-Ebene: x und y von −5 bis 5, Achsen im Nullpunkt, quadratisch, y-Achse mit j",
+                            crate::i18n::t("Re/Im-Ebene: x und y von −5 bis 5, Achsen im Nullpunkt, quadratisch, y-Achse mit j"),
                         )
                         .clicked()
                     {
@@ -719,7 +722,10 @@ impl Editor {
                     }
                 });
                 if spec.kind == 0 {
-                    ui.checkbox(&mut spec.y_imag, "y-Achse mit j (j, 2j, …) statt Zahlen");
+                    ui.checkbox(
+                        &mut spec.y_imag,
+                        crate::i18n::t("y-Achse mit j (j, 2j, …) statt Zahlen"),
+                    );
                 }
             }
             let axes: &mut [(&str, bool)] = &mut [("x", true), ("y", true), ("z", spec.kind == 1)];
@@ -733,7 +739,7 @@ impl Editor {
                     _ => (&mut spec.z, None),
                 };
                 ui.horizontal(|ui| {
-                    ui.label(format!("{name}-Achse"));
+                    ui.label(crate::i18n::trs(format!("{name}-Achse")));
                     ui.add(
                         egui::DragValue::new(&mut axis.min)
                             .speed(0.1)
@@ -751,26 +757,29 @@ impl Editor {
                             .prefix("Schritt "),
                     );
                     if let Some(log) = log {
-                        ui.checkbox(log, "log");
+                        ui.checkbox(log, crate::i18n::t("log"));
                     }
                 });
             }
             ui.horizontal(|ui| {
-                ui.label("Gitter");
+                ui.label(crate::i18n::t("Gitter"));
                 for (v, label) in [(0, "Kein"), (1, "Grob"), (2, "Fein"), (3, "Nur Achsen")] {
-                    ui.selectable_value(&mut spec.grid, v, label);
+                    ui.selectable_value(&mut spec.grid, v, crate::i18n::tx(label));
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Ziffernhöhe");
+                ui.label(crate::i18n::t("Ziffernhöhe"));
                 ui.add(egui::DragValue::new(&mut spec.label_size).range(5.0..=30.0));
             });
             if spec.kind == 1 {
-                ui.checkbox(&mut spec.help_grid, "Hilfsgitter");
+                ui.checkbox(&mut spec.help_grid, crate::i18n::t("Hilfsgitter"));
             }
             // White background is the default; without it the page template shows through.
             let mut white = !spec.transparent;
-            if ui.checkbox(&mut white, "Weisser Hintergrund").changed() {
+            if ui
+                .checkbox(&mut white, crate::i18n::t("Weisser Hintergrund"))
+                .changed()
+            {
                 spec.transparent = !white;
             }
             ui.add_space(8.0);
@@ -791,7 +800,7 @@ impl Editor {
                 {
                     accept = true;
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     close = true;
                 }
             });

@@ -483,7 +483,7 @@ impl App {
         let modal = material::dialog(ctx, th, egui::Id::unique("solve_dialog"), 312.0, |ui| {
             material::title(ui, th, "Lösungsheft erstellen");
             ui.label(
-                egui::RichText::new("Hintergrund des Hefts")
+                egui::RichText::new(crate::i18n::t("Hintergrund des Hefts"))
                     .font(font(14.0, W::Semi))
                     .color(th.ink),
             );
@@ -501,7 +501,7 @@ impl App {
             if dialog.template != "BLANK" {
                 ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new(format!("Abstand: {:.1} mm", dialog.mm))
+                    egui::RichText::new(crate::i18n::trs(format!("Abstand: {:.1} mm", dialog.mm)))
                         .font(font(15.0, W::Regular))
                         .color(th.muted),
                 );
@@ -572,7 +572,7 @@ impl App {
                 );
                 ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new("Seitenformat")
+                    egui::RichText::new(crate::i18n::t("Seitenformat"))
                         .font(font(14.0, W::Semi))
                         .color(th.ink),
                 );
@@ -649,7 +649,7 @@ impl App {
             material::title(ui, th, "Schnelle Notiz behalten?");
             ui.label(
                 egui::RichText::new(
-                    "Behalten: Sie liegt im Eingangskorb „Schnelle Notizen“, bis du sie sortierst. Verwerfen: Sie kommt in den Papierkorb (30 Tage wiederherstellbar).",
+                    crate::i18n::t("Behalten: Sie liegt im Eingangskorb „Schnelle Notizen“, bis du sie sortierst. Verwerfen: Sie kommt in den Papierkorb (30 Tage wiederherstellbar)."),
                 )
                 .font(font(15.0, W::Regular))
                 .color(th.muted),

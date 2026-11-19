@@ -64,16 +64,23 @@ impl Editor {
             egui::Id::unique(("link_prompt", &self.file.meta.id)),
             |ui| {
                 ui.set_max_width(420.0);
-                ui.label(RichText::new("Link öffnen?").strong().size(17.0));
+                ui.label(
+                    RichText::new(crate::i18n::t("Link öffnen?"))
+                        .strong()
+                        .size(17.0),
+                );
                 ui.add_space(4.0);
                 ui.label(RichText::new(&url).color(th.acc));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Öffnen").strong()).clicked() {
+                    if ui
+                        .button(RichText::new(crate::i18n::t("Öffnen")).strong())
+                        .clicked()
+                    {
                         error = crate::host::open_url(&ctx, &url).err();
                         close = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                         close = true;
                     }
                 });

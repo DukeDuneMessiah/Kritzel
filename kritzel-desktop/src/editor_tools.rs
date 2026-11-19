@@ -269,7 +269,7 @@ impl Editor {
                         crate::theme::font(15.0, crate::theme::W::Medium),
                         th.ink,
                     );
-                    if resp.on_hover_text(label).clicked() {
+                    if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
                         chosen = Some(choice);
                         ui.close();
                     }
@@ -277,7 +277,7 @@ impl Editor {
                 // Math shapes as a tile grid: drag a frame, the sign fills it.
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new("Mathe")
+                    egui::RichText::new(crate::i18n::t("Mathe"))
                         .font(crate::theme::font(12.5, crate::theme::W::Semi))
                         .color(th.muted),
                 );
@@ -316,7 +316,7 @@ impl Editor {
                                     &self.textures,
                                 ));
                             }
-                            if resp.on_hover_text(label).clicked() {
+                            if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
                                 chosen = Some(choice);
                                 ui.close();
                             }

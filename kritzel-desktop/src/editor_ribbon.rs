@@ -414,16 +414,19 @@ impl Editor {
     /// Table: create a new one as Excel or CSV, or link an existing file.
     fn table_items(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        if ui.button("Neue Excel-Tabelle …").clicked() {
+        if ui.button(crate::i18n::t("Neue Excel-Tabelle …")).clicked() {
             self.active_mut().new_table(&ctx, "xlsx");
             ui.close();
         }
-        if ui.button("Neue CSV-Tabelle …").clicked() {
+        if ui.button(crate::i18n::t("Neue CSV-Tabelle …")).clicked() {
             self.active_mut().new_table(&ctx, "csv");
             ui.close();
         }
         ui.separator();
-        if ui.button("Vorhandene Datei verknüpfen …").clicked() {
+        if ui
+            .button(crate::i18n::t("Vorhandene Datei verknüpfen …"))
+            .clicked()
+        {
             let _ = self.active_mut().pick_table(&ctx);
             ui.close();
         }
@@ -680,7 +683,7 @@ impl Editor {
             act = Some(EdAction::Split);
             ui.close();
         }
-        if ui.button("PDF daneben öffnen …").clicked() {
+        if ui.button(crate::i18n::t("PDF daneben öffnen …")).clicked() {
             act = Some(EdAction::SplitPdf);
             ui.close();
         }
@@ -692,15 +695,25 @@ impl Editor {
         for name in ["A4 hoch", "A4 quer", "A5 hoch", "A5 quer"] {
             ui.add_enabled(
                 false,
-                egui::Button::new(egui::RichText::new(format!("{name} · kommt")).color(th.muted)),
+                egui::Button::new(
+                    egui::RichText::new(crate::i18n::trs(format!("{name} · kommt")))
+                        .color(th.muted),
+                ),
             )
-            .on_disabled_hover_text("Seitenformat je Seite umstellen kommt noch (F14).");
+            .on_disabled_hover_text(crate::i18n::t(
+                "Seitenformat je Seite umstellen kommt noch (F14).",
+            ));
         }
         ui.separator();
         let can = self.active().can_convert_to_endless();
         if ui
-            .add_enabled(can, egui::Button::new("Zu Endlosblatt umstellen"))
-            .on_disabled_hover_text("Geht bei einer einzelnen Papierseite ohne PDF.")
+            .add_enabled(
+                can,
+                egui::Button::new(crate::i18n::t("Zu Endlosblatt umstellen")),
+            )
+            .on_disabled_hover_text(crate::i18n::t(
+                "Geht bei einer einzelnen Papierseite ohne PDF.",
+            ))
             .clicked()
         {
             let mode = self.endless_canvas_mode;
@@ -720,7 +733,10 @@ impl Editor {
             (Some(CanvasMode::Free), "Alle Richtungen"),
             (Some(CanvasMode::OneNote), "OneNote"),
         ] {
-            if ui.selectable_label(current == value, label).clicked() {
+            if ui
+                .selectable_label(current == value, crate::i18n::tx(label))
+                .clicked()
+            {
                 self.active_mut().set_canvas_override(value);
                 ui.close();
             }
@@ -742,7 +758,7 @@ impl Editor {
             if ui
                 .selectable_label(
                     self.tool == Tool::Shape && self.shape_choice == choice,
-                    name,
+                    crate::i18n::tx(name),
                 )
                 .clicked()
             {
@@ -752,14 +768,14 @@ impl Editor {
             }
         }
         ui.separator();
-        ui.label(egui::RichText::new("Mathe").weak());
+        ui.label(egui::RichText::new(crate::i18n::t("Mathe")).weak());
         for (choice, name) in ShapeChoice::math() {
             if ui
                 .selectable_label(
                     self.tool == Tool::Shape && self.shape_choice == choice,
-                    name,
+                    crate::i18n::tx(name),
                 )
-                .on_hover_text("Rahmen ziehen; das Zeichen füllt ihn aus.")
+                .on_hover_text(crate::i18n::t("Rahmen ziehen; das Zeichen füllt ihn aus."))
                 .clicked()
             {
                 self.select_tool(Tool::Shape);
@@ -822,7 +838,7 @@ impl Editor {
         .unwrap_or(0xFF_FFFF);
         let mut chosen = None;
         ui.label(
-            egui::RichText::new("Papierfarbe")
+            egui::RichText::new(crate::i18n::t("Papierfarbe"))
                 .color(th.muted)
                 .size(11.0),
         );
@@ -830,7 +846,7 @@ impl Editor {
             ui.set_max_width(4.0 * 32.0);
             for (color, name) in kritzel_core::endless::PAPER_COLORS {
                 if view::paper_swatch(ui, color, current == color)
-                    .on_hover_text(name)
+                    .on_hover_text(crate::i18n::tx(name))
                     .clicked()
                 {
                     chosen = Some(color);
@@ -839,9 +855,11 @@ impl Editor {
             }
         });
         ui.label(
-            egui::RichText::new("Auf dunklem Papier werden Linien und Punkte hell.")
-                .color(th.muted)
-                .size(11.0),
+            egui::RichText::new(crate::i18n::t(
+                "Auf dunklem Papier werden Linien und Punkte hell.",
+            ))
+            .color(th.muted)
+            .size(11.0),
         );
         chosen.and_then(|color| {
             let a = self.active_mut();
@@ -858,7 +876,7 @@ impl Editor {
 
     fn label_width(ui: &Ui, text: &str) -> f32 {
         ui.painter()
-            .layout_no_wrap(text.into(), font(12.5, W::Medium), Color32::WHITE)
+            .layout_no_wrap(crate::i18n::tx(text), font(12.5, W::Medium), Color32::WHITE)
             .size()
             .x
     }
@@ -958,7 +976,7 @@ impl Editor {
         };
         let resp = ui
             .interact(rect, ui.scope_id().with(("ribbon", cmd)), sense)
-            .on_hover_text(tip);
+            .on_hover_text(crate::i18n::tx(&tip));
         let p = ui.painter();
         if enabled && pressed {
             p.rect(
@@ -1080,7 +1098,9 @@ impl Editor {
                         "",
                         true,
                     )
-                    .on_hover_text("Kopiert die Seite als Bild in die Zwischenablage")
+                    .on_hover_text(crate::i18n::t(
+                        "Kopiert die Seite als Bild in die Zwischenablage",
+                    ))
                     .clicked()
                     {
                         act = Some(EdAction::SharePageImage);
@@ -1156,7 +1176,7 @@ impl Editor {
                 Rect::from_min_size(pos2(bx, outer.top() + 2.0), vec2(bw, outer.height() - 4.0));
             let resp = ui
                 .interact(rect, ui.scope_id().with(("ribbon_bg", tpl)), Sense::click())
-                .on_hover_text(format!("Hintergrund {label}"));
+                .on_hover_text(crate::i18n::trs(format!("Hintergrund {label}")));
             let on = current == tpl;
             let p = ui.painter();
             if on {
@@ -1255,7 +1275,7 @@ impl Editor {
         );
         let resp = ui
             .interact(rect, ui.scope_id().with("ribbon_bg_more"), Sense::click())
-            .on_hover_text("Weitere Vorlagen, Papierfarbe und Abstand");
+            .on_hover_text(crate::i18n::t("Weitere Vorlagen, Papierfarbe und Abstand"));
         let on = !kritzel_core::page_template::TEMPLATES.contains(&current.as_str());
         let p = ui.painter();
         if on {
@@ -1332,7 +1352,9 @@ impl Editor {
         th: &Theme,
         sense: Sense,
     ) -> egui::Response {
-        let resp = ui.interact(cell, id, sense).on_hover_text(tip);
+        let resp = ui
+            .interact(cell, id, sense)
+            .on_hover_text(crate::i18n::tx(tip));
         let hovered = resp.hovered() || resp.dragged();
         let target = if resp.dragged() {
             9.0
@@ -1533,7 +1555,7 @@ impl Editor {
             let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(PEN_MORE, BTN));
             let resp = ui
                 .interact(rect, ui.scope_id().with("ribbon_pen_more"), Sense::click())
-                .on_hover_text("Weitere Stifte");
+                .on_hover_text(crate::i18n::t("Weitere Stifte"));
             if resp.hovered() {
                 ui.painter()
                     .rect_filled(rect, CornerRadius::same(7), th.hover());
@@ -1545,7 +1567,7 @@ impl Editor {
             let mut chosen = None;
             egui::Popup::menu(&resp).app_menu().show(|ui| {
                 ui.label(
-                    egui::RichText::new("Weitere Stifte")
+                    egui::RichText::new(crate::i18n::t("Weitere Stifte"))
                         .color(th.muted)
                         .size(11.0),
                 );
@@ -1628,7 +1650,7 @@ impl Editor {
         let sets = Rect::from_min_size(pos2(plus.right(), cy - BTN / 2.0), vec2(18.0, BTN));
         let resp = ui
             .interact(sets, ui.scope_id().with("ribbon_pen_sets"), Sense::click())
-            .on_hover_text("Stift-Sets");
+            .on_hover_text(crate::i18n::t("Stift-Sets"));
         if resp.hovered() {
             ui.painter().rect_filled(
                 sets,
@@ -1775,12 +1797,12 @@ impl Editor {
                     th.dark,
                 );
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(title).font(font(14.0, W::Semi)));
+                    ui.label(egui::RichText::new(crate::i18n::tx(title)).font(font(14.0, W::Semi)));
                     let mut name = String::new();
                     ui.add_enabled(
                         false,
                         egui::TextEdit::singleline(&mut name)
-                            .hint_text("Name · folgt später")
+                            .hint_text(crate::i18n::t("Name · folgt später"))
                             .desired_width(230.0),
                     );
                 });
@@ -1827,7 +1849,7 @@ impl Editor {
             });
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("FARBE")
+                    egui::RichText::new(crate::i18n::t("FARBE"))
                         .color(th.muted)
                         .font(font(10.5, W::Semi)),
                 );
@@ -1839,11 +1861,14 @@ impl Editor {
                         .map_or("Palette", |(_, name, _)| name.as_str());
                     egui::ComboBox::from_id_salt(("pen_props_palette", props.id))
                         .width(170.0)
-                        .selected_text(name)
+                        .selected_text(crate::i18n::tx(name))
                         .show_ui(ui, |ui| {
                             for (index, name, _) in &choices {
                                 if ui
-                                    .selectable_label(*index == current_palette, name)
+                                    .selectable_label(
+                                        *index == current_palette,
+                                        crate::i18n::tx(name),
+                                    )
                                     .clicked()
                                 {
                                     palette_pick = Some(*index);
@@ -1887,7 +1912,7 @@ impl Editor {
                     if open { th.acc } else { th.ink },
                 );
                 if resp
-                    .on_hover_text("Eigene Farbe mischen (mit Hex-Wert)")
+                    .on_hover_text(crate::i18n::t("Eigene Farbe mischen (mit Hex-Wert)"))
                     .clicked()
                 {
                     props.mixer = match props.mixer {
@@ -1901,8 +1926,10 @@ impl Editor {
                 picker.ui_on(ui, th, background);
                 ui.horizontal(|ui| {
                     if ui
-                        .button("Übernehmen")
-                        .on_hover_text("Als Farbe dieses Stifts und in die eigene Palette")
+                        .button(crate::i18n::t("Übernehmen"))
+                        .on_hover_text(crate::i18n::t(
+                            "Als Farbe dieses Stifts und in die eigene Palette",
+                        ))
                         .clicked()
                     {
                         mixed = Some(picker.color());
@@ -1910,12 +1937,14 @@ impl Editor {
                 });
             }
             ui.label(
-                egui::RichText::new("Eigene Paletten, Import und Export: Einstellungen → Farben.")
-                    .color(th.muted)
-                    .size(11.0),
+                egui::RichText::new(crate::i18n::t(
+                    "Eigene Paletten, Import und Export: Einstellungen → Farben.",
+                ))
+                .color(th.muted)
+                .size(11.0),
             );
             ui.label(
-                egui::RichText::new("DICKE")
+                egui::RichText::new(crate::i18n::t("DICKE"))
                     .color(th.muted)
                     .font(font(10.5, W::Semi)),
             );
@@ -1950,7 +1979,7 @@ impl Editor {
                         font(9.5, if on { W::Semi } else { W::Medium }),
                         fg,
                     );
-                    let resp = resp.on_hover_text(format!("{} pt", fmt_w(w)));
+                    let resp = resp.on_hover_text(crate::i18n::trs(format!("{} pt", fmt_w(w))));
                     if resp.clicked() && !on {
                         d.width = w;
                         changed = true;
@@ -1960,7 +1989,7 @@ impl Editor {
             ui.add_enabled(
                 false,
                 egui::Label::new(
-                    egui::RichText::new("Deckkraft und Druckkurve · folgen später")
+                    egui::RichText::new(crate::i18n::t("Deckkraft und Druckkurve · folgen später"))
                         .color(th.muted)
                         .size(11.5),
                 ),
@@ -2005,20 +2034,28 @@ impl Editor {
                     .line_segment([seg[0], seg[1]], Stroke::new(w, color));
             }
             if let Some(message) = &props.message {
-                ui.label(egui::RichText::new(message).color(th.err).size(12.0));
+                ui.label(
+                    egui::RichText::new(crate::i18n::tx(message))
+                        .color(th.err)
+                        .size(12.0),
+                );
             }
             ui.separator();
             ui.horizontal(|ui| {
                 let primary = |text: &str| {
-                    egui::Button::new(egui::RichText::new(text).color(th.onacc).strong())
-                        .fill(th.acc)
+                    egui::Button::new(
+                        egui::RichText::new(crate::i18n::tx(text))
+                            .color(th.onacc)
+                            .strong(),
+                    )
+                    .fill(th.acc)
                 };
                 match props.target {
                     PropsTarget::New => {
                         if ui.add(primary("In die Palette legen")).clicked() {
                             click = Some(Click::Add);
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             close = true;
                         }
                     }
@@ -2026,7 +2063,7 @@ impl Editor {
                         if ui.add(primary("Als Stift speichern")).clicked() {
                             click = Some(Click::Add);
                         }
-                        if ui.button("Fertig").clicked() {
+                        if ui.button(crate::i18n::t("Fertig")).clicked() {
                             close = true;
                         }
                     }
@@ -2034,7 +2071,9 @@ impl Editor {
                         if ui
                             .add_enabled(
                                 count > 1,
-                                egui::Button::new(egui::RichText::new("Entfernen").color(th.err)),
+                                egui::Button::new(
+                                    egui::RichText::new(crate::i18n::t("Entfernen")).color(th.err),
+                                ),
                             )
                             .clicked()
                         {
@@ -2042,14 +2081,14 @@ impl Editor {
                         }
                         if ui
                             .add_enabled(i > 0, egui::Button::new("◀"))
-                            .on_hover_text("Nach links")
+                            .on_hover_text(crate::i18n::t("Nach links"))
                             .clicked()
                         {
                             click = Some(Click::Move(-1));
                         }
                         if ui
                             .add_enabled(i + 1 < count, egui::Button::new("▶"))
-                            .on_hover_text("Nach rechts")
+                            .on_hover_text(crate::i18n::t("Nach rechts"))
                             .clicked()
                         {
                             click = Some(Click::Move(1));
@@ -2142,7 +2181,7 @@ impl Editor {
         };
         let resp = ui
             .interact(cell, ui.scope_id().with("ribbon_mini_pen"), Sense::click())
-            .on_hover_text("Zurück zu den Stiften");
+            .on_hover_text(crate::i18n::t("Zurück zu den Stiften"));
         let p = ui.painter().with_clip_rect(cell);
         if resp.hovered() {
             p.rect_filled(
@@ -2428,7 +2467,7 @@ impl Editor {
             let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
             let resp = ui
                 .interact(rect, ui.scope_id().with("ribbon_more"), Sense::click())
-                .on_hover_text("Weitere Befehle");
+                .on_hover_text(crate::i18n::t("Weitere Befehle"));
             if resp.hovered() {
                 ui.painter()
                     .rect_filled(rect, CornerRadius::same(7), th.hover());
@@ -2455,7 +2494,9 @@ impl Editor {
             Item::Pens => return None,
             Item::Background => {
                 let mut act = None;
-                ui.menu_button("Hintergrund", |ui| act = self.background_items(ui));
+                ui.menu_button(crate::i18n::t("Hintergrund"), |ui| {
+                    act = self.background_items(ui)
+                });
                 return act;
             }
             Item::Cmd(cmd) => cmd,
@@ -2464,32 +2505,37 @@ impl Editor {
         let mut act = None;
         match cmd {
             Cmd::Shapes => {
-                ui.menu_button(info.label, |ui| self.shape_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| self.shape_items(ui));
             }
             Cmd::Split => {
-                ui.menu_button(info.label, |ui| act = self.split_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| act = self.split_items(ui));
             }
             Cmd::Format => {
-                ui.menu_button(info.label, |ui| act = self.format_items(ui, th));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    act = self.format_items(ui, th)
+                });
             }
             Cmd::EndlessMode => {
-                ui.menu_button(info.label, |ui| self.endless_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| self.endless_items(ui));
             }
             Cmd::Paper => {
-                ui.menu_button(info.label, |ui| act = self.paper_items(ui, th));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    act = self.paper_items(ui, th)
+                });
             }
             Cmd::Table => {
-                ui.menu_button(info.label, |ui| self.table_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| self.table_items(ui));
             }
             _ => {
                 let text = match info.planned {
                     Some(_) => {
-                        egui::RichText::new(format!("{} · kommt", info.label)).color(th.muted)
+                        egui::RichText::new(crate::i18n::trs(format!("{} · kommt", info.label)))
+                            .color(th.muted)
                     }
                     None if self.cmd_pressed(cmd) => {
-                        egui::RichText::new(format!("✓ {}", info.label))
+                        egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
                     }
-                    None => egui::RichText::new(info.label),
+                    None => egui::RichText::new(crate::i18n::tx(info.label)),
                 };
                 if ui
                     .add_enabled(self.cmd_enabled(cmd), egui::Button::new(text))

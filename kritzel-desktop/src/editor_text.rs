@@ -366,19 +366,22 @@ impl Editor {
             if self.text_edit.is_some() {
                 let (r, response) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
                 icons.paint(ui.painter(), r.center(), 24.0, "m_check", th.ink);
-                if response.on_hover_text("Fertig").clicked() {
+                if response.on_hover_text(crate::i18n::t("Fertig")).clicked() {
                     self.finish_text();
                 }
                 let (r, response) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
                 icons.paint(ui.painter(), r.center(), 24.0, "a_delete", th.ink);
-                if response.on_hover_text("Text löschen").clicked() {
+                if response
+                    .on_hover_text(crate::i18n::t("Text löschen"))
+                    .clicked()
+                {
                     if let Some(draft) = &mut self.text_edit {
                         draft.value.text.clear();
                     }
                     self.finish_text();
                 }
             } else {
-                ui.label("Auf die Seite tippen und direkt schreiben");
+                ui.label(crate::i18n::t("Auf die Seite tippen und direkt schreiben"));
             }
         });
     }
@@ -398,7 +401,7 @@ fn color_choices(ui: &mut Ui, color: &mut u32, th: &Theme, palette: &[u32]) {
                 ),
             );
             if response
-                .on_hover_text(format!("#{:06X}", c & 0xFFFFFF))
+                .on_hover_text(crate::i18n::trs(format!("#{:06X}", c & 0xFFFFFF)))
                 .clicked()
             {
                 *color = c;

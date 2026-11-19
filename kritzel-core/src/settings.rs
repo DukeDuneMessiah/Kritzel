@@ -173,6 +173,8 @@ pub struct Settings {
     /// pen still draws). User request 2026-11-19.
     #[serde(rename = "mouseSelectsPdfText")]
     pub mouse_selects_pdf_text: bool,
+    /// Language of the interface: "de", "en" or empty for the language of the system (2026-11-19).
+    pub language: String,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
     #[serde(rename = "oneNoteLayout")]
@@ -351,6 +353,7 @@ impl Default for Settings {
             clip_stays: true,
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
+            language: String::new(),
             dark_mode: 0,
             // The OneNote view is the default on the desktop (project decision, 2026-11-07).
             one_note_layout: true,

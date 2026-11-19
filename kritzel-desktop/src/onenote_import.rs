@@ -1062,7 +1062,7 @@ enum UiAction {
 
 fn hint(ui: &mut egui::Ui, th: &Theme, text: &str) {
     ui.label(
-        egui::RichText::new(text)
+        egui::RichText::new(crate::i18n::tx(text))
             .font(font(12.5, W::Regular))
             .color(th.muted),
     );
@@ -1082,7 +1082,7 @@ fn step(ui: &mut egui::Ui, th: &Theme, n: u8, title: &str) {
         );
         ui.add_space(2.0);
         ui.label(
-            egui::RichText::new(title)
+            egui::RichText::new(crate::i18n::tx(title))
                 .font(font(15.5, W::Semi))
                 .color(th.ink),
         );
@@ -1106,7 +1106,7 @@ fn card<R>(ui: &mut egui::Ui, th: &Theme, add: impl FnOnce(&mut egui::Ui) -> R) 
 fn primary(ui: &mut egui::Ui, th: &Theme, label: &str, enabled: bool) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font(14.0, W::Semi), th.onacc);
+        .layout_no_wrap(crate::i18n::tx(label), font(14.0, W::Semi), th.onacc);
     let height = if cfg!(target_os = "android") {
         48.0
     } else {
@@ -1133,7 +1133,7 @@ fn primary(ui: &mut egui::Ui, th: &Theme, label: &str, enabled: bool) -> bool {
 fn secondary(ui: &mut egui::Ui, th: &Theme, label: &str) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font(14.0, W::Semi), th.acc);
+        .layout_no_wrap(crate::i18n::tx(label), font(14.0, W::Semi), th.acc);
     let height = if cfg!(target_os = "android") {
         48.0
     } else {
@@ -1154,7 +1154,7 @@ fn secondary(ui: &mut egui::Ui, th: &Theme, label: &str) -> bool {
 fn outlined(ui: &mut egui::Ui, th: &Theme, label: &str, enabled: bool) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font(13.5, W::Medium), th.ink);
+        .layout_no_wrap(crate::i18n::tx(label), font(13.5, W::Medium), th.ink);
     let height = if cfg!(target_os = "android") {
         48.0
     } else {
@@ -1232,13 +1232,13 @@ fn store_option(ui: &mut egui::Ui, th: &Theme, selected: bool, title: &str, deta
                 }
                 ui.vertical(|ui| {
                     ui.label(
-                        egui::RichText::new(title)
+                        egui::RichText::new(crate::i18n::tx(title))
                             .font(font(14.0, W::Semi))
                             .color(th.ink),
                     );
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(detail)
+                            egui::RichText::new(crate::i18n::tx(detail))
                                 .font(font(12.0, W::Regular))
                                 .color(th.muted),
                         )
@@ -1264,7 +1264,7 @@ fn store_option(ui: &mut egui::Ui, th: &Theme, selected: bool, title: &str, deta
 
 fn label_cell(ui: &mut egui::Ui, th: &Theme, text: &str) {
     ui.label(
-        egui::RichText::new(text)
+        egui::RichText::new(crate::i18n::tx(text))
             .font(font(13.5, W::Medium))
             .color(th.muted),
     );
@@ -1278,7 +1278,7 @@ fn choose_ui(
     action: &mut Option<UiAction>,
 ) {
     ui.label(
-        egui::RichText::new("OneNote importieren")
+        egui::RichText::new(crate::i18n::t("OneNote importieren"))
             .font(font(21.0, W::Semi))
             .color(th.ink),
     );
@@ -1383,7 +1383,7 @@ fn choose_ui(
                             } else {
                                 p.name.clone()
                             };
-                            ui.selectable_value(&mut choice.place, i, label);
+                            ui.selectable_value(&mut choice.place, i, crate::i18n::tx(&label));
                         }
                     });
                 if choice.place != before {
@@ -1444,7 +1444,11 @@ fn choose_ui(
                             })
                             .width(320.0)
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut choice.target, String::new(), top);
+                                ui.selectable_value(
+                                    &mut choice.target,
+                                    String::new(),
+                                    crate::i18n::tx(top),
+                                );
                                 for f in &folders {
                                     ui.selectable_value(
                                         &mut choice.target,
@@ -1484,7 +1488,7 @@ fn choose_ui(
                 label_cell(ui, th, "Neuer Unterordner");
                 ui.add(
                     egui::TextEdit::singleline(&mut choice.new_folder)
-                        .hint_text("optional, z. B. Physik 2")
+                        .hint_text(crate::i18n::t("optional, z. B. Physik 2"))
                         .desired_width(320.0),
                 );
                 ui.end_row();
@@ -1518,11 +1522,11 @@ fn choose_ui(
         ui.add_space(4.0);
         ui.checkbox(
             &mut choice.sharp,
-            "PDF-Seiten scharf aus der Original-PDF neu zeichnen (empfohlen)",
+            crate::i18n::t("PDF-Seiten scharf aus der Original-PDF neu zeichnen (empfohlen)"),
         )
         .on_hover_text(
-            "OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, \
-             so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf.",
+            crate::i18n::t("OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, \
+             so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf."),
         );
     });
 
@@ -1559,7 +1563,7 @@ fn choose_ui(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    egui::RichText::new(format!(
+                    egui::RichText::new(crate::i18n::trs(format!(
                         "{} Abschnitt{} → {main}{}",
                         chosen.len(),
                         if chosen.len() == 1 { "" } else { "e" },
@@ -1568,7 +1572,7 @@ fn choose_ui(
                         } else {
                             format!(", Unterordner {}", subs.join(", "))
                         }
-                    ))
+                    )))
                     .font(font(13.5, W::Medium))
                     .color(th.ink),
                 );
@@ -1652,13 +1656,13 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
                             if ui
                                 .add(
                                     egui::Label::new(
-                                        egui::RichText::new("Entfernen")
+                                        egui::RichText::new(crate::i18n::t("Entfernen"))
                                             .font(font(12.5, W::Medium))
                                             .color(th.muted),
                                     )
                                     .sense(egui::Sense::click()),
                                 )
-                                .on_hover_text("Aus der Liste nehmen")
+                                .on_hover_text(crate::i18n::t("Aus der Liste nehmen"))
                                 .clicked()
                             {
                                 remove = Some(k);
@@ -1666,7 +1670,7 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
                         });
                     });
                     egui::CollapsingHeader::new(
-                        egui::RichText::new("Abschnitte einzeln wählen")
+                        egui::RichText::new(crate::i18n::t("Abschnitte einzeln wählen"))
                             .font(font(12.5, W::Medium))
                             .color(th.muted),
                     )
@@ -1698,7 +1702,7 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
             ui.add_space(4.0);
             ui.checkbox(
                 &mut choice.recycle,
-                "Auch den Papierkorb von OneNote importieren",
+                crate::i18n::t("Auch den Papierkorb von OneNote importieren"),
             );
         }
     });
@@ -1709,7 +1713,7 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
 
 fn running_ui(ui: &mut egui::Ui, th: &Theme, run: &Running, action: &mut Option<UiAction>) {
     ui.label(
-        egui::RichText::new("OneNote wird importiert …")
+        egui::RichText::new(crate::i18n::t("OneNote wird importiert …"))
             .font(font(21.0, W::Semi))
             .color(th.ink),
     );
@@ -1719,9 +1723,12 @@ fn running_ui(ui: &mut egui::Ui, th: &Theme, run: &Running, action: &mut Option<
     let fraction = (*index as f32 + within) / (*total).max(1) as f32;
     card(ui, th, |ui| {
         ui.label(
-            egui::RichText::new(format!("Abschnitt {} von {total}", index + 1))
-                .font(font(14.0, W::Semi))
-                .color(th.ink),
+            egui::RichText::new(crate::i18n::trs(format!(
+                "Abschnitt {} von {total}",
+                index + 1
+            )))
+            .font(font(14.0, W::Semi))
+            .color(th.ink),
         );
         hint(ui, th, name);
         ui.add_space(6.0);

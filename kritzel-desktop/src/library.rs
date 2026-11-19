@@ -1197,7 +1197,7 @@ impl Library {
             let hit = Rect::from_center_size(pos2(tx + width / 2.0, cy), vec2(width, 48.0));
             if ui
                 .interact(hit, ui.scope_id().with("library_locations"), Sense::click())
-                .on_hover_text("Ablage wechseln")
+                .on_hover_text(crate::i18n::t("Ablage wechseln"))
                 .clicked()
             {
                 act = Some(Action::Locations);
@@ -1252,7 +1252,7 @@ impl Library {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
             child.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("In allen Heften suchen …")
+                    .hint_text(crate::i18n::t("In allen Heften suchen …"))
                     .desired_width(r.width())
                     .margin(vec2(16.0, 9.0)),
             );
@@ -1325,7 +1325,7 @@ impl Library {
             let mut cx = full.left() + PAD;
             for (i, (c, label)) in chips.iter().enumerate() {
                 let w = p
-                    .layout_no_wrap(label.clone(), font(14.0, W::Medium), th.ink)
+                    .layout_no_wrap(crate::i18n::tx(label), font(14.0, W::Medium), th.ink)
                     .size()
                     .x
                     + 32.0;
@@ -1373,7 +1373,7 @@ impl Library {
                         );
                         bx += 14.0;
                     }
-                    let g = p.layout_no_wrap(label.clone(), font(15.0, W::Semi), th.acc);
+                    let g = p.layout_no_wrap(crate::i18n::tx(label), font(15.0, W::Semi), th.acc);
                     let r = Rect::from_min_size(pos2(bx, y + 2.0), vec2(g.size().x + 24.0, 40.0));
                     if ui
                         .interact(r, ui.scope_id().with(("crumb", i)), Sense::click())
@@ -1485,32 +1485,34 @@ impl Library {
                 ("Endlosheft", Some(true)),
             ];
             for &(label, endless) in entries {
-                if ui.button(label).clicked() {
+                if ui.button(crate::i18n::tx(label)).clicked() {
                     act = Some(Action::NewNote(endless));
                     ui.close();
                 }
             }
             if ui
-                .button("Notizbuch mit Vorlage …")
-                .on_hover_text("Vorlage, Papierfarbe, Abstand und Seitenformat wählen")
+                .button(crate::i18n::t("Notizbuch mit Vorlage …"))
+                .on_hover_text(crate::i18n::t(
+                    "Vorlage, Papierfarbe, Abstand und Seitenformat wählen",
+                ))
                 .clicked()
             {
                 act = Some(Action::NewNoteChooser);
                 ui.close();
             }
             if ui
-                .button("PDF öffnen …")
-                .on_hover_text("PDF als neues Heft anlegen")
+                .button(crate::i18n::t("PDF öffnen …"))
+                .on_hover_text(crate::i18n::t("PDF als neues Heft anlegen"))
                 .clicked()
             {
                 act = Some(Action::ImportPdf);
                 ui.close();
             }
             if ui
-                .button("OneNote importieren …")
-                .on_hover_text(
+                .button(crate::i18n::t("OneNote importieren …"))
+                .on_hover_text(crate::i18n::t(
                     "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
-                )
+                ))
                 .clicked()
             {
                 act = Some(Action::ImportOneNote);
@@ -1523,7 +1525,7 @@ impl Library {
                 } else {
                     "Neuer Unterordner …"
                 };
-                if ui.button(label).clicked() {
+                if ui.button(crate::i18n::tx(label)).clicked() {
                     act = Some(Action::NewFolder);
                     ui.close();
                 }
@@ -1947,16 +1949,21 @@ impl Library {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut child;
-        if ui.button("✕").on_hover_text("Auswahl beenden").clicked() {
+        if ui
+            .button("✕")
+            .on_hover_text(crate::i18n::t("Auswahl beenden"))
+            .clicked()
+        {
             close = true;
         }
         ui.label(
-            egui::RichText::new(format!("{count} ausgewählt"))
+            egui::RichText::new(crate::i18n::trs(format!("{count} ausgewählt")))
                 .font(font(18.0, W::Semi))
                 .color(th.ink),
         );
         ui.add_space(16.0);
-        if only_docs && docs.len() >= 2 && ui.button("Zusammenfügen …").clicked() {
+        if only_docs && docs.len() >= 2 && ui.button(crate::i18n::t("Zusammenfügen …")).clicked()
+        {
             self.merge_title = Some(String::new());
         }
         let fav_label = if all_fav {
@@ -1964,7 +1971,7 @@ impl Library {
         } else {
             "Zu Favoriten"
         };
-        if ui.button(fav_label).clicked() {
+        if ui.button(crate::i18n::tx(fav_label)).clicked() {
             act = Some(SelectionAction::Favorite(
                 paths.clone(),
                 folders.clone(),
@@ -1972,11 +1979,11 @@ impl Library {
             ));
         }
         if only_docs {
-            if ui.button("Duplizieren").clicked() {
+            if ui.button(crate::i18n::t("Duplizieren")).clicked() {
                 act = Some(SelectionAction::Duplicate(paths.clone()));
             }
-            ui.menu_button("In Ordner verschieben", |ui| {
-                if ui.button("Oberste Ebene").clicked() {
+            ui.menu_button(crate::i18n::t("In Ordner verschieben"), |ui| {
+                if ui.button(crate::i18n::t("Oberste Ebene")).clicked() {
                     act = Some(SelectionAction::Move(paths.clone(), String::new()));
                     ui.close();
                 }
@@ -1992,7 +1999,7 @@ impl Library {
                     });
             });
             if ui
-                .button(egui::RichText::new("In den Papierkorb").color(th.err))
+                .button(egui::RichText::new(crate::i18n::t("In den Papierkorb")).color(th.err))
                 .clicked()
             {
                 act = Some(SelectionAction::Trash(ids.clone()));
@@ -2004,7 +2011,7 @@ impl Library {
             } else {
                 "Archivieren"
             };
-            if ui.button(label).clicked() {
+            if ui.button(crate::i18n::tx(label)).clicked() {
                 act = Some(SelectionAction::Archive(folders.clone(), !all_archived));
             }
         }
@@ -2027,29 +2034,29 @@ impl Library {
         let mut close = false;
         let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_merge"), |ui| {
             ui.set_width(400.0);
-            ui.heading("Hefte zusammenfügen");
+            ui.heading(crate::i18n::t("Hefte zusammenfügen"));
             ui.add_space(6.0);
-            ui.label(format!(
+            ui.label(crate::i18n::trs(format!(
                 "Die {count} Hefte werden in der Reihenfolge ihrer Erstellung zu einem neuen Heft verbunden. Die Originale bleiben erhalten."
-            ));
+            )));
             ui.add_space(8.0);
             let field = ui.add(
                 egui::TextEdit::singleline(title)
-                    .hint_text("Zusammengefügt")
+                    .hint_text(crate::i18n::t("Zusammengefügt"))
                     .desired_width(f32::INFINITY),
             );
             field.request_focus();
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button("Zusammenfügen").clicked() || enter {
+                if ui.button(crate::i18n::t("Zusammenfügen")).clicked() || enter {
                     act = Some(Action::Selection(SelectionAction::Merge(
                         paths.clone(),
                         title.clone(),
                     )));
                     close = true;
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     close = true;
                 }
             });
@@ -2093,13 +2100,13 @@ impl Library {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_min_width(240.0);
-                if ui.button("Öffnen").clicked() {
+                if ui.button(crate::i18n::t("Öffnen")).clicked() {
                     self.folder = path.to_string();
                     ui.close();
                 }
                 if ui
-                    .button("Auswählen")
-                    .on_hover_text("Auch mit Strg-Klick")
+                    .button(crate::i18n::t("Auswählen"))
+                    .on_hover_text(crate::i18n::t("Auch mit Strg-Klick"))
                     .clicked()
                 {
                     self.selected_folders.insert(path.to_string());
@@ -2116,14 +2123,17 @@ impl Library {
                     let field =
                         ui.add(egui::TextEdit::singleline(&mut rename.1).desired_width(160.0));
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button("Umbenennen").clicked() || enter {
+                    if ui.button(crate::i18n::t("Umbenennen")).clicked() || enter {
                         act = Some(Action::FolderRename(path.to_string(), rename.1.clone()));
                         ui.close();
                     }
                 });
-                ui.menu_button("Verschieben nach", |ui| {
+                ui.menu_button(crate::i18n::t("Verschieben nach"), |ui| {
                     if ui
-                        .add_enabled(!parent.is_empty(), egui::Button::new("Oberste Ebene"))
+                        .add_enabled(
+                            !parent.is_empty(),
+                            egui::Button::new(crate::i18n::t("Oberste Ebene")),
+                        )
                         .clicked()
                     {
                         act = Some(Action::FolderMove(path.to_string(), String::new()));
@@ -2141,16 +2151,16 @@ impl Library {
                             }
                         });
                 });
-                ui.menu_button("Ordnerfarbe", |ui| {
+                ui.menu_button(crate::i18n::t("Ordnerfarbe"), |ui| {
                     let accent = own.as_ref().map_or(-1, |e| e.accent);
                     let color = own.as_ref().map_or(-1, |e| e.color);
-                    ui.label(egui::RichText::new("Farbe").color(th.muted));
+                    ui.label(egui::RichText::new(crate::i18n::t("Farbe")).color(th.muted));
                     ui.horizontal(|ui| {
                         if ui
-                            .selectable_label(color < 0, "Wie Oberordner")
-                            .on_hover_text(
+                            .selectable_label(color < 0, crate::i18n::t("Wie Oberordner"))
+                            .on_hover_text(crate::i18n::t(
                                 "Ohne eigene Farbe: wie der Oberordner, sonst Standardfarbe",
-                            )
+                            ))
                             .clicked()
                         {
                             act = Some(Action::FolderColor(path.to_string(), -1, accent));
@@ -2166,9 +2176,12 @@ impl Library {
                             }
                         }
                     });
-                    ui.label(egui::RichText::new("Stufe").color(th.muted));
+                    ui.label(egui::RichText::new(crate::i18n::t("Stufe")).color(th.muted));
                     ui.horizontal(|ui| {
-                        if ui.selectable_label(accent < 0, "Auto").clicked() {
+                        if ui
+                            .selectable_label(accent < 0, crate::i18n::t("Auto"))
+                            .clicked()
+                        {
                             act = Some(Action::FolderColor(path.to_string(), color, -1));
                         }
                         let base = tint.base.max(0) as usize;
@@ -2188,7 +2201,7 @@ impl Library {
                 } else {
                     "Zu Favoriten"
                 };
-                if ui.button(fav_label).clicked() {
+                if ui.button(crate::i18n::tx(fav_label)).clicked() {
                     act = Some(Action::FolderFlag(
                         path.to_string(),
                         kritzel_core::library::FolderFlag::Favorite,
@@ -2201,7 +2214,7 @@ impl Library {
                 } else {
                     "Archivieren"
                 };
-                if ui.button(arch_label).clicked() {
+                if ui.button(crate::i18n::tx(arch_label)).clicked() {
                     act = Some(Action::FolderFlag(
                         path.to_string(),
                         kritzel_core::library::FolderFlag::Archived,
@@ -2211,7 +2224,7 @@ impl Library {
                 }
                 ui.separator();
                 if ui
-                    .button(egui::RichText::new("Ordner löschen …").color(th.err))
+                    .button(egui::RichText::new(crate::i18n::t("Ordner löschen …")).color(th.err))
                     .clicked()
                 {
                     self.confirm_delete = Some(path.to_string());
@@ -2245,7 +2258,7 @@ impl Library {
         let width = (ctx.content_rect().width() * 0.92).min(1000.0);
         let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_stack"), |ui| {
             ui.set_width(width);
-            ui.heading(head);
+            ui.heading(crate::i18n::tx(&head));
             ui.add_space(8.0);
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -2273,7 +2286,7 @@ impl Library {
                 });
             });
             ui.add_space(8.0);
-            if ui.button("Schliessen").clicked() {
+            if ui.button(crate::i18n::t("Schliessen")).clicked() {
                 close = true;
             }
         });
@@ -2291,19 +2304,21 @@ impl Library {
         let mut close = false;
         let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_delete_folder"), |ui| {
             ui.set_width(380.0);
-            ui.heading(format!("Ordner „{leaf}“ löschen?"));
+            ui.heading(crate::i18n::trs(format!("Ordner „{leaf}“ löschen?")));
             ui.add_space(6.0);
-            ui.label("Die Hefte darin werden nicht gelöscht. Sie landen im übergeordneten Ordner.");
+            ui.label(crate::i18n::t(
+                "Die Hefte darin werden nicht gelöscht. Sie landen im übergeordneten Ordner.",
+            ));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if ui
-                    .button(egui::RichText::new("Ordner löschen").color(th.err))
+                    .button(egui::RichText::new(crate::i18n::t("Ordner löschen")).color(th.err))
                     .clicked()
                 {
                     act = Some(Action::FolderDelete(path.clone()));
                     close = true;
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     close = true;
                 }
             });
@@ -2643,7 +2658,7 @@ impl Library {
             // In the trash instead of the cloud: icon and days until permanent deletion.
             let label = format!("{} T", self.trash_days_left(&e.meta.id));
             let tw = p
-                .layout_no_wrap(label.clone(), font(12.0, W::Medium), th.muted)
+                .layout_no_wrap(crate::i18n::tx(&label), font(12.0, W::Medium), th.muted)
                 .size()
                 .x;
             let pill = Rect::from_min_size(
@@ -2817,7 +2832,7 @@ impl Library {
                     ui.scope_id().with(("notebook_more", &e.path)),
                     Sense::click(),
                 )
-                .on_hover_text("Heft verwalten");
+                .on_hover_text(crate::i18n::t("Heft verwalten"));
             icons.paint(
                 ui.painter(),
                 more.center(),
@@ -2916,12 +2931,12 @@ impl Library {
         popup.show(|ui| {
                 ui.set_min_width(240.0);
                 if in_trash {
-                    if ui.button("Wiederherstellen").clicked() {
+                    if ui.button(crate::i18n::t("Wiederherstellen")).clicked() {
                         act = Some(Action::Trash(e.meta.id.clone(), false));
                         ui.close();
                     }
                     if ui
-                        .button(egui::RichText::new("Endgültig löschen").color(th.err))
+                        .button(egui::RichText::new(crate::i18n::t("Endgültig löschen")).color(th.err))
                         .clicked()
                     {
                         act = Some(Action::Purge(Some(e.meta.id.clone())));
@@ -2931,8 +2946,8 @@ impl Library {
                 }
                 if e.placeholder {
                     if ui
-                        .button("Aus der Nextcloud laden")
-                        .on_hover_text("Die Datei liegt nur in der Cloud (Dateien auf Abruf des Nextcloud-Clients).")
+                        .button(crate::i18n::t("Aus der Nextcloud laden"))
+                        .on_hover_text(crate::i18n::t("Die Datei liegt nur in der Cloud (Dateien auf Abruf des Nextcloud-Clients)."))
                         .clicked()
                     {
                         hydrate = true;
@@ -2940,7 +2955,7 @@ impl Library {
                     }
                     return;
                 }
-                if ui.button("Öffnen").clicked() {
+                if ui.button(crate::i18n::t("Öffnen")).clicked() {
                     act = Some(Action::Open(e.path.clone()));
                     ui.close();
                 }
@@ -2950,26 +2965,26 @@ impl Library {
                     && e.meta.pages.iter().any(|p| p.extra.contains_key("src"))
                     && !is_quick
                     && !is_copy
-                    && ui.button("Aufgaben lösen …").clicked()
+                    && ui.button(crate::i18n::t("Aufgaben lösen …")).clicked()
                 {
                     act = Some(Action::Solve(e.path.clone()));
                     ui.close();
                 }
                 if role == kritzel_core::notebook_new::Role::Solved
-                    && ui.button("Korrigierte Kopie anlegen").clicked()
+                    && ui.button(crate::i18n::t("Korrigierte Kopie anlegen")).clicked()
                 {
                     act = Some(Action::Correct(e.path.clone()));
                     ui.close();
                 }
                 if is_quick {
                     ui.separator();
-                    ui.menu_button("An Heft anhängen", |ui| {
+                    ui.menu_button(crate::i18n::t("An Heft anhängen"), |ui| {
                         egui::ScrollArea::vertical()
                             .max_height(280.0)
                             .show(ui, |ui| {
                                 if targets.is_empty() {
                                     ui.label(
-                                        egui::RichText::new("Kein Heft vorhanden").color(th.muted),
+                                        egui::RichText::new(crate::i18n::t("Kein Heft vorhanden")).color(th.muted),
                                     );
                                 }
                                 for (path, title) in &targets {
@@ -2982,8 +2997,8 @@ impl Library {
                             });
                     });
                     if ui
-                        .button(egui::RichText::new("Verwerfen").color(th.err))
-                        .on_hover_text("Legt die Notiz in den Papierkorb")
+                        .button(egui::RichText::new(crate::i18n::t("Verwerfen")).color(th.err))
+                        .on_hover_text(crate::i18n::t("Legt die Notiz in den Papierkorb"))
                         .clicked()
                     {
                         act = Some(Action::Trash(e.meta.id.clone(), true));
@@ -2993,13 +3008,13 @@ impl Library {
                 }
                 if is_copy {
                     ui.separator();
-                    ui.label(egui::RichText::new("Konfliktkopie").color(th.muted).small());
+                    ui.label(egui::RichText::new(crate::i18n::t("Konfliktkopie")).color(th.muted).small());
                     for (label, choice) in [
                         ("Diese Fassung behalten", ConflictChoice::KeepCopy),
                         ("Original behalten", ConflictChoice::DropCopy),
                         ("Beide behalten", ConflictChoice::KeepBoth),
                     ] {
-                        if ui.button(label).clicked() {
+                        if ui.button(crate::i18n::tx(label)).clicked() {
                             act = Some(Action::Conflict(choice, e.path.clone(), e.meta.id.clone()));
                             ui.close();
                         }
@@ -3009,14 +3024,14 @@ impl Library {
                 if !client_conflicts.is_empty() {
                     ui.separator();
                     ui.label(
-                        egui::RichText::new("Konfliktdatei vom Nextcloud-Client")
+                        egui::RichText::new(crate::i18n::t("Konfliktdatei vom Nextcloud-Client"))
                             .color(th.muted)
                             .small(),
                     );
                     if ui
-                        .button("Als Konfliktkopie übernehmen")
+                        .button(crate::i18n::t("Als Konfliktkopie übernehmen"))
                         .on_hover_text(
-                            "Die Datei „… (conflicted copy …)“ wird ein eigenes Heft „… (Konflikt …)“. Danach wählst du wie bei jeder Konfliktkopie, welche Fassung bleibt.",
+                            crate::i18n::t("Die Datei „… (conflicted copy …)“ wird ein eigenes Heft „… (Konflikt …)“. Danach wählst du wie bei jeder Konfliktkopie, welche Fassung bleibt."),
                         )
                         .clicked()
                     {
@@ -3027,16 +3042,16 @@ impl Library {
                 }
                 if shareable
                     && ui
-                        .button("In Nextcloud teilen …")
-                        .on_hover_text("Öffnet das Teilen-Fenster des Nextcloud-Clients.")
+                        .button(crate::i18n::t("In Nextcloud teilen …"))
+                        .on_hover_text(crate::i18n::t("Öffnet das Teilen-Fenster des Nextcloud-Clients."))
                         .clicked()
                 {
                     share = true;
                     ui.close();
                 }
                 if ui
-                    .button("Auswählen")
-                    .on_hover_text("Auch mit Strg-Klick")
+                    .button(crate::i18n::t("Auswählen"))
+                    .on_hover_text(crate::i18n::t("Auch mit Strg-Klick"))
                     .clicked()
                 {
                     self.selected.insert(e.path.clone());
@@ -3053,16 +3068,16 @@ impl Library {
                     let field =
                         ui.add(egui::TextEdit::singleline(&mut rename.1).desired_width(160.0));
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button("Umbenennen").clicked() || enter {
+                    if ui.button(crate::i18n::t("Umbenennen")).clicked() || enter {
                         act = Some(Action::Rename(e.path.clone(), rename.1.clone()));
                         ui.close();
                     }
                 });
-                ui.menu_button("In Ordner verschieben", |ui| {
+                ui.menu_button(crate::i18n::t("In Ordner verschieben"), |ui| {
                     if ui
                         .add_enabled(
                             !e.meta.folder.is_empty(),
-                            egui::Button::new("Oberste Ebene"),
+                            egui::Button::new(crate::i18n::t("Oberste Ebene")),
                         )
                         .clicked()
                     {
@@ -3085,21 +3100,21 @@ impl Library {
                 } else {
                     "Zu Favoriten"
                 };
-                if ui.button(fav_label).clicked() {
+                if ui.button(crate::i18n::tx(fav_label)).clicked() {
                     act = Some(Action::Favorite(e.path.clone(), !fav));
                     ui.close();
                 }
-                if ui.button("Duplizieren").clicked() {
+                if ui.button(crate::i18n::t("Duplizieren")).clicked() {
                     act = Some(Action::Duplicate(e.path.clone()));
                     ui.close();
                 }
-                if ui.button("Als Datei speichern (.kritzel) …").clicked() {
+                if ui.button(crate::i18n::t("Als Datei speichern (.kritzel) …")).clicked() {
                     act = Some(Action::ExportArchive(e.path.clone()));
                     ui.close();
                 }
                 ui.separator();
                 if ui
-                    .button(egui::RichText::new("In den Papierkorb").color(th.err))
+                    .button(egui::RichText::new(crate::i18n::t("In den Papierkorb")).color(th.err))
                     .clicked()
                 {
                     act = Some(Action::Trash(e.meta.id.clone(), true));
@@ -3145,14 +3160,16 @@ impl Library {
             ui.add_space(PAD);
             if self.confirm_purge {
                 ui.label(
-                    egui::RichText::new(format!("{count} Heft(e) endgültig löschen?"))
-                        .color(th.err),
+                    egui::RichText::new(crate::i18n::trs(format!(
+                        "{count} Heft(e) endgültig löschen?"
+                    )))
+                    .color(th.err),
                 );
-                if ui.button("Ja, endgültig löschen").clicked() {
+                if ui.button(crate::i18n::t("Ja, endgültig löschen")).clicked() {
                     self.confirm_purge = false;
                     act = Some(Action::Purge(None));
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     self.confirm_purge = false;
                 }
             } else {
@@ -3164,7 +3181,7 @@ impl Library {
                     })
                     .color(th.muted),
                 );
-                if ui.button("Papierkorb leeren").clicked() {
+                if ui.button(crate::i18n::t("Papierkorb leeren")).clicked() {
                     self.confirm_purge = true;
                 }
             }
@@ -3435,7 +3452,7 @@ fn empty(ui: &mut Ui, th: &Theme, msg: &str) {
     ui.vertical_centered(|ui| {
         ui.set_max_width(520.0);
         ui.label(
-            egui::RichText::new(msg)
+            egui::RichText::new(crate::i18n::tx(msg))
                 .font(font(15.0, W::Regular))
                 .color(th.muted),
         );
@@ -3470,7 +3487,7 @@ fn icon_button(
     let r = Rect::from_center_size(c, vec2(48.0, 48.0));
     let resp = ui
         .interact(r, ui.scope_id().with(icon), Sense::click())
-        .on_hover_text(tip);
+        .on_hover_text(crate::i18n::tx(tip));
     if resp.hovered() {
         p.circle_filled(c, 20.0, th.surface2);
     }

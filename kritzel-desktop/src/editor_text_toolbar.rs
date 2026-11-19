@@ -90,7 +90,7 @@ fn swatch(ui: &mut Ui, color: Color32, on: bool, th: &Theme, tip: &str) -> bool 
             if on { th.acc } else { Color32::GRAY },
         ),
     );
-    resp.on_hover_text(tip).clicked()
+    resp.on_hover_text(crate::i18n::tx(tip)).clicked()
 }
 
 impl Editor {
@@ -281,7 +281,7 @@ pub(super) fn text_item(
             let resp = text_button(
                 ui,
                 lk.btn,
-                RichText::new("Aa").size(16.0),
+                RichText::new(crate::i18n::t("Aa")).size(16.0),
                 false,
                 lk,
                 "Schriftart",
@@ -295,8 +295,8 @@ pub(super) fn text_item(
                         bold: false,
                         italic: false,
                     };
-                    let label =
-                        RichText::new(key.label()).font(crate::text_render::font_id(&f, 1.0));
+                    let label = RichText::new(crate::i18n::tx(key.label()))
+                        .font(crate::text_render::font_id(&f, 1.0));
                     if ui.selectable_label(font == Some(key), label).clicked() {
                         act.cmd(TextCommand::Font((key != FontKey::Sans).then_some(key)));
                         ui.close();
@@ -334,7 +334,7 @@ pub(super) fn text_item(
             let resp = text_button(
                 ui,
                 40.0,
-                RichText::new(label).size(14.0),
+                RichText::new(crate::i18n::tx(&label)).size(14.0),
                 true,
                 lk,
                 "Schriftgrösse",
@@ -345,7 +345,7 @@ pub(super) fn text_item(
                 ui.horizontal(|ui| {
                     if ui
                         .button(RichText::new("−").size(16.0))
-                        .on_hover_text("Kleiner")
+                        .on_hover_text(crate::i18n::t("Kleiner"))
                         .clicked()
                     {
                         v = (v - 1.0).max(4.0);
@@ -358,7 +358,7 @@ pub(super) fn text_item(
                     );
                     if ui
                         .button(RichText::new("+").size(16.0))
-                        .on_hover_text("Grösser")
+                        .on_hover_text(crate::i18n::t("Grösser"))
                         .clicked()
                     {
                         v = (v + 1.0).min(300.0);
@@ -423,22 +423,22 @@ pub(super) fn text_item(
                     for (flag, label, tip) in [
                         (
                             StyleFlag::Bold,
-                            RichText::new("B").strong(),
+                            RichText::new(crate::i18n::t("B")).strong(),
                             "Fett (Strg+B)",
                         ),
                         (
                             StyleFlag::Italic,
-                            RichText::new("I").italics(),
+                            RichText::new(crate::i18n::t("I")).italics(),
                             "Kursiv (Strg+I)",
                         ),
                         (
                             StyleFlag::Underline,
-                            RichText::new("U").underline(),
+                            RichText::new(crate::i18n::t("U")).underline(),
                             "Unterstrichen (Strg+U)",
                         ),
                         (
                             StyleFlag::Strike,
-                            RichText::new("S").strikethrough(),
+                            RichText::new(crate::i18n::t("S")).strikethrough(),
                             "Durchgestrichen",
                         ),
                     ] {
@@ -474,8 +474,15 @@ pub(super) fn text_item(
             menu(&resp, |ui| {
                 ui.horizontal(|ui| {
                     for (kind, label, tip) in LISTS {
-                        if text_button(ui, BTN, RichText::new(label).size(15.0), false, mk, tip)
-                            .clicked()
+                        if text_button(
+                            ui,
+                            BTN,
+                            RichText::new(crate::i18n::tx(label)).size(15.0),
+                            false,
+                            mk,
+                            tip,
+                        )
+                        .clicked()
                         {
                             act.cmd(TextCommand::List(kind));
                             ui.close();
@@ -495,7 +502,7 @@ pub(super) fn text_item(
                     {
                         act.cmd(TextCommand::Indent { out: true });
                     }
-                    ui.label("Ebene");
+                    ui.label(crate::i18n::t("Ebene"));
                     if icon_button(ui, icons, "t_indent", false, mk, "Ebene tiefer (Tab)").clicked()
                     {
                         act.cmd(TextCommand::Indent { out: false });
@@ -530,7 +537,7 @@ pub(super) fn text_item(
                         }
                     }
                 });
-                if ui.button("Keine Hervorhebung").clicked() {
+                if ui.button(crate::i18n::t("Keine Hervorhebung")).clicked() {
                     act.cmd(TextCommand::Highlight(None));
                     ui.close();
                 }
@@ -545,20 +552,20 @@ pub(super) fn text_item(
                     m.get_temp::<String>(link_id)
                         .unwrap_or_else(|| current.clone().unwrap_or_default())
                 });
-                ui.label("Adresse (http, https, mailto)");
+                ui.label(crate::i18n::t("Adresse (http, https, mailto)"));
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut input)
-                        .hint_text("https://…")
+                        .hint_text(crate::i18n::t("https://…"))
                         .desired_width(240.0),
                 );
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
-                    if ui.button("Übernehmen").clicked() || enter {
+                    if ui.button(crate::i18n::t("Übernehmen")).clicked() || enter {
                         act.cmd(TextCommand::Link(Some(input.clone())));
                         input.clear();
                         ui.close();
                     }
-                    if current.is_some() && ui.button("Entfernen").clicked() {
+                    if current.is_some() && ui.button(crate::i18n::t("Entfernen")).clicked() {
                         act.cmd(TextCommand::Link(None));
                         input.clear();
                         ui.close();
@@ -611,7 +618,7 @@ fn line_preview(p: &egui::Painter, r: Rect, style: BorderStyle, color: Color32) 
 fn frame_menu(ui: &mut Ui, d: &FieldDraft, th: &Theme, palette: &[u32], act: &mut Actions) {
     let mk = Look::menu(th);
     let f = &d.format;
-    ui.label("Hintergrund");
+    ui.label(crate::i18n::t("Hintergrund"));
     ui.horizontal(|ui| {
         // No background: crossed-out circle (like ⌀ in the web app).
         let none = button(
@@ -644,10 +651,10 @@ fn frame_menu(ui: &mut Ui, d: &FieldDraft, th: &Theme, palette: &[u32], act: &mu
         }
     });
     ui.separator();
-    ui.label("Rahmen");
+    ui.label(crate::i18n::t("Rahmen"));
     match f.border {
         None => {
-            if ui.button("Rahmen hinzufügen").clicked() {
+            if ui.button(crate::i18n::t("Rahmen hinzufügen")).clicked() {
                 act.cmd(TextCommand::Border(Some(Border {
                     w: 1.5,
                     c: d.color,
@@ -657,14 +664,14 @@ fn frame_menu(ui: &mut Ui, d: &FieldDraft, th: &Theme, palette: &[u32], act: &mu
         }
         Some(bd) => {
             ui.horizontal(|ui| {
-                ui.label("Dicke");
+                ui.label(crate::i18n::t("Dicke"));
                 if ui.small_button("−").clicked() {
                     act.cmd(TextCommand::Border(Some(Border {
                         w: (bd.w - 0.5).max(0.0),
                         ..bd
                     })));
                 }
-                ui.label(format!("{}", bd.w));
+                ui.label(crate::i18n::trs(format!("{}", bd.w)));
                 if ui.small_button("+").clicked() {
                     act.cmd(TextCommand::Border(Some(Border {
                         w: (bd.w + 0.5).min(8.0),
@@ -691,7 +698,7 @@ fn frame_menu(ui: &mut Ui, d: &FieldDraft, th: &Theme, palette: &[u32], act: &mu
                     }
                 }
             });
-            if ui.button("Rahmen entfernen").clicked() {
+            if ui.button(crate::i18n::t("Rahmen entfernen")).clicked() {
                 act.cmd(TextCommand::Border(None));
             }
         }
@@ -701,7 +708,7 @@ fn frame_menu(ui: &mut Ui, d: &FieldDraft, th: &Theme, palette: &[u32], act: &mu
     let mut shadow = f.shadow;
     if ui
         .add_enabled(can_shadow, egui::Checkbox::new(&mut shadow, "Schatten"))
-        .on_disabled_hover_text("Nur mit Rahmen oder Hintergrund")
+        .on_disabled_hover_text(crate::i18n::t("Nur mit Rahmen oder Hintergrund"))
         .changed()
     {
         act.cmd(TextCommand::Shadow(shadow));
