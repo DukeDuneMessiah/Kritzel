@@ -260,6 +260,10 @@ pub(super) fn more_button(
         .inner;
     let mut chosen = None;
     egui::Popup::menu(&resp).app_menu().show(|ui| {
+        ui.set_width(pointer::menu_width(
+            ui,
+            entries.iter().map(|e| (more_label(e.item).1, "")),
+        ));
         for entry in entries {
             let (icon, label) = more_label(entry.item);
             if pointer::menu_row(ui, icons, th, icon, label, "", entry.enabled).clicked() {

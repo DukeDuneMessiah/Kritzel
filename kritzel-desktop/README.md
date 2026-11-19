@@ -30,6 +30,20 @@ full screen) and `--vsync` change this; see `docs/stift-latenz/PERFORMANCE_RULES
 download and unpack the matching artifact for Windows or Linux. The programs are called `kritzel-desktop.exe` and
 `kritzel-desktop`.
 
+## Start menu, icon and screen clip (Linux)
+
+`kritzel-desktop/linux/install-desktop-entry.sh` (after `cargo build --release -p kritzel-desktop`) installs Kritzel for the
+current user: start menu entry, icon (`assets/icon.svg`) and the window icon in the task bar (under Wayland the compositor finds
+it through the app ID `ch.kritzel.desktop`). `--remove` takes it out again.
+
+**Screen clip from another program:** `kritzel-desktop --bildschirmausschnitt` asks a running Kritzel (local socket
+`$XDG_RUNTIME_DIR/kritzel.sock`) to clip, otherwise Kritzel starts and clips. The desktop's screenshot tool draws the frame
+(KDE: Spectacle in region mode); the image lands in the open notebook at the insertion mark, without an open notebook on the
+clipboard. With the pen from any app: KDE System Settings › Shortcuts › add the application Kritzel and give the action
+"Bildschirmausschnitt in Kritzel" a key, then Drawing Tablet › pen button › that key combination. Inside Kritzel: Einfügen ›
+screen clip icon, the canvas menu or the pen button action "Bildschirmausschnitt aus anderem Programm"; Kritzel minimizes itself
+first. Another tool: `KRITZEL_SCREENSHOT_CMD='grim -g "$(slurp)" {out}'`.
+
 ## Second notebook and settings
 
 **Zweites Heft daneben** (second notebook alongside) opens the notebook picker on the right. Both notebooks use the same tools;

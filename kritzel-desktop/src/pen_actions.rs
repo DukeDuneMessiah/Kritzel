@@ -56,6 +56,16 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(deadline.saturating_sub(now)));
         }
         for action in actions {
+            // Screen clip from another program: the app starts the system tool (Kritzel steps aside first).
+            if action.id == "SCREEN_CLIP" {
+                if action.held != Some(false) {
+                    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                    if let Err(e) = self.screen_clip.start(ctx, true) {
+                        self.toast(e);
+                    }
+                }
+                continue;
+            }
             if let Some(ed) = &mut self.editor {
                 if let Err(e) = ed.pen_action(&action.id, action.held) {
                     self.toast(e);

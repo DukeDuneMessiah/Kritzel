@@ -25,9 +25,10 @@ impl Editor {
         let target_page = self.page_ref().id.clone();
         let source_editor = self.active_mut();
         let mut source = source_editor.page_ref().clone();
-        // Endless notebook: a selected PDF page (image with source) serves as the base for the clip.
+        // Endless notebook: the selected PDF page (image with source) or the one most visible in the window serves
+        // as the base for the clip.
         if source_editor.pdf_source(&source).is_none()
-            && let Some((pdf, index, bounds)) = source_editor.selected_pdf_image()
+            && let Some((pdf, index, bounds)) = source_editor.target_pdf_image()
         {
             let mut extra = kritzel_core::model::Extra::new();
             extra.insert("src".into(), pdf.clone().into());
@@ -46,7 +47,7 @@ impl Editor {
             return Err("Diese Seite hat keine gültige Vorschaugrösse.".into());
         }
         let (_, index, bytes) = source_editor.pdf_source(&source).ok_or(
-            "Diese Seite hat keinen PDF-Hintergrund. Im Endlosheft zuerst eine PDF-Seite auswählen.",
+            "Diese Seite hat keinen PDF-Hintergrund. Im Endlosheft zuerst zu einer PDF-Seite scrollen.",
         )?;
         self.pdf_clip = Some(PdfClip {
             source,

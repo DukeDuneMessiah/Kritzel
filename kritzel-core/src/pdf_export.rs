@@ -23,18 +23,22 @@ pub struct PageImage {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slice {
     pub page: usize,
+    /// Area drawn onto the PDF page (paper, template, content).
     pub rect: Bounds,
+    /// Only content inside this area is drawn (output frame of an endless surface; the rest of `rect` stays empty
+    /// paper). `None`: all of `rect`.
+    pub clip: Option<Bounds>,
+    /// Size of the PDF page in points (paper of the output frame); `None`: the page's own size.
+    pub paper_pt: Option<(f64, f64)>,
 }
 
-/// Margin around the content of an endless surface.
-const MARGIN: f64 = 24.0;
-
-/// Which areas become PDF pages: paper pages whole; an endless surface in its export frame or, without a
-/// frame, its content in strips with the aspect ratio of A4 (portrait).
+/// Which areas become PDF pages: paper pages whole; an endless surface in its output frames or, without frames,
+/// laid out automatically on A4 portrait fitted to the width with breaks between the lines
+/// (`print_frames::auto_frames`).
 pub fn slices<'a>(
     meta: &DocMeta,
     elements: impl Fn(&str) -> &'a [Element],
-    frames: impl Fn(&str) -> Vec<Bounds>,
+    frames: impl Fn(&str) -> Vec<endless::Frame>,
 ) -> Vec<Slice> {
     let mut out = Vec::new();
     for (index, page) in meta.pages.iter().enumerate() {
@@ -48,34 +52,32 @@ pub fn slices<'a>(
                         r: page.w,
                         b: page.h,
                     },
+                    clip: None,
+                    paper_pt: None,
                 });
             }
             continue;
         }
-        let framed = frames(&page.id);
-        if !framed.is_empty() {
-            out.extend(framed.into_iter().map(|rect| Slice { page: index, rect }));
-            continue;
+        let mut framed: Vec<endless::Frame> = frames(&page.id)
+            .into_iter()
+            .filter(endless::Frame::valid)
+            .collect();
+        if framed.is_empty() {
+            framed = crate::print_frames::auto_frames(
+                elements(&page.id),
+                crate::print_frames::Layout::default(),
+            );
         }
-        let Some(content) = endless::content_bounds(elements(&page.id), &[]) else {
-            continue;
-        };
-        let (l, t) = (content.l - MARGIN, content.t - MARGIN);
-        let width = (content.r - content.l + 2.0 * MARGIN).max(200.0);
-        let height = width * 297.0 / 210.0;
-        let bottom = content.b + MARGIN;
-        let mut top = t;
-        while top < bottom {
+        framed.sort_by(|a, b| a.n.total_cmp(&b.n));
+        for frame in framed {
+            let paper = crate::print_frames::paper_of(&frame);
+            let bounds = frame.bounds();
             out.push(Slice {
                 page: index,
-                rect: Bounds {
-                    l,
-                    t: top,
-                    r: l + width,
-                    b: top + height,
-                },
+                rect: crate::print_frames::print_area(&bounds, paper),
+                clip: Some(bounds),
+                paper_pt: Some(paper),
             });
-            top += height;
         }
     }
     out
@@ -344,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn paper_pages_export_whole_and_endless_content_in_a4_strips() {
+    fn paper_pages_export_whole_and_endless_content_on_a4_pages() {
         let meta: DocMeta = serde_json::from_value(serde_json::json!({
             "id":"n","title":"T","pages":[
                 {"id":"a","w":595,"h":842,"tpl":"BLANK"},
@@ -356,16 +358,35 @@ mod tests {
             {"t":"s","id":"s","pen":"BALLPOINT","c":-16777216,"w":2,"p":[100,100,0.5,500,1400,0.5]}
         ]))
         .unwrap();
-        let slices = slices(
+        let out = slices(
             &meta,
             |id| if id == "e" { &strokes } else { &[] },
             |_| vec![],
         );
-        assert_eq!(slices[0].rect.r, 595.0);
-        let strips: Vec<_> = slices.iter().filter(|s| s.page == 1).collect();
+        assert_eq!(out[0].rect.r, 595.0);
+        assert_eq!((out[0].clip, out[0].paper_pt), (None, None));
+        let strips: Vec<_> = out.iter().filter(|s| s.page == 1).collect();
         assert_eq!(strips.len(), 3, "{strips:?}");
         let w = strips[0].rect.r - strips[0].rect.l;
-        assert!(((strips[0].rect.b - strips[0].rect.t) / w - 297.0 / 210.0).abs() < 1e-9);
+        let (pw, ph) = crate::print_frames::Paper::A4.portrait_pt();
+        assert!(((strips[0].rect.b - strips[0].rect.t) / w - ph / pw).abs() < 1e-9);
         assert!(strips[0].rect.l < 100.0 && strips[0].rect.t < 100.0);
+        assert_eq!(strips[0].paper_pt, Some((pw, ph)));
+        // Stored frames win, in the order of their number.
+        let frames = crate::print_frames::auto_frames(
+            &strokes,
+            crate::print_frames::Layout {
+                landscape: true,
+                fit: crate::print_frames::Fit::OnePage,
+                ..Default::default()
+            },
+        );
+        let framed = slices(
+            &meta,
+            |id| if id == "e" { &strokes } else { &[] },
+            |_| frames.clone(),
+        );
+        assert_eq!(framed.len(), 2);
+        assert_eq!(framed[1].paper_pt, Some((ph, pw)));
     }
 }

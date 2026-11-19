@@ -629,55 +629,49 @@ impl Editor {
         let area = egui::Area::new(ui.scope_id().with("canvas_menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen + vec2(4.0, 4.0))
+            .constrain(true)
             .show(ui.ctx(), |ui| {
                 menu_frame(ui, th).show(ui, |ui| {
                     let endless = self.is_endless_page();
                     let any = !self.elements().is_empty();
                     let (can_undo, can_redo) = (self.can_undo(), self.can_redo());
-                    // Order like the legacy Android app's menu, followed by the functions that only exist here.
-                    for (index, icon, label, hint, enabled) in [
-                        (6, "a_addComment", "Kommentar hier einfügen", "", true),
+                    // Compact (user request 2026-11-19): the four general actions as a row of icons at the top
+                    // (keyboard shortcuts in the tooltip), below them what can be inserted at this spot. The menu
+                    // is only as wide as its longest entry.
+                    let quick = [
                         // Always possible: the system clipboard may also have content.
-                        (
-                            0,
-                            "mi_ContentPaste",
-                            "Einfügen",
-                            crate::theme::key_hint("Strg+V"),
-                            true,
-                        ),
-                        (
-                            1,
-                            "r_text",
-                            "Text hier schreiben",
-                            "oder einfach tippen",
-                            true,
-                        ),
-                        (
-                            7,
-                            "r_undo",
-                            "Rückgängig",
-                            crate::theme::key_hint("Strg+Z"),
-                            can_undo,
-                        ),
-                        (
-                            8,
-                            "r_redo",
-                            "Wiederholen",
-                            crate::theme::key_hint("Strg+Y"),
-                            can_redo,
-                        ),
-                        (9, "r_text", "Datum einfügen", "", true),
-                        (5, "r_task", "Aufgabe einfügen …", "", true),
-                        (2, "r_image", "Bild hier einfügen …", "", true),
-                        (3, "r_pdf", "PDF hier einfügen …", "", endless),
-                        (4, "r_lasso", "Alles auswählen", "", any),
-                    ] {
-                        if index == 4 {
-                            menu_separator(ui, th);
-                        }
-                        if menu_row(ui, &mut self.text_icons, th, icon, label, hint, enabled)
-                            .clicked()
-                        {
+                        (0, "mi_ContentPaste", "Einfügen", "Strg+V", true),
+                        (7, "r_undo", "Rückgängig", "Strg+Z", can_undo),
+                        (8, "r_redo", "Wiederholen", "Strg+Y", can_redo),
+                        (4, "r_lasso", "Alles auswählen", "Strg+A", any),
+                    ];
+                    // Order like the legacy Android app's menu, followed by the functions that only exist here.
+                    // "PDF" only where it can be inserted at a spot (endless notebook).
+                    let rows: Vec<(usize, &'static str, &'static str)> = [
+                        (6, "a_addComment", "Kommentar"),
+                        (1, "r_text", "Text schreiben"),
+                        (9, "r_calendar", "Datum"),
+                        (5, "r_task", "Aufgabe …"),
+                        (2, "r_image", "Bild …"),
+                        (3, "r_pdf", "PDF …"),
+                        (10, "r_screenclip", "Bildschirmausschnitt …"),
+                    ]
+                    .into_iter()
+                    .filter(|(index, ..)| *index != 3 || endless)
+                    .filter(|(index, ..)| *index != 10 || SCREEN_CLIP)
+                    .collect();
+                    let width = menu_width(ui, rows.iter().map(|r| (r.2, "")))
+                        .max(quick.len() as f32 * (QUICK_W + 2.0));
+                    ui.set_width(width);
+                    if let Some(index) =
+                        quick_row(ui, &mut self.text_icons, th, "canvas_quick", &quick)
+                    {
+                        choice = Some(index);
+                    }
+                    menu_separator(ui, th);
+                    menu_caption(ui, th, "Hier einfügen");
+                    for (index, icon, label) in rows {
+                        if menu_row(ui, &mut self.text_icons, th, icon, label, "", true).clicked() {
                             choice = Some(index);
                         }
                     }
@@ -691,6 +685,7 @@ impl Editor {
         });
         let mut act = None;
         let mut open_task = false;
+        let mut screen_clip = false;
         if let Some(choice) = choice {
             self.set_caret(x, y);
             let result = match choice {
@@ -722,6 +717,10 @@ impl Editor {
                     Ok(())
                 }
                 9 => self.insert_date(),
+                10 => {
+                    screen_clip = true;
+                    Ok(())
+                }
                 _ => {
                     self.sel = self
                         .elements()
@@ -735,6 +734,9 @@ impl Editor {
             act = result.err().map(EdAction::Toast);
             if open_task {
                 act = Some(EdAction::TaskPicker);
+            }
+            if screen_clip {
+                act = Some(EdAction::ScreenClip);
             }
         }
         if choice.is_some() || outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -875,8 +877,103 @@ pub(super) fn menu_frame(ui: &Ui, th: &Theme) -> egui::Frame {
         .inner_margin(6)
 }
 
+/// Screen clip from other programs exists on the desktop only (`screen_clip.rs`).
+const SCREEN_CLIP: bool = !cfg!(any(target_arch = "wasm32", target_os = "android"));
+
+/// Smallest width of a menu on the canvas.
+const MENU_MIN_W: f32 = 132.0;
+/// Width of an icon button in the icon row at the top of a menu ([`quick_row`]).
+pub(super) const QUICK_W: f32 = 38.0;
+
+/// Width of a menu with these rows (label, hint): as wide as its longest entry. Without this, rows that fill
+/// `available_width` would stretch an `egui::Area` to its 600-point default size (user feedback 2026-11-19:
+/// "braucht horizontal zu viel Platz").
+pub(super) fn menu_width<'a>(ui: &Ui, rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> f32 {
+    rows.into_iter()
+        .map(|(label, hint)| row_width(ui, label, hint))
+        .fold(MENU_MIN_W, f32::max)
+}
+
+/// Width one row needs: icon column, label, gap and hint, right padding.
+fn row_width(ui: &Ui, label: &str, hint: &str) -> f32 {
+    let text = |s: &str, f: egui::FontId| {
+        ui.painter()
+            .layout_no_wrap(s.to_owned(), f, Color32::WHITE)
+            .size()
+            .x
+    };
+    let mut w = 40.0 + text(label, font(13.0, W::Medium)) + 14.0;
+    if !hint.is_empty() {
+        w += 18.0 + text(hint, font(11.5, W::Regular));
+    }
+    w.ceil()
+}
+
+/// Small muted caption above a group of rows.
+pub(super) fn menu_caption(ui: &mut Ui, th: &Theme, text: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(
+        pos2(r.left() + 10.0, r.center().y + 1.0),
+        Align2::LEFT_CENTER,
+        text,
+        font(11.0, W::Medium),
+        th.muted,
+    );
+}
+
+/// Row of icon buttons at the top of a menu (paste, undo, …): the label and the keyboard shortcut appear as a
+/// tooltip. Returns the index of the clicked entry.
+pub(super) fn quick_row(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    salt: &str,
+    entries: &[(usize, &'static str, &str, &'static str, bool)],
+) -> Option<usize> {
+    let mut chosen = None;
+    let n = entries.len().max(1) as f32;
+    let gap = 2.0;
+    let w = ((ui.available_width() - gap * (n - 1.0)) / n).max(28.0);
+    let top = ui.cursor().min;
+    let (_, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    {
+        for (i, &(index, icon, label, keys, enabled)) in entries.iter().enumerate() {
+            let r = Rect::from_min_size(top + vec2(i as f32 * (w + gap), 0.0), vec2(w, 34.0));
+            let resp = ui.interact(
+                r,
+                ui.scope_id().with((salt, index)),
+                if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            );
+            let keys = crate::theme::key_hint(keys);
+            let resp = if keys.is_empty() {
+                resp.on_hover_text(label)
+            } else {
+                resp.on_hover_text(format!("{label} ({keys})"))
+            };
+            if enabled && resp.hovered() {
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(8), th.hover());
+            }
+            let fg = if enabled {
+                th.ink
+            } else {
+                th.ink.gamma_multiply(0.3)
+            };
+            icons.paint(ui.painter(), r.center(), 18.0, icon, fg);
+            if enabled && resp.clicked() {
+                chosen = Some(index);
+            }
+        }
+    }
+    chosen
+}
+
 pub(super) fn menu_separator(ui: &mut Ui, th: &Theme) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 9.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().line_segment(
         [
             pos2(r.left() + 8.0, r.center().y),
@@ -896,8 +993,9 @@ pub(super) fn menu_row(
     hint: &str,
     enabled: bool,
 ) -> egui::Response {
+    // As wide as the menu (set by the caller with `menu_width`), at least as wide as this row's own text.
     let (r, resp) = ui.allocate_exact_size(
-        vec2(ui.available_width().max(232.0), 34.0),
+        vec2(ui.available_width().max(row_width(ui, label, hint)), 32.0),
         if enabled {
             Sense::click()
         } else {

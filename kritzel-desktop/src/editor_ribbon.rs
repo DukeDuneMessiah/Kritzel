@@ -79,6 +79,7 @@ pub(super) enum Cmd {
     PdfPages,
     PdfClip,
     Snip,
+    ScreenClip,
     PdfText,
     PdfSelect,
     Comment,
@@ -87,7 +88,6 @@ pub(super) enum Cmd {
     Diagram,
     Link,
     Clipboard,
-    Code,
     Format,
     Paper,
     AddPage,
@@ -135,13 +135,7 @@ impl Cmd {
             Self::Text => ("r_text", "Text", None, false, false),
             Self::Search => ("r_search", "Im Heft suchen", None, false, false),
             Self::Split => ("r_split", "Zweites Heft daneben", None, false, true),
-            Self::Full => (
-                "r_full",
-                "Vollansicht",
-                Some("Blendet den Kopf aus, die Stifte bleiben schwebend erreichbar (F14)"),
-                false,
-                false,
-            ),
+            Self::Full => ("r_full", "Vollansicht", None, false, false),
             Self::Share => ("r_share", "Teilen und exportieren", None, false, false),
             Self::Settings => ("r_gear", "Einstellungen", None, false, false),
             Self::Shapes => ("r_shapes", "Formen", None, true, true),
@@ -154,6 +148,14 @@ impl Cmd {
             Self::PdfPages => ("r_pdf", "PDF-Seiten", None, true, false),
             Self::PdfClip => ("r_pdfclip", "PDF-Ausschnitt", None, true, false),
             Self::Snip => ("r_snip", "Rahmen kopieren", None, true, false),
+            // Icon only (the label is long), the name in the tooltip.
+            Self::ScreenClip => (
+                "r_screenclip",
+                "Bildschirmausschnitt aus anderem Programm",
+                None,
+                false,
+                false,
+            ),
             Self::PdfText => ("r_pdftext", "PDF-Text", None, true, false),
             Self::PdfSelect => ("m_ibeam", "Text markieren", None, true, false),
             Self::Comment => ("r_comment", "Kommentar", None, true, false),
@@ -174,13 +176,6 @@ impl Cmd {
                 true,
                 false,
             ),
-            Self::Code => (
-                "r_code",
-                "Code",
-                Some("Verknüpfter Code-Ausschnitt (F21)"),
-                true,
-                false,
-            ),
             Self::Format => ("r_format", "Format", None, true, true),
             Self::Paper => ("r_palette", "Papierfarbe", None, true, true),
             Self::AddPage => ("r_addpage", "Neue Seite", None, true, false),
@@ -197,13 +192,7 @@ impl Cmd {
             Self::Origin => ("r_home", "Zum Ursprung", None, true, false),
             Self::ShowAll => ("r_content", "Inhalt anzeigen", None, true, false),
             Self::EndlessMode => ("r_endless", "Endlos-Modus", None, true, true),
-            Self::OutFrame => (
-                "r_frame",
-                "Ausgaberahmen",
-                Some("Ausgaberahmen der Endlosfläche bearbeiten (F12)"),
-                true,
-                false,
-            ),
+            Self::OutFrame => ("r_print", "Ausgaberahmen", None, true, false),
             Self::Cover => ("r_tape", "Abdecken", None, true, false),
             Self::StudyMode => ("r_study", "Lernmodus", None, true, false),
             Self::RevealPage => ("r_eye", "Seite aufdecken", None, true, false),
@@ -364,9 +353,11 @@ impl Editor {
                 cmds(&[Hold, Math, Stylus]),
             ],
             Ribbon::Insert => vec![
-                cmds(&[Image, PdfPages, PdfClip, Snip, PdfText, PdfSelect]),
+                cmds(&[
+                    Image, PdfPages, PdfClip, Snip, ScreenClip, PdfText, PdfSelect,
+                ]),
                 cmds(&[Comment, Blocks]),
-                cmds(&[Table, Diagram, Link, Clipboard, Code]),
+                cmds(&[Table, Diagram, Link, Clipboard]),
             ],
             Ribbon::Page if a.is_endless_page() => vec![
                 vec![Item::Background, Item::Cmd(Paper)],
@@ -457,6 +448,8 @@ impl Editor {
             Cmd::Split => self.split.editor.is_some(),
             Cmd::Snip => self.clip_mode != super::quick_clip::ClipMode::Off,
             Cmd::PdfSelect => a.pdf_text_mode,
+            Cmd::Full => self.full_view,
+            Cmd::OutFrame => a.frame_edit.is_some(),
             _ => false,
         }
     }
@@ -496,6 +489,12 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Settings => Ok(Some(EdAction::Settings)),
+            Cmd::Full => Ok(Some(EdAction::FullView(!self.full_view))),
+            Cmd::ScreenClip => Ok(Some(EdAction::ScreenClip)),
+            Cmd::OutFrame => {
+                self.active_mut().toggle_frame_edit();
+                Ok(None)
+            }
             Cmd::Share => Ok(Some(EdAction::ExportPdf)),
             Cmd::Ruler => {
                 self.active_mut().toggle_ruler();
@@ -946,6 +945,10 @@ impl Editor {
         let pressed = self.cmd_pressed(cmd);
         let tip = match info.planned {
             Some(note) => format!("{}: kommt noch. {note}.", info.label),
+            None if cmd == Cmd::Full && self.full_view => "Vollansicht beenden (Esc)".into(),
+            None if cmd == Cmd::Full => {
+                "Vollansicht: nur die Seite, die Stifte schweben oben".into()
+            }
             None => info.label.to_string(),
         };
         let sense = if enabled {
@@ -975,7 +978,9 @@ impl Editor {
         } else {
             th.ink
         };
-        let icon = if cmd == Cmd::ViewMode {
+        let icon = if cmd == Cmd::Full && self.full_view {
+            "r_unfull"
+        } else if cmd == Cmd::ViewMode {
             if self.scroll_pages {
                 "r_scroll"
             } else {
@@ -1048,6 +1053,10 @@ impl Editor {
             // Share: small menu; "Als PDF exportieren …" (export as PDF) opens the export dialog.
             Cmd::Share => {
                 egui::Popup::menu(&resp).app_menu().show(|ui| {
+                    ui.set_width(super::pointer::menu_width(
+                        ui,
+                        [("Als PDF exportieren …", ""), ("Seite als Bild teilen", "")],
+                    ));
                     if super::pointer::menu_row(
                         ui,
                         icons,
@@ -2265,6 +2274,99 @@ impl Editor {
         act
     }
 
+    /// Full view (F14): the commands of the floating bar, from left to right.
+    const FULL_LEFT: [Cmd; 2] = [Cmd::Undo, Cmd::Redo];
+    const FULL_TOOLS: [Cmd; 3] = [Cmd::Hand, Cmd::Lasso, Cmd::Text];
+
+    /// Width of the floating full-view bar without pens, and the number of pens that fit into `max`.
+    fn full_view_fit(&self, ui: &Ui, max: f32) -> (f32, usize) {
+        let buttons = (Self::FULL_LEFT.len() + Self::FULL_TOOLS.len() + 1) as f32;
+        let base =
+            2.0 * 8.0 + buttons * (BTN + GAP) + 3.0 * SEP + self.item_width(ui, Item::Pens, false);
+        let total = self.presets.len();
+        let room = ((max - base - PEN_MORE) / CELL).floor().max(0.0) as usize;
+        let pens = total.min(room.max(total.min(3)));
+        let more = if pens < total { PEN_MORE } else { 0.0 };
+        (base + pens as f32 * CELL + more, pens)
+    }
+
+    /// Rectangle of the floating bar in the full view: centered, hanging from the top edge like the pens.
+    pub(super) fn full_view_rect(&self, ui: &Ui, full: Rect) -> Rect {
+        let (w, _) = self.full_view_fit(ui, full.width() - 32.0);
+        let w = w.min(full.width() - 16.0);
+        Rect::from_min_size(
+            pos2(full.center().x - w / 2.0, full.top()),
+            vec2(w, BAR_HEIGHT - LINE),
+        )
+    }
+
+    /// Full view (user request 2026-11-19, F14): header bar and ribbon are hidden, the page fills the window.
+    /// Undo, pens, hand/lasso/text and "Vollansicht beenden" float in a small bar at the top edge. Esc ends it
+    /// too, unless it is still needed for a selection or a text box.
+    pub(super) fn full_view_bar(
+        &mut self,
+        ui: &mut Ui,
+        bar: Rect,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<EdAction> {
+        let mut act = None;
+        let mut art = std::mem::take(&mut self.ribbon_state.art);
+        {
+            let p = ui.painter();
+            let shadow = egui::Shadow {
+                offset: [0, 3],
+                blur: 14,
+                spread: 0,
+                color: Color32::from_black_alpha(if th.dark { 120 } else { 36 }),
+            };
+            p.add(shadow.as_shape(bar, bottom_round(14)));
+            p.rect(
+                bar,
+                bottom_round(14),
+                th.toolbar,
+                Stroke::new(1.0, th.line2),
+                StrokeKind::Inside,
+            );
+        }
+        let (_, pens) = self.full_view_fit(ui, bar.width());
+        let row = bar.shrink2(vec2(8.0, 0.0));
+        let cy = row.center().y;
+        let mut x = row.left();
+        for &cmd in &Self::FULL_LEFT {
+            let (nx, a) = self.ribbon_cmd(ui, x, cy, cmd, false, th, icons);
+            act = a.or(act);
+            x = nx + GAP;
+        }
+        x = Self::separator(ui, x, cy, th);
+        let (nx, a) = self.pens_ui(ui, x, row, pens, &mut art, th, icons);
+        act = a.or(act);
+        x = Self::separator(ui, nx, cy, th);
+        for &cmd in &Self::FULL_TOOLS {
+            let (nx, a) = self.ribbon_cmd(ui, x, cy, cmd, false, th, icons);
+            act = a.or(act);
+            x = nx + GAP;
+        }
+        x = Self::separator(ui, x, cy, th);
+        let (_, a) = self.ribbon_cmd(ui, x, cy, Cmd::Full, false, th, icons);
+        act = a.or(act);
+        self.pen_props_ui(ui, th, &mut art);
+        self.ribbon_state.art = art;
+        let calm = self.sel.is_empty()
+            && self.text_edit.is_none()
+            && self.pdf_text.is_none()
+            && self.pointer.menu.is_none()
+            && self.object_context.is_none()
+            && !egui::Popup::is_any_open(ui.ctx());
+        if calm && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            act = Some(EdAction::FullView(false));
+        }
+        if let Some(message) = self.pending_toast.take() {
+            act = Some(EdAction::Toast(message));
+        }
+        act
+    }
+
     fn ribbon_middle(
         &mut self,
         ui: &mut Ui,
@@ -2622,14 +2724,7 @@ mod tests {
         let (mut ed, _) = onenote_editor();
         let ctx = egui::Context::default();
         let before = ed.file.clone();
-        for cmd in [
-            Cmd::Full,
-            Cmd::Link,
-            Cmd::Clipboard,
-            Cmd::Code,
-            Cmd::OutFrame,
-            Cmd::StudyPdf,
-        ] {
+        for cmd in [Cmd::Link, Cmd::Clipboard, Cmd::StudyPdf] {
             match ed.run_cmd(cmd, &ctx) {
                 Some(EdAction::Toast(text)) => assert!(text.contains("kommt noch"), "{text}"),
                 _ => panic!("{cmd:?} ohne Hinweis"),
@@ -2841,6 +2936,132 @@ mod tests {
         }
     }
 
+    /// Windowless captures of the features of 2026-11-19: full view, insert section with screen clip, compact
+    /// canvas menu, unlock menu and the print preview of the output frames.
+    /// `cargo test -p kritzel-desktop --lib features_2026_11_19_snapshots -- --ignored`, images in
+    /// `target/onenote-qa/`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn features_2026_11_19_snapshots() {
+        use crate::qa_render;
+        let render = |name: &str,
+                      ed: &mut Editor,
+                      th: Theme,
+                      w: f32,
+                      h: f32,
+                      prepare: &dyn Fn(&mut Editor)| {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let mut icons = Icons::default();
+            let mut output = None;
+            for frame in 0..6 {
+                if frame == 2 {
+                    prepare(ed);
+                }
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &th,
+                        &mut icons,
+                        &PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), w, h, name);
+        };
+        let (mut ed, _) = onenote_editor();
+        ed.full_view = true;
+        render("vollansicht", &mut ed, Theme::LIGHT, 1216.0, 420.0, &|_| {});
+        let (mut ed, _) = onenote_editor();
+        ed.ribbon = Ribbon::Insert;
+        render(
+            "einfuegen-bildschirm",
+            &mut ed,
+            Theme::DARK,
+            1440.0,
+            140.0,
+            &|_| {},
+        );
+        for (name, th) in [
+            ("kontextmenue-hell", Theme::LIGHT),
+            ("kontextmenue-dunkel", Theme::DARK),
+        ] {
+            let (mut ed, _) = onenote_editor();
+            render(name, &mut ed, th, 640.0, 520.0, &|ed| {
+                ed.open_canvas_menu(pos2(120.0, 90.0), 100.0, 100.0)
+            });
+        }
+        let mut ed = test_util::editor_with(
+            serde_json::json!([
+                {"t":"f","id":"box","k":"RECT","pen":"BALLPOINT","c":-14575885,"w":2,"p":[60,60,200,160],"locked":true}
+            ]),
+            Tool::Hand,
+        );
+        ed.one_note_layout = true;
+        ed.show_pages = false;
+        render(
+            "entsperren-menue",
+            &mut ed,
+            Theme::LIGHT,
+            640.0,
+            360.0,
+            &|ed| {
+                ed.object_context = Some(pos2(200.0, 160.0));
+                ed.object_context_locked = Some("box".into());
+            },
+        );
+        // Endless notebook with lines of handwriting and a drawing: preview of the print pages.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        ed.one_note_layout = true;
+        ed.ribbon = Ribbon::Page;
+        let mut elements: Vec<Element> = (0..40)
+            .map(|i| {
+                let y = 80.0 + i as f64 * 34.0;
+                let p: Vec<f64> = (0..=24)
+                    .flat_map(|k| {
+                        let t = k as f64 / 24.0;
+                        [60.0 + t * 520.0, y + (t * 40.0).sin() * 6.0, 0.5]
+                    })
+                    .collect();
+                serde_json::from_value(serde_json::json!({
+                    "t":"s","id":format!("l{i}"),"pen":"BALLPOINT","c":-14540254,"w":2,"p":p
+                }))
+                .unwrap()
+            })
+            .collect();
+        elements.push(
+            serde_json::from_value(serde_json::json!({
+                "t":"f","id":"skizze","k":"ELLIPSE","pen":"BALLPOINT","c":-14575885,"w":3,"p":[800,360,970,360,800,520]
+            }))
+            .unwrap(),
+        );
+        ed.file.pages.entry("ep".into()).or_default().elements = elements;
+        render(
+            "ausgaberahmen",
+            &mut ed,
+            Theme::LIGHT,
+            1216.0,
+            860.0,
+            &|ed| {
+                ed.zoom = 0.45;
+                ed.offset = vec2(40.0, 30.0);
+                ed.toggle_frame_edit();
+            },
+        );
+    }
+
     fn g(labeled: f32, compact: f32, pens: bool) -> GroupWidth {
         GroupWidth {
             labeled,
@@ -2944,6 +3165,7 @@ mod tests {
             PdfPages,
             PdfClip,
             Snip,
+            ScreenClip,
             PdfText,
             Comment,
             Blocks,
@@ -2951,7 +3173,6 @@ mod tests {
             Diagram,
             Link,
             Clipboard,
-            Code,
             Format,
             Paper,
             AddPage,

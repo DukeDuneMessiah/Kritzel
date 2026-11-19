@@ -810,11 +810,48 @@ impl Editor {
             return;
         };
         let mut action = None;
+        // As wide as the longest entry shown (not the 600-point default of an area).
+        let mut labels: Vec<(String, &'static str)> = Vec::new();
+        if self.object_context_locked.is_some() {
+            labels.push(("Entsperren".into(), ""));
+        } else {
+            if self.selected_table().is_some() {
+                labels.extend(
+                    [
+                        "Tabelle bearbeiten",
+                        "Diagramm aus Tabelle",
+                        "Alle Zeilen in Liste …",
+                        "Aus Datei aktualisieren",
+                    ]
+                    .map(|l| (l.to_owned(), "")),
+                );
+            }
+            if self.selected_chart().is_some() {
+                labels.extend(
+                    kritzel_core::chart::ChartKind::ALL.map(|k| (format!("✓ {}", k.label()), "")),
+                );
+            }
+            if self.selected_clip().is_some() {
+                labels.push(("Hintergrund entfernen".into(), ""));
+            }
+            labels.extend([
+                ("Kopieren".to_owned(), crate::theme::key_hint("Strg+C")),
+                ("Ausschneiden".to_owned(), crate::theme::key_hint("Strg+X")),
+                ("Duplizieren".to_owned(), ""),
+                ("Nach vorne".to_owned(), ""),
+                ("Nach hinten".to_owned(), ""),
+            ]);
+        }
         let menu = egui::Area::new(ui.scope_id().with("object_context"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos + vec2(6.0, 6.0))
+            .constrain(true)
             .show(ui.ctx(), |ui| {
                 super::pointer::menu_frame(ui, th).show(ui, |ui| {
+                    ui.set_width(super::pointer::menu_width(
+                        ui,
+                        labels.iter().map(|(l, h)| (l.as_str(), *h)),
+                    ));
                     if self.object_context_locked.is_some() {
                         if super::pointer::menu_row(
                             ui,

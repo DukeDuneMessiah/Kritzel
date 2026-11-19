@@ -119,6 +119,7 @@ impl Editor {
         let current = self.active().canvas_override();
         let mut mode = None;
         let mut fit = false;
+        let mut frames = false;
         let (bg, paper) = {
             let config = self.active_mut().endless_config();
             (config.bg.clone(), config.paper)
@@ -141,6 +142,14 @@ impl Editor {
                 ui.separator();
                 if ui.button("Inhalt anzeigen").clicked() {
                     fit = true;
+                    ui.close();
+                }
+                if ui
+                    .button("Ausgaberahmen …")
+                    .on_hover_text("Druckseiten der Fläche als Vorschau zeigen und anpassen")
+                    .clicked()
+                {
+                    frames = true;
                     ui.close();
                 }
                 ui.separator();
@@ -172,6 +181,9 @@ impl Editor {
         }
         if fit {
             self.active_mut().fit_endless_content();
+        }
+        if frames {
+            self.active_mut().toggle_frame_edit();
         }
         if let Some((bg, paper)) = paper_change
             && let Err(error) = self.active_mut().set_endless_paper(bg, paper)

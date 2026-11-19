@@ -34,3 +34,4 @@ cargo run --release -- "../claude/beispiele/tabellen-diagramme/Beispiel Tabellen
   folder, so the notebook finds its files on another device too, or after the whole folder has been moved.
 - Editing an example writes to the files in this folder. To keep an example unchanged, regenerate it with the command given.
 - Older Kritzel versions show tables and charts only as images and lose the link when they save the notebook.
+| `ausgaberahmen/Beispiel Ausgaberahmen.kritzel` | Output frames of an endless canvas: 60 lines of handwriting, a title and a drawing on the side, with stored frames (A4 portrait, fitted to the width, breaks between the lines). Share › "Als PDF exportieren …" first shows the print preview; try paper, landscape, real size and "Eine Seite", move frames at their edge, resize them at the corners | `cargo test -p kritzel-desktop --lib example_notebook_print_frames -- --ignored` (test in `editor_print_frames.rs`) |

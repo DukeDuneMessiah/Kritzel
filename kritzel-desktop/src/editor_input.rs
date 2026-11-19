@@ -152,7 +152,21 @@ impl Editor {
             self.tip_begin(cx.tip_time, s);
             return false;
         }
+        // Preview of the output frames: edge, number, cross and corners belong to the frame.
+        if self.frame_edit_down(s.src, x, y) {
+            return false;
+        }
         if !eraser && self.begin_pdf_text(x, y) {
+            return false;
+        }
+        // Mouse with a pen on PDF text: select the text like in a PDF viewer instead of drawing (user request
+        // 2026-11-19). Only the mouse; pen and finger keep writing and panning.
+        if !eraser
+            && s.src == Source::Maus
+            && self.mouse_selects_pdf_text
+            && matches!(self.tool, Tool::Pen(_))
+            && self.begin_pdf_text_mouse(x, y)
+        {
             return false;
         }
         // Read-only (e.g. a PDF opened alongside): pen, finger and mouse only pan.
@@ -378,7 +392,7 @@ impl Editor {
 
     fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
         self.move_press_hold(s.pos);
-        if self.move_comment_drag(s, x, y) {
+        if self.move_comment_drag(s, x, y) || self.frame_edit_move(x, y) {
             return false;
         }
         if self.move_quick_clip(x, y) {
@@ -512,7 +526,7 @@ impl Editor {
     ) -> bool {
         use kritzel_core::tip_gestures::TapResult;
         self.pointer.hold = None;
-        if self.finish_comment_drag(x, y) {
+        if self.finish_comment_drag(x, y) || self.frame_edit_up() {
             return false;
         }
         match self.finish_quick_clip(x, y) {

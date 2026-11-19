@@ -77,6 +77,8 @@ mod qa_render;
 #[cfg(not(target_arch = "wasm32"))]
 mod qa_screenshot;
 mod render;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod screen_clip;
 mod settings_ui;
 mod text_render;
 mod theme;
@@ -376,6 +378,12 @@ struct App {
     archive_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, Vec<u8>)>,
     /// Section of the OneNote ribbon, kept across tab switches.
     ribbon: editor::Ribbon,
+    /// Full view of the OneNote view (`EdAction::FullView`): no header bar; `Some` holds whether the window was
+    /// already in full screen before, so that leaving restores it.
+    full_view: Option<bool>,
+    /// Screen clip from another program (`screen_clip.rs`).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    screen_clip: screen_clip::ScreenClip,
     /// Folder whose notebooks the tabs show ("" = top level of the storage location).
     tab_group: String,
     /// Notebook `tab_group` was last aligned to.
@@ -621,6 +629,9 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             archive_export: None,
             ribbon: editor::Ribbon::Draw,
+            full_view: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            screen_clip: Default::default(),
             tab_group: String::new(),
             tab_synced: None,
             tab_edit: None,
@@ -980,6 +991,31 @@ impl App {
         Ok(())
     }
 
+    /// Full view on or off (OneNote view, F14): hides the header bar and ribbon and switches the window to full
+    /// screen (also less latency, the frame can bypass the compositor). Leaving restores the earlier window state.
+    fn set_full_view(&mut self, ctx: &egui::Context, on: bool) {
+        match (on, self.full_view) {
+            (true, None) => {
+                let was = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                self.full_view = Some(was);
+                if !was && !cfg!(target_os = "android") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                }
+                self.toast("Vollansicht: Esc oder das Symbol oben rechts beendet sie.");
+            }
+            (false, Some(was)) => {
+                self.full_view = None;
+                if !was && !cfg!(target_os = "android") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                }
+            }
+            _ => {}
+        }
+        if let Some(ed) = &mut self.editor {
+            ed.full_view = self.full_view.is_some();
+        }
+    }
+
     fn close_editor(&mut self) {
         // A notebook still loading should not open after all after "Bibliothek" (library).
         self.opening = None;
@@ -1110,6 +1146,52 @@ impl App {
                 self.open(&path);
             }
             Err(e) => self.toast(format!("Anlegen fehlgeschlagen: {e}")),
+        }
+    }
+
+    /// Screen clip: a request from outside starts it, a finished clip goes into the open notebook (at the
+    /// insertion mark) or, without a notebook, onto the clipboard. Kritzel comes back to the front.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn poll_screen_clip(&mut self, ctx: &egui::Context) {
+        if screen_clip::take_request() && !self.screen_clip.running() {
+            // Started from another program: Kritzel is not in front, nothing to hide.
+            if let Err(error) = self.screen_clip.start(ctx, false) {
+                self.toast(error);
+            }
+        }
+        let Some((result, hidden)) = self.screen_clip.poll() else {
+            return;
+        };
+        if hidden {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        match result {
+            Ok(screen_clip::Outcome::Image(png)) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                match self.editor.as_mut() {
+                    Some(ed) => match ed.insert_screen_clip(png) {
+                        Ok(()) => self.toast("Bildschirmausschnitt eingefügt."),
+                        Err(error) => self.toast(error),
+                    },
+                    None => match image::load_from_memory(&png) {
+                        Ok(image) => {
+                            let rgba = image.to_rgba8();
+                            ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied(
+                                [rgba.width() as usize, rgba.height() as usize],
+                                rgba.as_raw(),
+                            ));
+                            self.toast(
+                                "Ausschnitt in der Zwischenablage. Im Heft mit Strg+V einfügen.",
+                            );
+                        }
+                        Err(error) => self.toast(format!("Ausschnitt unlesbar: {error}")),
+                    },
+                }
+            }
+            Ok(screen_clip::Outcome::OnClipboard) => {
+                self.toast("Ausschnitt ziehen; danach im Heft mit Strg+V einfügen.")
+            }
+            Err(error) => self.toast(error),
         }
     }
 
@@ -1534,6 +1616,8 @@ impl eframe::App for App {
         #[cfg(target_arch = "wasm32")]
         crate::web::handle_requests(self);
         self.poll_split_pdf();
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.poll_screen_clip(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         let t_poll = Instant::now();
         let pen = self.pen.poll(&ctx);
@@ -1599,7 +1683,10 @@ impl eframe::App for App {
         let mut back = false;
         let mut preferences_changed = false;
         let mut tabbed_body;
-        let ui = if self.cfg.settings.one_note_layout && self.editor.is_some() {
+        let ui = if self.cfg.settings.one_note_layout
+            && self.editor.is_some()
+            && self.full_view.is_none()
+        {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
             &mut tabbed_body
         } else {
@@ -1609,6 +1696,7 @@ impl eframe::App for App {
             ui.disable();
         }
         let exporting = self.exporting();
+        let mut full_view_request = None;
         if let Some(ed) = self.editor.as_mut() {
             ed.smoothing = self.cfg.settings.smoothing_level();
             ed.stylus_only = self.cfg.settings.stylus_only;
@@ -1627,6 +1715,7 @@ impl eframe::App for App {
                 let _ = self.cfg.save();
             }
             ed.one_note_layout = self.cfg.settings.one_note_layout;
+            ed.full_view = self.full_view.is_some();
             ed.ribbon = self.ribbon;
             ed.tab_color = ed
                 .path
@@ -1659,6 +1748,7 @@ impl eframe::App for App {
             ed.tap_action.clone_from(&self.cfg.settings.tap_action);
             ed.clip_stays = self.cfg.settings.clip_stays;
             ed.pdf_read_only = self.cfg.settings.pdf_read_only;
+            ed.mouse_selects_pdf_text = self.cfg.settings.mouse_selects_pdf_text;
             // Raw pen input bypasses egui: block it while a dialog is open and while another notebook is loading.
             ed.input_blocked =
                 self.settings_open || self.opening.is_some() || self.onenote_import.is_some();
@@ -1902,6 +1992,19 @@ impl eframe::App for App {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 Some(EdAction::SharePageImage) => {}
+                Some(EdAction::FullView(on)) => full_view_request = Some(on),
+                Some(EdAction::ScreenClip) => {
+                    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                    if let Err(error) = self.screen_clip.start(&ctx, true) {
+                        msg = Some(error);
+                    }
+                    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+                    {
+                        msg = Some(
+                            "Bildschirmausschnitt gibt es hier nicht: mit dem Ausschneide-Werkzeug des Systems kopieren und mit Einfügen einsetzen.".into(),
+                        );
+                    }
+                }
                 None => {}
             }
             // Export dialog: remember the settings, then choose the save location (browser: download).
@@ -2204,7 +2307,11 @@ impl eframe::App for App {
                 self.toast(s);
             }
         }
+        if let Some(on) = full_view_request {
+            self.set_full_view(&ctx, on);
+        }
         if back {
+            self.set_full_view(&ctx, false);
             self.close_editor();
         }
         if preferences_changed {
@@ -2606,6 +2713,18 @@ pub fn run_native() -> eframe::Result {
         .iter()
         .find(|a| !a.starts_with("--"))
         .map(PathBuf::from);
+    // Screen clip from another program (`--bildschirmausschnitt`, e.g. on a pen button): a running Kritzel takes
+    // it over, otherwise this start clips right after opening.
+    #[cfg(all(unix, not(target_os = "android")))]
+    let clip_socket = screen_clip::socket_path();
+    #[cfg(not(target_os = "android"))]
+    if screen_clip::ARGS.iter().any(|name| flag(name)) {
+        #[cfg(unix)]
+        if screen_clip::forward(&clip_socket) {
+            return Ok(());
+        }
+        screen_clip::request();
+    }
     // GPU: the library's default is the fastest one (on laptops the NVIDIA), which then has to copy the frame via
     // the Intel GPU to the screen. Measured (docs/stift-latenz/WINDOWS_FINDINGS.md), the frame interval while drawing
     // then reaches 33-43 ms instead of 10 ms. Hence the default LowPower; WGPU_POWER_PREF=high
@@ -2743,7 +2862,11 @@ pub fn run_native() -> eframe::Result {
     let result = eframe::run_native(
         "Kritzel",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, arg)))),
+        Box::new(move |cc| {
+            #[cfg(all(unix, not(target_os = "android")))]
+            screen_clip::listen(clip_socket, cc.egui_ctx.clone());
+            Ok(Box::new(App::new(cc, arg)))
+        }),
     );
     if let Err(error) = &result {
         log_crash(&error.to_string());

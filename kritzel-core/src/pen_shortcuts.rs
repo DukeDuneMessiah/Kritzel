@@ -12,6 +12,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("REDO", "Wiederholen"),
     ("LASSO", "Lasso"),
     ("CLIP", "Ausschnitt (Rahmen ziehen, kopieren)"),
+    ("SCREEN_CLIP", "Bildschirmausschnitt aus anderem Programm"),
     ("TEXT", "Text"),
     ("SHAPE", "Formen"),
     ("RULER", "Lineal ein/aus"),

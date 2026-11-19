@@ -142,6 +142,8 @@ mod task_picker;
 pub use ribbon::Ribbon;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
+#[path = "editor_print_frames.rs"]
+mod frame_edit;
 #[path = "editor_math.rs"]
 mod math;
 #[path = "editor_page_templates.rs"]
@@ -295,6 +297,10 @@ pub enum EdAction {
     ExtractPages(Vec<String>),
     /// Current page as an image to the clipboard (share menu).
     SharePageImage,
+    /// Full view on (`true`) or off: the app hides the header bar and switches the window to full screen.
+    FullView(bool),
+    /// Screen clip from another program (system screenshot tool); the app inserts the result.
+    ScreenClip,
 }
 
 pub(crate) struct NotebookView {
@@ -353,6 +359,8 @@ pub struct Editor {
     read_only_mark: (usize, usize, bool),
     /// PDFs opened alongside start read-only (setting `pdfReadOnly`).
     pub pdf_read_only: bool,
+    /// Mouse on PDF text with a pen selects text (setting `mouseSelectsPdfText`, `editor_pdf_select.rs`).
+    pub mouse_selects_pdf_text: bool,
     palette: Vec<u32>,
     palette_index: i32,
     custom_palette: Vec<i64>,
@@ -522,6 +530,8 @@ pub struct Editor {
     /// The page bar's scrollbar is being dragged: distance of the pointer from the start of the thumb.
     strip_bar_grab: Option<f32>,
     pub one_note_layout: bool,
+    /// Full view (OneNote view): no header bar and ribbon, the pens float at the top edge (`editor_full_view.rs`).
+    pub full_view: bool,
     /// Chosen section of the OneNote ribbon; the app keeps it across tab switches.
     pub ribbon: Ribbon,
     /// Color of the active tab for the line above the ribbon.
@@ -549,6 +559,10 @@ pub struct Editor {
     pen_dash: i64,
     /// Running presentation (page in full screen), see `editor_presentation.rs`.
     presentation: Option<presentation::Presentation>,
+    /// Preview of the output frames of the endless canvas (`editor_print_frames.rs`).
+    frame_edit: Option<frame_edit::FrameEdit>,
+    /// "Exportieren …" in the frame preview: the next export request goes straight to the dialog.
+    export_confirmed: bool,
     /// Hovering pen (screen point) while it is over the screen (Android); pasted content lands here.
     pen_hover: Option<Pos2>,
     pub finger_undo: bool,
@@ -802,6 +816,7 @@ impl Editor {
             read_only: false,
             read_only_mark: (0, 0, false),
             pdf_read_only: false,
+            mouse_selects_pdf_text: true,
             palette: PALETTE.to_vec(),
             palette_index: 0,
             custom_palette: Vec::new(),
@@ -919,6 +934,7 @@ impl Editor {
             strip_fling: None,
             strip_bar_grab: None,
             one_note_layout: false,
+            full_view: false,
             ribbon: Ribbon::Draw,
             tab_color: None,
             ribbon_state: Default::default(),
@@ -933,6 +949,8 @@ impl Editor {
             overlay_top: 0.0,
             pen_dash: 0,
             presentation: None,
+            frame_edit: None,
+            export_confirmed: false,
             pen_hover: None,
             finger_undo: true,
             finger_clipboard: false,
@@ -1400,7 +1418,8 @@ impl Editor {
         pen: &PenFrame,
         peninput: &PenInput,
     ) -> Option<EdAction> {
-        self.editor_ui(ui, th, icons, pen, peninput.eraser || self.shortcut_eraser)
+        let act = self.editor_ui(ui, th, icons, pen, peninput.eraser || self.shortcut_eraser);
+        self.route_export(act)
     }
 
     fn editor_ui(
@@ -1435,7 +1454,8 @@ impl Editor {
         ui.painter().rect_filled(full, CornerRadius::ZERO, th.bg);
         // Top bar (TopAppBar 56 dp): back, title/page, pen bar, actions.
         // In the OneNote view, the ribbon with its sections instead (`editor_ribbon.rs`).
-        let bar_height = if present {
+        let full_view = self.full_view && self.one_note_layout && !present;
+        let bar_height = if present || full_view {
             0.0
         } else if self.one_note_layout {
             ribbon::BAR_HEIGHT
@@ -1443,7 +1463,7 @@ impl Editor {
             56.0
         };
         let bar = Rect::from_min_size(full.min, vec2(full.width(), bar_height));
-        let bar_action = if present {
+        let bar_action = if present || full_view {
             None
         } else if self.one_note_layout {
             self.ribbon_bar(ui, bar, th, icons)
@@ -1463,7 +1483,8 @@ impl Editor {
         let classic = !self.one_note_layout && !present;
         let floating = classic && !self.is_endless_page();
         // OneNote view: sheet flush below the ribbon, unless the page bar is open.
-        let strip_open = self.show_pages && !self.is_endless_page() && !present;
+        let strip_open = self.show_pages && !self.is_endless_page() && !present && !full_view;
+        let full_bar = full_view.then(|| self.full_view_rect(ui, full));
         let mut x = below.left()
             + if present || (self.one_note_layout && !strip_open) {
                 0.0
@@ -1518,6 +1539,9 @@ impl Editor {
             self.float_rects.extend(favs.into_iter().chain(strip));
         }
         self.float_rects.extend(tools_panel);
+        self.float_rects.extend(full_bar);
+        self.float_rects
+            .extend(self.frame_edit.as_ref().and_then(|edit| edit.panel));
         if let Some(right) = &mut self.split.editor {
             right.float_rects.clone_from(&self.float_rects);
         }
@@ -1565,6 +1589,19 @@ impl Editor {
             Err(error) => act = Some(EdAction::Toast(error)),
         }
         self.split = split;
+        // Preview of the output frames: panel over the canvas.
+        if self.frame_edit.is_some()
+            && let Some(a) = self.frame_panel_ui(ui, canvas, th)
+        {
+            act = Some(a);
+        }
+        // Full view: the floating bar lies on top of the page.
+        if let Some(r) = full_bar {
+            Self::float_block(ui, r, "full_view");
+            if let Some(a) = self.full_view_bar(ui, r, th, icons) {
+                act = Some(a);
+            }
+        }
         // Floating bars after the canvas: they lie on top and receive taps and drags first.
         if floating {
             if let Some(r) = favs {
@@ -2177,6 +2214,10 @@ impl Editor {
             }
             if icon == "r_share" {
                 egui::Popup::menu(&response).app_menu().show(|ui| {
+                    ui.set_width(pointer::menu_width(
+                        ui,
+                        [("Als PDF exportieren …", ""), ("Seite als Bild teilen", "")],
+                    ));
                     if pointer::menu_row(
                         ui,
                         icons,

@@ -70,6 +70,7 @@ pub mod pen_shortcuts;
 pub mod pen_symbol;
 #[path = "ink_predictor.rs"]
 pub mod predict;
+pub mod print_frames;
 pub mod ruler;
 pub mod scroll_view;
 pub mod search;

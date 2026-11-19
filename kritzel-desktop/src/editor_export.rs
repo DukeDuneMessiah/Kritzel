@@ -27,10 +27,6 @@ impl Editor {
                     .as_ref()
                     .map(|data| data.export_frames(id))
                     .unwrap_or_default()
-                    .iter()
-                    .map(|frame| frame.bounds())
-                    .filter(|b| b.is_valid())
-                    .collect()
             },
         )
     }
@@ -100,6 +96,17 @@ impl Editor {
             .map(|p| p.elements.clone())
             .unwrap_or_default();
         render::load_images(ctx, &self.file, &elements, &mut self.textures);
+        // Output frame: only its content, the rest of the paper page stays empty.
+        let painter = match slice.clip {
+            Some(b) => painter.with_clip_rect(
+                Rect::from_two_pos(
+                    to_screen(b.l as f32, b.t as f32),
+                    to_screen(b.r as f32, b.b as f32),
+                )
+                .intersect(clip),
+            ),
+            None => painter,
+        };
         for element in &elements {
             if !self.show_comments && matches!(element, Element::Comment(_)) {
                 continue;

@@ -239,9 +239,59 @@ impl Editor {
         found
     }
 
-    /// PDF text is possible: on a PDF page or with a selected PDF page in the endless notebook.
+    /// The PDF page (image with source) that "PDF-Ausschnitt" and "PDF-Text" use in the endless notebook: the
+    /// selected one, otherwise the one that covers most of the window (user feedback 2026-11-19: the PDF clip
+    /// did not work in the endless notebook, because it silently required a selected PDF page first).
+    pub(super) fn target_pdf_image(&self) -> Option<(String, usize, Bounds)> {
+        if let Some(found) = self.selected_pdf_image() {
+            return Some(found);
+        }
+        if !self.is_endless_page() {
+            return None;
+        }
+        let window = self.canvas_rect.map(|rect| {
+            let view = self.view(rect);
+            let (l, t) = view.to_page(rect.min);
+            let (r, b) = view.to_page(rect.max);
+            Bounds {
+                l: l as f64,
+                t: t as f64,
+                r: r as f64,
+                b: b as f64,
+            }
+        });
+        let mut best: Option<(f64, (String, usize, Bounds))> = None;
+        for element in self.elements() {
+            let (Some((source, index)), kritzel_core::model::Element::Image(image)) =
+                (assets::pdf_image_source(element), element)
+            else {
+                continue;
+            };
+            let b = Bounds {
+                l: image.x,
+                t: image.y,
+                r: image.x + image.w,
+                b: image.y + image.h,
+            };
+            // Visible area in the window; without a known window the largest page.
+            let score = window.map_or((b.r - b.l) * (b.b - b.t), |w| {
+                (b.r.min(w.r) - b.l.max(w.l)).max(0.0) * (b.b.min(w.b) - b.t.max(w.t)).max(0.0)
+            });
+            if score > 0.0 && best.as_ref().is_none_or(|(s, _)| score > *s) {
+                best = Some((score, (source, index, b)));
+            }
+        }
+        best.map(|(_, found)| found)
+    }
+
+    /// PDF text is possible: on a PDF page or with a PDF page in the endless notebook (cheap: no area search).
     pub(super) fn has_pdf_text_source(&self) -> bool {
-        self.has_pdf_background() || self.selected_pdf_image().is_some()
+        self.has_pdf_background()
+            || (self.is_endless_page()
+                && self
+                    .elements()
+                    .iter()
+                    .any(|e| assets::pdf_image_source(e).is_some()))
     }
 
     /// Source PDF of a notebook: inside the archive (`sources/<id>.pdf`) or, as with the legacy Android app and the
@@ -345,16 +395,17 @@ impl Editor {
         let page = self.page_ref().clone();
         let (index, bytes, at) = if let Some((_, index, bytes)) = self.pdf_source(&page) {
             (index, bytes, None)
-        } else if let Some((source, index, bounds)) = self.selected_pdf_image() {
+        } else if let Some((source, index, bounds)) = self.target_pdf_image() {
             let bytes = self
                 .source_bytes(&source)
                 .ok_or("Die PDF zu dieser Seite fehlt im Heft.")?;
             (index, bytes, Some((bounds.r + 24.0, bounds.t)))
-        } else {
+        } else if self.is_endless_page() {
             return Err(
-                "Diese Seite hat keinen PDF-Hintergrund. Im Endlosheft zuerst eine PDF-Seite auswählen."
-                    .into(),
+                "Im Bild liegt keine PDF-Seite. Zuerst zu einer PDF-Seite scrollen.".into(),
             );
+        } else {
+            return Err("Diese Seite hat keinen PDF-Hintergrund.".into());
         };
         let text = pdf::page_text(bytes, index)?;
         if text.is_empty() {
@@ -434,6 +485,18 @@ impl Editor {
         );
         painter.circle_filled(point(270.0, 0.0), 8.0, Color32::from_rgb(65, 100, 150));
     }
+    /// Screen clip from another program (`screen_clip.rs`): into the active notebook at the insertion mark,
+    /// selected like any inserted image.
+    pub fn insert_screen_clip(&mut self, png: Vec<u8>) -> Result<(), String> {
+        let ed = self.active_mut();
+        if ed.read_only {
+            return Err(
+                "Dieses Heft ist schreibgeschützt; der Ausschnitt ist nicht eingefügt.".into(),
+            );
+        }
+        ed.import_image_bytes(png)
+    }
+
     pub(super) fn import_image_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {
         let image = image::load_from_memory(&bytes)
             .map_err(|e| format!("Bild kann nicht gelesen werden: {e}"))?;
@@ -1967,10 +2030,16 @@ mod tests {
         );
         assert_eq!(ed.sel.len(), 2);
         assert!(ed.tool == Tool::Lasso);
-        // Two pages selected together: PDF text needs exactly one.
-        assert!(!ed.has_pdf_text_source());
-        ed.sel.truncate(1);
+        // PDF text and clip work without selecting a page first (user feedback 2026-11-19): with two pages
+        // selected or none, the page that covers most of the window counts.
         assert!(ed.has_pdf_text_source());
+        ed.sel.clear();
+        assert!(ed.target_pdf_image().is_some());
+        ed.begin_pdf_clip().unwrap();
+        assert!(ed.pdf_clip.is_some(), "PDF-Ausschnitt ohne Auswahl");
+        ed.pdf_clip = None;
+        let first = ed.elements()[0].id().unwrap().to_owned();
+        ed.sel = vec![first];
         ed.extract_pdf_text().unwrap();
         assert!(ed.media.text.as_ref().unwrap().contains("Mathe: 2 + 2 = 4"));
         let (x, _) = ed.media.text_at.unwrap();

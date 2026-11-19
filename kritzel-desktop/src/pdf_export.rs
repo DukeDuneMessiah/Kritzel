@@ -105,7 +105,9 @@ impl PdfExport {
         };
         let ppp = ctx.pixels_per_point();
         let (w, h) = (slice.rect.r - slice.rect.l, slice.rect.b - slice.rect.t);
-        let px = pixels_per_unit(w, h, self.dpi);
+        // Output frames of an endless canvas land on their paper (points per page unit).
+        let unit_pt = slice.paper_pt.map_or(1.0, |(pw, _)| pw / w);
+        let px = pixels_per_unit(w * unit_pt, h * unit_pt, self.dpi) * unit_pt as f32;
         let (shapes, ready) = editor.export_shapes(ctx, &slice, px / ppp, self.covers);
         ctx.request_repaint();
         // New textures (font, images, PDF background) only reach the GPU at the end of a frame: only
@@ -186,8 +188,11 @@ impl PdfExport {
                 "Seite konnte nicht gespeichert werden: {error}"
             )));
         }
-        // Endless canvases at A4 width, paper pages at their own size (page units are points).
-        let scale = if editor.page_is_endless(slice.page) {
+        // Output frames on their paper, otherwise endless canvases at A4 width, paper pages at their own size (page
+        // units are points).
+        let scale = if slice.paper_pt.is_some() {
+            unit_pt
+        } else if editor.page_is_endless(slice.page) {
             595.0 / w
         } else {
             1.0

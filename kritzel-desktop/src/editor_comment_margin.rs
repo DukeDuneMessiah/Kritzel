@@ -1,13 +1,14 @@
 //! Comments as cards to the right of the page with a line to the marker (legacy Android app
 //! `InkPageView.drawSideNotes`, setting `commentMargin`). The page is fitted narrower for this; tapping a card opens
-//! the comment.
+//! the comment. The endless notebook has no right page edge: there the cards of the comments visible in the window
+//! sit at the right window edge (user feedback 2026-11-19: comments could not be read there at all).
 use super::*;
 use kritzel_core::model::Comment;
 
 impl Editor {
     /// Comments of page `index` with content (text or handwriting), from top to bottom.
     fn margin_comments_of(&self, index: usize) -> Vec<Comment> {
-        if !self.comment_margin || !self.show_comments || self.is_endless_page() {
+        if !self.comment_margin || !self.show_comments {
             return Vec::new();
         }
         let Some(page) = self.file.meta.pages.get(index) else {
@@ -38,6 +39,10 @@ impl Editor {
     /// Width to the right of the page for the cards (0 without comments). In the continuous view the space applies
     /// to the whole notebook as soon as any page has a comment (otherwise the width jumps while scrolling).
     pub(super) fn margin_reserve(&self, width: f32) -> f32 {
+        // The endless canvas is not fitted; its cards lie over the canvas.
+        if self.is_endless_page() {
+            return 0.0;
+        }
         let any = if self.scroll_mode() {
             (0..self.file.meta.pages.len()).any(|i| !self.margin_comments_of(i).is_empty())
         } else {
@@ -55,12 +60,17 @@ impl Editor {
         view: View,
     ) {
         let mut open = None;
+        let endless = self.is_endless_page();
         for (index, page_view) in self.drawn_pages(rect, view, 0.0) {
-            let comments = self.margin_comments_of(index);
+            let mut comments = self.margin_comments_of(index);
+            if endless {
+                // Only the comments whose marker is in the window.
+                comments.retain(|c| rect.contains(page_view.to_screen(c.x as f32, c.y as f32)));
+            }
             if comments.is_empty() {
                 continue;
             }
-            let page_w = self.file.meta.pages[index].w as f32;
+            let page_w = (!endless).then(|| self.file.meta.pages[index].w as f32);
             if let Some(c) = self.paint_margin_page(ui, painter, rect, page_view, page_w, &comments)
             {
                 open = Some((index, c));
@@ -75,19 +85,22 @@ impl Editor {
         }
     }
 
-    /// Cards of one page; returns the tapped comment.
+    /// Cards of one page (`page_w` `None`: endless canvas, cards at the window edge); returns the tapped comment.
     fn paint_margin_page(
         &mut self,
         ui: &Ui,
         painter: &egui::Painter,
         rect: Rect,
         view: View,
-        page_w: f32,
+        page_w: Option<f32>,
         comments: &[Comment],
     ) -> Option<Comment> {
-        let mut x0 = view.to_screen(page_w, 0.0).x + 16.0;
+        let mut x0 = page_w.map_or(rect.right(), |w| view.to_screen(w, 0.0).x + 16.0);
         // No room left on the right (e.g. first comment on a fitted page): refit.
-        if rect.right() - x0 < 110.0 && (self.zoom - self.fit_zoom).abs() < 0.02 * self.fit_zoom {
+        if page_w.is_some()
+            && rect.right() - x0 < 110.0
+            && (self.zoom - self.fit_zoom).abs() < 0.02 * self.fit_zoom
+        {
             self.fit_pending = true;
             ui.ctx().request_repaint();
         }
@@ -253,6 +266,42 @@ mod tests {
             0.0,
             "ausgeblendete Kommentare brauchen keinen Platz"
         );
+    }
+
+    #[test]
+    fn the_endless_notebook_shows_its_comments_at_the_window_edge_and_opens_them() {
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        assert!(ed.is_endless_page());
+        ed.file
+            .pages
+            .entry("ep".into())
+            .or_default()
+            .elements
+            .push(Element::Comment(Comment {
+                id: "c1".into(),
+                x: 300.0,
+                y: 200.0,
+                n: 1.0,
+                col: None,
+                text: Some("Im Endlosheft lesbar".into()),
+                ink: None,
+                extra: Default::default(),
+            }));
+        assert_eq!(ed.margin_comments_of(0).len(), 1, "Karte am Fensterrand");
+        assert_eq!(
+            ed.margin_reserve(1000.0),
+            0.0,
+            "die Fläche wird nicht schmaler"
+        );
+        assert!(
+            ed.open_comment_at(300.0, 200.0),
+            "Antippen des Markers öffnet"
+        );
+        assert!(ed.comment.is_some());
     }
 
     #[test]

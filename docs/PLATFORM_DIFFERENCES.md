@@ -115,3 +115,13 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 | Configure the header bar (classic view) | Right-click on a tool or dragging between the row and the expanded part | Long press or dragging with finger/pen; otherwise the same (floating bars, one row, setting `toolbarMore`). | `editor.rs` (`rail`, `tool_drag_ui`) |
 | OneNote notebook management | Compact list with ⋯. Manage tabs via right-click or via ⋯ on the active tab. | Same list. Tabs via long press or via ⋯, trash via buttons. The classic library remains authoritative for the legacy Android app. | `notebook_tabs.rs`, `library.rs` |
 | Order of linked subjects | Only under "Fächer verwalten …" (manage subjects): move via drag handles or "Nach oben"/"Nach unten" (up/down). The subject menu of the header bar has been a compact list without handles since 2026-11-16. | Same interaction with 48 dp targets; 48 dp rows in the header bar menu. | `locations_ui.rs`, `notebook_tabs.rs` (`fach_row`) |
+
+### Addendum 2026-11-19
+
+| Topic | PC and browser | New Android app | Code |
+|---|---|---|---|
+| Full view (OneNote view, Seite › view on the right) | Hides header bar and ribbon, the window goes full screen; Esc or the icon in the floating bar ends it and restores the window | Same floating bar, no window switch (the app is already full screen); the back button ends it like Esc | `editor_ribbon.rs` (`full_view_bar`), `lib.rs` (`set_full_view`) |
+| Screen clip from another program | PC: Kritzel minimizes itself, the desktop's screenshot tool draws the frame (Linux: Spectacle, GNOME Screenshot, grim+slurp, maim; Windows: Snipping Tool, then Strg+V). `kritzel-desktop --bildschirmausschnitt` and the pen button action "Bildschirmausschnitt" trigger it from any app. Browser: only a hint (no screen access) | Not available (no access to other apps' screens); the command explains how to paste a system screenshot instead | `screen_clip.rs`, `pen_actions.rs` |
+| Selecting PDF text | The mouse with a pen selects PDF text directly (setting "Maus markiert PDF-Text"); the pen keeps writing | Unchanged: long press with the finger selects a word, or the tool "Text markieren" | `editor_pdf_select.rs` (`begin_pdf_text_mouse`) |
+| Output frames (print preview of the endless canvas) | Frame edge, number, "×" and corners with about 9 pt grip | Grips twice as large for the finger | `editor_print_frames.rs` (`frame_grip_at`) |
+| Canvas and object menu | Only as wide as the longest entry; paste, undo, redo and select all as an icon row with the shortcut in the tooltip | Same layout; no keyboard shortcuts | `editor_pointer.rs` (`quick_row`, `menu_width`) |

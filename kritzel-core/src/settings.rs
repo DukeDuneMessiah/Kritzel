@@ -169,6 +169,10 @@ pub struct Settings {
     /// PDFs that are opened directly alongside start read-only (only view, highlight, clip).
     #[serde(rename = "pdfReadOnly")]
     pub pdf_read_only: bool,
+    /// Pressing the mouse on PDF text with a pen selects the text instead of drawing (like a PDF viewer; the
+    /// pen still draws). User request 2026-11-19.
+    #[serde(rename = "mouseSelectsPdfText")]
+    pub mouse_selects_pdf_text: bool,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
     #[serde(rename = "oneNoteLayout")]
@@ -346,6 +350,7 @@ impl Default for Settings {
             tap_action: "ERASER".into(),
             clip_stays: true,
             pdf_read_only: false,
+            mouse_selects_pdf_text: true,
             dark_mode: 0,
             // The OneNote view is the default on the desktop (project decision, 2026-11-07).
             one_note_layout: true,

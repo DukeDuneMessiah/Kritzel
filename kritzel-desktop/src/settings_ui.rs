@@ -1295,6 +1295,11 @@ fn render_section(
                     "Daneben geöffnete PDFs schreibgeschützt",
                     Some("Nur ansehen, Text markieren und Ausschnitte kopieren. Oben in der PDF umschaltbar."),
                 );
+                c.switch(
+                    &mut s.mouse_selects_pdf_text,
+                    "Maus markiert PDF-Text",
+                    Some("Mit der Maus auf PDF-Text klicken und ziehen markiert ihn wie in einem PDF-Programm, ohne erst „Text markieren“ zu wählen. Der Stift schreibt weiter."),
+                );
             });
             canvas_settings(ui, s, info, th, result);
             card(ui, "Schnelle Notiz", th, result, |c| {

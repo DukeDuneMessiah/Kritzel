@@ -42,16 +42,16 @@ requirement. "Present" means the code read or the documented partial state, not 
 | F09 | Geometrically editable sketchy shapes; reproducible outline | Core `shapes.rs`, desktop `editor_tools.rs`; Excalidraw as reference | First complete the existing shapes; then persistent style parameters/seed and shared Rust geometry. Zoom/reload must not re-roll the variation |
 | F10 | Type-dependent context bar for ink/image/PDF/shape/text/mixed, groups, transforms, crop/lock/z-order | Core `selection.rs`, `clipboard.rs`, desktop `editor_clipboard.rs`; Android `SelectionBar` | Since 2026-11-09 basis in the core (`selection_bar.rs`): one order for every selection, specific buttons per kind (ink, shape, handwriting, text while writing), mixed only common items, common part on the right, two looks. Open: image (crop), PDF, diagram/table into the model, groups/bindings, Android actions cover, stroke style, snippet. Menus do not collide; cut only after a successful copy |
 | F11 | Straighten a whole handwriting selection together, conservative angle, preview/cancel/one undo | `ink_alignment.rs`, shared lasso bar and UniFFI | Implemented. An ambiguous selection starts at 0°, manual correction remains available. Device comparison with real handwriting open. |
-| F12 | Canvas open to the right/bottom, origin top left, switchable mode/home, visual edge springs | Core `endless.rs`, shared Rust UI and UniFFI | Single endless notebooks and converting a paper page, camera per notebook, "show content", home and access to negative old content implemented. Edge spring and device check open. |
+| F12 | Canvas open to the right/bottom, origin top left, switchable mode/home, visual edge springs | Core `endless.rs`, `print_frames.rs`, shared Rust UI and UniFFI | Single endless notebooks and converting a paper page, camera per notebook, "show content", home and access to negative old content implemented. Output frames with print preview since 2026-11-19 (below). Edge spring and device check open. |
 | F13 | Task sheet/PDF clip, freely combine image/text/ink; preserve originals, crop/rotation and sharpness | Core `assets.rs`, `pdf.rs`, `clip.rs`; Android `TaskPicker`, desktop `editor_media.rs` | Existing task/PDF features first; freely placed clips, OS clipboard/drop and a bounded zoom-dependent render cache. Original and annotations separate |
-| F14 | Switch grid/paper quickly; light/dark; optional full view | Core settings, desktop `render.rs`, `settings_ui.rs` | Android backgrounds/pages first; further display options afterwards. Copilot in the reference image does not justify an AI feature |
+| F14 | Switch grid/paper quickly; light/dark; optional full view | Core settings, desktop `render.rs`, `settings_ui.rs`, `editor_ribbon.rs` | Full view implemented 2026-11-19 (header bar and ribbon hidden, window in full screen, pens float at the top edge). Copilot in the reference image does not justify an AI feature |
 | F15 | Reliable open format, links/embedding, exchange, conflicts and file references | `.kritzel` v1, core `archive.rs`, `merge.rs`, `storage.rs`, `sidecar.rs`; architecture §§5–6 | Keep v1, version new attributes/preserve unknown data; links/export according to the existing model. Excalidraw/Obsidian import optional; no vault requirement |
 | F16 | Freely positionable contents; "card" not yet clearly defined | Existing `Element` types and library cards | Do not invent a new card/minimap type; specify the special meaning when implementing |
 | F17 | Keyboard/touch, palm rules, focus/tab/window switching, consistent undo, load cases | Desktop `pen.rs`, editor/split tests; Android gestures | Throughout: one completion per gesture, old timers/jobs do not change another document; device and error checks remain necessary |
 | F18 | Extensible tools, styles and actions; one scene/history/render basis | `kritzel-core` + UniFFI/WASM + shared egui UI, engine planned | Pure rules/contracts in Rust; no second Kotlin/TS geometry. A scripting runtime is not decided by the wish |
 | F19 | Linked subject folders, each with its own physical storage location | User feedback 2026-11-06 | Desktop: link and switch storage locations in the library, freely named subfolder per subject. File paths validated and configuration stored persistently. Browser folder access follows with the browser host. |
 | F20 | Switchable OneNote view with subject folder choice, notebook tabs, tab groups and one ribbon | User feedback 2026-11-06/07, OneNote reference images | The previous switch is under **Settings → Appearance**. The new window header and the ribbon are planned after the ongoing bug fixes and the porting. |
-| F21 | Linked files as editable objects in the endless notebook, XLSX and CSV first | User feedback on linked tables in the subject folder | After the ongoing feature porting. Cell editing writes back into the same source file. Further table formats and code snippets follow separately. |
+| F21 | Linked files as editable objects in the endless notebook, XLSX and CSV first | User feedback on linked tables in the subject folder | After the ongoing feature porting. Cell editing writes back into the same source file. Further table formats follow separately; code snippets are not planned (user decision 2026-11-19). |
 
 ## F19 and F20 after the user feedback of 2026-11-06
 
@@ -129,7 +129,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - The Rust core manages the file reference, cell changes and conflict rules. The hosts handle file choice, access and safe
   saving. References within a subject storage location should be resolvable relatively after a joint move. The browser needs
   its own file access with explicit permission.
-- Code snippets as linked objects are a later, low-priority wish.
+- Code snippets as linked objects are not built (user decision 2026-11-19); the greyed-out "Code" command was removed from the ribbon.
 - **As of 2026-11-08:** core `linked_table::Csv` reads UTF-8 CSV (with BOM, `;`/`,`/tab, line breaks in cells), changes cells
   and writes unchanged lines back byte for byte.
 - **As of 2026-11-08, surface (desktop/new browser):** Einfügen › Tabelle (classic: media menu › Tabelle (CSV) verknüpfen)
@@ -162,6 +162,33 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   host uses the relative one. Example notebook: `claude/beispiele/tabellen-diagramme/`.
   Open: choose a cell range, displayed number formats beyond date/percent, relative paths within the subject storage location,
   editing directly on the surface instead of in the dialog, ODS, Android binding via UniFFI.
+
+## User wishes of 2026-11-19
+
+- **Full view** (F14): ribbon › on the right "Vollansicht". Header bar and ribbon disappear, the window goes full screen; a
+  small bar hangs from the top edge with undo/redo, eraser and pens, hand/lasso/text and "Vollansicht beenden" (also Esc).
+- **No code snippets**: the greyed-out "Code" command is gone (F21).
+- **Comments in the endless notebook**: the margin cards were switched off on endless pages, so comments could only be
+  found as small markers. The cards of the comments visible in the window now sit at the right window edge.
+- **PDF clip and PDF text in the endless notebook** silently required a selected PDF page and were greyed out otherwise. They
+  now use the selected PDF page or the one that covers most of the window.
+- **Mouse selects PDF text**: with a pen tool, pressing the mouse on PDF text and dragging selects it like in a PDF viewer;
+  next to text the mouse draws. The pen always writes. Setting "Maus markiert PDF-Text" (on by default).
+- **Compact menus**: the canvas and object menus are only as wide as their longest entry (before: the 600-point default size of
+  an egui area). Paste, undo, redo and select all form an icon row with the shortcut in the tooltip.
+- **Output frames with print preview** (F12, core `print_frames.rs`): exporting an endless notebook first shows the PDF pages
+  as frames on the canvas. Paper (A5, A4, A3, Letter), portrait/landscape and size (fitted to the width, real size with pages
+  side by side, everything on one page); page breaks go into gaps between lines instead of through handwriting, empty pages are
+  left out. Frames move at their edge or number, resize at their corners, "×" removes one, "+ Seite" adds one. Stored in
+  `endless.json` (`fmt` like the web app, e.g. `A4h`), the PDF page gets the frame's paper size. Also via Seite ›
+  "Ausgaberahmen" and the classic endless menu. Example: `claude/beispiele/ausgaberahmen/`.
+- **Screen clip from other programs** (like OneNote's "Bildschirmausschnitt"): Einfügen › screen clip icon, canvas menu, pen
+  button action "Bildschirmausschnitt aus anderem Programm", or `kritzel-desktop --bildschirmausschnitt` from anywhere (a
+  running Kritzel takes the request over a local socket). The frame is drawn by the desktop's tool, the image lands at the
+  insertion mark. `kritzel-desktop/linux/install-desktop-entry.sh` installs the start menu entry with the action
+  "Bildschirmausschnitt in Kritzel", which can be put on a key or a pen button in the KDE settings.
+- **New app icon and settings gear**: `kritzel-desktop/assets/icon.svg` (also Android launcher and browser favicon), a gear with
+  even teeth instead of the jagged star.
 
 ## Corrections and limits from the feedback
 

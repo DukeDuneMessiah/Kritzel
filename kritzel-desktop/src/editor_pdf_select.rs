@@ -16,6 +16,9 @@ pub(super) struct PdfTextSelect {
     to: (f64, f64),
     pub(super) selection: Option<Selection>,
     dragging: bool,
+    /// Started by the mouse with a pen on text (`begin_pdf_text_mouse`): a click without dragging selects nothing
+    /// and says nothing.
+    mouse: bool,
 }
 
 impl Editor {
@@ -136,6 +139,46 @@ impl Editor {
             to: (x, y),
             selection: None,
             dragging: true,
+            mouse: false,
+        });
+        true
+    }
+
+    /// Mouse pressed with a pen: if there is PDF text right under it, a temporary text selection starts (as with
+    /// the tool "Text markieren"); otherwise `false` and the pen draws as usual. Reads the page's text layout once
+    /// (cached), only on a mouse press, never in the pen path.
+    pub(super) fn begin_pdf_text_mouse(&mut self, x: f32, y: f32) -> bool {
+        if self.pdf_text_mode || !self.has_pdf_pages() {
+            return false;
+        }
+        let (x, y) = (x as f64, y as f64);
+        let Some((source, index, bytes, place)) = self.pdf_page_at(x, y) else {
+            return false;
+        };
+        let Ok(text) = self.pdf_text_layout(&source, index, bytes) else {
+            return false;
+        };
+        let (w, h) = (place.r - place.l, place.b - place.t);
+        let text = text.mapped(|b| Bounds {
+            l: place.l + b.l * w,
+            t: place.t + b.t * h,
+            r: place.l + b.r * w,
+            b: place.t + b.b * h,
+        });
+        let reach = 3.0 / self.zoom.max(0.01) as f64;
+        if text.nearest(x, y, reach).is_none() {
+            return false;
+        }
+        self.pdf_text_mode = true;
+        self.pdf_text_temp = true;
+        self.pdf_text = Some(PdfTextSelect {
+            page: self.page_ref().id.clone(),
+            text,
+            from: (x, y),
+            to: (x, y),
+            selection: None,
+            dragging: true,
+            mouse: true,
         });
         true
     }
@@ -247,7 +290,7 @@ impl Editor {
         let select = self.pdf_text.as_mut()?;
         select.dragging = false;
         let moved = (select.to.0 - select.from.0).hypot(select.to.1 - select.from.1) * zoom;
-        if moved < 4.0 && !self.pdf_text_temp {
+        if moved < 4.0 && (!self.pdf_text_temp || select.mouse) {
             self.pdf_text = None;
             return Some(None);
         }
@@ -484,6 +527,47 @@ mod tests {
         assert!(ed.pdf_text_selected().is_none());
         ed.toggle_pdf_text_mode();
         assert!(!ed.begin_pdf_text(5.0, 5.0));
+    }
+
+    #[test]
+    fn the_mouse_selects_pdf_text_with_a_pen_but_draws_next_to_the_text() {
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(0.0, 0.0));
+        let glyphs = ed.pdf_text.as_ref().unwrap().text.glyphs.clone();
+        ed.toggle_pdf_text_mode();
+        ed.pdf_text = None;
+        ed.tool = Tool::Pen("BALLPOINT");
+        let center = |b: Bounds| (((b.l + b.r) / 2.0) as f32, ((b.t + b.b) / 2.0) as f32);
+        let (first, last) = (
+            center(glyphs[0].bounds),
+            center(glyphs[glyphs.len() - 1].bounds),
+        );
+        // Mouse on the text: selection instead of ink, no tool switch needed.
+        assert!(ed.begin_pdf_text_mouse(first.0, first.1));
+        assert!(ed.pdf_text_mode, "temporär im Markiermodus");
+        let copied = ed
+            .finish_pdf_text(last.0, last.1)
+            .expect("Markierung")
+            .expect("Text kopiert");
+        assert!(!copied.is_empty());
+        assert!(!ed.pdf_text_mode, "danach wieder der Stift");
+        assert!(matches!(ed.tool, Tool::Pen(_)));
+        // A click on the text without dragging selects nothing and says nothing.
+        ed.pdf_text = None;
+        ed.pending_toast = None;
+        assert!(ed.begin_pdf_text_mouse(first.0, first.1));
+        assert_eq!(ed.finish_pdf_text(first.0, first.1), Some(None));
+        assert!(ed.pdf_text.is_none() && ed.pending_toast.is_none());
+        // Next to the text the mouse draws as before.
+        let page = ed.page_ref().clone();
+        let empty = (page.w as f32 - 3.0, page.h as f32 - 3.0);
+        assert!(!ed.begin_pdf_text_mouse(empty.0, empty.1));
+        assert!(ed.pdf_text.is_none() && !ed.pdf_text_mode);
     }
 
     /// Visual check: selected PDF text. `cargo test -p kritzel-desktop --lib pdf_text_snapshot -- --ignored`

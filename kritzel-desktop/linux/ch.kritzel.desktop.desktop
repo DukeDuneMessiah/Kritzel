@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Kritzel
+GenericName=Handschriftliche Notizen
+Comment=Notizen, Endlosflächen und PDFs mit dem Stift
+Exec="@BIN@" %f
+Icon=ch.kritzel.desktop
+Terminal=false
+Categories=Office;
+StartupWMClass=ch.kritzel.desktop
+Actions=screen-clip;
+
+[Desktop Action screen-clip]
+Name=Bildschirmausschnitt in Kritzel
+Exec="@BIN@" --bildschirmausschnitt

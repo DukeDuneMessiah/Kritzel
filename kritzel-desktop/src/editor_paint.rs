@@ -105,36 +105,6 @@ impl FinishedPage {
 }
 
 impl Editor {
-    pub(super) fn paint_endless_frames(&mut self, painter: &egui::Painter, cx: &CanvasFrame) {
-        let config = self.endless_config();
-        if !config.show {
-            return;
-        }
-        let color = Color32::from_rgb(64, 111, 180);
-        for frame in &config.frames {
-            let bounds = frame.bounds();
-            let rect = Rect::from_min_max(
-                cx.view.to_screen(bounds.l as f32, bounds.t as f32),
-                cx.view.to_screen(bounds.r as f32, bounds.b as f32),
-            );
-            if cx.rect.intersects(rect) {
-                painter.rect_stroke(
-                    rect,
-                    CornerRadius::ZERO,
-                    Stroke::new(1.0, color),
-                    StrokeKind::Inside,
-                );
-                painter.text(
-                    rect.min + vec2(6.0, 4.0),
-                    Align2::LEFT_TOP,
-                    format!("{}", frame.n),
-                    font(12.0, W::Medium),
-                    color,
-                );
-            }
-        }
-    }
-
     /// Sheet, shadow, PDF background and template; in the continuous view for every visible page.
     pub(super) fn paint_page(
         &mut self,
