@@ -150,6 +150,9 @@ mod math;
 mod page_templates;
 #[path = "editor_presentation.rs"]
 mod presentation;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "editor_readme_media.rs"]
+mod readme_media;
 #[path = "editor_search.rs"]
 mod search;
 #[path = "editor_shape_hold.rs"]

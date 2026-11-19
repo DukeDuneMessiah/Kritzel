@@ -440,13 +440,14 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
         })
         .collect();
     let total = widths.iter().sum::<f32>() + 2. * (options.len() as f32 + 1.);
-    let (outer, _) = ui.allocate_exact_size(vec2(total, 32.), egui::Sense::hover());
+    let (outer, base) = ui.allocate_exact_size(vec2(total, 32.), egui::Sense::hover());
     ui.painter().rect_filled(outer, 9., th.hover());
     let mut x = outer.left() + 2.;
     let mut changed = false;
-    for ((option, label), w) in options.iter().zip(widths) {
+    // Derived from this control's own id: two controls with the same labels in one card stay apart.
+    for (index, ((option, label), w)) in options.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, outer.top() + 2.), vec2(w, outer.height() - 4.));
-        let response = ui.interact(r, ui.scope_id().with(("seg", label)), egui::Sense::click());
+        let response = ui.interact(r, base.id.with(("seg", index)), egui::Sense::click());
         let on = value == option;
         if on {
             ui.painter().rect(
@@ -590,6 +591,45 @@ impl Card<'_> {
         });
     }
 
+    /// Title and explanation across the full width, the content (picture tiles) below.
+    pub(crate) fn stacked(
+        &mut self,
+        title: &str,
+        help: Option<&str>,
+        content: impl FnOnce(&mut egui::Ui),
+    ) {
+        self.divider();
+        let th = self.th;
+        let ui = &mut *self.ui;
+        let width = ui.available_width();
+        ui.add_space(10.);
+        let title_g = ui
+            .painter()
+            .layout(title.into(), font(14., W::Medium), th.ink, width);
+        let help_g = help.map(|h| {
+            ui.painter()
+                .layout(h.into(), font(12.5, W::Regular), th.muted, width)
+        });
+        let title_h = title_g.size().y;
+        let h = title_h + help_g.as_ref().map_or(0., |g| 3. + g.size().y);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+        ui.painter().galley(rect.min, title_g, th.ink);
+        if let Some(g) = help_g {
+            ui.painter()
+                .galley(rect.min + vec2(0., title_h + 3.), g, th.muted);
+        }
+        ui.add_space(10.);
+        content(ui);
+        ui.add_space(12.);
+    }
+
+    /// Animated picture of what the setting above does (belongs to the previous row, no divider).
+    pub(crate) fn preview(&mut self, anim: crate::settings_preview::Anim) {
+        self.ui.add_space(2.);
+        crate::settings_preview::animated(self.ui, self.th, anim);
+        self.ui.add_space(10.);
+    }
+
     /// Free content across the full width.
     pub(crate) fn block(&mut self, content: impl FnOnce(&mut egui::Ui)) {
         self.divider();
@@ -691,15 +731,18 @@ fn canvas_settings(
             "Neue Hefte als Endlosheft anlegen",
             Some("Gilt für „Neues Heft“ in der Bibliothek."),
         );
-        c.choice(
-            &mut s.endless_canvas_mode,
-            &[
-                (CanvasMode::Free, "Alle Richtungen"),
-                (CanvasMode::OneNote, "OneNote"),
-            ],
-            "Standard für Endlosflächen",
-            Some(MODE_HELP),
-        );
+        c.stacked("Standard für Endlosflächen", Some(MODE_HELP), |ui| {
+            use crate::settings_preview::{Mock, tiles};
+            tiles(
+                ui,
+                th,
+                &mut s.endless_canvas_mode,
+                &[
+                    (CanvasMode::Free, "Alle Richtungen", Mock::Free),
+                    (CanvasMode::OneNote, "OneNote", Mock::Bounded),
+                ],
+            );
+        });
         match &info.view {
             Some(view) if view.endless => {
                 let mut mode = view.override_mode;
@@ -782,17 +825,37 @@ fn render_section(
         // ---------------- General
         0 => {
             card(ui, "Darstellung", th, result, |c| {
-                c.choice(
-                    &mut s.dark_mode,
-                    &[(0, "Wie das System"), (1, "Hell"), (2, "Dunkel")],
+                use crate::settings_preview::{Mock, tiles};
+                c.stacked(
                     "Farbschema",
-                    None,
+                    Some("Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ wechselt mit dem Betriebssystem."),
+                    |ui| {
+                        tiles(
+                            ui,
+                            th,
+                            &mut s.dark_mode,
+                            &[
+                                (0, "Wie das System", Mock::ThemeSystem),
+                                (1, "Hell", Mock::ThemeLight),
+                                (2, "Dunkel", Mock::ThemeDark),
+                            ],
+                        );
+                    },
                 );
-                c.choice(
-                    &mut s.one_note_layout,
-                    &[(true, "OneNote-Ansicht"), (false, "Klassisch")],
+                c.stacked(
                     "Anordnung",
-                    Some("OneNote-Ansicht: Tabs und Werkzeugzeile oben. Klassisch: Leisten wie in der Android-App."),
+                    Some("OneNote-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
+                    |ui| {
+                        tiles(
+                            ui,
+                            th,
+                            &mut s.one_note_layout,
+                            &[
+                                (true, "OneNote-Ansicht", Mock::OneNote),
+                                (false, "Klassisch", Mock::Classic),
+                            ],
+                        );
+                    },
                 );
                 c.choice(
                     &mut s.library_preview,
@@ -1028,6 +1091,12 @@ fn render_section(
                         "Füller: langsam breiter und satter, schnell schlanker, mit Tintenpunkt am Anfang. Bleistift: feine Körnung, bei leichtem Druck stärker. Kugelschreiber und Textmarker bleiben glatt. Die Datei ändert sich nicht.",
                     ),
                 );
+                let level = match s.ink_style.as_str() {
+                    "off" => 0,
+                    "strong" => 2,
+                    _ => 1,
+                };
+                c.preview(crate::settings_preview::Anim::InkStyle(level));
                 c.switch(
                     &mut s.ink_end_dot,
                     "Füller: Tintenpunkt am Strichende",
@@ -1086,12 +1155,14 @@ fn render_section(
         }
         // ---------------- Writing and erasing
         2 => {
-            card(ui, "Eingabe", th, result, |c| {
+            use crate::settings_preview::Anim;
+            card(ui, "Finger und Stift", th, result, |c| {
                 c.switch(
                     &mut s.stylus_only,
                     "Nur der Stift zeichnet",
                     Some("Finger verschieben und zoomen die Ansicht."),
                 );
+                c.preview(Anim::StylusOnly(s.stylus_only));
                 c.switch(
                     &mut s.finger_undo,
                     "Fingertipp: Rückgängig und Wiederholen",
@@ -1102,37 +1173,27 @@ fn render_section(
                     "Drei Finger wischen: Kopieren und Einfügen",
                     Some("Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot."),
                 );
-                c.switch(
-                    &mut s.selection_bar_top,
-                    "Auswahlleiste oben in der Mitte",
-                    Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
-                );
-                c.choice(
-                    &mut s.lasso_mode,
-                    &[
-                        ("whole".to_string(), "Ganz"),
-                        ("half".to_string(), "Zur Hälfte"),
-                        ("partly".to_string(), "Berührt"),
-                    ],
-                    "Lasso wählt aus",
-                    Some("Ganz: alles muss im Lasso liegen. Zur Hälfte: wie bei Android. Berührt: ein Teil genügt."),
-                );
+            });
+            card(ui, "Schreibhilfen", th, result, |c| {
                 c.switch(
                     &mut s.shape_recognition,
                     "Zeichnen und Halten",
                     Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck …"),
                 );
+                c.preview(Anim::DrawHold(s.shape_recognition));
                 c.switch(
                     &mut s.math_mode,
                     "Mathe-Modus",
                     Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
                 );
+                c.preview(Anim::Math(s.math_mode));
                 c.choice(
                     &mut s.smoothing,
                     &[(0, "Aus"), (1, "Leicht"), (2, "Mittel"), (3, "Stark")],
                     "Glättung",
                     Some("Wirkt nach dem Abheben, die laufende Spitze bleibt direkt."),
                 );
+                c.preview(Anim::Smoothing(s.smoothing_level()));
                 let mut predict = s.pen_prediction.unwrap_or(!info.browser);
                 c.switch(
                     &mut predict,
@@ -1146,8 +1207,8 @@ fn render_section(
                 if predict != s.pen_prediction.unwrap_or(!info.browser) {
                     s.pen_prediction = Some(predict);
                 }
+                let mut ms = s.pen_prediction_ms.clamp(10, 80);
                 if predict {
-                    let mut ms = s.pen_prediction_ms.clamp(10, 80);
                     c.row(
                         "Vorhersagezeit",
                         Some(
@@ -1165,6 +1226,30 @@ fn render_section(
                         s.pen_prediction_ms = ms;
                     }
                 }
+                c.preview(Anim::Prediction(predict.then_some(ms)));
+            });
+            card(ui, "Auswahl", th, result, |c| {
+                c.choice(
+                    &mut s.lasso_mode,
+                    &[
+                        ("whole".to_string(), "Ganz"),
+                        ("half".to_string(), "Zur Hälfte"),
+                        ("partly".to_string(), "Berührt"),
+                    ],
+                    "Lasso wählt aus",
+                    Some("Ganz: alles muss im Lasso liegen. Zur Hälfte: wie bei Android. Berührt: ein Teil genügt."),
+                );
+                let lasso = match s.lasso_mode.as_str() {
+                    "whole" => 0,
+                    "partly" => 2,
+                    _ => 1,
+                };
+                c.preview(Anim::Lasso(lasso));
+                c.switch(
+                    &mut s.selection_bar_top,
+                    "Auswahlleiste oben in der Mitte",
+                    Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
+                );
             });
             // Desktop only: the browser and the new Android app do not choose the present mode themselves.
             if !info.browser && !cfg!(target_os = "android") {
@@ -1267,15 +1352,22 @@ fn render_section(
         3 => {
             card(ui, "Seiten", th, result, |c| {
                 if info.view.as_ref().is_none_or(|view| view.can_scroll_pages) {
+                    use crate::settings_preview::{Mock, tiles};
                     let mut view = s.page_view.clone();
-                    c.choice(
-                        &mut view,
-                        &[
-                            ("flip".to_string(), "Blättern"),
-                            ("scroll".to_string(), "Scrollen"),
-                        ],
+                    c.stacked(
                         "Papierseiten",
-                        Some("Einzeln blättern oder fortlaufend untereinander scrollen."),
+                        Some("Einzeln blättern wie in einem Heft oder alle Seiten fortlaufend untereinander scrollen."),
+                        |ui| {
+                            tiles(
+                                ui,
+                                th,
+                                &mut view,
+                                &[
+                                    ("flip".to_string(), "Blättern", Mock::Flip),
+                                    ("scroll".to_string(), "Scrollen", Mock::Scroll),
+                                ],
+                            );
+                        },
                     );
                     s.page_view = view;
                 }

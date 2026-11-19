@@ -187,6 +187,12 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   running Kritzel takes the request over a local socket). The frame is drawn by the desktop's tool, the image lands at the
   insertion mark. `kritzel-desktop/linux/install-desktop-entry.sh` installs the start menu entry with the action
   "Bildschirmausschnitt in Kritzel", which can be put on a key or a pen button in the KDE settings.
+- **Settings that show what they do**: picture tiles for color scheme, layout (OneNote view / classic), page view and the
+  endless canvas; animated previews for draw and hold, math mode, smoothing, pen prediction, lasso, pen effects and "only
+  the pen draws" (`settings_preview.rs`). The long card "Eingabe" is split into "Finger und Stift", "Schreibhilfen" and
+  "Auswahl".
+- **README with recordings**: the pictures in `docs/media/` come from the real app, recorded without a window
+  (`editor_readme_media.rs`, `tools/readme/make_media.sh`), with made-up notebooks only.
 - **New app icon and settings gear**: `kritzel-desktop/assets/icon.svg` (also Android launcher and browser favicon), a gear with
   even teeth instead of the jagged star.
 

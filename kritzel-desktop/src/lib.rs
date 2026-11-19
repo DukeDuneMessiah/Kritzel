@@ -79,6 +79,7 @@ mod qa_screenshot;
 mod render;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod screen_clip;
+mod settings_preview;
 mod settings_ui;
 mod text_render;
 mod theme;

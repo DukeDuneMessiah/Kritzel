@@ -487,6 +487,7 @@ impl Editor {
     }
     /// Screen clip from another program (`screen_clip.rs`): into the active notebook at the insertion mark,
     /// selected like any inserted image.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn insert_screen_clip(&mut self, png: Vec<u8>) -> Result<(), String> {
         let ed = self.active_mut();
         if ed.read_only {
