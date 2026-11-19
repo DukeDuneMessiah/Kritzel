@@ -479,7 +479,10 @@ impl Editor {
         painter.text(
             point(0.0, 14.0),
             egui::Align2::CENTER_CENTER,
-            format!("{:.0}° · ziehen: verschieben", r.angle.to_degrees()),
+            crate::i18n::trs(format!(
+                "{:.0}° · ziehen: verschieben",
+                r.angle.to_degrees()
+            )),
             egui::FontId::proportional(12.0),
             Color32::DARK_GRAY,
         );
@@ -818,7 +821,7 @@ impl Editor {
                     ui.painter().text(
                         rect.center() + vec2(0.0, 22.0),
                         egui::Align2::CENTER_CENTER,
-                        "Neue Seite",
+                        crate::i18n::t("Neue Seite"),
                         egui::FontId::proportional(17.0),
                         th.acc,
                     );
@@ -915,7 +918,7 @@ impl Editor {
                 painter.text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "PDF-Seite kann nicht angezeigt werden",
+                    crate::i18n::t("PDF-Seite kann nicht angezeigt werden"),
                     egui::FontId::proportional(14.0),
                     Color32::DARK_GRAY,
                 );
@@ -1923,7 +1926,7 @@ fn menu_header(
     ui.painter().text(
         r.left_center() + vec2(8.0, 0.0),
         egui::Align2::LEFT_CENTER,
-        title,
+        crate::i18n::tx(title),
         crate::theme::font(12.5, crate::theme::W::Medium),
         th.muted,
     );
@@ -1975,7 +1978,7 @@ fn menu_row(
     ui.painter().text(
         r.left_center() + vec2(48.0, 0.0),
         egui::Align2::LEFT_CENTER,
-        title,
+        crate::i18n::tx(title),
         crate::theme::font(15.0, crate::theme::W::Regular),
         col,
     );

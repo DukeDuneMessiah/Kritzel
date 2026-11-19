@@ -331,6 +331,12 @@ pub(super) struct FingerTrack {
     center: Pos2,
     travel: f32,
     delta: Vec2,
+    /// View at the start: if it moved or zoomed, the gesture was a pan, never a tap (bug 2026-11-19: a short
+    /// nudge with two fingers undid the last stroke).
+    offset: Vec2,
+    zoom: f32,
+    /// Fewer than two fingers since this time, with fingers still down (one lifted earlier).
+    ended: Option<f64>,
 }
 
 #[derive(Default)]
@@ -469,6 +475,8 @@ pub struct Editor {
     offset: Vec2,
     fit_pending: bool,
     live: Option<Vec<f64>>,
+    /// Who draws the running stroke (`live`): a cancel of another source must not discard it.
+    live_src: Option<Source>,
     wet_mesh: ink::LiveMeshCache,
     wet_layer: render::WetLayer,
     /// Running highlighter as an opaque GPU layer (see `render::MarkerLayer`).
@@ -893,6 +901,7 @@ impl Editor {
             offset: Vec2::ZERO,
             fit_pending: true,
             live: None,
+            live_src: None,
             wet_mesh: ink::LiveMeshCache::default(),
             wet_layer: render::WetLayer::default(),
             marker_layer: render::MarkerLayer::default(),
@@ -1935,7 +1944,7 @@ impl Editor {
             p.text(
                 pos2(tx, cy + 12.0),
                 Align2::LEFT_CENTER,
-                page_label,
+                crate::i18n::tx(&page_label),
                 font(11.0, W::Medium),
                 th.acc,
             );
@@ -3123,7 +3132,7 @@ impl Editor {
             ui.painter().text(
                 pos2(r.center().x, r.bottom() - 56.),
                 Align2::CENTER_CENTER,
-                "Halten:\nändern",
+                crate::i18n::t("Halten:\nändern"),
                 font(11., W::Medium),
                 th.muted,
             );
@@ -3867,7 +3876,7 @@ impl Editor {
         p.text(
             pos2(r.left() + 18.0 + 22.0 + 8.0, r.center().y),
             Align2::LEFT_CENTER,
-            label,
+            crate::i18n::tx(label),
             font(16.0, W::Semi),
             fg,
         );
@@ -3934,7 +3943,7 @@ impl Editor {
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
-            text,
+            crate::i18n::tx(&text),
             font(14.0, W::Medium),
             Color32::WHITE,
         );

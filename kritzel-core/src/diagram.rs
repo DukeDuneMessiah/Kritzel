@@ -293,7 +293,8 @@ pub fn fixed(v: f64, dec: usize) -> String {
     out
 }
 
-/// Axis number: as many decimal places as the step size needs (at most 4), with a comma, without "-0".
+/// Axis number: as many decimal places as the step size needs (at most 4), with the decimal separator of the
+/// UI language (`locale`), without "-0".
 pub fn fmt(v: f64, step: f64) -> String {
     let mut dec = 0;
     while dec < 4 && {
@@ -302,8 +303,8 @@ pub fn fmt(v: f64, step: f64) -> String {
     } {
         dec += 1;
     }
-    let mut s = fixed(v, dec as usize).replace('.', ",");
-    if s.starts_with('-') && s[1..].chars().all(|c| c == '0' || c == ',') {
+    let mut s = crate::locale::decimal(&fixed(v, dec as usize));
+    if s.starts_with('-') && s[1..].chars().all(|c| matches!(c, '0' | ',' | '.')) {
         s.remove(0);
     }
     s
@@ -367,7 +368,7 @@ pub fn format_axis(v: f64, step: f64, log: bool) -> String {
         let s = fixed(v, 3);
         s.trim_end_matches('0').trim_end_matches('.').to_string()
     };
-    s.replace('.', ",")
+    crate::locale::decimal(&s)
 }
 
 // ---------- Handwritten digits ----------

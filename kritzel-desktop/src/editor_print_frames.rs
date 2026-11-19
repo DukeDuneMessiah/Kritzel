@@ -341,7 +341,7 @@ impl Editor {
             painter.text(
                 cross.right_center() + vec2(6.0, 0.0),
                 Align2::LEFT_CENTER,
-                label,
+                crate::i18n::tx(&label),
                 font(11.0, W::Medium),
                 color,
             );
@@ -395,9 +395,9 @@ impl Editor {
                             );
                             ui.label(
                                 egui::RichText::new(match count {
-                                    0 => "keine Seite".to_string(),
-                                    1 => "1 Seite".to_string(),
-                                    n => format!("{n} Seiten"),
+                                    0 => crate::i18n::t("keine Seite").to_string(),
+                                    1 => crate::i18n::t("1 Seite").to_string(),
+                                    n => crate::i18n::trs(format!("{n} Seiten")),
                                 })
                                 .font(font(12.5, W::Regular))
                                 .color(th.muted),

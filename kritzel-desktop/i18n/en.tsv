@@ -1137,3 +1137,810 @@ Lasso wählt aus	Lasso selects
 Ganz: alles muss im Lasso liegen. Zur Hälfte: wie bei Android. Berührt: ein Teil genügt.	Whole: everything must lie inside the lasso. Half: as on Android. Touched: a part is enough.
 Automatisch	Automatic
 Automatisch folgt der Sprache des Systems.	Automatic follows the language of the system.
+Auswahlleiste oben in der Mitte	Selection bar at the top center
+Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element.	As on Android. Off: the bar appears right above the selected element.
+Bildwechsel (gilt nach Neustart)	Frame presentation (after restart)
+Schnellste: geringster Rückstand des Strichs. Ohne Reissen: kein Tearing, das neueste Bild gewinnt, kaum langsamer; hilft, wenn im Vollbild kurz schwarze Bilder erscheinen. Bildsynchronisierung: jedes Bild wartet auf den Bildschirm, der Strich hängt bis zu ein Bild weiter hinterher.	Fastest: least lag of the stroke. Without tearing: no tearing, the newest frame wins, hardly slower; helps if black frames flash briefly in full screen. Frame sync: every frame waits for the display, the stroke trails up to one frame further behind.
+Schrift für neue Textfelder	Font for new text boxes
+Aus: Formen, Linien und Objekte lassen sich ganz frei zeichnen und verschieben, ohne Führungslinien und ohne 0°/45°/90°-Sperre. Auch über den Magnet in der Werkzeugzeile.	Off: shapes, lines and objects can be drawn and moved completely freely, without guide lines and without the 0°/45°/90° lock. Also via the magnet in the ribbon.
+Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	How close a point or edge must be for it to snap.
+Seitenpunkte. Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten.	Page points. Shapes, line ends and moved objects snap to the grid where they snap to nothing else.
+Wächst beim schnellen Radieren	Grows when erasing quickly
+Aus: Textfelder bleiben stehen und lassen sich über die Auswahl löschen.	Off: text boxes stay and can be deleted via the selection.
+Einzeln blättern wie in einem Heft oder alle Seiten fortlaufend untereinander scrollen.	Flip page by page like a notebook or scroll through all pages one below the other.
+Blättern	Flip
+Kommentare neben der Seite am Rand zeigen	Show comments in the margin next to the page
+Karten mit Text und Handschrift rechts neben der Seite, mit Verbindungslinie zum Symbol.	Cards with text and handwriting to the right of the page, with a line to the symbol.
+Ein kleines, blasses Schloss oben rechts an gesperrten Bildern und Objekten, sonst nur beim Zeigen und Auswählen.	A small, pale lock at the top right of locked images and objects, otherwise only when pointing and selecting.
+Daneben geöffnete PDFs schreibgeschützt	PDFs opened alongside are read-only
+Nur ansehen, Text markieren und Ausschnitte kopieren. Oben in der PDF umschaltbar.	Only view, select text and copy clips. Switchable at the top of the PDF.
+Maus markiert PDF-Text	Mouse selects PDF text
+Mit der Maus auf PDF-Text klicken und ziehen markiert ihn wie in einem PDF-Programm, ohne erst „Text markieren“ zu wählen. Der Stift schreibt weiter.	Clicking and dragging the mouse on PDF text selects it like in a PDF program, without choosing “Select text” first. The pen keeps writing.
+Stifttaste in der Bibliothek	Pen button in the library
+Öffnet dort eine schnelle Notiz, im Heft behält die Taste ihre Aufgabe.	Opens a quick note there; in a notebook the button keeps its job.
+Hinweis bei vielen schnellen Notizen	Hint when there are many quick notes
+Mehr als 5 unsortierte Notizen: ein leiser Hinweis, höchstens einmal am Tag.	More than 5 unsorted notes: a quiet hint, at most once a day.
+Hefte im Browser	Notebooks in the browser
+Bleiben lokal in diesem Browser. Grosse Hefte regelmässig exportieren.	Stay local in this browser. Export large notebooks regularly.
+Ablage	Storage
+Jedes Fach verweist auf einen eigenen Ordner mit Unterordner für Hefte.	Every subject points to its own folder with a subfolder for notebooks.
+Wird im gewählten Fachordner angelegt und nimmt die Hefte auf, z. B. 00_Kritzel.	Created in the chosen subject folder and holds the notebooks, e.g. 00_Kritzel.
+Dateien wie das Heft benennen	Name files like the notebook
+In Fachablagen heisst die Datei wie das Heft, z. B. Serie 3.kritzel, auch nach dem Umbenennen. Der bisherige Kritzel-Ordner behält die Kennung, damit Android ihn weiter abgleicht.	In subject storages the file is named like the notebook, e.g. Serie 3.kritzel, also after renaming. The previous Kritzel folder keeps the ID so Android keeps syncing it.
+Anmelden und abgleichen	Sign in and sync
+Über das Wolkensymbol in der Bibliothek, mit OneDrive oder Nextcloud. Der Abgleich legt die Hefte in „Kritzel/_data“ ab (bei Nextcloud im gewählten Ordner).	Via the cloud icon in the library, with OneDrive or Nextcloud. The sync puts the notebooks into “Kritzel/_data” (with Nextcloud in the chosen folder).
+Fertige PDFs in der Cloud	Finished PDFs in the cloud
+Mit Ordnern: wie in Android Alt Kritzel/<Fach>/<Titel>.pdf. Flach: alle direkt in „Kritzel“. Nur Hefte ohne PDF-Hintergrund oder Endlosfläche; die übrigen behalten ihre PDF aus Android Alt.	With folders: as in Android Alt Kritzel/<subject>/<title>.pdf. Flat: all directly in “Kritzel”. Only notebooks without a PDF background or endless canvas; the others keep their PDF from Android Alt.
+Mit Ordnern	With folders
+Sicherung wöchentlich in die Cloud legen	Put a weekly backup into the cloud
+Ein ZIP aller Hefte im Ordner Kritzel/_backup (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB.	A ZIP of all notebooks in the folder Kritzel/_backup (the last three stay). That is a lot of data: several hundred MB with many notebooks.
+PDFs bei jedem Hochladen aktualisieren	Update PDFs on every upload
+Aus: nur erzeugen, wenn es für das Heft noch keine PDF gibt.	Off: only create one if the notebook has no PDF yet.
+Auf GitHub, mit kurzer Beschreibung und wenn möglich Bild.	On GitHub, with a short description and an image if possible.
+Issue öffnen	Open an issue
+Die gewählte Palette erscheint im Stiftmenü, in der Werkzeugzeile und in der Auswahlleiste.	The chosen palette appears in the pen menu, in the ribbon and in the selection bar.
++ Neue Palette	+ New palette
+Enter übernimmt den Namen.	Enter applies the name.
+{} von {} Farben. Antippen lädt die Farbe in den Farbwähler, ziehen ordnet um, × entfernt sie.	{} of {} colors. Tap to load the color into the color picker, drag to reorder, × removes it.
+Noch leer. Unten eine Farbe mischen und hinzufügen oder ihren Punkt hierher ziehen.	Still empty. Mix a color below and add it, or drag its dot here.
+{} · antippen: in den Farbwähler, ziehen: umordnen	{} · tap: into the color picker, drag: reorder
+Diese Palette im Stiftmenü und in der Werkzeugzeile zeigen.	Show this palette in the pen menu and in the ribbon.
+Gewählt	Chosen
+GIMP-Palette (.gpl) wie in Xournal++, GIMP, Inkscape und Krita. Import legt eine neue Palette an.	GIMP palette (.gpl) as in Xournal++, GIMP, Inkscape and Krita. Import creates a new palette.
+Palette löschen	Delete palette
+Die letzte eigene Palette wird nur geleert.	The last own palette is only emptied.
+Entfernt die Palette mit ihren Farben.	Removes the palette with its colors.
+Wirklich löschen	Really delete
+Farbe mischen	Mix color
+„{}“ ist voll ({} Farben). Zuerst eine entfernen.	“{}” is full ({} colors). Remove one first.
+Fügt die Farbe am Ende von „{}“ an. Oder den Farbpunkt an eine Stelle der Palette oben ziehen.	Adds the color at the end of “{}”. Or drag the color dot to a position in the palette above.
+Zur Palette hinzufügen	Add to palette
+Hinzufügen	Add
+In die Palette oben ziehen	Drag into the palette above
+{} Stifte übernommen.	{} pens taken over.
+ {} übersprungen (schon vorhanden oder das Set ist voll).	 {} skipped (already there or the set is full).
+Stiftlooks nicht gespeichert: {}	Pen looks not saved: {}
+Stiftlooks exportieren	Export pen looks
+Palette „{}“ mit {} Farben übernommen.	Palette “{}” with {} colors taken over.
+ {} doppelte oder überzählige Farben weggelassen (höchstens {}).	 {} duplicate or extra colors left out (at most {}).
+ {} Zeilen nicht lesbar.	 {} lines unreadable.
+Palette nicht gespeichert: {}	Palette not saved: {}
+Palette exportieren	Export palette
+Ordner ohne Kennung.	Folder without an ID.
+Im Ordner konnte nicht gespeichert werden:\n{}	Could not save in the folder:\n{}
+Ordner „{}“ verbunden, „_data“ wurde angelegt.	Folder “{}” connected, “_data” was created.
+Ordner „{}“ verbunden.	Folder “{}” connected.
+Zuerst ein Heft öffnen.	Open a notebook first.
+Heft exportiert. Lokales Speichern fehlgeschlagen: {}	Notebook exported. Saving locally failed: {}
+Kein Browserdokument	No browser document
+In diesem Heft können keine Papierseiten dupliziert werden.	Paper pages cannot be duplicated in this notebook.
+Ungültige oder bereits verwendete Seitenkennung.	Invalid or already used page ID.
+Seite nicht gefunden.	Page not found.
+Eine Endlosfläche lässt sich nicht als Seite löschen.	An endless canvas cannot be deleted as a page.
+Das Bild hat kein unterstütztes Format oder eine ungültige Grösse.	The image has an unsupported format or an invalid size.
+Die Seitengrösse ist ungültig.	The page size is invalid.
+Diese Bildkennung ist bereits vorhanden.	This image ID already exists.
+Diese PDF-Quelle ist bereits vorhanden.	This PDF source already exists.
+Ungültige oder bereits vorhandene PDF-Seite.	Invalid or already existing PDF page.
+Ungültige Heftkennung.	Invalid notebook ID.
+Ungültige Heftkennung: {}	Invalid notebook ID: {}
+Ungültiger Pfad: {}	Invalid path: {}
+Ungültiger Pfad in der Sicherung	Invalid path in the backup
+OneDrive hat sich während des Abgleichs der Kategorien mehrmals geändert, der Rest folgt beim nächsten Mal	OneDrive changed several times while syncing the categories, the rest follows next time
+Kategorien sind nicht lesbar: {}	Categories are not readable: {}
+Die Kategorienliste ist beschädigt.	The category list is damaged.
+Diese Kategorienversion kann noch nicht bearbeitet werden.	This category version cannot be edited yet.
+Die Kategorie ist beschädigt und wird nicht überschrieben.	The category is damaged and is not overwritten.
+Ungültige Kategorien.	Invalid categories.
+Die Kategorie ist leer oder schon vorhanden.	The category is empty or already exists.
+Zu viele Kategorien.	Too many categories.
+Ungültiger Bausteinbefehl: {}	Invalid snippet command: {}
+Ungültiger Baustein.	Invalid snippet.
+Ungültige Seitengrösse.	Invalid page size.
+Ungültiger Kategorienbefehl: {}	Invalid category command: {}
+Ungültige Kategorienliste.	Invalid category list.
+OneDrive hat sich während des Abgleichs mehrmals geändert, der Rest folgt beim nächsten Mal	OneDrive changed several times during the sync, the rest follows next time
+Der Änderungszeitpunkt ist zu gross.	The change time is too large.
+Baustein ist nicht lesbar: {}	Snippet is not readable: {}
+Dem Baustein fehlt sein Name.	The snippet has no name.
+Der Baustein wurde gelöscht.	The snippet was deleted.
+Ungültige Bausteinposition oder Kennung.	Invalid snippet position or ID.
+Baustein ist beschädigt: {}	Snippet is damaged: {}
+Ungültige Bausteingrösse.	Invalid snippet size.
+Diese Elementart kann noch nicht als Baustein gespeichert werden.	This kind of element cannot be saved as a snippet yet.
+Die Auswahl enthält keinen speicherbaren Baustein.	The selection contains no snippet that can be saved.
+Säulen	Columns
+Punkte	Points
+Kreis	Pie
+Die Tabelle ist leer.	The table is empty.
+Unter der Kopfzeile stehen keine Werte.	There are no values below the header row.
+Reihe {}	Series {}
+Im gewählten Bereich stehen keine Zahlen.	There are no numbers in the chosen range.
+Diagramm nicht gefunden.	Chart not found.
+Das Bild ist kein Diagramm.	The image is not a chart.
+Im Ausschnitt ist kein sichtbarer Inhalt.	There is no visible content in the clip.
+Ausschnitt nicht gefunden.	Clip not found.
+Ausschnitt konnte nicht als Bild gespeichert werden: {}	The clip could not be saved as an image: {}
+Bild ist zu gross.	The image is too large.
+Eine Bilddatei der Auswahl fehlt.	An image file of the selection is missing.
+Ungültige Einfügeposition oder Kennung.	Invalid paste position or ID.
+Ungültige Zielseite.	Invalid target page.
+Auswahl hat keinen gültigen Rahmen.	The selection has no valid frame.
+Einfügekennung ist bereits vorhanden.	The paste ID already exists.
+Bilddatei fehlt in der Zwischenablage.	The image file is missing in the clipboard.
+Einfüge-Bilddatei existiert bereits.	The pasted image file already exists.
+Ungültige Kommentarmarke.	Invalid comment marker.
+Der Bezug des Kommentars ist leer.	The comment's reference is empty.
+Ungültige Stelle.	Invalid position.
+Kommentar nicht gefunden.	Comment not found.
+Dieser Kommentar hat sich geändert.	This comment has changed.
+Das Original der Konfliktkopie ist unbekannt.	The original of the conflict copy is unknown.
+Die Kennung der vorherigen Fassung ist schon vergeben.	The ID of the previous version is already taken.
+Ungültige Abdeckungsgeste oder Seitengrösse.	Invalid cover gesture or page size.
+Ungültige Stiftposition.	Invalid pen position.
+Bitte das Diagramm zuerst gerade drehen (0°), dann geht dies.	Please straighten the chart first (0°), then this works.
+Einrasten geht nur bei x/y-Diagrammen mit Zahlen.	Snapping only works for x/y charts with numbers.
+Nur ein Heft mit einer einzelnen Seite ohne PDF kann zum Endlosheft werden.	Only a notebook with a single page without PDF can become an endless notebook.
+Tafelgrün	Chalkboard green
+Ungültige Papierfarbe.	Invalid paper color.
+Ungültige Endlosblatt-Einstellungen.	Invalid endless page settings.
+Beschädigte Endlosblatt-Seite.	Damaged endless page.
+Beschädigte Rahmenliste.	Damaged frame list.
+Ungültiger Rahmen.	Invalid frame.
+Ungültige Radierparameter.	Invalid eraser parameters.
+Ungültiger Radierradius.	Invalid eraser radius.
+Ungültige Radierposition.	Invalid eraser position.
+Radierbewegung ist zu gross.	The eraser movement is too large.
+{} · {}	{} · {}
+Kritzel-Ablage dieses Fachs	Kritzel storage of this subject
+{} (Konflikt {})	{} (conflict {})
+Türkis	Turquoise
+Grün	Green
+_folders.json ist nicht lesbar und wird nicht überschrieben.	_folders.json is not readable and is not overwritten.
+Winkel muss zwischen −45° und 45° liegen.	The angle must be between −45° and 45°.
+Ungültiges Ink-Modell.	Invalid ink model.
+Nicht unterstützte Ink-Modellversion.	Unsupported ink model version.
+Ink-Modell enthält ungültige Zahlen.	The ink model contains invalid numbers.
+Der Name darf nicht leer sein.	The name must not be empty.
+Die Papierkorbliste in _library.json ist beschädigt.	The trash list in _library.json is damaged.
+Bitte einen Namen eingeben.	Please enter a name.
+Dieser Name ist für schnelle Notizen reserviert.	This name is reserved for quick notes.
+Ein Ordner kann nicht in sich selbst verschoben werden.	A folder cannot be moved into itself.
+_library.json ist beschädigt: {}	_library.json is damaged: {}
+_library.json ist kein Objekt.	_library.json is not an object.
+Tabellen vom Typ {} werden noch nicht unterstützt.	Tables of type {} are not supported yet.
+Die CSV ist nicht in UTF-8 gespeichert.	The CSV is not saved in UTF-8.
+Das Bild ist keine Tabelle.	The image is not a table.
+{} ist kein gültiger Text.	{} is not valid text.
+Die Excel-Datei ist beschädigt: {}	The Excel file is damaged: {}
+Die Datei ist keine Excel-Mappe (XLSX).	The file is not an Excel workbook (XLSX).
+Die Excel-Mappe hat kein Arbeitsmappen-Verzeichnis.	The Excel workbook has no workbook directory.
+Die Excel-Mappe hat keine Blattverweise.	The Excel workbook has no sheet references.
+Das Tabellenblatt gibt es in der Mappe nicht.	The worksheet does not exist in the workbook.
+Das Tabellenblatt hat keinen Verweis.	The worksheet has no reference.
+Das Tabellenblatt fehlt.	The worksheet is missing.
+Dem Tabellenblatt fehlen die Zelldaten.	The worksheet is missing its cell data.
+Notizen	Notes
+Mathe: Strich waagrecht, aber weder oben noch unten Schrift gefunden	Math: stroke horizontal, but no writing found above or below
+Mathe: Strich waagrecht, oben fehlt Schrift (noch)	Math: stroke horizontal, writing above is missing (so far)
+Mathe: Strich unter Schrift; ein zweiter Strich darunter ergibt Doppelunterstreichung	Math: stroke below writing; a second stroke below it makes a double underline
+Mathe: Strich ist viel länger als die Schrift, bleibt Linie	Math: the stroke is much longer than the writing, stays a line
+zu wenige Punkte	too few points
+zu kurz	too short
+zu wenige Ecken	too few corners
+kein Tiefpunkt	no low point
+keine Spitze	no tip
+zu niedrig 2	too low 2
+Aufstrich nach hinten	upstroke backwards
+kein Abstrich	no downstroke
+Abstrich nach links	downstroke to the left
+Abstrich Länge	downstroke length
+Abstrich unter Spitze	downstroke below the tip
+Aufstrich gekrümmt	upstroke curved
+Überstrich zu kurz	overbar too short
+Überstrich nicht waagrecht	overbar not horizontal
+zu viele Ecken nach Überstrich	too many corners after the overbar
+Runde Klammer auf	Opening parenthesis
+Runde Klammer zu	Closing parenthesis
+Eckige Klammer auf	Opening square bracket
+Eckige Klammer zu	Closing square bracket
+Geschweifte Klammer auf	Opening curly brace
+Geschweifte Klammer zu	Closing curly brace
+Die Adresse muss mit https:// beginnen.	The address must start with https://.
+Diese Adresse ist ungültig.	This address is invalid.
+Der Ordnername darf kein „.“ oder „..“ enthalten.	The folder name must not contain “.” or “..”.
+Unter dieser Adresse antwortet keine Nextcloud (oder sie ist älter als Version 16).	No Nextcloud answers at this address (or it is older than version 16).
+Unter dieser Adresse antwortet keine Nextcloud.	No Nextcloud answers at this address.
+Die Nextcloud hat keine Zugangsdaten geliefert.	Nextcloud delivered no credentials.
+Antwort nicht lesbar: {}	Answer not readable: {}
+Die Nextcloud lehnt die Anmeldung ab (App-Passwort widerrufen?). Bitte abmelden und neu anmelden.	Nextcloud rejects the sign-in (app password revoked?). Please sign out and sign in again.
+Kein Zugriff auf diesen Ordner.	No access to this folder.
+Die Datei ist gerade gesperrt (wird woanders bearbeitet).	The file is locked right now (being edited elsewhere).
+Zu viele Anfragen: Die Nextcloud bremst gerade, später erneut versuchen.	Too many requests: Nextcloud is throttling right now, try again later.
+Die Nextcloud ist gerade nicht erreichbar (Wartungsmodus?).	Nextcloud cannot be reached right now (maintenance mode?).
+Kein Speicherplatz mehr in der Nextcloud.	No storage space left in Nextcloud.
+Keine Verbindung: Das Zertifikat der Nextcloud wird nicht anerkannt (selbst signiert?). Kritzel braucht ein gültiges Zertifikat, z. B. von Let's Encrypt. ({})	No connection: the Nextcloud certificate is not accepted (self-signed?). Kritzel needs a valid certificate, e.g. from Let's Encrypt. ({})
+Keine Seiten gewählt.	No pages chosen.
+Keine Hefte zum Zusammenfügen.	No notebooks to merge.
+Endloshefte lassen sich nicht zusammenfügen.	Endless notebooks cannot be merged.
+Die Hefte haben keine Seiten.	The notebooks have no pages.
+Ein Heft lässt sich nicht an sich selbst anhängen.	A notebook cannot be appended to itself.
+Die Notiz hat keine Seiten.	The note has no pages.
+Name und absoluter Fachordner sind erforderlich.	Name and absolute subject folder are required.
+Ein Heft braucht zwischen 1 und 1000 Seiten.	A notebook needs between 1 and 1000 pages.
+Ungültige Seitengrösse oder Zeilenabstand.	Invalid page size or line spacing.
+Schnelle Notiz {}	Quick note {}
+{} – gelöst	{} – solved
+ – gelöst	 – solved
+ – Lösungen	 – solutions
+Gelöst	Solved
+Keine Antwort von Microsoft erhalten	No answer received from Microsoft
+Ungültige Antwort (state stimmt nicht)	Invalid answer (state does not match)
+Unerwartete Antwort von Microsoft (HTTP {})	Unexpected answer from Microsoft (HTTP {})
+PDF-Seite	PDF page
+Anhänge	Attachments
+; nicht übernommen: {}	; not taken over: {}
+EMF-Bild	EMF image
+WMF-Bild	WMF image
+GIF-Bild	GIF image
+BMP-Bild	BMP image
+Bild in unbekanntem Format	Image in an unknown format
+Bild ohne gültige Grösse	Image without a valid size
+Excel-Datei ohne Daten	Excel file without data
+Seite fehlt.	Page missing.
+Anhang: {}	Attachment: {}
+{} – Seite {}	{} – page {}
+Aus OneNote übernommen	Taken over from OneNote
+Kritzel liest OneNote-Abschnitte nur aus dem Speicher.	Kritzel reads OneNote sections only from storage.
+„{}“ ist kein lesbarer OneNote-Abschnitt: {}	“{}” is not a readable OneNote section: {}
+Bild ohne Daten	Image without data
+Link auf Datei oder OneNote-Seite (als Text übernommen)	Link to a file or OneNote page (taken over as text)
+Die Seite gibt es in diesem Heft nicht mehr.	The page no longer exists in this notebook.
+Den Hintergrund einer Endlosfläche stellst du in den Zeicheneinstellungen ein.	You set the background of an endless canvas in the drawing settings.
+Ungültiger Linienabstand.	Invalid line spacing.
+Ungültiges Seitenformat.	Invalid page format.
+Die Papierfarbe einer Endlosfläche steht in den Endlos-Einstellungen.	The paper color of an endless canvas is in the endless settings.
+Die Vorlage braucht einen Namen.	The template needs a name.
+Eine Endlosfläche lässt sich nicht als Seitenvorlage speichern.	An endless canvas cannot be saved as a page template.
+Seite ist kein Objekt.	The page is not an object.
+Vorlage ist kein Objekt.	The template is not an object.
+Vorlage ohne Namen.	Template without a name.
+Vorlage ohne gültige Breite.	Template without a valid width.
+Vorlage ohne gültige Höhe.	Template without a valid height.
+In diesem Heft können keine Papierseiten angelegt werden.	Paper pages cannot be created in this notebook.
+Höchstens {} eigene Paletten.	At most {} own palettes.
+Keine Farben gefunden. Erwartet wird eine GIMP-Palette (.gpl), wie Xournal++ sie verwendet.	No colors found. A GIMP palette (.gpl) as used by Xournal++ is expected.
+Diese Palette gibt es nicht.	This palette does not exist.
+Mathe und Technik	Math and engineering
+Häuschengrösse	Square size
+Liniert eng	Narrow ruled
+Liniert weit	Wide ruled
+Mittellänge	Midline
+Karo mit Rand	Squared with margin
+„{}“ hat kein berechnetes Muster.	“{}” has no computed pattern.
+PDF kann nicht gelesen werden: {}	The PDF cannot be read: {}
+PDF enthält keine gültigen Seiten.	The PDF contains no valid pages.
+PDF-Seite nicht gefunden.	PDF page not found.
+Ungültiger Ausschnitt.	Invalid clip.
+PDF-Seite konnte nicht als Bild gespeichert werden: {}	The PDF page could not be saved as an image: {}
+Ungültige PDF-Seitengrösse.	Invalid PDF page size.
+Ungültiger PDF-Ausschnitt.	Invalid PDF clip.
+Der PDF-Ausschnitt ist zu klein.	The PDF clip is too small.
+Der PDF-Ausschnitt konnte nicht gerendert werden.	The PDF clip could not be rendered.
+Im PDF-Ausschnitt ist kein sichtbarer Inhalt.	There is no visible content in the PDF clip.
+Endlosflächen gehen als Bild.	Endless canvases go out as images.
+Seiten mit PDF-Hintergrund gehen als Bild.	Pages with a PDF background go out as images.
+Die PDF ist verschlüsselt; Kritzel kann nicht in sie schreiben.	The PDF is encrypted; Kritzel cannot write into it.
+Vektor-Export gilt nur für Papierseiten ohne PDF-Hintergrund.	Vector export works only for paper pages without a PDF background.
+Der PDF-Katalog fehlt.	The PDF catalog is missing.
+Eine PDF-Seite ist kein eigenes Objekt.	A PDF page is not its own object.
+Der Querverweis der PDF ist nicht lesbar.	The cross-reference of the PDF is not readable.
+Eine PDF-Seite lässt sich nicht lesen.	A PDF page cannot be read.
+Der PDF-Katalog lässt sich nicht lesen.	The PDF catalog cannot be read.
+Ungültige Stiftart oder Stärke im Favoriten-Set.	Invalid pen type or width in the favorites set.
+Unbekanntes Favoriten-Set.	Unknown favorites set.
+Favoriten konnten nicht gelesen werden: {}	Favorites could not be read: {}
+Die Datei ist zu gross für einen Stiftlook.	The file is too large for a pen look.
+Das ist keine gültige Stiftlook-Datei.	This is not a valid pen look file.
+Das ist keine Stiftlook-Datei von Kritzel.	This is not a Kritzel pen look file.
+Die Datei stammt aus einer neueren Version von Kritzel.	The file comes from a newer version of Kritzel.
+Die Datei hat keine Versionsangabe.	The file has no version.
+Die Datei enthält keine Stifte.	The file contains no pens.
+Zu viele Stifte: höchstens {} sind erlaubt.	Too many pens: at most {} are allowed.
+Stift {}: ungültiger Eintrag.	Pen {}: invalid entry.
+Stift {}: unbekannte Stiftart.	Pen {}: unknown pen type.
+Stift {}: ungültige Farbe.	Pen {}: invalid color.
+Stift {}: ungültige Stärke.	Pen {}: invalid width.
+Textmarker pastell	Pastel highlighter
+Es muss mindestens ein Stift-Set geben.	There must be at least one pen set.
+Höchstens {} Stift-Sets sind möglich.	At most {} pen sets are possible.
+Stift-Sets mit fehlender oder doppelter Kennung.	Pen sets with a missing or duplicate ID.
+Ungültige Stifte im Set „{}“.	Invalid pens in the set “{}”.
+Unbekannte Vorlage.	Unknown template.
+Das letzte Stift-Set bleibt.	The last pen set stays.
+Stift-Sets konnten nicht gelesen werden: {}	Pen sets could not be read: {}
+Stift ↔ Radierer	Pen ↔ eraser
+Nächster gespeicherter Stift	Next saved pen
+Vorheriger gespeicherter Stift	Previous saved pen
+Ausschnitt (Rahmen ziehen, kopieren)	Clip (drag a frame, copy)
+Lineal ein/aus	Ruler on/off
+Auswahl kopieren	Copy selection
+Schnelle Notiz (nur in der Übersicht)	Quick note (only in the overview)
+Füllhalter	Fountain pen
+Breite einpassen	Fit to width
+Originalgrösse	Real size
+Eine Seite	One page
+quer	landscape
+hoch	portrait
+Ungültige Auswahl-Transformation.	Invalid selection transform.
+Ungültiger Textrahmen.	Invalid text frame.
+Transformation ergibt einen ungültigen Rahmen.	The transform results in an invalid frame.
+Ungültige Strichstärke.	Invalid stroke width.
+Ungültige Strichart.	Invalid stroke style.
+Einstellungsänderung ist kein Objekt.	The settings change is not an object.
+Ungültige Einstellungen.	Invalid settings.
+Ungültige Einstellung: {}	Invalid setting: {}
+Ungültige Position für die Formvorschau.	Invalid position for the shape preview.
+Ungültige Zusatzdatei: {}	Invalid side file: {}
+Die Zusatzdatei enthält kein JSON-Objekt.	The side file contains no JSON object.
+Diese Dateiversion kann noch nicht bearbeitet werden.	This file version cannot be edited yet.
+Die Seitenliste ist beschädigt und wird nicht überschrieben.	The page list is damaged and is not overwritten.
+Ungültige Zusatzdatei.	Invalid side file.
+Ungültige Seitenliste.	Invalid page list.
+Ungültige Form-Kontrollpunkte.	Invalid shape control points.
+Ungültiger bewegter Linienpunkt.	Invalid moved line point.
+Die Form ist zu gross zum Einrasten.	The shape is too large to snap.
+Ungültiger Fangradius.	Invalid snap radius.
+Ungültige Form.	Invalid shape.
+Ungültige Heft-, Seiten- oder Quellenkennung	Invalid notebook, page or source ID
+Ungültiger Pfad im Archiv	Invalid path in the archive
+doc.json ist zu gross	doc.json is too large
+doc.json fehlt oder ist defekt (auch keine lesbare .bak)	doc.json is missing or broken (and no readable .bak)
+Dokumentdatei ist keine reguläre Datei	The document file is not a regular file
+Symbolische Links werden nicht ins Heft übernommen	Symbolic links are not taken into the notebook
+Ungültiger Dokumentpfad	Invalid document path
+Dateiname ist kein UTF-8	The file name is not UTF-8
+Zielarchiv darf nicht im Dokumentordner liegen	The target archive must not be in the document folder
+Staging-Ordner muss leer und ein echtes Verzeichnis sein	The staging folder must be empty and a real directory
+Symbolischer Link im Archiv	Symbolic link in the archive
+Datei und Verzeichnis kollidieren im Archiv	File and directory collide in the archive
+Ungültiger Archivpfad	Invalid archive path
+Ungültige Strichpunkte.	Invalid stroke points.
+Ungültige Strichpunkte oder Punktabstände.	Invalid stroke points or point spacing.
+Strich kann nicht weiter verdichtet werden.	The stroke cannot be compressed any further.
+Ungültige Vereinfachungsparameter.	Invalid simplification parameters.
+Für die Seitenkennung sind bereits Abdeckungsdaten vorhanden.	Cover data already exists for this page ID.
+Keine freie Kennung für die Abdeckung.	No free ID for the cover.
+Ungültige oder doppelte Abdeckung.	Invalid or duplicate cover.
+Beschädigte Abdeckungsliste.	Damaged cover list.
+Ungültige Abdeckung.	Invalid cover.
+Ordner _data anlegen	Create folder _data
+Löschwünsche abarbeiten (Hefte, übrig gebliebene PDFs)	Process deletion requests (notebooks, leftover PDFs)
+Hefte laden, die nur beim Anbieter liegen	Download notebooks that are only at the provider
+Neue PDFs vom PC übernehmen	Take over new PDFs from the PC
+PDFs aus verknüpften Ordnern als Notizen übernehmen	Take over PDFs from linked folders as notes
+Lokale Hefte abgleichen (`sync_plan`, bis zu drei gleichzeitig)	Sync local notebooks (`sync_plan`, up to three at once)
+PDF-Namen mit Konfliktsymbol nachziehen	Update PDF names with the conflict symbol
+Gelöschte Ordner beim Anbieter entfernen	Remove deleted folders at the provider
+Cloud-Sicherung (wöchentlich)	Cloud backup (weekly)
+Papierkorb vom PC, Ordnerfarben, Bausteine, Kategorien, Bibliotheksinfo	Trash from the PC, folder colors, snippets, categories, library info
+{} PDF vom PC übernommen	{} PDF taken over from the PC
+{} Konflikt(e) als Kopie gesichert	{} conflict(s) saved as a copy
+alles aktuell	everything up to date
+{} Konfliktkopie(n) in OneDrive ignoriert (in OneDrive löschen)	{} conflict copy(ies) in OneDrive ignored (delete them in OneDrive)
+Konfliktkopie in OneDrive gefunden und ignoriert: {}	Conflict copy found in OneDrive and ignored: {}
+{} in OneDrive ist nicht lesbar und wurde nicht überschrieben	{} in OneDrive is not readable and was not overwritten
+Ohne Titel	Untitled
+Das Heft wurde inzwischen auch auf dem PC geändert. Bitte das Heft schliessen und abgleichen (Konflikt-Kopie wird gesichert).	The notebook has also been changed on the PC in the meantime. Please close the notebook and sync (a conflict copy is kept).
+Fernfassung: nur Zeitstempel anders, Inhalt gleich (kein Konflikt)	Remote version: only the timestamp differs, same content (no conflict)
+Fernfassung geändert, alter Eintrag ohne Hash (Inhalt unklar)	Remote version changed, old entry without hash (content unclear)
+sync_state.json ist kein Objekt.	sync_state.json is not an object.
+Eingefügte Aufgabe nicht gefunden.	Inserted task not found.
+Die Aufgabe ist kein Bild.	The task is not an image.
+Mit Serifen	Serif
+PDF-Text markieren	Select PDF text
+{} Heft(e) fertig{} · nach {}	{} notebook(s) done{} · to {}
+{} Heft(e) in {} s angelegt{}	{} notebook(s) created in {} s{}
+, {} nicht lesbar	, {} unreadable
+Import angehalten	Import stopped
+Anhalten	Stop
+Letztes Signal: {}	Last signal: {}
+Vektor	Vector
+Kritzel: Systemablage gelesen: {}	Kritzel: system clipboard read: {}
+Java-Helfer fehlt.	Java helper missing.
+Weitere Werkzeuge einklappen	Collapse more tools
+Weitere Werkzeuge ausklappen	Expand more tools
+Gespeicherte Stifte	Saved pens
+Bausteine (eigene Symbole)	Snippets (own symbols)
+Nur ausgeklappt anzeigen	Show only when expanded
+Bearbeiten …	Edit …
+Seitenleiste einklappen	Collapse sidebar
+Ganzer Strich	Whole stroke
+Handschrift ausrichten	Straighten handwriting
+Vorschlag {}°	Suggestion {}°
+Ohne · {}	Without · {}
+Kategorie …	Category …
+Baustein umbenennen	Rename snippet
+Ohne Kategorie	Without category
+Lesezeichen setzen	Set bookmark
+Meine Lesezeichen	My bookmarks
+Freistellen fehlgeschlagen.	Removing the background failed.
+Freistellen abgebrochen.	Removing the background was cancelled.
+Eigene Ziffern	Own digits
+Schritt 	Step
+Weisser Hintergrund	White background
+Kurve ziehen beendet	Curve dragging ended
+Werte ablesen beendet	Reading values ended
+Doppelte Unterstreichung	Double underline
+Gleich (=): zwei Striche untereinander	Equals (=): two strokes one below the other
+Gleichpfeil (⇒)	Implies arrow (⇒)
+Lernmodus beenden	End study mode
+Lernmodus starten	Start study mode
+Hintergrund …	Background …
+Hintergrund entfernen	Remove background
+Hintergrund zeigen	Show background
+Weitere Vorlagen …	More templates …
+Cornell, Noten, mm …	Cornell, music, mm …
+Eigene Vorlagen	Own templates
+Verarbeitung des Ausschnitts wurde beendet.	Processing the clip was stopped.
+Weissen Hintergrund freistellen	Remove white background
+Set {}	Set {}
+Umbenennen …	Rename …
+Neues Set	New set
+Bildschirmausschnitt …	Screen clip …
+Weitere …	More …
+Kommentare anzeigen	Show comments
+Inhalt anzeigen	Show content
+Aa {}	Aa {}
+Hintergrund {}	Background {}
+Weitere Stifte	More pens
+Weitere Befehle	More commands
+Strichart wechseln	Switch stroke style
+Kurve ziehen	Drag curve
+Werte ablesen	Read values
+Nur lesen	Read only
+Anderer Ort …	Other location …
+Ohne Hintergrund	Without background
+Fett, kursiv, unterstrichen, durchgestrichen	Bold, italic, underline, strikethrough
+Fett (Strg+B)	Bold (Ctrl+B)
+Kursiv (Strg+I)	Italic (Ctrl+I)
+Unterstrichen (Strg+U)	Underline (Ctrl+U)
+Ebene tiefer (Tab)	Level down (Tab)
+Adresse (http, https, mailto)	Address (http, https, mailto)
+Ausgaberahmen …	Output frames …
+Ohne Endung; .pdf kommt dazu.	Without extension; .pdf is added.
+Aktuelle ({})	Current ({})
+Dateiauswahl wurde beendet.	The file picker was closed.
+Archiviert · nur ansehen	Archived · view only
+Neues Notizbuch	New notebook
+Anlegen fehlgeschlagen: {}	Creating failed: {}
+Ausschnitt unlesbar: {}	Clip unreadable: {}
+Abgleich pausiert	Sync paused
+Abgleich …	Syncing …
+Abgleich {}/{}	Sync {}/{}
+Kritzel · Rust-Webvorschau	Kritzel · Rust web preview
+Adaptive Vorhersage bis {} ms (F7 weniger, F8 mehr)	Adaptive prediction up to {} ms (F7 less, F8 more)
+Download fehlgeschlagen: {}	Download failed: {}
+Neues Endlosheft	New endless notebook
+Neuer Unterordner	New subfolder
+Neuer Unterordner …	New subfolder …
+Auswahl beenden	End selection
+Oberste Ebene	Top level
+Korrigierte Kopie anlegen	Create corrected copy
+Diese Fassung behalten	Keep this version
+Original behalten	Keep original
+Beide behalten	Keep both
+Papierkorb leeren	Empty trash
+Markierung entfernt, beide Fassungen bleiben.	Mark removed, both versions stay.
+Duplizieren fehlgeschlagen: {}	Duplicating failed: {}
+Hintergrund des Hefts	Notebook background
+Abstand: {} mm	Spacing: {} mm
+Neuer Unterordner (optional)	New subfolder (optional)
+Grundfarbe: {}	Base color: {}
+Nextcloud-Client · {}{}	Nextcloud client · {}{}
+Ablageordner hat keinen Fachordner.	The storage folder has no subject folder.
+Lokale Kopie anlegen: {}	Create local copy: {}
+Abgleich unerwartet beendet	Sync ended unexpectedly
+Laden: {}	Loading: {}
+Laden „{}“	Loading “{}”
+Download abgebrochen: {}	Download cancelled: {}
+Hochladen (Teil)	Uploading (part)
+Hochladen (Zusammensetzen)	Uploading (assembling)
+Gruppe {} (Unterordner)	Group {} (subfolder)
+Code anfordern: {}	Requesting code: {}
+Code angefordert: HTTP {}	Code requested: HTTP {}
+Antwort ohne Zugriffszeichen	Answer without access token
+Angemeldet, Konto lesen: {}	Signed in, reading account: {}
+Anmeldung abgebrochen: HTTP {} {}	Sign-in cancelled: HTTP {} {}
+Anmeldung beim Start: {}	Sign-in at startup: {}
+Anmeldung erneuern	Renew sign-in
+Konto lesen	Read account
+Weiterleitung ohne Ziel	Redirect without target
+Papierkorb: {}	Trash: {}
+Ordnermarkierung: {}	Folder mark: {}
+Upload starten	Start upload
+Upload-Sitzung ohne Adresse	Upload session without address
+Bausteine: {}	Snippets: {}
+Nachfragen ohne Netz, neuer Versuch: {}	Polling without network, retrying: {}
+Nextcloud: Nachfragen ohne Netz, neuer Versuch: {}	Nextcloud: polling without network, retrying: {}
+Code kopiert.	Code copied.
+Adresse, z. B. cloud.example.org	Address, e.g. cloud.example.org
+Letzter Abgleich: {}	Last sync: {}
+Jetzt abgleichen	Sync now
+Einzelne Abschnitte	Single sections
+OneNote (.one, .onetoc2)	OneNote (.one, .onetoc2)
+OneNote-Abschnitt (.one)	OneNote section (.one)
+OneNote-Abschnitte (.one) hierher ziehen	Drag OneNote sections (.one) here
+Wohin?	Where to?
+Wayland Tablet · eigener Eingabethread	Wayland tablet · own input thread
+Browser Pointer Events	Browser pointer events
+Windows Pointer + native Historie/QPC	Windows pointer + native history/QPC
+Direktleser: {}	Direct reader: {}
+Raw HID: WCOM4A00, Report 20, zwei Seitentasten	Raw HID: WCOM4A00, report 20, two side buttons
+Raw HID: Pen-Deskriptor ohne lesbare Usage 0x5A	Raw HID: pen descriptor without readable usage 0x5A
+Raw HID: Achsengrenzen fehlen. KRITZEL_HID_AXES kann sie vorgeben.	Raw HID: axis limits missing. KRITZEL_HID_AXES can set them.
+Windows Raw HID · WCOM4A00	Windows raw HID · WCOM4A00
+Windows Raw HID · Stifttasten	Windows raw HID · pen buttons
+Ink lab · Aufnahme	Ink lab · recording
+Ausschnitt abgebrochen.	Clip cancelled.
+Antippen: nochmal zeigen	Tap: show again
+Dezent: langsam etwas breiter, Tintenpunkt am Anfang	Subtle: slowly a bit wider, ink dot at the start
+Freies Endlosheft	Free endless notebook
+Seitentaste 1	Side button 1
+Seitentaste 2	Side button 2
+Angelerntes Signal	Learned signal
+Belegung entfernen	Remove assignment
+Taste anlernen	Learn button
+Doppelklick Taste 1	Double click button 1
+Doppelklick Taste 2	Double click button 2
+Bleibt an (Umschalter)	Stays on (toggle)
+Ohne Reissen	Without tearing
+Vorhandene Felder behalten ihre Schrift.	Existing boxes keep their font.
+Radiert Textfelder	Erases text boxes
+Schloss an gesperrten Objekten immer zeigen	Always show a lock on locked objects
+Ablagen verwalten …	Manage storages …
+Fehler melden	Report a bug
+Eigene Paletten	Own palettes
+Stiftlooks gespeichert: {}	Pen looks saved: {}
+Palette gespeichert: {}	Palette saved: {}
+Export fehlgeschlagen: {}	Export failed: {}
+Unerwartetes Bildformat.	Unexpected image format.
+Abdeckungsvorschau fehlt.	Cover preview missing.
+Unbekannte Papiervorlage „{}“.	Unknown paper template “{}”.
+Doppelte Rahmenkennung.	Duplicate frame ID.
+Ton +	Tone +
+Ton −	Tone −
+Spalte {}	Column {}
+Aufstrich Winkel	upstroke angle
+Endhaken falsch	end hook wrong
+Runde Klammern	Parentheses
+Eckige Klammern	Square brackets
+Geschweifte Klammern	Curly braces
+Anmeldung starten	Start sign-in
+Antwort ohne Anmeldeadresse	Answer without sign-in address
+Antwort ohne Nachfrage-Adresse	Answer without polling address
+Antwort ohne Nachfrage-Zeichen	Answer without polling token
+Konto lesen: unerwartete Antwort (HTTP {})	Reading account: unexpected answer (HTTP {})
+Konto lesen: HTTP {}	Reading account: HTTP {}
+Konto lesen: {}	Reading account: {}
+Eintrag ohne Kennung	Entry without ID
+Antwort ohne Liste	Answer without list
+Anhang ohne Daten	Attachment without data
+Tinte bleibt bearbeitbar	Ink stays editable
+Mehr dazu: 	More about it:
+Anderer Abschnitt	Other section
+Kommentare – {}	Comments – {}
+Zuletzt benutztes Werkzeug	Last used tool
+Auswahl ausschneiden	Cut selection
+Doppelte Seitenkennung	Duplicate page ID
+Doppelter Archivpfad	Duplicate archive path
+Wartende Fehlerberichte hochladen	Upload waiting error reports
+Zeitpunkt des letzten Abgleichs merken	Remember the time of the last sync
+Ohne Serifen	Sans serif
+# Single words (buttons, card titles)
+Abmelden	Sign out
+Absturzprotokoll	Crash log
+Aktion	Action
+Aktiv	Active
+Anlegen	Create
+Anmelden	Sign in
+Anordnung	Layout
+Anzeige	Display
+App-Standard	App default
+Archiv	Archive
+Archivieren	Archive
+Art	Type
+Aufdecken	Reveal
+Ausgabe	Output
+Ausgaberahmen	Output frames
+Ausrichtung	Alignment
+Ausschneiden	Cut
+Auswahl	Selection
+Baustein	Snippet
+Bearbeiten	Edit
+Beenden	Exit
+Behalten	Keep
+Bereich	Range
+Bilder	Images
+Bildsynchronisierung	Frame sync
+Browserspeicher	Browser storage
+Bruchstriche	Fraction bars
+Danach	Afterwards
+Darstellung	Appearance
+Dateiname	File name
+Datum	Date
+Dezent	Subtle
+Diagnose	Diagnostics
+Dicke	Thickness
+Dicker	Thicker
+Dokumentformat	Document format
+Doppeltipp	Double tap
+Duplizieren	Duplicate
+Durchgestrichen	Strikethrough
+Durchgezogen	Solid
+Ebene	Level
+Endlosblatt	Endless canvas
+Endlosheft	Endless notebook
+Entf	Del
+Entfernen	Remove
+Entsperren	Unlock
+Erstellen	Create
+Excel-Mappe	Excel workbook
+Fachordner	Subject folder
+Fangradius	Snap radius
+Farbpalette	Color palette
+Farbschema	Color scheme
+Favorit	Favorite
+Flach	Flat
+Form	Shape
+Gestrichelt	Dashed
+Grossbuchstaben	Uppercase
+Haftnotiz	Sticky note
+Handwerkzeug	Hand tool
+Hervorheben	Highlight
+Hilfsgitter	Grid lines
+Hintergrund	Background
+Hochladen	Upload
+Inhalt	Content
+Klassisch	Classic
+Kleinbuchstaben	Lowercase
+Kleiner	Smaller
+Kombination	Combination
+Kommentare	Comments
+Kommentieren	Comment
+Konfliktkopie	Conflict copy
+Korrigieren	Correct
+Leicht	Light
+Leistungsanzeige	Performance display
+Lernmodus	Study mode
+Lesezeichen	Bookmarks
+Links	Left
+Markerband	Marker tape
+Maus	Mouse
+Mehr	More
+Mitte	Center
+Mittel	Medium
+Modus	Mode
+Ordnerfarbe	Folder color
+Papierfarbe	Paper color
+Papierkorb	Trash
+Papierseiten	Paper pages
+Pfeile	Arrows
+Rahmenfarbe	Border color
+Raster	Grid
+Rechts	Right
+Schatten	Shadow
+Schlicht	Plain
+Schnellste	Fastest
+Schreibhilfen	Writing aids
+Schriftart	Font
+Scrollen	Scroll
+Seitenaufteilung	Page split
+Seitenformat	Page format
+Seitenhintergrund	Page background
+Seitenleiste	Sidebar
+Seitentaste	Side button
+Seitenvorlage	Page template
+Sperren	Lock
+Springen	Jump
+Standard	Default
+Standardfarbe	Default color
+Stark	Strong
+Stifteffekte	Pen effects
+Stiften	pens
+Stiftlooks	Pen looks
+Stiftspitze	Pen tip
+Stifttasten	Pen buttons
+Stiftvorhersage	Pen prediction
+Stil	Style
+Strich-Punkt	Dash-dot
+Stufe	Level
+Suchbegriff	Search term
+Tabellenblatt	Worksheet
+Textfelder	Text boxes
+Umbenennen	Rename
+Verkleinern	Shrink
+Verschieben	Move
+Verwenden	Use
+Verwerfen	Discard
+Vorhersagezeit	Prediction time
+Washi-Tape	Washi tape
+Werte	Values
+Wiederherstellen	Restore
+Wurzeln	Roots
+Zahlen	Numbers
+Ziehen	Drag
+Zuklappen	Collapse
+Zuweisen	Assign
+Zwischenablage	Clipboard
+Weiss	White
+Creme	Cream
+Hellgrau	Light gray
+Himmelblau	Sky blue
+Schiefer	Slate
+Schwarz	Black
+Blau	Blue
+Gelb	Yellow
+Rot	Red
+Violett	Violet
+Grau	Gray
+Grund	Base
+Heller	Lighter
+Dunkler	Darker
+Notizbuch	Notebook
+Messung	Measurement
+Wurzel	Root
+Summenzeichen	Sum sign
+Produktzeichen	Product sign
+Ringintegral	Contour integral
+Betragsstriche	Absolute value bars
+Anmeldung	Sign-in
+Aufgaben	Tasks
+Korrigiert	Corrected
+Striche	Strokes
+Textfeld	Text box
+Tabellen	Tables
+Diagramme	Charts
+Anhang	Attachment
+Wert	Value
+Wald	Forest
+Meer	Sea
+Herbst	Autumn
+Sonnenuntergang	Sunset
+Pastell	Pastel
+Erde	Earth
+Graustufen	Grayscale
+Eigene	Custom
+Einfach	Simple
+Musik	Music
+Zeilenabstand	Line spacing
+Punktabstand	Dot spacing
+Checkliste	Checklist
+Schreiblinien	Handwriting lines
+Punktraster	Dot grid
+Millimeterpapier	Graph paper
+Isometrisch	Isometric
+Notenlinien	Music staff
+Linienabstand	Line spacing
+Gitarrentabulatur	Guitar tablature
+Saitenabstand	String spacing
+Entwurf	Draft
+Kalligrafiefeder	Calligraphy pen
+Schule	School
+Schreibmaschine	Typewriter
+Handschrift	Handwriting
+Bausteine	Snippets
+Jedes Fach ist ein Ordner, z. B. Mathe. Kritzel legt seine Hefte darin im Unterordner „{}“ ab; PDFs und andere Unterlagen bleiben, wo sie sind.	Every subject is a folder, e.g. Math. Kritzel keeps its notebooks in the subfolder “{}” inside it; PDFs and other documents stay where they are.
+Wähle das Fach, z. B. Physik 2. Kritzel legt eine Kopie des ganzen Ordners (auch PDFs) auf dieses Gerät und gleicht sie ab; die Hefte liegen darin im Unterordner wie am PC.	Choose the subject, e.g. Physics 2. Kritzel puts a copy of the whole folder (PDFs too) on this device and keeps it in sync; the notebooks are in the subfolder, as on the PC.
+Dieser Ordner ist auf diesem Gerät schon über den Nextcloud-Client da ({}). Dann besser den lokalen Ordner als Fach verknüpfen, sonst liegt er doppelt hier.	This folder is already on this device through the Nextcloud client ({}). Better link the local folder as a subject, otherwise it is here twice.
+Lokalen Ordner verknüpfen	Link local folder
+Handschrift, PDF-Ausdrucke, Bilder, Text, Links und Excel-Tabellen werden zu normalen, bearbeitbaren Kritzel-Inhalten. Die OneNote-Dateien bleiben unverändert.	Handwriting, PDF printouts, images, text, links and Excel tables become normal, editable Kritzel content. The OneNote files stay unchanged.
+Was importieren?	What to import?
+OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf.	OneNote stores printouts at only 96 dpi. If the PDF is in the section, Kritzel redraws the pages as sharp as a PDF import. Without the check mark it is faster, but the pages are blurry.
+Bibliothek {}	Library {}
+Jede OneNote-Seite wird ein Endlosheft. Hat ein Abschnitt mehrere Seiten, kommen sie in einen Ordner mit seinem Namen.	Every OneNote page becomes an endless notebook. If a section has several pages, they go into a folder with its name.
+Importieren	Import
+Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen die Regel kritzel-desktop/tools/70-kritzel-stift.rules.	Wacom pen: {} is not readable ({}). The pen buttons and the shortest pen path need the rule kritzel-desktop/tools/70-kritzel-stift.rules.
+{} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Ordner“, nicht in der Bibliothek	{} · real subfolders, visible in the file manager and under “Open alongside › Folder”, not in the library
+Für dieses Bild ist kein Original gespeichert. Umschalten lässt sich der Hintergrund nur bei PDF-Ausschnitten, die seit dem 09.11.2026 eingefügt wurden.	No original is stored for this image. The background can only be switched for PDF clips inserted since 9 Nov 2026.
+optional, z. B. Physik 2	optional, e.g. Physics 2

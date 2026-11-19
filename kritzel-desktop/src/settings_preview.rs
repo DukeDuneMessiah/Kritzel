@@ -419,7 +419,7 @@ pub(crate) fn animated(ui: &mut egui::Ui, th: &Theme, anim: Anim) {
     p.text(
         rect.left_bottom() + vec2(12.0, -10.0),
         Align2::LEFT_BOTTOM,
-        caption,
+        crate::i18n::tx(caption),
         font(11.5, W::Medium),
         th.muted,
     );
@@ -739,7 +739,7 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
             p.text(
                 finger - vec2(0.0, 26.0),
                 Align2::CENTER_CENTER,
-                "Finger",
+                crate::i18n::t("Finger"),
                 font(11.0, W::Semi),
                 th.muted,
             );

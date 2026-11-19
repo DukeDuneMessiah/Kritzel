@@ -464,11 +464,11 @@ impl Split {
                 name_right = pill.left() - 6.0;
                 let resp = ui
                     .interact(pill, ui.scope_id().with("pdf_read_only"), Sense::click())
-                    .on_hover_text(if ed.read_only {
+                    .on_hover_text(crate::i18n::t(if ed.read_only {
                         "Schreibgeschützt: nur ansehen, Text markieren und Ausschnitte kopieren. Klicken zum Beschriften."
                     } else {
                         "Schreibschutz einschalten: der Stift verschiebt dann nur, Ausschnitt und Text markieren gehen weiter."
-                    });
+                    }));
                 let on = ed.read_only;
                 let fill = if on {
                     th.acc
@@ -495,7 +495,7 @@ impl Split {
                 p.text(
                     pos2(pill.left() + 30.0, pill.center().y),
                     egui::Align2::LEFT_CENTER,
-                    if on { "Nur lesen" } else { "Bearbeiten" },
+                    crate::i18n::t(if on { "Nur lesen" } else { "Bearbeiten" }),
                     font(12.5, W::Semi),
                     ink,
                 );
@@ -515,7 +515,7 @@ impl Split {
                 (
                     path.file_name()
                         .map_or_else(|| "PDF".into(), |n| n.to_string_lossy().into_owned()),
-                    Some(if ed.read_only {
+                    Some(crate::i18n::t(if ed.read_only {
                         "Schreibgeschützt · ansehen, markieren, ausschneiden"
                     } else if ed.dirty {
                         "Notizen werden in diese PDF gespeichert"
@@ -523,7 +523,7 @@ impl Split {
                         "Notizen sind in dieser PDF gespeichert"
                     } else {
                         "Nur ansehen · es wird nichts gespeichert"
-                    }),
+                    })),
                 )
             }
             None => (ed.file.meta.title.clone(), None),

@@ -392,6 +392,8 @@ struct App {
     tab_synced: Option<PathBuf>,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
+    /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
+    tab_drag: Option<String>,
     icons: icons::Icons,
     pen: PenInput,
     toast: Option<(String, Instant)>,
@@ -565,7 +567,10 @@ impl App {
     }
 
     fn build(mut cfg: Config, pen: PenInput, arg: Option<PathBuf>) -> Self {
-        i18n::set(i18n::from_setting(&cfg.settings.language));
+        // Tests run in parallel and read German texts: there only an explicitly chosen language applies.
+        if !cfg!(test) || !cfg.settings.language.is_empty() {
+            i18n::set(i18n::from_setting(&cfg.settings.language));
+        }
         #[cfg(target_arch = "wasm32")]
         {
             cfg.root = Some(PathBuf::from("browser"));
@@ -638,6 +643,7 @@ impl App {
             tab_group: String::new(),
             tab_synced: None,
             tab_edit: None,
+            tab_drag: None,
             icons: Default::default(),
             pen,
             toast: None,
@@ -2570,7 +2576,7 @@ impl eframe::App for App {
             p.text(
                 r.left_center() + vec2(8.0, 0.0),
                 Align2::LEFT_CENTER,
-                txt,
+                crate::i18n::tx(&txt),
                 egui::FontId::monospace(12.0),
                 Color32::WHITE,
             );

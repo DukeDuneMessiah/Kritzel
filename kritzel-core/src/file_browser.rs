@@ -55,7 +55,7 @@ pub fn size_text(bytes: u64) -> String {
     if kb < 1024.0 {
         format!("{} KB", kb.ceil().max(1.0) as u64)
     } else {
-        format!("{:.1} MB", kb / 1024.0).replace('.', ",")
+        crate::locale::decimal(&format!("{:.1} MB", kb / 1024.0))
     }
 }
 
@@ -67,7 +67,7 @@ pub fn entries(raw: Vec<RawEntry>, data: Option<&Path>) -> Vec<Entry> {
         .filter_map(|e| {
             let name = e.path.file_name()?.to_string_lossy().into_owned();
             let kind = classify(&name, e.is_dir)?;
-            let date = e.modified.map(crate::library::date_de).unwrap_or_default();
+            let date = e.modified.map(crate::locale::date).unwrap_or_default();
             let with_date = |text: String| {
                 if date.is_empty() {
                     text

@@ -1019,7 +1019,7 @@ impl Editor {
             p.text(
                 pos2(rect.left() + 35.0, cy),
                 Align2::LEFT_CENTER,
-                info.label,
+                crate::i18n::tx(info.label),
                 font(12.5, W::Medium),
                 fg,
             );
@@ -1248,7 +1248,7 @@ impl Editor {
                 p.text(
                     pos2(paper.right() + 6.0, rect.center().y),
                     Align2::LEFT_CENTER,
-                    label,
+                    crate::i18n::tx(label),
                     font(12.0, W::Medium),
                     fg,
                 );
@@ -1701,7 +1701,7 @@ impl Editor {
         ui.painter().text(
             pos2(dot.x + 6.5 + 7.0, cy),
             Align2::LEFT_CENTER,
-            text,
+            crate::i18n::tx(&text),
             font(12.5, W::Semi),
             th.ink,
         );
@@ -1833,7 +1833,7 @@ impl Editor {
                     p.text(
                         pos2(r.center().x, r.bottom() - 8.0),
                         Align2::CENTER_CENTER,
-                        label,
+                        crate::i18n::tx(label),
                         font(10.5, if on { W::Semi } else { W::Medium }),
                         if on { th.ink } else { th.muted },
                     );

@@ -196,6 +196,22 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **New app icon and settings gear**: `kritzel-desktop/assets/icon.svg` (also Android launcher and browser favicon), a gear with
   even teeth instead of the jagged star.
 
+- **German and English**: every interface text runs through `kritzel-desktop/src/i18n.rs` (catalog
+  `kritzel-desktop/i18n/en.tsv`, setting "Sprache · Language", default the system language). `english_ui_check` renders
+  the app in English and lists drawn German texts; every README recording does the same per scene (`german.txt`).
+  Numbers and dates follow the language too (`kritzel_core::locale`: `0.5` and `3 Nov 2025` in English).
+- **Math mode: the fraction bar covers the whole numerator.** A bar drawn under a numerator written with gaps ("x² + 1")
+  covers every group under it, and it grows when a taller digit is written on the same base line ("x²+1" after "x²").
+  The settings preview and the README show the real order: bar, denominator, longer numerator, equals, root, underline.
+- **README recordings as a tool**: `tools/readme/record.sh` records all scenes anonymously (empty config folder and home,
+  made-up notebooks) in 16:9 and builds the GIFs; new scenes include the ribbon, PDF side by side with the clip tool,
+  Excel tables with charts, math mode, study mode, OneNote import and the Nextcloud sign-in.
+- **Tabs can be reordered** (OneNote view): press a notebook tab and drag it; the order is stored per notebook ID
+  (`library::tab_order`, setting `tabOrder`), new notebooks appear at the end.
+- **Bug: ink vanished when panning right after writing.** A short two-finger nudge counted as the two-finger tap
+  (undo), and a cancel of a finger or of the pen threw away a running pen stroke. Now a tap requires an unmoved view and
+  fingers lifted together, a foreign cancel leaves the pen stroke alone, and a cancelled pen stroke is kept.
+
 ## Corrections and limits from the feedback
 
 - Early suggestions with horizontal pen scrolling or restoring old shape styles are obsolete.

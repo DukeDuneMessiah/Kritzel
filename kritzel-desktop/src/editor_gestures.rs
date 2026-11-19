@@ -31,6 +31,9 @@ impl Editor {
                     center,
                     travel: delta.length() + extra,
                     delta,
+                    offset: self.offset,
+                    zoom: self.zoom,
+                    ended: None,
                 });
             }
             (Some((n, center, delta, extra)), Some(mut t)) => {
@@ -38,9 +41,19 @@ impl Editor {
                 t.travel += delta.length() + extra;
                 t.delta += delta;
                 t.center = center;
+                t.ended = None;
                 self.finger_track = Some(t);
             }
-            (None, Some(t)) => {
+            (None, Some(mut t)) => {
+                // One finger may still be down (lifted at slightly different times): wait for it, and count its
+                // movement too. A finger that keeps panning makes it a pan.
+                let (touching, moved) = ui.input(|i| (i.any_touches(), i.pointer.delta().length()));
+                if touching {
+                    t.ended.get_or_insert(now);
+                    t.travel += moved;
+                    self.finger_track = Some(t);
+                    return;
+                }
                 self.finger_track = None;
                 let (dx, dy) = (t.delta.x, t.delta.y);
                 if self.finger_clipboard
@@ -57,13 +70,17 @@ impl Editor {
                         self.pending_toast = Some(error);
                     }
                 } else if self.finger_undo
-                    && now - t.start < 0.35
-                    && t.travel < 16.0
                     && self.object_touch.is_none()
                     && self.shape_touch.is_none()
                     && self.pointer.pinch.is_none()
+                    && let Some(fingers) = finger_tap(
+                        &t,
+                        now,
+                        (self.offset - t.offset).length(),
+                        self.zoom - t.zoom,
+                    )
                 {
-                    match t.fingers {
+                    match fingers {
                         2 => self.active_mut().do_undo(),
                         3 => self.active_mut().do_redo(),
                         _ => {}
@@ -188,6 +205,21 @@ impl Editor {
             self.append_element(element);
         }
     }
+}
+
+/// Was a gesture with several fingers a tap (undo/redo)? Only if it was short, the fingers hardly moved, the view
+/// neither moved nor zoomed, and the last finger lifted right after the others. Returns the number of fingers.
+pub(super) fn finger_tap(
+    t: &FingerTrack,
+    now: f64,
+    view_moved: f32,
+    zoom_changed: f32,
+) -> Option<usize> {
+    let short = now - t.start < 0.3;
+    let still = t.travel < 10.0;
+    let view_still = view_moved < 1.0 && zoom_changed.abs() < 1e-4;
+    let together = t.ended.is_none_or(|ended| now - ended < 0.12);
+    (short && still && view_still && together).then_some(t.fingers)
 }
 
 impl Editor {
@@ -614,5 +646,121 @@ mod tests {
         assert_eq!(ed.undo.len(), 1);
         ed.pen_action("ERASER", Some(false)).unwrap();
         assert_eq!(ed.elements().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod finger_tap_tests {
+    use super::*;
+
+    fn track(start: f64, travel: f32, ended: Option<f64>) -> FingerTrack {
+        FingerTrack {
+            start,
+            fingers: 2,
+            center: Pos2::ZERO,
+            travel,
+            delta: Vec2::ZERO,
+            offset: Vec2::ZERO,
+            zoom: 1.0,
+            ended,
+        }
+    }
+
+    #[test]
+    fn a_short_nudge_that_moves_the_view_never_undoes() {
+        // A real tap: short, still, view unchanged, both fingers up together.
+        assert_eq!(finger_tap(&track(0.0, 2.0, None), 0.15, 0.0, 0.0), Some(2));
+        // Bug 2026-11-19: a short pan of a few points with two fingers undid the last stroke.
+        assert_eq!(
+            finger_tap(&track(0.0, 8.0, None), 0.2, 8.0, 0.0),
+            None,
+            "view moved"
+        );
+        assert_eq!(
+            finger_tap(&track(0.0, 2.0, None), 0.2, 0.0, 0.02),
+            None,
+            "zoomed"
+        );
+        // One finger lifted early and the other kept going.
+        assert_eq!(
+            finger_tap(&track(0.0, 2.0, Some(0.1)), 0.4, 0.0, 0.0),
+            None,
+            "too long"
+        );
+        assert_eq!(
+            finger_tap(&track(0.0, 2.0, Some(0.1)), 0.28, 0.0, 0.0),
+            None,
+            "lifted apart"
+        );
+        assert_eq!(
+            finger_tap(&track(0.0, 12.0, None), 0.2, 0.0, 0.0),
+            None,
+            "fingers moved"
+        );
+        assert_eq!(
+            finger_tap(&track(0.0, 2.0, None), 0.5, 0.0, 0.0),
+            None,
+            "held too long"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::super::test_util::{editor_with, frame_with, pen, touch};
+    use super::*;
+    use crate::pen::Phase;
+
+    fn strokes(ed: &Editor) -> usize {
+        ed.elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Stroke(_)))
+            .count()
+    }
+
+    /// Bug 2026-11-19: written ink sometimes vanished when the view was moved right after writing.
+    #[test]
+    fn a_cancel_never_throws_away_written_pen_ink() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        let line: Vec<Pos2> = (0..12)
+            .map(|i| pos2(100.0 + i as f32 * 8.0, 200.0))
+            .collect();
+        frame_with(&mut ed, &ctx, vec![], vec![pen(Phase::Down, line[0])]);
+        for p in &line[1..6] {
+            frame_with(&mut ed, &ctx, vec![], vec![pen(Phase::Move, *p)]);
+        }
+        // A finger is cancelled (palm, second hand) in the middle of the stroke: the stroke goes on.
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![touch(Phase::Cancel, pos2(f32::NAN, 0.0), 0.0)],
+        );
+        assert!(ed.live.is_some(), "pen stroke keeps running");
+        for p in &line[6..] {
+            frame_with(&mut ed, &ctx, vec![], vec![pen(Phase::Move, *p)]);
+        }
+        // The pen leaves without a lift event: what was written stays.
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![pen(Phase::Cancel, *line.last().unwrap())],
+        );
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.live.is_none());
+        assert_eq!(strokes(&ed), 1, "stroke kept");
+        // A finger cancel without a running pen stroke changes nothing.
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![touch(Phase::Cancel, pos2(f32::NAN, 0.0), 0.0)],
+        );
+        assert_eq!(strokes(&ed), 1);
     }
 }

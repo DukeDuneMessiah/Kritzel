@@ -96,7 +96,7 @@ impl Editor {
         p.text(
             pos2(r.left() + 18.0 + 22.0 + 8.0, r.center().y),
             Align2::LEFT_CENTER,
-            label,
+            crate::i18n::tx(label),
             font(15.0, W::Semi),
             fg,
         );

@@ -174,7 +174,7 @@ impl Editor {
             return false;
         }
         let galley = ui.painter().layout_no_wrap(
-            "Aufgabe hinzufügen".to_owned(),
+            crate::i18n::t("Aufgabe hinzufügen").to_owned(),
             font(15.0, W::Semi),
             th.onacc,
         );
@@ -316,7 +316,7 @@ impl TaskPicker {
                 ui.painter().text(
                     row.left_top() + vec2(20.0, 38.0),
                     egui::Align2::LEFT_TOP,
-                    sub,
+                    crate::i18n::tx(&sub),
                     font(13.0, W::Medium),
                     th.muted,
                 );

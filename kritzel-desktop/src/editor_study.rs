@@ -326,11 +326,11 @@ impl Editor {
                                 } else {
                                     ui.add_space(6.0);
                                     ui.label(
-                                        egui::RichText::new(if total == 0 {
+                                        egui::RichText::new(crate::i18n::trs(if total == 0 {
                                             "Keine Abdeckung\nauf dieser Seite".to_string()
                                         } else {
                                             format!("{open} von {total}\naufgedeckt")
-                                        })
+                                        }))
                                         .font(font(12.5, W::Medium))
                                         .color(th.acc),
                                     );
@@ -750,7 +750,7 @@ pub(super) fn bar_item(
     ui.painter().text(
         r.center_bottom() - vec2(0.0, 8.0),
         Align2::CENTER_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(11.0, W::Medium),
         col,
     );

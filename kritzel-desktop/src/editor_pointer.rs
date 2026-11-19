@@ -918,7 +918,7 @@ pub(super) fn menu_caption(ui: &mut Ui, th: &Theme, text: &str) {
     ui.painter().text(
         pos2(r.left() + 10.0, r.center().y + 1.0),
         Align2::LEFT_CENTER,
-        text,
+        crate::i18n::tx(text),
         font(11.0, W::Medium),
         th.muted,
     );
@@ -1026,7 +1026,7 @@ pub(super) fn menu_row(
     ui.painter().text(
         pos2(r.left() + 40.0, r.center().y),
         Align2::LEFT_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(13.0, W::Medium),
         fg,
     );
@@ -1034,7 +1034,7 @@ pub(super) fn menu_row(
         ui.painter().text(
             pos2(r.right() - 10.0, r.center().y),
             Align2::RIGHT_CENTER,
-            hint,
+            crate::i18n::tx(hint),
             font(11.5, W::Regular),
             th.muted,
         );

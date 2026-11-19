@@ -161,6 +161,18 @@ impl OneDrive {
         self.message.clear();
     }
 
+    /// Opens the sign-in window with Nextcloud chosen (README recording, without a stored account).
+    #[cfg(test)]
+    pub(crate) fn show_nextcloud_choice(&mut self) {
+        self.loaded = true;
+        self.open = true;
+        self.choice = Provider::Nextcloud;
+        self.nc_server = "cloud.example.org".into();
+        if self.nc_root.is_empty() {
+            self.nc_root = nc::DEFAULT_ROOT.to_owned();
+        }
+    }
+
     /// Name of the connected provider for hints in the library (`None`: not connected).
     pub fn provider_name(&mut self) -> Option<&'static str> {
         self.ensure_loaded();

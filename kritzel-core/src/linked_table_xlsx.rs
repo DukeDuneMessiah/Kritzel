@@ -314,7 +314,7 @@ fn epoch(date1904: bool) -> i64 {
     }
 }
 
-/// Number as in a German spreadsheet: decimal comma, without rounding noise.
+/// Number as in a spreadsheet, without rounding noise; decimal comma in German (`locale`).
 fn show_number(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         return format!("{}", value as i64);
@@ -325,7 +325,7 @@ fn show_number(value: f64) -> String {
     if text == "-0" {
         return "0".into();
     }
-    text.replace('.', ",")
+    crate::locale::decimal(text)
 }
 
 /// Parses an entered number (`2,5`, `1.234,5`, `2.5`, `-3`). `None` for text.

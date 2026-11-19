@@ -134,14 +134,14 @@ impl Picker {
         ui.painter().text(
             pos2(area.left(), area.top() + 14.0),
             Align2::LEFT_CENTER,
-            "Daneben öffnen",
+            crate::i18n::t("Daneben öffnen"),
             font(19.0, W::Semi),
             th.ink,
         );
         ui.painter().text(
             pos2(area.left(), area.top() + 36.0),
             Align2::LEFT_CENTER,
-            "Ein Heft oder eine Datei für die rechte Seite",
+            crate::i18n::t("Ein Heft oder eine Datei für die rechte Seite"),
             font(12.5, W::Regular),
             th.muted,
         );
@@ -328,7 +328,7 @@ impl Picker {
                     if doc.meta.modified > 0 {
                         detail.push_str(&format!(
                             " · {}",
-                            crate::library::date_de(doc.meta.modified)
+                            kritzel_core::locale::date(doc.meta.modified)
                         ));
                     }
                     let tint = crate::notebook_tabs::notebook_color(&doc.meta);
@@ -403,7 +403,7 @@ impl Picker {
         ui.painter().text(
             browse.center(),
             Align2::CENTER_CENTER,
-            "Anderer Ort …",
+            crate::i18n::t("Anderer Ort …"),
             font(13.0, W::Medium),
             if busy { th.muted } else { th.ink },
         );
@@ -545,7 +545,7 @@ impl Picker {
                         ui.painter().text(
                             b.center(),
                             Align2::CENTER_CENTER,
-                            "Als Heft übernehmen",
+                            crate::i18n::t("Als Heft übernehmen"),
                             font(12.5, W::Medium),
                             th.ink,
                         );

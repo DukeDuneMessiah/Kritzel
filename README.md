@@ -12,42 +12,56 @@
 ![Linux](https://img.shields.io/badge/Linux-native%20%C2%B7%20Wayland-0A60EE?logo=linux&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-tablet-16934F?logo=android&logoColor=white)
 ![Browser](https://img.shields.io/badge/Browser-WebAssembly-6A2FD0?logo=webassembly&logoColor=white)
+![English and German](https://img.shields.io/badge/UI-English%20%C2%B7%20Deutsch-555)
 
-<img src="docs/media/hero.gif" width="860" alt="Writing the solution of an exercise sheet in Kritzel: highlighter, blue ink, red check mark">
+<img src="docs/media/hero.gif" width="860" alt="A tour through Kritzel: writing on a PDF problem set, a mind map on an endless canvas, an Excel table with a live chart, math that tidies itself up, then all four side by side">
 
 </div>
 
 Kritzel is a pen-first note app for laptops with a pen, convertibles and tablets. Open the exercise sheet as a PDF and write
 the solution right onto it, keep your lecture notes on lined or squared pages, plan the semester on an endless canvas — and
 the stroke appears under the pen as fast as the hardware allows. No account, no cloud lock-in: your notebooks are files in a
-folder you choose.
+folder you choose, synced with your own Nextcloud or OneDrive if you like.
 
-> The app speaks German (Deutsch); the code and documentation are in English.
+## The best of OneNote and GoodNotes
 
-## Why Kritzel
-
-| | |
-|---|---|
-| ✍️ **Feels like paper** | The stroke is drawn in the same screen frame in which the pen moves: direct ink layer, stroke prediction, no WebView. Speed has priority over every other feature ([performance rules](docs/stift-latenz/PERFORMANCE_RULES.md)). |
-| 📄 **PDFs stay PDFs** | Open a script or exercise sheet directly — no import copy. Your notes are stored inside the same PDF, so every PDF viewer shows them, and Kritzel can edit them again later. |
-| 🗂️ **Organized like your studies** | Subjects with their own folders (e.g. `Mathe/`), notebooks as tabs, tab groups, page sidebar, bookmarks, search. |
-| 🔁 **Coming from OneNote?** | The **OneNote importer** brings sections and whole notebooks along: ink stays editable, printouts become sharp PDF pages, tables become linked tables, attachments come with them. |
-| ☁️ **Your files, your sync** | Sync via any folder (Nextcloud, OneDrive, Syncthing clients) or directly with OneDrive and Nextcloud. Conflicts are merged per stroke, not per file. |
-| 💻 **Laptop and tablet** | Native on Windows and Linux (Wayland tablets included), as the Android tablet app, and as the same app in the browser (WebAssembly) — the way onto the iPad until a native iPad app exists (not tested on the iPad yet). |
-
-## Three kinds of notebooks
-
-<img src="docs/media/modes.gif" width="860" alt="Switching tabs between a squared notebook, an endless mind map and a PDF exercise sheet">
-
-| 📒 Pages | ♾️ Endless canvas | 📄 PDF |
+| From OneNote | From GoodNotes | Only in Kritzel |
 |---|---|---|
-| Lined, squared, dotted and 13 more paper templates, A4/A5, portrait or landscape. Flip page by page or scroll through the whole notebook. | Unlimited space in every direction — mind maps, derivations that don't fit on a page, sticky notes, linked Excel tables with charts. | Open a PDF directly or take it over as a notebook. Highlighter goes *behind* the text, ink on top. |
+| Notebooks as tabs, a ribbon with Draw · Insert · Page · Study | Real pages: lined, squared, dotted, A4/A5, flip or scroll | **Speed first:** the stroke under the pen, measured on every change |
+| Endless canvas for mind maps and long derivations | PDFs to write on, highlighter *behind* the text | **PDFs stay PDFs** — your notes go into the same file |
+| Excel and CSV tables right on the page, with charts | Floating pen bar and a calm, full-screen page | **Files in your folder**, synced with Nextcloud or OneDrive |
+| **OneNote importer** for sections and whole notebooks | Study mode: tape over the answers | Math mode, print frames for the endless canvas, Linux and Wayland |
 
-Start any of them from the library — including **OneNote import**:
+## Two views — pick yours
 
-<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote import">
+The **OneNote view** keeps every notebook one click away as a tab, with a ribbon on top. The **classic view** gives the
+page more room with floating bars, like GoodNotes. Switch any time in the settings.
+
+<img src="docs/media/views.gif" width="860" alt="The same notebook in the OneNote view with tabs and ribbon, then in the classic view with floating bars">
+
+Everything sits where you would look for it — pens and shapes under *Draw*, PDFs, images, tables, charts, screen clips and
+the OneNote import under *Insert*, paper and templates under *Page*, the tape under *Study*:
+
+<img src="docs/media/ribbon.gif" width="860" alt="Clicking through the ribbon sections Draw, Insert, Page and Study">
+
+## Pages, OneNote page, endless canvas or PDF
+
+<img src="docs/media/modes.gif" width="860" alt="Squared pages scrolling by, a OneNote-style page that stays pinned to the top left when zooming out, an endless mind map zooming out and moving in every direction, a PDF problem set">
+
+| 📒 Pages | 🗒️ OneNote page | ♾️ Endless canvas | 📄 PDF |
+|---|---|---|---|
+| Lined, squared, dotted, Cornell, music staff and more paper templates, A4/A5, portrait or landscape. Flip page by page or scroll through the whole notebook. | Starts at the top left and grows to the right and down as you write — with a firm edge, exactly like a OneNote page. | Room in every direction — mind maps, derivations that don't fit on a page, sticky notes, linked Excel tables with charts. Zoom out for the big picture. | Open a PDF directly or take it over as a notebook. Highlighter goes *behind* the text, ink on top. |
+
+An endless notebook is a OneNote page or a free canvas — chosen once in the settings or per notebook under *Page*.
 
 ## Showcase
+
+### PDF side by side — clip what you need
+
+Open the problem set or the lecture slides next to your notes. Drag a frame over the PDF with the **clip tool** (also on a
+pen button) and paste the part into your notes — with a transparent background, ready to be solved right underneath.
+
+<img src="docs/media/split-clip.gif" width="860" alt="Problem set PDF opened next to the notes, a frame drawn over problem 2, pasted into the notes and solved by hand">
 
 ### Select PDF text with the mouse, write with the pen
 
@@ -55,6 +69,27 @@ Drag the mouse over the text of a PDF and it is selected and copied, like in a P
 writing. Comment the selection with one click.
 
 <img src="docs/media/pdf-text.gif" width="860" alt="Mouse selects a sentence of the PDF, the text is copied and can be commented">
+
+### Excel, CSV and charts on the page
+
+Drop an `.xlsx` or `.csv` onto the page: it becomes a live table. Edit a cell right there — the file is updated and every
+chart made from it redraws. Line, column, point and pie charts, also on the endless canvas.
+
+<img src="docs/media/tables.gif" width="860" alt="A lab table on an endless canvas; a missing value is typed in and the line chart extends">
+
+### Math mode
+
+Write naturally; Kritzel tidies up as you go: a crooked fraction bar turns straight as soon as the denominator is there
+and **grows with the numerator**, two strokes become an equals sign, a root sign wraps around what is under it, and a double
+underline marks the result.
+
+<img src="docs/media/math.gif" width="860" alt="Writing x²+1 over 2x: the crooked bar straightens and grows, then an equals sign, a root around x and a double underline get tidied">
+
+### Study mode
+
+Cover the answers with tape, quiz yourself, and reveal them one by one, page by page or all at once.
+
+<img src="docs/media/study.gif" width="860" alt="Green tape over the solutions of an exercise, then revealed">
 
 ### Print the endless canvas the smart way
 
@@ -64,25 +99,58 @@ your handwriting; empty pages are left out. Drag frames, resize them at the corn
 
 <img src="docs/media/print-preview.gif" width="860" alt="Print preview of an endless mind map with A4 portrait, landscape, real size and one page">
 
-### Full view
+### Full view, dark or light
 
-Hide everything but the page — the pens float at the top edge, Esc brings the ribbon back. In full screen the frame can even
-bypass the compositor, so the ink gets faster still.
+Hide everything but the page — the pens float at the top edge, Esc brings the ribbon back. Late-night study session or bright
+lecture hall: dark, light or follow the system.
 
 <img src="docs/media/full-view.gif" width="860" alt="Full view: header and ribbon disappear, a floating pen bar remains">
-
-### Dark or light
-
-Late-night study session or bright lecture hall: switch between dark and light (or follow the system) in the settings.
 
 <img src="docs/media/theme.gif" width="860" alt="The same page fading between dark and light theme">
 
 ### Settings that show what they do
 
 Pick the color scheme and the layout from pictures; writing aids like *draw and hold*, math mode, smoothing and pen
-prediction play a short preview of what they change.
+prediction play a short preview of what they change. Kritzel speaks **English and German** and follows your system.
 
 <img src="docs/media/settings.gif" width="860" alt="Settings: switching dark and light from picture tiles, animated previews of the writing aids">
+
+## Coming from OneNote?
+
+The **OneNote importer** takes single sections (`.one`) or whole notebook folders: handwriting stays editable ink, printouts
+become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
+groups become folders. Your OneNote files stay untouched.
+
+<img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">
+
+Start it from the library's *New* menu, next to notebooks, endless notebooks, templates and PDFs:
+
+<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote import">
+
+## Your files, your cloud
+
+- **Nextcloud** built in: sign in through the browser (also with your university account and two-factor), Kritzel gets its
+  own app password that you can revoke at any time. Or point a subject at a folder your Nextcloud client already syncs.
+- **OneDrive** built in, or any sync client (Nextcloud, OneDrive, Syncthing) on a plain folder.
+- Conflicts are merged **per stroke**, not per file: write on the laptop and the tablet, both versions survive.
+- Every notebook is a file (`.kritzel`, an open ZIP with JSON pages); export to PDF as vectors or images.
+
+<img src="docs/media/cloud.png" width="760" alt="Backup and cloud window with OneDrive and Nextcloud, Nextcloud chosen, address and folder">
+
+## Built for speed
+
+A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treats latency as the most important feature:
+
+- **The stroke is drawn in the frame in which the pen moves** — own ink layer, raw pen input (Wayland tablet protocol,
+  Windows Ink with its native point history), no WebView, no Electron.
+- **No waiting for the display by default:** frames go out immediately (a tear-free mode is one setting away).
+- **Nothing blocks while you write:** saving, PDF rendering and sync run in the background, never between two strokes.
+- **Work per frame does not grow with the notebook:** nothing in the pen path depends on how many pages or strokes there
+  are — a rule every change is checked against.
+- **Optional stroke prediction**, trained on real pen recordings, covers the last few milliseconds.
+- **Measured, not guessed:** while writing, the app needs a fraction of a millisecond of CPU per frame (`app_write_bench`,
+  median). Every change is benchmarked before it goes in, and a feature that slows the stroke counts as a bug
+  ([performance rules](docs/stift-latenz/PERFORMANCE_RULES.md)).
 
 ## Everything else
 
@@ -90,21 +158,18 @@ prediction play a short preview of what they change.
 - Fountain pen, ballpoint, pencil, brush, calligraphy nib, colored pencil and highlighter, with pressure; pen sets and palettes
   (GIMP/Xournal++ `.gpl` import).
 - *Draw and hold* turns a rough circle, arrow or rectangle into a clean shape; ruler; snapping to lines and corners.
-- Math mode: handwritten fraction bars, roots and double underlines become tidy math.
 - Text boxes (also in a handwriting font), lists, links; comments with margin cards — like in Word.
 - Lasso with a context bar: move, scale, rotate, straighten handwriting, copy between notebooks.
 
 **Studying**
-- Study mode: cover answers with tape and reveal them page by page or all at once.
-- Insert tasks from an exercise sheet, clip parts of PDFs (with transparent background), extract PDF text.
+- Insert tasks from an exercise sheet, clip parts of PDFs, extract PDF text.
 - Screen clip from any other program (lecture slides in the browser, a video …) straight into the notebook — also on a pen
   button.
-- Second notebook or PDF side by side.
+- Bookmarks, search, tab groups per subject, notebooks as tabs that you sort by dragging.
 
-**Files and sync**
-- Own open format `.kritzel` (ZIP with JSON pages); export as vector or image PDF.
+**Files**
 - Notes on a PDF are written into the same file as an incremental update; untouched PDFs stay byte for byte unchanged.
-- Folder sync, OneDrive and Nextcloud (WebDAV) built in; per-element three-way merge instead of conflict copies.
+- Subjects as folders on your disk (e.g. `Math/`), with the notebooks in a subfolder next to your PDFs.
 
 ## Get Kritzel
 
@@ -138,11 +203,11 @@ Kritzel is **one Rust codebase**: a shared core (`kritzel-core`: format, geometr
 | Folder | Contents |
 |---|---|
 | `kritzel-core/` | Rust core without UI: format `.kritzel` v1, geometry, selection, clip, merge/conflicts, sync rules (OneDrive, Nextcloud), PDF, print frames, pen prediction |
-| `kritzel-desktop/` | Shared UI `kritzel_ui`: native app (`src/main.rs`), browser host (`src/web.rs`, `web/`), Android host. Patched `winit`, `egui-wgpu`, `octotablet` under `vendor/` |
+| `kritzel-desktop/` | Shared UI `kritzel_ui`: native app (`src/main.rs`), browser host (`src/web.rs`, `web/`), Android host; English catalog in `i18n/en.tsv`. Patched `winit`, `egui-wgpu`, `octotablet` under `vendor/` |
 | `kritzel-android/` | Android app: launcher for the shared UI, APK build without Gradle |
 | `kritzel-ffi/` | UniFFI bindings of the core for Kotlin and Swift (iOS prepared) |
 | `docs/` | Documentation; README pictures in `docs/media/` |
-| `tools/`, `trainingsdaten/` | Measurement and training tools; recordings stay local |
+| `tools/`, `trainingsdaten/` | Measurement, training and README recording tools; pen recordings stay local |
 | `claude/` | Example notebooks for every visible feature (`beispiele/`) |
 
 ```bash
@@ -150,9 +215,8 @@ cargo test -p kritzel-core && cargo test -p kritzel-desktop
 cargo clippy -p kritzel-core -p kritzel-ffi -p kritzel-desktop --all-targets -- -D warnings
 ```
 
-The pictures and animations in this README are recorded from the real app without a window
-(`cargo test -p kritzel-desktop --lib readme_media -- --ignored --test-threads=1`, then
-`tools/readme/make_media.sh`); all notebooks in them are made up.
+The pictures and animations in this README are recorded from the real app without a window, with made-up notebooks and an
+empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/README.md)).
 
 **Documentation:** [architecture](ARCHITECTURE.md) · [Android](docs/ANDROID.md) ·
 [platform differences](docs/PLATFORM_DIFFERENCES.md) · [feature wishes](docs/FEATURE_WISHES.md) ·

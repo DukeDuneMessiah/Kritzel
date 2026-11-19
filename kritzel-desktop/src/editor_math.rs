@@ -58,47 +58,49 @@ pub(crate) fn math_demo() -> &'static (Vec<Element>, Vec<Element>) {
             .expect("Strich")
         };
         let ink = super::handwriting::ink;
-        let mut strokes: Vec<Element> = Vec::new();
-        strokes.extend(ink("zaehler", "x² + 1", 100.0, 222.0, 22.0, BLUE));
-        strokes.extend(ink("nenner", "2x", 116.0, 292.0, 22.0, BLUE));
+        // Order as a hand writes it, so that every rule shows: numerator "x²", a crooked bar, denominator "2x" (the
+        // bar straightens), "+1" after the numerator (the bar grows with it), equals sign, "x" with a root sign around
+        // it (the root wraps it), double underline below.
+        // Spacing as on paper: numerator and denominator a few points above and below the bar.
+        let numerator = ink("zaehler", "x²+1", 100.0, 238.0, 22.0, BLUE);
+        let first = super::handwriting::script("x²", 100.0, 238.0, 22.0).len();
+        let mut strokes: Vec<Element> = numerator[..first].to_vec();
         strokes.push(stroke(
             "bruch",
-            &[(88.0, 250.0), (130.0, 246.0), (186.0, 239.0)],
+            &[(92.0, 248.0), (112.0, 246.5), (136.0, 244.5)],
         ));
-        strokes.push(stroke("gleich1", &[(202.0, 247.0), (224.0, 244.0)]));
-        strokes.push(stroke("gleich2", &[(203.0, 259.0), (226.0, 257.0)]));
-        // Root as in the example notebook (shape of a real hand stroke), larger, around "x".
-        let k = 1.6;
-        let (ox, oy) = (240.0, 226.0);
-        let at = |x: f64, y: f64| (ox + (x - 109.8) * k, oy + (y - 431.7) * k);
-        strokes.extend(ink(
-            "radikand",
-            "x",
-            (ox + (128.0 - 109.8) * k) as f32,
-            274.0,
-            18.0,
-            BLUE,
-        ));
+        strokes.extend(ink("nenner", "2x", 104.0, 270.0, 22.0, BLUE));
+        strokes.extend(numerator[first..].iter().cloned().map(|mut e| {
+            if let Element::Stroke(s) = &mut e {
+                s.id = s.id.replace("zaehler", "zaehler2");
+            }
+            e
+        }));
+        strokes.push(stroke("gleich1", &[(206.0, 243.0), (228.0, 241.5)]));
+        strokes.push(stroke("gleich2", &[(207.0, 253.0), (230.0, 252.0)]));
+        // "x" first, then the root sign around it in one stroke: short tick, down into the V, up to the overbar,
+        // along it and a small drop at the end.
+        strokes.extend(ink("radikand", "x", 266.0, 254.0, 22.0, BLUE));
         strokes.push(stroke(
             "wurzel",
             &[
-                at(109.8, 441.7),
-                at(118.0, 439.9),
-                at(116.5, 447.4),
-                at(121.0, 431.7),
-                at(124.6, 432.0),
-                at(142.0, 433.2),
-                at(141.2, 439.3),
+                (250.0, 248.5),
+                (253.5, 246.0),
+                (258.5, 256.0),
+                (263.5, 236.5),
+                (278.0, 237.5),
+                (293.0, 236.5),
+                (293.5, 240.5),
             ],
         ));
         // Result double underlined: two crooked lines directly below the root.
         strokes.push(stroke(
             "unter1",
-            &[(236.0, 287.0), (270.0, 289.0), (306.0, 286.5)],
+            &[(250.0, 261.0), (266.0, 263.0), (283.0, 260.5)],
         ));
         strokes.push(stroke(
             "unter2",
-            &[(239.0, 294.5), (272.0, 296.5), (309.0, 295.0)],
+            &[(251.0, 267.5), (268.0, 269.5), (285.0, 268.0)],
         ));
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "mathe-vorschau", "pages": [{"id": "p", "w": 600, "h": 800, "tpl": "BLANK"}]

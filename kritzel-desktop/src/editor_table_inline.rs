@@ -647,7 +647,7 @@ impl Editor {
                     painter.text(
                         rect.left_center() + vec2(2.0, 0.0),
                         egui::Align2::LEFT_CENTER,
-                        label,
+                        crate::i18n::tx(label),
                         egui::FontId::proportional(12.0),
                         th.muted,
                     );
@@ -663,7 +663,7 @@ impl Editor {
                     painter.text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        kind.label(),
+                        crate::i18n::tx(kind.label()),
                         egui::FontId::proportional(12.5),
                         th.ink,
                     );

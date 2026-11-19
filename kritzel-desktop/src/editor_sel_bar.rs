@@ -810,7 +810,7 @@ impl Editor {
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                label,
+                crate::i18n::tx(&label),
                 font(14.0, W::Semi),
                 lk.ink,
             );

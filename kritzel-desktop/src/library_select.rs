@@ -153,7 +153,7 @@ impl Library {
         ui.painter().text(
             pos2(left, cy),
             Align2::LEFT_CENTER,
-            format!("{count} ausgewählt"),
+            crate::i18n::trs(format!("{count} ausgewählt")),
             font(22.0, W::Semi),
             th.ink,
         );
@@ -391,7 +391,7 @@ impl Library {
                                     ui.painter().text(
                                         pos2(r.left() + 8.0, r.center().y),
                                         Align2::LEFT_CENTER,
-                                        title,
+                                        crate::i18n::tx(title),
                                         font(16.0, W::Regular),
                                         th.ink,
                                     );

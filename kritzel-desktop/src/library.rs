@@ -255,8 +255,9 @@ pub struct Library {
     pub preview_format: bool,
 }
 
-pub(crate) fn date_de(ms: i64) -> String {
-    kritzel_core::library::date_de(ms)
+/// Date in the UI language (`03.11.2025`, `3 Nov 2025`).
+pub(crate) fn date_shown(ms: i64) -> String {
+    kritzel_core::locale::date(ms)
 }
 
 fn parts(f: &str) -> Vec<&str> {
@@ -1164,7 +1165,7 @@ impl Library {
                     p.text(
                         badge.center(),
                         Align2::CENTER_CENTER,
-                        text,
+                        crate::i18n::tx(&text),
                         font(10.0, W::Semi),
                         Color32::WHITE,
                     );
@@ -1217,7 +1218,7 @@ impl Library {
             p.text(
                 pos2(right, cy - 7.0),
                 Align2::RIGHT_CENTER,
-                label,
+                crate::i18n::tx(&label),
                 font(12.0, W::Medium),
                 th.muted,
             );
@@ -1437,7 +1438,7 @@ impl Library {
         p.text(
             fr.left_center() + vec2(52.0, 0.0),
             Align2::LEFT_CENTER,
-            "Neu",
+            crate::i18n::t("Neu"),
             font(15.0, W::Semi),
             th.onacc,
         );
@@ -1559,7 +1560,7 @@ impl Library {
         p.text(
             qr.left_center() + vec2(46.0, 0.0),
             Align2::LEFT_CENTER,
-            "Schnelle Notiz",
+            crate::i18n::t("Schnelle Notiz"),
             font(15.0, W::Semi),
             th.ink,
         );
@@ -2499,7 +2500,7 @@ impl Library {
             p.text(
                 thumb.center() + vec2(0.0, 22.0),
                 Align2::CENTER_CENTER,
-                "Nur in der Nextcloud · antippen lädt",
+                crate::i18n::t("Nur in der Nextcloud · antippen lädt"),
                 font(12.0, W::Regular),
                 th.muted,
             );
@@ -2676,7 +2677,7 @@ impl Library {
             p.text(
                 pill.left_center() + vec2(26.0, 0.0),
                 Align2::LEFT_CENTER,
-                label,
+                crate::i18n::tx(&label),
                 font(12.0, W::Medium),
                 th.muted,
             );
@@ -2724,7 +2725,7 @@ impl Library {
         p.text(
             pos2(r.left() + 16.0, ty + 20.0),
             Align2::LEFT_TOP,
-            date_de(e.meta.modified),
+            date_shown(e.meta.modified),
             font(11.0, W::Medium),
             th.muted,
         );
@@ -2821,7 +2822,7 @@ impl Library {
             } else if e.meta.folder != self.folder {
                 e.meta.folder.clone()
             } else {
-                date_de(e.meta.modified)
+                date_shown(e.meta.modified)
             };
             compact_text(ui, th, row, &e.meta.title, &detail);
             let more =
@@ -3441,7 +3442,7 @@ fn header(ui: &mut Ui, th: &Theme, title: &str, top: f32) {
     ui.painter().text(
         pos2(r.left() + PAD, r.top() + 10.0),
         Align2::LEFT_CENTER,
-        title,
+        crate::i18n::tx(title),
         font(15.0, W::Semi),
         th.muted,
     );
@@ -3527,7 +3528,7 @@ pub fn pill(
     p.text(
         r.center(),
         Align2::CENTER_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(14.0, W::Semi),
         fg,
     );
@@ -3553,7 +3554,7 @@ fn chip(
     p.text(
         r.center(),
         Align2::CENTER_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(14.0, W::Medium),
         fg,
     );
@@ -3901,7 +3902,7 @@ fn fab_row(
     ui.painter().text(
         pos2(r.left() + 52.0, r.center().y),
         Align2::LEFT_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(15.0, W::Medium),
         th.ink,
     );

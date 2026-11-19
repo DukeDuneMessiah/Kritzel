@@ -248,7 +248,7 @@ pub fn palette_row(
     painter.text(
         pos2(rect.left() + 12.0, rect.top() + 13.0),
         Align2::LEFT_CENTER,
-        name,
+        crate::i18n::tx(name),
         font(13.0, if selected { W::Semi } else { W::Medium }),
         if selected { th.acc } else { th.ink },
     );
@@ -256,7 +256,7 @@ pub fn palette_row(
         painter.text(
             pos2(rect.left() + 12.0, rect.bottom() - 12.0),
             Align2::LEFT_CENTER,
-            "noch leer",
+            crate::i18n::t("noch leer"),
             font(11.0, W::Regular),
             th.muted,
         );

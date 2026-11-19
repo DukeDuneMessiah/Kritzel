@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the README pictures (docs/media/) from the frames that the `readme_media` tests record without a window:
-#   cargo test -p kritzel-desktop --lib readme_media -- --ignored --test-threads=1
+# Builds the README pictures (docs/media/) from the frames that the `readme_media` tests record without a window.
+# Usually called by tools/readme/record.sh (records first, anonymously); see tools/readme/README.md.
 #   tools/readme/make_media.sh            (needs ImageMagick 7: `magick`)
 # A scene with one frame becomes a PNG, otherwise an animated GIF (frame times from frames.txt, in 1/100 s).
 set -eu

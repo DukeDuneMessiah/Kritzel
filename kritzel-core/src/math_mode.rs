@@ -481,8 +481,17 @@ fn fit_bar(
             }
         }
     }
-    let x1 = up[0].min(dn[0]);
-    let x2 = up[1].max(dn[1]);
+    let mut x1 = up[0].min(dn[0]);
+    let mut x2 = up[1].max(dn[1]);
+    // A numerator or denominator written with spaces ("x² + 1") falls into several groups: the stroke covers every
+    // group whose middle lies under it, not only the pair with the largest overlap (user report 2026-11-19).
+    for c in ups.iter().chain(&dns) {
+        let middle = 0.5 * (c[0] + c[1]);
+        if middle >= bar[0] && middle <= bar[1] {
+            x1 = x1.min(c[0]);
+            x2 = x2.max(c[1]);
+        }
+    }
     let adjacent = up[2] <= 2.0 * up[3] + 6.0 && dn[2] <= 2.0 * dn[3] + 6.0;
     if check_over && len > (if adjacent { BAR_MAX_ADJ } else { BAR_MAX_OVER }) * (x2 - x1) {
         return None;
@@ -603,7 +612,9 @@ fn side_clusters(
         members.push(c);
         taken.insert(&c.id);
     }
-    let step = (0.8 * row_h).max(6.0);
+    // Symbols of one numerator are often a full letter height apart ("x² + 1"); a smaller step left the "1" outside
+    // and the bar did not grow with it (user report 2026-11-19).
+    let step = row_h.max(6.0);
     let mut l = members.iter().map(|m| m.l).fold(f32::MAX, f32::min);
     let mut r = members.iter().map(|m| m.r).fold(-f32::MAX, f32::max);
     let mut grew = true;
@@ -617,7 +628,11 @@ fn side_clusters(
             }
             // Neighbors that are clearly larger or sit lower/higher are another line (e.g. the
             // base line next to a small fraction in the exponent), not part of the numerator/denominator.
-            if c.b - c.t > 1.6 * first_h || (c.cy() - first.cy()).abs() > 0.5 * first_h {
+            // A taller digit or capital standing on the same base line ("x²+1") does belong to it.
+            let same_base = (c.b - first.b).abs() <= 0.3 * first_h && c.b - c.t <= 2.5 * first_h;
+            if !same_base
+                && (c.b - c.t > 1.6 * first_h || (c.cy() - first.cy()).abs() > 0.5 * first_h)
+            {
                 continue;
             }
             if c.l <= r + step && c.r >= l - step {
@@ -2126,6 +2141,49 @@ mod tests {
         let lone = bar("l", 105., 478., 263., &mut rnd);
         let (p, note) = process(&lone, std::slice::from_ref(&lone), &[], &[], &none());
         assert!(p.is_none() && note.unwrap().contains("weder oben noch unten"));
+    }
+
+    #[test]
+    fn a_bar_under_a_spaced_numerator_covers_all_of_it() {
+        let mut rnd = Rnd(9);
+        // "x  +  1" over "2x": three groups far apart above, one group below.
+        let ups = [(100., 140.), (200., 240.), (300., 330.)];
+        let mut all: Vec<Ink> = ups
+            .iter()
+            .enumerate()
+            .map(|(i, (l, r))| digit(&format!("n{i}"), *l, 200., *r, 247.))
+            .collect();
+        all.push(digit("d", 180., 318., 250., 376.));
+        let b = bar("bar", 92., 340., 263., &mut rnd);
+        all.push(b.clone());
+        let (plan, _) = process(&b, &all, &[], &[], &none());
+        let o = &plan.expect("Bruchstrich").outs[0];
+        let u = 14.2 / 60.0;
+        assert!(o.pts[0] / u <= 100.0, "links {}", o.pts[0] / u);
+        assert!(o.pts[2] / u >= 330.0, "rechts {}", o.pts[2] / u);
+    }
+
+    #[test]
+    fn the_bar_grows_with_a_taller_digit_on_the_same_base_line() {
+        let mut rnd = Rnd(11);
+        // "x" over "d", then a tall "1" next to the x on the same base line ("x+1" written later).
+        let x = digit("x", 100., 200., 140., 247.);
+        let d = digit("d", 100., 290., 150., 340.);
+        let b = bar("bar", 92., 150., 263., &mut rnd);
+        let (plan, _) = process(&b, &[x.clone(), d.clone(), b.clone()], &[], &[], &none());
+        let o = &plan.expect("Bruchstrich").outs[0];
+        let bars = [BarRef {
+            id: "bar".into(),
+            x1: o.pts[0],
+            y: o.pts[1],
+            x2: o.pts[2],
+        }];
+        let one = digit("one", 158., 160., 172., 247.);
+        let all = [x, d, one.clone()];
+        let (plan, _) = process(&one, &all, &bars, &[], &none());
+        let o = &plan.expect("Strich wächst mit").outs[0];
+        let u = 14.2 / 60.0;
+        assert!(o.pts[2] / u >= 172.0, "rechts {}", o.pts[2] / u);
     }
 
     /// Straight segments as a stroke (x, y, pressure), with slight jitter.

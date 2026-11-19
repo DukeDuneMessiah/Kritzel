@@ -61,7 +61,7 @@ impl Editor {
                             p.rect_filled(row, CornerRadius::same(10), th.surface2);
                         }
                         let galley = p.layout(
-                            name,
+                            crate::i18n::tx(&name),
                             font(14.5, if on { W::Semi } else { W::Medium }),
                             if on { th.acc } else { th.ink },
                             row.width() - 112.0,

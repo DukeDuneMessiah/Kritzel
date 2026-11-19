@@ -4,8 +4,8 @@
 //! `tools/readme/make_media.sh` turns them into GIFs. All content is invented for the pictures (a self-made exercise
 //! sheet as PDF, made-up notebooks); nothing personal.
 //!
-//! `cargo test -p kritzel-desktop --lib readme_media -- --ignored --test-threads=1`, frames under
-//! `target/readme-media/<scene>/`.
+//! `tools/readme/record.sh` (anonymous: empty config folder and home), frames under `target/readme-media/<scene>/`;
+//! details in `tools/readme/README.md`.
 
 use super::handwriting::{ink, script};
 use super::*;
@@ -14,9 +14,9 @@ use kritzel_core::model::Element;
 use std::io::Write as _;
 use std::path::PathBuf;
 
-/// Window in points and pixels per point: 1280 × 800 pixels.
+/// Window in points and pixels per point: 1280 × 720 pixels (16:9).
 const W: f32 = 1024.0;
-const H: f32 = 640.0;
+const H: f32 = 576.0;
 const PPP: f32 = 1.25;
 /// Display time of an ordinary frame in hundredths of a second (about 14 frames per second).
 const TICK: u32 = 7;
@@ -33,10 +33,21 @@ pub(super) struct Rec {
     last: Option<String>,
     /// Caption at the bottom of the picture (explains the scene).
     pub(super) caption: Option<String>,
+    /// Window size in points (16:9).
+    w: f32,
+    h: f32,
+    /// Texts on the recorded pictures that look German (report `german.txt` in the scene folder).
+    german: std::collections::BTreeSet<String>,
 }
 
 impl Rec {
     pub(super) fn new(scene: &str, app: crate::App) -> Self {
+        Self::sized(scene, app, W, H)
+    }
+
+    /// Larger window for tall dialogs (keep 16:9; the GIF is scaled to the same width anyway).
+    pub(super) fn sized(scene: &str, app: crate::App, w: f32, h: f32) -> Self {
+        crate::editor::PREDICT_MS.store(0, std::sync::atomic::Ordering::Relaxed);
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../target/readme-media")
             .join(scene);
@@ -54,6 +65,9 @@ impl Rec {
             t: 0.0,
             last: None,
             caption: None,
+            w,
+            h,
+            german: Default::default(),
         }
     }
 
@@ -63,7 +77,7 @@ impl Rec {
         let near = !samples.is_empty();
         self.app.pen.inject(samples, near);
         let mut raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(W, H))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(self.w, self.h))),
             time: Some(self.t),
             predicted_dt: TICK as f32 / 100.0,
             events,
@@ -76,6 +90,7 @@ impl Rec {
             .native_pixels_per_point = Some(PPP);
         let (app, frame) = (&mut self.app, &mut self.frame);
         let caption = self.caption.clone();
+        let (w, h) = (self.w, self.h);
         let mut output = self.ctx.run_ui(raw, |ui| {
             eframe::App::ui(app, ui, frame);
             if let Some(text) = caption.clone() {
@@ -90,7 +105,7 @@ impl Rec {
                 );
                 let pill = Rect::from_center_size(
                     // Above the message line of the app, which also sits at the bottom center.
-                    pos2(W / 2.0, H - 88.0),
+                    pos2(w / 2.0, h - 88.0),
                     galley.size() + vec2(28.0, 14.0),
                 );
                 painter.rect_filled(
@@ -113,8 +128,20 @@ impl Rec {
         if !shot {
             return;
         }
+        // The README is English: note every drawn text that still looks German.
+        let mut texts = Vec::new();
+        let shapes: Vec<egui::Shape> = output.shapes.iter().map(|c| c.shape.clone()).collect();
+        tests::collect_texts(&shapes, &mut texts);
+        // Umlauts and frequent German words, or a German catalog text drawn untranslated (the language is English
+        // here, so a translatable text differs from its translation).
+        let german = tests::regex_lite_german();
+        self.german.extend(
+            texts
+                .into_iter()
+                .filter(|text| german(text) || crate::i18n::tr(text) != text.as_str()),
+        );
         let jobs = self.ctx.tessellate(std::mem::take(&mut output.shapes), PPP);
-        let size = [(W * PPP) as u32, (H * PPP) as u32];
+        let size = [(self.w * PPP) as u32, (self.h * PPP) as u32];
         let gpu = crate::qa_render::gpu();
         let pixels =
             crate::gpu_capture::render(gpu, &jobs, size, PPP, eframe::wgpu::Color::BLACK).unwrap();
@@ -155,9 +182,26 @@ impl Rec {
         ed.view(rect).to_screen(x, y)
     }
 
+    /// Page point of the notebook opened on the right → window point.
+    pub(super) fn screen_right(&mut self, x: f32, y: f32) -> Pos2 {
+        let right = self
+            .ed()
+            .split
+            .editor
+            .as_deref_mut()
+            .expect("rechts geöffnet");
+        let rect = right.canvas_rect.expect("rechte Zeichenfläche");
+        right.view(rect).to_screen(x, y)
+    }
+
     /// Draw a stroke given in page points with the pen, `per_frame` points per recorded frame.
     pub(super) fn stroke(&mut self, page: &[(f32, f32)], per_frame: usize, pressure: f32) {
         let points: Vec<Pos2> = page.iter().map(|&(x, y)| self.screen(x, y)).collect();
+        self.pen_path(&points, per_frame, pressure);
+    }
+
+    /// Pen stroke along window points, `per_frame` points per recorded frame.
+    pub(super) fn pen_path(&mut self, points: &[Pos2], per_frame: usize, pressure: f32) {
         let last = points.len().saturating_sub(1);
         for (chunk_index, chunk) in points.chunks(per_frame.max(1)).enumerate() {
             let samples = chunk
@@ -203,6 +247,16 @@ impl Rec {
         }
     }
 
+    /// One recorded frame of pinch or Ctrl+wheel zoom by `factor` around the window point `at` (goes through the
+    /// editor's own zoom handling, including the OneNote edge).
+    pub(super) fn zoom_at(&mut self, at: Pos2, factor: f32) {
+        self.run(
+            Vec::new(),
+            vec![egui::Event::PointerMoved(at), egui::Event::Zoom(factor)],
+            true,
+        );
+    }
+
     /// Mouse click in window points (for buttons drawn by egui).
     pub(super) fn click(&mut self, pos: Pos2, shot: bool) {
         self.run(Vec::new(), vec![egui::Event::PointerMoved(pos)], false);
@@ -245,6 +299,40 @@ impl Rec {
         self.list.push(target);
     }
 
+    /// The current state as a picture without caption that is not part of the animation (for [`Self::collage`]).
+    pub(super) fn snapshot(&mut self) -> String {
+        let caption = self.caption.take();
+        self.run(Vec::new(), Vec::new(), true);
+        self.caption = caption;
+        let (name, _) = self.list.pop().expect("Bild");
+        self.last = self.list.last().map(|(n, _)| n.clone());
+        name
+    }
+
+    /// The pictures (up to four, 16:9) side by side in two rows as one more frame, shown for `seconds`.
+    pub(super) fn collage(&mut self, names: &[String], seconds: f32) {
+        let (w, h) = ((self.w * PPP) as u32, (self.h * PPP) as u32);
+        let gap = 14;
+        let th = (h - 3 * gap) / 2;
+        let tw = th * 16 / 9;
+        let left = (w - 2 * tw - gap) / 2;
+        let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([14, 15, 18, 255]));
+        for (i, name) in names.iter().take(4).enumerate() {
+            let picture = image::open(self.dir.join(name)).unwrap().to_rgba8();
+            let small =
+                image::imageops::resize(&picture, tw, th, image::imageops::FilterType::Triangle);
+            let (col, row) = (i as u32 % 2, i as u32 / 2);
+            let (x, y) = (left + col * (tw + gap), gap + row * (th + gap));
+            image::imageops::overlay(&mut out, &small, i64::from(x), i64::from(y));
+        }
+        let name = format!("{:04}.png", self.n);
+        self.n += 1;
+        out.save(self.dir.join(&name)).unwrap();
+        self.list
+            .push((name.clone(), (seconds * 100.0).round() as u32));
+        self.last = Some(name);
+    }
+
     /// Name of the last recorded picture.
     pub(super) fn last_name(&self) -> String {
         self.last.clone().expect("Bild")
@@ -256,6 +344,10 @@ impl Rec {
         for (name, delay) in &self.list {
             writeln!(out, "{name} {delay}").unwrap();
         }
+        if !self.german.is_empty() {
+            let report: Vec<&str> = self.german.iter().map(String::as_str).collect();
+            std::fs::write(self.dir.join("german.txt"), report.join("\n") + "\n").unwrap();
+        }
     }
 }
 
@@ -263,7 +355,7 @@ impl Rec {
 pub(super) fn study_folder(name: &str) -> PathBuf {
     let root = std::env::temp_dir()
         .join(format!("kritzel-readme-{name}"))
-        .join("Studium");
+        .join("Studies");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("_data")).unwrap();
     root
@@ -285,6 +377,9 @@ pub(super) fn app_with(
     cfg.settings.one_note_layout = true;
     cfg.settings.dark_mode = if dark { 2 } else { 1 };
     cfg.settings.show_perf = false;
+    // README in English; no stroke prediction, so recorded strokes look exactly like the hand.
+    cfg.settings.language = "en".into();
+    cfg.settings.pen_prediction = Some(false);
     settings(&mut cfg.settings);
     crate::App::build(cfg, PenInput::empty(), None)
 }
@@ -300,17 +395,17 @@ fn text(id: &str, text: &str, x: f64, y: f64, size: f64, color: i64) -> Element 
 /// A made-up exercise sheet as a real PDF with a text layer (written by Kritzel's own vector export).
 pub(super) fn exercise_pdf() -> Vec<u8> {
     let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
-        "id": "blatt", "title": "Übungsblatt 5", "pages": [{"id":"p","w":595,"h":842,"tpl":"BLANK"}]
+        "id": "blatt", "title": "Problem Set 5", "pages": [{"id":"p","w":595,"h":842,"tpl":"BLANK"}]
     }))
     .unwrap();
     let mut file = kritzel_core::KritzelFile::new(meta);
     let ink = -14540254;
     let grey = -10066330;
     let lines = [
-        ("t0", "Analysis I  -  Übungsblatt 5", 56.0, 54.0, 20.0, ink),
+        ("t0", "Calculus I  -  Problem Set 5", 56.0, 54.0, 20.0, ink),
         (
             "t1",
-            "Abgabe: Freitag, 10:15 Uhr  ·  Gruppen bis drei Personen",
+            "Due Friday, 10:15 am  ·  groups of up to three",
             56.0,
             84.0,
             10.5,
@@ -318,7 +413,7 @@ pub(super) fn exercise_pdf() -> Vec<u8> {
         ),
         (
             "t2",
-            "Aufgabe 1  (Ableitungen, 6 Punkte)",
+            "Problem 1  (Derivatives, 6 points)",
             56.0,
             128.0,
             13.0,
@@ -326,7 +421,7 @@ pub(super) fn exercise_pdf() -> Vec<u8> {
         ),
         (
             "t3",
-            "Bestimmen Sie die Ableitungen der folgenden Funktionen.",
+            "Find the derivatives of the following functions.",
             56.0,
             152.0,
             11.0,
@@ -344,7 +439,7 @@ pub(super) fn exercise_pdf() -> Vec<u8> {
         ("t6", "c)   h(x) = ln(cos x)", 76.0, 346.0, 12.0, ink),
         (
             "t7",
-            "Aufgabe 2  (Kurvendiskussion, 4 Punkte)",
+            "Problem 2  (Curve sketching, 4 points)",
             56.0,
             444.0,
             13.0,
@@ -352,7 +447,7 @@ pub(super) fn exercise_pdf() -> Vec<u8> {
         ),
         (
             "t8",
-            "Untersuchen Sie f(x) = x³ - 3x auf Nullstellen, Extrema und Wendepunkte.",
+            "Find the zeros, extrema and inflection points of f(x) = x³ - 3x.",
             56.0,
             468.0,
             11.0,
@@ -360,7 +455,7 @@ pub(super) fn exercise_pdf() -> Vec<u8> {
         ),
         (
             "t9",
-            "Skizzieren Sie den Graphen im Intervall [-2, 2].",
+            "Sketch the graph on the interval [-2, 2].",
             56.0,
             488.0,
             11.0,
@@ -438,8 +533,8 @@ fn analysis_notes() -> Vec<Element> {
     out
 }
 
-/// Notebooks of the study folder: the exercise sheet "Analysis I" (`notes`: with the solution already written),
-/// "Physik" with three squared pages, "Ideen" as an endless canvas (mind map on slate paper), "Lineare Algebra".
+/// Notebooks of the study folder: the exercise sheet "Calculus I" (`notes`: with the solution already written),
+/// "Physics" with three squared pages, "Ideas" as an endless canvas (mind map on slate paper), "Linear Algebra".
 pub(super) fn study_notebooks(root: &std::path::Path, notes: bool) -> Study {
     let ink_light = 0xfff3f4f6u32;
     let lined = |id: &str, title: &str, tpl: &str, pages: usize| {
@@ -452,21 +547,21 @@ pub(super) fn study_notebooks(root: &std::path::Path, notes: bool) -> Study {
         kritzel_core::KritzelFile::new(meta)
     };
     // Physik: squared paper, kinematics in handwriting on three pages.
-    let mut physik = lined("ph", "Physik", "GRID", 3);
+    let mut physik = lined("ph", "Physics", "GRID", 3);
     let pages = [
         vec![
-            text("h0", "Kinematik", 56.0, 48.0, 26.0, -14540254),
-            text(
-                "h1",
-                "gleichmässig beschleunigt",
-                56.0,
-                92.0,
-                14.0,
-                -10066330,
-            ),
+            text("h0", "Kinematics", 56.0, 48.0, 26.0, -14540254),
+            text("h1", "uniform acceleration", 56.0, 92.0, 14.0, -10066330),
         ],
-        vec![text("h2", "Kraft und Impuls", 56.0, 48.0, 26.0, -14540254)],
-        vec![text("h3", "Energie", 56.0, 48.0, 26.0, -14540254)],
+        vec![text(
+            "h2",
+            "Force and momentum",
+            56.0,
+            48.0,
+            26.0,
+            -14540254,
+        )],
+        vec![text("h3", "Energy", 56.0, 48.0, 26.0, -14540254)],
     ];
     for (i, mut elements) in pages.into_iter().enumerate() {
         match i {
@@ -504,7 +599,7 @@ pub(super) fn study_notebooks(root: &std::path::Path, notes: bool) -> Study {
     }
     // Ideen: endless canvas on slate paper with a small mind map.
     let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
-        "id": "ideen", "title": "Ideen", "pages": [kritzel_core::endless::new_page("ep".into())]
+        "id": "ideen", "title": "Ideas", "pages": [kritzel_core::endless::new_page("ep".into())]
     }))
     .unwrap();
     let mut ideen = kritzel_core::KritzelFile::new(meta);
@@ -529,14 +624,14 @@ pub(super) fn study_notebooks(root: &std::path::Path, notes: bool) -> Study {
         }))
         .unwrap(),
         serde_json::from_value(serde_json::json!({
-            "t":"x","id":"titel","text":"Lernplan Semester 3","x":470,"y":362,"size":26,"c":ink_light as i32,
+            "t":"x","id":"titel","text":"Study plan · semester 3","x":470,"y":362,"size":26,"c":ink_light as i32,
             "f":"hand","w":260,"al":"c"
         }))
         .unwrap(),
-        sticky("n1", "Analysis I", 120.0, 120.0, 0xfffff3a3),
-        sticky("n2", "Physik", 960.0, 120.0, 0xffc8f2d4),
-        sticky("n3", "Lineare Algebra", 120.0, 640.0, 0xffcfe3ff),
-        sticky("n4", "Prüfungen", 960.0, 640.0, 0xffffd1e3),
+        sticky("n1", "Calculus I", 120.0, 120.0, 0xfffff3a3),
+        sticky("n2", "Physics", 960.0, 120.0, 0xffc8f2d4),
+        sticky("n3", "Linear Algebra", 120.0, 640.0, 0xffcfe3ff),
+        sticky("n4", "Exams", 960.0, 640.0, 0xffffd1e3),
         arrow("p1", (470.0, 340.0), (300.0, 190.0)),
         arrow("p2", (730.0, 340.0), (950.0, 190.0)),
         arrow("p3", (470.0, 420.0), (300.0, 630.0)),
@@ -557,14 +652,14 @@ pub(super) fn study_notebooks(root: &std::path::Path, notes: bool) -> Study {
             },
         )
         .unwrap();
-    // Lineare Algebra: lined, a few notes.
-    let mut la = lined("la", "Lineare Algebra", "LINED", 2);
+    // Linear Algebra: lined, a few notes.
+    let mut la = lined("la", "Linear Algebra", "LINED", 2);
     la.pages.entry("p0".into()).or_default().elements =
         ink("l1", "x² + 1 = 0", 70.0, 140.0, 20.0, BLUE);
     save_notebook(&la, root, "la");
     let mut analysis = kritzel_core::assets::pdf_notebook(
         "analysis".into(),
-        "Analysis I".into(),
+        "Calculus I".into(),
         0,
         exercise_pdf(),
     )
@@ -590,12 +685,14 @@ mod tests {
     fn readme_media_hero() {
         let root = study_folder("hero");
         let study = study_notebooks(&root, false);
+        let (lab, xlsx_path, bytes) = lab_notebook(&root);
         let mut rec = Rec::new("hero", app_for(&root, true));
+        // 1. Write on the PDF: highlight the task, the solution of a) in blue, checked in red.
         rec.app.open_wait(&study.analysis);
         rec.ed().show_pages = false;
         rec.settle(12);
-        rec.hold(1.2);
-        // Highlight the task, then the solution of a) in blue handwriting, checked in red.
+        rec.caption = Some("Write right on your PDFs …".into());
+        rec.hold(1.0);
         let marker = preset(rec.ed(), "HIGHLIGHTER", 0xffffe600);
         rec.ed().apply_preset(marker);
         rec.stroke(
@@ -611,17 +708,67 @@ mod tests {
         let blue = preset(rec.ed(), "FOUNTAIN", 0xff1565c0);
         rec.ed().apply_preset(blue);
         for stroke in script("f'(x) = 2x · sin(x) + x² · cos(x)", 96.0, 214.0, 15.0) {
-            rec.stroke(&stroke, 8, 0.6);
+            rec.stroke(&stroke, 16, 0.6);
         }
         for stroke in script("= x · (2 sin(x) + x cos(x))", 140.0, 244.0, 15.0) {
-            rec.stroke(&stroke, 8, 0.6);
+            rec.stroke(&stroke, 16, 0.6);
         }
         let red = preset(rec.ed(), "FOUNTAIN", 0xffd32f2f);
         rec.ed().apply_preset(red);
         for stroke in script("✓", 330.0, 246.0, 18.0) {
             rec.stroke(&stroke, 5, 0.7);
         }
-        rec.hold(2.5);
+        rec.hold(1.0);
+        let pdf = rec.last_name();
+        let tiles = vec![rec.snapshot()];
+        // 2. Endless canvas: the mind map, zooming out.
+        rec.app.open_wait(&study.ideen);
+        rec.settle(10);
+        rec.ed().offset += vec2(-140.0, -250.0);
+        rec.settle(2);
+        rec.caption = Some("… plan the semester on an endless canvas …".into());
+        rec.hold(0.6);
+        rec.crossfade(&pdf, 6);
+        let middle = rec.ed().canvas_rect.expect("Zeichenfläche").center();
+        for _ in 0..12 {
+            rec.zoom_at(middle, 0.94);
+        }
+        rec.hold(1.0);
+        let endless = rec.last_name();
+        let mut tiles = tiles;
+        tiles.push(rec.snapshot());
+        // 3. Excel table and chart: a value typed in, the chart grows.
+        rec.app.open_wait(&lab);
+        rec.settle(6);
+        let table = lab_table(&mut rec, xlsx_path, bytes);
+        rec.caption = Some("… keep Excel tables and charts in sync …".into());
+        rec.settle(8);
+        rec.hold(0.6);
+        rec.crossfade(&endless, 6);
+        type_lab_value(&mut rec, &table);
+        rec.hold(1.0);
+        let charts = rec.last_name();
+        tiles.push(rec.snapshot());
+        // 4. Math that tidies itself up (the setting; the editor takes it from there each frame).
+        rec.app.cfg.settings.math_mode = true;
+        rec.app.open_wait(&study.physik);
+        rec.ed().show_pages = false;
+        rec.settle(10);
+        rec.ed().go(2);
+        let blue = preset(rec.ed(), "FOUNTAIN", 0xff1565c0);
+        rec.ed().apply_preset(blue);
+        rec.settle(4);
+        write_math_demo(&mut rec, false, 12, |rec| {
+            rec.caption = Some("… and math that tidies itself up".into());
+            rec.hold(0.4);
+            rec.crossfade(&charts, 6);
+        });
+        rec.hold(1.2);
+        let math = rec.last_name();
+        tiles.push(rec.snapshot());
+        // 5. Everything at a glance.
+        rec.collage(&tiles, 3.2);
+        rec.crossfade(&math, 8);
         rec.finish();
     }
 
@@ -629,41 +776,104 @@ mod tests {
     #[test]
     #[ignore = "Fensterlose GPU-Aufnahme für das README"]
     fn readme_media_modes() {
+        use kritzel_core::endless::CanvasMode;
         let root = study_folder("modes");
         let study = study_notebooks(&root, true);
+        // OneNote-style page: lecture notes from the top left, more further right and down.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "vorlesung", "title": "Lecture notes", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut notes = kritzel_core::KritzelFile::new(meta);
+        let mut elements = vec![
+            text("v0", "Lecture 7 · Linear maps", 40.0, 28.0, 24.0, -14540254),
+            text("v1", "Example", 640.0, 300.0, 18.0, -10066330),
+        ];
+        for (n, (line, base)) in [
+            ("f(u + v) = f(u) + f(v)", 110.0),
+            ("f(a·v) = a·f(v)", 150.0),
+            ("→ linear map", 190.0),
+        ]
+        .iter()
+        .enumerate()
+        {
+            elements.extend(ink(&format!("l{n}"), line, 48.0, *base, 22.0, BLUE));
+        }
+        elements.extend(ink("b0", "f(x) = 3x", 640.0, 360.0, 22.0, BLUE));
+        elements.extend(ink("b1", "f(1) = 3", 640.0, 400.0, 22.0, BLUE));
+        elements.extend(ink("b2", "f(2) = 6 ✓", 640.0, 440.0, 22.0, BLUE));
+        notes.pages.entry("ep".into()).or_default().elements = elements;
+        let notes = save_notebook(&notes, &root, "vorlesung");
         let mut rec = Rec::new(
             "modes",
             app_with(&root, true, |s| s.page_view = "scroll".into()),
         );
+        // 1. Pages: zoomed out, so that the sheets and the gaps between them show.
         rec.app.open_wait(&study.physik);
-        rec.ed().show_pages = true;
+        rec.ed().show_pages = false;
         rec.settle(12);
-        rec.caption = Some("Seiten · liniert, kariert, gepunktet · scrollen oder blättern".into());
+        let zoom = rec.ed().zoom;
+        rec.ed().zoom = zoom * 0.3;
+        rec.ed().offset = vec2(330.0, 24.0);
+        rec.settle(4);
+        rec.caption =
+            Some("Pages · like a paper notebook: A4 or A5, lined, squared, dotted".into());
         rec.hold(1.2);
-        for _ in 0..36 {
-            rec.ed().offset.y -= 16.0;
+        for _ in 0..12 {
+            rec.ed().pan_view(vec2(0.0, -32.0));
             rec.run(Vec::new(), Vec::new(), true);
         }
+        rec.hold(0.8);
+        let pages = rec.last_name();
+        // 2. OneNote page: zooming out keeps it pinned to the top left, it grows to the right and down.
+        rec.app.open_wait(&notes);
+        rec.ed().set_canvas_override(Some(CanvasMode::OneNote));
+        rec.settle(10);
+        rec.caption =
+            Some("OneNote page · pinned to the top left, grows to the right and down".into());
+        rec.hold(1.2);
+        rec.crossfade(&pages, 6);
+        let rect = rec.ed().canvas_rect.expect("Zeichenfläche");
+        for _ in 0..8 {
+            rec.zoom_at(rect.center(), 0.91);
+        }
+        rec.hold(1.0);
+        for _ in 0..8 {
+            rec.zoom_at(rect.center(), 1.0 / 0.91);
+        }
         rec.hold(0.6);
+        let onenote = rec.last_name();
+        // 3. Endless canvas: zoom out around the mind map, then room in every direction.
         rec.app.open_wait(&study.ideen);
         rec.settle(10);
-        rec.caption = Some("Endlosfläche · unbegrenzt Platz in alle Richtungen".into());
-        rec.hold(1.0);
-        for i in 0..40 {
-            let d = if i < 20 {
-                vec2(-9.0, -5.0)
-            } else {
-                vec2(9.0, 3.0)
-            };
-            rec.ed().offset += d;
-            rec.run(Vec::new(), Vec::new(), true);
+        // The middle of the mind map (the oval) into the middle of the window.
+        rec.ed().offset += vec2(-140.0, -250.0);
+        rec.settle(2);
+        rec.caption =
+            Some("Endless canvas · room in every direction, zoom out for the big picture".into());
+        rec.hold(1.2);
+        rec.crossfade(&onenote, 6);
+        let rect = rec.ed().canvas_rect.expect("Zeichenfläche");
+        let middle = rect.center();
+        for _ in 0..9 {
+            rec.zoom_at(middle, 0.91);
         }
         rec.hold(0.6);
+        for i in 0..16 {
+            let angle = i as f32 / 16.0 * std::f32::consts::TAU;
+            rec.ed().pan_view(vec2(angle.cos(), angle.sin()) * 28.0);
+            rec.run(Vec::new(), Vec::new(), true);
+        }
+        rec.hold(0.8);
+        let endless = rec.last_name();
+        // 4. PDF.
         rec.app.open_wait(&study.analysis);
         rec.ed().show_pages = false;
         rec.settle(12);
-        rec.caption = Some("PDF · direkt darauf schreiben, Notizen bleiben in der PDF".into());
-        rec.hold(2.6);
+        rec.caption =
+            Some("PDF · write right on the problem set, the notes stay in the PDF".into());
+        rec.hold(2.4);
+        rec.crossfade(&endless, 6);
         rec.finish();
     }
 
@@ -680,7 +890,7 @@ mod tests {
         rec.settle(4);
         rec.ed().zoom *= 0.8;
         rec.ed().offset += vec2(70.0, 60.0);
-        rec.caption = Some("Exportieren zeigt zuerst die Druckseiten".into());
+        rec.caption = Some("Exporting shows the print pages first".into());
         rec.hold(1.2);
         rec.ed().toggle_frame_edit();
         rec.ed().pending_toast = None;
@@ -693,7 +903,7 @@ mod tests {
                     landscape: true,
                     fit: Fit::Width,
                 },
-                "A4 quer · Umbrüche zwischen den Zeilen",
+                "A4 landscape · page breaks between the lines",
             ),
             (
                 Layout {
@@ -701,7 +911,7 @@ mod tests {
                     landscape: false,
                     fit: Fit::Actual,
                 },
-                "Originalgrösse · mehrere Seiten nebeneinander, leere fallen weg",
+                "Real size · pages side by side, empty ones left out",
             ),
             (
                 Layout {
@@ -709,7 +919,7 @@ mod tests {
                     landscape: true,
                     fit: Fit::OnePage,
                 },
-                "Alles auf eine Seite (A3 quer)",
+                "Everything on one page (A3 landscape)",
             ),
         ] {
             if let Some(edit) = rec.ed().frame_edit.as_mut() {
@@ -736,7 +946,7 @@ mod tests {
         rec.ed().apply_preset(blue);
         rec.settle(12);
         rec.caption =
-            Some("Maus auf PDF-Text: markieren statt malen, der Stift schreibt weiter".into());
+            Some("Mouse on PDF text: select instead of draw, the pen keeps writing".into());
         rec.hold(1.0);
         let from = rec.screen(58.0, 158.0);
         let to = rec.screen(318.0, 158.0);
@@ -755,7 +965,7 @@ mod tests {
         rec.app.open_wait(&study.analysis);
         rec.ed().show_pages = false;
         rec.settle(12);
-        rec.caption = Some("Vollansicht · nur das Blatt, die Stifte schweben oben".into());
+        rec.caption = Some("Full view · only the page, the pens float at the top".into());
         rec.hold(1.2);
         let ctx = rec.ctx.clone();
         rec.app.set_full_view(&ctx, true);
@@ -784,7 +994,7 @@ mod tests {
         rec.app.open_wait(&study.analysis);
         rec.ed().show_pages = false;
         rec.settle(12);
-        rec.caption = Some("Dunkel oder hell · in den Einstellungen umschaltbar".into());
+        rec.caption = Some("Dark or light · switchable in the settings".into());
         rec.hold(1.6);
         let dark = rec.last_name();
         rec.app.cfg.settings.dark_mode = 1;
@@ -810,7 +1020,7 @@ mod tests {
         rec.settle(8);
         rec.app.settings_open = true;
         rec.app.settings_section = 0;
-        rec.caption = Some("Einstellungen zeigen, was sie bewirken".into());
+        rec.caption = Some("Settings show what they do".into());
         rec.settle(2);
         rec.hold(1.6);
         // The tile "Hell": the whole app switches at once.
@@ -860,6 +1070,662 @@ mod tests {
             rec.run(Vec::new(), Vec::new(), true);
         }
         rec.hold(1.2);
+        rec.finish();
+    }
+
+    /// English check: renders many screens of the app in English and lists every drawn text that still looks
+    /// German (notebook content excluded by hand when reading the list). Report in `target/i18n-report.txt`.
+    /// `cargo test -p kritzel-desktop --lib english_ui_check -- --ignored --nocapture`
+    #[test]
+    #[ignore = "Prüfbericht der Übersetzung"]
+    fn english_ui_check() {
+        let german = regex_lite_german();
+        let root = study_folder("english");
+        let study = study_notebooks(&root, true);
+        crate::i18n::set(crate::i18n::Lang::En);
+        let mut app = app_with(&root, true, |s| s.language = "en".into());
+        let mut found: std::collections::BTreeMap<String, String> = Default::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut t = 0.0;
+        let mut shot = |app: &mut crate::App, screen: &str, events: Vec<egui::Event>| {
+            for i in 0..3 {
+                t += 0.1;
+                let mut raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                    time: Some(t),
+                    events: if i == 1 { events.clone() } else { Vec::new() },
+                    ..Default::default()
+                };
+                raw.viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .native_pixels_per_point = Some(1.0);
+                let mut out = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+                out.textures_delta.clear();
+                if i == 2 {
+                    let mut texts = Vec::new();
+                    collect_texts(
+                        &out.shapes
+                            .iter()
+                            .map(|c| c.shape.clone())
+                            .collect::<Vec<_>>(),
+                        &mut texts,
+                    );
+                    for text in texts {
+                        if german(&text) {
+                            found.entry(text).or_insert_with(|| screen.to_string());
+                        }
+                    }
+                }
+            }
+        };
+        shot(&mut app, "Bibliothek", Vec::new());
+        app.open_wait(&study.analysis);
+        for ribbon in crate::editor::Ribbon::ALL {
+            app.ribbon = ribbon;
+            shot(&mut app, &format!("Ribbon {ribbon:?}"), Vec::new());
+        }
+        app.editor
+            .as_mut()
+            .unwrap()
+            .open_canvas_menu(pos2(300.0, 300.0), 100.0, 100.0);
+        shot(&mut app, "Kontextmenü", Vec::new());
+        app.cfg.settings.one_note_layout = false;
+        shot(&mut app, "Klassisch", Vec::new());
+        app.cfg.settings.one_note_layout = true;
+        app.open_wait(&study.ideen);
+        app.ribbon = crate::editor::Ribbon::Page;
+        shot(&mut app, "Endlos Seite", Vec::new());
+        app.editor.as_mut().unwrap().toggle_frame_edit();
+        shot(&mut app, "Ausgaberahmen", Vec::new());
+        app.editor.as_mut().unwrap().frame_edit = None;
+        app.open_wait(&study.physik);
+        app.settings_open = true;
+        for section in 0..7 {
+            app.settings_section = section;
+            shot(&mut app, &format!("Einstellungen {section}"), Vec::new());
+        }
+        app.settings_open = false;
+        let ed = app.editor.as_ref().unwrap();
+        let mut dialog = crate::export_dialog::ExportDialog::new(
+            app.cfg.settings.pdf_export.clone(),
+            &ed.file.meta.title,
+            0,
+            ed.file.meta.pages.len(),
+        );
+        dialog.fits_original = false;
+        app.export_dialog = Some(dialog);
+        shot(&mut app, "Export", Vec::new());
+        crate::i18n::set(crate::i18n::Lang::De);
+        let report: String = found
+            .iter()
+            .map(|(text, screen)| format!("{screen}\t{}\n", text.replace('\n', "⏎")))
+            .collect();
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/i18n-report.txt");
+        std::fs::write(&path, &report).unwrap();
+        eprintln!(
+            "{} deutsche Texte, Bericht: {}",
+            found.len(),
+            path.display()
+        );
+    }
+
+    /// Press on the "Physics" tab, drag it in front of "Calculus I", release: the order is stored.
+    #[test]
+    fn dragging_a_tab_reorders_the_tabs() {
+        let root = study_folder("tabdrag");
+        let study = study_notebooks(&root, false);
+        let mut app = app_with(&root, true, |s| s.language = "de".into());
+        crate::i18n::set(crate::i18n::Lang::De);
+        app.open_wait(&study.physik);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut t = 0.0;
+        let mut run = |app: &mut crate::App, events: Vec<egui::Event>| {
+            t += 0.05;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(app, ui, &mut frame),
+            );
+            out.textures_delta.clear();
+            out.shapes
+        };
+        let shapes = run(&mut app, Vec::new());
+        let find = |shapes: &[egui::epaint::ClippedShape], name: &str| -> Pos2 {
+            let mut found = None;
+            fn walk(shape: &egui::Shape, name: &str, found: &mut Option<Pos2>) {
+                match shape {
+                    egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, name, found)),
+                    egui::Shape::Text(text) if text.galley.text() == name && text.pos.y < 40.0 => {
+                        *found = Some(text.pos + text.galley.size() / 2.0);
+                    }
+                    _ => {}
+                }
+            }
+            shapes.iter().for_each(|c| walk(&c.shape, name, &mut found));
+            found.unwrap_or_else(|| panic!("Tab {name} nicht gefunden"))
+        };
+        let (from, to) = (find(&shapes, "Physics"), find(&shapes, "Calculus I"));
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(
+            &mut app,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        for k in 1..=10 {
+            let p = from + (to - vec2(30.0, 0.0) - from) * (k as f32 / 10.0);
+            run(&mut app, vec![egui::Event::PointerMoved(p)]);
+        }
+        assert!(app.tab_drag.is_some(), "Tab hängt am Zeiger");
+        run(&mut app, vec![button(to - vec2(30.0, 0.0), false)]);
+        run(&mut app, Vec::new());
+        assert!(app.tab_drag.is_none());
+        assert_eq!(
+            app.cfg.settings.tab_order.first().map(String::as_str),
+            Some("ph")
+        );
+        let shapes = run(&mut app, Vec::new());
+        assert!(
+            find(&shapes, "Physics").x < find(&shapes, "Calculus I").x,
+            "Physik steht jetzt vorne"
+        );
+    }
+
+    pub(super) fn collect_texts(shapes: &[egui::Shape], out: &mut Vec<String>) {
+        for shape in shapes {
+            match shape {
+                egui::Shape::Vec(list) => collect_texts(list, out),
+                egui::Shape::Text(text) => out.push(text.galley.text().to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    /// German markers: umlauts and frequent German words.
+    pub(super) fn regex_lite_german() -> impl Fn(&str) -> bool {
+        const WORDS: [&str; 40] = [
+            "der",
+            "die",
+            "das",
+            "und",
+            "oder",
+            "nicht",
+            "kein",
+            "keine",
+            "ein",
+            "eine",
+            "mit",
+            "für",
+            "auf",
+            "aus",
+            "ist",
+            "wird",
+            "zu",
+            "von",
+            "bei",
+            "nach",
+            "über",
+            "noch",
+            "alle",
+            "neu",
+            "Seite",
+            "Seiten",
+            "Heft",
+            "Hefte",
+            "Stift",
+            "Datei",
+            "Bild",
+            "Ordner",
+            "Einfügen",
+            "Zeichnen",
+            "Lernen",
+            "Farbe",
+            "Papier",
+            "Vorlage",
+            "Tabelle",
+            "Ansicht",
+        ];
+        |text: &str| {
+            text.chars().any(|c| "äöüÄÖÜß".contains(c))
+                || text.contains("z. B.")
+                || text.split(|c: char| !c.is_alphanumeric()).any(|w| {
+                    WORDS
+                        .iter()
+                        .any(|g| g.eq_ignore_ascii_case(w) && w.len() > 2)
+                })
+        }
+    }
+
+    /// The two views: OneNote view (tabs and ribbon) and the classic view (floating bars like GoodNotes).
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_views() {
+        let root = study_folder("views");
+        let study = study_notebooks(&root, true);
+        let mut rec = Rec::new("views", app_for(&root, true));
+        rec.app.open_wait(&study.analysis);
+        rec.ed().show_pages = false;
+        rec.settle(12);
+        rec.caption =
+            Some("OneNote view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
+        rec.hold(2.2);
+        let onenote = rec.last_name();
+        rec.app.cfg.settings.one_note_layout = false;
+        rec.caption =
+            Some("Classic view · floating bars like GoodNotes, more room for the page".into());
+        rec.settle(4);
+        rec.hold(2.4);
+        rec.crossfade(&onenote, 8);
+        let classic = rec.last_name();
+        rec.app.cfg.settings.one_note_layout = true;
+        rec.caption =
+            Some("OneNote view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
+        rec.settle(4);
+        rec.hold(0.8);
+        rec.crossfade(&classic, 8);
+        rec.finish();
+    }
+
+    /// Excel table on the endless canvas: a cell is changed, the charts follow.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_tables() {
+        let root = study_folder("tables");
+        study_notebooks(&root, true);
+        let (path, xlsx_path, bytes) = lab_notebook(&root);
+        let mut rec = Rec::new("tables", app_for(&root, true));
+        rec.app.open_wait(&path);
+        rec.settle(6);
+        let table = lab_table(&mut rec, xlsx_path, bytes);
+        rec.caption =
+            Some("Excel and CSV tables right on the page · charts follow every cell".into());
+        rec.settle(8);
+        rec.hold(1.6);
+        type_lab_value(&mut rec, &table);
+        rec.hold(2.4);
+        rec.finish();
+    }
+
+    /// Notebook "Physics lab" (endless, slate) and the workbook "Lab data.xlsx" with eight measurements of a free
+    /// fall; the distance of the last one is missing (it is typed in while recording).
+    fn lab_notebook(root: &std::path::Path) -> (PathBuf, PathBuf, Vec<u8>) {
+        use kritzel_core::linked_table::xlsx;
+        let mut book = xlsx::Xlsx::parse(&xlsx::blank(3, 9), None).unwrap();
+        for (c, name) in ["Time (s)", "Distance (m)", "Speed (m/s)"]
+            .iter()
+            .enumerate()
+        {
+            book.set_cell(0, c, name);
+        }
+        for i in 0..8 {
+            let t = i as f64 * 0.1;
+            book.set_cell(i + 1, 0, &format!("{t:.1}"));
+            if i < 7 {
+                book.set_cell(i + 1, 1, &format!("{:.3}", 4.905 * t * t));
+            }
+            book.set_cell(i + 1, 2, &format!("{:.2}", 9.81 * t));
+        }
+        let xlsx_path = root.join("Lab data.xlsx");
+        let bytes = book.write().unwrap();
+        std::fs::write(&xlsx_path, &bytes).unwrap();
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "labor", "title": "Physics lab", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut file = kritzel_core::KritzelFile::new(meta);
+        file.pages.entry("ep".into()).or_default().elements = vec![text(
+            "titel",
+            "Free fall · measured on 14 Nov",
+            40.0,
+            24.0,
+            24.0,
+            -1,
+        )];
+        file.set_endless(
+            "ep",
+            kritzel_core::endless::Config {
+                bg: "GRID".into(),
+                paper: Some(0x2B2F36),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        (save_notebook(&file, root, "labor"), xlsx_path, bytes)
+    }
+
+    /// Imports the workbook into the open lab notebook, puts a line chart next to it; returns the table id.
+    fn lab_table(rec: &mut Rec, xlsx_path: PathBuf, bytes: Vec<u8>) -> String {
+        use kritzel_core::chart::ChartKind;
+        rec.ed()
+            .import_table(crate::host::PickedFile {
+                name: "Lab data.xlsx".into(),
+                bytes,
+                path: Some(xlsx_path),
+            })
+            .unwrap();
+        let table = rec.ed().sel[0].clone();
+        let place = |ed: &mut Editor, id: &str, x: f64, y: f64| {
+            if let Some(Element::Image(image)) =
+                ed.elements_mut().iter_mut().find(|e| e.id() == Some(id))
+            {
+                (image.x, image.y) = (x, y);
+            }
+        };
+        place(rec.ed(), &table, 40.0, 80.0);
+        rec.ed()
+            .insert_chart(&table, None, ChartKind::Line)
+            .unwrap();
+        let line = rec.ed().sel[0].clone();
+        place(rec.ed(), &line, 420.0, 80.0);
+        rec.ed().sel.clear();
+        rec.ed().invalidate_shapes();
+        rec.ed().zoom = 1.0;
+        rec.ed().offset = vec2(30.0, 30.0);
+        table
+    }
+
+    /// Types the missing distance into the last row: the table writes back into the .xlsx, the chart redraws.
+    fn type_lab_value(rec: &mut Rec, table: &str) {
+        rec.ed().begin_inline_table(table, Some((8, 1))).unwrap();
+        rec.settle(2);
+        rec.hold(0.8);
+        for typed in ["2", "2.", "2.4", "2.40"] {
+            rec.ed().type_into_cell(typed);
+            rec.run(Vec::new(), Vec::new(), true);
+            rec.run(Vec::new(), Vec::new(), true);
+        }
+        rec.ed().finish_inline_table();
+        rec.settle(6);
+    }
+
+    /// Math mode while writing: crooked fraction bar, equals sign, root and double underline get tidy.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_math() {
+        let root = study_folder("math");
+        let study = study_notebooks(&root, true);
+        let mut rec = Rec::new("math", app_with(&root, true, |s| s.math_mode = true));
+        rec.app.open_wait(&study.physik);
+        rec.ed().show_pages = false;
+        rec.settle(10);
+        rec.ed().go(2);
+        rec.settle(4);
+        write_math_demo(&mut rec, true, 7, |_| {});
+        rec.hold(1.2);
+        rec.caption = Some(
+            "Math mode · fraction bars, equals signs, roots and double underlines get tidied up"
+                .into(),
+        );
+        rec.hold(2.4);
+        rec.finish();
+    }
+
+    /// Writes the math demo (`math_demo`) with the pen below the energy formula of the open page, zoomed in so the
+    /// formula fills the middle of the window; `captions`: one caption per step. `ready` runs once the view is in
+    /// place, before the first stroke (e.g. a crossfade into this view).
+    fn write_math_demo(
+        rec: &mut Rec,
+        captions: bool,
+        per_frame: usize,
+        ready: impl FnOnce(&mut Rec),
+    ) {
+        let (before, _) = crate::editor::math_demo();
+        // Strokes with their group (id without the running number).
+        let strokes: Vec<(String, Vec<(f32, f32)>)> = before
+            .iter()
+            .filter_map(|e| match e {
+                Element::Stroke(s) => Some((
+                    s.id.split('-').next().unwrap_or_default().to_string(),
+                    s.p.chunks(3).map(|q| (q[0] as f32, q[1] as f32)).collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        let all = strokes.iter().flat_map(|(_, p)| p);
+        let x0 = all.clone().map(|p| p.0).fold(f32::MAX, f32::min);
+        let y0 = all.clone().map(|p| p.1).fold(f32::MAX, f32::min);
+        let x1 = all.clone().map(|p| p.0).fold(f32::MIN, f32::max);
+        let y1 = all.map(|p| p.1).fold(f32::MIN, f32::max);
+        let (dx, dy) = (150.0 - x0, 250.0 - y0);
+        rec.ed().zoom *= 1.7;
+        rec.settle(2);
+        let middle = rec.screen(150.0 + (x1 - x0) / 2.0, 250.0 + (y1 - y0) / 2.0);
+        let target = rec.ed().canvas_rect.expect("Zeichenfläche").center() - vec2(0.0, 40.0);
+        rec.ed().offset += target - middle;
+        rec.settle(3);
+        ready(rec);
+        let caption = |group: &str| match group {
+            "zaehler" => "Math mode · write a fraction as usual …",
+            "bruch" => "… draw the bar crooked …",
+            "nenner" => "… it turns straight once the denominator is there",
+            "zaehler2" => "The numerator grows? The bar grows with it",
+            "gleich1" | "gleich2" => "Two quick strokes become a clean equals sign",
+            "radikand" | "wurzel" => "A root sign wraps around what is under it",
+            _ => "A double underline marks the result",
+        };
+        if captions {
+            rec.caption = Some(caption("zaehler").into());
+            rec.hold(0.8);
+        }
+        let mut shown = "zaehler";
+        for (group, points) in &strokes {
+            let text = caption(group);
+            if captions && text != shown {
+                // Let the previous step sink in before the next caption.
+                rec.hold(0.9);
+                rec.caption = Some(text.into());
+                shown = text;
+            }
+            let points: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x + dx, y + dy)).collect();
+            rec.stroke(&points, per_frame, 0.6);
+            rec.settle(1);
+        }
+        rec.settle(2);
+    }
+
+    /// Study mode: tape covers the solutions, revealing shows them.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_study() {
+        let root = study_folder("study");
+        let study = study_notebooks(&root, true);
+        let mut file = kritzel_core::storage::read_archive(&study.analysis).unwrap();
+        let page = file.meta.pages[0].id.clone();
+        for (id, y) in [("band1", 196.0), ("band2", 226.0)] {
+            file.put_cover(
+                &page,
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "x": 88, "y": y, "w": 300, "h": 28, "c": -16744448
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        crate::host::save_notebook(&file, &study.analysis).unwrap();
+        let mut rec = Rec::new("study", app_for(&root, true));
+        rec.app.open_wait(&study.analysis);
+        rec.ed().show_pages = false;
+        rec.app.ribbon = crate::editor::Ribbon::Study;
+        rec.settle(10);
+        // In 16:9 the caption would sit on the tape: show the page a little higher.
+        rec.ed().offset.y -= 70.0;
+        rec.ed().set_study_mode(true);
+        rec.caption = Some("Study mode · tape hides the solutions …".into());
+        rec.settle(2);
+        rec.hold(2.0);
+        rec.ed().study_action(study::Action::RevealPage(true));
+        rec.caption = Some("… tap to reveal them, page by page or all at once".into());
+        rec.settle(2);
+        rec.hold(2.4);
+        rec.finish();
+    }
+
+    /// OneNote import dialog and the sign-in window with Nextcloud chosen (pictures).
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_import_and_sync() {
+        let root = study_folder("import");
+        study_notebooks(&root, true);
+        // The import dialog is taller than the usual window.
+        let mut rec = Rec::sized("onenote-import", app_for(&root, true), 1280.0, 720.0);
+        rec.settle(10);
+        rec.app.open_onenote_import();
+        rec.settle(4);
+        rec.hold(1.0);
+        rec.finish();
+        // Sign-in window with Nextcloud chosen; `show_nextcloud_choice` never reads a stored account.
+        let root = study_folder("cloud");
+        study_notebooks(&root, true);
+        let mut rec = Rec::new("cloud", app_for(&root, true));
+        rec.settle(8);
+        rec.app.onedrive.show_nextcloud_choice();
+        rec.settle(4);
+        rec.hold(1.0);
+        rec.finish();
+    }
+
+    /// Clicking through the ribbon: Draw, Insert, Page, Study.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_ribbon() {
+        use crate::editor::Ribbon;
+        let root = study_folder("ribbon");
+        let study = study_notebooks(&root, true);
+        let mut rec = Rec::new("ribbon", app_for(&root, true));
+        rec.app.open_wait(&study.analysis);
+        rec.ed().show_pages = false;
+        rec.settle(10);
+        let mut previous: Option<String> = None;
+        for (ribbon, caption) in [
+            (
+                Ribbon::Draw,
+                "Draw · pens, highlighter, eraser, lasso, shapes, ruler, math mode",
+            ),
+            (
+                Ribbon::Insert,
+                "Insert · PDFs, images, Excel and CSV, charts, screen clips, OneNote",
+            ),
+            (
+                Ribbon::Page,
+                "Page · paper and templates, endless canvas, output frames",
+            ),
+            (
+                Ribbon::Study,
+                "Study · tape over the answers, reveal them one by one",
+            ),
+        ] {
+            rec.app.ribbon = ribbon;
+            rec.caption = Some(caption.into());
+            rec.settle(3);
+            rec.hold(2.2);
+            if let Some(from) = &previous {
+                rec.crossfade(from, 6);
+            }
+            previous = Some(rec.last_name());
+        }
+        rec.finish();
+    }
+
+    /// PDF opened alongside, clip tool: drag a frame over the PDF, paste the clip into the notes, solve it.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_split_clip() {
+        use super::quick_clip::ClipMode;
+        let root = study_folder("split");
+        study_notebooks(&root, true);
+        let pdf_path = root.join("Problem Set 5.pdf");
+        let pdf = exercise_pdf();
+        std::fs::write(&pdf_path, &pdf).unwrap();
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "notizen", "title": "Calculus notes",
+            "pages": [{"id": "n1", "w": 595, "h": 842, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut file = kritzel_core::KritzelFile::new(meta);
+        file.pages.entry("n1".into()).or_default().elements = vec![text(
+            "kopf",
+            "Week 5 · curve sketching",
+            48.0,
+            40.0,
+            22.0,
+            -14540254,
+        )];
+        let path = save_notebook(&file, &root, "notizen");
+        let mut rec = Rec::new("split-clip", app_for(&root, true));
+        rec.app.open_wait(&path);
+        rec.ed().show_pages = false;
+        let blue = preset(rec.ed(), "FOUNTAIN", BLUE);
+        rec.ed().apply_preset(blue.clone());
+        rec.settle(10);
+        rec.caption = Some("Your notes on the left …".into());
+        rec.hold(1.2);
+        let alone = rec.last_name();
+        rec.ed().open_split_pdf_direct(pdf_path, pdf).unwrap();
+        rec.caption = Some("… the problem set PDF right next to them".into());
+        rec.settle(12);
+        rec.hold(1.6);
+        rec.crossfade(&alone, 8);
+        // Clip tool: a frame with the pen over problem 2 on the right.
+        rec.ed().set_clip_mode(ClipMode::Once);
+        rec.caption = Some("Clip tool · drag a frame over the PDF with the pen".into());
+        rec.settle(2);
+        rec.hold(0.8);
+        let (from, to) = (
+            rec.screen_right(46.0, 432.0),
+            rec.screen_right(470.0, 502.0),
+        );
+        let points: Vec<Pos2> = (0..=24)
+            .map(|i| {
+                let t = i as f32 / 24.0;
+                // Like a hand: first sideways, then down to the corner.
+                let x = from.x + (to.x - from.x) * (t * 1.6).min(1.0);
+                let y = from.y + (to.y - from.y) * ((t - 0.35).max(0.0) / 0.65);
+                pos2(x, y)
+            })
+            .collect();
+        rec.pen_path(&points, 2, 0.5);
+        for _ in 0..600 {
+            if rec.ed().clipboard.is_some() {
+                break;
+            }
+            rec.settle(1);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let clip = rec.ed().clipboard.clone().expect("Ausschnitt kopiert");
+        rec.settle(2);
+        rec.hold(1.2);
+        rec.ed()
+            .paste_clipboard(&clip, Some((260.0, 130.0)))
+            .unwrap();
+        rec.caption = Some("… paste it into your notes and solve it there".into());
+        rec.settle(4);
+        rec.hold(1.2);
+        rec.ed().sel.clear();
+        rec.ed().invalidate_shapes();
+        // Pasting switches to the lasso (the clip stays selected); back to the pen for writing.
+        rec.ed().apply_preset(blue);
+        rec.settle(2);
+        let lines = [("f'(x) = 3x² - 3 = 0", 230.0), ("→ x = 1 or x = -1", 270.0)];
+        for (line, base) in lines {
+            for stroke in crate::editor::handwriting::script(line, 70.0, base, 20.0) {
+                rec.stroke(&stroke, 6, 0.6);
+            }
+        }
+        rec.settle(2);
+        rec.hold(2.6);
         rec.finish();
     }
 

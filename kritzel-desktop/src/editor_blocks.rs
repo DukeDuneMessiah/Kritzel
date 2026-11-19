@@ -382,7 +382,7 @@ impl Editor {
                     ui.painter().text(
                         tile.center() + vec2(0.0, 24.0),
                         Align2::CENTER_CENTER,
-                        "Diagramm\neinfügen",
+                        crate::i18n::t("Diagramm\neinfügen"),
                         font(12.5, W::Medium),
                         th.ink,
                     );

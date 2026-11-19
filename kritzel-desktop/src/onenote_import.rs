@@ -1321,11 +1321,11 @@ fn choose_ui(
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new(if folders_allowed {
+                        egui::RichText::new(crate::i18n::t(if folders_allowed {
                             "OneNote-Abschnitte (.one) oder ganzen Notizbuch-Ordner hierher ziehen"
                         } else {
                             "OneNote-Abschnitte (.one) hierher ziehen"
-                        })
+                        }))
                         .font(font(14.5, W::Medium))
                         .color(if hovering { th.acc } else { th.ink }),
                     );
@@ -1374,7 +1374,7 @@ fn choose_ui(
                 label_cell(ui, th, "Fach");
                 let before = choice.place;
                 egui::ComboBox::from_id_salt("onenote_place")
-                    .selected_text(choice.place().name.clone())
+                    .selected_text(crate::i18n::tx(&choice.place().name))
                     .width(320.0)
                     .show_ui(ui, |ui| {
                         for (i, p) in choice.places.iter().enumerate() {
@@ -1438,7 +1438,7 @@ fn choose_ui(
                         let top = "Kein Ordner (direkt im Fach)";
                         egui::ComboBox::from_id_salt("onenote_target_folder")
                             .selected_text(if choice.target.is_empty() {
-                                top.to_string()
+                                crate::i18n::t(top).to_string()
                             } else {
                                 choice.target.replace('/', " › ")
                             })
@@ -1504,7 +1504,7 @@ fn choose_ui(
                 }
             };
             if ui
-                .radio(choice.structure == Structure::Keep, keep)
+                .radio(choice.structure == Structure::Keep, crate::i18n::t(keep))
                 .clicked()
             {
                 choice.structure = Structure::Keep;
@@ -1512,7 +1512,7 @@ fn choose_ui(
             if ui
                 .radio(
                     choice.structure == Structure::Flat,
-                    "Alle Hefte direkt in diesen Ordner",
+                    crate::i18n::t("Alle Hefte direkt in diesen Ordner"),
                 )
                 .clicked()
             {
@@ -1739,25 +1739,22 @@ fn running_ui(ui: &mut egui::Ui, th: &Theme, run: &Running, action: &mut Option<
                 .corner_radius(CornerRadius::same(4)),
         );
         ui.add_space(4.0);
+        // Translated piece by piece (no German plural endings as placeholders).
         let pages = run
             .pages
-            .map(|(done, all)| format!("PDF-Seiten {done} von {all} · "))
+            .map(|(done, all)| crate::i18n::trs(format!("PDF-Seiten {done} von {all} · ")))
             .unwrap_or_default();
-        hint(
-            ui,
-            th,
-            &format!(
-                "{pages}{} Heft{} fertig{} · nach {}",
-                run.saved.len(),
-                if run.saved.len() == 1 { "" } else { "e" },
-                if run.failed.is_empty() {
-                    String::new()
-                } else {
-                    format!(", {} nicht lesbar", run.failed.len())
-                },
-                folder_label(&run.place.name, &run.target)
-            ),
-        );
+        let failed = if run.failed.is_empty() {
+            String::new()
+        } else {
+            crate::i18n::trs(format!(", {} nicht lesbar", run.failed.len()))
+        };
+        let status = crate::i18n::trs(format!(
+            "{} Heft(e) fertig{failed} · nach {}",
+            run.saved.len(),
+            folder_label(&run.place.name, &run.target)
+        ));
+        hint(ui, th, &format!("{pages}{status}"));
     });
     ui.add_space(14.0);
     let stopping = run.cancel.load(Ordering::Relaxed);
@@ -1787,17 +1784,16 @@ fn done_ui(ui: &mut egui::Ui, th: &Theme, done: &Finished, action: &mut Option<U
     hint(
         ui,
         th,
-        &format!(
-            "{} Heft{} in {:.0} s angelegt{}",
+        &crate::i18n::trs(format!(
+            "{} Heft(e) in {:.0} s angelegt{}",
             done.saved.len(),
-            if done.saved.len() == 1 { "" } else { "e" },
             done.seconds.max(1.0),
             if done.saved.is_empty() {
                 String::new()
             } else {
                 format!(": {}", done.stats.summary())
             }
-        ),
+        )),
     );
     ui.add_space(10.0);
     card(ui, th, |ui| {

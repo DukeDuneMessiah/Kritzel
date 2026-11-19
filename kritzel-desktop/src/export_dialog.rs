@@ -248,9 +248,9 @@ impl ExportDialog {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(match n {
-                            0 => "Keine Seite gewählt".to_string(),
-                            1 => format!("1 Seite · {kind}"),
-                            n => format!("{n} Seiten · {kind}"),
+                            0 => crate::i18n::t("Keine Seite gewählt").to_string(),
+                            1 => crate::i18n::trs(format!("1 Seite · {kind}")),
+                            n => crate::i18n::trs(format!("{n} Seiten · {kind}")),
                         })
                         .font(font(13.0, W::Medium))
                         .color(th.muted),

@@ -265,7 +265,7 @@ impl Editor {
                     ui.painter().text(
                         rect.left_center() + vec2(40.0, 0.0),
                         egui::Align2::LEFT_CENTER,
-                        label,
+                        crate::i18n::tx(label),
                         crate::theme::font(15.0, crate::theme::W::Medium),
                         th.ink,
                     );

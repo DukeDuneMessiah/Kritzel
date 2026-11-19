@@ -90,7 +90,15 @@ impl Editor {
                 Phase::Down => true,
                 Phase::Move => self.pen_move(ui, s, x, y),
                 Phase::Cancel => {
-                    if self.grip_source().is_none_or(|owner| s.src == owner) {
+                    let pen_stroke = self.live.is_some() && self.live_src == Some(Source::Stift);
+                    if pen_stroke && s.src != Source::Stift {
+                        // A finger or the mouse was cancelled (palm, second hand): the running pen stroke stays
+                        // (bug 2026-11-19: written ink vanished when panning right after writing).
+                    } else if pen_stroke {
+                        // The pen left without a lift event (fast lift out of range, window lost focus): keep
+                        // what was written instead of discarding it.
+                        self.finish_cancelled_pen_stroke(ui, &cx);
+                    } else if self.grip_source().is_none_or(|owner| s.src == owner) {
                         self.cancel_canvas_input();
                     }
                     true
@@ -102,6 +110,23 @@ impl Editor {
             }
         }
         newest
+    }
+
+    /// The pen stroke was cancelled: lift it at its last point, so it is kept like a normal stroke.
+    fn finish_cancelled_pen_stroke(&mut self, ui: &Ui, cx: &CanvasFrame) {
+        let Some(&[x, y, pressure]) = self.live.as_ref().and_then(|p| p.last_chunk::<3>()) else {
+            self.cancel_canvas_input();
+            return;
+        };
+        let lift = crate::pen::Sample {
+            time_ms: None,
+            captured_at: None,
+            phase: Phase::Up,
+            src: Source::Stift,
+            pos: cx.view.to_screen(x as f32, y as f32),
+            pressure: pressure as f32,
+        };
+        self.pen_up(ui, &lift, x as f32, y as f32, cx);
     }
 
     /// Pen down only in the canvas, not on the selection bar and not on the navigation at the bottom right.
@@ -364,6 +389,7 @@ impl Editor {
     fn begin_live_stroke(&mut self, ui: &Ui, s: &crate::pen::Sample, x: f32, y: f32, zoom: f32) {
         self.cancel_shape_hold();
         self.live = Some(vec![round2(x as f64), round2(y as f64), s.pressure as f64]);
+        self.live_src = Some(s.src);
         self.wet_mesh.clear();
         self.wet_layer.reset();
         self.marker_layer.reset();

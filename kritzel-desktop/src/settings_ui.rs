@@ -357,7 +357,7 @@ fn nav_item(
             rect.center().y,
         ),
         Align2::LEFT_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(
             if android { 16. } else { 14. },
             if active { W::Semi } else { W::Medium },
@@ -387,7 +387,7 @@ fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Respo
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(13., if active { W::Semi } else { W::Medium }),
         if active { th.acc } else { th.ink },
     );
@@ -707,13 +707,15 @@ fn action_picker(
 ) {
     egui::ComboBox::from_id_salt(id)
         .width(230.)
-        .selected_text(kritzel_core::pen_shortcuts::action_name(action))
+        .selected_text(crate::i18n::tx(kritzel_core::pen_shortcuts::action_name(
+            action,
+        )))
         .show_ui(ui, |ui| {
             for (key, label) in kritzel_core::pen_shortcuts::ACTIONS {
                 if !allow_quick_note && *key == "QUICK_NOTE" {
                     continue;
                 }
-                ui.selectable_value(action, (*key).into(), *label);
+                ui.selectable_value(action, (*key).into(), crate::i18n::t(label));
             }
         });
 }
@@ -1556,7 +1558,7 @@ fn render_section(
                     Some("Auf GitHub, mit kurzer Beschreibung und wenn möglich Bild."),
                     |ui| {
                         ui.hyperlink_to(
-                            "Issue öffnen",
+                            crate::i18n::t("Issue öffnen"),
                             "https://github.com/DukeDuneMessiah/Kritzel/issues",
                         );
                     },

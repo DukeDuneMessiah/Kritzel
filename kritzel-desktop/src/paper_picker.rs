@@ -195,7 +195,7 @@ pub fn sheet(
     ui.painter().text(
         pos2(rect.center().x, sheet.bottom() + (text_size + 10.0) / 2.0),
         egui::Align2::CENTER_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(text_size, if on { W::Semi } else { W::Regular }),
         if on { th.ink } else { th.muted },
     );
@@ -224,7 +224,7 @@ fn spacing_row(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2]) {
                 egui::RichText::new(crate::i18n::trs(format!(
                     "{}: {} mm",
                     spacing.label,
-                    format!("{value:.1}").replace('.', ",")
+                    kritzel_core::locale::decimal(&format!("{value:.1}"))
                 )))
                 .font(font(14.0, W::Regular))
                 .color(th.ink),

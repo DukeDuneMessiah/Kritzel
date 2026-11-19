@@ -25,6 +25,8 @@ static LANG: AtomicU8 = AtomicU8::new(0);
 /// Switch the language; the next frame draws everything in it.
 pub fn set(lang: Lang) {
     LANG.store(lang as u8, Ordering::Relaxed);
+    // Numbers and dates shown follow the language: 0,5 and 03.11.2025 in German, 0.5 and 3 Nov 2025 in English.
+    kritzel_core::locale::set_german(lang == Lang::De);
     if let Ok(mut cache) = dynamic().lock() {
         cache.clear();
     }
@@ -240,29 +242,36 @@ pub fn tr(text: &str) -> Cow<'_, str> {
     if let Some(hit) = cache.get(text) {
         return hit.clone().map_or(Cow::Borrowed(text), Cow::Owned);
     }
-    // Texts made of several sentences: translate each line on its own.
-    let found = if text.contains('\n') {
-        let lines: Vec<String> = text
-            .split('\n')
-            .map(|l| match catalog.exact.get(l) {
-                Some(en) => (*en).to_string(),
-                None => catalog
-                    .templates
-                    .iter()
-                    .find_map(|tpl| fill(tpl, l))
-                    .unwrap_or_else(|| l.to_string()),
-            })
-            .collect();
-        let joined = lines.join("\n");
-        (joined != text).then_some(joined)
-    } else {
-        catalog.templates.iter().find_map(|tpl| fill(tpl, text))
-    };
+    let found = translate(catalog, text);
     if cache.len() > 4096 {
         cache.clear();
     }
     cache.insert(text.to_string(), found.clone());
     found.map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// Translation of a text that is not a fixed catalog entry: a template over the whole text (also across lines, like
+/// `"{} von {}\naufgedeckt"`), otherwise every line on its own (texts made of several sentences). `None`: unchanged.
+fn translate(catalog: &Catalog, text: &str) -> Option<String> {
+    if let Some(whole) = catalog.templates.iter().find_map(|tpl| fill(tpl, text)) {
+        return Some(whole);
+    }
+    if !text.contains('\n') {
+        return None;
+    }
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|l| match catalog.exact.get(l) {
+            Some(en) => (*en).to_string(),
+            None => catalog
+                .templates
+                .iter()
+                .find_map(|tpl| fill(tpl, l))
+                .unwrap_or_else(|| l.to_string()),
+        })
+        .collect();
+    let joined = lines.join("\n");
+    (joined != text).then_some(joined)
 }
 
 /// Owned text (e.g. `format!(…)`), translated.
@@ -327,6 +336,20 @@ mod tests {
         assert!(!has("Unbekannter Text bleibt"));
         assert_eq!(from_setting("de"), Lang::De);
         assert_eq!(from_setting("en"), Lang::En);
+    }
+
+    #[test]
+    fn a_template_may_span_several_lines() {
+        let c = catalog();
+        assert_eq!(
+            translate(c, "0 von 2\naufgedeckt").as_deref(),
+            Some("0 of 2\nrevealed")
+        );
+        // Without a template over the whole text, every line on its own.
+        assert_eq!(
+            translate(c, "Einstellungen\nSeite 3 von 12").as_deref(),
+            Some("Settings\nPage 3 of 12")
+        );
     }
 
     #[test]

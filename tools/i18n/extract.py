@@ -4,6 +4,7 @@ debug output) and lists those that kritzel-desktop/i18n/en.tsv does not translat
 
     python3 -I tools/i18n/extract.py            # list missing texts (one per line, escaped like the catalog)
     python3 -I tools/i18n/extract.py --all      # all texts
+    python3 -I tools/i18n/extract.py --loose    # also capitalized texts without typical German words
 
 format! strings become templates: every placeholder is written as {}.
 """
@@ -12,8 +13,14 @@ import glob, os, re, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 SKIP = re.compile(r"(_tests|test_util|qa_render|qa_screenshot|readme_media|write_bench|wet_gpu_tests|icons_gen|icons_local|i18n)\.rs$")
 NOISE_CALLS = re.compile(r"(eprintln!|println!|panic!|\.expect\(|unreachable!|assert(_eq|_ne)?!|debug_assert|log::|trace::|dbg!|#\[|\bkey\s*=|concat!|include_str!|include_bytes!|env!\()")
-GERMAN = re.compile(r"[äöüÄÖÜß]|\b(der|die|das|und|oder|nicht|kein|keine|ein|eine|einen|mit|für|auf|aus|im|in|ist|sind|wird|werden|zu|zum|zur|von|vom|bei|nach|vor|über|unter|bitte|noch|schon|als|wie|alle|alles|neu|neue|Seite|Seiten|Heft|Hefte|Stift|Datei|Bild|Ordner|Text|Abbrechen|Öffnen|Speichern|Löschen|Einfügen|Kopieren|Rückgängig|Wiederholen|Hell|Dunkel|Aus|Ein|Ganz|Hälfte|Endlos|Fläche|Rahmen|Formen|Lineal|Kommentar|Lernen|Zeichnen|Lasso|Radierer|Farbe|Farben|Papier|Vorlage|Tabelle|Diagramm|Ansicht|Ablage|Sicherung|Hilfe|Allgemein|Tasten|Schreiben|Fach|Fächer|Bibliothek|Favoriten|Notiz|Notizen|Klebeband|Abdecken|Aufgabe|Lösung|Zurück|Weiter|Fertig|Schliessen|Teilen|Exportieren|Importieren|Leer|Liniert|Kariert|Gepunktet|Füller|Kugelschreiber|Bleistift|Textmarker|Pinsel|Kalligrafie|Buntstift|Linie|Pfeil|Doppelpfeil|Rechteck|Ellipse|Dreieck|Raute|Stern|Mathe|Einrasten|Hand|Vollansicht|Suche|Suchen|Kopf|Gross|Klein|Breite|Höhe|Grösse|Hoch|Quer|Originalgrösse|Monat|Umsatz|Kosten|Reihe|Gitter|Kein|Grob|Fein|Achsen|Punkte|Säulen|Kreis|Name|Titel|Wochen?|heute|gestern)\b", re.I)
-LIT = re.compile(r'(?<![A-Za-z0-9_])(r#*)?"((?:[^"\\]|\\.)*)"')
+GERMAN = re.compile(r"[äöüÄÖÜß]|\bz\. ?B\.|\b(der|die|das|und|oder|nicht|kein|keine|ein|eine|einen|mit|für|auf|aus|im|in|ist|sind|wird|werden|zu|zum|zur|von|vom|bei|nach|vor|über|unter|bitte|noch|schon|als|wie|alle|alles|neu|neue|Seite|Seiten|Heft|Hefte|Stift|Datei|Bild|Ordner|Text|Abbrechen|Öffnen|Speichern|Löschen|Einfügen|Kopieren|Rückgängig|Wiederholen|Hell|Dunkel|Aus|Ein|Ganz|Hälfte|Endlos|Fläche|Rahmen|Formen|Lineal|Kommentar|Lernen|Zeichnen|Lasso|Radierer|Farbe|Farben|Papier|Vorlage|Tabelle|Diagramm|Ansicht|Ablage|Sicherung|Hilfe|Allgemein|Tasten|Schreiben|Fach|Fächer|Bibliothek|Favoriten|Notiz|Notizen|Klebeband|Abdecken|Aufgabe|Lösung|Zurück|Weiter|Fertig|Schliessen|Teilen|Exportieren|Importieren|Leer|Liniert|Kariert|Gepunktet|Füller|Kugelschreiber|Bleistift|Textmarker|Pinsel|Kalligrafie|Buntstift|Linie|Pfeil|Doppelpfeil|Rechteck|Ellipse|Dreieck|Raute|Stern|Mathe|Einrasten|Hand|Vollansicht|Suche|Suchen|Kopf|Gross|Klein|Breite|Höhe|Grösse|Hoch|Quer|Originalgrösse|Monat|Umsatz|Kosten|Reihe|Gitter|Kein|Grob|Fein|Achsen|Punkte|Säulen|Kreis|Name|Titel|Wochen?|heute|gestern)\b", re.I)
+# Single capitalized words that are no UI text (HTTP headers, systems, fonts, ids, same in English).
+NOT_UI = set("""Aa Accept Android Arrow Auto Authorization Cloud Content-Range Content-Type Depth Destination Deutsch
+Diamond English Finger Format Games Hack If-Match Inter Kritzel Line Link Linux Nextcloud Overwrite Palette Pixel Px
+Rect Star Touch Triangle Version Windows Markierung Strich Standardfamilie Relationship Id Target Calibri Credentials
+Accounts Folders Multifolders Columns Test Legal Letter Set Marker Integral Orange Mint Cornell Neon Dests Names Kids
+Outlines First Dest Title Next Annots Subtype Helvetica Helvetica-Bold Helvetica-Oblique Helvetica-BoldOblique""".split())
+LIT = re.compile(r'(?<![A-Za-z0-9_])(r#*)?"((?:[^"\\]|\\.)*)"', re.S)
 
 def test_ranges(src):
     out = []
@@ -85,11 +92,11 @@ def texts():
                 text = unrust(raw)
                 if len(text) < 2 or not re.search(r"[a-zäöü]", text):
                     continue
-                if re.fullmatch(r"[A-Za-z0-9_:.\-/#%*+]+", text) and not GERMAN.search(text):
+                word = re.fullmatch(r"[A-ZÄÖÜ][a-zäöüß]+(-[A-ZÄÖÜa-zäöüß]+)?", text) and text not in NOT_UI
+                if re.fullmatch(r"[A-Za-z0-9_:.\-/#%*+]+", text) and not GERMAN.search(text) and not word:
                     continue  # ids, keys, paths, file names
-                if not GERMAN.search(text) and " " not in text:
-                    continue
-                if not GERMAN.search(text):
+                loose = "--loose" in sys.argv
+                if not GERMAN.search(text) and not word and not (loose and re.match(r"[A-ZÄÖÜ][a-zäöüß]+", text)):
                     continue
                 is_format = re.search(r"\b(format|write|writeln)!\s*\($", before.rstrip()) is not None or "{" in text and re.search(r"\{[a-z_0-9:.?]*\}", text)
                 key = template(text) if is_format else text

@@ -773,7 +773,7 @@ impl App {
                 ui.painter().text(
                     pos2(r.left() + 8.0, cy),
                     Align2::LEFT_CENTER,
-                    label,
+                    crate::i18n::tx(label),
                     font(13.0, W::Semi),
                     th.ink,
                 );
@@ -847,6 +847,17 @@ impl App {
         let left = fach.right() + 8.0;
         let avail = (right - left).max(0.0);
         let (tabs, groups) = self.lib.tab_model(&self.tab_group);
+        // Own order from dragging (`tabOrder`), new notebooks at the end.
+        let tabs = {
+            let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+            let order = kritzel_core::library::tab_order(&ids, &self.cfg.settings.tab_order);
+            let mut slots: Vec<Option<crate::library::TabEntry>> =
+                tabs.into_iter().map(Some).collect();
+            order
+                .into_iter()
+                .filter_map(|i| slots[i].take())
+                .collect::<Vec<_>>()
+        };
         // A clicked tab is active immediately, even if its notebook is still loading in the background.
         let current = self
             .opening
@@ -924,6 +935,8 @@ impl App {
             x += back_w;
         }
         let mut visible_tabs = 0;
+        // Shown tabs with their pill, for dropping a dragged tab.
+        let mut tab_rects: Vec<(usize, Rect)> = Vec::new();
         for &i in &shown {
             let tab = &tabs[i];
             let (text, w) = &measured[i];
@@ -945,13 +958,20 @@ impl App {
             let r = pill_rect(x, width);
             let color = tab.color.map_or_else(|| tab_color(&tab.id), rgb);
             let on = active == Some(i);
+            tab_rects.push((i, r));
+            // Press and drag moves the tab (user request 2026-11-19); a click still opens it.
             let resp = ui
                 .interact(
                     r,
                     ui.scope_id().with(("head_tab", &tab.path)),
-                    egui::Sense::click(),
+                    egui::Sense::click_and_drag(),
                 )
                 .on_hover_text(&tab.title);
+            if resp.drag_started() {
+                self.tab_drag = Some(tab.id.clone());
+                self.tab_edit = None;
+            }
+            let dragged = self.tab_drag.as_deref() == Some(tab.id.as_str());
             let p = ui.painter();
             let fg = if on {
                 on_color(color)
@@ -960,6 +980,17 @@ impl App {
             } else {
                 th.muted
             };
+            if dragged {
+                // Its place stays as a faint outline while it hangs on the pointer.
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(14),
+                    Stroke::new(1.0, th.line2),
+                    StrokeKind::Inside,
+                );
+                x += width;
+                continue;
+            }
             if on {
                 p.rect_filled(r, CornerRadius::same(14), color);
             } else if resp.hovered() {
@@ -1012,6 +1043,61 @@ impl App {
                     }
                 });
             x += width;
+        }
+        // Dragged tab: hangs on the pointer, a marker shows where it lands; releasing outside the bar cancels.
+        if let Some(id) = self.tab_drag.clone() {
+            let (pointer, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.any_down()));
+            let rects: Vec<Rect> = tab_rects.iter().map(|(_, r)| *r).collect();
+            let drop = pointer.and_then(|p| crate::drag_order::drop_in_line(&rects, bar, p, false));
+            if let Some(tab) = tabs.iter().find(|t| t.id == id) {
+                if down {
+                    if let Some((_, marker)) = drop {
+                        ui.painter()
+                            .rect_filled(marker, CornerRadius::same(2), th.acc);
+                    }
+                    if let Some(p) = pointer {
+                        let w = tab_rects
+                            .iter()
+                            .find(|(i, _)| tabs[*i].id == id)
+                            .map_or(120.0, |(_, r)| r.width());
+                        let ghost = Rect::from_center_size(pos2(p.x, cy), vec2(w, PILL_H));
+                        let layer = ui.ctx().layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            egui::Id::unique("tab_drag"),
+                        ));
+                        let color = tab.color.map_or_else(|| tab_color(&tab.id), rgb);
+                        layer.rect_filled(ghost, CornerRadius::same(14), color);
+                        let (text, _) = truncate(ui, &tab.title, TAB_TEXT_MAX, 12.5);
+                        layer.text(
+                            pos2(ghost.left() + 14.0, cy),
+                            Align2::LEFT_CENTER,
+                            text,
+                            font(12.5, W::Semi),
+                            on_color(color),
+                        );
+                    }
+                } else {
+                    if let Some((at, _)) = drop {
+                        let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+                        let before = tab_rects.get(at).map(|(i, _)| tabs[*i].id.as_str());
+                        let order = kritzel_core::library::move_tab(
+                            &self.cfg.settings.tab_order,
+                            &ids,
+                            &id,
+                            before,
+                        );
+                        if order != self.cfg.settings.tab_order {
+                            self.cfg.settings.tab_order = order;
+                            if let Err(error) = self.cfg.save() {
+                                self.toast(error);
+                            }
+                        }
+                    }
+                    self.tab_drag = None;
+                }
+            } else {
+                self.tab_drag = None;
+            }
         }
         // Overflow and plus
         let util = |ui: &mut egui::Ui,

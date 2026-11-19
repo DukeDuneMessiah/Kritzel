@@ -94,7 +94,7 @@ impl Library {
             ui.painter().text(
                 pos2(r.left() + PAD, r.center().y),
                 Align2::LEFT_CENTER,
-                text,
+                crate::i18n::tx(text),
                 font(14.0, W::Regular),
                 th.muted,
             );
@@ -177,7 +177,7 @@ impl Library {
                 p.text(
                     pos2(r.left() + 14.0, r.top() + 44.0 + i as f32 * 20.0),
                     Align2::LEFT_CENTER,
-                    format!("Seite {page} · {label}: {excerpt}"),
+                    crate::i18n::trs(format!("Seite {page} · {label}: {excerpt}")),
                     font(13.0, W::Regular),
                     th.muted,
                 );

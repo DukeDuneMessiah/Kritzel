@@ -196,11 +196,12 @@ impl Editor {
         self.begin_text_draft(existing, value);
     }
 
-    /// Android `insertDate`: today's date (DD.MM.YYYY) as a text box at the top left, selected right away.
+    /// Android `insertDate`: today's date (DD.MM.YYYY, in English 3 Nov 2025) as a text box at the top left,
+    /// selected right away.
     pub(super) fn insert_date(&mut self) -> Result<(), String> {
         self.finish_text();
         let size = self.text_size.max(14.0) * self.page_scale();
-        let text = super::super::library::date_de(super::now_ms());
+        let text = kritzel_core::locale::date(super::now_ms());
         let width = size * 0.6 * text.chars().count() as f64;
         let element = Element::Text(Text {
             id: "datum".into(),

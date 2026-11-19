@@ -121,9 +121,11 @@ pub(crate) const PASTE_PENDING: &str = "kritzel_android_paste_pending";
 /// "Einfügen" (paste) button next to a text field (new Android app): text from the system clipboard at the field's
 /// cursor.
 fn paste_button(ui: &mut Ui, th: &Theme, field: &egui::Response) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap("Einfügen".to_owned(), font(14.0, W::Medium), th.acc);
+    let galley = ui.painter().layout_no_wrap(
+        crate::i18n::t("Einfügen").to_owned(),
+        font(14.0, W::Medium),
+        th.acc,
+    );
     let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 40.0), Sense::click());
     if resp.hovered() || resp.is_pointer_button_down_on() {
         ui.painter()
@@ -166,7 +168,7 @@ pub(super) fn radio_row(ui: &mut Ui, th: &Theme, selected: bool, label: &str) ->
     p.text(
         pos2(r.left() + 46.0, r.center().y),
         Align2::LEFT_CENTER,
-        label,
+        crate::i18n::tx(label),
         font(16.0, W::Regular),
         th.ink,
     );
@@ -248,9 +250,11 @@ pub(super) fn buttons(ui: &mut Ui, th: &Theme, labels: &[&str]) -> Option<usize>
         |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for (i, label) in labels.iter().enumerate().rev() {
-                let galley =
-                    ui.painter()
-                        .layout_no_wrap((*label).to_owned(), font(14.0, W::Medium), th.acc);
+                let galley = ui.painter().layout_no_wrap(
+                    crate::i18n::tx(label),
+                    font(14.0, W::Medium),
+                    th.acc,
+                );
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(galley.size().x + 24.0, 40.0), Sense::click());
                 if resp.hovered() || resp.is_pointer_button_down_on() {

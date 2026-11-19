@@ -62,7 +62,14 @@ pub fn notebook_file_name(title: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// Calendar date (UTC) from milliseconds like `formatDate` of the legacy Android app: `03.11.2025`.
+/// For display in the UI language use `locale::date`.
 pub fn date_de(ms: i64) -> String {
+    let (y, m, d) = civil_date(ms);
+    format!("{d:02}.{m:02}.{y}")
+}
+
+/// Year, month (1–12) and day (UTC) of milliseconds since 1970.
+pub fn civil_date(ms: i64) -> (i64, i64, i64) {
     let days = ms.div_euclid(86_400_000);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -73,7 +80,7 @@ pub fn date_de(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d:02}.{m:02}.{y}")
+    (y, m, d)
 }
 
 /// New modification time like the legacy Android `touch`: never backwards and never equal.
@@ -120,6 +127,35 @@ pub fn set_favorite(meta: &mut DocMeta, favorite: bool) -> bool {
         meta.extra.remove("fav");
     }
     true
+}
+
+/// Own order of the notebook tabs (user request 2026-11-19, OneNote view): indices of `ids` sorted by their position
+/// in `order`; notebooks that are not in it keep their previous order behind the sorted ones (new notebooks appear at
+/// the end).
+pub fn tab_order(ids: &[&str], order: &[String]) -> Vec<usize> {
+    let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+    let mut idx: Vec<usize> = (0..ids.len()).collect();
+    idx.sort_by_key(|&i| rank(ids[i]));
+    idx
+}
+
+/// New stored order after dragging tab `moved` before tab `before` (`None`: to the end). `ids` are the tabs of the
+/// current group in their shown order; the order of other groups in `order` stays.
+pub fn move_tab(order: &[String], ids: &[&str], moved: &str, before: Option<&str>) -> Vec<String> {
+    let mut group: Vec<&str> = ids.iter().copied().filter(|id| *id != moved).collect();
+    let at = before
+        .and_then(|b| group.iter().position(|id| *id == b))
+        .unwrap_or(group.len());
+    if ids.contains(&moved) {
+        group.insert(at, moved);
+    }
+    let mut out: Vec<String> = order
+        .iter()
+        .filter(|o| !ids.contains(&o.as_str()))
+        .cloned()
+        .collect();
+    out.extend(group.into_iter().map(str::to_owned));
+    out
 }
 
 /// Custom tab color of a notebook (0xRRGGBB), stored as `"tabColor": "#rrggbb"`.
@@ -665,5 +701,25 @@ mod unarchive_tests {
         // A folder that is not archived at all: unchanged.
         let out = unarchive_folder(Some(r#"{"archivedFolders":["Z"]}"#), "A/B", &all).unwrap();
         assert_eq!(archived(&out), ["Z"]);
+    }
+
+    #[test]
+    fn dragged_tabs_keep_their_order_and_new_notebooks_come_last() {
+        let ids = ["a", "b", "c", "d"];
+        assert_eq!(
+            tab_order(&ids, &[]),
+            vec![0, 1, 2, 3],
+            "without an own order: as before"
+        );
+        let order = move_tab(&[], &ids, "d", Some("b"));
+        assert_eq!(order, vec!["a", "d", "b", "c"]);
+        assert_eq!(tab_order(&ids, &order), vec![0, 3, 1, 2]);
+        // A new notebook appears at the end; another group's order stays.
+        let mut with_other = vec!["x".to_string(), "y".to_string()];
+        with_other.extend(order.iter().cloned());
+        let ids2 = ["a", "b", "c", "d", "e"];
+        assert_eq!(tab_order(&ids2, &with_other), vec![0, 3, 1, 2, 4]);
+        let moved = move_tab(&with_other, &["a", "d", "b", "c", "e"], "a", None);
+        assert_eq!(moved, vec!["x", "y", "d", "b", "c", "e", "a"]);
     }
 }

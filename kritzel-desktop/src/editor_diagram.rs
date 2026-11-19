@@ -912,7 +912,7 @@ impl Editor {
                                 ui.painter().text(
                                     r.center_bottom() - vec2(0.0, 8.0),
                                     Align2::CENTER_CENTER,
-                                    label,
+                                    crate::i18n::tx(label),
                                     font(11.0, W::Medium),
                                     col,
                                 );

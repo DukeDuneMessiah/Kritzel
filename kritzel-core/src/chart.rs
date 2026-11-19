@@ -207,7 +207,7 @@ fn nice_ticks(min: f64, max: f64) -> (f64, f64, f64) {
     )
 }
 
-/// Number with a decimal comma, as many digits as the step size needs.
+/// Number with the decimal separator of the UI language, as many digits as the step size needs.
 fn number(value: f64, step: f64) -> String {
     let decimals = if step >= 1.0 {
         0
@@ -216,7 +216,7 @@ fn number(value: f64, step: f64) -> String {
     };
     let text = format!("{value:.decimals$}");
     let text = if text == "-0" { "0".into() } else { text };
-    text.replace('.', ",")
+    crate::locale::decimal(&text)
 }
 
 fn shorten(label: &str, max: usize) -> String {

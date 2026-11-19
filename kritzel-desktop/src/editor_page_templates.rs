@@ -233,7 +233,7 @@ impl Editor {
                             ui.painter().text(
                                 pos2(rect.left() + 10.0, rect.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                text,
+                                crate::i18n::tx(text),
                                 font(14.0, W::Medium),
                                 color,
                             );
@@ -241,7 +241,7 @@ impl Editor {
                                 ui.painter().text(
                                     pos2(rect.right() - 10.0, rect.center().y),
                                     egui::Align2::RIGHT_CENTER,
-                                    sub,
+                                    crate::i18n::tx(sub),
                                     font(12.0, W::Regular),
                                     th.muted,
                                 );

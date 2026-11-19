@@ -695,7 +695,7 @@ fn location_card(
         ui.painter().text(
             pill.center(),
             Align2::CENTER_CENTER,
-            "Aktiv",
+            crate::i18n::t("Aktiv"),
             font(11.5, W::Semi),
             th.onacc,
         );
