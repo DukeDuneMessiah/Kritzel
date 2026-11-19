@@ -831,17 +831,47 @@ fn render_section(
         0 => {
             card(ui, "Darstellung", th, result, |c| {
                 use crate::settings_preview::{Mock, tiles};
-                // Bilingual title: whoever does not understand the current language still finds it.
-                c.choice(
-                    &mut s.language,
-                    &[
-                        (String::new(), "Automatisch"),
-                        ("de".to_string(), "Deutsch"),
-                        ("en".to_string(), "English"),
-                    ],
-                    "Sprache · Language",
-                    Some("Automatisch folgt der Sprache des Systems."),
-                );
+                // Bilingual title: whoever does not understand the current language still finds it. The languages
+                // come from the table in i18n.rs, each named in itself; from four on as a drop-down.
+                let options: Vec<(String, &str)> = std::iter::once((String::new(), "Automatisch"))
+                    .chain(
+                        crate::i18n::LANGUAGES
+                            .iter()
+                            .map(|l| (l.code.to_string(), l.name)),
+                    )
+                    .collect();
+                if options.len() <= 3 {
+                    c.choice(
+                        &mut s.language,
+                        &options,
+                        "Sprache · Language",
+                        Some("Automatisch folgt der Sprache des Systems."),
+                    );
+                } else {
+                    let language = &mut s.language;
+                    c.row(
+                        "Sprache · Language",
+                        Some("Automatisch folgt der Sprache des Systems."),
+                        |ui| {
+                            let shown = options
+                                .iter()
+                                .find(|(code, _)| code == language)
+                                .map_or("", |(_, name)| name);
+                            egui::ComboBox::from_id_salt("language")
+                                .width(200.)
+                                .selected_text(crate::i18n::tx(shown))
+                                .show_ui(ui, |ui| {
+                                    for (code, name) in &options {
+                                        ui.selectable_value(
+                                            language,
+                                            code.clone(),
+                                            crate::i18n::tx(name),
+                                        );
+                                    }
+                                });
+                        },
+                    );
+                }
                 c.stacked(
                     "Farbschema",
                     Some("Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ wechselt mit dem Betriebssystem."),

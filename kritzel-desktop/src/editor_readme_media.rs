@@ -1082,7 +1082,7 @@ mod tests {
         let german = regex_lite_german();
         let root = study_folder("english");
         let study = study_notebooks(&root, true);
-        crate::i18n::set(crate::i18n::Lang::En);
+        crate::i18n::set(crate::i18n::Lang::EN);
         let mut app = app_with(&root, true, |s| s.language = "en".into());
         let mut found: std::collections::BTreeMap<String, String> = Default::default();
         let ctx = egui::Context::default();
@@ -1158,7 +1158,7 @@ mod tests {
         dialog.fits_original = false;
         app.export_dialog = Some(dialog);
         shot(&mut app, "Export", Vec::new());
-        crate::i18n::set(crate::i18n::Lang::De);
+        crate::i18n::set(crate::i18n::Lang::DE);
         let report: String = found
             .iter()
             .map(|(text, screen)| format!("{screen}\t{}\n", text.replace('\n', "⏎")))
@@ -1179,7 +1179,7 @@ mod tests {
         let root = study_folder("tabdrag");
         let study = study_notebooks(&root, false);
         let mut app = app_with(&root, true, |s| s.language = "de".into());
-        crate::i18n::set(crate::i18n::Lang::De);
+        crate::i18n::set(crate::i18n::Lang::DE);
         app.open_wait(&study.physik);
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);

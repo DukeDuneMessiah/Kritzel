@@ -3161,9 +3161,11 @@ impl Library {
             ui.add_space(PAD);
             if self.confirm_purge {
                 ui.label(
-                    egui::RichText::new(crate::i18n::trs(format!(
-                        "{count} Heft(e) endgültig löschen?"
-                    )))
+                    egui::RichText::new(crate::i18n::plural(
+                        count as u64,
+                        "{} Heft endgültig löschen?",
+                        "{} Hefte endgültig löschen?",
+                    ))
                     .color(th.err),
                 );
                 if ui.button(crate::i18n::t("Ja, endgültig löschen")).clicked() {

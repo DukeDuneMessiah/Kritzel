@@ -1944,3 +1944,8 @@ Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen d
 {} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Ordner“, nicht in der Bibliothek	{} · real subfolders, visible in the file manager and under “Open alongside › Folder”, not in the library
 Für dieses Bild ist kein Original gespeichert. Umschalten lässt sich der Hintergrund nur bei PDF-Ausschnitten, die seit dem 09.11.2026 eingefügt wurden.	No original is stored for this image. The background can only be switched for PDF clips inserted since 9 Nov 2026.
 optional, z. B. Physik 2	optional, e.g. Physics 2
+# Plurals: plural:<German singular>|<German plural> TAB the forms of the language, each with {} for the count
+plural:{} Heft|{} Hefte	{} notebook|{} notebooks
+plural:{} Seite|{} Seiten	{} page|{} pages
+plural:{} Heft in den Papierkorb?|{} Hefte in den Papierkorb?	Move {} notebook to the trash?|Move {} notebooks to the trash?
+plural:{} Heft endgültig löschen?|{} Hefte endgültig löschen?	Permanently delete {} notebook?|Permanently delete {} notebooks?

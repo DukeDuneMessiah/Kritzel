@@ -321,7 +321,8 @@ impl Picker {
                     );
                 }
                 for doc in shown {
-                    let mut detail = format!("{} Seite(n)", doc.meta.pages.len());
+                    let mut detail =
+                        crate::i18n::plural(doc.meta.pages.len() as u64, "{} Seite", "{} Seiten");
                     if !doc.meta.folder.is_empty() {
                         detail.push_str(&format!(" · {}", doc.meta.folder));
                     }

@@ -1,67 +1,114 @@
-//! Languages of the user interface: German (the texts in the code) and English (`i18n/en.tsv`).
+//! Languages of the user interface. German is the language of the code; every other language is one row in
+//! [`LANGUAGES`] plus a catalog `i18n/<code>.tsv` (how to add one: `i18n/README.md`).
 //!
 //! The German text is the key: every place that shows text passes it through [`t`] (fixed text), [`tr`] (text that
-//! may have been put together at runtime) or [`trs`] (owned string). With German switched on these return the input
-//! unchanged after one atomic load. In English, fixed texts are a hash lookup; texts with numbers or names in them
-//! are matched against templates with `{}` placeholders (`"{} Seiten"` → `"{} pages"`, numbered placeholders like
-//! `{1}` may reorder them). Results of template matches are cached, so a text that is drawn every frame is matched
-//! once. Nothing here touches the pen path.
+//! may have been put together at runtime), [`trs`] (owned string) or [`plural`] (text with a count). With German
+//! switched on these return the input unchanged after one atomic load. In another language, fixed texts are a hash
+//! lookup; texts with numbers or names in them are matched against templates with `{}` placeholders (`"{} Seiten"` →
+//! `"{} pages"`, numbered placeholders like `{1}` may reorder them). Results of template matches are cached, so a text
+//! that is drawn every frame is matched once. What a catalog does not translate yet falls back to English, then to
+//! German. Nothing here touches the pen path.
 //!
 //! Notebook content (titles, text boxes, handwriting) is never passed through here.
 
+use kritzel_core::locale::Locale;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+/// One language of the interface.
+pub struct Language {
+    /// Code as in the setting `language` and in system locales (`"de"`, `"en"`, `"fr"` …).
+    pub code: &'static str,
+    /// Name in the language itself, for the language picker.
+    pub name: &'static str,
+    /// Catalog German → this language (`i18n/<code>.tsv`); empty for German.
+    source: &'static str,
+    /// Numbers and dates.
+    pub locale: Locale,
+    /// Index of the plural form for a count (0 = first form in the catalog).
+    plural: fn(u64) -> usize,
+}
+
+/// Singular for exactly one, plural otherwise (German, English, Dutch, Italian, Spanish …).
+fn one_other(n: u64) -> usize {
+    usize::from(n != 1)
+}
+
+/// The languages; the first is German (the texts in the code), the second English (fallback for every other one).
+pub const LANGUAGES: &[Language] = &[
+    Language {
+        code: "de",
+        name: "Deutsch",
+        source: "",
+        locale: Locale::GERMAN,
+        plural: one_other,
+    },
+    Language {
+        code: "en",
+        name: "English",
+        source: include_str!("../i18n/en.tsv"),
+        locale: Locale::ENGLISH,
+        plural: one_other,
+    },
+];
+
+/// A language: index into [`LANGUAGES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lang {
-    De,
-    En,
+pub struct Lang(u8);
+
+impl Lang {
+    pub const DE: Self = Self(0);
+    pub const EN: Self = Self(1);
+
+    pub fn info(self) -> &'static Language {
+        &LANGUAGES[usize::from(self.0).min(LANGUAGES.len() - 1)]
+    }
+
+    /// Language with this code (`"fr"`, also `"fr_CH.UTF-8"` or `"fr-FR"`).
+    pub fn by_code(code: &str) -> Option<Self> {
+        let code = code.to_ascii_lowercase();
+        let prefix: String = code.chars().take_while(char::is_ascii_alphabetic).collect();
+        LANGUAGES
+            .iter()
+            .position(|l| l.code == prefix)
+            .map(|i| Self(i as u8))
+    }
 }
 
 static LANG: AtomicU8 = AtomicU8::new(0);
 
 /// Switch the language; the next frame draws everything in it.
 pub fn set(lang: Lang) {
-    LANG.store(lang as u8, Ordering::Relaxed);
+    LANG.store(lang.0, Ordering::Relaxed);
     // Numbers and dates shown follow the language: 0,5 and 03.11.2025 in German, 0.5 and 3 Nov 2025 in English.
-    kritzel_core::locale::set_german(lang == Lang::De);
+    kritzel_core::locale::set(lang.info().locale);
     if let Ok(mut cache) = dynamic().lock() {
         cache.clear();
     }
 }
 
 pub fn lang() -> Lang {
-    if LANG.load(Ordering::Relaxed) == Lang::En as u8 {
-        Lang::En
-    } else {
-        Lang::De
-    }
+    Lang(LANG.load(Ordering::Relaxed))
 }
 
-/// Setting `language`: "de", "en" or empty for the language of the system.
+/// Setting `language`: a code from [`LANGUAGES`] or empty for the language of the system.
 pub fn from_setting(value: &str) -> Lang {
-    match value {
-        "de" => Lang::De,
-        "en" => Lang::En,
-        _ => system(),
+    if value.is_empty() {
+        return system();
     }
+    Lang::by_code(value).unwrap_or_else(system)
 }
 
-/// Language of the operating system or browser; German if it is German, unknown or not set ("C"), as before.
+/// Language of the operating system or browser. German if it is German or not set ("C"), as before; a language
+/// without a catalog gets English.
 pub fn system() -> Lang {
     let code = system_code().unwrap_or_default().to_ascii_lowercase();
-    if code.is_empty()
-        || code.starts_with("de")
-        || code == "c"
-        || code.starts_with("c.")
-        || code == "posix"
-    {
-        Lang::De
-    } else {
-        Lang::En
+    if code.is_empty() || code == "c" || code.starts_with("c.") || code == "posix" {
+        return Lang::DE;
     }
+    Lang::by_code(&code).unwrap_or(Lang::EN)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -89,17 +136,20 @@ fn system_code() -> Option<String> {
 struct Template {
     /// Literal parts of the German text around the placeholders (`parts.len() = placeholders + 1`).
     de: Vec<&'static str>,
-    /// English text as parts and placeholder numbers: `en_parts[0] {en_order[0]} en_parts[1] …`.
-    en_parts: Vec<&'static str>,
-    en_order: Vec<usize>,
+    /// Translated text as parts and placeholder numbers: `parts[0] {order[0]} parts[1] …`.
+    parts: Vec<&'static str>,
+    order: Vec<usize>,
 }
 
 struct Catalog {
     exact: HashMap<&'static str, &'static str>,
     templates: Vec<Template>,
+    /// Plural entries: `"{} Heft|{} Hefte"` → the forms of this language (`"{} notebook"`, `"{} notebooks"`).
+    plurals: HashMap<&'static str, Vec<&'static str>>,
 }
 
-const SOURCE: &str = include_str!("../i18n/en.tsv");
+/// Catalog lines for plurals start with this marker: `plural:{} Heft|{} Hefte<TAB>{} notebook|{} notebooks`.
+const PLURAL: &str = "plural:";
 
 /// Splits at placeholders `{}` or `{0}`…`{9}`; returns the parts and the numbers (counting up for `{}`).
 fn split(text: &'static str) -> (Vec<&'static str>, Vec<usize>) {
@@ -143,38 +193,61 @@ fn unescape(s: &'static str) -> &'static str {
     Box::leak(out.into_boxed_str())
 }
 
-fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        let mut exact = HashMap::new();
-        let mut templates = Vec::new();
-        for line in SOURCE.lines() {
-            if line.starts_with('#') {
-                continue;
-            }
-            let Some((de, en)) = line.split_once('\t') else {
-                continue;
-            };
-            let (de, en) = (unescape(de), unescape(en));
-            if en.is_empty() || de == en {
-                continue;
-            }
-            if de.contains("{}") {
-                let (de_parts, _) = split(de);
-                let (en_parts, en_order) = split(en);
-                templates.push(Template {
-                    de: de_parts,
-                    en_parts,
-                    en_order,
-                });
-            } else {
-                exact.insert(de, en);
-            }
+fn parse(source: &'static str) -> Catalog {
+    let mut exact = HashMap::new();
+    let mut templates = Vec::new();
+    let mut plurals = HashMap::new();
+    for line in source.lines() {
+        if line.starts_with('#') {
+            continue;
         }
-        // Longer literal text first: the most specific template wins.
-        templates.sort_by_key(|t| std::cmp::Reverse(t.de.iter().map(|p| p.len()).sum::<usize>()));
-        Catalog { exact, templates }
-    })
+        let Some((de, to)) = line.split_once('\t') else {
+            continue;
+        };
+        let (de, to) = (unescape(de), unescape(to));
+        if to.is_empty() || de == to {
+            continue;
+        }
+        if let Some(key) = de.strip_prefix(PLURAL) {
+            plurals.insert(key, to.split('|').collect());
+        } else if de.contains("{}") {
+            let (de_parts, _) = split(de);
+            let (parts, order) = split(to);
+            templates.push(Template {
+                de: de_parts,
+                parts,
+                order,
+            });
+        } else {
+            exact.insert(de, to);
+        }
+    }
+    // Longer literal text first: the most specific template wins.
+    templates.sort_by_key(|t| std::cmp::Reverse(t.de.iter().map(|p| p.len()).sum::<usize>()));
+    Catalog {
+        exact,
+        templates,
+        plurals,
+    }
+}
+
+/// Catalog of a language (`None` for German), parsed on first use.
+fn catalog(lang: Lang) -> Option<&'static Catalog> {
+    static CATALOGS: [OnceLock<Catalog>; LANGUAGES.len()] =
+        [const { OnceLock::new() }; LANGUAGES.len()];
+    let i = usize::from(lang.0).min(LANGUAGES.len() - 1);
+    let source = LANGUAGES[i].source;
+    (!source.is_empty()).then(|| CATALOGS[i].get_or_init(|| parse(source)))
+}
+
+/// Catalogs to look in, in order: the language itself, then English (when the language is not English).
+fn chain(lang: Lang) -> impl Iterator<Item = &'static Catalog> {
+    let fallback = (lang != Lang::EN).then_some(Lang::EN);
+    catalog(lang).into_iter().chain(fallback.and_then(catalog))
+}
+
+fn exact(lang: Lang, text: &str) -> Option<&'static str> {
+    chain(lang).find_map(|c| c.exact.get(text).copied())
 }
 
 fn dynamic() -> &'static Mutex<HashMap<String, Option<String>>> {
@@ -182,8 +255,9 @@ fn dynamic() -> &'static Mutex<HashMap<String, Option<String>>> {
     CACHE.get_or_init(Default::default)
 }
 
-/// Matches `text` against a template; returns the filled English text.
-fn fill(t: &Template, text: &str) -> Option<String> {
+/// Matches `text` against a template; returns the filled translation. Inserted values that are labels themselves
+/// ("{} · kommt") are translated as fixed texts of `lang`.
+fn fill(t: &Template, text: &str, lang: Lang) -> Option<String> {
     let first = t.de[0];
     let mut rest = text.strip_prefix(first)?;
     let mut values = Vec::with_capacity(t.de.len() - 1);
@@ -206,35 +280,38 @@ fn fill(t: &Template, text: &str) -> Option<String> {
     if !rest.is_empty() {
         return None;
     }
-    // Inserted values are often labels themselves ("{} · kommt"): translate them as fixed texts.
-    let exact = &catalog().exact;
     let mut out = String::with_capacity(text.len() + 8);
-    for (i, part) in t.en_parts.iter().enumerate() {
+    for (i, part) in t.parts.iter().enumerate() {
         out.push_str(part);
-        if let Some(&n) = t.en_order.get(i) {
+        if let Some(&n) = t.order.get(i) {
             let value = values.get(n).copied().unwrap_or("");
-            out.push_str(exact.get(value).copied().unwrap_or(value));
+            out.push_str(exact(lang, value).unwrap_or(value));
         }
     }
     Some(out)
 }
 
+fn template(lang: Lang, text: &str) -> Option<String> {
+    chain(lang).find_map(|c| c.templates.iter().find_map(|tpl| fill(tpl, text, lang)))
+}
+
 /// Fixed text (string literal).
 pub fn t(text: &'static str) -> &'static str {
-    if lang() == Lang::De {
+    let lang = lang();
+    if lang == Lang::DE {
         return text;
     }
-    catalog().exact.get(text).copied().unwrap_or(text)
+    exact(lang, text).unwrap_or(text)
 }
 
 /// Any text shown in the interface, also put together at runtime.
 pub fn tr(text: &str) -> Cow<'_, str> {
-    if lang() == Lang::De || text.is_empty() {
+    let lang = lang();
+    if lang == Lang::DE || text.is_empty() {
         return Cow::Borrowed(text);
     }
-    let catalog = catalog();
-    if let Some(en) = catalog.exact.get(text) {
-        return Cow::Borrowed(en);
+    if let Some(found) = exact(lang, text) {
+        return Cow::Borrowed(found);
     }
     let Ok(mut cache) = dynamic().lock() else {
         return Cow::Borrowed(text);
@@ -242,7 +319,7 @@ pub fn tr(text: &str) -> Cow<'_, str> {
     if let Some(hit) = cache.get(text) {
         return hit.clone().map_or(Cow::Borrowed(text), Cow::Owned);
     }
-    let found = translate(catalog, text);
+    let found = translate(lang, text);
     if cache.len() > 4096 {
         cache.clear();
     }
@@ -252,8 +329,8 @@ pub fn tr(text: &str) -> Cow<'_, str> {
 
 /// Translation of a text that is not a fixed catalog entry: a template over the whole text (also across lines, like
 /// `"{} von {}\naufgedeckt"`), otherwise every line on its own (texts made of several sentences). `None`: unchanged.
-fn translate(catalog: &Catalog, text: &str) -> Option<String> {
-    if let Some(whole) = catalog.templates.iter().find_map(|tpl| fill(tpl, text)) {
+fn translate(lang: Lang, text: &str) -> Option<String> {
+    if let Some(whole) = template(lang, text) {
         return Some(whole);
     }
     if !text.contains('\n') {
@@ -261,13 +338,9 @@ fn translate(catalog: &Catalog, text: &str) -> Option<String> {
     }
     let lines: Vec<String> = text
         .split('\n')
-        .map(|l| match catalog.exact.get(l) {
-            Some(en) => (*en).to_string(),
-            None => catalog
-                .templates
-                .iter()
-                .find_map(|tpl| fill(tpl, l))
-                .unwrap_or_else(|| l.to_string()),
+        .map(|l| match exact(lang, l) {
+            Some(found) => found.to_string(),
+            None => template(lang, l).unwrap_or_else(|| l.to_string()),
         })
         .collect();
     let joined = lines.join("\n");
@@ -276,7 +349,7 @@ fn translate(catalog: &Catalog, text: &str) -> Option<String> {
 
 /// Owned text (e.g. `format!(…)`), translated.
 pub fn trs(text: String) -> String {
-    if lang() == Lang::De {
+    if lang() == Lang::DE {
         return text;
     }
     match tr(&text) {
@@ -285,11 +358,37 @@ pub fn trs(text: String) -> String {
     }
 }
 
-/// Keys of the catalog (for the completeness test).
+/// Text with a count in the right plural form of the language, `{}` is the count:
+/// `plural(n, "{} Heft", "{} Hefte")` → "1 notebook", "3 notebooks". The catalog line is
+/// `plural:{} Heft|{} Hefte<TAB>{} notebook|{} notebooks`; languages with more forms list them all (the language's
+/// rule in [`LANGUAGES`] picks one).
+pub fn plural(n: u64, one: &str, other: &str) -> String {
+    plural_in(lang(), n, one, other)
+}
+
+fn plural_in(lang: Lang, n: u64, one: &str, other: &str) -> String {
+    let german = if n == 1 { one } else { other };
+    let form = if lang == Lang::DE {
+        german
+    } else {
+        let key = format!("{one}|{other}");
+        let mut forms = None;
+        for (catalog, rule) in chain(lang).zip([lang.info().plural, Lang::EN.info().plural]) {
+            if let Some(list) = catalog.plurals.get(key.as_str()) {
+                forms = list.get(rule(n).min(list.len() - 1)).copied();
+                break;
+            }
+        }
+        forms.unwrap_or(german)
+    };
+    form.replacen("{}", &n.to_string(), 1)
+}
+
+/// Keys of the English catalog (for the completeness test).
 #[cfg(test)]
 pub fn has(de: &str) -> bool {
-    let c = catalog();
-    c.exact.contains_key(de) || c.templates.iter().any(|t| fill(t, de).is_some())
+    let c = catalog(Lang::EN).expect("englischer Katalog");
+    c.exact.contains_key(de) || c.templates.iter().any(|t| fill(t, de, Lang::EN).is_some())
 }
 
 /// Text of a variable (label of a command, title of a row …), as an owned string for egui.
@@ -304,26 +403,18 @@ mod tests {
     #[test]
     fn templates_fill_and_reorder_placeholders() {
         let (de, _) = split("{} von {} Seiten");
-        let (en_parts, en_order) = split("{1} pages, page {0}");
-        let tpl = Template {
-            de,
-            en_parts,
-            en_order,
-        };
+        let (parts, order) = split("{1} pages, page {0}");
+        let tpl = Template { de, parts, order };
         assert_eq!(
-            fill(&tpl, "3 von 12 Seiten").as_deref(),
+            fill(&tpl, "3 von 12 Seiten", Lang::EN).as_deref(),
             Some("12 pages, page 3")
         );
-        assert_eq!(fill(&tpl, "3 von 12"), None);
+        assert_eq!(fill(&tpl, "3 von 12", Lang::EN), None);
         let (de, _) = split("Kopiert ({} Zeichen).");
-        let (en_parts, en_order) = split("Copied ({} characters).");
-        let tpl = Template {
-            de,
-            en_parts,
-            en_order,
-        };
+        let (parts, order) = split("Copied ({} characters).");
+        let tpl = Template { de, parts, order };
         assert_eq!(
-            fill(&tpl, "Kopiert (42 Zeichen).").as_deref(),
+            fill(&tpl, "Kopiert (42 Zeichen).", Lang::EN).as_deref(),
             Some("Copied (42 characters).")
         );
     }
@@ -331,50 +422,73 @@ mod tests {
     #[test]
     fn the_catalog_translates_fixed_texts_and_templates() {
         // Without switching the global language (other tests run in parallel and read German texts).
-        assert_eq!(catalog().exact.get("Einstellungen"), Some(&"Settings"));
+        assert_eq!(exact(Lang::EN, "Einstellungen"), Some("Settings"));
         assert!(has("Seite 3 von 12"), "Vorlage aus dem Katalog");
         assert!(!has("Unbekannter Text bleibt"));
-        assert_eq!(from_setting("de"), Lang::De);
-        assert_eq!(from_setting("en"), Lang::En);
+        assert_eq!(from_setting("de"), Lang::DE);
+        assert_eq!(from_setting("en"), Lang::EN);
+        assert_eq!(Lang::by_code("en_GB.UTF-8"), Some(Lang::EN));
+        assert_eq!(Lang::by_code("de-CH"), Some(Lang::DE));
+        assert_eq!(Lang::by_code("xx"), None);
+        assert!(catalog(Lang::DE).is_none(), "Deutsch ist der Text im Code");
     }
 
     #[test]
     fn a_template_may_span_several_lines() {
-        let c = catalog();
         assert_eq!(
-            translate(c, "0 von 2\naufgedeckt").as_deref(),
+            translate(Lang::EN, "0 von 2\naufgedeckt").as_deref(),
             Some("0 of 2\nrevealed")
         );
         // Without a template over the whole text, every line on its own.
         assert_eq!(
-            translate(c, "Einstellungen\nSeite 3 von 12").as_deref(),
+            translate(Lang::EN, "Einstellungen\nSeite 3 von 12").as_deref(),
             Some("Settings\nPage 3 of 12")
         );
     }
 
     #[test]
+    fn plurals_pick_the_form_of_the_language() {
+        assert_eq!(plural_in(Lang::DE, 1, "{} Heft", "{} Hefte"), "1 Heft");
+        assert_eq!(plural_in(Lang::DE, 3, "{} Heft", "{} Hefte"), "3 Hefte");
+        assert_eq!(plural_in(Lang::EN, 1, "{} Heft", "{} Hefte"), "1 notebook");
+        assert_eq!(plural_in(Lang::EN, 0, "{} Heft", "{} Hefte"), "0 notebooks");
+        // Not in the catalog: the German form, with the count.
+        assert_eq!(
+            plural_in(Lang::EN, 2, "{} Unbekannt", "{} Unbekannte"),
+            "2 Unbekannte"
+        );
+    }
+
+    #[test]
     fn every_catalog_line_is_well_formed() {
-        for (n, line) in SOURCE.lines().enumerate() {
-            if line.starts_with('#') || line.is_empty() {
-                continue;
-            }
-            let (de, en) = line
-                .split_once('\t')
-                .unwrap_or_else(|| panic!("Zeile {}: kein Tabulator: {line}", n + 1));
-            assert!(!en.contains('\t'), "Zeile {}: zwei Tabulatoren", n + 1);
-            let count = |s: &str| {
-                s.matches("{}").count()
-                    + (0..10)
-                        .map(|d| s.matches(&format!("{{{d}}}")).count())
-                        .sum::<usize>()
-            };
-            if !en.is_empty() {
-                assert_eq!(
-                    count(de),
-                    count(en),
-                    "Zeile {}: Platzhalter {de} | {en}",
-                    n + 1
-                );
+        for language in &LANGUAGES[1..] {
+            for (n, line) in language.source.lines().enumerate() {
+                if line.starts_with('#') || line.is_empty() {
+                    continue;
+                }
+                let at = format!("{}.tsv Zeile {}", language.code, n + 1);
+                let (de, to) = line
+                    .split_once('\t')
+                    .unwrap_or_else(|| panic!("{at}: kein Tabulator: {line}"));
+                assert!(!to.contains('\t'), "{at}: zwei Tabulatoren");
+                let count = |s: &str| {
+                    s.matches("{}").count()
+                        + (0..10)
+                            .map(|d| s.matches(&format!("{{{d}}}")).count())
+                            .sum::<usize>()
+                };
+                if to.is_empty() {
+                    continue;
+                }
+                if let Some(key) = de.strip_prefix(PLURAL) {
+                    let forms: Vec<&str> = key.split('|').collect();
+                    assert_eq!(forms.len(), 2, "{at}: deutsch Einzahl|Mehrzahl");
+                    for form in to.split('|') {
+                        assert_eq!(count(form), 1, "{at}: jede Form mit einem {{}}");
+                    }
+                } else {
+                    assert_eq!(count(de), count(to), "{at}: Platzhalter {de} | {to}");
+                }
             }
         }
     }

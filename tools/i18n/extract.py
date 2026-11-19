@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Collects the German interface texts of kritzel-desktop and kritzel-core (string literals outside of tests and
-debug output) and lists those that kritzel-desktop/i18n/en.tsv does not translate yet.
+debug output) and lists those that a catalog kritzel-desktop/i18n/<lang>.tsv does not translate yet.
 
-    python3 -I tools/i18n/extract.py            # list missing texts (one per line, escaped like the catalog)
-    python3 -I tools/i18n/extract.py --all      # all texts
-    python3 -I tools/i18n/extract.py --loose    # also capitalized texts without typical German words
+    python3 -I tools/i18n/extract.py              # missing in en.tsv (one per line, escaped like the catalog)
+    python3 -I tools/i18n/extract.py --lang fr    # missing in fr.tsv (those fall back to English in the app)
+    python3 -I tools/i18n/extract.py --all        # all texts
+    python3 -I tools/i18n/extract.py --loose      # also capitalized texts without typical German words
+    python3 -I tools/i18n/extract.py --plural-hacks  # catalog texts that still write "Heft(e)" instead of plural()
 
-format! strings become templates: every placeholder is written as {}.
+format! strings become templates: every placeholder is written as {}. Calls of i18n::plural(n, "one", "other")
+become the key "plural:one|other". How to add a language: kritzel-desktop/i18n/README.md.
 """
 import glob, os, re, sys
 
@@ -21,6 +24,7 @@ Rect Star Touch Triangle Version Windows Markierung Strich Standardfamilie Relat
 Accounts Folders Multifolders Columns Test Legal Letter Set Marker Integral Orange Mint Cornell Neon Dests Names Kids
 Outlines First Dest Title Next Annots Subtype Helvetica Helvetica-Bold Helvetica-Oblique Helvetica-BoldOblique""".split())
 LIT = re.compile(r'(?<![A-Za-z0-9_])(r#*)?"((?:[^"\\]|\\.)*)"', re.S)
+PLURAL_CALL = re.compile(r'plural\(\s*[^,"]+,\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)",?\s*\)', re.S)
 
 def test_ranges(src):
     out = []
@@ -78,6 +82,15 @@ def texts():
                 continue
             src = open(path, encoding="utf-8").read()
             skip = test_ranges(src)
+            # plural(n, "{} Heft", "{} Hefte") is one catalog entry, its two literals are not listed on their own.
+            for m in PLURAL_CALL.finditer(src):
+                if any(a <= m.start() < b for a, b in skip):
+                    continue
+                key = "plural:" + unrust(m.group(1)) + "|" + unrust(m.group(2))
+                if key not in seen:
+                    seen.add(key)
+                    found.append(key)
+                skip.append((m.start(), m.end()))
             for m in LIT.finditer(src):
                 if any(a <= m.start() < b for a, b in skip):
                     continue
@@ -105,8 +118,15 @@ def texts():
                     found.append(key)
     return found
 
+def language():
+    if "--lang" in sys.argv:
+        return sys.argv[sys.argv.index("--lang") + 1]
+    return "en"
+
 def catalog():
-    path = os.path.join(ROOT, "kritzel-desktop/i18n/en.tsv")
+    path = os.path.join(ROOT, "kritzel-desktop/i18n", language() + ".tsv")
+    if not os.path.exists(path):
+        return {}
     have = {}
     for line in open(path, encoding="utf-8"):
         line = line.rstrip("\n")
@@ -118,6 +138,11 @@ def catalog():
 
 if __name__ == "__main__":
     have = catalog()
+    if "--plural-hacks" in sys.argv:
+        for key in have:
+            if re.search(r"\w\((e|n|en|s)\)", key):
+                print(key)
+        sys.exit()
     for key in texts():
         k = escape(key)
         if "--all" in sys.argv or k not in have or not have[k]:

@@ -157,12 +157,14 @@ benchmark or a timing note in their comment.
 
 - Rust stable; `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` must pass.
 - Comments and identifiers in English. User-facing texts and error messages are written in German in the code and shown in
-  German or English (setting "Sprache · Language", default: the system language). The German text is the key; the English
-  translation is in `kritzel-desktop/i18n/en.tsv` (`{}` placeholders for runtime values). Every place that shows text passes
-  it through `i18n::t`/`tr`/`tx`/`trs` (`kritzel-desktop/src/i18n.rs`); notebook content (titles, text boxes, cells) never
-  does. New texts get an English line: `python3 -I tools/i18n/extract.py` lists the missing ones. Numbers and dates shown to
-  the user go through `kritzel_core::locale` (`decimal`, `date`): `0,5` and `03.11.2025` in German, `0.5` and `3 Nov 2025`
-  in English; files, formulas and file names never depend on the language.
+  the language of the setting "Sprache · Language" (default: the system language). The German text is the key; every other
+  language is a catalog `kritzel-desktop/i18n/<code>.tsv` plus a row in `LANGUAGES` (`kritzel-desktop/src/i18n.rs`); what a
+  catalog lacks falls back to English. Every place that shows text passes it through `i18n::t`/`tr`/`tx`/`trs`, texts with
+  a count through `i18n::plural` (plural forms per language); notebook content (titles, text boxes, cells) never does. New
+  texts get an English line: `python3 -I tools/i18n/extract.py` lists the missing ones (`--lang fr` for another catalog).
+  Numbers and dates shown to the user go through `kritzel_core::locale` (`decimal`, `date`), set per language
+  (`0,5`/`03.11.2025` in German, `0.5`/`3 Nov 2025` in English); files, formulas and file names never depend on the
+  language. Adding a language: `kritzel-desktop/i18n/README.md`.
 - No `unwrap()` on data from files; errors as `Result` with an understandable message.
 - Every core feature gets a test that pins its behavior.
 - No core dependency that requires a platform (no GTK, no Android, no mandatory file system: I/O via `&[u8]`).

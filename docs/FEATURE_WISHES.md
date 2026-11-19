@@ -203,6 +203,10 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Math mode: the fraction bar covers the whole numerator.** A bar drawn under a numerator written with gaps ("x² + 1")
   covers every group under it, and it grows when a taller digit is written on the same base line ("x²+1" after "x²").
   The settings preview and the README show the real order: bar, denominator, longer numerator, equals, root, underline.
+- **Ready for more languages**: a language is one row in `LANGUAGES` (`i18n.rs`) plus a catalog `i18n/<code>.tsv`;
+  missing lines fall back to English, numbers and dates come from the language's `Locale`, counts use
+  `i18n::plural` with the language's plural rule, the picker lists every language in its own name. Guide:
+  `kritzel-desktop/i18n/README.md`. Still to do: convert the remaining `Heft(e)` texts (`extract.py --plural-hacks`).
 - **README recordings as a tool**: `tools/readme/record.sh` records all scenes anonymously (empty config folder and home,
   made-up notebooks) in 16:9 and builds the GIFs; new scenes include the ribbon, PDF side by side with the clip tool,
   Excel tables with charts, math mode, study mode, OneNote import and the Nextcloud sign-in.
