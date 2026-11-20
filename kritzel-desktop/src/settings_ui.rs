@@ -984,9 +984,13 @@ fn pen_group_ui(
                 } else {
                     "Einmal drücken"
                 };
-                ui.add_sized(
+                ui.allocate_ui_with_layout(
                     vec2(112., 26.),
-                    egui::Label::new(egui::RichText::new(crate::i18n::t(label)).size(13.)),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(112.);
+                        ui.label(egui::RichText::new(crate::i18n::t(label)).size(13.));
+                    },
                 );
                 action_picker(ui, ("binding_action", index), &mut b.action, true);
                 if !double && !combo && holdable(&b.action) {
