@@ -302,6 +302,9 @@ pub struct Settings {
     pub custom_palettes: Vec<crate::palette::CustomPalette>,
     #[serde(rename = "penBindings", deserialize_with = "pen_bindings")]
     pub pen_bindings: Option<Vec<PenBinding>>,
+    /// How quickly the second press of a double click must follow (ms); the single press waits this long too.
+    #[serde(rename = "penDoubleClickMs")]
+    pub pen_double_click_ms: u32,
     /// Subfolder for notebooks that newly linked subject folders get (desktop), e.g. `00_Kritzel`.
     #[serde(rename = "notebookSubfolder")]
     pub notebook_subfolder: String,
@@ -417,6 +420,7 @@ impl Default for Settings {
             custom_colors: vec![],
             custom_palettes: vec![],
             pen_bindings: None,
+            pen_double_click_ms: crate::pen_shortcuts::DOUBLE_CLICK_MS as u32,
             notebook_subfolder: "00_Kritzel".into(),
             file_names_from_titles: true,
             extra: Default::default(),
@@ -428,6 +432,14 @@ impl Settings {
     pub fn text_font(&self) -> Option<crate::text::format::FontKey> {
         crate::text::format::FontKey::parse(&self.text_font)
             .filter(|f| *f != crate::text::format::FontKey::Sans)
+    }
+
+    /// Time window of a pen button double click in milliseconds (150 to 1000).
+    pub fn double_click_ms(&self) -> u64 {
+        u64::from(self.pen_double_click_ms.clamp(
+            crate::pen_shortcuts::DOUBLE_CLICK_MIN_MS as u32,
+            crate::pen_shortcuts::DOUBLE_CLICK_MAX_MS as u32,
+        ))
     }
 
     /// Effective prediction time in milliseconds, 0 = off. `browser`: in the browser it is off with no choice.

@@ -2359,9 +2359,12 @@ impl Editor {
                 spread: 0,
                 color: Color32::from_black_alpha(if th.dark { 120 } else { 36 }),
             };
-            p.add(shadow.as_shape(bar, bottom_round(14)));
+            // Drawn a little beyond the top edge: the outline and the edge smoothing of the top side otherwise left a
+            // row of page or background color above the bar (user report 2026-11-20).
+            let back = Rect::from_min_max(bar.min - vec2(0.0, 4.0), bar.max);
+            p.add(shadow.as_shape(back, bottom_round(14)));
             p.rect(
-                bar,
+                back,
                 bottom_round(14),
                 th.toolbar,
                 Stroke::new(1.0, th.line2),
@@ -2620,6 +2623,45 @@ mod tests {
     /// Left edge of the section middle: undo, redo | hand, lasso, text |.
     fn middle_left() -> f32 {
         4.0 + 2.0 * (BTN + GAP) + SEP + 3.0 * (BTN + GAP) + SEP
+    }
+
+    /// Full view: the page starts flush at the top edge and the floating bar covers the top row; leaving restores
+    /// the 16 pt margin (user report 2026-11-20: a row of background color at the top).
+    #[test]
+    fn the_full_view_leaves_no_strip_above_the_page() {
+        let (mut ed, ctx) = onenote_editor();
+        frame(&mut ed, &ctx, 1200.0, vec![]);
+        assert_eq!(ed.offset.y, super::super::PAGE_TOP_MARGIN);
+        ed.full_view = true;
+        frame(&mut ed, &ctx, 1200.0, vec![]);
+        assert_eq!(ed.offset.y, 0.0, "page flush at the top");
+        let mut bar = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 700.0))),
+                ..Default::default()
+            },
+            |ui| {
+                let full = ui.max_rect();
+                let rect = ed.full_view_rect(ui, full);
+                ed.full_view_bar(ui, rect, &Theme::DARK, &mut Icons::default());
+            },
+        );
+        bar.textures_delta.clear();
+        let top = bar
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) if r.fill == Theme::DARK.toolbar => Some(r.rect.top()),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            top < 0.0,
+            "bar background starts above the window edge: {top}"
+        );
+        ed.full_view = false;
+        frame(&mut ed, &ctx, 1200.0, vec![]);
+        assert_eq!(ed.offset.y, super::super::PAGE_TOP_MARGIN);
     }
 
     #[test]

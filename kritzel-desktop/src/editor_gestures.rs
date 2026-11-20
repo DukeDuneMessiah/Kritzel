@@ -763,4 +763,287 @@ mod cancel_tests {
         );
         assert_eq!(strokes(&ed), 1);
     }
+
+    /// Robustness against every kind of input (user report 2026-11-20: after a while nothing could be clicked any
+    /// more): random gestures with mouse, finger (also two fingers), pen, wheel and zoom, with every tool, also with
+    /// lost releases and cancels. Afterwards nothing may be stuck: a cancel per source frees everything, the pen
+    /// writes again and the wheel moves the view. A short run by default; the long one (12 rounds of 160 steps, about
+    /// 5 minutes in the debug build): `KRITZEL_FUZZ_ROUNDS=12 KRITZEL_FUZZ_STEPS=160 cargo test -p kritzel-desktop
+    /// --lib random_input_of_every_kind`.
+    #[test]
+    fn random_input_of_every_kind_never_gets_stuck() {
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                self.0 >> 33
+            }
+            fn below(&mut self, n: u64) -> u64 {
+                self.next() % n
+            }
+            fn coord(&mut self, max: f32) -> f32 {
+                (self.below(1000) as f32 / 1000.0) * max
+            }
+        }
+        fn run(
+            ed: &mut Editor,
+            ctx: &egui::Context,
+            time: f64,
+            samples: Vec<crate::pen::Sample>,
+            events: Vec<egui::Event>,
+        ) {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 860.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &Theme::LIGHT,
+                        &mut Icons::default(),
+                        &PenFrame {
+                            samples: samples.clone(),
+                            near: false,
+                        },
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
+        fn editor() -> Editor {
+            let meta = serde_json::json!({"id": "fuzz", "title": "Fuzz", "pages": [
+                {"id": "p1", "w": 600, "h": 800, "tpl": "BLANK"},
+                {"id": "p2", "w": 600, "h": 800, "tpl": "BLANK"}
+            ]});
+            Editor::new(
+                KritzelFile::new(serde_json::from_value(meta).unwrap()),
+                None,
+            )
+        }
+        fn context() -> egui::Context {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            ctx
+        }
+        fn sample(phase: Phase, x: f32, y: f32, src: Source) -> crate::pen::Sample {
+            crate::pen::Sample {
+                time_ms: None,
+                captured_at: Some(web_time::Instant::now()),
+                phase,
+                src,
+                pos: pos2(x, y),
+                pressure: 0.5,
+            }
+        }
+        let sources = [Source::Maus, Source::Touch, Source::Stift];
+        let tools = [
+            Tool::Hand,
+            Tool::Pen("BALLPOINT"),
+            Tool::Pen("HIGHLIGHTER"),
+            Tool::Eraser,
+            Tool::Lasso,
+            Tool::Shape,
+        ];
+        let env = |key: &str, default: u64| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let (rounds, steps) = (env("KRITZEL_FUZZ_ROUNDS", 1), env("KRITZEL_FUZZ_STEPS", 60));
+        for seed in 1..=rounds {
+            let mut rng = Rng(seed);
+            let mut ed = editor();
+            let ctx = context();
+            let time = std::cell::Cell::new(0.0);
+            let step = |ed: &mut Editor, samples, events| {
+                time.set(time.get() + 1.0 / 60.0);
+                run(ed, &ctx, time.get(), samples, events);
+            };
+            step(&mut ed, vec![], vec![]);
+            for _ in 0..steps {
+                let kind = rng.below(100);
+                if kind < 50 {
+                    // One gesture: down, moves, then mostly up, sometimes lost or cancelled.
+                    let src = sources[rng.below(3) as usize];
+                    let (mut x, mut y) = (rng.coord(1400.0), rng.coord(860.0));
+                    step(&mut ed, vec![sample(Phase::Down, x, y, src)], vec![]);
+                    for _ in 0..rng.below(8) {
+                        x += rng.coord(60.0) - 30.0;
+                        y += rng.coord(60.0) - 30.0;
+                        step(&mut ed, vec![sample(Phase::Move, x, y, src)], vec![]);
+                    }
+                    match rng.below(20) {
+                        0 => {}
+                        1 => step(&mut ed, vec![sample(Phase::Cancel, x, y, src)], vec![]),
+                        _ => step(&mut ed, vec![sample(Phase::Up, x, y, src)], vec![]),
+                    }
+                } else if kind < 60 {
+                    ed.select_tool(tools[rng.below(tools.len() as u64) as usize]);
+                    step(&mut ed, vec![], vec![]);
+                } else if kind < 68 {
+                    // Two fingers: egui sees both, the first finger also arrives as a touch sample.
+                    let (x, y) = (rng.coord(1200.0) + 100.0, rng.coord(600.0) + 120.0);
+                    let touch =
+                        |id: u64, phase: egui::TouchPhase, x: f32, y: f32| egui::Event::Touch {
+                            device_id: egui::TouchDeviceId(1),
+                            id: egui::TouchId(id),
+                            phase,
+                            pos: pos2(x, y),
+                            force: None,
+                        };
+                    step(
+                        &mut ed,
+                        vec![sample(Phase::Down, x, y, Source::Touch)],
+                        vec![
+                            touch(1, egui::TouchPhase::Start, x, y),
+                            touch(2, egui::TouchPhase::Start, x + 80.0, y),
+                        ],
+                    );
+                    let spread = rng.coord(60.0) - 30.0;
+                    for k in 1..=4 {
+                        let d = k as f32 * 6.0;
+                        step(
+                            &mut ed,
+                            vec![sample(Phase::Move, x + d, y + d, Source::Touch)],
+                            vec![
+                                touch(1, egui::TouchPhase::Move, x + d, y + d),
+                                touch(2, egui::TouchPhase::Move, x + 80.0 + d + spread, y + d),
+                            ],
+                        );
+                    }
+                    step(
+                        &mut ed,
+                        vec![sample(Phase::Up, x + 24.0, y + 24.0, Source::Touch)],
+                        vec![
+                            touch(1, egui::TouchPhase::End, x + 24.0, y + 24.0),
+                            touch(2, egui::TouchPhase::End, x + 104.0, y + 24.0),
+                        ],
+                    );
+                } else if kind < 76 {
+                    let at = pos2(rng.coord(1200.0) + 100.0, rng.coord(600.0) + 120.0);
+                    let wheel = egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(rng.coord(80.0) - 40.0, rng.coord(80.0) - 40.0),
+                        modifiers: Default::default(),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    };
+                    step(&mut ed, vec![], vec![egui::Event::PointerMoved(at), wheel]);
+                } else if kind < 80 {
+                    let at = pos2(rng.coord(1200.0) + 100.0, rng.coord(600.0) + 120.0);
+                    let factor = 0.8 + rng.coord(0.4);
+                    step(
+                        &mut ed,
+                        vec![],
+                        vec![egui::Event::PointerMoved(at), egui::Event::Zoom(factor)],
+                    );
+                } else if kind < 85 {
+                    ed.sel = ed
+                        .elements()
+                        .iter()
+                        .filter_map(|e| e.id().map(String::from))
+                        .collect();
+                    step(&mut ed, vec![], vec![]);
+                } else if kind < 90 {
+                    if rng.below(2) == 0 {
+                        ed.do_undo();
+                    } else {
+                        ed.do_redo();
+                    }
+                    step(&mut ed, vec![], vec![]);
+                } else if kind < 94 {
+                    // Long pause (time jump), e.g. hold timers.
+                    time.set(time.get() + rng.coord(3.0) as f64);
+                    step(&mut ed, vec![], vec![]);
+                } else {
+                    // Window loses focus: PenInput cancels every source.
+                    let cancels = sources
+                        .iter()
+                        .map(|&src| sample(Phase::Cancel, 700.0, 400.0, src))
+                        .collect();
+                    step(&mut ed, cancels, vec![egui::Event::WindowFocused(false)]);
+                }
+            }
+            // Release everything as losing the focus does, then nothing may be left hanging.
+            let cancels: Vec<_> = sources
+                .iter()
+                .map(|&src| sample(Phase::Cancel, 700.0, 400.0, src))
+                .collect();
+            step(&mut ed, cancels, vec![egui::Event::WindowFocused(false)]);
+            for _ in 0..3 {
+                step(&mut ed, vec![], vec![]);
+            }
+            let at = format!("seed {seed}");
+            assert!(ed.live.is_none(), "{at}: stroke hangs");
+            assert!(ed.drag_sel.is_none(), "{at}: selection drag hangs");
+            assert!(
+                ed.object_touch.is_none() && ed.shape_touch.is_none(),
+                "{at}: object grip hangs"
+            );
+            assert!(
+                ed.pan_from.is_none() && ed.lasso.is_none(),
+                "{at}: pan or lasso hangs"
+            );
+            assert!(
+                ed.study.drag.is_none() && ed.ruler_drag.is_none(),
+                "{at}: drag hangs"
+            );
+            // The pen writes again.
+            ed.sel.clear();
+            ed.select_tool(Tool::Pen("BALLPOINT"));
+            step(&mut ed, vec![], vec![]);
+            let before = strokes(&ed);
+            let line: Vec<_> = (0..12)
+                .map(|k| {
+                    let phase = match k {
+                        0 => Phase::Down,
+                        11 => Phase::Up,
+                        _ => Phase::Move,
+                    };
+                    sample(
+                        phase,
+                        500.0 + k as f32 * 12.0,
+                        430.0 + k as f32 * 3.0,
+                        Source::Stift,
+                    )
+                })
+                .collect();
+            for s in line {
+                step(&mut ed, vec![s], vec![]);
+            }
+            assert_eq!(strokes(&ed), before + 1, "{at}: the pen no longer writes");
+            // The wheel moves the view.
+            let offset = ed.offset;
+            step(
+                &mut ed,
+                vec![],
+                vec![
+                    egui::Event::PointerMoved(pos2(700.0, 400.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -60.0),
+                        modifiers: Default::default(),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    },
+                ],
+            );
+            for _ in 0..4 {
+                step(
+                    &mut ed,
+                    vec![],
+                    vec![egui::Event::PointerMoved(pos2(700.0, 400.0))],
+                );
+            }
+            assert_ne!(ed.offset, offset, "{at}: the view no longer moves");
+        }
+    }
 }

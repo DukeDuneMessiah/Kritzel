@@ -52,6 +52,8 @@ enum ColorDrag {
 struct Info {
     backend: String,
     last_signal: String,
+    /// Gap between the last two presses of the same pen button (signal, ms).
+    press_gap: Option<(String, u64)>,
     root: String,
     error: Option<String>,
     crash_log: Option<String>,
@@ -115,6 +117,7 @@ impl App {
                 .last_pen_signal
                 .clone()
                 .unwrap_or_else(|| "noch keines".into()),
+            press_gap: self.pen_press_gap.clone(),
             root: self.lib.data_dir().map_or_else(
                 || "Keine erreichbare Ablage gewählt.".into(),
                 |p| p.display().to_string(),
@@ -705,19 +708,27 @@ fn action_picker(
     action: &mut String,
     allow_quick_note: bool,
 ) {
-    egui::ComboBox::from_id_salt(id)
-        .width(230.)
-        .selected_text(crate::i18n::tx(kritzel_core::pen_shortcuts::action_name(
-            action,
-        )))
+    use kritzel_core::pen_shortcuts::{ACTIONS, action_help, action_name};
+    let help = action_help(action);
+    let picker = egui::ComboBox::from_id_salt(id)
+        .width(200.)
+        .selected_text(crate::i18n::tx(action_name(action)))
         .show_ui(ui, |ui| {
-            for (key, label) in kritzel_core::pen_shortcuts::ACTIONS {
+            for (key, label) in ACTIONS {
                 if !allow_quick_note && *key == "QUICK_NOTE" {
                     continue;
                 }
-                ui.selectable_value(action, (*key).into(), crate::i18n::t(label));
+                let item = ui.selectable_value(action, (*key).into(), crate::i18n::t(label));
+                let help = action_help(key);
+                if !help.is_empty() {
+                    item.on_hover_text(crate::i18n::t(help));
+                }
             }
         });
+    // What the chosen action does: as a hint on the closed list, too.
+    if !help.is_empty() {
+        picker.response.on_hover_text(crate::i18n::t(help));
+    }
 }
 
 fn canvas_settings(
@@ -748,6 +759,9 @@ fn canvas_settings(
                 ],
             );
         });
+        c.preview(crate::settings_preview::Anim::CanvasMode(
+            s.endless_canvas_mode == CanvasMode::OneNote,
+        ));
         match &info.view {
             Some(view) if view.endless => {
                 let mut mode = view.override_mode;
@@ -815,6 +829,203 @@ fn binding_name(signal: &str) -> String {
         return "Kombination".into();
     }
     single(signal).into()
+}
+
+/// A button with its assignments in the pen button card: side buttons always, learned signals and combinations when
+/// they have assignments.
+struct PenGroup {
+    /// Signal of the button (single press); empty for the group of combinations `A>B`.
+    key: String,
+    name: String,
+    /// Indices into the bindings: single press first, then double click.
+    indices: Vec<usize>,
+}
+
+fn pen_groups(bindings: &[PenBinding]) -> Vec<PenGroup> {
+    use kritzel_core::pen_shortcuts::double_click_of;
+    let group = |key: &str, name: String| PenGroup {
+        key: key.into(),
+        name,
+        indices: Vec::new(),
+    };
+    let mut groups = vec![
+        group("BTN:PRIMARY", "Seitentaste 1".into()),
+        group("BTN:SECONDARY", "Seitentaste 2".into()),
+    ];
+    let mut combos = group("", "Kombinationen".into());
+    for (index, b) in bindings.iter().enumerate() {
+        let key = match double_click_of(&b.signal) {
+            Some(button) => button,
+            None if b.signal.contains('>') => {
+                combos.indices.push(index);
+                continue;
+            }
+            None => b.signal.as_str(),
+        };
+        if let Some(g) = groups.iter_mut().find(|g| g.key == key) {
+            g.indices.push(index);
+        } else {
+            let short = key.split_once(':').map_or(key, |(_, rest)| rest);
+            let mut g = group(key, crate::i18n::trs(format!("{short} (angelernt)")));
+            g.indices.push(index);
+            groups.push(g);
+        }
+    }
+    for g in &mut groups {
+        g.indices
+            .sort_by_key(|&i| double_click_of(&bindings[i].signal).is_some());
+    }
+    if !combos.indices.is_empty() {
+        groups.push(combos);
+    }
+    groups
+}
+
+/// Small outlined pill button ("+ Doppelklick").
+fn pill_button(ui: &mut egui::Ui, th: &Theme, label: &str) -> bool {
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(crate::i18n::tx(label))
+                .color(th.acc)
+                .size(12.5),
+        )
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1., th.line2))
+        .corner_radius(16.)
+        .min_size(vec2(0., 32.)),
+    )
+    .clicked()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pen_group_ui(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    group: &PenGroup,
+    bindings: &mut [PenBinding],
+    advanced: bool,
+    hold_erases: bool,
+    remove: &mut Option<usize>,
+    add: &mut Option<PenBinding>,
+) {
+    use kritzel_core::pen_shortcuts::{double_click, double_click_of, holdable};
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(crate::i18n::tx(&group.name)).font(font(14., W::Semi)));
+        if group.key.is_empty() {
+            return;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let has = |double: bool| {
+                group
+                    .indices
+                    .iter()
+                    .any(|&i| double_click_of(&bindings[i].signal).is_some() == double)
+            };
+            if !has(true) && pill_button(ui, th, "+ Doppelklick") {
+                *add = Some(PenBinding {
+                    signal: double_click(&group.key),
+                    action: "CLIP".into(),
+                    hold: false,
+                    extra: Default::default(),
+                });
+            }
+            if !has(false) && pill_button(ui, th, "+ Einmal drücken") {
+                *add = Some(PenBinding {
+                    signal: group.key.clone(),
+                    action: "UNDO".into(),
+                    hold: false,
+                    extra: Default::default(),
+                });
+            }
+        });
+    });
+    if group.indices.is_empty() {
+        let text = if group.key == "BTN:PRIMARY" && hold_erases {
+            "Noch nichts belegt: gedrückt halten radiert (siehe unten)."
+        } else {
+            "Noch nichts belegt."
+        };
+        ui.label(
+            egui::RichText::new(crate::i18n::t(text))
+                .color(th.muted)
+                .size(12.5),
+        );
+    }
+    for &index in &group.indices {
+        let b = &mut bindings[index];
+        let double = double_click_of(&b.signal).is_some();
+        let combo = !double && b.signal.contains('>');
+        ui.push_id(("pen_binding", index), |ui| {
+            ui.add_space(4.);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.;
+                let glyph = if double {
+                    "2×"
+                } else if combo {
+                    "A›B"
+                } else {
+                    "1×"
+                };
+                let (chip, _) = ui.allocate_exact_size(vec2(44., 26.), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(chip, 13., th.acc.gamma_multiply(0.18));
+                ui.painter().text(
+                    chip.center(),
+                    egui::Align2::CENTER_CENTER,
+                    glyph,
+                    font(11., W::Semi),
+                    th.acc,
+                );
+                let label = if double {
+                    "Doppelklick"
+                } else if combo {
+                    "Kombination"
+                } else {
+                    "Einmal drücken"
+                };
+                ui.add_sized(
+                    vec2(112., 26.),
+                    egui::Label::new(egui::RichText::new(crate::i18n::t(label)).size(13.)),
+                );
+                action_picker(ui, ("binding_action", index), &mut b.action, true);
+                if !double && !combo && holdable(&b.action) {
+                    let mut hold = b.hold;
+                    if crate::material::chip(ui, th, hold, "halten") {
+                        hold = !hold;
+                    }
+                    b.hold = hold;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (rect, del) = ui.allocate_exact_size(vec2(32., 32.), egui::Sense::click());
+                    if del.hovered() {
+                        ui.painter().rect_filled(rect, 8., th.hover());
+                    }
+                    icons.paint(ui.painter(), rect.center(), 18., "r_del", th.err);
+                    if del
+                        .on_hover_text(crate::i18n::t("Belegung entfernen"))
+                        .clicked()
+                    {
+                        *remove = Some(index);
+                    }
+                });
+            });
+            if advanced {
+                ui.horizontal(|ui| {
+                    ui.add_space(54.);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut b.signal)
+                            .desired_width(240.)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text(crate::i18n::t("Signal oder A>B")),
+                    )
+                    .on_hover_text(crate::i18n::t(
+                        "Signalname; zwei Signale mit > ergeben eine Kombination.",
+                    ));
+                });
+            }
+        });
+    }
 }
 
 fn render_section(
@@ -947,72 +1158,40 @@ fn render_section(
         // ---------------- Pen and buttons
         1 => {
             card(ui, "Stifttasten", th, result, |c| {
+                // Variant C of the prototype (chosen 2026-11-20): one row per assignment, grouped by button, raw
+                // signal names only on request.
+                let advanced_id = egui::Id::unique("pen_signals_advanced");
+                let mut advanced =
+                    c.ui.data(|d| d.get_temp::<bool>(advanced_id).unwrap_or(false));
+                c.switch(
+                    &mut advanced,
+                    "Signalnamen zeigen",
+                    Some("Erweitert: das Signal jeder Belegung, zum Bearbeiten von Kombinationen und angelernten Tasten."),
+                );
+                c.ui.data_mut(|d| d.insert_temp(advanced_id, advanced));
                 let mut bindings = s.effective_bindings();
                 let mut remove = None;
-                if bindings.is_empty() {
+                let mut add = None;
+                for group in pen_groups(&bindings) {
                     c.block(|ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::i18n::t("Noch keine eigenen Tasten. Die Seitentaste kann als Halte-Radierer dienen, siehe unten."))
-                                    .color(th.muted),
-                            )
-                            .wrap(),
+                        pen_group_ui(
+                            ui,
+                            th,
+                            icons,
+                            &group,
+                            &mut bindings,
+                            advanced,
+                            s.side_button_eraser,
+                            &mut remove,
+                            &mut add,
                         );
-                    });
-                }
-                for (index, b) in bindings.iter_mut().enumerate() {
-                    c.divider();
-                    let ui = &mut *c.ui;
-                    ui.push_id(("binding", index), |ui| {
-                        ui.add_space(9.);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(binding_name(&b.signal))
-                                    .font(font(14., W::Semi)),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut b.signal)
-                                    .desired_width(170.)
-                                    .align(egui::Align2::LEFT_CENTER)
-                                    .font(egui::TextStyle::Monospace)
-                                    .hint_text(crate::i18n::t("Signal oder A>B")),
-                            )
-                            .on_hover_text(crate::i18n::t(
-                                "Signalname; zwei Signale mit > ergeben eine Kombination.",
-                            ));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let (rect, del) = ui
-                                        .allocate_exact_size(vec2(32., 32.), egui::Sense::click());
-                                    if del.hovered() {
-                                        ui.painter().rect_filled(rect, 8., th.hover());
-                                    }
-                                    icons.paint(ui.painter(), rect.center(), 18., "r_del", th.err);
-                                    if del
-                                        .on_hover_text(crate::i18n::t("Belegung entfernen"))
-                                        .clicked()
-                                    {
-                                        remove = Some(index);
-                                    }
-                                },
-                            );
-                        });
-                        ui.add_space(6.);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(crate::i18n::t("Aktion")).color(th.muted));
-                            action_picker(ui, ("binding_action", index), &mut b.action, true);
-                            if kritzel_core::pen_shortcuts::holdable(&b.action) {
-                                ui.add_space(10.);
-                                toggle(ui, th, &mut b.hold, "Nur solange gedrückt");
-                                ui.label(crate::i18n::t("Nur solange gedrückt"));
-                            }
-                        });
-                        ui.add_space(9.);
                     });
                 }
                 if let Some(index) = remove {
                     bindings.remove(index);
+                }
+                if let Some(binding) = add {
+                    bindings.push(binding);
                 }
                 if bindings != s.effective_bindings() {
                     s.pen_bindings = Some(bindings);
@@ -1021,68 +1200,95 @@ fn render_section(
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.y = 8.;
                         let learn = egui::Button::new(
-                            egui::RichText::new(if state.learn { "Anlernen abbrechen" } else { "Taste anlernen" })
-                                .color(th.onacc)
-                                .strong(),
+                            egui::RichText::new(crate::i18n::t(if state.learn {
+                                "Anlernen abbrechen"
+                            } else {
+                                "Taste anlernen"
+                            }))
+                            .color(th.onacc)
+                            .strong(),
                         )
-                        .fill(th.acc);
+                        .fill(th.acc)
+                        .corner_radius(18.)
+                        .min_size(vec2(0., 36.));
                         if ui.add(learn).clicked() {
                             state.learn = !state.learn;
                         }
-                        let mut all = s.effective_bindings();
-                        let double = kritzel_core::pen_shortcuts::double_click;
-                        for (signal, label, action, hold) in [
-                            ("BTN:PRIMARY".to_string(), "Seitentaste 1 hinzufügen", "ERASER", true),
-                            ("BTN:SECONDARY".to_string(), "Seitentaste 2 hinzufügen", "UNDO", false),
-                            (double("BTN:PRIMARY"), "Doppelklick Taste 1", "CLIP", false),
-                            (double("BTN:SECONDARY"), "Doppelklick Taste 2", "REDO", false),
-                        ] {
-                            let absent = !all.iter().any(|b| b.signal == signal);
-                            let button = ui.add_enabled(absent, egui::Button::new(crate::i18n::tx(label)));
-                            let button = if signal.contains('>') {
-                                button.on_hover_text(crate::i18n::t("Zweimal schnell drücken löst eine eigene Aktion aus. Die Einzelaktion wartet dafür kurz; Halten wirkt sofort."))
+                        ui.label(
+                            egui::RichText::new(crate::i18n::t(if state.learn {
+                                "Drücke jetzt die Stifttaste oder die Taste, die dein Stift sendet."
                             } else {
-                                button
-                            };
-                            if button.clicked() {
-                                all.push(PenBinding {
-                                    signal,
-                                    action: action.into(),
-                                    hold,
-                                    extra: Default::default(),
-                                });
-                                s.pen_bindings = Some(all.clone());
-                            }
-                        }
+                                "Für Tasten am Tablet oder auf der Tastatur."
+                            }))
+                            .color(if state.learn { th.acc } else { th.muted })
+                            .size(12.5),
+                        );
                     });
-                    if state.learn {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::i18n::t("Für einen Doppelklick eine angelernte Taste zweimal eintragen, z. B. KEY:F13>KEY:F13."))
-                                    .color(th.muted)
-                                    .size(12.5),
-                            )
-                            .wrap(),
-                        );
-                    }
-                    if state.learn {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::i18n::t("Drücke jetzt die Stifttaste oder die Taste, die dein Stift sendet."))
-                                    .color(th.acc),
-                            )
-                            .wrap(),
-                        );
-                    }
                     ui.add_space(6.);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(crate::i18n::trs(format!("Letztes Signal: {}", info.last_signal)))
-                                .color(th.muted)
-                                .size(12.5),
+                            egui::RichText::new(crate::i18n::trs(format!(
+                                "Letztes Signal: {}",
+                                info.last_signal
+                            )))
+                            .color(th.muted)
+                            .size(12.5),
                         )
                         .wrap(),
                     );
+                });
+                // Double click time: quick choices, a slider, a moving picture and a live check with the real pen.
+                let mut ms = s.double_click_ms() as u32;
+                c.row(
+                    "Doppelklick-Zeit",
+                    Some("So schnell muss der zweite Druck folgen. Die Einzelaktion derselben Taste wartet so lange; Halten wirkt sofort."),
+                    |ui| {
+                        ui.add(
+                            egui::Slider::new(
+                                &mut ms,
+                                kritzel_core::pen_shortcuts::DOUBLE_CLICK_MIN_MS as u32
+                                    ..=kritzel_core::pen_shortcuts::DOUBLE_CLICK_MAX_MS as u32,
+                            )
+                            .step_by(25.0)
+                            .suffix(" ms"),
+                        );
+                    },
+                );
+                c.ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8., 8.);
+                    for (label, value) in [("Schnell", 300u32), ("Normal", 450), ("Langsam", 700)] {
+                        let text = format!("{} · {value} ms", crate::i18n::t(label));
+                        if crate::material::chip(ui, th, ms == value, &text) {
+                            ms = value;
+                        }
+                    }
+                });
+                if ms != s.double_click_ms() as u32 {
+                    s.pen_double_click_ms = ms;
+                }
+                c.preview(crate::settings_preview::Anim::DoubleClick(ms));
+                c.block(|ui| {
+                    let (text, color) = match &info.press_gap {
+                        Some((signal, gap)) if *gap <= u64::from(ms) => (
+                            crate::i18n::trs(format!(
+                                "{}: zwei Drücke im Abstand von {gap} ms → Doppelklick",
+                                crate::i18n::tx(&binding_name(signal))
+                            )),
+                            th.acc,
+                        ),
+                        Some((signal, gap)) => (
+                            crate::i18n::trs(format!(
+                                "{}: zwei Drücke im Abstand von {gap} ms → zwei Einzeldrücke (zu langsam)",
+                                crate::i18n::tx(&binding_name(signal))
+                            )),
+                            th.muted,
+                        ),
+                        None => (
+                            crate::i18n::t("Zum Ausprobieren eine Stifttaste zweimal drücken.").to_string(),
+                            th.muted,
+                        ),
+                    };
+                    ui.add(egui::Label::new(egui::RichText::new(text).color(color).size(12.5)).wrap());
                 });
                 let mut action = s.pen_action.clone();
                 c.row(
@@ -1393,6 +1599,7 @@ fn render_section(
                     "Wächst beim schnellen Radieren",
                     None,
                 );
+                c.preview(Anim::EraserGrow(s.eraser_speed_grow));
                 c.switch(
                     &mut s.eraser_erases_text,
                     "Radiert Textfelder",
@@ -1424,6 +1631,9 @@ fn render_section(
                         },
                     );
                     s.page_view = view;
+                    c.preview(crate::settings_preview::Anim::PageView(
+                        s.page_view == "scroll",
+                    ));
                 }
                 c.switch(&mut s.show_comments, "Kommentare anzeigen", None);
                 c.switch(
@@ -2176,6 +2386,18 @@ mod tests {
                             hold: true,
                             extra: Default::default(),
                         },
+                        PenBinding {
+                            signal: "BTN:PRIMARY>BTN:PRIMARY".into(),
+                            action: "CLIP".into(),
+                            hold: false,
+                            extra: Default::default(),
+                        },
+                        PenBinding {
+                            signal: "KEY:F13".into(),
+                            action: "SCREEN_CLIP".into(),
+                            hold: false,
+                            extra: Default::default(),
+                        },
                     ]),
                     ..Default::default()
                 };
@@ -2187,6 +2409,7 @@ mod tests {
                 let info = Info {
                     backend: "Wayland-Tablet · 1 Tablet(s), 1 Stift(e)".into(),
                     last_signal: "BTN:SECONDARY".into(),
+                    press_gap: Some(("BTN:PRIMARY".into(), 280)),
                     root: "/home/nutzer/Kritzel/_data".into(),
                     error: None,
                     crash_log: Some("/home/nutzer/.config/kritzel-desktop/crash.log".into()),
@@ -2250,6 +2473,7 @@ mod tests {
             let info = Info {
                 backend: String::new(),
                 last_signal: String::new(),
+                press_gap: None,
                 root: String::new(),
                 error: None,
                 crash_log: None,
@@ -2353,6 +2577,7 @@ mod tests {
         let info = Info {
             backend: String::new(),
             last_signal: String::new(),
+            press_gap: None,
             root: String::new(),
             error: None,
             crash_log: None,
@@ -2458,6 +2683,7 @@ mod tests {
                 let info = Info {
                     backend: "Windows Pointer".into(),
                     last_signal: "BTN:PRIMARY".into(),
+                    press_gap: None,
                     root: "C:/notes".into(),
                     error: None,
                     crash_log: None,

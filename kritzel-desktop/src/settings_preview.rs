@@ -43,6 +43,14 @@ pub(crate) enum Anim {
     /// Pen effects 0 off, 1 subtle, 2 strong.
     InkStyle(u8),
     StylusOnly(bool),
+    /// Paper pages: `false` flip, `true` scroll.
+    PageView(bool),
+    /// Endless canvas: `true` OneNote page (fixed at the top left), `false` all directions.
+    CanvasMode(bool),
+    /// The eraser grows when erasing quickly.
+    EraserGrow(bool),
+    /// Time window of a pen button double click in ms.
+    DoubleClick(u32),
 }
 
 /// Length of one run of an animation in seconds.
@@ -749,6 +757,210 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
                 "Aus: auch der Finger zeichnet"
             }
         }
+        Anim::PageView(scroll) => {
+            // Small sheets with ruling: flipping slides one sheet out and the next in, scrolling moves the whole
+            // stack up.
+            let (pw, ph) = (area.height() * 0.72, area.height() * 1.02);
+            let sheet = |r: Rect, n: usize| {
+                p.rect_filled(r, CornerRadius::same(3), paper_sheet(th));
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(3),
+                    Stroke::new(1.0, th.line2),
+                    StrokeKind::Inside,
+                );
+                for k in 1..6 {
+                    let y = r.top() + r.height() * k as f32 / 6.0;
+                    p.line_segment(
+                        [pos2(r.left() + 5.0, y), pos2(r.right() - 5.0, y)],
+                        Stroke::new(0.8, th.line),
+                    );
+                }
+                p.text(
+                    r.center_bottom() - vec2(0.0, 6.0),
+                    Align2::CENTER_BOTTOM,
+                    format!("{n}"),
+                    font(10.0, W::Semi),
+                    th.muted,
+                );
+            };
+            let cx = area.center().x;
+            if scroll {
+                let shift = smoothstep(t) * (ph + 10.0) * 1.4;
+                for n in 0..4 {
+                    let top = area.top() + 2.0 + n as f32 * (ph + 10.0) - shift;
+                    sheet(
+                        Rect::from_min_size(pos2(cx - pw / 2.0, top), vec2(pw, ph)),
+                        n + 1,
+                    );
+                }
+                "Scrollen: alle Seiten fortlaufend untereinander"
+            } else {
+                let k = smoothstep((t - 0.35) / 0.4);
+                let out = cx - pw / 2.0 - k * (area.width() / 2.0 + pw);
+                let into = cx - pw / 2.0 + (1.0 - k) * (area.width() / 2.0 + pw);
+                sheet(
+                    Rect::from_min_size(pos2(out, area.top() + 2.0), vec2(pw, ph)),
+                    1,
+                );
+                sheet(
+                    Rect::from_min_size(pos2(into, area.top() + 2.0), vec2(pw, ph)),
+                    2,
+                );
+                "Blättern: Seite für Seite wie in einem Heft"
+            }
+        }
+        Anim::CanvasMode(one_note) => {
+            // The same notes zoom out: a OneNote page stays pinned to its top left corner and grows to the right and
+            // down; the free canvas zooms around its middle and has room on every side.
+            let zoom = 1.0 - 0.45 * smoothstep(t.min(0.8) / 0.8);
+            let origin = if one_note {
+                area.left_top() + vec2(6.0, 4.0)
+            } else {
+                area.center()
+            };
+            let place = |x: f32, y: f32| {
+                let base = if one_note {
+                    vec2(x, y)
+                } else {
+                    vec2(x - 120.0, y - 34.0)
+                };
+                origin + base * zoom
+            };
+            if one_note {
+                p.line_segment(
+                    [area.left_top(), area.left_bottom()],
+                    Stroke::new(2.0, th.acc),
+                );
+                p.line_segment(
+                    [area.left_top(), area.right_top()],
+                    Stroke::new(2.0, th.acc),
+                );
+            }
+            let lines: [(f32, f32, f32); 4] = [
+                (10.0, 14.0, 120.0),
+                (10.0, 34.0, 160.0),
+                (10.0, 54.0, 90.0),
+                (180.0, 70.0, 110.0),
+            ];
+            for (x, y, w) in lines {
+                line(
+                    (0..=12)
+                        .map(|i| {
+                            let f = i as f32 / 12.0;
+                            place(x + f * w, y + (f * 9.0).sin() * 2.0)
+                        })
+                        .collect(),
+                    2.0,
+                    ink,
+                );
+            }
+            let sticky = Rect::from_two_pos(place(230.0, 6.0), place(290.0, 46.0));
+            p.rect_filled(
+                sticky,
+                CornerRadius::same(2),
+                Color32::from_rgb(0xFF, 0xE0, 0x82),
+            );
+            if !one_note && t > 0.8 {
+                let a = smoothstep((t - 0.8) / 0.2);
+                for (dir, at) in [
+                    (vec2(-1.0, 0.0), area.left_center() + vec2(14.0, 0.0)),
+                    (vec2(1.0, 0.0), area.right_center() - vec2(14.0, 0.0)),
+                    (vec2(0.0, -1.0), area.center_top() + vec2(0.0, 10.0)),
+                    (vec2(0.0, 1.0), area.center_bottom() - vec2(0.0, 10.0)),
+                ] {
+                    p.arrow(
+                        at - dir * 8.0,
+                        dir * 12.0,
+                        Stroke::new(2.0, th.acc.gamma_multiply(a)),
+                    );
+                }
+            }
+            if one_note {
+                "OneNote-Blatt: oben links fest, wächst nach rechts und unten"
+            } else {
+                "Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte"
+            }
+        }
+        Anim::EraserGrow(grow) => {
+            // Three lines; the eraser runs over them slowly, then fast. With "grows" its circle gets bigger at speed.
+            for k in 0..3 {
+                let y = area.top() + 14.0 + k as f32 * 22.0;
+                line(
+                    vec![pos2(area.left() + 10.0, y), pos2(area.right() - 10.0, y)],
+                    3.0,
+                    ink,
+                );
+            }
+            let speed = (t * TAU).sin().abs();
+            let x = area.left() + 20.0 + (area.width() - 40.0) * t;
+            let y = area.top() + 36.0 + (t * TAU * 3.0).sin() * 24.0;
+            let radius = if grow { 8.0 + speed * 14.0 } else { 9.0 };
+            // The trail is erased: paper over the lines, as wide as the eraser was.
+            let steps = (t * 60.0) as usize;
+            for i in 0..steps {
+                let f = i as f32 / 60.0;
+                let sp = (f * TAU).sin().abs();
+                let r = if grow { 8.0 + sp * 14.0 } else { 9.0 };
+                let at = pos2(
+                    area.left() + 20.0 + (area.width() - 40.0) * f,
+                    area.top() + 36.0 + (f * TAU * 3.0).sin() * 24.0,
+                );
+                p.circle_filled(at, r, paper(th));
+            }
+            p.circle_stroke(pos2(x, y), radius, Stroke::new(1.5, th.muted));
+            if grow {
+                "Wächst: wer schnell radiert, nimmt mehr mit"
+            } else {
+                "Aus: der Radierer bleibt immer gleich gross"
+            }
+        }
+        Anim::DoubleClick(ms) => {
+            // Time axis 0–1200 ms: the window after the first press is blue. A fast second press lands inside
+            // (double click), a slow one outside (two single presses).
+            let span = 1200.0;
+            let x_of = |v: f32| area.left() + 10.0 + (area.width() - 20.0) * (v / span);
+            let y = area.center().y + 6.0;
+            p.line_segment(
+                [pos2(x_of(0.0), y), pos2(x_of(span), y)],
+                Stroke::new(1.5, th.line2),
+            );
+            let band =
+                Rect::from_min_max(pos2(x_of(0.0), y - 16.0), pos2(x_of(ms as f32), y + 16.0));
+            p.rect_filled(band, CornerRadius::same(6), th.acc.gamma_multiply(0.22));
+            p.text(
+                band.right_top() + vec2(-4.0, -4.0),
+                Align2::RIGHT_BOTTOM,
+                format!("{ms} ms"),
+                font(11.0, W::Semi),
+                th.acc,
+            );
+            p.circle_filled(pos2(x_of(0.0), y), 6.0, th.ink);
+            let second = if t < 0.5 { 260.0 } else { 760.0 };
+            let k = smoothstep(((t % 0.5) / 0.5 - 0.15) / 0.5);
+            if k > 0.0 {
+                let inside = second <= ms as f32;
+                let at = pos2(x_of(second), y);
+                p.circle_filled(at, 6.0 * k, if inside { th.acc } else { th.err });
+                p.text(
+                    at + vec2(0.0, 22.0),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::t(if inside { "Doppelklick" } else { "2× einzeln" }),
+                    font(11.0, W::Semi),
+                    if inside { th.acc } else { th.err },
+                );
+            }
+            "Zweiter Druck im blauen Bereich: Doppelklick"
+        }
+    }
+}
+
+/// Paper of a small sheet in the page previews (a little lighter than the preview's own paper).
+fn paper_sheet(th: &Theme) -> Color32 {
+    if th.dark {
+        Color32::from_rgb(0x2C, 0x2F, 0x36)
+    } else {
+        Color32::from_rgb(0xFB, 0xFB, 0xFD)
     }
 }
 

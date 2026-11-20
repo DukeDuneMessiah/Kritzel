@@ -1949,3 +1949,51 @@ plural:{} Heft|{} Hefte	{} notebook|{} notebooks
 plural:{} Seite|{} Seiten	{} page|{} pages
 plural:{} Heft in den Papierkorb?|{} Hefte in den Papierkorb?	Move {} notebook to the trash?|Move {} notebooks to the trash?
 plural:{} Heft endgültig löschen?|{} Hefte endgültig löschen?	Permanently delete {} notebook?|Permanently delete {} notebooks?
+ · stummer Stift gelöst {}	 · silent pen released {}
+Doppelklick-Zeit	Double click time
+So schnell muss der zweite Druck folgen. Die Einzelaktion derselben Taste wartet so lange; Halten wirkt sofort.	How quickly the second press must follow. The single action of the same button waits this long; holding acts at once.
+{}: zwei Drücke im Abstand von {} ms → Doppelklick	{}: two presses {} ms apart → double click
+{}: zwei Drücke im Abstand von {} ms → zwei Einzeldrücke (zu langsam)	{}: two presses {} ms apart → two single presses (too slow)
+Zum Ausprobieren eine Stifttaste zweimal drücken.	Press a pen button twice to try it.
+Scrollen: alle Seiten fortlaufend untereinander	Scroll: all pages one below the other
+Blättern: Seite für Seite wie in einem Heft	Flip: page by page like a notebook
+OneNote-Blatt: oben links fest, wächst nach rechts und unten	OneNote page: fixed at the top left, grows to the right and down
+Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte	All directions: room on every side, zooming out around the middle
+Wächst: wer schnell radiert, nimmt mehr mit	Grows: erasing fast takes more along
+Aus: der Radierer bleibt immer gleich gross	Off: the eraser always stays the same size
+Doppelklick	Double click
+2× einzeln	2× single
+Zweiter Druck im blauen Bereich: Doppelklick	Second press inside the blue area: double click
+Signalnamen zeigen	Show signal names
+Erweitert: das Signal jeder Belegung, zum Bearbeiten von Kombinationen und angelernten Tasten.	Advanced: the signal of every assignment, for editing combinations and learned buttons.
+Kombinationen	Combinations
+{} (angelernt)	{} (learned)
++ Doppelklick	+ Double click
++ Einmal drücken	+ Single press
+Noch nichts belegt: gedrückt halten radiert (siehe unten).	Nothing assigned yet: holding it erases (see below).
+Noch nichts belegt.	Nothing assigned yet.
+halten	hold
+Für Tasten am Tablet oder auf der Tastatur.	For buttons on the tablet or the keyboard.
+Schnell	Fast
+Langsam	Slow
+Letztes Werkzeug	Last tool
+Nächster Stift	Next pen
+Vorheriger Stift	Previous pen
+Ausschnitt	Clip
+Bildschirmausschnitt	Screen clip
+Einmal drücken	Single press
+Normal	Normal
+Wechselt zwischen Stift und Radierer; mit „halten“ nur solange die Taste gedrückt ist.	Switches between pen and eraser; with “hold” only while the button is pressed.
+Zurück zum Werkzeug davor.	Back to the tool before.
+Der nächste gespeicherte Stift aus der Leiste.	The next saved pen from the bar.
+Der vorherige gespeicherte Stift aus der Leiste.	The previous saved pen from the bar.
+Wechselt zum Lasso; mit „halten“ nur solange die Taste gedrückt ist.	Switches to the lasso; with “hold” only while the button is pressed.
+Wechselt zu den Formen; mit „halten“ nur solange die Taste gedrückt ist.	Switches to shapes; with “hold” only while the button is pressed.
+Rahmen ziehen: der Inhalt darin wird kopiert.	Drag a frame: what is inside is copied.
+Ausschnitt aus einem anderen Programm ins Heft holen.	Brings a clip from another program into the notebook.
+Blendet das Lineal ein oder aus.	Shows or hides the ruler.
+Kopiert die Auswahl.	Copies the selection.
+Schneidet die Auswahl aus.	Cuts the selection.
+Fügt aus der Zwischenablage ein.	Pastes from the clipboard.
+Passt die Seite in das Fenster ein.	Fits the page into the window.
+Nur in der Bibliothek: legt eine schnelle Notiz an.	Only in the library: creates a quick note.

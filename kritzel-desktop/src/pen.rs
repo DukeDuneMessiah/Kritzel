@@ -196,6 +196,44 @@ mod tests {
         assert!(result.samples.iter().all(|s| s.pos.is_finite()));
     }
 
+    /// Lost "pen left" report: after a silence the mouse works again, a running stroke ends (user report 2026-11-20).
+    #[test]
+    fn a_silent_pen_no_longer_blocks_mouse_and_fingers() {
+        let mut input = input();
+        input.tablet_near = true;
+        input.tablet_stroke = true;
+        let start = Instant::now();
+        let mut tablet = PenFrame::default();
+        let click = egui::RawInput {
+            events: vec![mouse(true)],
+            ..Default::default()
+        };
+        // The pen was just there: palm rejection stays.
+        input.release_silent_pen(&egui::RawInput::default(), &mut tablet, start);
+        input.release_silent_pen(&click, &mut tablet, start + PEN_SILENT / 2);
+        assert!(input.tablet_near && tablet.samples.is_empty());
+        // Silent for longer, nothing else used: nothing changes either.
+        let later = start + PEN_SILENT * 2;
+        input.release_silent_pen(&egui::RawInput::default(), &mut tablet, later);
+        assert!(input.tablet_near);
+        // Then a mouse click: the pen counts as gone, its stroke ends as cancelled.
+        input.release_silent_pen(&click, &mut tablet, later);
+        assert!(!input.tablet_near && !input.tablet_stroke);
+        assert_eq!(tablet.samples.last().map(|s| s.phase), Some(Phase::Cancel));
+        assert_eq!(input.silent_releases, 1);
+        assert!(
+            !frame(&mut input, vec![mouse(true), mouse(false)])
+                .samples
+                .is_empty()
+        );
+        // A moving pen is never released, however old its last report.
+        input.tablet_near = true;
+        input.tablet_pos = pos2(5.0, 5.0);
+        let mut tablet = PenFrame::default();
+        input.release_silent_pen(&click, &mut tablet, later + PEN_SILENT * 3);
+        assert!(input.tablet_near);
+    }
+
     #[test]
     fn losing_focus_releases_mouse_and_touch() {
         let mut input = input();
@@ -309,6 +347,9 @@ pub struct WindowsTiming {
 
 /// Smaller steps of the hovering pen are noise and move nothing in the UI.
 const POINTER_STEP: f32 = 0.2;
+/// A pen that reported nothing for this long no longer counts as near once the mouse or a finger is used
+/// ([`PenInput::release_silent_pen`]). A hovering hand always trembles a little; an unmoved pen this long is gone.
+const PEN_SILENT: std::time::Duration = std::time::Duration::from_millis(1500);
 /// With a hovering pen the frame rarely changes. Without an event this interval is enough.
 #[cfg(not(target_arch = "wasm32"))]
 const HOVER_REFRESH: std::time::Duration = std::time::Duration::from_millis(33);
@@ -412,6 +453,11 @@ pub struct PenInput {
     pub last_sample: Option<Instant>,
     pub samples_total: u64,
     pub discontinuities: u64,
+    /// Last sign of life of the pen (point, hover, new position) and the position then.
+    pen_seen: Instant,
+    pen_seen_pos: Pos2,
+    /// How often a silent pen was released because the mouse or a finger was used (diagnostics).
+    pub silent_releases: u64,
 }
 
 impl PenInput {
@@ -520,6 +566,9 @@ impl PenInput {
             last_sample: None,
             samples_total: 0,
             discontinuities: 0,
+            pen_seen: Instant::now(),
+            pen_seen_pos: pos2(0.0, 0.0),
+            silent_releases: 0,
             #[cfg(windows)]
             windows_timing: None,
         }
@@ -918,9 +967,48 @@ impl PenInput {
                 self.samples_total += tablet.samples.len() as u64;
             }
         }
+        self.release_silent_pen(raw, &mut tablet, Instant::now());
         self.replace_pointer_contact(&mut tablet);
         self.tablet_widgets(raw, &tablet);
         self.pending = tablet;
+    }
+
+    /// A pen that has not reported anything for [`PEN_SILENT`] cannot keep holding the mouse and the fingers
+    /// hostage. While the pen is near, mouse and touch events are filtered out (palm rejection). If the "pen left"
+    /// report gets lost (raw device asleep, compositor event missing), proximity would stay on and every click and
+    /// touch would be ignored until a restart (user report 2026-11-20: after about 40 minutes nothing could be clicked
+    /// any more). The first real mouse click, wheel turn or finger touch after the silence counts as "the pen is gone";
+    /// a running pen stroke ends like a cancelled one, its ink stays.
+    fn release_silent_pen(&mut self, raw: &egui::RawInput, tablet: &mut PenFrame, now: Instant) {
+        let alive = !tablet.samples.is_empty()
+            || !self.hover.is_empty()
+            || self.tablet_pos != self.pen_seen_pos
+            || !(self.tablet_near || self.tablet_stroke);
+        if alive {
+            self.pen_seen = now;
+            self.pen_seen_pos = self.tablet_pos;
+            return;
+        }
+        let other_input = raw.events.iter().any(|event| match event {
+            Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. } => true,
+            Event::Touch {
+                id,
+                phase: TouchPhase::Start,
+                ..
+            } => !self.pen_ids.contains(&id.0),
+            _ => false,
+        });
+        if !other_input || now.saturating_duration_since(self.pen_seen) < PEN_SILENT {
+            return;
+        }
+        self.cancel(tablet);
+        // The Windows driver reports its proximity anew every pass.
+        #[cfg(windows)]
+        if let Some(driver) = &mut self.windows {
+            driver.state().near = false;
+        }
+        self.silent_releases += 1;
+        self.pen_seen = now;
     }
 
     pub fn recycle(&mut self, mut frame: PenFrame) {

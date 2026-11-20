@@ -181,6 +181,8 @@ fn rail_key(id: u8) -> &'static str {
 }
 /// Colors of the pen bar like `PEN_PALETTE` in the web app.
 const PALETTE: [u32; 9] = kritzel_core::palette::STANDARD;
+/// Margin above a page fitted to the width (as in the app); none in the full view.
+const PAGE_TOP_MARGIN: f32 = 16.0;
 /// Page bar: hold still this long, then the finger or mouse drags the page (like an Android long press).
 const STRIP_HOLD_S: f64 = 0.4;
 /// Reorder a favorite: hold still this long, then drag; before that, dragging scrolls the list.
@@ -546,6 +548,8 @@ pub struct Editor {
     pub one_note_layout: bool,
     /// Full view (OneNote view): no header bar and ribbon, the pens float at the top edge (`editor_full_view.rs`).
     pub full_view: bool,
+    /// Full view as last laid out: the page then starts flush at the top edge instead of 16 pt below it.
+    full_view_flush: bool,
     /// Chosen section of the OneNote ribbon; the app keeps it across tab switches.
     pub ribbon: Ribbon,
     /// Color of the active tab for the line above the ribbon.
@@ -950,6 +954,7 @@ impl Editor {
             strip_bar_grab: None,
             one_note_layout: false,
             full_view: false,
+            full_view_flush: false,
             ribbon: Ribbon::Draw,
             tab_color: None,
             ribbon_state: Default::default(),
@@ -1470,6 +1475,18 @@ impl Editor {
         // Top bar (TopAppBar 56 dp): back, title/page, pen bar, actions.
         // In the OneNote view, the ribbon with its sections instead (`editor_ribbon.rs`).
         let full_view = self.full_view && self.one_note_layout && !present;
+        // Full view: the page goes flush to the top edge. The 16 pt fit margin showed as a strip of background color
+        // above the page and next to the floating pens (user report 2026-11-20). Leaving restores the margin.
+        if full_view != self.full_view_flush {
+            self.full_view_flush = full_view;
+            if !self.is_endless_page() && !self.scroll_mode() {
+                if full_view && (0.0..=PAGE_TOP_MARGIN + 0.5).contains(&self.offset.y) {
+                    self.offset.y = 0.0;
+                } else if !full_view && self.offset.y.abs() < 0.5 {
+                    self.offset.y = PAGE_TOP_MARGIN;
+                }
+            }
+        }
         let bar_height = if present || full_view {
             0.0
         } else if self.one_note_layout {

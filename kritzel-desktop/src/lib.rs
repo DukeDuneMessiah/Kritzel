@@ -413,6 +413,10 @@ struct App {
     palette_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
     learn_pen: bool,
     last_pen_signal: Option<String>,
+    /// Last press of a pen button (signal, time in ms) and the gap between the last two presses of the same button
+    /// (for trying out the double click time in the settings).
+    last_pen_press: Option<(String, u64)>,
+    pen_press_gap: Option<(String, u64)>,
     #[cfg(windows)]
     confirmed_ink_seq: u64,
     pen_router: kritzel_core::pen_shortcuts::SignalRouter,
@@ -658,6 +662,8 @@ impl App {
             palette_export: None,
             learn_pen: false,
             last_pen_signal: None,
+            last_pen_press: None,
+            pen_press_gap: None,
             #[cfg(windows)]
             confirmed_ink_seq: 0,
             pen_router: Default::default(),
@@ -2551,6 +2557,12 @@ impl eframe::App for App {
             }
             if self.pen.discontinuities > 0 {
                 txt.push_str(&format!(" · Eingabeabbrüche {}", self.pen.discontinuities));
+            }
+            if self.pen.silent_releases > 0 {
+                txt.push_str(&format!(
+                    " · stummer Stift gelöst {}",
+                    self.pen.silent_releases
+                ));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(trace) = &self.trace {

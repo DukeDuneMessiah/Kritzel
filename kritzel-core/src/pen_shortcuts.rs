@@ -3,29 +3,53 @@
 use crate::settings::{PenBinding, Settings};
 use std::collections::{HashMap, HashSet};
 
+/// Pen button actions: id and name. The name is the tool or command itself, as on the ribbon ("Radierer", "Lineal",
+/// "Lasso"); how it acts (switching, only while held) is explained by [`action_help`] (user request 2026-11-20).
 pub const ACTIONS: &[(&str, &str)] = &[
-    ("ERASER", "Stift ↔ Radierer"),
-    ("LAST_TOOL", "Zuletzt benutztes Werkzeug"),
-    ("PRESET_NEXT", "Nächster gespeicherter Stift"),
-    ("PRESET_PREV", "Vorheriger gespeicherter Stift"),
+    ("ERASER", "Radierer"),
+    ("LAST_TOOL", "Letztes Werkzeug"),
+    ("PRESET_NEXT", "Nächster Stift"),
+    ("PRESET_PREV", "Vorheriger Stift"),
     ("UNDO", "Rückgängig"),
     ("REDO", "Wiederholen"),
     ("LASSO", "Lasso"),
-    ("CLIP", "Ausschnitt (Rahmen ziehen, kopieren)"),
-    ("SCREEN_CLIP", "Bildschirmausschnitt aus anderem Programm"),
+    ("CLIP", "Ausschnitt"),
+    ("SCREEN_CLIP", "Bildschirmausschnitt"),
     ("TEXT", "Text"),
     ("SHAPE", "Formen"),
-    ("RULER", "Lineal ein/aus"),
-    ("COPY", "Auswahl kopieren"),
+    ("RULER", "Lineal"),
+    ("COPY", "Kopieren"),
     ("PASTE", "Einfügen"),
-    ("CUT", "Auswahl ausschneiden"),
+    ("CUT", "Ausschneiden"),
     ("PAGE_NEXT", "Nächste Seite"),
     ("PAGE_PREV", "Vorherige Seite"),
     ("FIT", "Seite einpassen"),
-    ("QUICK_NOTE", "Schnelle Notiz (nur in der Übersicht)"),
+    ("QUICK_NOTE", "Schnelle Notiz"),
 ];
 pub fn action_name(id: &str) -> &str {
     ACTIONS.iter().find(|a| a.0 == id).map_or(id, |a| a.1)
+}
+/// What an action does, for a hint next to its name.
+pub fn action_help(id: &str) -> &'static str {
+    match id {
+        "ERASER" => {
+            "Wechselt zwischen Stift und Radierer; mit „halten“ nur solange die Taste gedrückt ist."
+        }
+        "LAST_TOOL" => "Zurück zum Werkzeug davor.",
+        "PRESET_NEXT" => "Der nächste gespeicherte Stift aus der Leiste.",
+        "PRESET_PREV" => "Der vorherige gespeicherte Stift aus der Leiste.",
+        "LASSO" => "Wechselt zum Lasso; mit „halten“ nur solange die Taste gedrückt ist.",
+        "SHAPE" => "Wechselt zu den Formen; mit „halten“ nur solange die Taste gedrückt ist.",
+        "CLIP" => "Rahmen ziehen: der Inhalt darin wird kopiert.",
+        "SCREEN_CLIP" => "Ausschnitt aus einem anderen Programm ins Heft holen.",
+        "RULER" => "Blendet das Lineal ein oder aus.",
+        "COPY" => "Kopiert die Auswahl.",
+        "CUT" => "Schneidet die Auswahl aus.",
+        "PASTE" => "Fügt aus der Zwischenablage ein.",
+        "FIT" => "Passt die Seite in das Fenster ein.",
+        "QUICK_NOTE" => "Nur in der Bibliothek: legt eine schnelle Notiz an.",
+        _ => "",
+    }
 }
 /// Tool switches that can also apply "only while pressed". The legacy Android app has this for the eraser,
 /// Kritzel additionally for lasso and shapes.
@@ -46,6 +70,8 @@ pub struct SignalRouter {
     held: HashMap<String, String>,
     last: Option<(String, u64)>,
     pending: Vec<(u64, PenBinding)>,
+    /// Double click window from the settings; 0 = [`DOUBLE_CLICK_MS`].
+    double_ms: u64,
 }
 impl SignalRouter {
     pub fn bindings(settings: &Settings) -> Vec<PenBinding> {
@@ -63,6 +89,7 @@ impl SignalRouter {
     }
     /// Settings/document changes reliably release old hold actions.
     pub fn configure(&mut self, settings: &Settings) -> Vec<Action> {
+        self.double_ms = settings.double_click_ms();
         let bindings = Self::bindings(settings);
         if self.bindings == bindings {
             return vec![];
@@ -129,6 +156,14 @@ impl SignalRouter {
         }
         out
     }
+    /// Time window of a double click of the same button.
+    pub fn double_window(&self) -> u64 {
+        if self.double_ms == 0 {
+            DOUBLE_CLICK_MS
+        } else {
+            self.double_ms
+        }
+    }
     pub fn deadline(&self) -> Option<u64> {
         self.pending.iter().map(|p| p.0).min()
     }
@@ -153,7 +188,7 @@ impl SignalRouter {
             let combo = format!("{previous}>{signal}");
             // A double click of the same button only while the single press is waiting.
             let window = if previous == signal {
-                DOUBLE_CLICK_MS
+                self.double_window()
             } else {
                 COMBO_MS
             };
@@ -189,7 +224,8 @@ impl SignalRouter {
             // Hold actions (eraser, lasso …) start immediately, even if a double click may follow:
             // otherwise erasing while holding would only start after the waiting time.
             if wait && !(b.hold && holdable(&b.action)) {
-                self.pending.push((now.saturating_add(DOUBLE_CLICK_MS), b));
+                self.pending
+                    .push((now.saturating_add(self.double_window()), b));
             } else {
                 self.fire(&b, signal, &mut out);
             }
@@ -200,8 +236,11 @@ impl SignalRouter {
 
 /// Time window for two buttons in a row (`A>B`).
 pub const COMBO_MS: u64 = 800;
-/// Time window for the double click of the same button (`A>A`); the single press also waits this long.
+/// Time window for the double click of the same button (`A>A`); the single press also waits this long. Default of
+/// the setting `penDoubleClickMs`, which may lie between the two limits below.
 pub const DOUBLE_CLICK_MS: u64 = 450;
+pub const DOUBLE_CLICK_MIN_MS: u64 = 150;
+pub const DOUBLE_CLICK_MAX_MS: u64 = 1000;
 
 /// Signal for the double click of a button.
 pub fn double_click(signal: &str) -> String {
@@ -314,6 +353,42 @@ mod tests {
 #[cfg(test)]
 mod double_click_tests {
     use super::*;
+    #[test]
+    fn the_double_click_window_comes_from_the_settings() {
+        let mut r = SignalRouter::default();
+        let bindings = serde_json::json!([
+            {"s":"BTN:PRIMARY","a":"UNDO"},
+            {"s":"BTN:PRIMARY>BTN:PRIMARY","a":"SCREEN_CLIP"}
+        ]);
+        r.configure(
+            &serde_json::from_value(
+                serde_json::json!({ "penBindings": bindings, "penDoubleClickMs": 250 }),
+            )
+            .unwrap(),
+        );
+        assert_eq!(r.double_window(), 250);
+        // 300 ms apart: two single presses with a fast window, no double click.
+        r.emit("BTN:PRIMARY", true, 0);
+        r.emit("BTN:PRIMARY", false, 50);
+        assert_eq!(r.tick(250)[0].id, "UNDO");
+        r.emit("BTN:PRIMARY", true, 300);
+        r.emit("BTN:PRIMARY", false, 350);
+        assert!(r.tick(400).is_empty());
+        assert_eq!(r.tick(550)[0].id, "UNDO");
+        // A slow setting makes the same 300 ms a double click; values outside are clamped.
+        r.configure(
+            &serde_json::from_value(
+                serde_json::json!({ "penBindings": bindings, "penDoubleClickMs": 5000 }),
+            )
+            .unwrap(),
+        );
+        assert_eq!(r.double_window(), DOUBLE_CLICK_MAX_MS);
+        r.emit("BTN:PRIMARY", true, 5000);
+        r.emit("BTN:PRIMARY", false, 5050);
+        let double = r.emit("BTN:PRIMARY", true, 5300);
+        assert_eq!(double[0].id, "SCREEN_CLIP");
+        assert_eq!(Settings::default().double_click_ms(), DOUBLE_CLICK_MS);
+    }
     fn router(bindings: serde_json::Value) -> SignalRouter {
         let mut r = SignalRouter::default();
         r.configure(

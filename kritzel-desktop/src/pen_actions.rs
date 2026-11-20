@@ -12,6 +12,16 @@ impl App {
             }
         }
         let focused = ctx.input(|i| i.focused);
+        for (signal, down) in &signals {
+            if *down {
+                if let Some((last, at)) = &self.last_pen_press
+                    && last == signal
+                {
+                    self.pen_press_gap = Some((signal.clone(), now.saturating_sub(*at)));
+                }
+                self.last_pen_press = Some((signal.clone(), now));
+            }
+        }
         if self.settings_open || self.location_dialog_open() || !focused {
             actions.extend(self.pen_router.cancel());
             if let Some(ed) = &mut self.editor {

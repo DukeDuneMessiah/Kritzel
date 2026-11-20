@@ -217,7 +217,12 @@ impl Editor {
             let free = rect.width() - self.inset_left;
             let reserve = self.margin_reserve(free);
             self.zoom = ((free - reserve - 32.0) / page_w).max(0.1);
-            self.offset = vec2(self.inset_left + 16.0, 16.0);
+            let top = if self.full_view_flush {
+                0.0
+            } else {
+                super::PAGE_TOP_MARGIN
+            };
+            self.offset = vec2(self.inset_left + 16.0, top);
         }
         self.fit_zoom = self.zoom;
         self.invalidate_shapes();
