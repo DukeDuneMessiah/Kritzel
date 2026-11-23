@@ -239,6 +239,27 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   gone. The classic view gets tabs of the opened notebooks with × and `+` like Goodnotes, kept across restarts.
   "Systemrahmen verwenden" brings the system frame back for desktops where the own frame causes trouble. Still open: Android
   (tablet layout), browser, tab reordering by dragging in the classic view, Windows 11 snap layouts on the maximize button.
+- **Comments, phase 2: in place instead of a dialog** (`editor_comments.rs`): an open comment is a sheet next to its
+  marker; the pens, colors, eraser, favorites and undo of the main toolbar write on it (no second pen menu); the sheet
+  can be dragged larger at its corner and gets a background (blank, ruled, squared, dotted), stored per comment
+  (`comments::sheet_size`, `sheet_template`; old comments stay 420 × 300 ruled). A press on the page outside, Esc, the
+  back button or "Fertig" save it. Fixed: the sheet's ruled lines were drawn twice (once by the dialog, once by the
+  sheet page) and did not match the writing area.
+- **Comments, next phases (agreed 2026-11-23):**
+  1. Comment tool in the ribbon (Insert): tap = point comment, drag over PDF text = highlight and comment.
+  3. Drag cards to the left page edge as well (field `side`); both edges reserve room only when cards are there.
+  4. Comment page: a real page attached to a page (`attachedTo`), A4/A5/…, shown next to it at the same zoom, not
+     counted as its own page; optionally after its page in the PDF export.
+  5. "Erledigt" (resolved): ticked comments turn grey and fold away.
+  6. Comment overview: side panel with all comments (text, page, color), filter open/resolved and by color, jump on
+     click; comment text in the search.
+  7. Import PDF comments (sticky notes, FreeText from Goodnotes/Acrobat/Xodo exports) as Kritzel comments; export
+     comments as real PDF notes besides the comment pages.
+  8. Named colors instead of fixed categories: colors stay free; any color can get a name (e.g. orange = "Frage"),
+     per notebook or globally; comments of that color belong to the category, the overview filters by color chips
+     with their names, named colors come first in the picker.
+  9. Shortcut Ctrl+Alt+M: new comment at the cursor.
+  Also: cache `margin_reserve` (in the scroll view it goes through the comments of all pages).
 - **Links in PDFs work** (`editor_links.rs`, core `pdf_nav`): a finger tap (and the mouse or the hand tool where they do
   not draw) on a link inside the PDF jumps to the target page and to the spot on it (table of contents, named targets
   from LaTeX/Word); "← Zurück zu Seite n" leads back for a few seconds. Web and mail addresses open a small menu with

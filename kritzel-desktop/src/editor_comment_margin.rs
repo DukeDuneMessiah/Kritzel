@@ -136,8 +136,10 @@ impl Editor {
             let head = 22.0;
             let text_h = galley.as_ref().map_or(0.0, |g| g.size().y);
             let has_ink = c.ink.as_ref().is_some_and(|i| !i.is_empty());
+            // The sheet at its own aspect ratio (it can be dragged larger).
+            let [sheet_w, sheet_h] = kritzel_core::comments::sheet_size(c);
             let ink_h = if has_ink {
-                inner_w * (kritzel_core::comments::HEIGHT / kritzel_core::comments::WIDTH) as f32
+                inner_w * (sheet_h / sheet_w) as f32
             } else {
                 0.0
             };
@@ -203,7 +205,7 @@ impl Editor {
             }
             if has_ink && let Some(strokes) = &c.ink {
                 let origin = pos2(x0 + pad, cy);
-                let k = inner_w / kritzel_core::comments::WIDTH as f32;
+                let k = inner_w / sheet_w as f32;
                 let clip =
                     painter.with_clip_rect(Rect::from_min_size(origin, vec2(inner_w, ink_h)));
                 let to_screen = move |x: f32, y: f32| origin + vec2(x, y) * k;

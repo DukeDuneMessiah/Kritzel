@@ -6,6 +6,63 @@ pub const WIDTH: f64 = 420.0;
 pub const HEIGHT: f64 = 300.0;
 pub const MARKER_RADIUS: f64 = 14.0;
 pub const DEFAULT_COLOR: i64 = 0xffffb300_u32 as i32 as i64;
+/// Smallest and largest writing sheet of a comment (page points); it can be dragged larger (user request 2026-11-23).
+pub const MIN_SIZE: [f64; 2] = [200.0, 120.0];
+pub const MAX_SIZE: [f64; 2] = [1200.0, 1600.0];
+/// Background of a writing sheet without its own choice: ruled like an exercise book (as before).
+pub const DEFAULT_TEMPLATE: &str = "LINED";
+const SIZE_KEY: &str = "size";
+const TEMPLATE_KEY: &str = "tpl";
+
+/// Size of the comment's writing sheet `[w, h]`: stored in the extra field `size`, otherwise the classic
+/// [`WIDTH`] × [`HEIGHT`] (also for markers of the legacy Android app, which keeps unknown fields).
+pub fn sheet_size(comment: &Comment) -> [f64; 2] {
+    comment
+        .extra
+        .get(SIZE_KEY)
+        .and_then(|v| serde_json::from_value::<[f64; 2]>(v.clone()).ok())
+        .filter(|[w, h]| w.is_finite() && h.is_finite())
+        .map_or([WIDTH, HEIGHT], clamp_size)
+}
+
+/// Clamps a sheet size to [`MIN_SIZE`]..[`MAX_SIZE`].
+pub fn clamp_size([w, h]: [f64; 2]) -> [f64; 2] {
+    [
+        w.clamp(MIN_SIZE[0], MAX_SIZE[0]),
+        h.clamp(MIN_SIZE[1], MAX_SIZE[1]),
+    ]
+}
+
+/// Sets the sheet size; the classic size is not stored (the file stays as before).
+pub fn set_sheet_size(comment: &mut Comment, size: [f64; 2]) {
+    let size = clamp_size(size);
+    if size == [WIDTH, HEIGHT] {
+        comment.extra.remove(SIZE_KEY);
+    } else {
+        comment
+            .extra
+            .insert(SIZE_KEY.into(), serde_json::json!(size));
+    }
+}
+
+/// Background of the writing sheet (a page template, [`crate::page_template::TEMPLATES`]).
+pub fn sheet_template(comment: &Comment) -> &str {
+    comment
+        .extra
+        .get(TEMPLATE_KEY)
+        .and_then(|v| v.as_str())
+        .filter(|t| crate::page_template::known(t))
+        .unwrap_or(DEFAULT_TEMPLATE)
+}
+
+/// Sets the background; the default is not stored.
+pub fn set_sheet_template(comment: &mut Comment, template: &str) {
+    if template == DEFAULT_TEMPLATE || !crate::page_template::known(template) {
+        comment.extra.remove(TEMPLATE_KEY);
+    } else {
+        comment.extra.insert(TEMPLATE_KEY.into(), template.into());
+    }
+}
 
 pub fn new_comment(
     elements: &[Element],
@@ -376,5 +433,43 @@ mod tests {
         assert_eq!((c.x, c.y), (300.0 - MARKER_RADIUS, MARKER_RADIUS));
         assert!(move_marker(&page, "fehlt", [1.0, 1.0], None).is_err());
         assert!(move_marker(&page, "m", [f64::NAN, 1.0], None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod sheet_tests {
+    use super::*;
+
+    fn marker() -> Comment {
+        new_comment(&[], "c1".into(), [10.0, 10.0], None, DEFAULT_COLOR).unwrap()
+    }
+
+    #[test]
+    fn a_new_sheet_is_the_classic_ruled_size_and_stores_nothing() {
+        let c = marker();
+        assert_eq!(sheet_size(&c), [WIDTH, HEIGHT]);
+        assert_eq!(sheet_template(&c), "LINED");
+        let mut c2 = c.clone();
+        set_sheet_size(&mut c2, [WIDTH, HEIGHT]);
+        set_sheet_template(&mut c2, "LINED");
+        assert_eq!(c2, c, "defaults leave the file as before");
+    }
+
+    #[test]
+    fn size_and_background_are_kept_clamped_and_survive_saving() {
+        let mut c = marker();
+        set_sheet_size(&mut c, [600.0, 900.0]);
+        set_sheet_template(&mut c, "GRID");
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Comment = serde_json::from_str(&json).unwrap();
+        assert_eq!(sheet_size(&back), [600.0, 900.0]);
+        assert_eq!(sheet_template(&back), "GRID");
+        // Too small or too large is clamped; unknown backgrounds fall back to ruled.
+        set_sheet_size(&mut c, [10.0, 99_999.0]);
+        assert_eq!(sheet_size(&c), [MIN_SIZE[0], MAX_SIZE[1]]);
+        c.extra.insert("tpl".into(), "WAVES".into());
+        assert_eq!(sheet_template(&c), "LINED");
+        c.extra.insert("size".into(), serde_json::json!("kaputt"));
+        assert_eq!(sheet_size(&c), [WIDTH, HEIGHT]);
     }
 }

@@ -210,6 +210,10 @@ impl Editor {
             } else {
                 vec2(24.0, 24.0)
             };
+        } else if self.view_locked {
+            // A comment's writing sheet fills its area exactly (no desk margin around it).
+            self.zoom = (rect.width() / page_w).max(0.1);
+            self.offset = Vec2::ZERO;
         } else {
             // As in the app: fit the page to the width, align to the top (16 dp margin)
             // With margin comments, room stays on the right for the cards (legacy Android app: at most 32 % of the

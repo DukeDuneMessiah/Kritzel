@@ -521,8 +521,12 @@ fn comment_pages(
     let col_w = (PW - 2.0 * MARGIN) / 2.0;
     let text_w = col_w - 40.0;
     let ink_w = col_w - 36.0;
-    let ink_s = ink_w / crate::comments::WIDTH;
-    let ink_h = crate::comments::HEIGHT * ink_s;
+    // Each comment's sheet in the column width, at its own aspect ratio (sheets can be dragged larger).
+    let ink_scale = |m: &crate::model::Comment| {
+        let [w, h] = crate::comments::sheet_size(m);
+        let s = ink_w / w;
+        (s, h * s)
+    };
     let thumb_w = PW - 2.0 * MARGIN;
     let ts = (thumb_w / slide.0).min(300.0 / slide.1);
 
@@ -574,7 +578,13 @@ fn comment_pages(
             .iter()
             .zip(&layouts)
             .map(|(m, l)| {
-                24f64.max(l.len() as f64 * lead) + if has_ink(m) { ink_h + 8.0 } else { 0.0 } + 16.0
+                24f64.max(l.len() as f64 * lead)
+                    + if has_ink(m) {
+                        ink_scale(m).1 + 8.0
+                    } else {
+                        0.0
+                    }
+                    + 16.0
             })
             .fold(0.0, f64::max);
         if y - need < MARGIN {
@@ -617,6 +627,7 @@ fn comment_pages(
                 ty -= lines.len() as f64 * lead;
             }
             if let Some(ink) = m.ink.as_ref().filter(|i| !i.is_empty()) {
+                let (ink_s, ink_h) = ink_scale(m);
                 let iy = (if lines.is_empty() {
                     top - 2.0
                 } else {

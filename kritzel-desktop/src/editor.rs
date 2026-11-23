@@ -2420,6 +2420,10 @@ impl Editor {
     }
 
     fn do_undo(&mut self) {
+        // An open comment takes undo and redo of the main toolbar (its sheet has its own history).
+        if self.comment_history(false) {
+            return;
+        }
         if self.read_only {
             self.pending_toast = Some(read_only::READ_ONLY_HINT.into());
             return;
@@ -2442,6 +2446,9 @@ impl Editor {
         }
     }
     fn do_redo(&mut self) {
+        if self.comment_history(true) {
+            return;
+        }
         if self.read_only {
             self.pending_toast = Some(read_only::READ_ONLY_HINT.into());
             return;

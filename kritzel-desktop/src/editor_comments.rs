@@ -1,4 +1,5 @@
-//! Comments consist of a marker and an embedded small note sheet.
+//! Comments consist of a marker and an embedded small note sheet. An open comment is a sheet next to its marker
+//! (since 2026-11-23 no dialog): the main toolbar's pens write on it, its size and background can be changed.
 use super::*;
 use kritzel_core::{comments, model::Comment};
 
@@ -11,6 +12,12 @@ pub(super) struct CommentDraft {
     ink: Box<Editor>,
     /// Width of the writing sheet in the last frame (refit when it changes).
     sheet_width: f32,
+    /// Size of the writing sheet in page points (`comments::sheet_size`), changed with the handle.
+    size: [f64; 2],
+    /// Background of the writing sheet (page template).
+    template: String,
+    /// Number of this opening: the sheet starts next to its marker each time and can then be dragged anywhere.
+    opening: u64,
 }
 
 /// Dragged comment marker: tapping opens the comment, dragging moves the marker anywhere.
@@ -23,6 +30,11 @@ pub(super) struct CommentDrag {
     at: (f64, f64),
     moved: bool,
     src: Source,
+}
+
+/// Id of the floating sheet of one opening of a comment (its dragged position lives in egui's memory).
+fn comment_sheet_id(notebook: &str, opening: u64) -> egui::Id {
+    egui::Id::unique(("comment_sheet", notebook, opening))
 }
 
 /// Position of the characters `from..to` in an egui text layout (relative to it), one rectangle per line.
@@ -422,9 +434,9 @@ impl Editor {
             sources: Vec::new(),
             pages: vec![PageRef {
                 id: page.into(),
-                w: comments::WIDTH,
-                h: comments::HEIGHT,
-                tpl: "LINED".into(),
+                w: comments::sheet_size(&marker)[0],
+                h: comments::sheet_size(&marker)[1],
+                tpl: comments::sheet_template(&marker).into(),
                 endless: None,
                 extra: Default::default(),
             }],
@@ -457,6 +469,12 @@ impl Editor {
             original: existing.then(|| marker.clone()),
             text: marker.text.clone().unwrap_or_default(),
             color: argb(marker.col.unwrap_or(comments::DEFAULT_COLOR) as u32),
+            opening: {
+                self.next_id += 1;
+                self.next_id
+            },
+            size: comments::sheet_size(&marker),
+            template: comments::sheet_template(&marker).to_owned(),
             marker,
             ink,
             sheet_width: 0.0,
@@ -486,6 +504,8 @@ impl Editor {
         if draft.marker.text.as_deref().unwrap_or_default() != draft.text {
             draft.marker.text = (!draft.text.is_empty()).then_some(draft.text);
         }
+        comments::set_sheet_size(&mut draft.marker, draft.size);
+        comments::set_sheet_template(&mut draft.marker, &draft.template);
         let [r, g, b, a] = draft.color.to_srgba_unmultiplied();
         let color = i32::from_be_bytes([a, r, g, b]);
         if draft.marker.col.unwrap_or(comments::DEFAULT_COLOR) as i32 != color {
@@ -514,247 +534,383 @@ impl Editor {
         Ok(())
     }
 
-    pub(super) fn comment_ui(&mut self, ui: &Ui, th: &Theme, pen: &PenFrame, pen_eraser: bool) {
-        if self.input_blocked {
-            return;
-        }
+    /// The pens of the main toolbar write on the open comment (user request 2026-11-23: no second pen menu): the
+    /// current pen or the eraser is taken over when it changes. Other tools (hand, lasso, text) leave the sheet
+    /// with its last pen. A few comparisons per frame, nothing that grows with the notebook.
+    fn sync_comment_tools(&mut self) {
+        let tool = self.tool;
+        let preset = self.current_preset();
+        let eraser = (
+            self.eraser_radius,
+            self.eraser_pixel,
+            self.eraser_speed_grow,
+            self.eraser_erases_text,
+        );
         let Some(draft) = &mut self.comment else {
             return;
         };
-        let id = ui.scope_id().with(("comment", &self.file.meta.id));
-        let presets = self.presets.clone();
-        let icons = &mut self.text_icons;
-        // Like Android `CommentSheetDialog`: surface with radius 24 and 16 dp margin.
-        let frame = egui::Frame::new()
-            .fill(th.surface)
-            .stroke(Stroke::new(1.0, th.line))
-            .corner_radius(CornerRadius::same(24))
-            .inner_margin(egui::Margin::same(16));
-        let modal = egui::Modal::new(id).frame(frame).show(ui.ctx(), |ui| {
-            let screen = ui.ctx().content_rect();
-            let width = (screen.width() - 52.0).clamp(160.0, 640.0);
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing.y = 10.0;
-            let mut result = None;
-            // Header: number circle, title, undo, trash, done
-            ui.horizontal(|ui| {
-                let (circle, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                ui.painter().circle_filled(circle.center(), 15.0, draft.color);
-                let on_color = {
-                    let l = 0.299 * draft.color.r() as f32
-                        + 0.587 * draft.color.g() as f32
-                        + 0.114 * draft.color.b() as f32;
-                    if l > 150.0 {
-                        Color32::from_rgb(0x1A, 0x1A, 0x1A)
-                    } else {
-                        Color32::WHITE
-                    }
-                };
-                ui.painter().text(
-                    circle.center(),
-                    Align2::CENTER_CENTER,
-                    draft.marker.n.to_string(),
-                    font(15.0, W::Semi),
-                    on_color,
-                );
-                ui.label(
-                    egui::RichText::new(crate::i18n::trs(format!("Kommentar {}", draft.marker.n)))
-                        .font(font(17.0, W::Semi))
-                        .color(th.ink),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let done = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(crate::i18n::t("Fertig"))
-                                .font(font(15.0, W::Semi))
-                                .color(th.onacc),
-                        )
-                        .fill(th.acc)
-                        .corner_radius(CornerRadius::same(20))
-                        .min_size(vec2(88.0, 40.0)),
-                    );
-                    if done.clicked() {
-                        result = Some(Finish::Save);
-                    }
-                    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
-                    icons.paint(ui.painter(), r.center(), 24.0, "mi_Delete", th.ink);
-                    if resp
-                        .on_hover_text(crate::i18n::t("Kommentar löschen"))
-                        .clicked()
-                    {
-                        result = Some(if draft.original.is_some() {
-                            Finish::Delete
-                        } else {
-                            Finish::Cancel
-                        });
-                    }
-                    let can_undo = !draft.ink.undo.is_empty();
-                    let (r, resp) = ui.allocate_exact_size(
-                        vec2(40.0, 40.0),
-                        if can_undo { Sense::click() } else { Sense::hover() },
-                    );
-                    icons.paint(
-                        ui.painter(),
-                        r.center(),
-                        24.0,
-                        "m_undo",
-                        if can_undo { th.ink } else { th.ink.gamma_multiply(0.35) },
-                    );
-                    if can_undo && resp.on_hover_text(crate::i18n::t("Rückgängig")).clicked() {
-                        draft.ink.do_undo();
-                    }
-                });
-            });
-            // Text field with outline (Android `OutlinedTextField`)
-            egui::Frame::new()
-                .stroke(Stroke::new(1.0, th.line2))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut draft.text)
-                            .hint_text(crate::i18n::t("Text (optional)"))
-                            .desired_rows(2)
-                            .desired_width(f32::INFINITY)
-                            .frame(egui::Frame::NONE)
-                            .font(font(17.0, W::Regular)),
-                    );
-                });
-            // Color of the marker
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(crate::i18n::t("Farbe"))
-                        .font(font(15.0, W::Semi))
-                        .color(th.ink),
-                );
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for rgb in [
-                    0xFFB300u32, 0xFB8C00, 0xE53935, 0xEC407A, 0x8E24AA, 0x1E88E5, 0x43A047,
-                    0x757575,
-                ] {
-                    let col = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
-                    let (r, resp) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
-                    if draft.color == col {
-                        ui.painter()
-                            .circle_stroke(r.center(), 18.0, Stroke::new(2.5, th.acc));
-                    }
-                    ui.painter().circle_filled(r.center(), 14.5, col);
-                    if resp.clicked() {
-                        draft.color = col;
-                    }
-                }
-            });
-            // Pens: saved pens, plus the eraser
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let current = draft.ink.current_preset();
-                for preset in &presets {
-                    let kind = preset.pen().unwrap_or("BALLPOINT");
-                    let active = draft.ink.tool == Tool::Pen(kind) && current.matches(preset);
-                    let (r, resp) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::click());
-                    let chip = Rect::from_center_size(r.center(), vec2(42.0, 42.0));
-                    if active {
-                        ui.painter()
-                            .rect_filled(chip, CornerRadius::same(14), th.acc.gamma_multiply(0.18));
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(chip, CornerRadius::same(14), th.hover());
-                    }
-                    let icon = match preset.kind.as_str() {
-                        "BALLPOINT" => "g_BALLPOINT",
-                        "PENCIL" => "g_PENCIL",
-                        "HIGHLIGHTER" => "g_HIGHLIGHTER",
-                        _ => "g_FOUNTAIN",
-                    };
-                    let shown = Self::visible_pen_color(argb(preset.color as u32), th.surface);
-                    icons.paint(ui.painter(), r.center(), 26.0, icon, shown);
-                    if resp.clicked() {
-                        draft.ink.apply_preset(preset.clone());
-                    }
-                }
-                let on = draft.ink.tool == Tool::Eraser;
-                let (r, resp) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::click());
-                let chip = Rect::from_center_size(r.center(), vec2(42.0, 42.0));
-                if on {
-                    ui.painter()
-                        .rect_filled(chip, CornerRadius::same(14), th.acc.gamma_multiply(0.18));
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(chip, CornerRadius::same(14), th.hover());
-                }
-                icons.paint(ui.painter(), r.center(), 26.0, "g_erase", if on { th.acc } else { th.ink });
-                if resp.on_hover_text(crate::i18n::t("Radierer")).clicked() {
-                    draft.ink.select_tool(Tool::Eraser);
-                }
-            });
-            // Writing sheet: white, ruled with a red margin line like a school exercise book
-            let height = (width * comments::HEIGHT as f32 / comments::WIDTH as f32)
-                .min(screen.height() * 0.5);
-            let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            let mut sheet = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("comment_sheet")
-                    .max_rect(rect),
-            );
-            sheet.set_clip_rect(rect);
-            {
-                let p = sheet.painter();
-                p.rect_filled(rect, CornerRadius::same(12), Color32::WHITE);
-                let scale = rect.width() / comments::WIDTH as f32;
-                let mut y = 56.0;
-                while y < comments::HEIGHT as f32 {
-                    p.line_segment(
-                        [
-                            pos2(rect.left(), rect.top() + y * scale),
-                            pos2(rect.right(), rect.top() + y * scale),
-                        ],
-                        Stroke::new(1.0, Color32::from_rgb(0xC9, 0xD2, 0xE0)),
-                    );
-                    y += 24.0;
-                }
-                p.line_segment(
-                    [
-                        pos2(rect.left() + 63.0 * scale, rect.top()),
-                        pos2(rect.left() + 63.0 * scale, rect.bottom()),
-                    ],
-                    Stroke::new(1.0, Color32::from_rgb(0xE8, 0xA0, 0xA8)),
-                );
+        match tool {
+            Tool::Eraser if draft.ink.tool != Tool::Eraser => draft.ink.select_tool(Tool::Eraser),
+            Tool::Pen(_) if draft.ink.tool != tool || draft.ink.current_preset() != preset => {
+                draft.ink.apply_preset(preset);
             }
-            if (draft.sheet_width - rect.width()).abs() > 1.0 {
-                draft.sheet_width = rect.width();
-                draft.ink.locked_view = None;
-                draft.ink.fit_pending = true;
-            }
-            let eraser = pen_eraser || draft.ink.shortcut_eraser;
-            draft.ink.canvas(&mut sheet, th, pen, eraser, true);
-            if let Some(action) = draft.ink.pending_pen_action.take() {
-                let _ = draft.ink.pen_action(&action, None);
-            }
-            ui.label(
-                egui::RichText::new(
-                    crate::i18n::t("Schreibe mit dem Stift auf das Blatt. Das Symbol bleibt auf der Seite, ein Tipp darauf öffnet den Kommentar wieder."),
+            _ => {}
+        }
+        (
+            draft.ink.eraser_radius,
+            draft.ink.eraser_pixel,
+            draft.ink.eraser_speed_grow,
+            draft.ink.eraser_erases_text,
+        ) = eraser;
+    }
+
+    /// Undo (or with `redo` redo) on the open comment's sheet; `false` if no comment is open.
+    pub(super) fn comment_history(&mut self, redo: bool) -> bool {
+        let Some(draft) = &mut self.comment else {
+            return false;
+        };
+        if redo {
+            draft.ink.do_redo();
+        } else {
+            draft.ink.do_undo();
+        }
+        true
+    }
+
+    /// Size of the open comment's sheet changed (resize handle): the sheet page grows, its content stays where it
+    /// is (more room to the right and below).
+    fn resize_comment_sheet(draft: &mut CommentDraft, size: [f64; 2]) {
+        let size = comments::clamp_size(size);
+        if size == draft.size {
+            return;
+        }
+        draft.size = size;
+        if let Some(page) = draft.ink.file.meta.pages.first_mut() {
+            page.w = size[0];
+            page.h = size[1];
+        }
+        draft.ink.locked_view = None;
+        draft.ink.fit_pending = true;
+        draft.ink.invalidate_shapes();
+    }
+
+    /// The open comment as a sheet next to its marker (no dialog: the page and the toolbars stay usable). Header with
+    /// number, color, background and the actions, a text field, the writing sheet with a handle to resize it.
+    /// A press on the page outside the sheet, Esc, the back button or "Fertig" save it.
+    pub(super) fn comment_ui(&mut self, ui: &Ui, th: &Theme, pen: &PenFrame, pen_eraser: bool) {
+        if self.input_blocked || self.comment.is_none() {
+            return;
+        }
+        self.sync_comment_tools();
+        let Some(canvas) = self.canvas_rect else {
+            return;
+        };
+        let view = self.view(canvas);
+        let page_rect = {
+            let page = self.page_ref();
+            (page.endless != Some(true)).then(|| {
+                Rect::from_min_max(
+                    view.to_screen(0.0, 0.0),
+                    view.to_screen(page.w as f32, page.h as f32),
                 )
-                .font(font(13.0, W::Regular))
-                .color(th.muted),
-            );
-            // Desktop: cancel (without saving) and moving the marker. The legacy Android app has neither
-            // (back/swipe closes and saves, moving is done with the lasso).
-            if !cfg!(target_os = "android") {
-                ui.horizontal(|ui| {
-                    if ui.button(crate::i18n::t("Abbrechen")).clicked() {
-                        result = Some(Finish::Cancel);
-                    }
-                    if ui
-                        .add_enabled(draft.original.is_some(), egui::Button::new(crate::i18n::t("Verschieben")))
-                        .clicked()
-                    {
-                        result = Some(Finish::Move);
-                    }
-                });
-            }
-            result
-        });
-        if let Some(action) = modal
-            .inner
-            .or_else(|| modal.should_close().then_some(Finish::Save))
+            })
+        };
+        let ctx = ui.ctx().clone();
+        let icons = &mut self.text_icons;
+        let Some(draft) = &mut self.comment else {
+            return;
+        };
+        let id = comment_sheet_id(&self.file.meta.id, draft.opening);
+        // Tablet: 48 dp targets.
+        let touch = cfg!(target_os = "android");
+        let button = if touch { 48.0 } else { 34.0 };
+        let pad = 10.0;
+        let [w, h] = [draft.size[0] as f32, draft.size[1] as f32];
+        // The sheet at its real size, smaller only if the window is too small for it.
+        let scale = 1.0f32
+            .min((canvas.width() - 2.0 * pad - 32.0) / w)
+            .min((canvas.height() - button - 64.0 - 2.0 * pad - 24.0) / h)
+            .max(0.2);
+        let (sheet_w, sheet_h) = (w * scale, h * scale);
+        let card = vec2(
+            sheet_w.max(300.0) + 2.0 * pad,
+            button + 52.0 + sheet_h + 2.0 * pad + 8.0,
+        );
+        // Next to the marker, on the side with room, inside the canvas.
+        let marker = view.to_screen(draft.marker.x as f32, draft.marker.y as f32);
+        let mut at = pos2(marker.x + 28.0, marker.y - 24.0);
+        if at.x + card.x > canvas.right() - 8.0 {
+            at.x = marker.x - 28.0 - card.x;
+        }
+        at.x = at.x.clamp(
+            canvas.left() + 8.0,
+            (canvas.right() - card.x - 8.0).max(canvas.left() + 8.0),
+        );
+        at.y = at.y.clamp(
+            canvas.top() + 8.0,
+            (canvas.bottom() - card.y - 8.0).max(canvas.top() + 8.0),
+        );
+        let mut result = None;
+        let mut resize = None;
+        let area = egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            // Starts next to the marker; dragging the header or any empty part moves it like a window, inside
+            // the canvas. The writing sheet, the text field, the buttons and the resize handle keep their input.
+            .default_pos(at)
+            .movable(true)
+            .constrain_to(canvas)
+            .show(&ctx, |ui| {
+                egui::Frame::new()
+                    .fill(th.surface)
+                    .stroke(Stroke::new(1.0, th.line))
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(egui::Margin::same(pad as i8))
+                    .shadow(egui::Shadow {
+                        offset: [0, 4],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(40),
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(card.x - 2.0 * pad);
+                        ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+                        // Header: number, color, background, more, delete, done.
+                        ui.horizontal(|ui| {
+                            let (circle, _) =
+                                ui.allocate_exact_size(vec2(28.0, button), Sense::hover());
+                            ui.painter()
+                                .circle_filled(circle.center(), 13.0, draft.color);
+                            let l = 0.299 * draft.color.r() as f32
+                                + 0.587 * draft.color.g() as f32
+                                + 0.114 * draft.color.b() as f32;
+                            ui.painter().text(
+                                circle.center(),
+                                Align2::CENTER_CENTER,
+                                draft.marker.n.to_string(),
+                                font(13.0, W::Semi),
+                                if l > 150.0 {
+                                    Color32::from_rgb(0x1A, 0x1A, 0x1A)
+                                } else {
+                                    Color32::WHITE
+                                },
+                            );
+                            // Color of the marker.
+                            let color = ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new("●").color(draft.color))
+                                        .min_size(vec2(button, button)),
+                                )
+                                .on_hover_text(crate::i18n::t("Farbe"));
+                            egui::Popup::menu(&color).app_menu().show(|ui| {
+                                ui.horizontal(|ui| {
+                                    for rgb in [
+                                        0xFFB300u32,
+                                        0xFB8C00,
+                                        0xE53935,
+                                        0xEC407A,
+                                        0x8E24AA,
+                                        0x1E88E5,
+                                        0x43A047,
+                                        0x757575,
+                                    ] {
+                                        let col = Color32::from_rgb(
+                                            (rgb >> 16) as u8,
+                                            (rgb >> 8) as u8,
+                                            rgb as u8,
+                                        );
+                                        let (r, resp) = ui.allocate_exact_size(
+                                            vec2(button, button),
+                                            Sense::click(),
+                                        );
+                                        if draft.color == col {
+                                            ui.painter().circle_stroke(
+                                                r.center(),
+                                                14.0,
+                                                Stroke::new(2.5, th.acc),
+                                            );
+                                        }
+                                        ui.painter().circle_filled(r.center(), 11.0, col);
+                                        if resp.clicked() {
+                                            draft.color = col;
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                            // Background of the sheet.
+                            let paper = ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tx(
+                                        kritzel_core::page_template::label(&draft.template),
+                                    ))
+                                    .min_size(vec2(0.0, button)),
+                                )
+                                .on_hover_text(crate::i18n::t("Hintergrund"));
+                            egui::Popup::menu(&paper).app_menu().show(|ui| {
+                                for template in kritzel_core::page_template::TEMPLATES {
+                                    if ui
+                                        .selectable_label(
+                                            draft.template == template,
+                                            crate::i18n::tx(kritzel_core::page_template::label(
+                                                template,
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        draft.template = template.to_owned();
+                                        if let Some(page) = draft.ink.file.meta.pages.first_mut() {
+                                            page.tpl = template.to_owned();
+                                        }
+                                        draft.ink.invalidate_shapes();
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let done = ui.add(
+                                        egui::Button::new(
+                                            egui::RichText::new(crate::i18n::t("Fertig"))
+                                                .font(font(14.0, W::Semi))
+                                                .color(th.onacc),
+                                        )
+                                        .fill(th.acc)
+                                        .corner_radius(CornerRadius::same(18))
+                                        .min_size(vec2(72.0, button)),
+                                    );
+                                    if done.clicked() {
+                                        result = Some(Finish::Save);
+                                    }
+                                    let (r, resp) = ui
+                                        .allocate_exact_size(vec2(button, button), Sense::click());
+                                    icons.paint(
+                                        ui.painter(),
+                                        r.center(),
+                                        22.0,
+                                        "mi_Delete",
+                                        th.ink,
+                                    );
+                                    if resp
+                                        .on_hover_text(crate::i18n::t("Kommentar löschen"))
+                                        .clicked()
+                                    {
+                                        result = Some(if draft.original.is_some() {
+                                            Finish::Delete
+                                        } else {
+                                            Finish::Cancel
+                                        });
+                                    }
+                                    let more = ui
+                                        .add(egui::Button::new("⋯").min_size(vec2(button, button)))
+                                        .on_hover_text(crate::i18n::t("Weitere"));
+                                    egui::Popup::menu(&more).app_menu().show(|ui| {
+                                        if ui
+                                            .add_enabled(
+                                                draft.original.is_some(),
+                                                egui::Button::new(crate::i18n::t("Verschieben")),
+                                            )
+                                            .clicked()
+                                        {
+                                            result = Some(Finish::Move);
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(crate::i18n::t("Änderungen verwerfen"))
+                                            .clicked()
+                                        {
+                                            result = Some(Finish::Cancel);
+                                            ui.close();
+                                        }
+                                    });
+                                },
+                            );
+                        });
+                        // Typed text (optional).
+                        egui::Frame::new()
+                            .stroke(Stroke::new(1.0, th.line2))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut draft.text)
+                                        .hint_text(crate::i18n::t("Text (optional)"))
+                                        .desired_rows(1)
+                                        .desired_width(f32::INFINITY)
+                                        .frame(egui::Frame::NONE)
+                                        .font(font(15.0, W::Regular)),
+                                );
+                            });
+                        // Writing sheet: its background is the sheet page's template (drawn once, by the sheet).
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(sheet_w, sheet_h), Sense::hover());
+                        let mut sheet = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt("comment_sheet")
+                                .max_rect(rect),
+                        );
+                        sheet.set_clip_rect(rect);
+                        if (draft.sheet_width - rect.width()).abs() > 1.0 {
+                            draft.sheet_width = rect.width();
+                            draft.ink.locked_view = None;
+                            draft.ink.fit_pending = true;
+                        }
+                        let eraser = pen_eraser || draft.ink.shortcut_eraser;
+                        draft.ink.canvas(&mut sheet, th, pen, eraser, true);
+                        if let Some(action) = draft.ink.pending_pen_action.take() {
+                            let _ = draft.ink.pen_action(&action, None);
+                        }
+                        // Handle at the bottom right corner: drag to give the comment more (or less) room.
+                        let grip = Rect::from_center_size(
+                            rect.right_bottom() - vec2(10.0, 10.0),
+                            vec2(button.min(28.0), button.min(28.0)),
+                        );
+                        let drag = ui
+                            .interact(grip, ui.scope_id().with("comment_resize"), Sense::drag())
+                            .on_hover_text(crate::i18n::t("Ziehen ändert die Grösse"));
+                        if drag.hovered() || drag.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                        }
+                        let p = ui.painter();
+                        for k in 0..3 {
+                            let o = 4.0 + 4.0 * k as f32;
+                            p.line_segment(
+                                [
+                                    rect.right_bottom() - vec2(o, 3.0),
+                                    rect.right_bottom() - vec2(3.0, o),
+                                ],
+                                Stroke::new(1.4, th.muted),
+                            );
+                        }
+                        if drag.dragged() {
+                            let d = drag.drag_delta() / scale;
+                            resize = Some([draft.size[0] + d.x as f64, draft.size[1] + d.y as f64]);
+                        }
+                    });
+            });
+        if let Some(size) = resize {
+            Self::resize_comment_sheet(draft, size);
+        }
+        // A press on the page outside the sheet closes and saves it (pen, finger or mouse). Toolbars and the ribbon
+        // stay usable: they lie outside the page.
+        let sheet = area.response.rect;
+        let outside = |p: Pos2| {
+            !sheet.contains(p) && canvas.contains(p) && page_rect.is_none_or(|r| r.contains(p))
+        };
+        let pressed_outside = pen
+            .samples
+            .iter()
+            .any(|s| s.phase == crate::pen::Phase::Down && outside(s.pos))
+            || ctx.input(|i| {
+                i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(outside)
+            });
+        if result.is_none()
+            && (pressed_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+            && !egui::Popup::is_any_open(&ctx)
+        {
+            result = Some(Finish::Save);
+        }
+        if let Some(action) = result
             && let Err(error) = self.finish_comment(action)
         {
             self.pending_toast = Some(error);
@@ -828,6 +984,151 @@ mod tests {
         assert_eq!(ed.undo.len(), 1);
         ed.do_undo();
         assert!(ed.elements().is_empty());
+    }
+
+    /// Open comment as a sheet next to the marker, a few frames so that it is laid out.
+    fn open_sheet() -> (Editor, egui::Context) {
+        let mut ed = editor_with(
+            serde_json::json!([{"t":"c","id":"note","x":120,"y":140,"n":1,"text":"Alt"}]),
+            Tool::Pen("BALLPOINT"),
+        );
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.open_comment_at(120.0, 140.0));
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        (ed, ctx)
+    }
+
+    #[test]
+    fn the_main_pens_write_on_the_open_sheet_and_undo_acts_there() {
+        let (mut ed, ctx) = open_sheet();
+        // The main toolbar picks the highlighter: the sheet writes with it, without a second pen menu.
+        ed.apply_preset(kritzel_core::pen_presets::Preset {
+            kind: "HIGHLIGHTER".into(),
+            color: 0xff00ff00_u32 as i32,
+            width: 9.0,
+            extra: Default::default(),
+        });
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let draft = ed.comment.as_ref().unwrap();
+        assert!(draft.ink.tool == Tool::Pen("HIGHLIGHTER"));
+        assert_eq!(draft.ink.current_preset(), ed.current_preset());
+        // The eraser too.
+        ed.select_tool(Tool::Eraser);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.comment.as_ref().unwrap().ink.tool == Tool::Eraser);
+        // A stroke on the sheet, then undo from the main toolbar removes it there.
+        ed.apply_preset(ed.presets[0].clone());
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        let a = sheet.left_top() + vec2(40.0, 40.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, a),
+                pen(Phase::Move, a + vec2(50.0, 20.0)),
+                pen(Phase::Up, a + vec2(52.0, 21.0)),
+            ],
+        );
+        assert_eq!(ed.comment.as_ref().unwrap().ink.elements().len(), 1);
+        assert!(ed.comment.is_some(), "writing on the sheet keeps it open");
+        ed.do_undo();
+        assert!(ed.comment.as_ref().unwrap().ink.elements().is_empty());
+        ed.do_redo();
+        assert_eq!(ed.comment.as_ref().unwrap().ink.elements().len(), 1);
+    }
+
+    #[test]
+    fn the_sheet_moves_like_a_window_when_its_header_is_dragged() {
+        let (mut ed, ctx) = open_sheet();
+        let id = comment_sheet_id(&ed.file.meta.id, ed.comment.as_ref().unwrap().opening);
+        let before = ctx.memory(|m| m.area_rect(id)).expect("sheet laid out");
+        // An empty spot in the header, between the background button and the actions.
+        let grab = before.left_top() + vec2(before.width() * 0.55, 26.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let to = grab + vec2(-120.0, 60.0);
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(grab)], vec![]);
+        frame_with(&mut ed, &ctx, vec![button(grab, true)], vec![]);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerMoved(grab + vec2(-60.0, 30.0))],
+            vec![],
+        );
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(to)], vec![]);
+        frame_with(&mut ed, &ctx, vec![button(to, false)], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let after = ctx.memory(|m| m.area_rect(id)).unwrap();
+        assert!(ed.comment.is_some(), "moving keeps it open");
+        assert!(
+            (after.min - before.min - vec2(-120.0, 60.0)).length() < 2.0,
+            "{before:?} -> {after:?}"
+        );
+        // Writing on the sheet does not move it.
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        let a = sheet.left_top() + vec2(30.0, 30.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, a),
+                pen(Phase::Move, a + vec2(60.0, 10.0)),
+                pen(Phase::Up, a + vec2(62.0, 10.0)),
+            ],
+        );
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(ctx.memory(|m| m.area_rect(id)).unwrap().min, after.min);
+        assert_eq!(ed.comment.as_ref().unwrap().ink.elements().len(), 1);
+    }
+
+    #[test]
+    fn a_press_on_the_page_outside_the_sheet_saves_and_closes_it() {
+        let (mut ed, ctx) = open_sheet();
+        ed.comment.as_mut().unwrap().text = "Neu".into();
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        // A visible point on the page far away from the sheet (lower left of the window).
+        let canvas = ed.canvas_rect.unwrap();
+        let view = ed.view(canvas);
+        let page = Rect::from_min_max(view.to_screen(0.0, 0.0), view.to_screen(600.0, 800.0));
+        let page_point = canvas.intersect(page).left_bottom() + vec2(30.0, -30.0);
+        assert!(canvas.contains(page_point) && page.contains(page_point));
+        assert!(!sheet.expand(40.0).contains(page_point));
+        frame_with(&mut ed, &ctx, vec![], vec![pen(Phase::Down, page_point)]);
+        assert!(ed.comment.is_none(), "closed");
+        assert!(
+            matches!(ed.elements(), [Element::Comment(c)] if c.text.as_deref() == Some("Neu") && c.ink.is_none()),
+            "saved, and the press did not write into the comment"
+        );
+    }
+
+    #[test]
+    fn size_and_background_of_a_sheet_are_kept() {
+        let (mut ed, ctx) = open_sheet();
+        {
+            let draft = ed.comment.as_mut().unwrap();
+            Editor::resize_comment_sheet(draft, [600.0, 520.0]);
+            draft.template = "GRID".into();
+        }
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.finish_open_comment().unwrap();
+        let [Element::Comment(c)] = ed.elements() else {
+            panic!("comment missing");
+        };
+        assert_eq!(comments::sheet_size(c), [600.0, 520.0]);
+        assert_eq!(comments::sheet_template(c), "GRID");
+        // Reopened: the sheet page has that size and background.
+        assert!(ed.open_comment_at(120.0, 140.0));
+        let page = &ed.comment.as_ref().unwrap().ink.file.meta.pages[0];
+        assert_eq!((page.w, page.h, page.tpl.as_str()), (600.0, 520.0, "GRID"));
     }
 
     #[test]
@@ -1100,7 +1401,10 @@ mod tests {
              "anchor":{"k":"text","id":"t1","from":25,"to":27,"r":[[201,2,225,26]]}},
             {"t":"c","id":"c2","x":242,"y":262,"n":2,"col":-14575885,"text":"Schöne Kurve",
              "anchor":{"k":"elements","ids":["s1"]}},
-            {"t":"c","id":"c3","x":300,"y":520,"n":3,"text":"Mich verschieben"}
+            {"t":"c","id":"c3","x":300,"y":520,"n":3,"text":"Mich verschieben"},
+            note("n5", "5. Grosses Blatt: Kommentar 4 hat ein kariertes Blatt, an der Ecke grösser gezogen. Die Stifte oben schreiben darauf, das Blatt lässt sich am Kopf verschieben.", 600.0),
+            {"t":"c","id":"c4","x":300,"y":680,"n":4,"col":-12417548,"text":"Rechnung","size":[640.0,460.0],"tpl":"GRID",
+             "ink":[{"t":"s","id":"k1","pen":"BALLPOINT","c":ink,"w":2,"p":[40,60,0.5,120,60,0.5,200,60,0.5]}]}
         ]);
         let meta: DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-kommentare",
