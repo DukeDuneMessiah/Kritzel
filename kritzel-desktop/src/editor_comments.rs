@@ -18,6 +18,11 @@ pub(super) struct CommentDraft {
     template: String,
     /// Number of this opening: the sheet starts next to its marker each time and can then be dragged anywhere.
     opening: u64,
+    /// Opened in this frame: the press that opened it (a tap, the comment tool) does not count as "outside".
+    fresh: bool,
+    /// The comment highlights PDF text: it is shown as a selection with handles while the sheet is open, and
+    /// dragging them changes the highlighted text (user report 2026-11-23).
+    anchor_text: bool,
 }
 
 /// Dragged comment marker: tapping opens the comment, dragging moves the marker anywhere.
@@ -30,6 +35,8 @@ pub(super) struct CommentDrag {
     at: (f64, f64),
     moved: bool,
     src: Source,
+    /// Anchored comment (badge or highlight): a tap opens it, it cannot be dragged away from its text.
+    fixed: bool,
 }
 
 /// Id of the floating sheet of one opening of a comment (its dragged position lives in egui's memory).
@@ -123,7 +130,7 @@ impl Editor {
     }
 
     /// Create an anchored comment (selection, selected text, PDF text) and open it.
-    fn add_anchored_comment(&mut self, anchor: comments::Anchor) {
+    pub(super) fn add_anchored_comment(&mut self, anchor: comments::Anchor) {
         if self.comment.is_some() {
             return;
         }
@@ -222,23 +229,32 @@ impl Editor {
         if !self.show_comments || self.comment.is_some() || self.read_only {
             return false;
         }
-        let zoom = self.zoom.max(0.01) as f64;
-        let drawn = comments::MARKER_RADIUS * render::comment_marker_scale(self.zoom) as f64 / zoom;
         let slop = if s.src == Source::Stift {
-            drawn - comments::MARKER_RADIUS
+            0.0
         } else {
             self.comment_hit_slop()
         };
-        let Some(marker) = comments::hit(self.elements(), x as f64, y as f64, slop) else {
+        let scale = self.comment_marker_page_scale();
+        let (x, y) = (x as f64, y as f64);
+        let elements = self.elements();
+        // The pen writes over highlighted text; only the badge itself opens the comment with it.
+        let marker = comments::hit(elements, x, y, scale, slop).or_else(|| {
+            (s.src != Source::Stift)
+                .then(|| comments::hit_area(elements, x, y, 0.0))
+                .flatten()
+        });
+        let Some(marker) = marker else {
             return false;
         };
+        let (_, fixed) = comments::badge_point(marker, elements);
         self.comment_drag = Some(CommentDrag {
             id: marker.id.clone(),
-            offset: (marker.x - x as f64, marker.y - y as f64),
+            offset: (marker.x - x, marker.y - y),
             start: s.pos,
             at: (marker.x, marker.y),
             moved: false,
             src: s.src,
+            fixed,
         });
         true
     }
@@ -254,7 +270,7 @@ impl Editor {
         if (s.pos - drag.start).length() > 6.0 {
             drag.moved = true;
         }
-        if drag.moved {
+        if drag.moved && !drag.fixed {
             drag.at = (x as f64 + drag.offset.0, y as f64 + drag.offset.1);
         }
         true
@@ -276,6 +292,10 @@ impl Editor {
             self.open_comment(marker, true);
             return true;
         }
+        // An anchored comment stays at its text: dragging it does nothing.
+        if drag.fixed {
+            return true;
+        }
         let page = self.page_ref();
         let size = (page.endless != Some(true)).then_some([page.w, page.h]);
         let to = [x as f64 + drag.offset.0, y as f64 + drag.offset.1];
@@ -293,7 +313,7 @@ impl Editor {
 
     /// Draw the dragged marker at the pointer (the finished page stays unchanged until release).
     pub(super) fn paint_comment_drag(&self, painter: &egui::Painter, view: View) {
-        let Some(drag) = self.comment_drag.as_ref().filter(|d| d.moved) else {
+        let Some(drag) = self.comment_drag.as_ref().filter(|d| d.moved && !d.fixed) else {
             return;
         };
         let Some(mut marker) = self.elements().iter().find_map(|e| match e {
@@ -351,6 +371,16 @@ impl Editor {
                 .get(&id)
                 .is_none_or(|(k, _)| *k != key);
             if fresh {
+                let badges: Vec<(Comment, [f64; 2], bool)> = elements
+                    .iter()
+                    .filter_map(|e| match e {
+                        Element::Comment(c) if comments::anchor(c).is_some() => {
+                            let (point, anchored) = comments::badge_point(c, elements);
+                            Some((c.clone(), point, anchored))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 let marks: Vec<(kritzel_core::geom::Bounds, Color32)> = elements
                     .iter()
                     .filter_map(|e| match e {
@@ -365,6 +395,7 @@ impl Editor {
                     })
                     .collect();
                 self.comment_anchor_cache.insert(id.clone(), (key, marks));
+                self.comment_badge_cache.insert(id.clone(), badges);
             }
             let Some((_, marks)) = self.comment_anchor_cache.get(&id) else {
                 continue;
@@ -380,15 +411,35 @@ impl Editor {
                     Stroke::new(1.5, color.gamma_multiply(0.85)),
                 );
             }
+            // Numbers of anchored comments at the end of their highlight (a smaller, fixed badge); without their
+            // content the free marker at its place (`comments::badge_point`).
+            for (c, [x, y], anchored) in self.comment_badge_cache.get(&id).into_iter().flatten() {
+                let radius = if *anchored {
+                    comments::BADGE_RADIUS
+                } else {
+                    comments::MARKER_RADIUS
+                };
+                painter.add(render::comment_marker(
+                    c,
+                    page_view.to_screen(*x as f32, *y as f32),
+                    radius as f32,
+                    page_view.zoom,
+                    painter,
+                ));
+            }
         }
     }
 
     /// Extra hit radius for the marker (page points): it is drawn smaller than `MARKER_RADIUS`,
     /// plus 6 screen points of slack for the finger.
     fn comment_hit_slop(&self) -> f64 {
-        let zoom = self.zoom.max(0.01) as f64;
-        let drawn = comments::MARKER_RADIUS * render::comment_marker_scale(self.zoom) as f64 / zoom;
-        drawn + 6.0 / zoom - comments::MARKER_RADIUS
+        6.0 / self.zoom.max(0.01) as f64
+    }
+
+    /// Size of the drawn marker in page points relative to its nominal radius (`render::comment_marker_scale`:
+    /// markers do not grow when zooming in).
+    fn comment_marker_page_scale(&self) -> f64 {
+        render::comment_marker_scale(self.zoom) as f64 / self.zoom.max(0.01) as f64
     }
 
     /// Writing sheet in the comment: zoom and position stay as after fitting (the legacy Android app has no zooming
@@ -411,8 +462,16 @@ impl Editor {
         if !self.show_comments || self.comment.is_some() {
             return false;
         }
-        let Some(marker) = comments::hit(self.elements(), x, y, self.comment_hit_slop()).cloned()
-        else {
+        let elements = self.elements();
+        let Some(marker) = comments::hit(
+            elements,
+            x,
+            y,
+            self.comment_marker_page_scale(),
+            self.comment_hit_slop(),
+        )
+        .or_else(|| comments::hit_area(elements, x, y, 0.0))
+        .cloned() else {
             return false;
         };
         self.open_comment(marker, true);
@@ -473,12 +532,44 @@ impl Editor {
                 self.next_id += 1;
                 self.next_id
             },
+            fresh: true,
+            anchor_text: false,
             size: comments::sheet_size(&marker),
             template: comments::sheet_template(&marker).to_owned(),
             marker,
             ink,
             sheet_width: 0.0,
         });
+        self.select_comment_anchor();
+    }
+
+    /// After opening: a comment on PDF text shows that text as an adjustable selection.
+    fn select_comment_anchor(&mut self) {
+        let Some(draft) = &self.comment else {
+            return;
+        };
+        let Some(comments::Anchor::Area { r }) = comments::anchor(&draft.marker) else {
+            return;
+        };
+        let (Some(first), Some(last)) = (r.first().copied(), r.last().copied()) else {
+            return;
+        };
+        let from = (first[0] + 0.5, (first[1] + first[3]) / 2.0);
+        let to = (last[2] - 0.5, (last[1] + last[3]) / 2.0);
+        let selected = self.select_pdf_text_between(from, to);
+        if let Some(draft) = &mut self.comment {
+            draft.anchor_text = selected;
+        }
+    }
+
+    /// A press on a handle of the open comment's highlighted text (it may start although the page is otherwise
+    /// closed for input while the sheet is open).
+    pub(super) fn comment_anchor_handle_at(&self, pos: Pos2, cx: &CanvasFrame) -> bool {
+        if !self.comment.as_ref().is_some_and(|d| d.anchor_text) {
+            return false;
+        }
+        let (x, y) = cx.view.to_page(pos);
+        self.pdf_handle_near(x as f64, y as f64)
     }
 
     pub(super) fn finish_open_comment(&mut self) -> Result<(), String> {
@@ -489,8 +580,18 @@ impl Editor {
         let Some(mut draft) = self.comment.take() else {
             return Ok(());
         };
+        // The highlighted text as adjusted with the handles.
+        let anchor = if draft.anchor_text {
+            self.take_pdf_text_rects()
+        } else {
+            Vec::new()
+        };
         if action == Finish::Cancel {
             return Ok(());
+        }
+        if !anchor.is_empty() {
+            let r = anchor.iter().map(|b| [b.l, b.t, b.r, b.b]).collect();
+            comments::set_anchor(&mut draft.marker, Some(&comments::Anchor::Area { r }));
         }
         if self.page_ref().id != draft.page {
             return Err("Die Kommentarseite hat sich geändert.".into());
@@ -615,6 +716,13 @@ impl Editor {
                 )
             })
         };
+        // Where the sheet starts: next to the marker, for an anchored comment next to the end of its highlight.
+        let marker_point = self
+            .comment
+            .as_ref()
+            .map(|d| comments::badge_point(&d.marker, self.elements()).0)
+            .unwrap_or_default();
+        let adjusting = self.pdf_text_dragging();
         let ctx = ui.ctx().clone();
         let icons = &mut self.text_icons;
         let Some(draft) = &mut self.comment else {
@@ -625,19 +733,29 @@ impl Editor {
         let touch = cfg!(target_os = "android");
         let button = if touch { 48.0 } else { 34.0 };
         let pad = 10.0;
-        let [w, h] = [draft.size[0] as f32, draft.size[1] as f32];
         // The sheet at its real size, smaller only if the window is too small for it.
-        let scale = 1.0f32
-            .min((canvas.width() - 2.0 * pad - 32.0) / w)
-            .min((canvas.height() - button - 64.0 - 2.0 * pad - 24.0) / h)
-            .max(0.2);
-        let (sheet_w, sheet_h) = (w * scale, h * scale);
+        let fit = |[w, h]: [f64; 2]| {
+            1.0f32
+                .min((canvas.width() - 2.0 * pad - 32.0) / w as f32)
+                .min((canvas.height() - button - 64.0 - 2.0 * pad - 24.0) / h as f32)
+                .max(0.2)
+        };
+        // The writing area is never narrower than the header above it (user report 2026-11-23: a narrow sheet
+        // left an empty strip next to it); a too narrow sheet grows to the header's width.
+        let header_w = if touch { 400.0 } else { 330.0 };
+        let mut scale = fit(draft.size);
+        if (draft.size[0] as f32) * scale < header_w {
+            let size = [(header_w / scale) as f64, draft.size[1]];
+            Self::resize_comment_sheet(draft, size);
+            scale = fit(draft.size);
+        }
+        let (sheet_w, sheet_h) = (draft.size[0] as f32 * scale, draft.size[1] as f32 * scale);
         let card = vec2(
-            sheet_w.max(300.0) + 2.0 * pad,
+            sheet_w + 2.0 * pad,
             button + 52.0 + sheet_h + 2.0 * pad + 8.0,
         );
         // Next to the marker, on the side with room, inside the canvas.
-        let marker = view.to_screen(draft.marker.x as f32, draft.marker.y as f32);
+        let marker = view.to_screen(marker_point[0] as f32, marker_point[1] as f32);
         let mut at = pos2(marker.x + 28.0, marker.y - 24.0);
         if at.x + card.x > canvas.right() - 8.0 {
             at.x = marker.x - 28.0 - card.x;
@@ -904,8 +1022,9 @@ impl Editor {
             || ctx.input(|i| {
                 i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(outside)
             });
+        let fresh = std::mem::take(&mut draft.fresh) || adjusting;
         if result.is_none()
-            && (pressed_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+            && (pressed_outside && !fresh || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
             && !egui::Popup::is_any_open(&ctx)
         {
             result = Some(Finish::Save);
@@ -1111,6 +1230,22 @@ mod tests {
     }
 
     #[test]
+    fn the_writing_sheet_is_never_narrower_than_its_header() {
+        let (mut ed, ctx) = open_sheet();
+        Editor::resize_comment_sheet(ed.comment.as_mut().unwrap(), [200.0, 300.0]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let draft = ed.comment.as_ref().unwrap();
+        assert!(draft.size[0] >= 330.0, "{:?}", draft.size);
+        let sheet = draft.ink.canvas_rect.unwrap();
+        let card = ctx
+            .memory(|m| m.area_rect(comment_sheet_id(&ed.file.meta.id, draft.opening)))
+            .unwrap();
+        // The sheet fills the box (only the inner margin left and right).
+        assert!(card.width() - sheet.width() < 24.0, "{card:?} {sheet:?}");
+    }
+
+    #[test]
     fn size_and_background_of_a_sheet_are_kept() {
         let (mut ed, ctx) = open_sheet();
         {
@@ -1129,6 +1264,60 @@ mod tests {
         assert!(ed.open_comment_at(120.0, 140.0));
         let page = &ed.comment.as_ref().unwrap().ink.file.meta.pages[0];
         assert_eq!((page.w, page.h, page.tpl.as_str()), (600.0, 520.0, "GRID"));
+    }
+
+    /// User report 2026-11-23: a commented text had a dot that could be dragged away from it.
+    #[test]
+    fn an_anchored_comment_stays_at_its_text_finger_opens_it_pen_writes_over_it() {
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"c","id":"note","x":400,"y":500,"n":2,"text":"Darstellungen?",
+                 "anchor":{"k":"area","r":[[100,200,220,214]]}}
+            ]),
+            Tool::Pen("BALLPOINT"),
+        );
+        ed.stylus_only = true;
+        ed.comment_preferences(true, comments::DEFAULT_COLOR as i32);
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let screen = |ed: &Editor, x: f32, y: f32| ed.view(ed.canvas_rect.unwrap()).to_screen(x, y);
+        // The badge at the end of the highlight (220/200) cannot be dragged away.
+        let badge = screen(&ed, 220.0, 200.0);
+        let away = screen(&ed, 320.0, 420.0);
+        frame_with(&mut ed, &ctx, vec![], vec![touch(Phase::Down, badge, 0.0)]);
+        frame_with(&mut ed, &ctx, vec![], vec![touch(Phase::Move, away, 40.0)]);
+        frame_with(&mut ed, &ctx, vec![], vec![touch(Phase::Up, away, 80.0)]);
+        assert!(ed.comment.is_none(), "a drag does not open it");
+        assert!(matches!(ed.elements(), [Element::Comment(c)] if (c.x, c.y) == (400.0, 500.0)));
+        // A finger tap on the highlighted text opens the comment.
+        let text = screen(&ed, 150.0, 207.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                touch(Phase::Down, text, 100.0),
+                touch(Phase::Up, text, 130.0),
+            ],
+        );
+        assert!(ed.comment.is_some(), "the highlight opens its comment");
+        ed.finish_comment(Finish::Cancel).unwrap();
+        // The pen writes over the highlighted text.
+        let a = screen(&ed, 110.0, 207.0);
+        let b = screen(&ed, 200.0, 209.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![pen(Phase::Down, a), pen(Phase::Move, b), pen(Phase::Up, b)],
+        );
+        assert!(ed.comment.is_none());
+        assert!(
+            ed.elements()
+                .iter()
+                .any(|e| matches!(e, Element::Stroke(_))),
+            "it wrote"
+        );
     }
 
     #[test]

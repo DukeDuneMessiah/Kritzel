@@ -80,6 +80,23 @@ impl Editor {
             if cx.endless {
                 cx.view = self.view(cx.rect);
             }
+            // Continuous view: pen or mouse pressed on another page make it current and act there at once (user
+            // report 2026-11-23: the pen could not write on another page, a marker there could not be dragged).
+            if s.phase == Phase::Down
+                && self.scroll_mode()
+                && self.tool != Tool::Hand
+                && (s.src != Source::Touch || !self.stylus_only)
+                && self.comment.is_none()
+                && self.may_start_at(s.pos, &cx)
+            {
+                let i = self.page_at_screen(cx.rect, s.pos);
+                if i != self.page {
+                    self.go_aligned(i, super::scroll::Align::Keep);
+                    cx.view = self.view(cx.rect);
+                    let page = self.page_ref();
+                    (cx.page_w, cx.page_h) = (page.w as f32, page.h as f32);
+                }
+            }
             let (x, y) = cx.view.to_page(s.pos);
             if self.diagram_pointer(s.phase, x, y, cx.view.zoom, self.may_start_at(s.pos, &cx)) {
                 newest = Some(Instant::now());
@@ -132,7 +149,7 @@ impl Editor {
     /// Pen down only in the canvas, not on the selection bar and not on the navigation at the bottom right.
     fn may_start_at(&self, pos: Pos2, cx: &CanvasFrame) -> bool {
         let rect = cx.rect;
-        cx.allow_start
+        (cx.allow_start || self.comment_anchor_handle_at(pos, cx))
             && rect.contains(pos)
             && !self.float_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
@@ -181,6 +198,16 @@ impl Editor {
         if self.frame_edit_down(s.src, x, y) {
             return false;
         }
+        // Comment marker: dragging moves it anywhere, tapping opens the comment. Before everything that can
+        // lie under a marker (PDF text selected by the mouse, links, the comment tool), so a marker on PDF text
+        // can still be dragged away (bug report 2026-11-23).
+        if !eraser && self.begin_comment_drag(s, x, y) {
+            return false;
+        }
+        // Comment tool: this gesture becomes a comment (tap, drag over PDF text or an area).
+        if !eraser && self.begin_comment_tool(s.pos, x, y) {
+            return false;
+        }
         if !eraser && self.begin_pdf_text(x, y) {
             return false;
         }
@@ -204,10 +231,6 @@ impl Editor {
         // Read-only (e.g. a PDF opened alongside): pen, finger and mouse only pan.
         if self.read_only {
             self.read_only_down(ui, s, cx);
-            return false;
-        }
-        // Comment marker: dragging moves it anywhere, tapping opens the comment.
-        if !eraser && self.begin_comment_drag(s, x, y) {
             return false;
         }
         // Table being edited: select a cell or, outside, end editing.
@@ -443,7 +466,10 @@ impl Editor {
 
     fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
         self.move_press_hold(s.pos);
-        if self.move_comment_drag(s, x, y) || self.frame_edit_move(x, y) {
+        if self.move_comment_tool(x, y)
+            || self.move_comment_drag(s, x, y)
+            || self.frame_edit_move(x, y)
+        {
             return false;
         }
         if self.move_quick_clip(x, y) {
@@ -602,6 +628,9 @@ impl Editor {
                 return false;
             }
             None => {}
+        }
+        if self.finish_comment_tool(s.pos, x, y) {
+            return false;
         }
         if let Some(tap) = self.link_click.take()
             && tap.released(s.pos)

@@ -158,7 +158,13 @@ impl Cmd {
             ),
             Self::PdfText => ("r_pdftext", "PDF-Text", None, true, false),
             Self::PdfSelect => ("m_ibeam", "Text markieren", None, true, false),
-            Self::Comment => ("r_comment", "Kommentar", None, true, false),
+            Self::Comment => (
+                "r_comment",
+                "Kommentar",
+                Some("Eine Stelle antippen oder über PDF-Text oder einen Bereich ziehen"),
+                true,
+                false,
+            ),
             Self::Blocks => ("r_block", "Baustein", None, true, false),
             Self::Table => ("r_table", "Tabelle", None, true, true),
             Self::Diagram => ("r_diagram", "Diagramm", None, true, false),
@@ -451,6 +457,7 @@ impl Editor {
             Cmd::Split => self.split.editor.is_some(),
             Cmd::Snip => self.clip_mode != super::quick_clip::ClipMode::Off,
             Cmd::PdfSelect => a.pdf_text_mode,
+            Cmd::Comment => a.comment_tool,
             Cmd::Full => self.full_view,
             Cmd::OutFrame => a.frame_edit.is_some(),
             _ => false,
@@ -531,7 +538,7 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Comment => {
-                self.active_mut().add_comment_at_center();
+                self.active_mut().toggle_comment_tool();
                 Ok(None)
             }
             Cmd::Blocks => Ok(Some(EdAction::BlockGallery)),

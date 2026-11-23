@@ -245,8 +245,12 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   (`comments::sheet_size`, `sheet_template`; old comments stay 420 × 300 ruled). A press on the page outside, Esc, the
   back button or "Fertig" save it. Fixed: the sheet's ruled lines were drawn twice (once by the dialog, once by the
   sheet page) and did not match the writing area.
+- **Comments, phase 1: comment tool** (`editor_comment_tool.rs`): Insert › "Kommentar" (classic: the comment button)
+  switches it on; the next gesture becomes a comment: tap = comment at that spot, drag over PDF text = the text is
+  highlighted and commented, drag elsewhere = the rectangle is commented. Pen, mouse and finger alike; it switches
+  off after one comment, Esc cancels it. The open sheet moves like a window at its header and is never narrower than
+  its header.
 - **Comments, next phases (agreed 2026-11-23):**
-  1. Comment tool in the ribbon (Insert): tap = point comment, drag over PDF text = highlight and comment.
   3. Drag cards to the left page edge as well (field `side`); both edges reserve room only when cards are there.
   4. Comment page: a real page attached to a page (`attachedTo`), A4/A5/…, shown next to it at the same zoom, not
      counted as its own page; optionally after its page in the PDF export.

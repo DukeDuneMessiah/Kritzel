@@ -189,8 +189,10 @@ impl Editor {
             b: rect.from.1.max(rect.to.1),
         };
         let mut sel = rect.keep;
+        let comments_visible = self.show_comments;
         for element in self.elements() {
             if let (Some(id), Some(b)) = (element.id(), kritzel_core::selection::bounds(element))
+                && kritzel_core::selection::kind_selectable(element, comments_visible)
                 && b.l <= area.r
                 && b.r >= area.l
                 && b.t <= area.b

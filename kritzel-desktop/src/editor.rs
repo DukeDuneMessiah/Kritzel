@@ -98,6 +98,8 @@ mod clip_bg;
 mod clipboard;
 #[path = "editor_comment_margin.rs"]
 mod comment_margin;
+#[path = "editor_comment_tool.rs"]
+mod comment_tool;
 #[path = "editor_comments.rs"]
 mod comments;
 #[path = "editor_diagram.rs"]
@@ -402,6 +404,8 @@ pub struct Editor {
     comment_drag: Option<comments::CommentDrag>,
     /// Highlights of commented places per page (key: state of the page), recomputed only on changes.
     comment_anchor_cache: HashMap<String, (u64, Vec<(geom::Bounds, Color32)>)>,
+    /// Number badges of anchored comments per page (comment, place, anchored), renewed with the highlights.
+    comment_badge_cache: HashMap<String, Vec<(kritzel_core::model::Comment, [f64; 2], bool)>>,
     /// "Kommentieren" (comment) on the PDF selection was pressed.
     pdf_comment_request: bool,
     /// Button "Kommentieren" (comment) above the PDF selection in the last frame (screen); no stroke starts there.
@@ -712,6 +716,9 @@ pub struct Editor {
     link_tap: Option<(f32, f32)>,
     /// Mouse press on a link that started a PDF text selection: released without moving it follows the link.
     link_click: Option<TextTap>,
+    /// Comment tool on: the next tap or drag makes a comment (`editor_comment_tool.rs`).
+    comment_tool: bool,
+    comment_tool_drag: Option<comment_tool::CommentToolDrag>,
     /// Open menu of a web link (open, copy, comment), `editor_links`.
     link_prompt: Option<links::LinkMenu>,
     /// Links of the PDF sources and the way back after a jump, `editor_links`.
@@ -867,6 +874,7 @@ impl Editor {
             strip_menu: None,
             comment_drag: None,
             comment_anchor_cache: HashMap::new(),
+            comment_badge_cache: HashMap::new(),
             pdf_comment_request: false,
             pdf_comment_pill: None,
             #[cfg(test)]
@@ -1069,6 +1077,8 @@ impl Editor {
             hand_tap: None,
             link_tap: None,
             link_click: None,
+            comment_tool: false,
+            comment_tool_drag: None,
             link_prompt: None,
             pdf_links: Default::default(),
         }
@@ -2236,7 +2246,7 @@ impl Editor {
                     "r_undo" => self.active_mut().do_undo(),
                     "r_redo" => self.active_mut().do_redo(),
                     "r_fit" => self.active_mut().fit_pending = true,
-                    "r_comment" => self.active_mut().add_comment_at_center(),
+                    "r_comment" => self.active_mut().toggle_comment_tool(),
                     "r_flip" | "r_scroll" => {
                         let scroll = icon == "r_flip";
                         // Switch immediately (page, zoom and position stay); the app saves the setting.
@@ -4752,6 +4762,7 @@ impl Editor {
         self.paint_ruler(&painter, view.zoom, &to_screen);
         self.paint_selection(&painter, th, rect, view);
         self.paint_comment_drag(&painter, view);
+        self.paint_comment_tool(&painter, th, view);
         self.paint_diagram_marker(ui, &painter, view);
         self.update_grip_cursor(ui, &cx);
         self.paint_pointer(ui, &painter, th, view);
@@ -4956,7 +4967,7 @@ impl Editor {
             return false;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            if self.clear_pdf_text() || self.clear_pdf_matches() {
+            if self.cancel_comment_tool() || self.clear_pdf_text() || self.clear_pdf_matches() {
                 return false;
             }
             if self.object_context.is_some()

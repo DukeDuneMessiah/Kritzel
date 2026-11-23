@@ -27,7 +27,9 @@ impl Editor {
                     if c.text.as_deref().is_some_and(|t| !t.trim().is_empty())
                         || c.ink.as_ref().is_some_and(|i| !i.is_empty()) =>
                 {
-                    Some(c.clone())
+                    // Anchored comments: card and line start at the end of the highlight, not at an old marker.
+                    let ([x, y], _) = kritzel_core::comments::badge_point(c, elements);
+                    Some(Comment { x, y, ..c.clone() })
                 }
                 _ => None,
             })

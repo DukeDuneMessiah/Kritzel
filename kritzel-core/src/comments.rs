@@ -256,13 +256,53 @@ pub fn move_marker(
     Ok(result)
 }
 
-pub fn hit(elements: &[Element], x: f64, y: f64, slop: f64) -> Option<&Comment> {
+/// Marker or badge under a page point. `scale`: size at which markers are drawn relative to [`MARKER_RADIUS`] in
+/// page points (they do not grow when zooming in, so zoomed in they are smaller in page points); `slop`: extra reach
+/// in page points (finger, mouse). Before 2026-11-23 the drawn size was folded into `slop`, which turned negative
+/// above about 1.5x zoom, and then nothing could be hit (user report: a marker could not be dragged).
+pub fn hit(elements: &[Element], x: f64, y: f64, scale: f64, slop: f64) -> Option<&Comment> {
+    if ![x, y, scale, slop].iter().all(|v| v.is_finite()) || slop < 0.0 || scale <= 0.0 {
+        return None;
+    }
+    elements.iter().rev().find_map(|element| match element {
+        Element::Comment(comment) => {
+            let ([bx, by], anchored) = badge_point(comment, elements);
+            let radius = if anchored {
+                BADGE_RADIUS
+            } else {
+                MARKER_RADIUS
+            } * scale;
+            ((bx - x).hypot(by - y) <= radius + slop).then_some(comment)
+        }
+        _ => None,
+    })
+}
+
+/// Radius of the number badge of an anchored comment (smaller than a free marker).
+pub const BADGE_RADIUS: f64 = MARKER_RADIUS * 0.65;
+
+/// Where a comment's number shows and whether it is anchored. An anchored comment (highlighted text, an area, a
+/// selection) has no free marker: its badge sits at the end of the highlight (top right of the first area), fixed,
+/// also if an older marker was dragged elsewhere (user report 2026-11-23). Without an anchor, or if the referenced
+/// content is gone, the free marker at `x`, `y`.
+pub fn badge_point(comment: &Comment, elements: &[Element]) -> ([f64; 2], bool) {
+    match anchor_rects(comment, elements).first() {
+        Some(b) => ([b.r, b.t], true),
+        None => ([comment.x, comment.y], false),
+    }
+}
+
+/// Anchored comment whose highlight contains the point (with `slop` around it). For finger and mouse: tapping the
+/// highlighted text opens its comment; the pen keeps writing over it.
+pub fn hit_area(elements: &[Element], x: f64, y: f64, slop: f64) -> Option<&Comment> {
     if ![x, y, slop].iter().all(|v| v.is_finite()) || slop < 0.0 {
         return None;
     }
     elements.iter().rev().find_map(|element| match element {
         Element::Comment(comment)
-            if (comment.x - x).hypot(comment.y - y) <= MARKER_RADIUS + slop =>
+            if anchor_rects(comment, elements).iter().any(|b| {
+                x >= b.l - slop && x <= b.r + slop && y >= b.t - slop && y <= b.b + slop
+            }) =>
         {
             Some(comment)
         }
@@ -333,13 +373,13 @@ mod tests {
         assert!(finish(&page, None, draft.clone(), false).unwrap().is_none());
         draft.text = Some("Notiz".into());
         page = finish(&page, None, draft, false).unwrap().unwrap();
-        let original = hit(&page, 53.0, 53.0, 0.0).unwrap();
+        let original = hit(&page, 53.0, 53.0, 1.0, 0.0).unwrap();
         let mut edited = original.clone();
         edited.text = Some("Überarbeitet".into());
         let result = finish(&page, Some(original), edited.clone(), false)
             .unwrap()
             .unwrap();
-        let current = hit(&result, 53.0, 53.0, 0.0).unwrap();
+        let current = hit(&result, 53.0, 53.0, 1.0, 0.0).unwrap();
         assert_eq!(current.extra["future"]["extra"], true);
         assert!(finish(&result, Some(original), edited, false).is_err());
         assert_eq!(
@@ -471,5 +511,89 @@ mod sheet_tests {
         assert_eq!(sheet_template(&c), "LINED");
         c.extra.insert("size".into(), serde_json::json!("kaputt"));
         assert_eq!(sheet_size(&c), [WIDTH, HEIGHT]);
+    }
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::*;
+
+    fn page() -> Vec<Element> {
+        serde_json::from_value(serde_json::json!([
+            {"t":"c","id":"free","x":50,"y":50,"n":1},
+            {"t":"c","id":"text","x":400,"y":400,"n":2,
+             "anchor":{"k":"area","r":[[100,200,220,214]]}},
+            {"t":"c","id":"gone","x":300,"y":30,"n":3,"anchor":{"k":"elements","ids":["deleted"]}}
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_anchored_comment_shows_its_number_at_the_end_of_the_highlight() {
+        let elements = page();
+        let get = |id: &str| match elements.iter().find(|e| e.id() == Some(id)) {
+            Some(Element::Comment(c)) => c.clone(),
+            _ => panic!(),
+        };
+        // Even though its stored marker was dragged to 400/400.
+        assert_eq!(badge_point(&get("text"), &elements), ([220.0, 200.0], true));
+        assert_eq!(badge_point(&get("free"), &elements), ([50.0, 50.0], false));
+        // Anchored content deleted: the free marker again.
+        assert_eq!(badge_point(&get("gone"), &elements), ([300.0, 30.0], false));
+    }
+
+    #[test]
+    fn the_badge_and_the_highlight_hit_but_not_the_old_marker_place() {
+        let elements = page();
+        assert_eq!(
+            hit(&elements, 221.0, 201.0, 1.0, 0.0).map(|c| c.id.as_str()),
+            Some("text")
+        );
+        assert!(
+            hit(&elements, 400.0, 400.0, 1.0, 0.0).is_none(),
+            "the dragged-away dot is gone"
+        );
+        assert_eq!(
+            hit(&elements, 52.0, 48.0, 1.0, 0.0).map(|c| c.id.as_str()),
+            Some("free")
+        );
+        assert_eq!(
+            hit_area(&elements, 150.0, 207.0, 0.0).map(|c| c.id.as_str()),
+            Some("text")
+        );
+        assert!(hit_area(&elements, 150.0, 240.0, 0.0).is_none());
+        assert!(
+            hit_area(&elements, 52.0, 48.0, 0.0).is_none(),
+            "free markers have no area"
+        );
+    }
+}
+
+#[cfg(test)]
+mod zoom_hit_tests {
+    use super::*;
+
+    /// User report 2026-11-23: zoomed in, a marker could not be hit (the slop turned negative).
+    #[test]
+    fn markers_are_hit_at_their_drawn_size_also_zoomed_in() {
+        let page: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"c","id":"m","x":100,"y":100,"n":1}
+        ]))
+        .unwrap();
+        // At 4x zoom the marker is drawn 14 screen points large, i.e. 3.5 page points.
+        let scale = 1.0 / 4.0;
+        assert!(
+            hit(&page, 102.0, 101.0, scale, 0.0).is_some(),
+            "on the drawn marker"
+        );
+        assert!(hit(&page, 105.0, 100.0, scale, 0.0).is_none(), "beside it");
+        assert!(
+            hit(&page, 105.0, 100.0, scale, 6.0 / 4.0).is_some(),
+            "with a finger's reach"
+        );
+        assert!(
+            hit(&page, 100.0, 100.0, scale, -1.0).is_none(),
+            "negative reach is invalid"
+        );
     }
 }

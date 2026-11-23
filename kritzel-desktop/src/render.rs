@@ -1010,31 +1010,16 @@ pub fn element(
                 ),
             ])
         }
-        Element::Comment(c) => {
-            let ctr = to_screen(c.x as f32, c.y as f32);
-            // The marker does not grow when zooming in (on large PDF pages it would otherwise cover far too much).
-            let scale = comment_marker_scale(zoom);
-            let r = kritzel_core::comments::MARKER_RADIUS as f32 * scale;
-            let color =
-                crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "");
-            let luminance = 3 * color.r() as u32 + 6 * color.g() as u32 + color.b() as u32;
-            let ink = if luminance >= 1350 {
-                Color32::from_rgb(0x3a, 0x2a, 0x00)
-            } else {
-                Color32::WHITE
-            };
-            let n = format!("{}", c.n as i64);
-            let g = painter.layout_no_wrap(n, FontId::proportional(15.0 * scale), ink);
-            Shape::Vec(vec![
-                Shape::circle_filled(ctr, r, color),
-                Shape::circle_stroke(
-                    ctr,
-                    r,
-                    Stroke::new((1.5 * scale).max(1.0), color.gamma_multiply(0.75)),
-                ),
-                Shape::galley(ctr - g.size() / 2.0, g, ink),
-            ])
-        }
+        // An anchored comment has no free marker: the editor draws its number at the end of the highlight
+        // (`Editor::paint_comment_anchors`), because only it knows where the highlighted content is.
+        Element::Comment(c) if kritzel_core::comments::anchor(c).is_some() => Shape::Noop,
+        Element::Comment(c) => comment_marker(
+            c,
+            to_screen(c.x as f32, c.y as f32),
+            kritzel_core::comments::MARKER_RADIUS as f32,
+            zoom,
+            painter,
+        ),
         Element::Diagram(g) => {
             let strokes = diagram_strokes(g);
             let mut shapes: Vec<Shape> = Vec::new();
@@ -1076,6 +1061,39 @@ pub fn element(
         }
         Element::Unknown(_) => Shape::Noop,
     }
+}
+
+/// Round marker with the comment's number at `ctr` (screen); `radius` in page points (free marker or the smaller
+/// badge of an anchored comment). It does not grow when zooming in (on large PDF pages it would otherwise cover far
+/// too much).
+pub fn comment_marker(
+    c: &kritzel_core::model::Comment,
+    ctr: egui::Pos2,
+    radius: f32,
+    zoom: f32,
+    painter: &egui::Painter,
+) -> Shape {
+    let scale = comment_marker_scale(zoom);
+    let r = radius * scale;
+    let color = crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "");
+    let luminance = 3 * color.r() as u32 + 6 * color.g() as u32 + color.b() as u32;
+    let ink = if luminance >= 1350 {
+        Color32::from_rgb(0x3a, 0x2a, 0x00)
+    } else {
+        Color32::WHITE
+    };
+    let n = format!("{}", c.n as i64);
+    let size = 15.0 * scale * radius / kritzel_core::comments::MARKER_RADIUS as f32;
+    let g = painter.layout_no_wrap(n, FontId::proportional(size), ink);
+    Shape::Vec(vec![
+        Shape::circle_filled(ctr, r, color),
+        Shape::circle_stroke(
+            ctr,
+            r,
+            Stroke::new((1.5 * scale).max(1.0), color.gamma_multiply(0.75)),
+        ),
+        Shape::galley(ctr - g.size() / 2.0, g, ink),
+    ])
 }
 
 /// Scale of the comment marker: like the page up to 1:1, above that it stays the same size (at least just under half).

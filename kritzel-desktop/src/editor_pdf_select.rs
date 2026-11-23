@@ -185,7 +185,7 @@ impl Editor {
 
     /// Position of the two handles (start at the bottom left of the first, end at the bottom right of the last selected
     /// character).
-    fn pdf_handles(&self) -> Option<((f64, f64), (f64, f64))> {
+    pub(super) fn pdf_handles(&self) -> Option<((f64, f64), (f64, f64))> {
         let select = self.pdf_text.as_ref().filter(|s| !s.dragging)?;
         let sel = select.selection?;
         let first = select.text.glyphs.get(sel.start)?.bounds;
@@ -283,6 +283,14 @@ impl Editor {
         if !self.pdf_text_mode {
             return None;
         }
+        // The highlighted text of an open comment is being adjusted: keep it, copy nothing.
+        if self.comment.is_some() {
+            self.move_pdf_text(x, y);
+            if let Some(select) = &mut self.pdf_text {
+                select.dragging = false;
+            }
+            return Some(None);
+        }
         if !self.move_pdf_text(x, y) {
             return Some(None);
         }
@@ -338,6 +346,68 @@ impl Editor {
         }
     }
 
+    /// A PDF text selection is shown (with its handles).
+    pub(super) fn has_pdf_text_selection(&self) -> bool {
+        self.pdf_text.is_some()
+    }
+
+    /// A handle of the selection is being dragged.
+    pub(super) fn pdf_text_dragging(&self) -> bool {
+        self.pdf_text.as_ref().is_some_and(|s| s.dragging)
+    }
+
+    /// A handle of the selection lies at the page point (same reach as grabbing it).
+    pub(super) fn pdf_handle_near(&self, x: f64, y: f64) -> bool {
+        let Some((start, end)) = self.pdf_handles() else {
+            return false;
+        };
+        let reach = 28.0 / self.zoom.max(0.01) as f64;
+        let near = |h: (f64, f64)| (h.0 - x).hypot(h.1 + reach * 0.3 - y) <= reach;
+        near(start) || near(end)
+    }
+
+    /// Select the PDF text between two page points (as if dragged) and show it with its handles, without the text
+    /// selection mode. `false` if there is no PDF text there. Used to edit the text a comment highlights.
+    pub(super) fn select_pdf_text_between(&mut self, from: (f64, f64), to: (f64, f64)) -> bool {
+        self.pdf_text = None;
+        self.pdf_text_mode = false;
+        if !self.begin_pdf_text_mouse(from.0 as f32, from.1 as f32) {
+            self.pdf_text_mode = false;
+            self.pdf_text_temp = false;
+            return false;
+        }
+        self.move_pdf_text(to.0 as f32, to.1 as f32);
+        if let Some(select) = &mut self.pdf_text {
+            select.dragging = false;
+        }
+        self.pdf_text_mode = false;
+        self.pdf_text_temp = false;
+        if self
+            .pdf_text
+            .as_ref()
+            .is_some_and(|s| s.selection.is_some())
+        {
+            true
+        } else {
+            self.pdf_text = None;
+            false
+        }
+    }
+
+    /// End a running selection without copying: its areas (one per line), then the selection and a temporary
+    /// selection mode are gone. Used by the comment tool, which comments the text instead.
+    pub(super) fn take_pdf_text_rects(&mut self) -> Vec<Bounds> {
+        if let Some(select) = &mut self.pdf_text {
+            select.dragging = false;
+        }
+        let rects = self.pdf_text_rects();
+        self.pdf_text = None;
+        if std::mem::take(&mut self.pdf_text_temp) {
+            self.pdf_text_mode = false;
+        }
+        rects
+    }
+
     /// Esc: clear the selection. `true` if there was one.
     pub(super) fn clear_pdf_text(&mut self) -> bool {
         self.pdf_text.take().is_some()
@@ -388,7 +458,11 @@ impl Editor {
                 painter.circle_filled(b + vec2(0.0, 10.0), 10.0, th.acc);
                 painter.circle_stroke(b + vec2(0.0, 10.0), 10.0, Stroke::new(1.5, Color32::WHITE));
             }
-            // Like in Word: "Kommentieren" (comment) above the selection.
+            // Like in Word: "Kommentieren" (comment) above the selection; not while its comment is open (the
+            // selection then shows the text the open comment highlights).
+            if self.comment.is_some() {
+                return;
+            }
             let anchor = view.to_screen(first.l as f32, first.t as f32);
             let label = "Kommentieren";
             let galley =

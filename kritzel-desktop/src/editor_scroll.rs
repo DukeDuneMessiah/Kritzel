@@ -88,6 +88,9 @@ impl Editor {
             // (or while dragging a marker) would otherwise quickly be over another page.
             && self.comment.is_none()
             && self.comment_drag.is_none()
+            // A PDF text selection belongs to its page (user report 2026-11-23: hovering over another page
+            // cleared it).
+            && !self.has_pdf_text_selection()
             && self.shape_draft.is_none()
             && self.study.drag.is_none()
             && self.object_touch.is_none()
@@ -364,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn strich_landet_auf_seite_zwei_erster_druck_auf_andere_seite_zeichnet_nicht() {
+    fn stroke_lands_on_page_two_and_the_pen_writes_on_another_page_at_once() {
         let (mut ed, ctx) = scrolling(3);
         while ed.page == 0 {
             drag(&mut ed, &ctx, -200.0);
@@ -401,10 +404,13 @@ mod tests {
         frame(&mut ed, &ctx, vec![pen(Phase::Move, at + vec2(20.0, 0.0))]);
         frame(&mut ed, &ctx, vec![pen(Phase::Up, at + vec2(20.0, 0.0))]);
         assert_eq!(ed.page, 0, "wird aktuell");
-        assert!(
-            ed.file.pages["p1"].elements.is_empty(),
-            "erster Druck zeichnet nicht"
+        // Since 2026-11-23 the pen writes there right away (user report: it could not write on another page).
+        assert_eq!(
+            ed.file.pages["p1"].elements.len(),
+            1,
+            "the first stroke lands on page 1"
         );
+        assert_eq!(ed.file.pages["p2"].elements.len(), 1, "page 2 unchanged");
     }
 
     #[test]

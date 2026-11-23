@@ -99,6 +99,22 @@ impl Default for SelectionOptions {
     }
 }
 
+/// Whether an element can be selected at all (lasso, tap): not locked (see [`kind_selectable`]).
+pub fn selectable(element: &Element, comments_visible: bool) -> bool {
+    !element.locked() && kind_selectable(element, comments_visible)
+}
+
+/// Whether an element's kind can be selected, locked or not (the mouse's selection rectangle also takes locked
+/// objects, to unlock them): not unknown, comments only when they are shown and not anchored (an anchored comment
+/// belongs to its highlighted content, user report 2026-11-23).
+pub fn kind_selectable(element: &Element, comments_visible: bool) -> bool {
+    match element {
+        Element::Comment(c) => comments_visible && crate::comments::anchor(c).is_none(),
+        Element::Unknown(_) => false,
+        _ => true,
+    }
+}
+
 pub fn bounds(element: &Element) -> Option<Bounds> {
     let result = match element {
         Element::Comment(c) => Some(Bounds {
@@ -206,12 +222,7 @@ impl Scene {
     }
     fn selectable(&self, index: usize, options: SelectionOptions) -> bool {
         self.cache[index].bounds.is_some()
-            && !self.elements[index].locked()
-            && match &self.elements[index] {
-                Element::Comment(_) => options.comments_visible,
-                Element::Unknown(_) => false,
-                _ => true,
-            }
+            && selectable(&self.elements[index], options.comments_visible)
     }
     fn hits(&self, index: usize, x: f64, y: f64, options: SelectionOptions) -> bool {
         self.selectable(index, options) && self.hits_geometry(index, x, y, options)
@@ -842,5 +853,28 @@ mod image_rotation_tests {
         assert!(!i.extra.contains_key("rot"));
         let json = serde_json::to_value(&turned).unwrap();
         assert!(json["rot"].as_f64().is_some(), "{json}");
+    }
+}
+
+#[cfg(test)]
+mod anchored_comment_tests {
+    use super::*;
+
+    /// User report 2026-11-23: the lasso caught an anchored comment and showed an empty box to move.
+    #[test]
+    fn the_lasso_skips_anchored_comments_but_takes_free_markers() {
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"c","id":"free","x":50,"y":50,"n":1,"text":"frei"},
+            {"t":"c","id":"text","x":60,"y":60,"n":2,"text":"am Text",
+             "anchor":{"k":"area","r":[[40,40,90,52]]}}
+        ]))
+        .unwrap();
+        let scene = Scene::new(elements);
+        let options = SelectionOptions {
+            comments_visible: true,
+            ..Default::default()
+        };
+        let poly = [0.0, 0.0, 200.0, 0.0, 200.0, 200.0, 0.0, 200.0];
+        assert_eq!(scene.lasso(&poly, options), ["free"]);
     }
 }
