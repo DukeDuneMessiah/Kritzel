@@ -83,6 +83,7 @@ pub(super) enum Cmd {
     PdfText,
     PdfSelect,
     Comment,
+    CommentList,
     Blocks,
     Table,
     Diagram,
@@ -162,6 +163,13 @@ impl Cmd {
                 "r_comment",
                 "Kommentar",
                 Some("Eine Stelle antippen oder über PDF-Text oder einen Bereich ziehen"),
+                true,
+                false,
+            ),
+            Self::CommentList => (
+                "r_comment",
+                "Alle Kommentare",
+                Some("Übersicht aller Kommentare des Hefts, nach offen, erledigt und Farbe"),
                 true,
                 false,
             ),
@@ -362,7 +370,7 @@ impl Editor {
                 cmds(&[
                     Image, PdfPages, PdfClip, Snip, ScreenClip, PdfText, PdfSelect,
                 ]),
-                cmds(&[Comment, Blocks]),
+                cmds(&[Comment, CommentList, Blocks]),
                 cmds(&[Table, Diagram, Link, Clipboard]),
             ],
             Ribbon::Page if a.is_endless_page() => vec![
@@ -458,6 +466,7 @@ impl Editor {
             Cmd::Snip => self.clip_mode != super::quick_clip::ClipMode::Off,
             Cmd::PdfSelect => a.pdf_text_mode,
             Cmd::Comment => a.comment_tool,
+            Cmd::CommentList => a.comment_list.is_some(),
             Cmd::Full => self.full_view,
             Cmd::OutFrame => a.frame_edit.is_some(),
             _ => false,
@@ -539,6 +548,10 @@ impl Editor {
             }
             Cmd::Comment => {
                 self.active_mut().toggle_comment_tool();
+                Ok(None)
+            }
+            Cmd::CommentList => {
+                self.active_mut().toggle_comment_list();
                 Ok(None)
             }
             Cmd::Blocks => Ok(Some(EdAction::BlockGallery)),

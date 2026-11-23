@@ -257,11 +257,13 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Comments: "Erledigt" and Ctrl+Alt+M**: the sheet's header ticks a comment off (field `done`): its marker, highlight
   and card turn grey and the card folds to one line; ticking it again reopens it. Ctrl+Alt+M comments the selection
   (PDF text, objects), otherwise places a new comment at the pointer.
+- **Comments: overview** (`editor_comment_list.rs`): Insert › "Alle Kommentare" (classic: ⋮ › Ansicht) opens a panel
+  with every comment of the notebook (number, first line or "Handschrift", page), filtered by open/done and by the
+  colors in use; a click goes to the page and opens the comment. Built only while open and only after changes.
 - **Comments, next phases (agreed 2026-11-23):**
   4. Comment page: a real page attached to a page (`attachedTo`), A4/A5/…, shown next to it at the same zoom, not
      counted as its own page; optionally after its page in the PDF export.
-  6. Comment overview: side panel with all comments (text, page, color), filter open/resolved and by color, jump on
-     click; comment text in the search.
+  6. Comment text in the search (the overview exists, see above).
   7. Import PDF comments (sticky notes, FreeText from Goodnotes/Acrobat/Xodo exports) as Kritzel comments; export
      comments as real PDF notes besides the comment pages.
   8. Named colors instead of fixed categories: colors stay free; any color can get a name (e.g. orange = "Frage"),

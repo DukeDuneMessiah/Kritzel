@@ -96,6 +96,8 @@ mod chart_ui;
 mod clip_bg;
 #[path = "editor_clipboard.rs"]
 mod clipboard;
+#[path = "editor_comment_list.rs"]
+mod comment_list;
 #[path = "editor_comment_margin.rs"]
 mod comment_margin;
 #[path = "editor_comment_tool.rs"]
@@ -723,6 +725,8 @@ pub struct Editor {
     /// Comment tool on: the next tap or drag makes a comment (`editor_comment_tool.rs`).
     comment_tool: bool,
     comment_tool_drag: Option<comment_tool::CommentToolDrag>,
+    /// Open overview of all comments (`editor_comment_list.rs`).
+    comment_list: Option<comment_list::CommentList>,
     /// Open menu of a web link (open, copy, comment), `editor_links`.
     link_prompt: Option<links::LinkMenu>,
     /// Links of the PDF sources and the way back after a jump, `editor_links`.
@@ -1085,6 +1089,7 @@ impl Editor {
             link_click: None,
             comment_tool: false,
             comment_tool_drag: None,
+            comment_list: None,
             link_prompt: None,
             pdf_links: Default::default(),
         }
@@ -1223,6 +1228,7 @@ impl Editor {
             || self.alignment.is_some()
             || self.comment.is_some()
             || self.link_prompt.is_some()
+            || self.comment_list.is_some()
             || self.delete_page_prompt
             || self.presentation.is_some()
             || self.pointer.menu.is_some()
@@ -4798,6 +4804,7 @@ impl Editor {
         self.alignment_ui(ui, th);
         self.diagram_ui(ui, th);
         self.comment_ui(ui, th, pen, pen_eraser);
+        self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
         if let Some(EdAction::Toast(error)) = self.canvas_menu_ui(ui, th) {
             self.pending_toast = Some(error);

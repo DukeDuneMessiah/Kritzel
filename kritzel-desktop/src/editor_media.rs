@@ -1266,6 +1266,7 @@ impl Editor {
                 vec![
                     (6, "a_school", study_title, true),
                     (5, "mi_VisibilityOff", "Abdecken", true),
+                    (29, "a_addComment", "Alle Kommentare", true),
                     (
                         19,
                         "a_addComment",
@@ -1359,6 +1360,10 @@ impl Editor {
         }
         if action == 27 {
             self.active_mut().open_insert_dialog();
+            return None;
+        }
+        if action == 29 {
+            self.active_mut().toggle_comment_list();
             return None;
         }
         if action == 19 {

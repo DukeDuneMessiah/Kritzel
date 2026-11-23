@@ -62,7 +62,7 @@ impl Editor {
     }
 
     /// Key of everything the card sides depend on; changes with every edit through the editor.
-    fn margin_key(&self) -> u64 {
+    pub(super) fn margin_key(&self) -> u64 {
         let mut key = DefaultHasher::new();
         (
             self.file.meta.pages.len(),

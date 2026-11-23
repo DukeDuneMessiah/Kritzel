@@ -27,6 +27,14 @@ pub(super) struct CommentDraft {
     done: bool,
 }
 
+impl CommentDraft {
+    /// Id of the open comment (tests).
+    #[cfg(test)]
+    pub(super) fn marker_id(&self) -> &str {
+        &self.marker.id
+    }
+}
+
 /// Dragged comment marker: tapping opens the comment, dragging moves the marker anywhere.
 pub(super) struct CommentDrag {
     id: String,
