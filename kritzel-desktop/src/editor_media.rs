@@ -310,7 +310,7 @@ impl Editor {
         None
     }
 
-    fn source_bytes(&mut self, source: &str) -> Option<Arc<Vec<u8>>> {
+    pub(super) fn source_bytes(&mut self, source: &str) -> Option<Arc<Vec<u8>>> {
         if !self.media.sources.contains_key(source) {
             let bytes = self.load_source_pdf(source)?;
             self.media

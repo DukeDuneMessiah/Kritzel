@@ -82,6 +82,13 @@ impl Editor {
         self.add_comment_at(position);
     }
 
+    /// Typed text of the open comment (e.g. the address of a link, `editor_links`).
+    pub(super) fn set_open_comment_text(&mut self, text: &str) {
+        if let Some(draft) = &mut self.comment {
+            draft.text = text.to_owned();
+        }
+    }
+
     /// Android `addCommentAt`: comment at this position (page points), e.g. from the menu on the page.
     pub(super) fn add_comment_at(&mut self, position: [f64; 2]) {
         if self.comment.is_some() {

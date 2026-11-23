@@ -192,6 +192,13 @@ impl Editor {
             && matches!(self.tool, Tool::Pen(_))
             && self.begin_pdf_text_mouse(x, y)
         {
+            // On a link the click still follows it if the mouse does not move (dragging selects the text). The
+            // letters of a link are PDF text too, so without this only its edge above the letters reacted (bug
+            // report 2026-11-23).
+            self.link_click = self
+                .link_at(ui.painter(), x as f64, y as f64)
+                .is_some()
+                .then(|| TextTap::new(s.pos));
             return false;
         }
         // Read-only (e.g. a PDF opened alongside): pen, finger and mouse only pan.
@@ -264,6 +271,24 @@ impl Editor {
             || self.mouse_selects(s.src)
         {
             if !self.drawing() {
+                // A finger or the mouse on a link (text box or PDF): releasing without moving follows it
+                // (`editor_links`), dragging pans as everywhere else. The pen never comes here: it writes.
+                if !study_navigation
+                    && !self.study.covering
+                    && self.text_edit.is_none()
+                    && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+                    && !ui.input(|input| input.multi_touch().is_some())
+                    && self.link_at(ui.painter(), x as f64, y as f64).is_some()
+                {
+                    self.pan_from = Some(s.pos);
+                    self.hand_tap = Some(TextTap::new(s.pos));
+                    self.fling_tracker.push(
+                        super::scroll::sample_time_ms(ui, s),
+                        s.pos.x as f64,
+                        s.pos.y as f64,
+                    );
+                    return false;
+                }
                 if !study_navigation
                     && !self.study.covering
                     && self.text_edit.is_none()
@@ -577,6 +602,12 @@ impl Editor {
                 return false;
             }
             None => {}
+        }
+        if let Some(tap) = self.link_click.take()
+            && tap.released(s.pos)
+            && cx.rect.contains(s.pos)
+        {
+            self.link_tap = Some((x, y));
         }
         if let Some(copied) = self.finish_pdf_text(x, y) {
             if let Some(text) = copied {

@@ -240,6 +240,12 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   gone. The classic view gets tabs of the opened notebooks with × and `+` like Goodnotes, kept across restarts.
   "Systemrahmen verwenden" brings the system frame back for desktops where the own frame causes trouble. Still open: Android
   (tablet layout), browser, tab reordering by dragging in the classic view, Windows 11 snap layouts on the maximize button.
+- **Links in PDFs work** (`editor_links.rs`, core `pdf_nav`): a finger tap (and the mouse or the hand tool where they do
+  not draw) on a link inside the PDF jumps to the target page and to the spot on it (table of contents, named targets
+  from LaTeX/Word); "← Zurück zu Seite n" leads back for a few seconds. Web and mail addresses open a small menu with
+  "Öffnen", "Kopieren" and "Kommentieren" (comment with the address as its text); text-box links use the same menu
+  instead of the old "Link öffnen?" prompt. Only http, https and mailto are offered. The pen keeps writing over links
+  (user decision 2026-11-23). Works on PDF notebooks, PDFs opened directly and PDF pages on an endless canvas.
 - **Bug: a starred pen jumped back after dragging it with pen or finger.** The pen release ends the pointer in the same
   frame; the drop now uses the gap the marker showed last.
 

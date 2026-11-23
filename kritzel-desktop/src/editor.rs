@@ -710,7 +710,12 @@ pub struct Editor {
     /// Tap with the hand (for links, `editor_links.rs`): running, evaluated, confirmation.
     hand_tap: Option<TextTap>,
     link_tap: Option<(f32, f32)>,
-    link_prompt: Option<String>,
+    /// Mouse press on a link that started a PDF text selection: released without moving it follows the link.
+    link_click: Option<TextTap>,
+    /// Open menu of a web link (open, copy, comment), `editor_links`.
+    link_prompt: Option<links::LinkMenu>,
+    /// Links of the PDF sources and the way back after a jump, `editor_links`.
+    pdf_links: links::PdfLinks,
     /// Running zoom/pan: only move the page texture along (`editor_view.rs`).
     gesture: view::ViewGesture,
     /// Icons of the text bar (own small cache; `canvas` has no access to the app icons).
@@ -1063,7 +1068,9 @@ impl Editor {
             follow_seen: None,
             hand_tap: None,
             link_tap: None,
+            link_click: None,
             link_prompt: None,
+            pdf_links: Default::default(),
         }
     }
 

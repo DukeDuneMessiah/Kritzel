@@ -1,0 +1,58 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Names << /Dests 10 0 R >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [<< /Type /Annot /Subtype /Link /Rect [56 715 500 735] /Border [0 0 0] /Dest [4 0 R /XYZ 0 795 null] >> << /Type /Annot /Subtype /Link /Rect [56 690 500 710] /Border [0 0 0] /A << /S /GoTo /D [4 0 R /FitH 425] >> >> << /Type /Annot /Subtype /Link /Rect [56 665 500 685] /Border [0 0 0] /Dest (faltung) >> << /Type /Annot /Subtype /Link /Rect [150 615 330 632] /Border [0 0 0] /A << /S /URI /URI (https://example.org/skript) >> >> ] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 7 0 R /Resources << /Font << /F1 9 0 R >> >>  >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >>  >>
+endobj
+6 0 obj
+<< /Length 361 >>
+stream
+BT /F1 22 Tf 60 770 Td (Inhalt) Tj ET BT /F1 13 Tf 60 720 Td (1  Signale ........................................ 2) Tj ET BT /F1 13 Tf 60 695 Td (2  Systeme ........................................ 2) Tj ET BT /F1 13 Tf 60 670 Td (3  Faltung ........................................ 3) Tj ET BT /F1 11 Tf 60 620 Td (Mehr unter https://example.org/skript) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Length 83 >>
+stream
+BT /F1 18 Tf 60 770 Td (1  Signale) Tj ET BT /F1 18 Tf 60 400 Td (2  Systeme) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Length 41 >>
+stream
+BT /F1 18 Tf 60 600 Td (3  Faltung) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+10 0 obj
+<< /Names [(faltung) [5 0 R /XYZ null 625 null]] >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000085 00000 n 
+0000000154 00000 n 
+0000000720 00000 n 
+0000000847 00000 n 
+0000000974 00000 n 
+0000001386 00000 n 
+0000001519 00000 n 
+0000001610 00000 n 
+0000001680 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+1748
+%%EOF
