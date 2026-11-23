@@ -1118,6 +1118,14 @@ fn render_section(
                         );
                     },
                 );
+                // Android and the browser have no window frame.
+                if cfg!(any(windows, target_os = "linux")) {
+                    c.switch(
+                        &mut s.system_frame,
+                        "Systemrahmen verwenden",
+                        Some("Zeigt die Titelleiste des Systems statt der eigenen Leiste mit den Tabs. Nur nötig, wenn das Fenster sich nicht richtig verschieben, vergrössern oder schliessen lässt."),
+                    );
+                }
                 c.choice(
                     &mut s.library_preview,
                     &[

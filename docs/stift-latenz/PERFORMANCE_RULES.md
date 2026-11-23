@@ -62,6 +62,12 @@ flip (`native_latency::vrr`, hook `present_delay`). Measured in a window: point 
 Without VRR none of this applies. See [LINUX_VRR_2026-11-14.md](LINUX_VRR_2026-11-14.md). Anyone changing this measures with
 `tools/ink/window_lab.py … standard unpaced-vrr` with VRR switched on.
 
+2026-11-23: own title bar (`title_bar.rs`, window option `with_decorations(false)` unless "Systemrahmen verwenden"), with
+the OneNote tabs and the new classic tabs (`classic_tabs.rs`) in it. `app_write_bench` before/after (clean worktrees, UI
+thread per frame while writing, p50): OneNote view 0.169 → 0.165 ms, classic view 0.186 → 0.189 ms, no full redraws while
+writing in either. Still open: F12 on the device in a window, maximized and in fullscreen (the frameless window changes how
+DWM composes it); if the stroke lags there, "Systemrahmen verwenden" is the comparison.
+
 The predictor (`kritzel-core/src/predict*`, `ink_model.bin`) only changes through the training procedure in
 `trainingsdaten/README.md`.
 

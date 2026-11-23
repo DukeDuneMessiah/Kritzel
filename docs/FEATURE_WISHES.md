@@ -235,6 +235,11 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Imports from other apps in one submenu**: "Andere Dateitypen importieren" (import other file types) holds "OneNote
   importieren …" and "Goodnotes importieren …", in the library's "Neu" menu and the subject menu of the header bar
   (`library::OtherImport`). Later formats from other apps join there, e.g. Xournal++ (`.xopp`).
+- **Tabs in the title bar, also in the classic view** (Windows/Linux): Kritzel draws its own title bar (logo "Kritzel" →
+  library, tabs, minimize/maximize/close), like Firefox or the Windows Explorer; the empty row of the system title bar is
+  gone. The classic view gets tabs of the opened notebooks with × and `+` like Goodnotes, kept across restarts.
+  "Systemrahmen verwenden" brings the system frame back for desktops where the own frame causes trouble. Still open: Android
+  (tablet layout), browser, tab reordering by dragging in the classic view, Windows 11 snap layouts on the maximize button.
 - **Bug: a starred pen jumped back after dragging it with pen or finger.** The pen release ends the pointer in the same
   frame; the drop now uses the gap the marker showed last.
 

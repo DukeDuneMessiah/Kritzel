@@ -16,8 +16,8 @@ pub(super) struct TabEdit {
 }
 use eframe::egui::Pos2;
 
-/// Height of the header bar.
-const HEAD_HEIGHT: f32 = if cfg!(target_os = "android") {
+/// Height of the header bar (also of the own title bar, `title_bar`).
+pub(crate) const HEAD_HEIGHT: f32 = if cfg!(target_os = "android") {
     48.0
 } else {
     40.0
@@ -221,7 +221,7 @@ fn fach_row(ui: &mut egui::Ui, th: &Theme, active: bool, name: &str) -> egui::Re
     resp
 }
 
-fn truncate(ui: &egui::Ui, text: &str, max: f32, size: f32) -> (String, f32) {
+pub(super) fn truncate(ui: &egui::Ui, text: &str, max: f32, size: f32) -> (String, f32) {
     let width = |t: &str| {
         ui.painter()
             .layout_no_wrap(crate::i18n::tx(t), font(size, W::Semi), Color32::WHITE)
@@ -245,7 +245,7 @@ fn truncate(ui: &egui::Ui, text: &str, max: f32, size: f32) -> (String, f32) {
 }
 
 /// Small notebook as in the concept image: colored cover with rings.
-fn paint_notebook(p: &egui::Painter, center: Pos2, color: Color32) {
+pub(crate) fn paint_notebook(p: &egui::Painter, center: Pos2, color: Color32) {
     let r = Rect::from_center_size(center + vec2(1.0, 0.0), vec2(14.0, 19.0));
     p.rect_filled(r, CornerRadius::same(3), color);
     p.rect_filled(
@@ -285,8 +285,28 @@ impl App {
             }
         }
         let rect = ui.max_rect();
-        let bar = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_HEIGHT));
-        ui.painter().rect_filled(bar, 0.0, th.head);
+        let full = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_HEIGHT));
+        ui.painter().rect_filled(full, 0.0, th.head);
+        // Own window frame: the header is the title bar (logo on the left, window buttons on the right, empty space
+        // moves the window); the tabs get the space in between.
+        let mut bar = full;
+        if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) {
+            crate::title_bar::drag_area(ui, full);
+            let (logo_w, home) = crate::title_bar::logo(
+                ui,
+                full,
+                th,
+                full.width() < TINY + crate::title_bar::CAPTIONS_W,
+            );
+            let right = crate::title_bar::caption_buttons(ui, full, th);
+            bar = Rect::from_min_max(
+                pos2(full.left() + logo_w, full.top()),
+                pos2(right, full.bottom()),
+            );
+            if home.is_some() {
+                self.go_home();
+            }
+        }
         let mut row = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("notebook_head")
@@ -373,10 +393,18 @@ impl App {
             egui::UiBuilder::new()
                 .id_salt("notebook_tab_body")
                 .max_rect(Rect::from_min_max(
-                    pos2(rect.left(), bar.bottom()),
+                    pos2(rect.left(), full.bottom()),
                     rect.max,
                 )),
         )
+    }
+
+    /// The Kritzel logo in the title bar: close the notebook and show the library at its top level.
+    pub(super) fn go_home(&mut self) {
+        self.close_editor();
+        if self.editor.is_none() {
+            self.lib.browse_folder("");
+        }
     }
 
     /// Tab menu: rename, color, move into a group (subfolder), new group.
@@ -530,6 +558,7 @@ impl App {
         }
         self.set_notebook_trashed(id, true)?;
         self.notebook_tabs.forget(path);
+        self.classic_tab_forget(path);
         self.fresh_quick.remove(id);
         if was_open {
             self.pen_router.cancel();
@@ -565,6 +594,7 @@ impl App {
             ed.moved(path, &target);
         }
         self.notebook_tabs.moved(path, &target);
+        self.classic_tab_moved(path, &target);
         if self.tab_synced.as_deref() == Some(path) {
             self.tab_synced = Some(target);
         }
@@ -665,7 +695,18 @@ impl App {
             ui.painter()
                 .rect_filled(fach, CornerRadius::ZERO, th.hover());
         }
-        paint_notebook(ui.painter(), pos2(fach.left() + 21.0, cy), th.star);
+        // With the own title bar the Kritzel logo stands left of it; the subject then shows a folder.
+        if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) {
+            self.icons.paint(
+                ui.painter(),
+                pos2(fach.left() + 21.0, cy),
+                18.0,
+                "lib_folder",
+                th.muted,
+            );
+        } else {
+            paint_notebook(ui.painter(), pos2(fach.left() + 21.0, cy), th.star);
+        }
         if !tiny {
             ui.painter().text(
                 pos2(fach.left() + 38.0, cy),

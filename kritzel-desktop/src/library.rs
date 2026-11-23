@@ -681,6 +681,14 @@ impl Library {
     }
 
     /// Title of the notebook at `path`, if the library knows it.
+    /// Header of a notebook in the current storage location.
+    pub fn meta_of(&self, path: &std::path::Path) -> Option<&DocMeta> {
+        self.entries
+            .iter()
+            .find(|e| e.path == path)
+            .map(|e| &e.meta)
+    }
+
     pub fn title_of(&self, path: &std::path::Path) -> Option<&str> {
         self.entries
             .iter()

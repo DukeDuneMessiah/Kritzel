@@ -3410,7 +3410,8 @@ impl Editor {
             pos2(r.right() - 3.0, list.bottom() - 4.0),
         );
         let thumb_h =
-            (track.height() * list.height() / content.max(1.0)).clamp(28.0, track.height());
+            // A very low window has a shorter track than the minimum thumb: then the thumb fills it.
+            (track.height() * list.height() / content.max(1.0)).clamp(28.0, track.height().max(28.0));
         let thumb_at = |scroll: f32| {
             let top = track.top()
                 + if max_scroll > 0.0 {

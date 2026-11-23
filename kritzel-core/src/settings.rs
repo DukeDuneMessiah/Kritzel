@@ -189,6 +189,13 @@ pub struct Settings {
     pub dark_mode: i32,
     #[serde(rename = "oneNoteLayout")]
     pub one_note_layout: bool,
+    /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
+    /// where the own frame causes trouble; off by default (user decision 2026-11-23).
+    #[serde(rename = "systemFrame")]
+    pub system_frame: bool,
+    /// Open notebooks of the classic view as tabs, in their order (file paths, local to this device).
+    #[serde(rename = "openTabs")]
+    pub open_tabs: Vec<String>,
     #[serde(rename = "penSignal")]
     pub pen_signal: String,
     #[serde(rename = "penSwipeUp")]
@@ -373,6 +380,8 @@ impl Default for Settings {
             dark_mode: 0,
             // The OneNote view is the default on the desktop (project decision, 2026-11-07).
             one_note_layout: true,
+            system_frame: false,
+            open_tabs: Vec::new(),
             pen_signal: "".into(),
             pen_swipe_up: "".into(),
             pen_swipe_down: "".into(),

@@ -1,0 +1,305 @@
+//! Own title bar on Windows and Linux (user request 2026-11-23): the window without the system frame, so the tabs sit
+//! in the same row as the window buttons, like in Firefox or the Windows Explorer. On the left the Kritzel logo
+//! (back to the library), on the right minimize, maximize and close; empty parts of the bar move the window,
+//! a double click maximizes, the window edges resize it.
+//!
+//! "Systemrahmen verwenden" (use system frame, settings › Darstellung) brings the system title bar back for desktops
+//! where the own frame causes trouble. Android and the browser have no window frame: there this is never active.
+//!
+//! Speed: a few rectangles per frame, nothing that grows with the notebook. Moving and resizing are done by the
+//! system (`StartDrag`, `BeginResize`), the app only starts them.
+use crate::theme::{Theme, W, font};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, ViewportCommand, pos2, vec2,
+};
+
+/// Width of one window button (as in Windows 11).
+pub const CAPTION_W: f32 = 46.0;
+/// Width of the three window buttons together.
+pub const CAPTIONS_W: f32 = 3.0 * CAPTION_W;
+/// Width of the resize band at the window edges.
+const EDGE: f32 = 5.0;
+/// Red of the close button under the pointer (Windows 11).
+const CLOSE_RED: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
+
+/// Whether Kritzel draws the window frame itself.
+pub fn custom_frame(settings: &kritzel_core::settings::Settings) -> bool {
+    cfg!(any(windows, target_os = "linux")) && !settings.system_frame
+}
+
+/// The bar is shown: own frame and not in fullscreen (there the system hides every frame anyway).
+pub fn shown(ctx: &egui::Context, settings: &kritzel_core::settings::Settings) -> bool {
+    custom_frame(settings) && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+}
+
+/// What a click in the bar wants from the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarAction {
+    /// The Kritzel logo: back to the library, top level.
+    Home,
+}
+
+/// Registers the whole bar as the area that moves the window. Call first: widgets drawn afterwards lie on top and
+/// win the click, only the empty parts move the window.
+pub fn drag_area(ui: &egui::Ui, bar: Rect) {
+    let response = ui.interact(
+        bar,
+        ui.scope_id().with("title_bar_drag"),
+        Sense::click_and_drag(),
+    );
+    if response.double_clicked() {
+        toggle_maximized(ui.ctx());
+    } else if response.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+}
+
+fn toggle_maximized(ctx: &egui::Context) {
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+}
+
+/// Kritzel logo with the name at the left end of the bar. Returns its width and whether it was clicked.
+pub fn logo(ui: &egui::Ui, bar: Rect, th: &Theme, compact: bool) -> (f32, Option<BarAction>) {
+    let name = "Kritzel";
+    let text_w = if compact {
+        0.0
+    } else {
+        ui.painter()
+            .layout_no_wrap(name.into(), font(13.0, W::Semi), th.ink)
+            .size()
+            .x
+            + 8.0
+    };
+    let w = 12.0 + 18.0 + text_w + 10.0;
+    let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
+    let response = ui
+        .interact(rect, ui.scope_id().with("title_bar_logo"), Sense::click())
+        .on_hover_text(crate::i18n::t("Zur Bibliothek"));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::ZERO, th.hover());
+    }
+    let cy = rect.center().y;
+    crate::notebook_tabs::paint_notebook(ui.painter(), pos2(rect.left() + 21.0, cy), th.star);
+    if !compact {
+        ui.painter().text(
+            pos2(rect.left() + 38.0, cy),
+            Align2::LEFT_CENTER,
+            name,
+            font(13.0, W::Semi),
+            th.ink,
+        );
+    }
+    (w, response.clicked().then_some(BarAction::Home))
+}
+
+/// Minimize, maximize/restore and close at the right end of `bar`. Returns their left edge.
+pub fn caption_buttons(ui: &egui::Ui, bar: Rect, th: &Theme) -> f32 {
+    let ctx = ui.ctx();
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let left = bar.right() - CAPTIONS_W;
+    let glyph = th.ink;
+    let buttons: [(&str, &'static str); 3] = [
+        ("min", "Minimieren"),
+        (
+            "max",
+            if maximized {
+                "Wiederherstellen"
+            } else {
+                "Maximieren"
+            },
+        ),
+        ("close", "Schliessen"),
+    ];
+    for (i, (kind, tip)) in buttons.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(left + i as f32 * CAPTION_W, bar.top()),
+            vec2(CAPTION_W, bar.height()),
+        );
+        let response = ui
+            .interact(
+                rect,
+                ui.scope_id().with(("title_bar_caption", kind)),
+                Sense::click(),
+            )
+            .on_hover_text(crate::i18n::t(tip));
+        let hot = response.hovered() || response.is_pointer_button_down_on();
+        let close = kind == "close";
+        if hot {
+            let fill = if close { CLOSE_RED } else { th.hover() };
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
+        }
+        let color = if close && hot { Color32::WHITE } else { glyph };
+        paint_glyph(ui.painter(), rect.center(), kind, maximized, color);
+        if response.clicked() {
+            match kind {
+                "min" => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+                "max" => toggle_maximized(ctx),
+                _ => ctx.send_viewport_cmd(ViewportCommand::Close),
+            }
+        }
+    }
+    left
+}
+
+/// The glyphs of the window buttons in 10-point boxes, like the system's.
+fn paint_glyph(p: &egui::Painter, c: Pos2, kind: &str, maximized: bool, color: Color32) {
+    let stroke = Stroke::new(1.0, color);
+    let h = 5.0;
+    match kind {
+        "min" => {
+            p.line_segment([pos2(c.x - h, c.y), pos2(c.x + h, c.y)], stroke);
+        }
+        "max" if maximized => {
+            // Two overlapping windows: restore.
+            let back =
+                Rect::from_min_max(pos2(c.x - h + 2.0, c.y - h), pos2(c.x + h, c.y + h - 2.0));
+            let front =
+                Rect::from_min_max(pos2(c.x - h, c.y - h + 2.0), pos2(c.x + h - 2.0, c.y + h));
+            p.line_segment([back.left_top(), back.right_top()], stroke);
+            p.line_segment([back.right_top(), back.right_bottom()], stroke);
+            p.rect_stroke(
+                front,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        "max" => {
+            let r = Rect::from_center_size(c, vec2(2.0 * h, 2.0 * h));
+            p.rect_stroke(r, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+        }
+        _ => {
+            p.line_segment([pos2(c.x - h, c.y - h), pos2(c.x + h, c.y + h)], stroke);
+            p.line_segment([pos2(c.x - h, c.y + h), pos2(c.x + h, c.y - h)], stroke);
+        }
+    }
+}
+
+/// A simple title bar (library, classic view): logo on the left, window buttons on the right, the rest moves the
+/// window. `middle` draws into the space in between (e.g. the tabs of the classic view). Without `frame` (system
+/// title bar above it) only a row with logo and `middle`. Returns the body below.
+pub fn plain_bar(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    height: f32,
+    frame: bool,
+    middle: impl FnOnce(&mut egui::Ui, Rect),
+) -> (egui::Ui, Option<BarAction>) {
+    let rect = ui.max_rect();
+    let bar = Rect::from_min_size(rect.min, vec2(rect.width(), height));
+    ui.painter().rect_filled(bar, 0.0, th.head);
+    if frame {
+        drag_area(ui, bar);
+    }
+    let (logo_w, action) = logo(ui, bar, th, false);
+    let right = if frame {
+        caption_buttons(ui, bar, th)
+    } else {
+        bar.right()
+    };
+    let inner = Rect::from_min_max(
+        pos2(bar.left() + logo_w, bar.top()),
+        pos2(right, bar.bottom()),
+    );
+    if inner.width() > 0.0 {
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("title_bar_middle")
+                .max_rect(inner),
+        );
+        row.set_clip_rect(ui.clip_rect().intersect(inner));
+        middle(&mut row, inner);
+    }
+    let body = ui.new_child(egui::UiBuilder::new().id_salt("title_bar_body").max_rect(
+        Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max),
+    ));
+    (body, action)
+}
+
+/// Resize bands at the window edges (without a system frame the window has no other). Only when the window is
+/// neither maximized nor in fullscreen, and not while the pen is near: writing at the edge never resizes.
+pub fn resize_edges(ctx: &egui::Context, pen_near: bool) {
+    let (maximized, fullscreen, screen) = ctx.input(|i| {
+        (
+            i.viewport().maximized.unwrap_or(false),
+            i.viewport().fullscreen.unwrap_or(false),
+            i.viewport_rect(),
+        )
+    });
+    if maximized || fullscreen || pen_near {
+        return;
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let Some(direction) = edge_at(screen, pos) else {
+        return;
+    };
+    ctx.set_cursor_icon(cursor(direction));
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
+    }
+}
+
+/// Edge or corner under the pointer; the corners are a little larger to hit.
+fn edge_at(screen: Rect, pos: Pos2) -> Option<egui::ResizeDirection> {
+    use egui::ResizeDirection as D;
+    let corner = EDGE * 3.0;
+    let left = pos.x - screen.left() < EDGE;
+    let right = screen.right() - pos.x < EDGE;
+    let top = pos.y - screen.top() < EDGE;
+    let bottom = screen.bottom() - pos.y < EDGE;
+    let near_left = pos.x - screen.left() < corner;
+    let near_right = screen.right() - pos.x < corner;
+    let near_top = pos.y - screen.top() < corner;
+    let near_bottom = screen.bottom() - pos.y < corner;
+    Some(match () {
+        _ if (top && near_left) || (left && near_top) => D::NorthWest,
+        _ if (top && near_right) || (right && near_top) => D::NorthEast,
+        _ if (bottom && near_left) || (left && near_bottom) => D::SouthWest,
+        _ if (bottom && near_right) || (right && near_bottom) => D::SouthEast,
+        _ if top => D::North,
+        _ if bottom => D::South,
+        _ if left => D::West,
+        _ if right => D::East,
+        _ => return None,
+    })
+}
+
+fn cursor(direction: egui::ResizeDirection) -> egui::CursorIcon {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    match direction {
+        D::North => C::ResizeNorth,
+        D::South => C::ResizeSouth,
+        D::East => C::ResizeEast,
+        D::West => C::ResizeWest,
+        D::NorthEast => C::ResizeNorthEast,
+        D::NorthWest => C::ResizeNorthWest,
+        D::SouthEast => C::ResizeSouthEast,
+        D::SouthWest => C::ResizeSouthWest,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edges_and_corners_resize_in_the_right_direction() {
+        use egui::ResizeDirection as D;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        assert_eq!(edge_at(screen, pos2(500.0, 1.0)), Some(D::North));
+        assert_eq!(edge_at(screen, pos2(500.0, 698.0)), Some(D::South));
+        assert_eq!(edge_at(screen, pos2(1.0, 300.0)), Some(D::West));
+        assert_eq!(edge_at(screen, pos2(998.0, 300.0)), Some(D::East));
+        assert_eq!(edge_at(screen, pos2(2.0, 2.0)), Some(D::NorthWest));
+        // Corners are wider than the edge band.
+        assert_eq!(edge_at(screen, pos2(10.0, 1.0)), Some(D::NorthWest));
+        assert_eq!(edge_at(screen, pos2(996.0, 690.0)), Some(D::SouthEast));
+        // Inside nothing happens.
+        assert_eq!(edge_at(screen, pos2(500.0, 300.0)), None);
+        assert_eq!(edge_at(screen, pos2(6.0, 300.0)), None);
+    }
+}

@@ -6,6 +6,7 @@
 // UI drawing functions need many parameters; nested if-let stays more readable than let chains.
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
 
+mod classic_tabs;
 mod color_picker;
 #[cfg(target_os = "linux")]
 mod cursor_tip_linux;
@@ -84,6 +85,7 @@ mod settings_preview;
 mod settings_ui;
 mod text_render;
 mod theme;
+mod title_bar;
 #[cfg(not(target_arch = "wasm32"))]
 mod trace;
 #[cfg(target_arch = "wasm32")]
@@ -375,6 +377,8 @@ struct App {
     pending_extract: Option<(PathBuf, Vec<String>)>,
     /// Running file picker for "PDF öffnen …" (open PDF) in the library.
     pdf_import: Option<host::FilesPicker>,
+    /// Window currently has the system frame (`title_bar`); a change of the setting is passed to the window.
+    frame_decorated: bool,
     /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
     pdf_import_job:
         Option<std::sync::mpsc::Receiver<(Vec<library_notebooks::PreparedFile>, String)>>,
@@ -574,6 +578,7 @@ impl App {
     }
 
     fn build(mut cfg: Config, pen: PenInput, arg: Option<PathBuf>) -> Self {
+        let frame_decorated = !title_bar::custom_frame(&cfg.settings);
         // Tests run in parallel and read German texts: there only an explicitly chosen language applies.
         if !cfg!(test) || !cfg.settings.language.is_empty() {
             i18n::set(i18n::from_setting(&cfg.settings.language));
@@ -641,6 +646,7 @@ impl App {
             quick_leave: None,
             pending_extract: None,
             pdf_import: None,
+            frame_decorated,
             pdf_import_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             archive_export: None,
@@ -683,6 +689,7 @@ impl App {
             trace: trace::Trace::from_env(),
         };
         app.refresh_library_location();
+        app.prune_classic_tabs();
         if let Some(f) = open_file {
             app.open(&f);
         }
@@ -843,6 +850,12 @@ impl App {
     #[cfg(test)]
     pub(crate) fn open_wait(&mut self, path: &Path) {
         self.open(path);
+        self.poll_opening_wait();
+    }
+
+    /// For tests: wait for a notebook being opened (e.g. by closing a tab) and take it over.
+    #[cfg(test)]
+    pub(crate) fn poll_opening_wait(&mut self) {
         if let Some(opening) = &mut self.opening
             && let Ok(result) = opening.rx.recv()
         {
@@ -870,9 +883,10 @@ impl App {
         };
         let path = opening.path.clone();
         self.opening = None;
+        // Switching directly from one notebook to another (OneNote tabs, classic tabs): the left one keeps saving in
+        // the background.
         if let Ok(f) = &result
             && !f.meta.pages.is_empty()
-            && self.cfg.settings.one_note_layout
             && let Some(mut current) = self.editor.take()
         {
             current.release_pen_hold();
@@ -900,11 +914,13 @@ impl App {
                         "{refreshed} verknüpfte Tabelle(n) aus ihren Dateien aktualisiert."
                     ));
                 }
-                if self.cfg.settings.one_note_layout {
-                    if let Some(view) = self.notebook_tabs.view(self.lib.data_dir(), path) {
-                        ed.restore_notebook_view(view);
-                    }
-                    self.notebook_tabs.remember(self.lib.data_dir(), &ed);
+                // Page and view of a notebook come back when returning to its tab, in both views.
+                if let Some(view) = self.notebook_tabs.view(self.lib.data_dir(), path) {
+                    ed.restore_notebook_view(view);
+                }
+                self.notebook_tabs.remember(self.lib.data_dir(), &ed);
+                if !self.cfg.settings.one_note_layout {
+                    self.classic_tab_opened(path);
                 }
                 // "Zuletzt geöffnet" (recently opened) on this device (the new app does not write `opened` into the
                 // notebook, see
@@ -1713,6 +1729,28 @@ impl eframe::App for App {
         {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
             &mut tabbed_body
+        } else if title_bar::shown(&ctx, &self.cfg.settings) || self.classic_tab_row(&ctx) {
+            // Own window frame: library and classic view get the title bar with logo and window buttons too; the
+            // classic view shows its tabs there. With the system frame the classic tabs get their own row.
+            let frame = title_bar::shown(&ctx, &self.cfg.settings);
+            let classic = !self.cfg.settings.one_note_layout;
+            let mut tab_action = None;
+            let (body, action) =
+                title_bar::plain_bar(ui, &th, notebook_tabs::HEAD_HEIGHT, frame, |row, rect| {
+                    if classic {
+                        tab_action = self.classic_tab_strip(row, rect, &th);
+                    }
+                });
+            tabbed_body = body;
+            if action == Some(title_bar::BarAction::Home) {
+                self.go_home();
+            }
+            if let Some(tab_action) =
+                tab_action.filter(|_| !self.editor.as_ref().is_some_and(Editor::drawing))
+            {
+                self.apply_classic_tab_action(tab_action);
+            }
+            &mut tabbed_body
         } else {
             ui
         };
@@ -2361,6 +2399,15 @@ impl eframe::App for App {
         self.locations_ui(&ctx, &th);
         #[cfg(target_arch = "wasm32")]
         crate::web::end_frame(self);
+        if title_bar::shown(&ctx, &self.cfg.settings) {
+            title_bar::resize_edges(&ctx, pen.near);
+        }
+        // "Systemrahmen verwenden" (use system frame) applies immediately.
+        let decorated = !title_bar::custom_frame(&self.cfg.settings);
+        if cfg!(any(windows, target_os = "linux")) && self.frame_decorated != decorated {
+            self.frame_decorated = decorated;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(decorated));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let busy = pen.near
@@ -2814,6 +2861,8 @@ pub fn run_native() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Kritzel")
+            // Own title bar with the tabs (`title_bar`), unless "Systemrahmen verwenden" is on.
+            .with_decorations(!title_bar::custom_frame(&Config::load().settings))
             .with_fullscreen(start_fullscreen)
             .with_app_id("ch.kritzel.desktop")
             .with_icon(

@@ -105,6 +105,7 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 
 | Topic | PC and browser | New Android app | Code |
 |---|---|---|---|
+| Title bar and classic tabs | Own title bar with logo, tabs and window buttons (`title_bar.rs`); classic view with tabs of the opened notebooks (`classic_tabs.rs`); "Systemrahmen verwenden" for the system frame | No window frame: no title bar, no window buttons; the classic view has no tabs yet (tablet layout to be adapted). Browser: like the tablet for now | `title_bar.rs` (`custom_frame`), `classic_tabs.rs` (`classic_tab_row`) |
 | Import from other apps ("Andere Dateitypen importieren") | Submenu that opens on hover, with OneNote and Goodnotes | The row unfolds the importers below it (48 dp rows), because a hover submenu cannot be reached by touch | `library.rs` (`OtherImport`, `fab_row`) |
 | Import OneNote | PC: choose sections or whole folders, also by dragging in; target a subject's library or "Als Dateien in einen Ordner" (as files into a folder); import on a background thread. Browser: only single `.one` files (no folders), the import runs in the foreground. | Only "Abschnitte wählen …" (choose sections; one file per choice, no folder choice without the Storage Access Framework); dialog via `material::modal` with large targets, the back button closes it. | `onenote_import.rs` (`cfg!(any(target_arch = "wasm32", target_os = "android"))`) |
 
