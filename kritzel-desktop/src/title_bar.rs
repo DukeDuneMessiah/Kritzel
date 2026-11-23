@@ -81,7 +81,19 @@ pub fn logo(ui: &egui::Ui, bar: Rect, th: &Theme, compact: bool) -> (f32, Option
             .rect_filled(rect, CornerRadius::ZERO, th.hover());
     }
     let cy = rect.center().y;
-    crate::notebook_tabs::paint_notebook(ui.painter(), pos2(rect.left() + 21.0, cy), th.star);
+    let at = pos2(rect.left() + 21.0, cy);
+    match app_icon(ui.ctx()) {
+        Some(icon) => {
+            let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+            ui.painter().image(
+                icon,
+                Rect::from_center_size(at, vec2(20.0, 20.0)),
+                uv,
+                Color32::WHITE,
+            );
+        }
+        None => crate::notebook_tabs::paint_notebook(ui.painter(), at, th.star),
+    }
     if !compact {
         ui.painter().text(
             pos2(rect.left() + 38.0, cy),
@@ -92,6 +104,30 @@ pub fn logo(ui: &egui::Ui, bar: Rect, th: &Theme, compact: bool) -> (f32, Option
         );
     }
     (w, response.clicked().then_some(BarAction::Home))
+}
+
+/// The app icon (`assets/icon.png`, the same as the window and start menu icon) as a small texture: decoded and
+/// uploaded once on the first frame, then reused. `None` if it cannot be read (the drawn notebook stands in).
+fn app_icon(ctx: &egui::Context) -> Option<egui::TextureId> {
+    let id = egui::Id::unique("kritzel_app_icon");
+    if let Some(icon) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
+        return icon.map(|t| t.id());
+    }
+    // 48 pixels: sharp at 20 points also on screens with 2x scaling.
+    let icon = image::load_from_memory_with_format(
+        include_bytes!("../assets/icon.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()
+    .map(|image| {
+        let image = image
+            .resize_exact(48, 48, image::imageops::FilterType::Lanczos3)
+            .to_rgba8();
+        let pixels = egui::ColorImage::from_rgba_unmultiplied([48, 48], image.as_raw());
+        ctx.load_texture("kritzel_app_icon", pixels, egui::TextureOptions::LINEAR)
+    });
+    ctx.data_mut(|d| d.insert_temp(id, icon.clone()));
+    icon.map(|t| t.id())
 }
 
 /// Minimize, maximize/restore and close at the right end of `bar`. Returns their left edge.
