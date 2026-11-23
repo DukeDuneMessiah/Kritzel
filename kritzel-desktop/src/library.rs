@@ -147,8 +147,8 @@ pub enum Action {
     Selection(SelectionAction),
     /// Choose a PDF and create it as a new notebook in the current level (Android "PDF öffnen …", open PDF).
     ImportPdf,
-    /// "OneNote importieren" (import OneNote) dialog (sections, notebooks, folders).
-    ImportOneNote,
+    /// Import from another app ("Andere Dateitypen importieren", import other file types).
+    ImportOther(OtherImport),
     NewNote(Option<bool>),
     /// New notebook with template picker ("Neues Notizbuch" dialog, the default on the tablet).
     NewNoteChooser,
@@ -1463,9 +1463,23 @@ impl Library {
                     act = Some(Action::ImportPdf);
                     ui.close();
                 }
-                if fab_row(ui, icons, th, "lib_folder", "OneNote importieren …").clicked() {
-                    act = Some(Action::ImportOneNote);
-                    ui.close();
+                // Submenus open on hover; on the tablet the row unfolds the importers below it instead.
+                let open_id = egui::Id::unique("fab-other-imports");
+                let open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+                if fab_row(ui, icons, th, "lib_folder", OTHER_IMPORTS).clicked() {
+                    ui.data_mut(|d| d.insert_temp(open_id, !open));
+                }
+                if open {
+                    for kind in OtherImport::ALL {
+                        ui.horizontal(|ui| {
+                            ui.add_space(24.0);
+                            if fab_row(ui, icons, th, kind.icon(), kind.label()).clicked() {
+                                act = Some(Action::ImportOther(kind));
+                                ui.data_mut(|d| d.insert_temp(open_id, false));
+                                ui.close();
+                            }
+                        });
+                    }
                 }
                 if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
                     let label = if self.folder.is_empty() {
@@ -1509,15 +1523,8 @@ impl Library {
                 act = Some(Action::ImportPdf);
                 ui.close();
             }
-            if ui
-                .button(crate::i18n::t("OneNote importieren …"))
-                .on_hover_text(crate::i18n::t(
-                    "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
-                ))
-                .clicked()
-            {
-                act = Some(Action::ImportOneNote);
-                ui.close();
+            if let Some(kind) = other_imports_menu(ui) {
+                act = Some(Action::ImportOther(kind));
             }
             if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
                 ui.separator();
@@ -3882,6 +3889,65 @@ mod trash_tests {
 }
 
 /// Row of the "Neu" menu like the legacy Android app's `DropdownMenuItem`: icon (24 dp), text 17 sp, 48 dp high.
+/// Importers for files from other apps, shown together as "Andere Dateitypen importieren" (import other file types)
+/// in the library's "Neu" (new) menu and in the subject menu of the header bar. A new format (e.g. Xournal++) gets a
+/// variant here and then appears in every import menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtherImport {
+    OneNote,
+    /// For now the editable PDF export of Goodnotes (handwriting as ink annotations, `kritzel_core::pdf_ink`).
+    Goodnotes,
+}
+
+pub const OTHER_IMPORTS: &str = "Andere Dateitypen importieren";
+
+impl OtherImport {
+    pub const ALL: [Self; 2] = [Self::OneNote, Self::Goodnotes];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OneNote => "OneNote importieren …",
+            Self::Goodnotes => "Goodnotes importieren …",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::OneNote => {
+                "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen"
+            }
+            Self::Goodnotes => {
+                "Als PDF exportierte Goodnotes-Notizbücher übernehmen; die Handschrift wird editierbar"
+            }
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::OneNote => "lib_folder",
+            Self::Goodnotes => "a_pictureAsPdf",
+        }
+    }
+}
+
+/// Submenu "Andere Dateitypen importieren" with all importers; returns the chosen one.
+pub fn other_imports_menu(ui: &mut Ui) -> Option<OtherImport> {
+    let mut chosen = None;
+    ui.menu_button(crate::i18n::t(OTHER_IMPORTS), |ui| {
+        for kind in OtherImport::ALL {
+            if ui
+                .button(crate::i18n::t(kind.label()))
+                .on_hover_text(crate::i18n::t(kind.hint()))
+                .clicked()
+            {
+                chosen = Some(kind);
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
 fn fab_row(
     ui: &mut Ui,
     icons: &mut Icons,

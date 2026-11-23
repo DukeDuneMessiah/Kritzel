@@ -181,7 +181,7 @@ enum HeadAction {
     NewNote(Option<bool>),
     NewGroup,
     ImportPdf,
-    ImportOneNote,
+    ImportOther(crate::library::OtherImport),
     QuickNote,
     Ribbon(Ribbon),
     #[cfg(not(target_arch = "wasm32"))]
@@ -345,7 +345,10 @@ impl App {
                 let ctx = ui.ctx().clone();
                 self.start_pdf_import(&ctx);
             }
-            Some(HeadAction::ImportOneNote) => self.open_onenote_import(),
+            Some(HeadAction::ImportOther(kind)) => {
+                let ctx = ui.ctx().clone();
+                self.start_other_import(kind, &ctx);
+            }
             Some(HeadAction::NewGroup) => {
                 let parent = self.tab_group.clone();
                 self.open_folder_dialog(&parent, true);
@@ -741,9 +744,8 @@ impl App {
                 act = Some(HeadAction::ImportPdf);
                 ui.close();
             }
-            if ui.button(crate::i18n::t("OneNote importieren …")).clicked() {
-                act = Some(HeadAction::ImportOneNote);
-                ui.close();
+            if let Some(kind) = crate::library::other_imports_menu(ui) {
+                act = Some(HeadAction::ImportOther(kind));
             }
             if ui.button(crate::i18n::t("Neue Gruppe …")).clicked() {
                 act = Some(HeadAction::NewGroup);

@@ -2274,7 +2274,7 @@ impl eframe::App for App {
                 }
                 Some(Action::Selection(action)) => self.selection_action(action),
                 Some(Action::ImportPdf) => self.start_pdf_import(&ctx),
-                Some(Action::ImportOneNote) => self.open_onenote_import(),
+                Some(Action::ImportOther(kind)) => self.start_other_import(kind, &ctx),
                 Some(Action::NewFolder) => {
                     let parent = self.lib.current_folder().to_string();
                     self.open_folder_dialog(&parent, false);

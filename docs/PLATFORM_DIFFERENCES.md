@@ -105,6 +105,7 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 
 | Topic | PC and browser | New Android app | Code |
 |---|---|---|---|
+| Import from other apps ("Andere Dateitypen importieren") | Submenu that opens on hover, with OneNote and Goodnotes | The row unfolds the importers below it (48 dp rows), because a hover submenu cannot be reached by touch | `library.rs` (`OtherImport`, `fab_row`) |
 | Import OneNote | PC: choose sections or whole folders, also by dragging in; target a subject's library or "Als Dateien in einen Ordner" (as files into a folder); import on a background thread. Browser: only single `.one` files (no folders), the import runs in the foreground. | Only "Abschnitte wählen …" (choose sections; one file per choice, no folder choice without the Storage Access Framework); dialog via `material::modal` with large targets, the back button closes it. | `onenote_import.rs` (`cfg!(any(target_arch = "wasm32", target_os = "android"))`) |
 
 ### Addendum 2026-11-14

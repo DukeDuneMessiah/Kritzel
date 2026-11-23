@@ -274,14 +274,112 @@ pub fn pdf_notebook(
     if !valid_archive_id(&id) {
         return Err("Ungültige Heftkennung.".into());
     }
-    let taken = crate::pdf_ink::take_over(bytes)?;
-    let mut file = pdf_background_notebook(id, title, now, taken.pdf)?;
-    for (index, strokes) in taken.pages.into_iter().enumerate() {
+    let crate::pdf_ink::TakenOver { pdf, pages } = crate::pdf_ink::take_over(bytes)?;
+    let pdf = std::sync::Arc::new(pdf);
+    let sizes = crate::pdf::page_sizes(pdf.clone())?;
+    let pdf = std::sync::Arc::unwrap_or_clone(pdf);
+    if is_canvas_export(&sizes) {
+        return canvas_notebook(id, title, now, pdf, pages);
+    }
+    let mut file = pdf_background_notebook(id, title, now, pdf)?;
+    for (index, strokes) in pages.into_iter().enumerate() {
         if let Some(page) = file.pages.get_mut(&format!("p{index}")) {
             page.elements
                 .extend(strokes.into_iter().map(Element::Stroke));
         }
     }
+    Ok(file)
+}
+
+/// Paper formats in points (portrait), from A6 to A0 plus the US formats. A page of these sizes stays a page.
+const PAPER: [(f64, f64); 10] = [
+    (298.0, 420.0),
+    (420.0, 595.0),
+    (595.0, 842.0),
+    (842.0, 1191.0),
+    (1191.0, 1684.0),
+    (1684.0, 2384.0),
+    (2384.0, 3370.0),
+    (612.0, 792.0),
+    (612.0, 1008.0),
+    (792.0, 1224.0),
+];
+
+/// Long edge in pixels of the background image of a canvas export (the PDF renderer's limit).
+#[cfg(feature = "pdf")]
+const CANVAS_EXPORT_EDGE: u16 = 4096;
+
+/// Longest side above which a single page counts as a canvas: clearly larger than A3 (1191 pt).
+const CANVAS_EDGE: f64 = 1430.0;
+
+/// Whether a PDF is the export of an endless canvas (Goodnotes "Infinite Space", whiteboards): exactly one page that
+/// is clearly larger than A3 and matches no paper format. Goodnotes exports such a canvas as one page cropped to
+/// what was written on it (e.g. 3052 × 2597 pt).
+pub fn is_canvas_export(sizes: &[(f64, f64)]) -> bool {
+    let [(w, h)] = *sizes else {
+        return false;
+    };
+    let (short, long) = (w.min(h), w.max(h));
+    long > CANVAS_EDGE
+        && !PAPER
+            .iter()
+            .any(|&(pw, ph)| (short - pw).abs() < 3.0 && (long - ph).abs() < 3.0)
+}
+
+/// Endless notebook from a canvas export: the PDF page as a locked background image at the origin (like OneNote
+/// printouts, with `src`/`idx` so PDF text and sharp redrawing find the source), the taken-over handwriting on top.
+#[cfg(feature = "pdf")]
+fn canvas_notebook(
+    id: String,
+    title: String,
+    now: i64,
+    pdf: Vec<u8>,
+    strokes: Vec<Vec<crate::model::Stroke>>,
+) -> Result<KritzelFile, String> {
+    let mut file = KritzelFile::new(crate::model::DocMeta {
+        id,
+        title,
+        folder: String::new(),
+        created: now,
+        modified: now,
+        sources: vec![],
+        pages: vec![crate::endless::new_page("p1".into())],
+        extra: [("version".into(), 1.into())].into_iter().collect(),
+    });
+    // Blank paper: the exported page brings its own background.
+    file.meta.pages[0].tpl = "BLANK".into();
+    let mut endless = crate::endless::EndlessData::default();
+    endless.set_config(
+        "p1",
+        crate::endless::Config {
+            bg: "BLANK".into(),
+            ..Default::default()
+        },
+    )?;
+    file.set_entry("endless.json", endless.write()?);
+    // Sharper than ordinary PDF pages on the canvas (`CANVAS_PDF_EDGE`): such a page is several A4 pages large, and
+    // the canvas only redraws paper PDF pages sharply when zooming. The renderer's limit is 4096 pixels.
+    let pdf = std::sync::Arc::new(pdf);
+    let (w, h) = crate::pdf::page_sizes(pdf.clone())?[0];
+    let edge = (w.max(h) * 2.0).clamp(CANVAS_PDF_EDGE as f64, CANVAS_EXPORT_EDGE as f64) as u16;
+    let raster = crate::pdf::render_page(pdf.clone(), 0, edge)?;
+    let image = PageImage {
+        w,
+        h,
+        png: crate::pdf::raster_png(&raster)?,
+    };
+    drop(raster);
+    let pdf = std::sync::Arc::unwrap_or_clone(pdf);
+    place_pdf_images(&mut file, "p1", "pdf", pdf, vec![image], (0.0, 0.0), 0.0)?;
+    let page = file.pages.get_mut("p1").ok_or("Seite nicht gefunden.")?;
+    for element in &mut page.elements {
+        if let Element::Image(image) = element {
+            image.lk = Some(true);
+        }
+    }
+    let strokes = strokes.into_iter().next().unwrap_or_default();
+    page.elements
+        .extend(strokes.into_iter().map(Element::Stroke));
     Ok(file)
 }
 

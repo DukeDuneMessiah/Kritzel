@@ -34,8 +34,13 @@ fn stream(dict: &str, data: &str) -> String {
 /// 5 = cyan highlighter (transparency only in the appearance, like Goodnotes) with two strokes
 /// 6 = hidden ink, 7 = foreign note; plus a black ink dictionary written directly into `/Annots` (like PDFium).
 fn sample(rotate: i32, trailer_extra: &str) -> Vec<u8> {
+    sample_sized(rotate, trailer_extra, (200.0, 300.0))
+}
+
+/// [`sample`] on a page of another size (the ink stays in the lower left corner).
+fn sample_sized(rotate: i32, trailer_extra: &str, (w, h): (f64, f64)) -> Vec<u8> {
     let page = format!(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Rotate {rotate} /Contents 3 0 R \
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {rotate} /Contents 3 0 R \
          /Annots [4 0 R 5 0 R 6 0 R 7 0 R << /Type /Annot /Subtype /Ink /Rect [0 0 10 10] \
          /InkList [[1 1 9 9]] /C [0 0 0] >>] >>"
     );
@@ -282,4 +287,64 @@ fn the_sample_export_becomes_ten_editable_strokes_and_keeps_the_note() {
     let wave = &taken.pages[0][0];
     let (x, y) = (wave.p[30] as usize, wave.p[31] as usize);
     assert!(!(x - 1..=x + 1).any(|x| (y - 1..=y + 1).any(|y| dark(x, y))));
+}
+
+#[test]
+fn only_a_single_page_far_beyond_a3_and_no_paper_format_counts_as_a_canvas() {
+    use crate::assets::is_canvas_export;
+    // Goodnotes "Infinite Space" export.
+    assert!(is_canvas_export(&[(3052.0, 2597.0)]));
+    assert!(is_canvas_export(&[(1500.0, 1500.0)]));
+    // Paper stays paper, also large formats and landscape.
+    for size in [
+        (595.0, 842.0),
+        (842.0, 595.0),
+        (842.0, 1191.0),
+        (1191.0, 1684.0),
+        (2384.0, 3370.0),
+        (612.0, 792.0),
+    ] {
+        assert!(!is_canvas_export(&[size]), "{size:?}");
+    }
+    // Small odd sizes (slides, scans) and several pages stay pages.
+    assert!(!is_canvas_export(&[(720.0, 405.0)]));
+    assert!(!is_canvas_export(&[(3052.0, 2597.0), (3052.0, 2597.0)]));
+}
+
+#[test]
+fn a_canvas_export_becomes_an_endless_notebook_with_the_page_as_locked_background() {
+    let pdf = sample_sized(0, "", (3000.0, 2500.0));
+    let file = crate::assets::pdf_notebook("n1".into(), "Tafel".into(), 1, pdf).unwrap();
+    assert!(
+        crate::endless::single_canvas(&file.meta),
+        "one endless page"
+    );
+    let page = &file.meta.pages[0];
+    assert_eq!(page.tpl, "BLANK");
+    let elements = &file.pages[&page.id].elements;
+    // Background first, then the four strokes on top.
+    let Element::Image(background) = &elements[0] else {
+        panic!("background image first");
+    };
+    assert_eq!(
+        (background.x, background.y, background.w, background.h),
+        (0.0, 0.0, 3000.0, 2500.0)
+    );
+    assert_eq!(background.lk, Some(true));
+    assert_eq!(background.extra["src"], "pdf");
+    assert_eq!(background.extra["idx"], 0);
+    assert_eq!(elements.len(), 5);
+    let Element::Stroke(pen) = &elements[1] else {
+        panic!("stroke");
+    };
+    // User y = 280 on a 2500 pt high page lies at 2220 from the top.
+    assert_eq!(&pen.p[..2], &[20.0, 2220.0]);
+    // The background PDF no longer draws the ink, and everything survives saving.
+    let reopened = crate::KritzelFile::read(&file.write().unwrap()).unwrap();
+    assert_eq!(reopened.pages[&page.id].elements.len(), 5);
+    assert_eq!(
+        remaining_annots(reopened.entry("sources/pdf.pdf").unwrap()),
+        ["6 R", "7 R"]
+    );
+    assert!(reopened.entry("endless.json").is_some());
 }

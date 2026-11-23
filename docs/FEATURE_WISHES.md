@@ -223,6 +223,21 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   (undo), and a cancel of a finger or of the pen threw away a running pen stroke. Now a tap requires an unmoved view and
   fingers lifted together, a foreign cancel leaves the pen stroke alone, and a cancelled pen stroke is kept.
 
+## User wishes of 2026-11-23
+
+- **Goodnotes import** (F15): editable Goodnotes PDF exports keep their handwriting as editable strokes (core `pdf_ink`:
+  `/Ink` annotations become strokes and leave the background PDF; also Acrobat/PDFium exports). Entry "Goodnotes
+  importieren …"; reading `.goodnotes` files directly (zip with protobuf, LZ4-compressed points) is the next step.
+- **Goodnotes "Infinite Space" becomes an endless notebook**: Goodnotes exports it as one page cropped to the written
+  area (e.g. 3052 × 2597 pt). A single page clearly larger than A3 that matches no paper format
+  (`assets::is_canvas_export`) is imported as an endless canvas with the page as a locked background image (4096 px, so
+  pasted pictures stay sharp) and the handwriting on top.
+- **Imports from other apps in one submenu**: "Andere Dateitypen importieren" (import other file types) holds "OneNote
+  importieren …" and "Goodnotes importieren …", in the library's "Neu" menu and the subject menu of the header bar
+  (`library::OtherImport`). Later formats from other apps join there, e.g. Xournal++ (`.xopp`).
+- **Bug: a starred pen jumped back after dragging it with pen or finger.** The pen release ends the pointer in the same
+  frame; the drop now uses the gap the marker showed last.
+
 ## Corrections and limits from the feedback
 
 - Early suggestions with horizontal pen scrolling or restoring old shape styles are obsolete.

@@ -239,8 +239,14 @@ fn invert(m: [f64; 6]) -> [f64; 6] {
 /// notebook `claude/beispiele/pdf-handschrift/`.
 #[cfg(any(test, feature = "test-data"))]
 pub fn sample_pdf() -> Vec<u8> {
+    sample_pdf_sized(595.0, 842.0)
+}
+
+/// [`sample_pdf`] on a page of `w` × `h` points; a large one stands for a Goodnotes "Infinite Space" export (one page
+/// cropped to the written area), which the import turns into an endless notebook.
+#[cfg(any(test, feature = "test-data"))]
+pub fn sample_pdf_sized(w: f64, h: f64) -> Vec<u8> {
     use std::fmt::Write as _;
-    let (w, h) = (595.0, 842.0);
     let text = "BT /F1 20 Tf 60 770 Td (Aufgabe 1) Tj ET \
                 BT /F1 12 Tf 60 740 Td (Skizziere das Signal x\\(t\\) = sin\\(t\\) und markiere die Nullstellen.) Tj ET \
                 0.6 G 0.5 w 60 620 m 535 620 l S 60 520 m 60 720 l S";

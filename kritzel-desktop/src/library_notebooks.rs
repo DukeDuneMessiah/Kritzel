@@ -317,16 +317,39 @@ impl App {
     /// possible. Starts in the folder of the last selection; without a remembered (or no longer existing) folder the
     /// system chooses.
     pub(super) fn start_pdf_import(&mut self, ctx: &egui::Context) {
+        self.pick_for_import(
+            ctx,
+            "PDF oder Heft (.kritzel) öffnen",
+            ("PDF oder Kritzel-Heft", &["pdf", "kritzel"]),
+        );
+    }
+
+    /// "Andere Dateitypen importieren" (import other file types): start the chosen importer.
+    pub(super) fn start_other_import(&mut self, kind: library::OtherImport, ctx: &egui::Context) {
+        match kind {
+            library::OtherImport::OneNote => self.open_onenote_import(),
+            // Goodnotes exports its notebooks as PDF ("Exportieren › PDF", with editable annotations); the PDF import
+            // turns their handwriting into strokes (`kritzel_core::pdf_ink`). `.goodnotes` files will follow.
+            library::OtherImport::Goodnotes => self.pick_for_import(
+                ctx,
+                "Goodnotes importieren",
+                ("Goodnotes-Export (PDF)", &["pdf"]),
+            ),
+        }
+    }
+
+    /// File picker whose files the library import takes over ([`Self::poll_pdf_import`]).
+    fn pick_for_import(
+        &mut self,
+        ctx: &egui::Context,
+        title: &'static str,
+        filter: (&'static str, &'static [&'static str]),
+    ) {
         if self.pdf_import.is_some() || self.pdf_import_job.is_some() {
             return;
         }
         let directory = self.cfg.last_import_dir.clone().filter(|dir| dir.is_dir());
-        self.pdf_import = Some(host::pick_files(
-            ctx,
-            "PDF oder Heft (.kritzel) öffnen",
-            ("PDF oder Kritzel-Heft", &["pdf", "kritzel"]),
-            directory,
-        ));
+        self.pdf_import = Some(host::pick_files(ctx, title, filter, directory));
     }
 
     /// Create notebooks from the chosen PDFs (core `assets::pdf_notebook`). One file opens immediately, several end up
@@ -863,6 +886,18 @@ mod tests {
         )
         .unwrap();
         host::save_notebook(&file, &dir.join("Beispiel PDF-Handschrift.kritzel")).unwrap();
+        // A canvas export (one large page, like Goodnotes "Infinite Space") becomes an endless notebook.
+        let canvas = kritzel_core::pdf_ink::sample_pdf_sized(2400.0, 1800.0);
+        std::fs::write(dir.join("Beispiel Unendliche Fläche.pdf"), &canvas).unwrap();
+        let file = kritzel_core::assets::pdf_notebook(
+            "beispiel-unendliche-flaeche".into(),
+            "Beispiel Unendliche Fläche".into(),
+            now_ms(),
+            canvas,
+        )
+        .unwrap();
+        assert!(kritzel_core::endless::single_canvas(&file.meta));
+        host::save_notebook(&file, &dir.join("Beispiel Unendliche Fläche.kritzel")).unwrap();
     }
 
     #[test]
