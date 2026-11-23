@@ -70,7 +70,7 @@ public class QuickNoteWidgetProvider extends AppWidgetProvider {
         v.setTextViewText(id(context, "q_sub"), de ? "Tippen und losschreiben" : "Tap and start writing");
         v.setViewVisibility(id(context, "q_sub"), small ? 8 : 0);
         v.setInt(id(context, "q_btn_bg"), "setColorFilter", accent);
-        v.setTextColor(id(context, "q_btn_plus"), light ? 0xFF2A1F18 : 0xFFF6EDE2);
+        v.setInt(id(context, "q_btn_plus"), "setColorFilter", light ? 0xFF2A1F18 : 0xFFF6EDE2);
         v.setInt(id(context, "q_line_a"), "setColorFilter", accent);
         v.setInt(id(context, "q_line_b"), "setColorFilter", accent);
         // The whole widget is the button.

@@ -70,15 +70,12 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:src="@drawable/widget_circle_soft" />
-            <TextView
+            <ImageView
                 android:id="@+id/w_plus"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:text="+"
-                android:textColor="#F6EDE2"
-                android:textSize="24sp"
-                android:textStyle="bold" />
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:src="@drawable/widget_plus" />
         </FrameLayout>
     </LinearLayout>
 

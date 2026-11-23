@@ -160,7 +160,7 @@ public class RecentWidgetProvider extends AppWidgetProvider {
         v.setTextViewText(res(context, "s_title", "id"), german() ? "Zuletzt" : "Recent");
         v.setViewVisibility(res(context, "s_title", "id"), narrow ? 8 : 0);
         v.setInt(res(context, "s_plus_bg", "id"), "setColorFilter", accent);
-        v.setTextColor(res(context, "s_plus", "id"), light ? 0xFF2A1F18 : 0xFFF6EDE2);
+        v.setInt(res(context, "s_plus", "id"), "setColorFilter", light ? 0xFF2A1F18 : 0xFFF6EDE2);
         v.setViewVisibility(res(context, "s_plus_box", "id"), plus ? 0 : 8);
         v.setOnClickPendingIntent(res(context, "s_plus_box", "id"), open(context, 1, "new_notebook", "1"));
         v.setOnClickPendingIntent(res(context, "s_title", "id"), open(context, 3, "show_library", "1"));
@@ -224,7 +224,7 @@ public class RecentWidgetProvider extends AppWidgetProvider {
 
         // Buttons: round "+" in the accent color, round refresh on a faint accent background.
         v.setInt(res(context, "w_plus_bg", "id"), "setColorFilter", accent);
-        v.setTextColor(res(context, "w_plus", "id"), light ? onAccent : 0xFFF6EDE2);
+        v.setInt(res(context, "w_plus", "id"), "setColorFilter", light ? onAccent : 0xFFF6EDE2);
         v.setInt(res(context, "w_refresh_bg", "id"), "setColorFilter", accent);
         v.setTextColor(res(context, "w_refresh", "id"), accent);
         v.setViewVisibility(res(context, "w_plus_box", "id"), plus ? 0 : 8);
