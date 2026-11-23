@@ -2007,7 +2007,10 @@ impl Editor {
                         .iter()
                         .enumerate()
                     {
-                        if ui.selectable_label(dash == k as i64, *name).clicked() {
+                        if ui
+                            .selectable_label(dash == k as i64, crate::i18n::t(name))
+                            .clicked()
+                        {
                             dash = k as i64;
                         }
                     }

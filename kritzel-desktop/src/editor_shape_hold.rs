@@ -156,10 +156,11 @@ impl Editor {
             .order(egui::Order::Foreground)
             .fixed_pos(pos2(rect.center().x - 80.0, rect.bottom() - height - 24.0))
             .show(ui.ctx(), |ui| {
-                let button =
-                    egui::Button::new(egui::RichText::new("↶ Handschrift behalten").size(14.0))
-                        .min_size(vec2(160.0, height))
-                        .corner_radius(height / 2.0);
+                let button = egui::Button::new(
+                    egui::RichText::new(crate::i18n::t("↶ Handschrift behalten")).size(14.0),
+                )
+                .min_size(vec2(160.0, height))
+                .corner_radius(height / 2.0);
                 clicked = ui.add(button).clicked();
             });
         if clicked {
