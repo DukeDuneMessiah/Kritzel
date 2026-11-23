@@ -1309,6 +1309,41 @@ fn render_section(
                     Some("Eine eigene Belegung der Seitentaste oben hat Vorrang."),
                 );
             });
+            // Screen clip from other programs (`screen_clip.rs`), only on the PC.
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            card(ui, "Bildschirmausschnitt", th, result, |c| {
+                #[cfg(windows)]
+                {
+                    c.switch(
+                        &mut s.screen_clip_hotkey,
+                        "Kurzbefehl Strg+Alt+K",
+                        Some(
+                            "Startet einen Bildschirmausschnitt aus jedem Programm, solange Kritzel läuft. Rahmen mit dem Stift ziehen; der Ausschnitt kommt so gross wie am Bildschirm ins offene Heft.",
+                        ),
+                    );
+                    c.row(
+                        "Mit der Stifttaste",
+                        Some(
+                            "Eine Seitentaste oben auf „Ausschnitt“ oder „Bildschirmausschnitt“ legen: Ist ein anderes Programm vorne, macht sie einen Bildschirmausschnitt (Wacom-Stifte).",
+                        ),
+                        |_| {},
+                    );
+                }
+                let exe = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "kritzel-desktop".into());
+                c.row(
+                    "Befehl für Kurzbefehl oder Stifttaste",
+                    Some(
+                        "Diesen Befehl einem Kurzbefehl des Systems oder einer Stifttaste im Treiber geben (KDE: Systemeinstellungen › Kurzbefehle). Ein laufendes Kritzel übernimmt ihn.",
+                    ),
+                    |ui| {
+                        if ui.button(crate::i18n::t("Befehl kopieren")).clicked() {
+                            ui.ctx().copy_text(format!("\"{exe}\" --screen-clip"));
+                        }
+                    },
+                );
+            });
             let (mut look_import, mut look_export, mut look_error) = (false, None, None);
             card(ui, "Stiftlooks teilen", th, result, |c| {
                 let (mut import, mut export) = (false, false);

@@ -503,16 +503,33 @@ impl Editor {
         painter.circle_filled(point(270.0, 0.0), 8.0, Color32::from_rgb(65, 100, 150));
     }
     /// Screen clip from another program (`screen_clip.rs`): into the active notebook at the insertion mark,
-    /// selected like any inserted image.
+    /// selected like any inserted image, as large as it was on screen (`scale` = pixels per screen point) and with
+    /// "remove background" available right away (`kritzel_core::screen_clip::insert`).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    pub fn insert_screen_clip(&mut self, png: Vec<u8>) -> Result<(), String> {
+    pub fn insert_screen_clip(&mut self, png: Vec<u8>, scale: f32) -> Result<(), String> {
         let ed = self.active_mut();
         if ed.read_only {
             return Err(
                 "Dieses Heft ist schreibgeschützt; der Ausschnitt ist nicht eingefügt.".into(),
             );
         }
-        ed.import_image_bytes(png)
+        let size = image::ImageReader::new(std::io::Cursor::new(&png))
+            .with_guessed_format()
+            .ok()
+            .and_then(|r| r.into_dimensions().ok())
+            .ok_or("Ausschnitt unlesbar.")?;
+        if !matches!(image::guess_format(&png), Ok(image::ImageFormat::Png)) {
+            // Other tools may write JPEG or WebP: take them like a picked image.
+            return ed.import_image_bytes(png);
+        }
+        ed.finish_text();
+        let old = ed.elements().to_vec();
+        ed.next_id += 1;
+        let id = format!("scr{}-{}", super::now_ms(), ed.next_id);
+        let page = ed.page_ref().id.clone();
+        kritzel_core::screen_clip::insert(&mut ed.file, &page, &id, png, size, scale)?;
+        ed.after_image_insert(old, id);
+        Ok(())
     }
 
     pub(super) fn import_image_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {

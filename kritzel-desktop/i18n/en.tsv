@@ -2011,3 +2011,14 @@ Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen For
 Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	Screen points: how close a point or edge has to be to snap.
 Name (optional)	Name (optional)
 ↶ Handschrift behalten	↶ Keep handwriting
+Kurzbefehl Strg+Alt+K	Shortcut Ctrl+Alt+K
+Startet einen Bildschirmausschnitt aus jedem Programm, solange Kritzel läuft. Rahmen mit dem Stift ziehen; der Ausschnitt kommt so gross wie am Bildschirm ins offene Heft.	Starts a screen clip from any program while Kritzel is running. Drag a frame with the pen; the clip goes into the open notebook at the size it had on screen.
+Mit der Stifttaste	With the pen button
+Eine Seitentaste oben auf „Ausschnitt“ oder „Bildschirmausschnitt“ legen: Ist ein anderes Programm vorne, macht sie einen Bildschirmausschnitt (Wacom-Stifte).	Bind a side button above to “Clip” or “Screen clip”: while another program is in front, it takes a screen clip (Wacom pens).
+Befehl für Kurzbefehl oder Stifttaste	Command for a shortcut or pen button
+Diesen Befehl einem Kurzbefehl des Systems oder einer Stifttaste im Treiber geben (KDE: Systemeinstellungen › Kurzbefehle). Ein laufendes Kritzel übernimmt ihn.	Give this command to a system shortcut or to a pen button in the driver (KDE: System Settings › Shortcuts). A running Kritzel takes it over.
+Befehl kopieren	Copy command
+Rahmen um den Ausschnitt ziehen	Drag a frame around the clip
+Ausschnitt kann nicht gespeichert werden: {}	The clip cannot be saved: {}
+Ausschnitt unlesbar.	The clip cannot be read.
+Ausschnitt nicht eingefügt.	The clip was not inserted.

@@ -87,10 +87,35 @@ impl SignalRouter {
         }
         all
     }
+    /// Bindings while Kritzel is in the background (another program in front, another desktop): only the screen
+    /// clip applies there. "CLIP" becomes a screen clip because there is no notebook to clip from, so the same
+    /// button clips inside the notebook in Kritzel and from the screen outside. Eraser, undo and the other bindings
+    /// do nothing outside.
+    pub fn background_bindings(settings: &Settings) -> Vec<PenBinding> {
+        Self::bindings(settings)
+            .into_iter()
+            .filter(|b| matches!(b.action.as_str(), "CLIP" | "SCREEN_CLIP"))
+            .map(|b| PenBinding {
+                action: "SCREEN_CLIP".into(),
+                hold: false,
+                ..b
+            })
+            .collect()
+    }
     /// Settings/document changes reliably release old hold actions.
     pub fn configure(&mut self, settings: &Settings) -> Vec<Action> {
+        self.configure_bindings(settings, Self::bindings(settings))
+    }
+    /// Like [`Self::configure`], for the bindings of [`Self::background_bindings`].
+    pub fn configure_background(&mut self, settings: &Settings) -> Vec<Action> {
+        self.configure_bindings(settings, Self::background_bindings(settings))
+    }
+    fn configure_bindings(
+        &mut self,
+        settings: &Settings,
+        bindings: Vec<PenBinding>,
+    ) -> Vec<Action> {
         self.double_ms = settings.double_click_ms();
-        let bindings = Self::bindings(settings);
         if self.bindings == bindings {
             return vec![];
         }
@@ -423,6 +448,40 @@ mod double_click_tests {
         assert_eq!(r.tick(5000 + DOUBLE_CLICK_MS)[0].id, "UNDO");
         let late = r.emit("BTN:SECONDARY", true, 5000 + DOUBLE_CLICK_MS + 10);
         assert!(late.is_empty());
+    }
+    #[test]
+    fn in_the_background_only_clips_fire_and_become_screen_clips() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "sideButtonEraser": true,
+            "penBindings": [
+                {"s":"BTN:SECONDARY>BTN:SECONDARY","a":"CLIP","h":true},
+                {"s":"BTN:SECONDARY","a":"UNDO"},
+                {"s":"BTN:PRIMARY>BTN:PRIMARY","a":"SCREEN_CLIP"}
+            ]
+        }))
+        .unwrap();
+        let bindings = SignalRouter::background_bindings(&settings);
+        assert_eq!(bindings.len(), 2);
+        assert!(bindings
+            .iter()
+            .all(|b| b.action == "SCREEN_CLIP" && !b.hold));
+        let mut r = SignalRouter::default();
+        r.configure_background(&settings);
+        // A single press (eraser, undo) does nothing outside.
+        r.emit("BTN:SECONDARY", true, 0);
+        r.emit("BTN:SECONDARY", false, 60);
+        assert!(r.tick(5000).is_empty());
+        // Double click of the second side button: screen clip.
+        r.emit("BTN:SECONDARY", true, 6000);
+        r.emit("BTN:SECONDARY", false, 6060);
+        let out = r.emit("BTN:SECONDARY", true, 6200);
+        assert_eq!(
+            out,
+            vec![Action {
+                id: "SCREEN_CLIP".into(),
+                held: None
+            }]
+        );
     }
     #[test]
     fn the_hold_eraser_starts_at_once_and_stays_next_to_a_double_click() {

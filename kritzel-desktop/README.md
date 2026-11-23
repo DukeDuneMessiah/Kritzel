@@ -44,6 +44,13 @@ clipboard. With the pen from any app: KDE System Settings › Shortcuts › add 
 screen clip icon, the canvas menu or the pen button action "Bildschirmausschnitt aus anderem Programm"; Kritzel minimizes itself
 first. Another tool: `KRITZEL_SCREENSHOT_CMD='grim -g "$(slurp)" {out}'`.
 
+**Screen clip on Windows:** Kritzel takes the screenshot of the monitor under the pointer itself and shows it frozen; drag the
+frame with the pen (Esc or "Abbrechen" cancels). The clip goes into the open notebook at the size it had on screen, with
+"remove background" available right away. Triggers: Einfügen › screen clip, the pen button actions, **Ctrl+Alt+K** from every
+program (Settings › Pen › Bildschirmausschnitt), `kritzel-desktop.exe --screen-clip` (a running Kritzel takes it over, e.g.
+for a pen button in the Wacom driver), and side buttons bound to "Ausschnitt" or "Bildschirmausschnitt" while another program
+is in front.
+
 ## Second notebook and settings
 
 **Zweites Heft daneben** (second notebook alongside) opens the notebook picker on the right. Both notebooks use the same tools;

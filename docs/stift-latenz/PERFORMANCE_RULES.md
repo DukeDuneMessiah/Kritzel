@@ -65,6 +65,11 @@ Without VRR none of this applies. See [LINUX_VRR_2026-11-14.md](LINUX_VRR_2026-1
 The predictor (`kritzel-core/src/predict*`, `ink_model.bin`) only changes through the training procedure in
 `trainingsdaten/README.md`.
 
+2026-11-23: the Raw Input reader (`pen_direct_windows.rs`) registers with `RIDEV_INPUTSINK`, so that the side buttons can
+start a screen clip while another program is in front. Background reports (`wParam` = `RIM_INPUTSINK`) go to
+`receive_background` (Wacom report 20, buttons only); foreground reports go to `receive` unchanged, with one comparison of
+`wParam` added per report. The screen clip's per-frame poll is a few atomic loads while idle (`screen_clip.rs`).
+
 ## 5. Running stroke: cheap per frame
 
 - Pens: `WetMesh` and `WetLayer` transfer finished segments once, per frame only the stroke end.

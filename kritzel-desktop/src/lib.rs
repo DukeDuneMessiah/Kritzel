@@ -1175,17 +1175,17 @@ impl App {
                 self.toast(error);
             }
         }
-        let Some((result, hidden)) = self.screen_clip.poll() else {
+        let Some((result, hidden)) = self.screen_clip.poll(ctx, &self.cfg.settings) else {
             return;
         };
         if hidden {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         }
         match result {
-            Ok(screen_clip::Outcome::Image(png)) => {
+            Ok(screen_clip::Outcome::Image { png, scale }) => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 match self.editor.as_mut() {
-                    Some(ed) => match ed.insert_screen_clip(png) {
+                    Some(ed) => match ed.insert_screen_clip(png, scale) {
                         Ok(()) => self.toast("Bildschirmausschnitt eingefügt."),
                         Err(error) => self.toast(error),
                     },
@@ -2751,6 +2751,10 @@ pub fn run_native() -> eframe::Result {
         if screen_clip::forward(&clip_socket) {
             return Ok(());
         }
+        #[cfg(windows)]
+        if screen_clip::forward() {
+            return Ok(());
+        }
         screen_clip::request();
     }
     // GPU: the library's default is the fastest one (on laptops the NVIDIA), which then has to copy the frame via
@@ -2893,6 +2897,8 @@ pub fn run_native() -> eframe::Result {
         Box::new(move |cc| {
             #[cfg(all(unix, not(target_os = "android")))]
             screen_clip::listen(clip_socket, cc.egui_ctx.clone());
+            #[cfg(windows)]
+            screen_clip::listen(cc.egui_ctx.clone());
             Ok(Box::new(App::new(cc, arg)))
         }),
     );

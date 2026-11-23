@@ -169,6 +169,10 @@ pub struct Settings {
     /// `false` ends after one frame (desktop, user request, 2026-11-09).
     #[serde(rename = "clipStays")]
     pub clip_stays: bool,
+    /// Windows: the shortcut Ctrl+Alt+K starts a screen clip from every program while Kritzel runs. Linux binds
+    /// `kritzel-desktop --screen-clip` to a system shortcut instead (`screen_clip.rs` in the desktop crate).
+    #[serde(rename = "screenClipHotkey")]
+    pub screen_clip_hotkey: bool,
     /// PDFs that are opened directly alongside start read-only (only view, highlight, clip).
     #[serde(rename = "pdfReadOnly")]
     pub pdf_read_only: bool,
@@ -361,6 +365,7 @@ impl Default for Settings {
             finger_clipboard: false,
             tap_action: "ERASER".into(),
             clip_stays: true,
+            screen_clip_hotkey: true,
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
             language: String::new(),

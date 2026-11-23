@@ -73,6 +73,7 @@ pub mod pen_symbol;
 pub mod predict;
 pub mod print_frames;
 pub mod ruler;
+pub mod screen_clip;
 pub mod scroll_view;
 pub mod search;
 pub mod selection;

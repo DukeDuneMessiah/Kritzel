@@ -1,4 +1,5 @@
-//! Raw Input on its own message queue. Only the pen TLC in the foreground.
+//! Raw Input on its own message queue. Only the pen TLC; in the background only its side buttons for the screen
+//! clip (`RIDEV_INPUTSINK`, `receive_background`).
 use super::*;
 #[path = "pen_secondary_windows.rs"]
 mod secondary;
@@ -37,6 +38,8 @@ struct State {
     trail: Option<crate::ink_trail::TrailHost>,
     trail_failed: bool,
     trail_attempts: u32,
+    /// Side buttons while another program is in front (only Wacom report 20, for the screen clip).
+    background_down: [bool; 2],
 }
 
 enum ButtonSource {
@@ -301,6 +304,84 @@ impl State {
         }
     }
 
+    /// Report while another program is in front (`RIM_INPUTSINK`): only read the Wacom side buttons and report their
+    /// edges to the screen clip (`screen_clip::background_button`). No points, no trail, nothing into the notebook.
+    fn receive_background(&mut self, lparam: LPARAM) {
+        let handle = lparam as HRAWINPUT;
+        let header_size = size_of::<RAWINPUTHEADER>() as u32;
+        let mut needed = 0;
+        if unsafe { GetRawInputData(handle, RID_INPUT, null_mut(), &mut needed, header_size) }
+            == u32::MAX
+            || needed > 65536
+            || needed < header_size + 8
+        {
+            return;
+        }
+        let words = (needed as usize).div_ceil(size_of::<usize>());
+        if self.words.len() < words {
+            self.words.resize(words, 0);
+        }
+        let mut size = (self.words.len() * size_of::<usize>()) as u32;
+        let count = unsafe {
+            GetRawInputData(
+                handle,
+                RID_INPUT,
+                self.words.as_mut_ptr().cast(),
+                &mut size,
+                header_size,
+            )
+        };
+        if count == u32::MAX || count > size || count < header_size + 8 {
+            return;
+        }
+        let header = unsafe { self.words.as_ptr().cast::<RAWINPUTHEADER>().read() };
+        if header.dwType != RIM_TYPEHID {
+            return;
+        }
+        let id = header.hDevice as usize;
+        if !self.buttons.contains_key(&id) && self.buttons.len() >= 64 {
+            return;
+        }
+        // Same detection as in the foreground, so a device is looked up only once.
+        if !matches!(
+            self.buttons
+                .entry(id)
+                .or_insert_with(|| ButtonSource::detect(header.hDevice)),
+            ButtonSource::Wacom
+        ) {
+            return;
+        }
+        let start = header_size as usize;
+        let bytes =
+            unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast::<u8>(), count as usize) };
+        let report_size = u32::from_ne_bytes(bytes[start..start + 4].try_into().unwrap()) as usize;
+        let reports = u32::from_ne_bytes(bytes[start + 4..start + 8].try_into().unwrap()) as usize;
+        if report_size == 0
+            || report_size > 1024
+            || reports > 128
+            || reports * report_size > bytes.len() - start - 8
+        {
+            return;
+        }
+        for report in bytes[start + 8..start + 8 + reports * report_size].chunks_exact(report_size)
+        {
+            let Some(report) = WacomReport::decode(report) else {
+                continue;
+            };
+            let down = report.barrel_buttons();
+            for (index, (&now, before)) in down.iter().zip(&mut self.background_down).enumerate() {
+                if now != *before {
+                    *before = now;
+                    crate::pen_button_diag::log(format_args!(
+                        "Hintergrund: Seitentaste {} down={now}",
+                        index + 1
+                    ));
+                    crate::screen_clip::background_button(index, now);
+                }
+            }
+        }
+    }
+
     fn update_secondary(
         buttons: &HashMap<usize, ButtonSource>,
         previous: &mut bool,
@@ -327,7 +408,11 @@ unsafe extern "system" fn callback(hwnd: HWND, message: u32, w: WPARAM, l: LPARA
     if !pointer.is_null() {
         let state = unsafe { &mut *pointer };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            if message == WM_INPUT {
+            // Background reports (`RIDEV_INPUTSINK`) only feed the side buttons of the screen clip.
+            if message == WM_INPUT && w & 0xff == RIM_INPUTSINK as usize {
+                state.receive_background(l);
+            } else if message == WM_INPUT {
+                state.background_down = [false; 2];
                 state.receive(l);
             }
             if message == crate::ink_trail::TICK_MESSAGE
@@ -404,6 +489,7 @@ pub(super) fn start(producer: Producer) -> Result<ReaderThread, String> {
                 trail: None,
                 trail_failed: false,
                 trail_attempts: 0,
+                background_down: [false; 2],
             };
             // All HWND operations and the data address stay on this thread.
             unsafe {
@@ -441,7 +527,9 @@ pub(super) fn start(producer: Producer) -> Result<ReaderThread, String> {
                 let mut registration = RAWINPUTDEVICE {
                     usUsagePage: 0x0d,
                     usUsage: 0x02,
-                    dwFlags: RIDEV_DEVNOTIFY,
+                    // INPUTSINK: reports also arrive while another program is in front. They only go to
+                    // `receive_background` (side buttons for the screen clip), never to drawing.
+                    dwFlags: RIDEV_DEVNOTIFY | RIDEV_INPUTSINK,
                     hwndTarget: hwnd,
                 };
                 let registered =

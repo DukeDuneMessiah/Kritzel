@@ -187,6 +187,13 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   running Kritzel takes the request over a local socket). The frame is drawn by the desktop's tool, the image lands at the
   insertion mark. `kritzel-desktop/linux/install-desktop-entry.sh` installs the start menu entry with the action
   "Bildschirmausschnitt in Kritzel", which can be put on a key or a pen button in the KDE settings.
+  Windows (2026-11-23): Kritzel takes the screenshot itself (GDI, its own windows excluded from the capture instead of
+  minimizing) and shows the frame in its own topmost window, so the clip lands in the notebook directly instead of on the
+  clipboard (Snipping Tool only as fallback). Ctrl+Alt+K from every program (setting "Kurzbefehl Strg+Alt+K", switchable
+  while running), `--screen-clip` hands over to the running Kritzel through a message-only window, and side buttons bound
+  to "Ausschnitt"/"Bildschirmausschnitt" clip the screen while another program is in front (Wacom, Raw Input with
+  `RIDEV_INPUTSINK`, `SignalRouter::background_bindings`). On every desktop the clip keeps its size on screen and its
+  background can be removed right away (`kritzel_core::screen_clip`). Example: `claude/beispiele/bildschirmausschnitt/`.
 - **Settings that show what they do**: picture tiles for color scheme, layout (OneNote view / classic), page view and the
   endless canvas; animated previews for draw and hold, math mode, smoothing, pen prediction, lasso, pen effects and "only
   the pen draws" (`settings_preview.rs`). The long card "Eingabe" is split into "Finger und Stift", "Schreibhilfen" and
