@@ -143,6 +143,9 @@ pub struct Settings {
     /// else; 0 = no grid.
     #[serde(rename = "snapGrid")]
     pub snap_grid: f64,
+    /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
+    #[serde(rename = "holdDelay")]
+    pub hold_delay: u64,
     /// Classic header bar: tools that only sit in the expanded part (keys from [`crate::toolbar::TOOLS`]).
     /// Everything else always sits in the bar as far as space allows. Extra field of the shared UI.
     #[serde(rename = "toolbarMore", skip_serializing_if = "Vec::is_empty")]
@@ -350,6 +353,7 @@ impl Default for Settings {
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,
+            hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
             toolbar_more: vec![],
             pen_sets: String::new(),
             fav_hint_seen: false,

@@ -4,8 +4,17 @@ use crate::{
     geom::{primary_shape_axis, Bounds},
     model::Element,
     selection::{self, Transform},
-    snap::CardinalSnap,
+    snap::{AngleSnap, CardinalSnap},
 };
+
+/// Default hold time in ms (Android parity). The second (polyline) stage follows `POLYLINE_EXTRA_MS` later.
+pub const DEFAULT_HOLD_MS: u64 = 380;
+const POLYLINE_EXTRA_MS: u64 = 180;
+
+/// Allowed hold times; anything else falls back to the default.
+pub fn clamp_hold_ms(ms: u64) -> u64 {
+    ms.clamp(150, 1200)
+}
 
 /// Lines keep their start, other shapes rotate around their center.
 #[derive(Clone, Copy, Debug)]
@@ -15,7 +24,12 @@ pub struct Adjustment {
     min_move: f64,
     endpoint: bool,
     heading: Option<f64>,
-    snap: CardinalSnap,
+    /// Lines snap to multiples of 45°.
+    line_snap: AngleSnap,
+    /// Other shapes snap their heading to the axes.
+    rotate_snap: CardinalSnap,
+    /// Master switch "Einrasten": when off the angle stays free.
+    magnet: bool,
 }
 
 impl Adjustment {
@@ -55,8 +69,16 @@ impl Adjustment {
             min_move,
             endpoint: line.is_some(),
             heading,
-            snap: CardinalSnap::default(),
+            line_snap: AngleSnap::new(45.0),
+            rotate_snap: CardinalSnap::default(),
+            magnet: true,
         })
+    }
+
+    /// Switch the angle magnet on or off (setting "Einrasten").
+    pub fn with_magnet(mut self, on: bool) -> Self {
+        self.magnet = on;
+        self
     }
 
     pub fn preview(
@@ -78,9 +100,14 @@ impl Adjustment {
                 if line.p.len() == 4 {
                     let mut tip = [contact.0, contact.1];
                     if radius.is_finite() && radius >= self.min_move {
-                        if let Some(angle) = self.snap.target(y.atan2(x)) {
+                        if let Some(angle) = self
+                            .magnet
+                            .then(|| self.line_snap.target(y.atan2(x)))
+                            .flatten()
+                        {
                             let (sin, cos) = angle.sin_cos();
-                            tip = [cx + radius * cos.round(), cy + radius * sin.round()];
+                            let clean = |v: f64| if v.abs() < 1e-9 { 0.0 } else { v };
+                            tip = [cx + radius * clean(cos), cy + radius * clean(sin)];
                         }
                     }
                     let mut line = line.clone();
@@ -95,9 +122,9 @@ impl Adjustment {
             0.0
         } else {
             let angle = (a * y - b * x).atan2(a * x + b * y);
-            if let Some(heading) = self.heading {
+            if let (Some(heading), true) = (self.heading, self.magnet) {
                 let heading = heading + angle;
-                self.snap
+                self.rotate_snap
                     .target(heading)
                     .map_or(angle, |target| angle + (target - heading))
             } else {
@@ -131,14 +158,36 @@ enum Stage {
     Polyline,
 }
 
-#[derive(Default)]
 pub struct ShapeHold {
     anchor: Option<[f64; 2]>,
     pending: Option<(u64, Stage)>,
     snapped: bool,
+    delay_ms: u64,
+}
+
+impl Default for ShapeHold {
+    fn default() -> Self {
+        Self {
+            anchor: None,
+            pending: None,
+            snapped: false,
+            delay_ms: DEFAULT_HOLD_MS,
+        }
+    }
 }
 
 impl ShapeHold {
+    /// Hold time before the stroke becomes a shape (setting "Haltezeit").
+    pub fn set_delay_ms(&mut self, ms: u64) {
+        self.delay_ms = clamp_hold_ms(ms);
+    }
+
+    /// Start and length of the running wait, for the progress ring: (start_ms, deadline_ms).
+    pub fn wait(&self) -> Option<(u64, u64)> {
+        let (deadline, stage) = self.pending?;
+        matches!(stage, Stage::Shape).then(|| (deadline.saturating_sub(self.delay_ms), deadline))
+    }
+
     pub fn moved(&mut self, now_ms: u64, x: f64, y: f64) {
         if self.snapped || !x.is_finite() || !y.is_finite() {
             return;
@@ -146,7 +195,7 @@ impl ShapeHold {
         // Input in logical screen points, independent of the page zoom.
         if self.anchor.is_none_or(|[a, b]| (x - a).hypot(y - b) > 8.0) {
             self.anchor = Some([x, y]);
-            self.pending = Some((now_ms.saturating_add(380), Stage::Shape));
+            self.pending = Some((now_ms.saturating_add(self.delay_ms), Stage::Shape));
         }
     }
 
@@ -169,7 +218,8 @@ impl ShapeHold {
                 .or_else(|| recognize_shape(points))
                 .map(Recognition::Shape)
                 .or_else(|| {
-                    self.pending = Some((now_ms.saturating_add(560), Stage::Polyline));
+                    let wait = self.delay_ms + POLYLINE_EXTRA_MS;
+                    self.pending = Some((now_ms.saturating_add(wait), Stage::Polyline));
                     None
                 }),
             Stage::Polyline => recognize_polyline(points).map(Recognition::Polyline),
@@ -179,7 +229,11 @@ impl ShapeHold {
     }
 
     pub fn cancel(&mut self) {
-        *self = Self::default();
+        // Keep the configured hold time across strokes.
+        *self = Self {
+            delay_ms: self.delay_ms,
+            ..Self::default()
+        };
     }
 }
 
@@ -368,6 +422,57 @@ mod tests {
                 assert_eq!(&arrow.p[2..], &[contact.0, contact.1]);
             }
         }
+    }
+
+    #[test]
+    fn held_line_snaps_to_45_degrees_with_hysteresis_and_only_with_the_magnet() {
+        let originals = [crate::shapes::shape_from_drag(
+            "LINE",
+            (10., 20.),
+            (110., 20.),
+            "",
+            "BALLPOINT",
+            -1,
+            2.,
+        )
+        .unwrap()];
+        let at = |degrees: f64| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            (10. + 100. * cos, 20. + 100. * sin)
+        };
+        let tip = |preview: Vec<Element>| match &preview[0] {
+            Element::Shape(line) => (line.p[2], line.p[3]),
+            _ => unreachable!(),
+        };
+        let mut gesture = Adjustment::new(&originals, (110., 20.), 1.).unwrap();
+        let (x, y) = tip(gesture.preview(&originals, at(43.)).unwrap());
+        assert!((x - at(45.).0).abs() < 1e-9 && (y - at(45.).1).abs() < 1e-9);
+        // Engaged: stays at 45° up to 8° away, then lets go.
+        let (x, _) = tip(gesture.preview(&originals, at(52.)).unwrap());
+        assert!((x - at(45.).0).abs() < 1e-9);
+        assert_eq!(tip(gesture.preview(&originals, at(56.)).unwrap()), at(56.));
+        // Magnet off: the angle stays free.
+        let mut free = Adjustment::new(&originals, (110., 20.), 1.)
+            .unwrap()
+            .with_magnet(false);
+        assert_eq!(tip(free.preview(&originals, at(43.)).unwrap()), at(43.));
+        assert_eq!(tip(free.preview(&originals, at(2.)).unwrap()), at(2.));
+    }
+
+    #[test]
+    fn hold_time_is_configurable_and_kept_across_strokes() {
+        let mut hold = ShapeHold::default();
+        hold.set_delay_ms(600);
+        hold.moved(1000, 0., 0.);
+        assert_eq!(hold.deadline(), Some(1600));
+        assert_eq!(hold.wait(), Some((1000, 1600)));
+        hold.cancel();
+        hold.moved(0, 0., 0.);
+        assert_eq!(hold.deadline(), Some(600));
+        hold.set_delay_ms(10);
+        hold.cancel();
+        hold.moved(0, 0., 0.);
+        assert_eq!(hold.deadline(), Some(150));
     }
 
     #[test]

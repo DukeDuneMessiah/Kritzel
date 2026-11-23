@@ -464,6 +464,12 @@ pub struct Editor {
     shape_hold: kritzel_core::shape_hold::ShapeHold,
     held_shapes: Vec<Element>,
     hold_point: Option<(f64, f64)>,
+    /// Hold time in ms before a resting stroke becomes a shape (setting "Haltezeit").
+    pub hold_delay: u64,
+    /// Progress ring while waiting for the hold: page position and progress 0..1.
+    hold_ring: Option<(f64, f64, f32)>,
+    /// Offer to turn the last held shape back into handwriting.
+    keep_ink: Option<shape_hold::KeepInk>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub shape_recognition: bool,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
@@ -894,6 +900,9 @@ impl Editor {
             shape_hold: Default::default(),
             held_shapes: Vec::new(),
             hold_point: None,
+            hold_delay: kritzel_core::shape_hold::DEFAULT_HOLD_MS,
+            hold_ring: None,
+            keep_ink: None,
             hold_adjustment: None,
             shape_recognition: true,
             math_mode: false,
@@ -2566,7 +2575,7 @@ impl Editor {
         // As in the OneNote view (Zeichnen / draw section): toggles for draw-and-hold and hand mode.
         (
             "r_hold",
-            "Zeichnen und Halten: Stift am Ende ruhig halten macht eine Form",
+            "Form beim Halten: Stift am Ende ruhig halten macht eine Form (Ring zeigt die Zeit)",
             12,
         ),
         (
@@ -2576,7 +2585,7 @@ impl Editor {
         ),
         (
             "r_snap",
-            "Einrasten (an: Formen rasten an anderen ein, mit Führungslinien)",
+            "Einrasten (Magnet): Linien in 45°-Schritten, Formen an anderen Formen, mit Führungslinien",
             16,
         ),
         (
@@ -4709,6 +4718,7 @@ impl Editor {
         self.push_live_shapes(&painter, view, &mut shapes);
         painter.extend(shapes);
         self.paint_pinned_task(&painter, rect, view);
+        self.show_keep_ink(ui, rect);
         self.paint_study_covers(&painter, &cx, th);
         if endless {
             self.paint_endless_frames(&painter, &cx);

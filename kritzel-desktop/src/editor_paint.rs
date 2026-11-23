@@ -748,6 +748,7 @@ impl Editor {
     ) {
         let to_screen = move |x, y| view.to_screen(x, y);
         let zoom = view.zoom;
+        self.paint_hold_ring(painter, &to_screen);
         if let Some(dot) = &self.pending_dot {
             shapes.push(render::element(
                 &dot.element,
@@ -767,11 +768,10 @@ impl Editor {
                     &self.textures,
                 ));
             }
-            // Held straight line in the diagram: show the angle here as well.
+            // Held straight line: show the angle on every page (not only in diagrams), so the 45° steps are visible.
             if let [Element::Shape(line)] = self.held_shapes.as_slice()
-                && line.k == "LINE"
+                && matches!(line.k.as_str(), "LINE" | "ARROW" | "DOUBLE_ARROW")
                 && line.p.len() >= 4
-                && self.diagram_at(line.p[0], line.p[1]).is_some()
             {
                 Self::paint_angle_badge(
                     painter,

@@ -2,19 +2,44 @@
 use crate::model::{Element, Shape};
 use crate::object_touch::ShapeGrip;
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CardinalSnap {
+/// Angle magnet with hysteresis: engages within 5° of a multiple of `step`, holds until 8°.
+/// One rule for lines while adjusting a held shape (45°) and for rotating objects (90°).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AngleSnap {
+    step: f64,
     engaged: bool,
+}
+
+impl AngleSnap {
+    pub(crate) const fn new(step_degrees: f64) -> Self {
+        Self {
+            step: step_degrees.to_radians(),
+            engaged: false,
+        }
+    }
+
+    /// Keep the axis through a slightly larger angle once it has been engaged.
+    pub(crate) fn target(&mut self, angle: f64) -> Option<f64> {
+        let target = (angle / self.step).round() * self.step;
+        let tolerance = if self.engaged { 8_f64 } else { 5_f64 }.to_radians();
+        self.engaged = (angle - target).abs() <= tolerance;
+        self.engaged.then_some(target)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CardinalSnap(AngleSnap);
+
+impl Default for CardinalSnap {
+    fn default() -> Self {
+        Self(AngleSnap::new(90.0))
+    }
 }
 
 impl CardinalSnap {
     /// Keep the axis through a slightly larger angle once it has been engaged.
     pub(crate) fn target(&mut self, angle: f64) -> Option<f64> {
-        let step = std::f64::consts::FRAC_PI_2;
-        let target = (angle / step).round() * step;
-        let tolerance = if self.engaged { 8_f64 } else { 5_f64 }.to_radians();
-        self.engaged = (angle - target).abs() <= tolerance;
-        self.engaged.then_some(target)
+        self.0.target(angle)
     }
 }
 

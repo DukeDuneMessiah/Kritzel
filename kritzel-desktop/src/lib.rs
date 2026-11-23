@@ -1757,6 +1757,7 @@ impl eframe::App for App {
             ed.toolbar_more.clone_from(&self.cfg.settings.toolbar_more);
             ed.snap_radius = self.cfg.settings.snap_radius;
             ed.snap_grid = self.cfg.settings.snap_grid;
+            ed.hold_delay = self.cfg.settings.hold_delay;
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(

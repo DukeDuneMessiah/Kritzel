@@ -1440,12 +1440,6 @@ fn render_section(
             });
             card(ui, "Schreibhilfen", th, result, |c| {
                 c.switch(
-                    &mut s.shape_recognition,
-                    "Zeichnen und Halten",
-                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck …"),
-                );
-                c.preview(Anim::DrawHold(s.shape_recognition));
-                c.switch(
                     &mut s.math_mode,
                     "Mathe-Modus",
                     Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
@@ -1554,16 +1548,28 @@ fn render_section(
                 );
                 s.text_font = font;
             });
-            card(ui, "Einrasten", th, result, |c| {
+            card(ui, "Formen und Einrasten", th, result, |c| {
+                c.switch(
+                    &mut s.shape_recognition,
+                    "Form beim Halten",
+                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
+                );
+                c.preview(Anim::DrawHold(s.shape_recognition));
+                c.choice(
+                    &mut s.hold_delay,
+                    &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
+                    "Haltezeit",
+                    Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
+                );
                 c.switch(
                     &mut s.snap_enabled,
-                    "Einrasten",
-                    Some("Aus: Formen, Linien und Objekte lassen sich ganz frei zeichnen und verschieben, ohne Führungslinien und ohne 0°/45°/90°-Sperre. Auch über den Magnet in der Werkzeugzeile."),
+                    "Einrasten (Magnet)",
+                    Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
                 );
                 let mut radius = s.snap_radius.clamp(4., 40.);
                 c.row(
                     "Fangradius",
-                    Some("Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet."),
+                    Some("Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet."),
                     |ui| {
                         ui.add(egui::Slider::new(&mut radius, 4.0..=40.0).show_value(true));
                     },

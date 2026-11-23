@@ -140,9 +140,9 @@ impl Cmd {
             Self::Settings => ("r_gear", "Einstellungen", None, false, false),
             Self::Shapes => ("r_shapes", "Formen", None, true, true),
             Self::Ruler => ("r_ruler", "Lineal", None, false, false),
-            Self::Hold => ("r_hold", "Zeichnen und Halten", None, false, false),
+            Self::Hold => ("r_hold", "Form beim Halten", None, false, false),
             Self::Math => ("r_math", "Mathe-Modus", None, false, false),
-            Self::Snap => ("r_snap", "Einrasten", None, false, false),
+            Self::Snap => ("r_snap", "Einrasten (Magnet)", None, false, false),
             Self::Stylus => ("r_touch", "Nur der Stift zeichnet", None, false, false),
             Self::Image => ("r_image", "Bild", None, true, false),
             Self::PdfPages => ("r_pdf", "PDF-Seiten", None, true, false),
@@ -1402,8 +1402,12 @@ impl Editor {
             .iter()
             .find(|(k, _)| *k == preset.kind)
             .map_or(preset.kind.as_str(), |(_, l)| l);
+        let name = kritzel_core::pen_presets::preset_name(preset)
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map_or(String::new(), |n| format!("{n}: "));
         format!(
-            "{kind} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
+            "{name}{kind} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
             fmt_w(preset.width)
         )
     }
@@ -1761,6 +1765,7 @@ impl Editor {
         let mut palette_pick = None;
         let mut mixed = None;
         let count = self.presets.len();
+        let mut dash = self.pen_dash;
         egui::Popup::new(
             egui::Id::unique(("kritzel_pen_props", props.id)),
             ui.ctx().clone(),
@@ -1798,13 +1803,21 @@ impl Editor {
                 );
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(crate::i18n::tx(title)).font(font(14.0, W::Semi)));
-                    let mut name = String::new();
-                    ui.add_enabled(
-                        false,
-                        egui::TextEdit::singleline(&mut name)
-                            .hint_text(crate::i18n::t("Name · folgt später"))
-                            .desired_width(230.0),
-                    );
+                    let mut name = kritzel_core::pen_presets::preset_name(d)
+                        .unwrap_or_default()
+                        .to_string();
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut name)
+                                .hint_text(crate::i18n::t("Name (optional)"))
+                                .char_limit(40)
+                                .desired_width(230.0),
+                        )
+                        .changed()
+                    {
+                        kritzel_core::pen_presets::set_preset_name(d, &name);
+                        changed = true;
+                    }
                 });
             });
             // Kind (two rows: four pens from the legacy Android app, the others below)
@@ -1986,6 +1999,20 @@ impl Editor {
                     }
                 }
             });
+            // Line style, like in the classic view (not for the marker).
+            if d.kind != "HIGHLIGHTER" {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (k, name) in ["Linie", "Gestrichelt", "Gepunktet", "Strich-Punkt"]
+                        .iter()
+                        .enumerate()
+                    {
+                        if ui.selectable_label(dash == k as i64, *name).clicked() {
+                            dash = k as i64;
+                        }
+                    }
+                });
+            }
             ui.add_enabled(
                 false,
                 egui::Label::new(
@@ -2102,6 +2129,7 @@ impl Editor {
                 }
             });
         });
+        self.pen_dash = dash;
         if let Some(index) = palette_pick {
             self.choose_palette(index);
         }

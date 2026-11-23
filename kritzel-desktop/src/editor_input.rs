@@ -451,9 +451,13 @@ impl Editor {
         if let Some((rotate, px, py)) = self.ruler_drag {
             if let Some(ruler) = &mut self.ruler {
                 if rotate {
-                    ruler.angle = kritzel_core::ruler::Ruler::snap(
-                        (y as f64 - ruler.y).atan2(x as f64 - ruler.x),
-                    );
+                    let raw = (y as f64 - ruler.y).atan2(x as f64 - ruler.x);
+                    // 15° steps only with the magnet on; the edge lock itself always stays.
+                    ruler.angle = if self.snap_enabled {
+                        kritzel_core::ruler::Ruler::snap(raw)
+                    } else {
+                        raw
+                    };
                 } else {
                     ruler.x += x as f64 - px;
                     ruler.y += y as f64 - py;
@@ -504,6 +508,7 @@ impl Editor {
                 if self.shape_recognition && self.ruler_edge.is_none() {
                     let now = (ui.input(|i| i.time) * 1000.0) as u64;
                     self.hold_point = Some((x as f64, y as f64));
+                    self.shape_hold.set_delay_ms(self.hold_delay);
                     self.shape_hold.moved(now, s.pos.x as f64, s.pos.y as f64);
                 }
             } else {
@@ -699,7 +704,7 @@ impl Editor {
                 self.finish_live_stroke(l, tip_result);
             } else {
                 self.adjust_held_shapes(x as f64, y as f64);
-                self.commit_held_shapes();
+                self.commit_held_shapes(l);
             }
         }
         true
@@ -761,7 +766,7 @@ impl Editor {
     }
 
     /// Stroke finished: remaining point of the smoother, post-smoothing, commit as an element.
-    fn finish_live_stroke(
+    pub(super) fn finish_live_stroke(
         &mut self,
         mut l: Vec<f64>,
         tip_result: kritzel_core::tip_gestures::TapResult,

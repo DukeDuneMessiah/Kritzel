@@ -442,6 +442,20 @@ impl Editor {
             let (x, y) = r.point(u * r.scale, v * r.scale);
             to_screen(x as f32, y as f32)
         };
+        // While turning the ruler: show the angle (15° steps with the magnet on).
+        if matches!(self.ruler_drag, Some((true, _, _))) {
+            let mut deg = (-r.angle).to_degrees().rem_euclid(180.0);
+            if deg > 179.95 {
+                deg = 0.0;
+            }
+            let label = format!("{deg:.1}°").replace('.', ",");
+            let at = point(283.5, -32.0) + egui::vec2(10.0, -26.0);
+            let galley =
+                painter.layout_no_wrap(label, egui::FontId::proportional(13.0), Color32::WHITE);
+            let rect = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(6.0, 3.0));
+            painter.rect_filled(rect, 6.0, Color32::from_black_alpha(190));
+            painter.galley(at, galley, Color32::WHITE);
+        }
         let corners = vec![
             point(-283.5, -32.0),
             point(283.5, -32.0),

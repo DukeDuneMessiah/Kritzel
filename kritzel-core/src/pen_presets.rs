@@ -348,6 +348,21 @@ pub fn preset_name(p: &Preset) -> Option<&str> {
     p.extra.get(NAME_KEY).and_then(|v| v.as_str())
 }
 
+/// Sets or clears the name of a pen while it is being typed (control characters dropped, at most 40 characters,
+/// spaces kept so words can be typed; export trims).
+pub fn set_preset_name(p: &mut Preset, raw: &str) {
+    let name: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(LOOK_MAX_NAME)
+        .collect();
+    if name.trim().is_empty() {
+        p.extra.remove(NAME_KEY);
+    } else {
+        p.extra.insert(NAME_KEY.into(), name.into());
+    }
+}
+
 /// Removes control characters and truncates to the allowed length; empty gives `None`.
 fn clean_name(raw: &str) -> Option<String> {
     let name: String = raw

@@ -2,12 +2,26 @@
 use super::*;
 use kritzel_core::shape_recognition::Recognition;
 
+/// How long the "keep handwriting" offer stays after a held stroke became a shape.
+const KEEP_INK_MS: i64 = 4000;
+/// The progress ring only appears once the pen has rested this long (a short pause stays invisible).
+const RING_AFTER_MS: u64 = 150;
+
+/// The original ink of a stroke that was turned into a shape, so one tap restores the handwriting.
+pub(super) struct KeepInk {
+    points: Vec<f64>,
+    /// Undo depth right after the shape was committed: only valid while nothing else was done.
+    undo_len: usize,
+    until: i64,
+}
+
 impl Editor {
     pub(super) fn cancel_shape_hold(&mut self) {
         self.shape_hold.cancel();
         self.held_shapes.clear();
         self.hold_point = None;
         self.hold_adjustment = None;
+        self.hold_ring = None;
     }
 
     pub(super) fn tick_shape_hold(&mut self, ctx: &egui::Context, now: u64) {
@@ -15,6 +29,7 @@ impl Editor {
             self.cancel_shape_hold();
             return;
         }
+        self.hold_ring = None;
         if self.shape_hold.deadline().is_none() {
             return;
         }
@@ -73,15 +88,90 @@ impl Editor {
                         self.zoom as f64,
                     )
                 })
-                .map(|adjustment| (adjustment, self.held_shapes.clone()));
+                .map(|adjustment| {
+                    (
+                        adjustment.with_magnet(self.snap_enabled),
+                        self.held_shapes.clone(),
+                    )
+                });
             self.wet_mesh.clear();
             self.wet_layer.reset();
             self.marker_layer.reset();
         }
         if let Some(deadline) = self.shape_hold.deadline() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(
-                deadline.saturating_sub(now),
-            ));
+            let mut wait = deadline.saturating_sub(now);
+            // Progress ring while the pen rests: only a cheap overlay, repainted at a low rate.
+            if let (Some((start, end)), Some((x, y))) = (self.shape_hold.wait(), self.hold_point) {
+                let elapsed = now.saturating_sub(start);
+                if elapsed >= RING_AFTER_MS && self.held_shapes.is_empty() {
+                    let progress = elapsed as f32 / end.saturating_sub(start).max(1) as f32;
+                    self.hold_ring = Some((x, y, progress.min(1.0)));
+                    wait = wait.min(50);
+                }
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(wait));
+        }
+    }
+
+    /// Thin ring around the pen tip that fills while a resting stroke is about to become a shape.
+    pub(super) fn paint_hold_ring(
+        &self,
+        painter: &egui::Painter,
+        to_screen: &impl Fn(f32, f32) -> Pos2,
+    ) {
+        let Some((x, y, progress)) = self.hold_ring else {
+            return;
+        };
+        let at = to_screen(x as f32, y as f32);
+        let color = Color32::from_rgb(255, 64, 129);
+        painter.circle_stroke(at, 14.0, Stroke::new(1.0, color.gamma_multiply(0.25)));
+        let steps = (progress * 24.0).ceil().max(1.0) as usize;
+        let arc: Vec<Pos2> = (0..=steps)
+            .map(|i| {
+                let a = -std::f32::consts::FRAC_PI_2
+                    + std::f32::consts::TAU * progress * i as f32 / steps as f32;
+                at + vec2(a.cos(), a.sin()) * 14.0
+            })
+            .collect();
+        painter.add(Shape::line(arc, Stroke::new(2.5, color)));
+    }
+
+    /// "Keep handwriting" chip after a stroke became a shape. One tap undoes the shape and restores the ink.
+    pub(super) fn show_keep_ink(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let Some(keep) = &self.keep_ink else { return };
+        if now_ms() > keep.until || self.undo.len() != keep.undo_len || self.live.is_some() {
+            self.keep_ink = None;
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+        // 48 dp target on the tablet, compact on the PC.
+        let height = if cfg!(target_os = "android") {
+            48.0
+        } else {
+            34.0
+        };
+        let mut clicked = false;
+        egui::Area::new(ui.scope_id().with("keep_ink_chip"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(rect.center().x - 80.0, rect.bottom() - height - 24.0))
+            .show(ui.ctx(), |ui| {
+                let button =
+                    egui::Button::new(egui::RichText::new("↶ Handschrift behalten").size(14.0))
+                        .min_size(vec2(160.0, height))
+                        .corner_radius(height / 2.0);
+                clicked = ui.add(button).clicked();
+            });
+        if clicked {
+            self.restore_ink();
+        }
+    }
+
+    /// Undo the held shape and put the handwriting back in its place.
+    pub(super) fn restore_ink(&mut self) {
+        if let Some(keep) = self.keep_ink.take() {
+            self.do_undo();
+            self.finish_live_stroke(keep.points, kritzel_core::tip_gestures::TapResult::None);
         }
     }
 
@@ -93,7 +183,17 @@ impl Editor {
         }
     }
 
-    pub(super) fn commit_held_shapes(&mut self) {
+    /// `ink` is the stroke as drawn; it is kept briefly so the shape can be turned back into handwriting.
+    pub(super) fn commit_held_shapes(&mut self, ink: Vec<f64>) {
+        self.commit_held_shapes_inner();
+        self.keep_ink = (ink.len() >= 9).then(|| KeepInk {
+            points: ink,
+            undo_len: self.undo.len(),
+            until: now_ms() + KEEP_INK_MS,
+        });
+    }
+
+    fn commit_held_shapes_inner(&mut self) {
         let mut shapes = std::mem::take(&mut self.held_shapes);
         self.cancel_shape_hold();
         for shape in &mut shapes {
@@ -323,6 +423,69 @@ mod tests {
         assert!(ed.elements().is_empty());
         ed.do_redo();
         assert!(matches!(ed.elements(), [Element::Shape(_)]));
+    }
+
+    #[test]
+    fn the_progress_ring_appears_only_after_the_pen_rested_a_moment() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 130, vec![]);
+        assert!(ed.hold_ring.is_none(), "kurze Pause bleibt unsichtbar");
+        frame(&mut ed, &ctx, 300, vec![]);
+        let (_, _, progress) = ed.hold_ring.expect("Ring nach 200 ms Ruhe");
+        assert!((0.3..0.9).contains(&progress), "{progress}");
+        frame(&mut ed, &ctx, 481, vec![]);
+        assert!(ed.hold_ring.is_none(), "mit der Form verschwindet der Ring");
+    }
+
+    #[test]
+    fn a_longer_hold_time_delays_the_shape() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.hold_delay = 600;
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 481, vec![]);
+        assert!(ed.held_shapes.is_empty(), "nach 380 ms noch Tinte");
+        frame(&mut ed, &ctx, 701, vec![]);
+        assert!(!ed.held_shapes.is_empty());
+    }
+
+    #[test]
+    fn dragging_a_held_line_snaps_only_with_the_magnet_on() {
+        for (magnet, snapped) in [(true, true), (false, false)] {
+            let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+            ed.snap_enabled = magnet;
+            let ctx = egui::Context::default();
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 481, vec![]);
+            frame(&mut ed, &ctx, 490, vec![sample(Phase::Move, 240.0, 145.0)]);
+            let [Element::Shape(line)] = ed.held_shapes.as_slice() else {
+                panic!("Linie erwartet");
+            };
+            assert_eq!(
+                (line.p[3] - line.p[1]).abs() < 1e-6,
+                snapped,
+                "Magnet {magnet}: {:?}",
+                line.p
+            );
+        }
+    }
+
+    #[test]
+    fn keep_handwriting_turns_the_held_shape_back_into_ink_with_one_undo_step() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 481, vec![]);
+        frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+        assert!(matches!(ed.elements(), [Element::Shape(_)]));
+        assert!(ed.keep_ink.is_some());
+        ed.restore_ink();
+        assert!(matches!(ed.elements(), [Element::Stroke(_)]));
+        assert!(ed.keep_ink.is_none());
+        ed.do_undo();
+        assert!(ed.elements().is_empty());
     }
 
     /// User request, 2026-11-09: Σ, ∫ and √ via draw-and-hold like the other shapes.
