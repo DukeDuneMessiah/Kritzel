@@ -12,15 +12,18 @@ history, other branches, tags, remotes and local-only data (recordings, notes). 
 - **Work only in a fresh clone.** If you (or the machine) worked on Kritzel before, do not reuse that folder: create a new work
   folder and clone this repository into it (`git clone <this repository's URL> <new folder>`). Never push from an older
   checkout, never add the old repository as a remote and never merge, cherry-pick or rebase anything from it.
-- **Commit identity (mandatory).** Before the first commit set it repo-locally (not globally) and verify it:
-  `git config user.name DukeDuneMessiah` and `git config user.email 357758854+DukeDuneMessiah@users.noreply.github.com`.
+- **Commit identity (mandatory).** Every contributor commits under their **own** GitHub login with that account's anonymous
+  `noreply` address, so each commit shows who made it. Before the first commit set it repo-locally (not globally) and verify
+  it: `git config user.name <github-login>` and `git config user.email <id>+<github-login>@users.noreply.github.com`
+  (the address is shown under GitHub › Settings › Emails; `gh api user -q '"\(.id)+\(.login)@users.noreply.github.com"'`
+  prints it). An AI agent uses the login of the person it works for, never the repository owner's or another person's.
   Never use a real name or a real e-mail address, also not in `Co-Authored-By` lines.
 - **Branches: `dev` for work, `main` for releases.** New features and fixes are committed and pushed to `dev` first (directly
   or via feature branches merged into `dev`). Every few days `dev` is merged into `main` as an official release (then tag
   `vX.Y.Z` and push that single tag by name). Commit directly to `main` only for release/hygiene fixes.
 - Check before every push: `git remote -v` shows only this repository, `git log --oneline` builds on its `origin/main` or
   `origin/dev`, `git status` shows nothing from `privat/`, `trainingsdaten/`, `.claude/` or raw recordings,
-  `git log --format='%an <%ae> %cn <%ce>' origin/main..HEAD | sort -u` shows only the noreply identity above, and
+  `git log --format='%an <%ae> %cn <%ce>' origin/dev..HEAD | sort -u` shows only your own `noreply` identity, and
   `git grep -nIiE 'C:/Users/[^<]|/home/[a-z]'` finds only placeholders. Stage files by name, never `git add -A`.
 - Push only `dev`, `main` (release) or a feature branch you created yourself. **Never** `git push --all`, `--mirror` or
   `--tags`, and **never force-push `main`** (nor `dev` once others build on it): rewritten commits stay reachable on GitHub and
