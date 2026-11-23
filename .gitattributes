@@ -3,3 +3,5 @@
 /trainingsdaten/predict/*.log -text whitespace=cr-at-eol,-blank-at-eof
 /trainingsdaten/vergleich/**/*.log -text whitespace=cr-at-eol,-blank-at-eof
 /trainingsdaten/vergleich/**/*.csv -text whitespace=cr-at-eol,-blank-at-eof
+# PDFs count bytes in their cross-reference table: never convert line endings (also with core.autocrlf=true).
+*.pdf binary
