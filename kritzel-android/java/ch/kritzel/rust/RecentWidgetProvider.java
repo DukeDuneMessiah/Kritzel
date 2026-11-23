@@ -65,6 +65,39 @@ public class RecentWidgetProvider extends AppWidgetProvider {
         QuickNoteWidgetProvider.updateAll(context);
     }
 
+    /**
+     * Accent color of the widgets: the fixed choice, or (option "Automatic") the system accent color / the main color of the wallpaper, made
+     * bright and saturated enough to read on the dark background. Falls back to the default peach.
+     */
+    static int accent(Context context, SharedPreferences p) {
+        int fixed = p.getInt("accent", 0xFFE8A87C);
+        if (!p.getBoolean("accent_auto", false) || android.os.Build.VERSION.SDK_INT < 27) {
+            return fixed;
+        }
+        // Android 12+: the same system accent (Material You, derived from the wallpaper) that other widgets use.
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                return 0xFF000000 | context.getColor(android.R.color.system_accent1_300);
+            } catch (RuntimeException e) {
+                // fall through to the wallpaper colors
+            }
+        }
+        try {
+            android.app.WallpaperColors colors = android.app.WallpaperManager.getInstance(context)
+                    .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM);
+            if (colors == null) {
+                return fixed;
+            }
+            float[] hsv = new float[3];
+            Color.colorToHSV(colors.getPrimaryColor().toArgb(), hsv);
+            hsv[1] = Math.max(0.35f, Math.min(0.75f, hsv[1]));
+            hsv[2] = Math.max(0.8f, Math.min(0.95f, hsv[2]));
+            return Color.HSVToColor(hsv);
+        } catch (RuntimeException e) {
+            return fixed;
+        }
+    }
+
     /** "5 min", "2 h", "3 d": time since the notebook was last opened (empty if unknown). */
     private static String ago(long ms) {
         if (ms <= 0) {
@@ -141,7 +174,7 @@ public class RecentWidgetProvider extends AppWidgetProvider {
     /** Horizontal variant: title, then the notebooks from left to right, then "+". */
     private static RemoteViews buildStrip(Context context, int widthDp) {
         SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        int accent = p.getInt("accent", 0xFFE8A87C);
+        int accent = accent(context, p);
         String bg = p.getString("bg", "clear");
         boolean plus = p.getBoolean("plus", true);
         boolean light = bg.equals("light");
@@ -200,7 +233,7 @@ public class RecentWidgetProvider extends AppWidgetProvider {
         int header = compact ? 52 : 92;
         int fit = heightDp <= 0 ? ROWS : Math.max(1, (heightDp - header) / 44);
         SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        int accent = p.getInt("accent", 0xFFE8A87C);
+        int accent = accent(context, p);
         String bg = p.getString("bg", "clear");
         int count = Math.max(1, Math.min(Math.min(ROWS, fit), p.getInt("count", 4)));
         boolean plus = p.getBoolean("plus", true);

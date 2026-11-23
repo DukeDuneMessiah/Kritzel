@@ -52,7 +52,7 @@ public class QuickNoteWidgetProvider extends AppWidgetProvider {
 
     static RemoteViews build(Context context, Bundle options) {
         SharedPreferences p = context.getSharedPreferences(RecentWidgetProvider.PREFS, Context.MODE_PRIVATE);
-        int accent = p.getInt("accent", 0xFFE8A87C);
+        int accent = RecentWidgetProvider.accent(context, p);
         String bg = p.getString("bg", "clear");
         boolean light = bg.equals("light");
         boolean de = Locale.getDefault().getLanguage().equals("de");

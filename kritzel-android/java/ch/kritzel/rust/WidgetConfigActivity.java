@@ -73,6 +73,13 @@ public class WidgetConfigActivity extends Activity {
                 accent.check(100 + i);
             }
         }
+        RadioButton auto = new RadioButton(this);
+        auto.setId(104);
+        auto.setText(de ? "Automatisch (Hintergrundbild)" : "Automatic (wallpaper)");
+        accent.addView(auto);
+        if (prefs.getBoolean("accent_auto", false)) {
+            accent.check(104);
+        }
         if (accent.getCheckedRadioButtonId() == -1) {
             accent.check(101);
         }
@@ -127,7 +134,9 @@ public class WidgetConfigActivity extends Activity {
                 int b = bg.getCheckedRadioButtonId() - 200;
                 int n = count.getCheckedRadioButtonId() - 300;
                 prefs.edit()
-                        .putInt("accent", ACCENTS[Math.max(0, Math.min(ACCENTS.length - 1, a))])
+                        .putBoolean("accent_auto", a == 4)
+                        .putInt("accent", a == 4 ? prefs.getInt("accent", ACCENTS[1])
+                                : ACCENTS[Math.max(0, Math.min(ACCENTS.length - 1, a))])
                         .putString("bg", BG_KEYS[Math.max(0, Math.min(BG_KEYS.length - 1, b))])
                         .putInt("count", Math.max(3, Math.min(6, n)))
                         .putBoolean("plus", plus.isChecked())
