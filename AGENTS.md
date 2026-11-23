@@ -30,6 +30,14 @@ history, other branches, tags, remotes and local-only data (recordings, notes). 
   an absolute path: check it after regenerating an example.
 - Recordings and training data stay local (gitignored, see `trainingsdaten/README.md`); local-only notes go into `privat/`.
 
+## Language: development in English (mandatory)
+
+Everything about development is written in English: commit messages, branch and tag names, code identifiers, code comments,
+test names, log/diagnostic output, documentation under `docs/` and READMEs, issue and PR texts. Only what users see in the app
+stays in the user's language: UI strings are written once in German in the code and translated through the language tables
+(`kritzel-desktop/i18n/*.tsv`); every new string gets its English entry there. Example notebooks may contain German sample text.
+Older commits with German messages stay as they are (history is never rewritten).
+
 ## Speed always takes priority (mandatory)
 
 Kritzel is a pen app: the stroke must appear under the pen as fast as possible on Windows and Linux (Wayland).
