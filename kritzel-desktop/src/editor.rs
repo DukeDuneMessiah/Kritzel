@@ -391,6 +391,9 @@ pub struct Editor {
     pen_sub_rect: Option<Rect>,
     /// Favorite of the favorites column currently being dragged (reordering).
     fav_drag: Option<usize>,
+    /// Where the dragged favorite lands, as last shown by the marker. Pen and finger end the pointer in the release
+    /// frame, so releasing uses this instead of the (missing) pointer position.
+    fav_drop: Option<usize>,
     /// Favorite being held still: dragging it away lifts it for reordering.
     fav_armed: Option<usize>,
     /// Open menu of a page in the page bar (page, preview as anchor): right-click or long hold.
@@ -854,6 +857,7 @@ impl Editor {
             pen_mixer: None,
             pen_sub_rect: None,
             fav_drag: None,
+            fav_drop: None,
             fav_armed: None,
             strip_menu: None,
             comment_drag: None,
@@ -3073,6 +3077,7 @@ impl Editor {
         }
         if let Some(index) = lifted {
             self.fav_drag = Some(index);
+            self.fav_drop = None;
             self.fav_armed = None;
         } else if armed.is_some() {
             self.fav_armed = armed;
@@ -3092,6 +3097,11 @@ impl Editor {
                 .and_then(|(gap, bar)| crate::drag_order::moved_to(from, gap).map(|to| (to, bar)));
             if let Some((_, bar)) = target {
                 ui.painter().rect_filled(bar, 2., th.acc);
+            }
+            // With a pointer the current target counts (also "none" outside the list, which cancels); without one
+            // (pen or finger lifted) the last target shown.
+            if pointer.is_some() {
+                self.fav_drop = target.map(|(to, _)| to);
             }
             if let (Some(p), Some(preset)) = (pointer, self.presets.get(from)) {
                 let ghost = ui.ctx().layer_painter(egui::LayerId::new(
@@ -3133,7 +3143,7 @@ impl Editor {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             if !ui.input(|i| i.pointer.primary_down()) {
                 self.fav_drag = None;
-                if let Some((to, _)) = target {
+                if let Some(to) = self.fav_drop.take() {
                     command = Some(kritzel_core::pen_presets::Command::Move(from, to));
                 }
             }
@@ -5708,6 +5718,28 @@ mod favorite_drag_tests {
         // Releasing far to the right on the page changes nothing.
         let rects = ed.fav_rects.clone();
         frames(&mut ed, &ctx, drag(rects[1].center(), pos2(900.0, 400.0)));
+        let colors: Vec<u32> = ed.presets.iter().map(|p| p.color as u32).collect();
+        assert_eq!(colors, [0xff000002, 0xff000003, 0xff000001]);
+        assert_eq!(ed.fav_drag, None);
+    }
+
+    /// Pen and finger: lifting off ends the pointer in the same frame (`PointerGone`), so the drop position must
+    /// come from the last frame of the drag (bug report 2026-11-23: the marker showed the gap, but the favorite
+    /// jumped back).
+    #[test]
+    fn a_favorite_dropped_by_lifting_the_pen_stays_where_the_marker_was() {
+        let mut ed = test_util::editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.one_note_layout = false;
+        ed.show_favs = true;
+        ed.presets = vec![preset(0xff000001), preset(0xff000002), preset(0xff000003)];
+        let ctx = egui::Context::default();
+        frames(&mut ed, &ctx, vec![vec![], vec![]]);
+        let rects = ed.fav_rects.clone();
+        let below = rects[2].center_bottom() + vec2(0.0, 6.0);
+        let mut steps = drag(rects[0].center(), below);
+        // Release frame of a pen: button up and pointer gone together.
+        steps[6].push(egui::Event::PointerGone);
+        frames(&mut ed, &ctx, steps);
         let colors: Vec<u32> = ed.presets.iter().map(|p| p.color as u32).collect();
         assert_eq!(colors, [0xff000002, 0xff000003, 0xff000001]);
         assert_eq!(ed.fav_drag, None);
