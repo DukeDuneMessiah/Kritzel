@@ -375,6 +375,9 @@ struct App {
     pending_extract: Option<(PathBuf, Vec<String>)>,
     /// Running file picker for "PDF öffnen …" (open PDF) in the library.
     pdf_import: Option<host::FilesPicker>,
+    /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
+    pdf_import_job:
+        Option<std::sync::mpsc::Receiver<(Vec<library_notebooks::PreparedFile>, String)>>,
     /// "Als Datei speichern (.kritzel)" (save as file): pending target choice and the notebook's bytes.
     #[cfg(not(target_arch = "wasm32"))]
     archive_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, Vec<u8>)>,
@@ -638,6 +641,7 @@ impl App {
             quick_leave: None,
             pending_extract: None,
             pdf_import: None,
+            pdf_import_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             archive_export: None,
             ribbon: editor::Ribbon::Draw,
@@ -1630,7 +1634,7 @@ impl eframe::App for App {
         self.poll_root_dialog();
         self.poll_opening(&ctx);
         self.poll_retiring(&ctx);
-        self.poll_pdf_import();
+        self.poll_pdf_import(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_archive_export();
         #[cfg(target_arch = "wasm32")]

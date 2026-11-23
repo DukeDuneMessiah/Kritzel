@@ -317,7 +317,7 @@ impl App {
     /// possible. Starts in the folder of the last selection; without a remembered (or no longer existing) folder the
     /// system chooses.
     pub(super) fn start_pdf_import(&mut self, ctx: &egui::Context) {
-        if self.pdf_import.is_some() {
+        if self.pdf_import.is_some() || self.pdf_import_job.is_some() {
             return;
         }
         let directory = self.cfg.last_import_dir.clone().filter(|dir| dir.is_dir());
@@ -331,7 +331,28 @@ impl App {
 
     /// Create notebooks from the chosen PDFs (core `assets::pdf_notebook`). One file opens immediately, several end up
     /// side by side in the library's current folder, and a notice says how many.
-    pub(super) fn poll_pdf_import(&mut self) {
+    ///
+    /// Converting a PDF (pages, handwriting from ink annotations, `kritzel_core::pdf_ink`) runs as a background job:
+    /// a Goodnotes export with 18,000 strokes takes most of a second. Only saving the finished notebooks happens
+    /// here, as before.
+    pub(super) fn poll_pdf_import(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.pdf_import_job {
+            match rx.try_recv() {
+                Ok((prepared, folder)) => {
+                    self.pdf_import_job = None;
+                    let (opened, message) = self.finish_picked(prepared, &folder);
+                    if let Some(path) = opened {
+                        self.open(&path);
+                    }
+                    if let Some(message) = message {
+                        self.toast(message);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pdf_import_job = None,
+            }
+            return;
+        }
         let Some(result) = host::poll_files(&mut self.pdf_import) else {
             return;
         };
@@ -354,38 +375,59 @@ impl App {
                 self.toast(error);
             }
         }
-        let (opened, message) = self.import_picked(picked);
-        if let Some(path) = opened {
-            self.open(&path);
-        }
-        if let Some(message) = message {
-            self.toast(message);
-        }
+        let picked = sorted_picks(picked);
+        let ids = self.fresh_notebook_ids(picked.len());
+        let folder = self.lib.current_folder().to_string();
+        let now = now_ms();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pdf_import_job = Some(rx);
+        let repaint = ctx.clone();
+        host::spawn_job(move || {
+            let _ = tx.send((prepare_picked(picked, ids, now), folder));
+            repaint.request_repaint();
+        });
+    }
+
+    /// IDs like [`Self::fresh_notebook_id`], reserved in advance for a background job.
+    fn fresh_notebook_ids(&mut self, count: usize) -> Vec<String> {
+        (0..count).map(|_| self.fresh_notebook_id()).collect()
     }
 
     /// Take over the chosen files: `.kritzel` as a notebook, everything else as a PDF notebook, all in the library's
     /// current folder, ordered by file name. Returns the notebook to open (only for exactly one file) and a notice.
+    /// Synchronous variant of [`Self::poll_pdf_import`].
+    #[cfg(test)]
     pub(super) fn import_picked(
         &mut self,
-        mut picked: Vec<host::PickedFile>,
+        picked: Vec<host::PickedFile>,
     ) -> (Option<PathBuf>, Option<String>) {
-        picked.sort_by_key(|file| file.name.to_lowercase());
-        let single = picked.len() == 1;
-        let total = picked.len();
+        let picked = sorted_picks(picked);
+        let ids = self.fresh_notebook_ids(picked.len());
+        let folder = self.lib.current_folder().to_string();
+        let prepared = prepare_picked(picked, ids, now_ms());
+        self.finish_picked(prepared, &folder)
+    }
+
+    /// Saves the prepared files into `folder` and builds the notice.
+    fn finish_picked(
+        &mut self,
+        prepared: Vec<PreparedFile>,
+        folder: &str,
+    ) -> (Option<PathBuf>, Option<String>) {
+        let single = prepared.len() == 1;
+        let total = prepared.len();
         let mut imported = Vec::with_capacity(total);
         let mut failed = Vec::new();
-        for file in picked {
-            let name = file.name.clone();
-            // A Kritzel notebook (archive from the legacy Android app, PC or tablet) is taken over, everything else is
-            // a PDF.
-            let result = if name.to_ascii_lowercase().ends_with(".kritzel") {
-                self.import_archive_notebook(&file.bytes)
-            } else {
-                self.import_pdf_notebook(file)
+        for file in prepared {
+            let result = match file.what {
+                Prepared::Archive(bytes) => self.store_archive_notebook(&bytes, folder),
+                Prepared::Pdf(notebook) => {
+                    notebook.and_then(|notebook| self.store_pdf_notebook(*notebook, folder))
+                }
             };
             match result {
                 Ok(path) => imported.push(path),
-                Err(error) => failed.push(format!("{name}: {error}")),
+                Err(error) => failed.push(format!("{}: {error}", file.name)),
             }
         }
         if single {
@@ -396,7 +438,7 @@ impl App {
             };
         }
         self.lib.scan();
-        let folder = match self.lib.current_folder() {
+        let folder = match folder {
             "" => "Bibliothek".to_owned(),
             folder => format!("„{folder}“"),
         };
@@ -415,10 +457,16 @@ impl App {
     ///
     /// Folder: whoever "opens" in a subject folder gets the notebook there (as with PDFs). From the top level the
     /// folder the archive brings along stays (so the import restores a backup in its place).
+    #[cfg(test)]
     pub(super) fn import_archive_notebook(&mut self, bytes: &[u8]) -> Result<PathBuf, String> {
+        let folder = self.lib.current_folder().to_string();
+        self.store_archive_notebook(bytes, &folder)
+    }
+
+    /// [`Self::import_archive_notebook`] into the library folder `folder`.
+    fn store_archive_notebook(&mut self, bytes: &[u8], folder: &str) -> Result<PathBuf, String> {
         let file = KritzelFile::read(bytes).map_err(|e| e.to_string())?;
         let data = self.cfg.prepare_data_directory()?;
-        let folder = self.lib.current_folder().to_string();
         let mut file = if data.join(format!("{}.kritzel", file.meta.id)).exists() {
             let id = self.fresh_notebook_id();
             kritzel_core::notebook_copy::duplicate(&file, &id, now_ms())?
@@ -426,29 +474,81 @@ impl App {
             file
         };
         if !folder.is_empty() && folder != library::QUICK_FOLDER {
-            file.meta.folder = folder;
+            file.meta.folder = folder.to_string();
         }
         self.store_new_notebook(&file)
     }
 
+    #[cfg(test)]
     pub(super) fn import_pdf_notebook(
         &mut self,
         picked: host::PickedFile,
     ) -> Result<PathBuf, String> {
-        let title = std::path::Path::new(&picked.name)
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or("PDF")
-            .to_string();
         let id = self.fresh_notebook_id();
-        let mut file = kritzel_core::assets::pdf_notebook(id, title, now_ms(), picked.bytes)?;
+        let file = pdf_notebook_of(picked, id, now_ms())?;
         let folder = self.lib.current_folder().to_string();
+        self.store_pdf_notebook(file, &folder)
+    }
+
+    fn store_pdf_notebook(
+        &mut self,
+        mut file: KritzelFile,
+        folder: &str,
+    ) -> Result<PathBuf, String> {
         if folder != library::QUICK_FOLDER {
-            file.meta.folder = folder;
+            file.meta.folder = folder.to_string();
         }
         self.store_new_notebook(&file)
     }
+}
+
+/// A chosen file after the background part of the import.
+pub(super) struct PreparedFile {
+    name: String,
+    what: Prepared,
+}
+
+enum Prepared {
+    /// A Kritzel notebook (archive from the legacy Android app, PC or tablet): read when saving, because whether it
+    /// needs a new ID depends on the library.
+    Archive(Vec<u8>),
+    /// Everything else is a PDF, already converted into a notebook (or the reason why not).
+    Pdf(Result<Box<KritzelFile>, String>),
+}
+
+fn sorted_picks(mut picked: Vec<host::PickedFile>) -> Vec<host::PickedFile> {
+    picked.sort_by_key(|file| file.name.to_lowercase());
+    picked
+}
+
+/// Background part of the import: no access to the app, only computation. `ids` has one ID per file.
+fn prepare_picked(picked: Vec<host::PickedFile>, ids: Vec<String>, now: i64) -> Vec<PreparedFile> {
+    picked
+        .into_iter()
+        .zip(ids)
+        .enumerate()
+        .map(|(index, (file, id))| {
+            let name = file.name.clone();
+            let what = if name.to_ascii_lowercase().ends_with(".kritzel") {
+                Prepared::Archive(file.bytes)
+            } else {
+                // One millisecond apart, so the creation order follows the file names.
+                Prepared::Pdf(pdf_notebook_of(file, id, now + index as i64).map(Box::new))
+            };
+            PreparedFile { name, what }
+        })
+        .collect()
+}
+
+/// Notebook from a PDF, titled after the file name.
+fn pdf_notebook_of(picked: host::PickedFile, id: String, now: i64) -> Result<KritzelFile, String> {
+    let title = std::path::Path::new(&picked.name)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("PDF")
+        .to_string();
+    kritzel_core::assets::pdf_notebook(id, title, now, picked.bytes)
 }
 
 /// "Lösungsheft erstellen" (create solution notebook) dialog like the legacy Android app: notebook background and line
@@ -714,6 +814,55 @@ mod tests {
             bytes: std::fs::read(&fixture).unwrap(),
             path: Some(PathBuf::from("/irgendwo/Skripte").join(name)),
         }
+    }
+
+    /// An editable Goodnotes export (handwriting as PDF ink annotations) arrives with editable strokes, prepared in
+    /// the background part of the import.
+    #[test]
+    fn handwriting_of_an_editable_pdf_export_becomes_strokes() {
+        let picked = host::PickedFile {
+            name: "Aufgabe.pdf".into(),
+            bytes: kritzel_core::pdf_ink::sample_pdf(),
+            path: None,
+        };
+        let prepared = prepare_picked(vec![picked], vec!["n1".into()], 1);
+        let [
+            PreparedFile {
+                what: Prepared::Pdf(Ok(file)),
+                ..
+            },
+        ] = &prepared[..]
+        else {
+            panic!("not converted");
+        };
+        assert_eq!(file.meta.title, "Aufgabe");
+        let elements = &file.pages["p0"].elements;
+        assert_eq!(elements.len(), 10);
+        assert!(
+            elements
+                .iter()
+                .all(|e| matches!(e, kritzel_core::model::Element::Stroke(_)))
+        );
+    }
+
+    /// Example notebook `claude/beispiele/pdf-handschrift/`: the synthetic export and the notebook the import makes
+    /// of it. `cargo test -p kritzel-desktop --lib example_notebook_pdf_handwriting -- --ignored`
+    #[test]
+    #[ignore]
+    fn example_notebook_pdf_handwriting() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/pdf-handschrift");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = kritzel_core::pdf_ink::sample_pdf();
+        std::fs::write(dir.join("Beispiel Goodnotes-Export.pdf"), &pdf).unwrap();
+        let file = kritzel_core::assets::pdf_notebook(
+            "beispiel-pdf-handschrift".into(),
+            "Beispiel PDF-Handschrift".into(),
+            now_ms(),
+            pdf,
+        )
+        .unwrap();
+        host::save_notebook(&file, &dir.join("Beispiel PDF-Handschrift.kritzel")).unwrap();
     }
 
     #[test]

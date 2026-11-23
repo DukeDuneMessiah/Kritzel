@@ -40,7 +40,7 @@ pub fn open(bytes: Vec<u8>, id: String, title: String, now: i64) -> Result<Kritz
             return Ok(file);
         }
     }
-    crate::assets::pdf_notebook(id, title, now, display)
+    crate::assets::pdf_background_notebook(id, title, now, display)
 }
 
 /// Splits a PDF into the display without the Kritzel layer and the embedded notebook archive (if present).
@@ -54,7 +54,7 @@ pub fn split(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
     }
     if parsed.pages.iter().any(|p| p.annots.iter().any(|a| a.ours)) {
         // Foreign changes after Kritzel's layer: only hide its own annotations.
-        let display = update(&bytes, &parsed, &BTreeMap::new(), None)?;
+        let display = update(&bytes, &parsed, &BTreeMap::new(), None, true)?;
         return Ok((display, payload));
     }
     Ok((bytes, payload))
@@ -117,7 +117,7 @@ pub fn save(current: &[u8], file: &KritzelFile) -> Result<Vec<u8>, String> {
     if !touches_pages && payload.is_none() && !parsed.root_has_doc {
         return Ok(start.to_vec());
     }
-    update(start, &parsed, &overlays, payload)
+    update(start, &parsed, &overlays, payload, true)
 }
 
 /// Line spacing of the templates as in the Rust UI.
@@ -968,6 +968,8 @@ fn add_missing_pages(file: &mut KritzelFile, sizes: &[(f64, f64)]) {
 struct Annot {
     /// Reference `N G R` or a direct dictionary.
     text: Vec<u8>,
+    /// Position in the page's `/Annots` array.
+    pos: usize,
     ours: bool,
 }
 
@@ -1009,7 +1011,7 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
             .ok_or("Eine PDF-Seite ist kein eigenes Objekt.")?;
         let mut annots = Vec::new();
         if let Some(list) = raw.get::<Array<'_>>(b"Annots") {
-            for item in list.raw_iter() {
+            for (pos, item) in list.raw_iter().enumerate() {
                 match item {
                     MaybeRef::Ref(r) => {
                         let ours = xref
@@ -1017,36 +1019,26 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
                             .is_some_and(|d| d.contains_key(OVERLAY_KEY));
                         annots.push(Annot {
                             text: format!("{} {} R", r.obj_number, r.gen_number).into_bytes(),
+                            pos,
                             ours,
                         });
                     }
                     MaybeRef::NotRef(Object::Dict(d)) => annots.push(Annot {
                         text: dict_bytes(d.data()),
+                        pos,
                         ours: d.contains_key(OVERLAY_KEY),
                     }),
                     MaybeRef::NotRef(_) => {}
                 }
             }
         }
-        let crop = page.intersected_crop_box();
-        let (x0, y0, x1, y1) = if crop.x1 - crop.x0 > 0.5 && crop.y1 - crop.y0 > 0.5 {
-            (crop.x0, crop.y0, crop.x1, crop.y1)
-        } else {
-            (0.0, 0.0, 595.0, 842.0)
-        };
-        // Like `Page::initial_transform(true)`, inverted: from the display back into user space.
-        let to_user = match page.rotation() {
-            Rotation::None => [1.0, 0.0, 0.0, -1.0, x0, y1],
-            Rotation::Horizontal => [0.0, 1.0, 1.0, 0.0, x0, y0],
-            Rotation::Flipped => [-1.0, 0.0, 0.0, 1.0, x1, y0],
-            Rotation::FlippedHorizontal => [0.0, -1.0, -1.0, 0.0, x1, y1],
-        };
+        let (to_user, bbox) = page_frame(page);
         pages.push(PageInfo {
             id: (id.obj_number, id.gen_number),
             dict: dict_bytes(raw.data()),
             annots,
             to_user,
-            bbox: [x0, y0, x1, y1],
+            bbox,
         });
     }
     if pages.is_empty() {
@@ -1059,6 +1051,50 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
         root_dict: dict_bytes(root.data()),
         payload,
     })
+}
+
+/// Display (y down, page points as in the notebook) → PDF user space, and the page frame in user space.
+pub(crate) fn page_frame(page: &hayro::hayro_syntax::page::Page<'_>) -> ([f64; 6], [f64; 4]) {
+    let crop = page.intersected_crop_box();
+    let (x0, y0, x1, y1) = if crop.x1 - crop.x0 > 0.5 && crop.y1 - crop.y0 > 0.5 {
+        (crop.x0, crop.y0, crop.x1, crop.y1)
+    } else {
+        (0.0, 0.0, 595.0, 842.0)
+    };
+    // Like `Page::initial_transform(true)`, inverted: from the display back into user space.
+    let to_user = match page.rotation() {
+        Rotation::None => [1.0, 0.0, 0.0, -1.0, x0, y1],
+        Rotation::Horizontal => [0.0, 1.0, 1.0, 0.0, x0, y0],
+        Rotation::Flipped => [-1.0, 0.0, 0.0, 1.0, x1, y0],
+        Rotation::FlippedHorizontal => [0.0, -1.0, -1.0, 0.0, x1, y1],
+    };
+    (to_user, [x0, y0, x1, y1])
+}
+
+/// Removes the annotations `drop` (page index, position in the page's `/Annots`) as an ordinary incremental update
+/// (without Kritzel's overlay marker, so the result counts as an unannotated PDF). Everything else, including
+/// Kritzel's own layer and other programs' annotations, stays. Returns the bytes unchanged if nothing is to be dropped.
+pub(crate) fn without_annots(
+    bytes: &[u8],
+    drop: &std::collections::BTreeSet<(usize, usize)>,
+) -> Result<Vec<u8>, String> {
+    if drop.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let mut parsed = parse(bytes)?;
+    let mut any = false;
+    for (index, page) in parsed.pages.iter_mut().enumerate() {
+        for annot in &mut page.annots {
+            annot.ours = drop.contains(&(index, annot.pos));
+            any |= annot.ours;
+        }
+    }
+    if !any {
+        return Ok(bytes.to_vec());
+    }
+    // Leave the catalog (and a stored Kritzel notebook in it) untouched.
+    parsed.root_has_doc = false;
+    update(bytes, &parsed, &BTreeMap::new(), None, false)
 }
 
 /// Raw data of a dictionary, always with `<< >>`.
@@ -1172,12 +1208,14 @@ struct ImageObj {
 }
 
 /// Appends an update at `start`: new page versions with Kritzel's annotations and, if given,
-/// the notebook archive in the catalog. Previous Kritzel annotations are dropped.
+/// the notebook archive in the catalog. Annotations marked `ours` are dropped. `mark` starts the update with
+/// Kritzel's overlay marker so the next save can replace it.
 fn update(
     start: &[u8],
     parsed: &Parsed,
     overlays: &BTreeMap<usize, Overlay>,
     payload: Option<Vec<u8>>,
+    mark: bool,
 ) -> Result<Vec<u8>, String> {
     let trailer = trailer(start)?;
     if trailer.encrypted {
@@ -1197,7 +1235,7 @@ fn update(
         id
     };
     let mut out = start.to_vec();
-    out.extend_from_slice(MARKER);
+    out.extend_from_slice(if mark { MARKER } else { b"\n" });
     let mut offsets: Vec<(i64, i64, usize)> = Vec::new();
     let mut object = |out: &mut Vec<u8>, id: (i64, i64), body: &[u8]| {
         offsets.push((id.0, id.1, out.len()));

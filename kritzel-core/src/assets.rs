@@ -261,9 +261,34 @@ pub fn pdf_image_source(element: &Element) -> Option<(String, usize)> {
     Some((source, index))
 }
 
-/// Standalone notebook with exactly the pages of the embedded PDF.
+/// Standalone notebook with exactly the pages of the embedded PDF. Handwriting stored in the PDF as ink annotations
+/// (e.g. an editable Goodnotes export) becomes editable strokes on its page and leaves the background
+/// ([`crate::pdf_ink`]).
 #[cfg(feature = "pdf")]
 pub fn pdf_notebook(
+    id: String,
+    title: String,
+    now: i64,
+    bytes: Vec<u8>,
+) -> Result<KritzelFile, String> {
+    if !valid_archive_id(&id) {
+        return Err("Ungültige Heftkennung.".into());
+    }
+    let taken = crate::pdf_ink::take_over(bytes)?;
+    let mut file = pdf_background_notebook(id, title, now, taken.pdf)?;
+    for (index, strokes) in taken.pages.into_iter().enumerate() {
+        if let Some(page) = file.pages.get_mut(&format!("p{index}")) {
+            page.elements
+                .extend(strokes.into_iter().map(Element::Stroke));
+        }
+    }
+    Ok(file)
+}
+
+/// Like [`pdf_notebook`], but the PDF stays exactly as it is, annotations included. For a PDF opened directly
+/// ([`crate::pdf_overlay::open`]): its file must not change just by opening it.
+#[cfg(feature = "pdf")]
+pub fn pdf_background_notebook(
     id: String,
     title: String,
     now: i64,

@@ -61,6 +61,8 @@ pub mod paper;
 pub mod pdf;
 pub mod pdf_export;
 #[cfg(feature = "pdf")]
+pub mod pdf_ink;
+#[cfg(feature = "pdf")]
 pub mod pdf_nav;
 #[cfg(feature = "pdf")]
 pub mod pdf_overlay;

@@ -41,7 +41,10 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
   the last one in the file; an emptied notebook restores the original file. Changes made by other programs after Kritzel are
   preserved. Encrypted PDFs are not written. **Take over as notebook** imports the PDF as a standalone notebook into the
   Kritzel subfolder, and the menu of a directly opened PDF saves it together with the notes as a notebook. In the browser,
-  which has no file paths, import is the way.
+  which has no file paths, import is the way. **Importing** a PDF as a notebook (`assets::pdf_notebook`) turns handwriting
+  stored as `/Ink` annotations (editable Goodnotes export, Acrobat, PDFium) into editable strokes and drops exactly those
+  annotations from the background PDF in an appended update (`pdf_ink`), so nothing is drawn twice. Opening a PDF directly
+  leaves its annotations untouched.
 - **File names.** In linked subject storage locations, notebooks are named after their title (`library::notebook_file_name`,
   e.g. `Serie 3.kritzel`, ` (2)` on a clash), also after renaming. The `_data` folder keeps `<id>.kritzel` names for sync
   compatibility. Can be turned off under Settings › Storage. New subjects get the configurable subfolder `notebookSubfolder`

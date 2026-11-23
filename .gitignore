@@ -39,3 +39,6 @@ local.properties
 /.claude/
 CLAUDE.local.md
 *.plan.local.md
+
+# Local Goodnotes sample exports for developing the importer (personal notes, never committed)
+/Goodnotes_Files/
