@@ -33,7 +33,7 @@ download and unpack the matching artifact for Windows or Linux. The programs are
 ## Start menu, icon and screen clip (Linux)
 
 `kritzel-desktop/linux/install-desktop-entry.sh` (after `cargo build --release -p kritzel-desktop`) installs Kritzel for the
-current user: start menu entry, icon (`assets/icon.svg`) and the window icon in the task bar (under Wayland the compositor finds
+current user: start menu entry, icon (`assets/icon.png`) and the window icon in the task bar (under Wayland the compositor finds
 it through the app ID `ch.kritzel.desktop`). `--remove` takes it out again.
 
 **Screen clip from another program:** `kritzel-desktop --bildschirmausschnitt` asks a running Kritzel (local socket

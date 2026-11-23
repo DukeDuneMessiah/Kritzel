@@ -200,8 +200,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   "Auswahl".
 - **README with recordings**: the pictures in `docs/media/` come from the real app, recorded without a window
   (`editor_readme_media.rs`, `tools/readme/make_media.sh`), with made-up notebooks only.
-- **New app icon and settings gear**: `kritzel-desktop/assets/icon.svg` (also Android launcher and browser favicon), a gear with
-  even teeth instead of the jagged star.
+- **Settings gear**: a gear with even teeth instead of the jagged star. The app icon stays the original one (`kritzel-desktop/assets/icon.png`, Android launcher `ic_launcher.xml`); the short-lived SVG icon of 2026-11-19 was dropped on request.
 
 - **German and English**: every interface text runs through `kritzel-desktop/src/i18n.rs` (catalog
   `kritzel-desktop/i18n/en.tsv`, setting "Sprache · Language", default the system language). `english_ui_check` renders

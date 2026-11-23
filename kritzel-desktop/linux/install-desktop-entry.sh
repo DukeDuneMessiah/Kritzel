@@ -9,10 +9,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 entry="$data/applications/ch.kritzel.desktop.desktop"
-svg="$data/icons/hicolor/scalable/apps/ch.kritzel.desktop.svg"
 png="$data/icons/hicolor/256x256/apps/ch.kritzel.desktop.png"
 if [ "${1:-}" = "--remove" ]; then
-    rm -f "$entry" "$svg" "$png"
+    rm -f "$entry" "$png"
     echo "Kritzel-Starter entfernt."
     exit 0
 fi
@@ -22,8 +21,7 @@ if [ ! -x "$bin" ]; then
     echo "Programm fehlt: $bin (zuerst: cargo build --release -p kritzel-desktop)" >&2
     exit 1
 fi
-mkdir -p "$(dirname "$entry")" "$(dirname "$svg")" "$(dirname "$png")"
-cp "$repo/kritzel-desktop/assets/icon.svg" "$svg"
+mkdir -p "$(dirname "$entry")" "$(dirname "$png")"
 cp "$repo/kritzel-desktop/assets/icon.png" "$png"
 sed "s|@BIN@|$bin|g" "$here/ch.kritzel.desktop.desktop" > "$entry"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data/applications" >/dev/null 2>&1 || true

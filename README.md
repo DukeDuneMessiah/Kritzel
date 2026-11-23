@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="kritzel-desktop/assets/icon.svg" width="112" alt="Kritzel icon">
+<img src="kritzel-desktop/assets/icon.png" width="112" alt="Kritzel icon">
 
 # Kritzel
 
