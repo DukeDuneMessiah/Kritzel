@@ -250,8 +250,11 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   highlighted and commented, drag elsewhere = the rectangle is commented. Pen, mouse and finger alike; it switches
   off after one comment, Esc cancels it. The open sheet moves like a window at its header and is never narrower than
   its header.
+- **Comments, phase 3: cards on both page edges** (`editor_comment_margin.rs`): dragging a margin card across the page
+  puts it on the other edge (field `side`, core `comments::move_card`, one undo step); the page is fitted with room
+  only on the edges that have cards. Whether there are cards left or right is cached (before, the continuous view went
+  through the comments of all pages on every frame while panning).
 - **Comments, next phases (agreed 2026-11-23):**
-  3. Drag cards to the left page edge as well (field `side`); both edges reserve room only when cards are there.
   4. Comment page: a real page attached to a page (`attachedTo`), A4/A5/…, shown next to it at the same zoom, not
      counted as its own page; optionally after its page in the PDF export.
   5. "Erledigt" (resolved): ticked comments turn grey and fold away.
@@ -263,7 +266,6 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
      per notebook or globally; comments of that color belong to the category, the overview filters by color chips
      with their names, named colors come first in the picker.
   9. Shortcut Ctrl+Alt+M: new comment at the cursor.
-  Also: cache `margin_reserve` (in the scroll view it goes through the comments of all pages).
 - **Links in PDFs work** (`editor_links.rs`, core `pdf_nav`): a finger tap (and the mouse or the hand tool where they do
   not draw) on a link inside the PDF jumps to the target page and to the spot on it (table of contents, named targets
   from LaTeX/Word); "← Zurück zu Seite n" leads back for a few seconds. Web and mail addresses open a small menu with

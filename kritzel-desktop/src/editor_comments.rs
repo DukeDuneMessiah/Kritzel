@@ -1588,7 +1588,7 @@ mod tests {
             note("n4", "4. PDF-Text: Text markieren (Werkzeug „PDF-Text markieren“ oder langes Drücken), dann „Kommentieren“ über der Markierung.", 400.0),
             {"t":"c","id":"c1","x":300,"y":100,"n":1,"col":-19712,"text":"Warum 2x? Potenzregel.",
              "anchor":{"k":"text","id":"t1","from":25,"to":27,"r":[[201,2,225,26]]}},
-            {"t":"c","id":"c2","x":242,"y":262,"n":2,"col":-14575885,"text":"Schöne Kurve",
+            {"t":"c","id":"c2","x":242,"y":262,"n":2,"col":-14575885,"text":"Schöne Kurve","side":"left",
              "anchor":{"k":"elements","ids":["s1"]}},
             {"t":"c","id":"c3","x":300,"y":520,"n":3,"text":"Mich verschieben"},
             note("n5", "5. Grosses Blatt: Kommentar 4 hat ein kariertes Blatt, an der Ecke grösser gezogen. Die Stifte oben schreiben darauf, das Blatt lässt sich am Kopf verschieben.", 600.0),

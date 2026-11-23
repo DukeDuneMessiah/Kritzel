@@ -45,6 +45,49 @@ pub fn set_sheet_size(comment: &mut Comment, size: [f64; 2]) {
     }
 }
 
+/// Page edge where a comment's card sits (margin cards). Right by default, as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+const SIDE_KEY: &str = "side";
+
+/// Card side of a comment (extra field `side`: `"left"`; missing = right).
+pub fn card_side(comment: &Comment) -> Side {
+    match comment.extra.get(SIDE_KEY).and_then(|v| v.as_str()) {
+        Some("left") => Side::Left,
+        _ => Side::Right,
+    }
+}
+
+/// Sets the card side; right is not stored (the file stays as before).
+pub fn set_card_side(comment: &mut Comment, side: Side) {
+    match side {
+        Side::Left => {
+            comment.extra.insert(SIDE_KEY.into(), "left".into());
+        }
+        Side::Right => {
+            comment.extra.remove(SIDE_KEY);
+        }
+    }
+}
+
+/// Moves the card of comment `id` to `side`. `None` if nothing changes (or the comment is missing).
+pub fn move_card(elements: &[Element], id: &str, side: Side) -> Option<Vec<Element>> {
+    let mut next = elements.to_vec();
+    let comment = next.iter_mut().find_map(|e| match e {
+        Element::Comment(c) if c.id == id => Some(c),
+        _ => None,
+    })?;
+    if card_side(comment) == side {
+        return None;
+    }
+    set_card_side(comment, side);
+    Some(next)
+}
+
 /// Background of the writing sheet (a page template, [`crate::page_template::TEMPLATES`]).
 pub fn sheet_template(comment: &Comment) -> &str {
     comment
@@ -595,5 +638,34 @@ mod zoom_hit_tests {
             hit(&page, 100.0, 100.0, scale, -1.0).is_none(),
             "negative reach is invalid"
         );
+    }
+}
+
+#[cfg(test)]
+mod side_tests {
+    use super::*;
+
+    #[test]
+    fn cards_sit_right_unless_moved_left_and_right_is_not_stored() {
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"c","id":"a","x":10,"y":10,"n":1,"text":"x"}
+        ]))
+        .unwrap();
+        let Element::Comment(c) = &elements[0] else {
+            panic!()
+        };
+        assert_eq!(card_side(c), Side::Right);
+        assert!(
+            move_card(&elements, "a", Side::Right).is_none(),
+            "nothing to change"
+        );
+        let left = move_card(&elements, "a", Side::Left).unwrap();
+        let Element::Comment(c) = &left[0] else {
+            panic!()
+        };
+        assert_eq!(card_side(c), Side::Left);
+        let back = move_card(&left, "a", Side::Right).unwrap();
+        assert_eq!(back, elements, "back to the right: the file is as before");
+        assert!(move_card(&elements, "missing", Side::Left).is_none());
     }
 }

@@ -1,9 +1,32 @@
-//! Comments as cards to the right of the page with a line to the marker (legacy Android app
-//! `InkPageView.drawSideNotes`, setting `commentMargin`). The page is fitted narrower for this; tapping a card opens
-//! the comment. The endless notebook has no right page edge: there the cards of the comments visible in the window
-//! sit at the right window edge (user feedback 2026-11-19: comments could not be read there at all).
+//! Comments as cards beside the page with a line to the marker (legacy Android app `InkPageView.drawSideNotes`,
+//! setting `commentMargin`). Cards sit on the right by default; dragging a card across the page puts it on the left
+//! (field `side`, user request 2026-11-23: clean up a crowded right side). The page is fitted narrower only on the
+//! sides that have cards; tapping a card opens the comment. The endless notebook has no page edges: there the cards of
+//! the comments visible in the window sit at the window edges (user feedback 2026-11-19).
+//!
+//! Speed: whether there are cards left or right (fitting, the continuous view's scroll limits, every frame while
+//! panning) is cached and recomputed only when the notebook changes (pages, undo history, the current page's
+//! elements, the display settings), not per frame over all pages.
 use super::*;
+use kritzel_core::comments::Side;
 use kritzel_core::model::Comment;
+
+/// A card being dragged to the other page edge.
+pub(super) struct CardDrag {
+    page: usize,
+    id: String,
+    /// Pointer minus the card's top left corner, so the ghost does not jump.
+    grab: Vec2,
+    size: Vec2,
+    color: Color32,
+}
+
+/// What happened to a card in this frame.
+enum CardEvent {
+    Open(Comment),
+    /// Dropped at this screen point (the side is decided by the page's middle).
+    Drop(Comment, Pos2),
+}
 
 impl Editor {
     /// Comments of page `index` with content (text or handwriting), from top to bottom.
@@ -38,22 +61,79 @@ impl Editor {
         list
     }
 
-    /// Width to the right of the page for the cards (0 without comments). In the continuous view the space applies
-    /// to the whole notebook as soon as any page has a comment (otherwise the width jumps while scrolling).
-    pub(super) fn margin_reserve(&self, width: f32) -> f32 {
-        // The endless canvas is not fitted; its cards lie over the canvas.
-        if self.is_endless_page() {
-            return 0.0;
-        }
-        let any = if self.scroll_mode() {
-            (0..self.file.meta.pages.len()).any(|i| !self.margin_comments_of(i).is_empty())
-        } else {
-            !self.margin_comments_of(self.page).is_empty()
-        };
-        if any { (width * 0.32).min(260.0) } else { 0.0 }
+    /// Key of everything the card sides depend on; changes with every edit through the editor.
+    fn margin_key(&self) -> u64 {
+        let mut key = DefaultHasher::new();
+        (
+            self.file.meta.pages.len(),
+            self.undo.len(),
+            self.redo.len(),
+            self.page,
+            self.elements().len(),
+            self.comment_margin,
+            self.show_comments,
+            self.scroll_mode(),
+        )
+            .hash(&mut key);
+        key.finish()
     }
 
-    /// Draw cards and connecting lines; `true` if a comment was tapped (it then opens).
+    /// Forget the cached card sides (after changing elements directly, e.g. in tests or when reloading).
+    pub(super) fn margin_changed(&self) {
+        self.margin_cache.set(None);
+    }
+
+    /// Whether there are cards on the left and on the right: in the continuous view in the whole notebook (otherwise
+    /// the width jumps while scrolling), otherwise on the current page. Cached (see the module comment).
+    fn margin_sides(&self) -> (bool, bool) {
+        // The endless canvas is not fitted; its cards lie over the canvas.
+        if !self.comment_margin || !self.show_comments || self.is_endless_page() {
+            return (false, false);
+        }
+        let key = self.margin_key();
+        if let Some((k, sides)) = self.margin_cache.get()
+            && k == key
+        {
+            return sides;
+        }
+        let pages: Vec<usize> = if self.scroll_mode() {
+            (0..self.file.meta.pages.len()).collect()
+        } else {
+            vec![self.page]
+        };
+        let mut sides = (false, false);
+        for index in pages {
+            for c in self.margin_comments_of(index) {
+                match kritzel_core::comments::card_side(&c) {
+                    Side::Left => sides.0 = true,
+                    Side::Right => sides.1 = true,
+                }
+            }
+            if sides == (true, true) {
+                break;
+            }
+        }
+        self.margin_cache.set(Some((key, sides)));
+        sides
+    }
+
+    /// Width beside the page for the cards, left and right (0 without cards there). With cards on both sides each
+    /// side gets a little less.
+    pub(super) fn margin_reserves(&self, width: f32) -> (f32, f32) {
+        let (left, right) = self.margin_sides();
+        let share = if left && right { 0.24 } else { 0.32 };
+        let w = (width * share).min(260.0);
+        (if left { w } else { 0.0 }, if right { w } else { 0.0 })
+    }
+
+    /// Width of both card columns together.
+    pub(super) fn margin_reserve(&self, width: f32) -> f32 {
+        let (left, right) = self.margin_reserves(width);
+        left + right
+    }
+
+    /// Draw cards and connecting lines; tapping a card opens its comment, dragging it across the page puts it on the
+    /// other side.
     pub(super) fn paint_comment_margin(
         &mut self,
         ui: &Ui,
@@ -61,7 +141,7 @@ impl Editor {
         rect: Rect,
         view: View,
     ) {
-        let mut open = None;
+        let mut event = None;
         let endless = self.is_endless_page();
         for (index, page_view) in self.drawn_pages(rect, view, 0.0) {
             let mut comments = self.margin_comments_of(index);
@@ -72,41 +152,129 @@ impl Editor {
             if comments.is_empty() {
                 continue;
             }
-            let page_w = (!endless).then(|| self.file.meta.pages[index].w as f32);
-            if let Some(c) = self.paint_margin_page(ui, painter, rect, page_view, page_w, &comments)
-            {
-                open = Some((index, c));
+            let page = (!endless).then(|| {
+                let p = &self.file.meta.pages[index];
+                (p.w as f32, p.h as f32)
+            });
+            let (left, right): (Vec<Comment>, Vec<Comment>) = comments
+                .into_iter()
+                .partition(|c| kritzel_core::comments::card_side(c) == Side::Left);
+            for (side, list) in [(Side::Right, right), (Side::Left, left)] {
+                if list.is_empty() {
+                    continue;
+                }
+                if let Some(e) =
+                    self.paint_margin_side(ui, painter, rect, page_view, page, side, &list, index)
+                {
+                    event = Some((index, page_view, e));
+                }
             }
         }
-        if let Some((index, c)) = open {
-            // Card of another page tapped: first make that page current, then open the comment.
-            if index != self.page {
-                self.go_aligned(index, super::scroll::Align::Keep);
+        self.paint_card_drag(ui);
+        match event {
+            Some((index, _, CardEvent::Open(c))) => {
+                // Card of another page tapped: first make that page current, then open the comment.
+                if index != self.page {
+                    self.go_aligned(index, super::scroll::Align::Keep);
+                }
+                self.open_comment(c, true);
             }
-            self.open_comment(c, true);
+            Some((index, page_view, CardEvent::Drop(c, at))) => {
+                // Which half of the page the card was dropped on (the window's on the endless canvas).
+                let middle = if endless {
+                    rect.center().x
+                } else {
+                    let w = self.file.meta.pages[index].w as f32;
+                    page_view.to_screen(w / 2.0, 0.0).x
+                };
+                let side = if at.x < middle {
+                    Side::Left
+                } else {
+                    Side::Right
+                };
+                self.move_card(index, &c.id, side);
+            }
+            None => {}
         }
     }
 
-    /// Cards of one page (`page_w` `None`: endless canvas, cards at the window edge); returns the tapped comment.
-    fn paint_margin_page(
+    /// Put a card on the other page edge (one undo step); the page is refitted if it was fitted.
+    fn move_card(&mut self, index: usize, id: &str, side: Side) {
+        if index != self.page {
+            self.go_aligned(index, super::scroll::Align::Keep);
+        }
+        let Some(next) = kritzel_core::comments::move_card(self.elements(), id, side) else {
+            return;
+        };
+        self.snapshot();
+        *self.elements_mut() = next;
+        self.invalidate_shapes();
+        if (self.zoom - self.fit_zoom).abs() < 0.02 * self.fit_zoom {
+            self.fit_pending = true;
+        }
+    }
+
+    /// The card being dragged follows the pointer, half transparent.
+    fn paint_card_drag(&self, ui: &Ui) {
+        let Some(drag) = &self.card_drag else {
+            return;
+        };
+        let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let ghost = Rect::from_min_size(pos - drag.grab, drag.size);
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("comment_card_drag"),
+        ));
+        painter.rect_filled(
+            ghost,
+            CornerRadius::same(10),
+            drag.color.gamma_multiply(0.25),
+        );
+        painter.rect_stroke(
+            ghost,
+            CornerRadius::same(10),
+            Stroke::new(1.5, drag.color),
+            StrokeKind::Inside,
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+
+    /// Cards of one page edge (`page` `None`: endless canvas, cards at the window edge).
+    #[allow(clippy::too_many_arguments)]
+    fn paint_margin_side(
         &mut self,
         ui: &Ui,
         painter: &egui::Painter,
         rect: Rect,
         view: View,
-        page_w: Option<f32>,
+        page: Option<(f32, f32)>,
+        side: Side,
         comments: &[Comment],
-    ) -> Option<Comment> {
-        let mut x0 = page_w.map_or(rect.right(), |w| view.to_screen(w, 0.0).x + 16.0);
-        // No room left on the right (e.g. first comment on a fitted page): refit.
-        if page_w.is_some()
-            && rect.right() - x0 < 110.0
+        index: usize,
+    ) -> Option<CardEvent> {
+        let left = side == Side::Left;
+        // Room between the page edge and the window edge.
+        let room = match page {
+            Some(_) if left => view.to_screen(0.0, 0.0).x - 16.0 - (rect.left() + 8.0),
+            Some((w, _)) => rect.right() - 8.0 - (view.to_screen(w, 0.0).x + 16.0),
+            None => 0.0,
+        };
+        // No room left (e.g. first card on a fitted page): refit.
+        if page.is_some()
+            && room < 110.0
             && (self.zoom - self.fit_zoom).abs() < 0.02 * self.fit_zoom
         {
             self.fit_pending = true;
             ui.ctx().request_repaint();
         }
-        let mut card_w = (rect.right() - x0 - 8.0).min(240.0);
+        let mut card_w = room.min(240.0);
+        let mut x0 = match page {
+            Some(_) if left => view.to_screen(0.0, 0.0).x - 16.0 - card_w,
+            Some((w, _)) => view.to_screen(w, 0.0).x + 16.0,
+            None => 0.0,
+        };
         if card_w < 110.0 {
             // Page zoomed in or moved: the cards stay visible and sit at the window edge over the page.
             card_w = (rect.width() * 0.28)
@@ -115,12 +283,16 @@ impl Editor {
             if card_w < 90.0 {
                 return None;
             }
-            x0 = rect.right() - card_w - 8.0;
+            x0 = if left {
+                rect.left() + 8.0
+            } else {
+                rect.right() - card_w - 8.0
+            };
         }
         let pad = 8.0;
         let inner_w = card_w - 2.0 * pad;
         let mut min_y = rect.top() + 8.0;
-        let mut open = None;
+        let mut event = None;
         for c in comments {
             let sy = view.to_screen(c.x as f32, c.y as f32).y;
             let text = c.text.clone().unwrap_or_default();
@@ -162,27 +334,37 @@ impl Editor {
             let color =
                 crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "");
             let dark = color.gamma_multiply(0.75);
+            let reach = kritzel_core::comments::MARKER_RADIUS as f32
+                * render::comment_marker_scale(view.zoom);
             let marker = view.to_screen(c.x as f32, c.y as f32)
-                + vec2(
-                    kritzel_core::comments::MARKER_RADIUS as f32
-                        * render::comment_marker_scale(view.zoom),
-                    0.0,
-                );
+                + vec2(if left { -reach } else { reach }, 0.0);
+            let card = Rect::from_min_size(pos2(x0, top), vec2(card_w, h));
+            let dragged = self
+                .card_drag
+                .as_ref()
+                .is_some_and(|d| d.id == c.id && d.page == index);
+            let line_end = pos2(if left { card.right() } else { card.left() }, top + 14.0);
             painter.line_segment(
-                [marker, pos2(x0, top + 14.0)],
+                [marker, line_end],
                 Stroke::new(1.2, dark.gamma_multiply(0.6)),
             );
-            let card = Rect::from_min_size(pos2(x0, top), vec2(card_w, h));
+            let fade = |col: Color32| {
+                if dragged {
+                    col.gamma_multiply(0.4)
+                } else {
+                    col
+                }
+            };
             let fill = Color32::from_rgb(
                 (color.r() as f32 * 0.12 + 255.0 * 0.88) as u8,
                 (color.g() as f32 * 0.12 + 255.0 * 0.88) as u8,
                 (color.b() as f32 * 0.12 + 255.0 * 0.88) as u8,
             );
-            painter.rect_filled(card, CornerRadius::same(10), fill);
+            painter.rect_filled(card, CornerRadius::same(10), fade(fill));
             painter.rect_stroke(
                 card,
                 CornerRadius::same(10),
-                Stroke::new(1.0, dark),
+                Stroke::new(1.0, fade(dark)),
                 StrokeKind::Inside,
             );
             let badge = pos2(x0 + pad + 9.0, top + pad + 9.0);
@@ -215,16 +397,37 @@ impl Editor {
                     clip.add(render::element(e, k, &to_screen, &clip, &self.textures));
                 }
             }
-            let response = ui.interact(
-                card,
-                ui.scope_id().with(("comment_card", &c.id)),
-                Sense::click(),
-            );
-            if response.clicked() {
-                open = Some(c.clone());
+            // Tap: open. Drag: put the card on the other page edge (released over the other half of the page).
+            let response = ui
+                .interact(
+                    card,
+                    ui.scope_id().with(("comment_card", index, &c.id)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_text(crate::i18n::t(
+                    "Antippen öffnet den Kommentar. Über die Seite ziehen legt die Karte auf die andere Seite.",
+                ));
+            if response.drag_started()
+                && let Some(p) = response.interact_pointer_pos()
+            {
+                self.card_drag = Some(CardDrag {
+                    page: index,
+                    id: c.id.clone(),
+                    grab: p - card.min,
+                    size: card.size(),
+                    color,
+                });
+            }
+            if response.drag_stopped() {
+                self.card_drag = None;
+                if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+                    event = Some(CardEvent::Drop(c.clone(), p));
+                }
+            } else if response.clicked() {
+                event = Some(CardEvent::Open(c.clone()));
             }
         }
-        open
+        event
     }
 
     pub fn comment_margin(&mut self, on: bool) {
@@ -259,6 +462,7 @@ mod tests {
                 ink: None,
                 extra: Default::default(),
             }));
+        ed.margin_changed();
         assert_eq!(ed.margin_reserve(1000.0), 260.0, "höchstens 260");
         assert_eq!(ed.margin_reserve(500.0), 160.0, "32 % der Breite");
         ed.comment_margin(false);
@@ -329,6 +533,7 @@ mod tests {
                 ink: None,
                 extra: Default::default(),
             }));
+        ed.margin_changed();
         assert_eq!(ed.page, 0);
         assert!(ed.margin_comments_of(0).is_empty());
         assert_eq!(ed.margin_comments_of(1).len(), 1);
@@ -339,6 +544,92 @@ mod tests {
             0.0,
             "ohne Scrollen nur die aktuelle Seite"
         );
+    }
+
+    fn with_comments(json: serde_json::Value) -> Editor {
+        let mut ed = super::super::test_util::editor_with(json, Tool::Pen("BALLPOINT"));
+        ed.comment_preferences(true, kritzel_core::comments::DEFAULT_COLOR as i32);
+        ed.comment_margin(true);
+        ed.margin_changed();
+        ed
+    }
+
+    #[test]
+    fn cards_take_room_on_the_side_they_sit_on() {
+        let ed = with_comments(serde_json::json!([
+            {"t":"c","id":"r","x":100,"y":100,"n":1,"text":"rechts"}
+        ]));
+        assert_eq!(ed.margin_reserves(1000.0), (0.0, 260.0));
+        let ed = with_comments(serde_json::json!([
+            {"t":"c","id":"l","x":100,"y":100,"n":1,"text":"links","side":"left"}
+        ]));
+        assert_eq!(ed.margin_reserves(1000.0), (260.0, 0.0));
+        // Both sides: each a little narrower.
+        let ed = with_comments(serde_json::json!([
+            {"t":"c","id":"l","x":100,"y":100,"n":1,"text":"links","side":"left"},
+            {"t":"c","id":"r","x":100,"y":300,"n":2,"text":"rechts"}
+        ]));
+        assert_eq!(ed.margin_reserves(1000.0), (240.0, 240.0));
+    }
+
+    #[test]
+    fn a_left_card_column_moves_the_fitted_page_to_the_right() {
+        let mut ed = with_comments(serde_json::json!([
+            {"t":"c","id":"l","x":100,"y":100,"n":1,"text":"links","side":"left"}
+        ]));
+        ed.fit_pending = true;
+        let ctx = egui::Context::default();
+        super::super::test_util::frame_with(&mut ed, &ctx, vec![], vec![]);
+        let rect = ed.canvas_rect.unwrap();
+        let (left, _) = ed.margin_reserves(rect.width() - ed.inset_left);
+        let page_left = ed.view(rect).to_screen(0.0, 0.0).x;
+        assert!(page_left - rect.left() >= left, "{page_left} {left}");
+    }
+
+    #[test]
+    fn dragging_a_card_over_the_page_puts_it_on_the_left_and_undo_brings_it_back() {
+        let mut ed = with_comments(serde_json::json!([
+            {"t":"c","id":"note","x":200,"y":120,"n":1,"text":"Nach links"}
+        ]));
+        ed.fit_pending = true;
+        let ctx = egui::Context::default();
+        let frame = |ed: &mut Editor, events| {
+            super::super::test_util::frame_with(ed, &ctx, events, vec![]);
+        };
+        frame(&mut ed, vec![]);
+        frame(&mut ed, vec![]);
+        let rect = ed.canvas_rect.unwrap();
+        let view = ed.view(rect);
+        // The card sits right of the page, at the marker's height.
+        let grab = egui::pos2(
+            view.to_screen(600.0, 0.0).x + 16.0 + 30.0,
+            view.to_screen(0.0, 120.0).y - 14.0 + 10.0,
+        );
+        let drop = view.to_screen(80.0, 300.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut ed, vec![egui::Event::PointerMoved(grab)]);
+        frame(&mut ed, vec![button(grab, true)]);
+        frame(
+            &mut ed,
+            vec![egui::Event::PointerMoved(grab + vec2(-40.0, 10.0))],
+        );
+        frame(&mut ed, vec![egui::Event::PointerMoved(drop)]);
+        frame(&mut ed, vec![button(drop, false)]);
+        frame(&mut ed, vec![]);
+        let side = |ed: &Editor| match ed.elements() {
+            [Element::Comment(c)] => kritzel_core::comments::card_side(c),
+            _ => panic!("comment missing"),
+        };
+        assert_eq!(side(&ed), Side::Left);
+        assert!(ed.comment.is_none(), "dragging does not open it");
+        assert_eq!(ed.margin_reserves(1000.0).0, 260.0, "room on the left now");
+        ed.do_undo();
+        assert_eq!(side(&ed), Side::Right);
     }
 
     /// Visual check without a window: `cargo test -p kritzel-desktop --lib comment_margin_snapshot -- --ignored`,
@@ -367,6 +658,25 @@ mod tests {
                     ink: None,
                     extra: Default::default(),
                 }));
+            // A card dragged to the left edge.
+            let mut left = Comment {
+                id: "c2".into(),
+                x: 150.0,
+                y: 320.0,
+                n: 2.0,
+                col: Some(0xff1e88e5_u32 as i32 as i64),
+                text: Some("Links abgelegt".into()),
+                ink: None,
+                extra: Default::default(),
+            };
+            kritzel_core::comments::set_card_side(&mut left, Side::Left);
+            ed.file
+                .pages
+                .get_mut(&id)
+                .unwrap()
+                .elements
+                .push(Element::Comment(left));
+            ed.margin_changed();
         }
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);

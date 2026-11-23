@@ -58,15 +58,17 @@ impl Editor {
         let lay = self.doc_layout();
         let v = self.doc_origin(&lay);
         let z = self.zoom as f64;
+        // With margin comments, the space beside the pages (left and right) belongs to the notebook.
+        // Floating bars on the left: computation uses the free part next to them, but the page may run underneath.
+        let (left, right) = self.margin_reserves(rect.width() - self.inset_left);
         let clamped = vec2(
-            // With margin comments, the space to the right of the pages belongs to the notebook.
-            // Floating bars on the left: computation uses the free part next to them, but the page may run underneath.
             clamp_axis(
-                (v.x - self.inset_left) as f64,
+                (v.x - self.inset_left - left) as f64,
                 (rect.width() - self.inset_left) as f64,
-                lay.w * z + self.margin_reserve(rect.width() - self.inset_left) as f64,
+                lay.w * z + (left + right) as f64,
             ) as f32
-                + self.inset_left,
+                + self.inset_left
+                + left,
             clamp_axis(v.y as f64, rect.height() as f64, lay.h * z) as f32,
         );
         if clamped != v {

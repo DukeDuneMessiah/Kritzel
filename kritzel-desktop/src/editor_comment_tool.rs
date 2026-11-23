@@ -463,6 +463,9 @@ mod tests {
             ))
             .unwrap(),
         );
+        // Changed directly (not through the editor): tell the cached margin.
+        ed.margin_changed();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
         frame_with(&mut ed, &ctx, vec![], vec![]);
         let mouse = |phase, pos| crate::pen::Sample {
             src: crate::pen::Source::Maus,

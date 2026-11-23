@@ -404,6 +404,10 @@ pub struct Editor {
     comment_drag: Option<comments::CommentDrag>,
     /// Highlights of commented places per page (key: state of the page), recomputed only on changes.
     comment_anchor_cache: HashMap<String, (u64, Vec<(geom::Bounds, Color32)>)>,
+    /// Cards left/right of the page (`editor_comment_margin`), cached with the key of the notebook state.
+    margin_cache: std::cell::Cell<Option<(u64, (bool, bool))>>,
+    /// Margin card being dragged to the other page edge.
+    card_drag: Option<comment_margin::CardDrag>,
     /// Number badges of anchored comments per page (comment, place, anchored), renewed with the highlights.
     comment_badge_cache: HashMap<String, Vec<(kritzel_core::model::Comment, [f64; 2], bool)>>,
     /// "Kommentieren" (comment) on the PDF selection was pressed.
@@ -874,6 +878,8 @@ impl Editor {
             strip_menu: None,
             comment_drag: None,
             comment_anchor_cache: HashMap::new(),
+            margin_cache: std::cell::Cell::new(None),
+            card_drag: None,
             comment_badge_cache: HashMap::new(),
             pdf_comment_request: false,
             pdf_comment_pill: None,
