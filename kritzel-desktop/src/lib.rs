@@ -866,6 +866,30 @@ impl App {
         self.poll_opening(&egui::Context::default());
     }
 
+    /// Android: a tap on the home screen widget opens a notebook (ID) or creates a new one (`"NEW"`). At most every
+    /// 250 ms one static JNI call, nothing that grows with the notebook (a frame is drawn on resume anyway).
+    #[cfg(target_os = "android")]
+    fn poll_widget_request(&mut self) {
+        static LAST_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+        let now = now_ms();
+        if now - LAST_MS.load(std::sync::atomic::Ordering::Relaxed) < 250 {
+            return;
+        }
+        LAST_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+        let Some(request) = dialoge::take_open_request() else {
+            return;
+        };
+        if request == "QUICK" {
+            self.new_note_in(true, None, "");
+        } else if request == "NEW" {
+            self.new_note_in(false, None, "");
+        } else if let Some(path) = self.lib.path_of_id(&request) {
+            self.open(&path);
+        } else {
+            self.toast("Notizbuch nicht gefunden.");
+        }
+    }
+
     /// Take over the read notebook as soon as it is there. The previous notebook keeps saving in the background.
     fn poll_opening(&mut self, ctx: &egui::Context) {
         let Some(opening) = &self.opening else {
@@ -1649,6 +1673,8 @@ impl eframe::App for App {
         let ui = &mut browser_body;
         self.poll_root_dialog();
         self.poll_opening(&ctx);
+        #[cfg(target_os = "android")]
+        self.poll_widget_request();
         self.poll_retiring(&ctx);
         self.poll_pdf_import(&ctx);
         #[cfg(not(target_arch = "wasm32"))]

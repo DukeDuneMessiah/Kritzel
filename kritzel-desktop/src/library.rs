@@ -401,6 +401,8 @@ impl Library {
             all.truncate(200);
             self.opened_local = all.into_iter().collect();
         }
+        #[cfg(target_os = "android")]
+        self.write_widget_snapshot();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(file) = recent_file() {
             let text = serde_json::to_string(&self.opened_local).unwrap_or_default();
@@ -730,6 +732,49 @@ impl Library {
         self.directory.as_deref()
     }
 
+    /// File of the visible notebook with this ID (for opening from the Android widget).
+    #[cfg(target_os = "android")]
+    pub fn path_of_id(&self, id: &str) -> Option<PathBuf> {
+        self.entries
+            .iter()
+            .find(|e| e.meta.id == id && !e.placeholder)
+            .map(|e| e.path.clone())
+    }
+
+    /// Android widget "Zuletzt geöffnet": the last notebooks as JSON next to `recent.json`, read by the Java widget
+    /// (`RecentWidgetProvider`). Written in the background, only on open and once after the first scan: no cost per
+    /// frame and no work on the pen path.
+    #[cfg(target_os = "android")]
+    pub fn write_widget_snapshot(&self) {
+        let Some(file) =
+            crate::config_path().and_then(|p| p.parent().map(|d| d.join("widget_recent.json")))
+        else {
+            return;
+        };
+        let items: Vec<serde_json::Value> = self
+            .recent_entries()
+            .into_iter()
+            .map(|e| {
+                let c = self.folder_rgb(&e.meta.folder);
+                let color = ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32;
+                serde_json::json!({
+                    "id": e.meta.id,
+                    "title": e.meta.title,
+                    "folder": e.meta.folder.replace('/', " › "),
+                    "ms": self.used(&e.meta),
+                    "color": color,
+                })
+            })
+            .collect();
+        let text = serde_json::to_string(&items).unwrap_or_default();
+        crate::host::spawn_job(move || {
+            let tmp = file.with_extension("json.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &file);
+            }
+        });
+    }
+
     pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
         if self.directory != directory || self.location != name {
             self.directory = directory;
@@ -813,6 +858,15 @@ impl Library {
             }
         }
         self.entries.extend(placeholders);
+        // Android widget: fill once per start, so it is not empty before the first open.
+        #[cfg(target_os = "android")]
+        {
+            static WIDGET_FIRST: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(true);
+            if WIDGET_FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                self.write_widget_snapshot();
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.client.due = true;

@@ -291,6 +291,29 @@ pub fn clipboard_set(text: &str) -> bool {
     result.is_ok()
 }
 
+/// Android: request from the home screen widget (notebook ID, or `"NEW"` for a new notebook), taken once.
+/// Cheap static call, the caller throttles it.
+#[cfg(target_os = "android")]
+pub fn take_open_request() -> Option<String> {
+    let helper = JAVA_HELPER.get()?;
+    let mut env = helper.vm.attach_current_thread().ok()?;
+    let class = unsafe { jni::objects::JClass::from_raw(helper.class.as_obj().as_raw()) };
+    let value = env
+        .call_static_method(&class, "takeOpenRequest", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    if value.is_null() {
+        let _ = env.exception_clear();
+        return None;
+    }
+    let text: String = env
+        .get_string(&jni::objects::JString::from(value))
+        .ok()?
+        .into();
+    Some(text)
+}
+
 /// Android: text from the system clipboard (first item, as text). `None` if it is empty or
 /// Android denies access (from Android 10 on, only for the app in the foreground).
 #[cfg(target_os = "android")]

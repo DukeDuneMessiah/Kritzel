@@ -34,6 +34,7 @@ The result of the check belongs in the commit message ("Tablet: adapted" or "Tab
 
 | Topic | PC | New Android app | Code |
 |---|---|---|---|
+| Home screen widget | none | Widget "Zuletzt geöffnet": last notebooks, tap opens, "+" new notebook, design adjustable | `kritzel-android/java/…/RecentWidgetProvider.java`, `WidgetConfigActivity.java`, `Library::write_widget_snapshot`, `App::poll_widget_request` |
 | Select notebook/folder | Right-click menu (rename in the menu), Ctrl-click, text bar at the top | Long press selects; bar at the top with icons (rename, merge, solve tasks, correct, favorite, color, archive, move, duplicate, delete) and one dialog each like the legacy app | `library_select.rs`, `Library::card_with`, `folder_menu` |
 | "Neu" button and menu | Menu: app default, paper pages, endless notebook, PDF, folder | 56 dp high, at the bottom above the gesture bar; menu with icons: new notebook (dialog), open PDF, new folder | `library.rs` (`fab_row`) |
 | "Neues Notizbuch" (new notebook) | Creates immediately; dialog via "Neu › Notizbuch mit Vorlage …" | Dialog (name, template picker with paper color and spacing, format), except with the endless notebook preset | `library_notebooks.rs`, `lib.rs` (`Action::NewNote`, `NewNoteChooser`) |

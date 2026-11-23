@@ -30,10 +30,60 @@ public class KritzelActivity extends NativeActivity {
     private static boolean done;
     private static String result;
 
+    /** Request of the home screen widget: notebook ID or "NEW"; Rust takes it once ({@link #takeOpenRequest}). */
+    private static String openRequest;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Before super: the native thread may already ask while super.onCreate runs.
+        rememberRequest(getIntent());
         super.onCreate(savedInstanceState);
         instance = this;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        rememberRequest(intent);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // The widget shows the last opened notebooks; Rust has written the list in the background by now.
+        try {
+            RecentWidgetProvider.updateAll(this);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private static void rememberRequest(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String id = intent.getStringExtra("notebook_id");
+        String request = id != null ? id : (intent.getBooleanExtra("new_notebook", false)
+                || "1".equals(intent.getStringExtra("new_notebook")) ? "NEW"
+                : ("1".equals(intent.getStringExtra("quick_note")) ? "QUICK" : null));
+        if (request != null && !request.isEmpty()) {
+            synchronized (LOCK) {
+                openRequest = request;
+            }
+            // Consumed: a later re-delivery of the same intent (rotation) must not open it again.
+            intent.removeExtra("notebook_id");
+            intent.removeExtra("new_notebook");
+            intent.removeExtra("quick_note");
+        }
+    }
+
+    /** Called from Rust (UI thread, a few times per second): pending widget request or null. */
+    public static String takeOpenRequest() {
+        synchronized (LOCK) {
+            String request = openRequest;
+            openRequest = null;
+            return request;
+        }
     }
 
     @Override

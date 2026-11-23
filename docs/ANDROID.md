@@ -43,6 +43,14 @@ takes long (about two hours on a laptop), incremental builds about six minutes i
   it (`clipboard_text`, `settle_paste_wait`), purely via JNI.
 - **Autosave:** the open notebook is saved immediately on focus loss and otherwise after 5 s of inactivity (`App::autosave`,
   also on desktop).
+- **Home screen widget "Zuletzt geöffnet":** `RecentWidgetProvider` (Java, no domain logic) shows the last notebooks from
+  `widget_recent.json`, which Rust writes in the background (`Library::write_widget_snapshot`, on open and once at start).
+  Tapping a row, "+" (new notebook) puts the request into `KritzelActivity`; Rust takes it once via
+  `dialoge::take_open_request` (`App::poll_widget_request`, at most every 250 ms). The look (accent color, background,
+  number, "+" button) is set in `WidgetConfigActivity` when placing the widget. Updates on `onPause` and on "refresh", no
+  periodic wake-up. Two layouts (horizontal strip by default, or list), the folder color of each notebook as a muted
+  bar, time since last open on the right. A second widget "Schnelle Notiz" (`QuickNoteWidgetProvider`) opens a new quick
+  note with one tap (request `QUICK`); it shares accent and background with the notebook widget.
 - **Sync:** upload/download notebooks via `onedrive_host::sync_all` (device code sign-in, `sync_plan`, `sync_state.json`);
   real conflicts are left untouched.
 
