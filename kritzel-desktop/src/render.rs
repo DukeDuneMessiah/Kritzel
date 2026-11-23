@@ -1075,7 +1075,7 @@ pub fn comment_marker(
 ) -> Shape {
     let scale = comment_marker_scale(zoom);
     let r = radius * scale;
-    let color = crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "");
+    let color = comment_color(c);
     let luminance = 3 * color.r() as u32 + 6 * color.g() as u32 + color.b() as u32;
     let ink = if luminance >= 1350 {
         Color32::from_rgb(0x3a, 0x2a, 0x00)
@@ -1094,6 +1094,15 @@ pub fn comment_marker(
         ),
         Shape::galley(ctr - g.size() / 2.0, g, ink),
     ])
+}
+
+/// Color of a comment (marker, highlight, card): its own, grey once it is ticked off ("Erledigt").
+pub fn comment_color(c: &kritzel_core::model::Comment) -> Color32 {
+    if kritzel_core::comments::is_done(c) {
+        Color32::from_rgb(0xA8, 0xA8, 0xA8)
+    } else {
+        crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "")
+    }
 }
 
 /// Scale of the comment marker: like the page up to 1:1, above that it stays the same size (at least just under half).

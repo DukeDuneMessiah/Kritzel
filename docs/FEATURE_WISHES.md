@@ -254,10 +254,12 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   puts it on the other edge (field `side`, core `comments::move_card`, one undo step); the page is fitted with room
   only on the edges that have cards. Whether there are cards left or right is cached (before, the continuous view went
   through the comments of all pages on every frame while panning).
+- **Comments: "Erledigt" and Ctrl+Alt+M**: the sheet's header ticks a comment off (field `done`): its marker, highlight
+  and card turn grey and the card folds to one line; ticking it again reopens it. Ctrl+Alt+M comments the selection
+  (PDF text, objects), otherwise places a new comment at the pointer.
 - **Comments, next phases (agreed 2026-11-23):**
   4. Comment page: a real page attached to a page (`attachedTo`), A4/A5/…, shown next to it at the same zoom, not
      counted as its own page; optionally after its page in the PDF export.
-  5. "Erledigt" (resolved): ticked comments turn grey and fold away.
   6. Comment overview: side panel with all comments (text, page, color), filter open/resolved and by color, jump on
      click; comment text in the search.
   7. Import PDF comments (sticky notes, FreeText from Goodnotes/Acrobat/Xodo exports) as Kritzel comments; export
@@ -265,7 +267,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   8. Named colors instead of fixed categories: colors stay free; any color can get a name (e.g. orange = "Frage"),
      per notebook or globally; comments of that color belong to the category, the overview filters by color chips
      with their names, named colors come first in the picker.
-  9. Shortcut Ctrl+Alt+M: new comment at the cursor.
+
 - **Links in PDFs work** (`editor_links.rs`, core `pdf_nav`): a finger tap (and the mouse or the hand tool where they do
   not draw) on a link inside the PDF jumps to the target page and to the spot on it (table of contents, named targets
   from LaTeX/Word); "← Zurück zu Seite n" leads back for a few seconds. Web and mail addresses open a small menu with

@@ -23,6 +23,8 @@ pub(super) struct CommentDraft {
     /// The comment highlights PDF text: it is shown as a selection with handles while the sheet is open, and
     /// dragging them changes the highlighted text (user report 2026-11-23).
     anchor_text: bool,
+    /// Ticked off ("Erledigt").
+    done: bool,
 }
 
 /// Dragged comment marker: tapping opens the comment, dragging moves the marker anywhere.
@@ -388,7 +390,12 @@ impl Editor {
                         _ => None,
                     })
                     .flat_map(|c| {
-                        let color = crate::ink::color(c.col.unwrap_or(comments::DEFAULT_COLOR), "");
+                        // A ticked-off comment's highlight fades.
+                        let color = if comments::is_done(c) {
+                            render::comment_color(c).gamma_multiply(0.5)
+                        } else {
+                            render::comment_color(c)
+                        };
                         comments::anchor_rects(c, elements)
                             .into_iter()
                             .map(move |b| (b, color))
@@ -534,6 +541,7 @@ impl Editor {
             },
             fresh: true,
             anchor_text: false,
+            done: comments::is_done(&marker),
             size: comments::sheet_size(&marker),
             template: comments::sheet_template(&marker).to_owned(),
             marker,
@@ -607,6 +615,7 @@ impl Editor {
         }
         comments::set_sheet_size(&mut draft.marker, draft.size);
         comments::set_sheet_template(&mut draft.marker, &draft.template);
+        comments::set_done(&mut draft.marker, draft.done);
         let [r, g, b, a] = draft.color.to_srgba_unmultiplied();
         let color = i32::from_be_bytes([a, r, g, b]);
         if draft.marker.col.unwrap_or(comments::DEFAULT_COLOR) as i32 != color {
@@ -855,6 +864,23 @@ impl Editor {
                                     }
                                 });
                             });
+                            // Tick off: the comment turns grey and its card folds away.
+                            let done = ui
+                                .add(
+                                    egui::Button::new(if draft.done {
+                                        egui::RichText::new(crate::i18n::t("✓ Erledigt")).color(th.acc)
+                                    } else {
+                                        egui::RichText::new(crate::i18n::t("Erledigt"))
+                                    })
+                                    .selected(draft.done)
+                                    .min_size(vec2(0.0, button)),
+                                )
+                                .on_hover_text(crate::i18n::t(
+                                    "Als erledigt abhaken: der Kommentar wird grau und seine Karte klappt zu",
+                                ));
+                            if done.clicked() {
+                                draft.done = !draft.done;
+                            }
                             // Background of the sheet.
                             let paper = ui
                                 .add(
@@ -1243,6 +1269,31 @@ mod tests {
             .unwrap();
         // The sheet fills the box (only the inner margin left and right).
         assert!(card.width() - sheet.width() < 24.0, "{card:?} {sheet:?}");
+    }
+
+    #[test]
+    fn a_ticked_off_comment_is_stored_and_its_card_folds() {
+        let (mut ed, ctx) = open_sheet();
+        ed.comment.as_mut().unwrap().done = true;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.finish_open_comment().unwrap();
+        let [Element::Comment(c)] = ed.elements() else {
+            panic!("comment missing");
+        };
+        assert!(comments::is_done(c));
+        assert_eq!(
+            render::comment_color(c),
+            Color32::from_rgb(0xA8, 0xA8, 0xA8)
+        );
+        // Open again and untick: open again.
+        assert!(ed.open_comment_at(120.0, 140.0));
+        assert!(ed.comment.as_ref().unwrap().done);
+        ed.comment.as_mut().unwrap().done = false;
+        ed.finish_open_comment().unwrap();
+        let [Element::Comment(c)] = ed.elements() else {
+            panic!("comment missing");
+        };
+        assert!(!comments::is_done(c));
     }
 
     #[test]

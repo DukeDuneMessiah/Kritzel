@@ -4951,6 +4951,16 @@ impl Editor {
             self.begin_search();
             return false;
         }
+        // Ctrl+Alt+M like Word: comment the selection, otherwise a new comment at the pointer (or in the middle).
+        if ctx.input_mut(|input| {
+            input.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+                egui::Key::M,
+            )
+        }) {
+            self.comment_shortcut();
+            return false;
+        }
         self.clipboard_shortcuts(ctx);
         if self.split.active {
             if let Some(right) = &mut self.split.editor {

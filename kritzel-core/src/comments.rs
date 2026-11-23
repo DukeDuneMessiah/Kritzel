@@ -45,6 +45,22 @@ pub fn set_sheet_size(comment: &mut Comment, size: [f64; 2]) {
     }
 }
 
+const DONE_KEY: &str = "done";
+
+/// The comment is ticked off ("Erledigt", user request 2026-11-23): it turns grey and its card folds away.
+pub fn is_done(comment: &Comment) -> bool {
+    comment.extra.get(DONE_KEY).and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// Ticks a comment off or on again; "open" is not stored (the file stays as before).
+pub fn set_done(comment: &mut Comment, done: bool) {
+    if done {
+        comment.extra.insert(DONE_KEY.into(), true.into());
+    } else {
+        comment.extra.remove(DONE_KEY);
+    }
+}
+
 /// Page edge where a comment's card sits (margin cards). Right by default, as before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -667,5 +683,23 @@ mod side_tests {
         let back = move_card(&left, "a", Side::Right).unwrap();
         assert_eq!(back, elements, "back to the right: the file is as before");
         assert!(move_card(&elements, "missing", Side::Left).is_none());
+    }
+}
+
+#[cfg(test)]
+mod done_tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_can_be_ticked_off_and_open_is_not_stored() {
+        let mut c = new_comment(&[], "c".into(), [1.0, 1.0], None, DEFAULT_COLOR).unwrap();
+        let before = c.clone();
+        assert!(!is_done(&c));
+        set_done(&mut c, true);
+        assert!(is_done(&c));
+        let back: Comment = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(is_done(&back));
+        set_done(&mut c, false);
+        assert_eq!(c, before);
     }
 }

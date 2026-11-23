@@ -294,6 +294,7 @@ impl Editor {
         let mut min_y = rect.top() + 8.0;
         let mut event = None;
         for c in comments {
+            let done = kritzel_core::comments::is_done(c);
             let sy = view.to_screen(c.x as f32, c.y as f32).y;
             let text = c.text.clone().unwrap_or_default();
             let galley = (!text.trim().is_empty()).then(|| {
@@ -303,13 +304,14 @@ impl Editor {
                     Color32::from_rgb(0x22, 0x22, 0x22),
                     inner_w,
                 );
-                job.wrap.max_rows = 6;
+                // A ticked-off comment folds to one line.
+                job.wrap.max_rows = if done { 1 } else { 6 };
                 job.wrap.overflow_character = Some('…');
                 painter.layout_job(job)
             });
             let head = 22.0;
             let text_h = galley.as_ref().map_or(0.0, |g| g.size().y);
-            let has_ink = c.ink.as_ref().is_some_and(|i| !i.is_empty());
+            let has_ink = !done && c.ink.as_ref().is_some_and(|i| !i.is_empty());
             // The sheet at its own aspect ratio (it can be dragged larger).
             let [sheet_w, sheet_h] = kritzel_core::comments::sheet_size(c);
             let ink_h = if has_ink {
@@ -331,8 +333,7 @@ impl Editor {
             if top + h < rect.top() {
                 continue;
             }
-            let color =
-                crate::ink::color(c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR), "");
+            let color = render::comment_color(c);
             let dark = color.gamma_multiply(0.75);
             let reach = kritzel_core::comments::MARKER_RADIUS as f32
                 * render::comment_marker_scale(view.zoom);

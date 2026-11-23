@@ -56,6 +56,24 @@ impl Editor {
         }
     }
 
+    /// Ctrl+Alt+M: comment the selection (PDF text, objects), otherwise a new comment at the pointer or in the middle
+    /// of the window.
+    pub(super) fn comment_shortcut(&mut self) {
+        if self.comment.is_some() || self.read_only {
+            return;
+        }
+        let rects = self.take_pdf_text_rects();
+        if !rects.is_empty() {
+            self.comment_pdf_text(rects);
+        } else if !self.sel.is_empty() {
+            self.comment_selection();
+        } else if let Some((x, y)) = self.hover_page_point() {
+            self.add_comment_at([x, y]);
+        } else {
+            self.add_comment_at_center();
+        }
+    }
+
     /// Press with the comment tool on. `false` if the tool is off (the press goes on as usual).
     pub(super) fn begin_comment_tool(&mut self, pos: Pos2, x: f32, y: f32) -> bool {
         if !self.comment_tool || self.comment.is_some() || self.read_only {
@@ -555,6 +573,28 @@ mod tests {
         ed.finish_rect_select(to, 160.0, 155.0);
         assert!(ed.sel.iter().any(|s| s == "free"));
         assert!(!ed.sel.iter().any(|s| s == "anch"), "{:?}", ed.sel);
+    }
+
+    #[test]
+    fn ctrl_alt_m_comments_the_selection_or_places_a_new_comment() {
+        let (mut ed, ctx) = script();
+        let key = egui::Event::Key {
+            key: egui::Key::M,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+        };
+        // Selected PDF text: an anchored comment.
+        assert!(ed.select_pdf_text_between((62.0, 117.0), (140.0, 117.0)));
+        frame_with(&mut ed, &ctx, vec![key.clone()], vec![]);
+        assert!(ed.comment.is_some());
+        ed.set_open_comment_text("Begriff");
+        ed.finish_open_comment().unwrap();
+        assert_eq!(anchor_of(&ed).len(), 1);
+        // Nothing selected: a new free comment opens.
+        frame_with(&mut ed, &ctx, vec![key], vec![]);
+        assert!(ed.comment.is_some());
     }
 
     #[test]
