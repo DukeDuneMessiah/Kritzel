@@ -1259,13 +1259,13 @@ impl Editor {
                 vec![
                     (24, "r_task", "Aufgabe einfügen …", true),
                     (1, "mi_AttachFile", "PDF-Seiten einfügen", endless_pdf),
-                    (9, "m_pan", "Handwerkzeug", true),
-                    (2, "m_image", "Bild einfügen", true),
-                    (17, "mi_ShowChart", "Diagramm einfügen …", true),
-                    (14, "a_description", "Neue Excel-Tabelle …", true),
-                    (15, "a_description", "Neue CSV-Tabelle …", true),
-                    (11, "a_description", "Tabelle (Excel/CSV) verknüpfen", true),
-                    (3, "a_description", "PDF-Text einfügen", has_pdf_text),
+                    (9, "r_hand", "Handwerkzeug", true),
+                    (2, "r_image", "Bild einfügen", true),
+                    (17, "r_diagram", "Diagramm einfügen …", true),
+                    (14, "r_table", "Neue Excel-Tabelle …", true),
+                    (15, "r_table", "Neue CSV-Tabelle …", true),
+                    (11, "r_table", "Tabelle (Excel/CSV) verknüpfen", true),
+                    (3, "r_pdftext", "PDF-Text einfügen", has_pdf_text),
                     (7, "m_crop", "PDF-Ausschnitt …", has_pdf_text),
                     (12, "m_copy", "Rahmen kopieren (Ausschnitt ziehen)", true),
                 ],
@@ -1273,7 +1273,7 @@ impl Editor {
             (
                 "VORLAGEN UND NAVIGATION",
                 vec![
-                    (8, "m_search", "Im Heft suchen …", true),
+                    (8, "r_search", "Im Heft suchen …", true),
                     (
                         20,
                         "mi_SaveAlt",
@@ -1317,8 +1317,24 @@ impl Editor {
             .open_bool(&mut self.media.menu)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .app_menu()
+            .frame(
+                egui::Frame::popup(&response.ctx.global_style())
+                    .fill(th.surface)
+                    .stroke(egui::Stroke::new(1.0, th.line2))
+                    .corner_radius(12)
+                    .inner_margin(6),
+            )
             .show(|ui| {
-                ui.set_width(264.0);
+                let longest = sections
+                    .iter()
+                    .flat_map(|(_, items)| items.iter().map(|item| (item.2, "")))
+                    .chain(sections.iter().map(|(head, _)| (*head, "")));
+                let width = super::pointer::menu_width(ui, longest) + 8.0;
+                ui.set_width(if cfg!(target_os = "android") {
+                    width.max(264.0)
+                } else {
+                    width
+                });
                 for (n, (head, items)) in sections.iter().enumerate() {
                     if menu_header(ui, icons, th, head, section == n) {
                         section = if section == n { usize::MAX } else { n };
@@ -1327,6 +1343,10 @@ impl Editor {
                         continue;
                     }
                     for (id, icon, title, enabled) in items {
+                        // "PDF-Seiten einfügen" is only here for the endless canvas (the sidebar has it otherwise).
+                        if *id == 1 && !*enabled {
+                            continue;
+                        }
                         if menu_row(ui, icons, th, icon, title, *enabled) && *id != 0 {
                             action = *id;
                             ui.close();
@@ -1992,12 +2012,22 @@ fn menu_header(
     title: &str,
     open: bool,
 ) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), egui::Sense::click());
+    let height = if cfg!(target_os = "android") {
+        34.0
+    } else {
+        28.0
+    };
+    let (r, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, egui::CornerRadius::same(8), th.hover());
+    }
     ui.painter().text(
-        r.left_center() + vec2(8.0, 0.0),
+        r.left_center() + vec2(10.0, 0.0),
         egui::Align2::LEFT_CENTER,
         crate::i18n::tx(title),
-        crate::theme::font(12.5, crate::theme::W::Medium),
+        crate::theme::font(11.5, crate::theme::W::Semi),
         th.muted,
     );
     icons.paint(
@@ -2028,10 +2058,14 @@ fn menu_row(
     } else {
         egui::Sense::hover()
     };
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), sense);
+    let tablet = cfg!(target_os = "android");
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if tablet { 44.0 } else { 32.0 }),
+        sense,
+    );
     if enabled && resp.hovered() {
         ui.painter()
-            .rect_filled(r, egui::CornerRadius::same(10), th.hover());
+            .rect_filled(r, egui::CornerRadius::same(8), th.hover());
     }
     let col = if enabled {
         th.ink
@@ -2040,16 +2074,20 @@ fn menu_row(
     };
     icons.paint(
         ui.painter(),
-        r.left_center() + vec2(24.0, 0.0),
-        20.0,
+        r.left_center() + vec2(if tablet { 24.0 } else { 20.0 }, 0.0),
+        if tablet { 20.0 } else { 18.0 },
         icon,
         col,
     );
     ui.painter().text(
-        r.left_center() + vec2(48.0, 0.0),
+        r.left_center() + vec2(if tablet { 48.0 } else { 40.0 }, 0.0),
         egui::Align2::LEFT_CENTER,
         crate::i18n::tx(title),
-        crate::theme::font(15.0, crate::theme::W::Regular),
+        if tablet {
+            crate::theme::font(15.0, crate::theme::W::Regular)
+        } else {
+            crate::theme::font(13.0, crate::theme::W::Medium)
+        },
         col,
     );
     enabled && resp.clicked()
