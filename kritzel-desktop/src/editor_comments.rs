@@ -20,6 +20,8 @@ pub(super) struct CommentDraft {
     opening: u64,
     /// Opened in this frame: the press that opened it (a tap, the comment tool) does not count as "outside".
     fresh: bool,
+    /// New comment: the text field takes the keyboard at once (desktop).
+    focus_text: bool,
     /// The comment highlights PDF text: it is shown as a selection with handles while the sheet is open, and
     /// dragging them changes the highlighted text (user report 2026-11-23).
     anchor_text: bool,
@@ -27,11 +29,29 @@ pub(super) struct CommentDraft {
     done: bool,
 }
 
+/// Removes a plain Enter press (no Shift, Ctrl, Alt) from this frame's input; `true` if there was one.
+fn take_plain_enter(input: &mut egui::InputState) -> bool {
+    let before = input.events.len();
+    input.events.retain(|e| {
+        !matches!(
+            e,
+            egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. }
+                if !modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.command
+        )
+    });
+    input.events.len() != before
+}
+
 impl CommentDraft {
     /// Id of the open comment (tests).
     #[cfg(test)]
     pub(super) fn marker_id(&self) -> &str {
         &self.marker.id
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_done_for_test(&mut self, done: bool) {
+        self.done = done;
     }
 }
 
@@ -548,6 +568,8 @@ impl Editor {
                 self.next_id
             },
             fresh: true,
+            // Not on the tablet: the on-screen keyboard would cover the sheet one wants to write on by hand.
+            focus_text: !existing && !cfg!(target_os = "android"),
             anchor_text: false,
             done: comments::is_done(&marker),
             size: comments::sheet_size(&marker),
@@ -813,11 +835,17 @@ impl Editor {
                         ui.horizontal(|ui| {
                             let (circle, _) =
                                 ui.allocate_exact_size(vec2(28.0, button), Sense::hover());
+                            // Ticked off: grey at once, as it will look on the page.
+                            let badge_color = if draft.done {
+                                Color32::from_rgb(0xA8, 0xA8, 0xA8)
+                            } else {
+                                draft.color
+                            };
                             ui.painter()
-                                .circle_filled(circle.center(), 13.0, draft.color);
-                            let l = 0.299 * draft.color.r() as f32
-                                + 0.587 * draft.color.g() as f32
-                                + 0.114 * draft.color.b() as f32;
+                                .circle_filled(circle.center(), 13.0, badge_color);
+                            let l = 0.299 * badge_color.r() as f32
+                                + 0.587 * badge_color.g() as f32
+                                + 0.114 * badge_color.b() as f32;
                             ui.painter().text(
                                 circle.center(),
                                 Align2::CENTER_CENTER,
@@ -873,22 +901,17 @@ impl Editor {
                                 });
                             });
                             // Tick off: the comment turns grey and its card folds away.
-                            let done = ui
-                                .add(
-                                    egui::Button::new(if draft.done {
-                                        egui::RichText::new(crate::i18n::t("✓ Erledigt")).color(th.acc)
-                                    } else {
-                                        egui::RichText::new(crate::i18n::t("Erledigt"))
-                                    })
-                                    .selected(draft.done)
-                                    .min_size(vec2(0.0, button)),
-                                )
+                            // A checkbox (its tick is drawn, not a font glyph).
+                            ui.scope(|ui| {
+                                ui.spacing_mut().interact_size.y = button;
+                                ui.add(egui::Checkbox::new(
+                                    &mut draft.done,
+                                    crate::i18n::t("Erledigt"),
+                                ))
                                 .on_hover_text(crate::i18n::t(
                                     "Als erledigt abhaken: der Kommentar wird grau und seine Karte klappt zu",
                                 ));
-                            if done.clicked() {
-                                draft.done = !draft.done;
-                            }
+                            });
                             // Background of the sheet.
                             let paper = ui
                                 .add(
@@ -984,14 +1007,25 @@ impl Editor {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(egui::Margin::symmetric(10, 6))
                             .show(ui, |ui| {
-                                ui.add(
+                                let text_id = egui::Id::unique(("comment_text", draft.opening));
+                                // Enter saves and closes like "Fertig", Shift+Enter makes a new line (as in chats).
+                                if ui.memory(|m| m.has_focus(text_id))
+                                    && ui.input_mut(take_plain_enter)
+                                {
+                                    result = Some(Finish::Save);
+                                }
+                                let field = ui.add(
                                     egui::TextEdit::multiline(&mut draft.text)
+                                        .id(text_id)
                                         .hint_text(crate::i18n::t("Text (optional)"))
                                         .desired_rows(1)
                                         .desired_width(f32::INFINITY)
                                         .frame(egui::Frame::NONE)
                                         .font(font(15.0, W::Regular)),
                                 );
+                                if std::mem::take(&mut draft.focus_text) {
+                                    field.request_focus();
+                                }
                             });
                         // Writing sheet: its background is the sheet page's template (drawn once, by the sheet).
                         let (rect, _) =
@@ -1302,6 +1336,64 @@ mod tests {
             panic!("comment missing");
         };
         assert!(!comments::is_done(c));
+    }
+
+    fn key(key: egui::Key, shift: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: if shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            },
+        }
+    }
+
+    #[test]
+    fn a_new_comment_takes_the_keyboard_and_enter_saves_it() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.add_comment_at([120.0, 140.0]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        // Typing goes straight into the text field, without a click.
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::Text("Eins".into())],
+            vec![],
+        );
+        // Shift+Enter: a new line; Enter: saved and closed.
+        frame_with(&mut ed, &ctx, vec![key(egui::Key::Enter, true)], vec![]);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::Text("Zwei".into())],
+            vec![],
+        );
+        assert_eq!(
+            ed.comment.as_ref().map(|d| d.text.as_str()),
+            Some(
+                "Eins
+Zwei"
+            )
+        );
+        frame_with(&mut ed, &ctx, vec![key(egui::Key::Enter, false)], vec![]);
+        assert!(ed.comment.is_none(), "Enter closes the sheet");
+        let [Element::Comment(c)] = ed.elements() else {
+            panic!("comment missing");
+        };
+        assert_eq!(
+            c.text.as_deref(),
+            Some(
+                "Eins
+Zwei"
+            )
+        );
     }
 
     #[test]

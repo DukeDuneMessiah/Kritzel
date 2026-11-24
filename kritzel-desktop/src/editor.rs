@@ -552,6 +552,8 @@ pub struct Editor {
     tool_drag: Option<u8>,
     /// Floating bars above the canvas in this frame: no stroke starts there.
     pub(super) float_rects: Vec<Rect>,
+    /// Margin cards of the last frame: a press there drags or opens the card, it starts no tool.
+    pub(super) card_rects: Vec<Rect>,
     /// Width that floating bars take on the left above the canvas; fitting and centering leave it free.
     pub(super) inset_left: f32,
     inset_seen: bool,
@@ -980,6 +982,7 @@ impl Editor {
             tools_panel_rect: None,
             tool_drag: None,
             float_rects: vec![],
+            card_rects: vec![],
             inset_left: 0.0,
             inset_seen: false,
             show_pages: true,

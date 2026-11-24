@@ -142,6 +142,7 @@ impl Editor {
         view: View,
     ) {
         let mut event = None;
+        self.card_rects.clear();
         let endless = self.is_endless_page();
         for (index, page_view) in self.drawn_pages(rect, view, 0.0) {
             let mut comments = self.margin_comments_of(index);
@@ -340,6 +341,7 @@ impl Editor {
             let marker = view.to_screen(c.x as f32, c.y as f32)
                 + vec2(if left { -reach } else { reach }, 0.0);
             let card = Rect::from_min_size(pos2(x0, top), vec2(card_w, h));
+            self.card_rects.push(card);
             let dragged = self
                 .card_drag
                 .as_ref()
@@ -592,6 +594,8 @@ mod tests {
         let mut ed = with_comments(serde_json::json!([
             {"t":"c","id":"note","x":200,"y":120,"n":1,"text":"Nach links"}
         ]));
+        // With the selection tool a press on free space would start a selection rectangle.
+        ed.select_tool(Tool::Lasso);
         ed.fit_pending = true;
         let ctx = egui::Context::default();
         let frame = |ed: &mut Editor, events| {
@@ -620,6 +624,9 @@ mod tests {
             vec![egui::Event::PointerMoved(grab + vec2(-40.0, 10.0))],
         );
         frame(&mut ed, vec![egui::Event::PointerMoved(drop)]);
+        // The press on the card starts no tool: no selection rectangle, no lasso, no stroke (user report 2026-11-24).
+        assert!(ed.card_drag.is_some());
+        assert!(ed.pointer.rect.is_none() && ed.lasso.is_none() && !ed.drawing());
         frame(&mut ed, vec![button(drop, false)]);
         frame(&mut ed, vec![]);
         let side = |ed: &Editor| match ed.elements() {
@@ -631,6 +638,64 @@ mod tests {
         assert_eq!(ed.margin_reserves(1000.0).0, 260.0, "room on the left now");
         ed.do_undo();
         assert_eq!(side(&ed), Side::Right);
+    }
+
+    #[test]
+    fn dragging_a_card_with_the_pen_starts_no_selection() {
+        use super::super::test_util::pen;
+        use crate::pen::Phase;
+        let mut ed = with_comments(serde_json::json!([
+            {"t":"c","id":"note","x":200,"y":120,"n":1,"text":"Nach links"}
+        ]));
+        ed.select_tool(Tool::Lasso);
+        ed.fit_pending = true;
+        let ctx = egui::Context::default();
+        let frame = |ed: &mut Editor, events, samples| {
+            super::super::test_util::frame_with(ed, &ctx, events, samples);
+        };
+        frame(&mut ed, vec![], vec![]);
+        frame(&mut ed, vec![], vec![]);
+        let view = ed.view(ed.canvas_rect.unwrap());
+        let grab = egui::pos2(
+            view.to_screen(600.0, 0.0).x + 16.0 + 30.0,
+            view.to_screen(0.0, 120.0).y - 14.0 + 10.0,
+        );
+        let drop = view.to_screen(80.0, 300.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        // Windows also reports the pen as a mouse: the card gets the drag, the pen samples must start nothing.
+        frame(&mut ed, vec![egui::Event::PointerMoved(grab)], vec![]);
+        frame(
+            &mut ed,
+            vec![button(grab, true)],
+            vec![pen(Phase::Down, grab)],
+        );
+        let mid = grab + vec2(-40.0, 10.0);
+        frame(
+            &mut ed,
+            vec![egui::Event::PointerMoved(mid)],
+            vec![pen(Phase::Move, mid)],
+        );
+        frame(
+            &mut ed,
+            vec![egui::Event::PointerMoved(drop)],
+            vec![pen(Phase::Move, drop)],
+        );
+        assert!(ed.card_drag.is_some());
+        assert!(
+            ed.lasso.is_none() && ed.pointer.rect.is_none(),
+            "no selection under the card drag"
+        );
+        frame(
+            &mut ed,
+            vec![button(drop, false)],
+            vec![pen(Phase::Up, drop)],
+        );
+        assert!(ed.sel.is_empty());
     }
 
     /// Visual check without a window: `cargo test -p kritzel-desktop --lib comment_margin_snapshot -- --ignored`,

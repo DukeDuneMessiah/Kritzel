@@ -576,6 +576,37 @@ mod tests {
     }
 
     #[test]
+    fn a_ticked_off_text_comment_turns_grey_on_the_page() {
+        let (mut ed, ctx) = script();
+        assert!(ed.select_pdf_text_between((62.0, 117.0), (140.0, 117.0)));
+        ed.toggle_comment_tool();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.set_open_comment_text("Begriff");
+        ed.comment.as_mut().unwrap().set_done_for_test(true);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.finish_open_comment().unwrap();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let grey = render::comment_color(match &ed.elements()[ed.elements().len() - 1] {
+            Element::Comment(c) => c,
+            _ => panic!("comment missing"),
+        });
+        assert_eq!(grey, Color32::from_rgb(0xA8, 0xA8, 0xA8));
+        let id = ed.page_ref().id.clone();
+        let (_, marks) = &ed.comment_anchor_cache[&id];
+        assert!(!marks.is_empty());
+        assert!(
+            marks.iter().all(|(_, c)| *c == grey.gamma_multiply(0.5)),
+            "{marks:?}"
+        );
+        let badges = &ed.comment_badge_cache[&id];
+        assert!(
+            badges
+                .iter()
+                .all(|(c, _, _)| kritzel_core::comments::is_done(c))
+        );
+    }
+
+    #[test]
     fn ctrl_alt_m_comments_the_selection_or_places_a_new_comment() {
         let (mut ed, ctx) = script();
         let key = egui::Event::Key {

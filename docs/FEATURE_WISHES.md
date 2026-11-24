@@ -256,7 +256,8 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   through the comments of all pages on every frame while panning).
 - **Comments: "Erledigt" and Ctrl+Alt+M**: the sheet's header ticks a comment off (field `done`): its marker, highlight
   and card turn grey and the card folds to one line; ticking it again reopens it. Ctrl+Alt+M comments the selection
-  (PDF text, objects), otherwise places a new comment at the pointer.
+  (PDF text, objects), otherwise places a new comment at the pointer. A new comment's text field takes the keyboard at
+  once (desktop); Enter saves and closes, Shift+Enter makes a new line.
 - **Comments: overview** (`editor_comment_list.rs`): Insert › "Alle Kommentare" (classic: ⋮ › Ansicht) opens a panel
   with every comment of the notebook (number, first line or "Handschrift", page), filtered by open/done and by the
   colors in use; a click goes to the page and opens the comment. Built only while open and only after changes.
