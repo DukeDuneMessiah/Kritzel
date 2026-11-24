@@ -1,7 +1,8 @@
 //! Own title bar on Windows and Linux (user request 2026-11-23): the window without the system frame, so the tabs sit
 //! in the same row as the window buttons, like in Firefox or the Windows Explorer. On the left the Kritzel logo
-//! (back to the library), on the right minimize, maximize and close; empty parts of the bar move the window,
-//! a double click maximizes, the window edges resize it.
+//! (back to the library; library and classic view only, the OneNote view starts with the subject picker), on the
+//! right minimize, maximize and close; empty parts of the bar move the window, a double click maximizes, the window
+//! edges resize it.
 //!
 //! "Systemrahmen verwenden" (use system frame, settings › Darstellung) brings the system title bar back for desktops
 //! where the own frame causes trouble. Android and the browser have no window frame: there this is never active.
@@ -60,17 +61,14 @@ fn toggle_maximized(ctx: &egui::Context) {
 }
 
 /// Kritzel logo with the name at the left end of the bar. Returns its width and whether it was clicked.
-pub fn logo(ui: &egui::Ui, bar: Rect, th: &Theme, compact: bool) -> (f32, Option<BarAction>) {
+fn logo(ui: &egui::Ui, bar: Rect, th: &Theme) -> (f32, Option<BarAction>) {
     let name = "Kritzel";
-    let text_w = if compact {
-        0.0
-    } else {
-        ui.painter()
-            .layout_no_wrap(name.into(), font(13.0, W::Semi), th.ink)
-            .size()
-            .x
-            + 8.0
-    };
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(name.into(), font(13.0, W::Semi), th.ink)
+        .size()
+        .x
+        + 8.0;
     let w = 12.0 + 18.0 + text_w + 10.0;
     let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
     let response = ui
@@ -94,15 +92,13 @@ pub fn logo(ui: &egui::Ui, bar: Rect, th: &Theme, compact: bool) -> (f32, Option
         }
         None => crate::notebook_tabs::paint_notebook(ui.painter(), at, th.star),
     }
-    if !compact {
-        ui.painter().text(
-            pos2(rect.left() + 38.0, cy),
-            Align2::LEFT_CENTER,
-            name,
-            font(13.0, W::Semi),
-            th.ink,
-        );
-    }
+    ui.painter().text(
+        pos2(rect.left() + 38.0, cy),
+        Align2::LEFT_CENTER,
+        name,
+        font(13.0, W::Semi),
+        th.ink,
+    );
     (w, response.clicked().then_some(BarAction::Home))
 }
 
@@ -229,7 +225,7 @@ pub fn plain_bar(
     if frame {
         drag_area(ui, bar);
     }
-    let (logo_w, action) = logo(ui, bar, th, false);
+    let (logo_w, action) = logo(ui, bar, th);
     let right = if frame {
         caption_buttons(ui, bar, th)
     } else {

@@ -236,7 +236,8 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   (`library::OtherImport`). Later formats from other apps join there, e.g. Xournal++ (`.xopp`).
 - **Tabs in the title bar, also in the classic view** (Windows/Linux): Kritzel draws its own title bar (logo "Kritzel" →
   library, tabs, minimize/maximize/close), like Firefox or the Windows Explorer; the empty row of the system title bar is
-  gone. The classic view gets tabs of the opened notebooks with × and `+` like Goodnotes, kept across restarts.
+  gone. The classic view gets tabs of the opened notebooks with × and `+` like Goodnotes, kept across restarts. In the
+  OneNote view the logo is left out (2026-11-24): the subject picker starts at the left edge, its menu opens the library.
   "Systemrahmen verwenden" brings the system frame back for desktops where the own frame causes trouble. Still open: Android
   (tablet layout), browser, tab reordering by dragging in the classic view, Windows 11 snap layouts on the maximize button.
 - **Comments, phase 2: in place instead of a dialog** (`editor_comments.rs`): an open comment is a sheet next to its

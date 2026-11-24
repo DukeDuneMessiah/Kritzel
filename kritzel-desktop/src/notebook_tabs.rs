@@ -287,25 +287,14 @@ impl App {
         let rect = ui.max_rect();
         let full = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_HEIGHT));
         ui.painter().rect_filled(full, 0.0, th.head);
-        // Own window frame: the header is the title bar (logo on the left, window buttons on the right, empty space
-        // moves the window); the tabs get the space in between.
+        // Own window frame: the header is the title bar (window buttons on the right, empty space moves the window);
+        // subject and tabs get the rest. No Kritzel logo here (user request 2026-11-24): the subject picker sits at
+        // the left edge, and its menu leads back to the library.
         let mut bar = full;
         if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) {
             crate::title_bar::drag_area(ui, full);
-            let (logo_w, home) = crate::title_bar::logo(
-                ui,
-                full,
-                th,
-                full.width() < TINY + crate::title_bar::CAPTIONS_W,
-            );
             let right = crate::title_bar::caption_buttons(ui, full, th);
-            bar = Rect::from_min_max(
-                pos2(full.left() + logo_w, full.top()),
-                pos2(right, full.bottom()),
-            );
-            if home.is_some() {
-                self.go_home();
-            }
+            bar = Rect::from_min_max(full.min, pos2(right, full.bottom()));
         }
         let mut row = ui.new_child(
             egui::UiBuilder::new()
@@ -695,7 +684,7 @@ impl App {
             ui.painter()
                 .rect_filled(fach, CornerRadius::ZERO, th.hover());
         }
-        // With the own title bar the Kritzel logo stands left of it; the subject then shows a folder.
+        // With the own title bar the subject shows a folder (as in the library), otherwise the drawn notebook.
         if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) {
             self.icons.paint(
                 ui.painter(),
