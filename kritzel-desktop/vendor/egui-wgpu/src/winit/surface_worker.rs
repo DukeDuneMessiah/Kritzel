@@ -51,6 +51,14 @@ impl Slot {
     }
 }
 
+/// Result of [`SurfaceWorker::pause`].
+pub(super) enum Paused {
+    /// The worker is still acquiring or presenting; the UI is woken when it is done.
+    Busy,
+    /// Idle. The image it had parked, which the UI has to present before reconfiguring.
+    Idle(Option<wgpu::SurfaceTexture>),
+}
+
 pub(super) struct SurfaceWorker {
     shared: Arc<(Mutex<Slot>, Condvar)>,
 }
@@ -173,13 +181,18 @@ impl SurfaceWorker {
                         }
                         let wake = {
                             let mut slot = lock.lock().unwrap();
-                            if !slot.closed && !slot.paused {
-                                slot.ready = frame;
-                                slot.overlay_ready = last_overlay.is_some();
-                            } else {
-                                // Drop before marking idle. The UI may immediately reconfigure.
+                            if slot.closed {
+                                // Drop before marking idle.
                                 drop(frame);
                                 last_overlay = None;
+                            } else if slot.paused {
+                                // Parked for the UI, which presents it before it reconfigures (see `pause`).
+                                slot.ready = frame;
+                                slot.overlay_ready = false;
+                                last_overlay = None;
+                            } else {
+                                slot.ready = frame;
+                                slot.overlay_ready = last_overlay.is_some();
                             }
                             slot.busy = false;
                             let wake = std::mem::take(&mut slot.wake_ui) && !slot.closed;
@@ -256,20 +269,32 @@ impl SurfaceWorker {
         Ok(None)
     }
 
-    /// Prevent a new acquire and invalidate the parked image before resize/configure.
-    pub(super) fn pause(&self) -> bool {
+    /// Prevent a new acquire before resize/configure and hand over the parked image.
+    ///
+    /// The parked image must be presented, not dropped: on DX12 every acquire waits on the frame latency object, and
+    /// only a present gives that wait back. An image dropped unpresented makes the next acquire after the resize wait
+    /// for the full timeout (measured 1005 ms after every maximize, restore and minimize).
+    pub(super) fn pause(&self) -> Paused {
         let mut slot = self
             .shared
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         slot.paused = true;
-        slot.ready = None;
         slot.ink_requested = false;
         slot.overlay_ready = false;
         slot.reserved_for_ui = false;
         slot.wake_ui |= slot.busy;
-        !slot.busy
+        if slot.busy {
+            return Paused::Busy;
+        }
+        Paused::Idle(match slot.ready.take() {
+            Some(
+                wgpu::CurrentSurfaceTexture::Success(frame)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame),
+            ) => Some(frame),
+            _ => None,
+        })
     }
 
     pub(super) fn present(
@@ -356,13 +381,14 @@ mod tests {
             assert!(matches!(worker.take_or_request(), Ok(None)));
         }
         assert!(worker.shared.0.lock().unwrap().command.is_none());
-        assert!(!worker.pause());
+        assert!(matches!(worker.pause(), Paused::Busy));
         {
             let mut slot = worker.shared.0.lock().unwrap();
             slot.busy = false;
             slot.ready = Some(wgpu::CurrentSurfaceTexture::Timeout);
         }
-        assert!(worker.pause());
+        // An image that is no success is not handed over (nothing to present).
+        assert!(matches!(worker.pause(), Paused::Idle(None)));
         assert!(worker.shared.0.lock().unwrap().ready.is_none());
         assert!(matches!(worker.take_or_request(), Ok(None)));
         assert!(matches!(

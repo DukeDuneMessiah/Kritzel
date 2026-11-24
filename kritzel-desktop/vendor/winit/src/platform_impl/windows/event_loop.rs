@@ -44,7 +44,8 @@ use windows_sys::Win32::UI::Input::Touch::{
 use windows_sys::Win32::UI::Input::{RAWINPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
-    GetMenu, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
+    GetMenu, GetMessageExtraInfo, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+    HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_NCHITTEST, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
     RegisterClassExW, RegisterWindowMessageA, SetCursor, SetWindowPos, TranslateMessage,
     CREATESTRUCTW, GIDC_ARRIVAL, GIDC_REMOVAL, GWL_STYLE, GWL_USERDATA, HTCAPTION, HTCLIENT,
     MINMAXINFO, MNC_CLOSE, MSG, MWMO_INPUTAVAILABLE, NCCALCSIZE_PARAMS, PM_REMOVE, PT_PEN,
@@ -1196,6 +1197,61 @@ unsafe fn public_window_callback_inner(
             }
 
             result = ProcResult::Value(0);
+        },
+
+        // Frameless window (no `MARKER_DECORATIONS`): the invisible resize band along the edges is answered here, so the
+        // system resizes natively (cursor, live size, snapping) although the client area covers the whole window.
+        // Pen and touch input keeps the client area, so that writing at the edge never resizes.
+        WM_NCHITTEST => {
+            let (flags, scale, fullscreen) = {
+                let state = userdata.window_state_lock();
+                (state.window_flags, state.scale_factor, state.fullscreen.is_some())
+            };
+            let frameless = !flags.contains(WindowFlags::MARKER_DECORATIONS)
+                && flags.contains(WindowFlags::RESIZABLE);
+            // Signature of mouse messages that come from a pen or a finger.
+            let from_pen = (unsafe { GetMessageExtraInfo() } as usize & 0xFFFF_FF00) == 0xFF51_5700;
+            if !frameless || fullscreen || from_pen || util::is_maximized(window) {
+                result = ProcResult::DefWindowProc(wparam);
+                return;
+            }
+            let mut rect = unsafe { mem::zeroed() };
+            if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+                result = ProcResult::DefWindowProc(wparam);
+                return;
+            }
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let edge = (6.0 * scale).ceil() as i32;
+            let corner = (16.0 * scale).ceil() as i32;
+            let left = x - rect.left < edge;
+            let right = rect.right - x <= edge;
+            let top = y - rect.top < edge;
+            let bottom = rect.bottom - y <= edge;
+            let near_left = x - rect.left < corner;
+            let near_right = rect.right - x <= corner;
+            let near_top = y - rect.top < corner;
+            let near_bottom = rect.bottom - y <= corner;
+            let hit = if (top && near_left) || (left && near_top) {
+                HTTOPLEFT
+            } else if (top && near_right) || (right && near_top) {
+                HTTOPRIGHT
+            } else if (bottom && near_left) || (left && near_bottom) {
+                HTBOTTOMLEFT
+            } else if (bottom && near_right) || (right && near_bottom) {
+                HTBOTTOMRIGHT
+            } else if top {
+                HTTOP
+            } else if bottom {
+                HTBOTTOM
+            } else if left {
+                HTLEFT
+            } else if right {
+                HTRIGHT
+            } else {
+                HTCLIENT
+            };
+            result = ProcResult::Value(hit as isize);
         },
 
         WM_ENTERSIZEMOVE => {

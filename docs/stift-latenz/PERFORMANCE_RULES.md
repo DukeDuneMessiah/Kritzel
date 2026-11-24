@@ -76,6 +76,16 @@ start a screen clip while another program is in front. Background reports (`wPar
 `receive_background` (Wacom report 20, buttons only); foreground reports go to `receive` unchanged, with one comparison of
 `wParam` added per report. The screen clip's per-frame poll is a few atomic loads while idle (`screen_clip.rs`).
 
+2026-11-24: resizing on Windows (maximize, restore, minimize, dragging an edge) left the window stretched for about
+1.5 s. Cause: the present thread acquires the next image ahead; on a resize `pause` dropped it unpresented, and on DX12
+only a present gives the frame latency wait back, so the first acquire after the reconfigure waited for the full 1 s
+timeout (`KRITZEL_TRACE`: `last_acquire_ms` 1004–1011 after every maximize/restore/minimize, and once at startup). Now
+`pause` hands the parked image to the UI, which presents the last drawn picture (`retained`) into it before configuring
+(`present_parked` in `vendor/egui-wgpu/src/winit.rs`). Measured after: acquire 1–3 ms, the new picture about 10 ms
+after the resize. Writing is unaffected: this only runs when the surface is reconfigured. The frameless window's
+resize edges are now a native hit test (`WM_NCHITTEST` in `vendor/winit/.../event_loop.rs`, a few comparisons per
+mouse move, pen and touch excluded).
+
 ## 5. Running stroke: cheap per frame
 
 - Pens: `WetMesh` and `WetLayer` transfer finished segments once, per frame only the stroke end.

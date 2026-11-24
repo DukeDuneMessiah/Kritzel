@@ -16,6 +16,58 @@ mod surface_worker;
 /// Longest pause before an unchanged window is presented again where that can matter.
 const EXPOSE_REFRESH: web_time::Duration = web_time::Duration::from_millis(250);
 
+/// Kritzel patch: presents an image the present thread had acquired ahead, before the surface is reconfigured.
+/// Dropping it instead makes the first acquire after the resize wait for the DX12 frame latency timeout (1 s, see
+/// `SurfaceWorker::pause`). It shows the window as last drawn (`retained`) at the old size, so nothing flashes; only
+/// without a matching retained image it is cleared to the background colour.
+#[cfg(not(target_arch = "wasm32"))]
+fn present_parked(
+    render_state: &RenderState,
+    retained: &crate::retained::RetainedImage,
+    frame: wgpu::SurfaceTexture,
+    clear: [f32; 4],
+) {
+    let mut encoder = render_state
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("kritzel_parked"),
+        });
+    let copy = frame
+        .texture
+        .usage()
+        .contains(wgpu::TextureUsages::COPY_DST)
+        &&retained.texture().is_some_and(|image| {
+            image.size() == frame.texture.size() && image.format() == frame.texture.format()
+        });
+    if copy {
+        retained.copy_to(&mut encoder, &frame.texture);
+    } else {
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("kritzel_parked"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: f64::from(clear[0]),
+                        g: f64::from(clear[1]),
+                        b: f64::from(clear[2]),
+                        a: f64::from(clear[3]),
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        }));
+    }
+    render_state.queue.submit([encoder.finish()]);
+    render_state.queue.present(frame);
+}
+
 struct SurfaceState {
     // The worker comes first: Dropping it releases a parked image, which needs the surface to still exist.
     #[cfg(not(target_arch = "wasm32"))]
@@ -650,10 +702,20 @@ impl Painter {
 
         #[cfg(not(target_arch = "wasm32"))]
         let may_configure = !surface_state.needs_reconfigure
-            || surface_state
+            || match surface_state
                 .worker
                 .as_ref()
-                .is_none_or(surface_worker::SurfaceWorker::pause);
+                .map(surface_worker::SurfaceWorker::pause)
+            {
+                None => true,
+                Some(surface_worker::Paused::Busy) => false,
+                Some(surface_worker::Paused::Idle(parked)) => {
+                    if let Some(frame) = parked {
+                        present_parked(render_state, &surface_state.retained, frame, clear_color);
+                    }
+                    true
+                }
+            };
         #[cfg(target_arch = "wasm32")]
         let may_configure = true;
         if surface_state.needs_reconfigure && may_configure {

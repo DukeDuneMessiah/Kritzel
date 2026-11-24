@@ -8,7 +8,8 @@
 //! where the own frame causes trouble. Android and the browser have no window frame: there this is never active.
 //!
 //! Speed: a few rectangles per frame, nothing that grows with the notebook. Moving and resizing are done by the
-//! system (`StartDrag`, `BeginResize`), the app only starts them.
+//! system (`StartDrag`, `BeginResize`; on Windows the edges are a native hit test, see `resize_edges`), the app only
+//! starts them.
 use crate::theme::{Theme, W, font};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, ViewportCommand, pos2, vec2,
@@ -252,7 +253,14 @@ pub fn plain_bar(
 
 /// Resize bands at the window edges (without a system frame the window has no other). Only when the window is
 /// neither maximized nor in fullscreen, and not while the pen is near: writing at the edge never resizes.
+///
+/// Windows answers the edges natively instead (`WM_NCHITTEST` in `vendor/winit`, 2026-11-24): `BeginResize` from
+/// egui did not resize there, and the native band also gives the system cursor, live resizing and snapping. Pen and
+/// touch keep the client area there as well.
 pub fn resize_edges(ctx: &egui::Context, pen_near: bool) {
+    if cfg!(windows) {
+        return;
+    }
     let (maximized, fullscreen, screen) = ctx.input(|i| {
         (
             i.viewport().maximized.unwrap_or(false),
