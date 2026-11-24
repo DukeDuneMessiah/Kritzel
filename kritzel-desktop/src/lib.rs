@@ -1798,6 +1798,11 @@ impl eframe::App for App {
             ed.lasso_mode =
                 kritzel_core::selection::LassoMode::parse(&self.cfg.settings.lasso_mode);
             ed.sync_glyphs(&self.cfg.settings.glyph_json);
+            ed.sync_color_names(&self.cfg.settings.comment_color_names);
+            if let Some(names) = ed.take_color_names() {
+                self.cfg.settings.comment_color_names = names;
+                let _ = self.cfg.save();
+            }
             if let Some(json) = ed.take_saved_glyphs() {
                 self.cfg.settings.glyph_json = json;
                 let _ = self.cfg.save();

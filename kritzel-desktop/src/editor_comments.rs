@@ -22,6 +22,9 @@ pub(super) struct CommentDraft {
     fresh: bool,
     /// New comment: the text field takes the keyboard at once (desktop).
     focus_text: bool,
+    /// Name field in the color menu and the color it belongs to.
+    name_edit: String,
+    name_for: Option<Color32>,
     /// The comment highlights PDF text: it is shown as a selection with handles while the sheet is open, and
     /// dragging them changes the highlighted text (user report 2026-11-23).
     anchor_text: bool,
@@ -109,6 +112,39 @@ enum Finish {
 }
 
 impl Editor {
+    /// Color names from the settings (called every frame; copies only when they changed elsewhere).
+    pub fn sync_color_names(&mut self, names: &comments::ColorNames) {
+        if !self.color_names_changed && self.color_names != *names {
+            self.color_names.clone_from(names);
+        }
+        if let Some(right) = &mut self.split.editor {
+            right.sync_color_names(names);
+        }
+    }
+
+    /// New color names to store in the settings: only once the sheet is closed, not on every key in the name field.
+    pub fn take_color_names(&mut self) -> Option<comments::ColorNames> {
+        if let Some(names) = self
+            .split
+            .editor
+            .as_mut()
+            .and_then(|r| r.take_color_names())
+        {
+            return Some(names);
+        }
+        (self.color_names_changed && self.comment.is_none()).then(|| {
+            self.color_names_changed = false;
+            self.color_names.clone()
+        })
+    }
+
+    /// Name a comment color (empty removes the name).
+    pub(super) fn name_comment_color(&mut self, rgb: u32, name: &str) {
+        if comments::set_color_name(&mut self.color_names, rgb, name) {
+            self.color_names_changed = true;
+        }
+    }
+
     pub fn comment_preferences(&mut self, visible: bool, color: i32) {
         if visible != self.show_comments {
             self.show_comments = visible;
@@ -570,6 +606,8 @@ impl Editor {
             fresh: true,
             // Not on the tablet: the on-screen keyboard would cover the sheet one wants to write on by hand.
             focus_text: !existing && !cfg!(target_os = "android"),
+            name_edit: String::new(),
+            name_for: None,
             anchor_text: false,
             done: comments::is_done(&marker),
             size: comments::sheet_size(&marker),
@@ -764,6 +802,9 @@ impl Editor {
         let adjusting = self.pdf_text_dragging();
         let ctx = ui.ctx().clone();
         let icons = &mut self.text_icons;
+        let named = comments::named_colors(&self.color_names);
+        let names = &self.color_names;
+        let mut rename: Option<(u32, String)> = None;
         let Some(draft) = &mut self.comment else {
             return;
         };
@@ -857,14 +898,58 @@ impl Editor {
                                     Color32::WHITE
                                 },
                             );
-                            // Color of the marker.
+                            // Color of the marker, with its name if it has one (named colors are categories).
+                            let rgb_of = |c: Color32| {
+                                (c.r() as u32) << 16 | (c.g() as u32) << 8 | c.b() as u32
+                            };
+                            let name = comments::color_name(names, rgb_of(draft.color));
                             let color = ui
                                 .add(
-                                    egui::Button::new(egui::RichText::new("●").color(draft.color))
-                                        .min_size(vec2(button, button)),
+                                    egui::Button::new(egui::RichText::new(match name {
+                                        Some(name) => format!("● {name}"),
+                                        None => "●".to_owned(),
+                                    })
+                                    .color(draft.color))
+                                    .min_size(vec2(button, button)),
                                 )
                                 .on_hover_text(crate::i18n::t("Farbe"));
-                            egui::Popup::menu(&color).app_menu().show(|ui| {
+                            egui::Popup::menu(&color)
+                                .app_menu()
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show(|ui| {
+                                // Named colors first.
+                                for (rgb, name) in &named {
+                                    let col = Color32::from_rgb(
+                                        (rgb >> 16) as u8,
+                                        (rgb >> 8) as u8,
+                                        *rgb as u8,
+                                    );
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        vec2(220.0, button),
+                                        Sense::click(),
+                                    );
+                                    if resp.hovered() || draft.color == col {
+                                        ui.painter().rect_filled(r, CornerRadius::same(8), th.hover());
+                                    }
+                                    ui.painter().circle_filled(
+                                        pos2(r.left() + button / 2.0, r.center().y),
+                                        11.0,
+                                        col,
+                                    );
+                                    ui.painter().text(
+                                        pos2(r.left() + button + 4.0, r.center().y),
+                                        Align2::LEFT_CENTER,
+                                        name,
+                                        font(14.0, W::Medium),
+                                        th.ink,
+                                    );
+                                    if resp.clicked() {
+                                        draft.color = col;
+                                    }
+                                }
+                                if !named.is_empty() {
+                                    ui.separator();
+                                }
                                 ui.horizontal(|ui| {
                                     for rgb in [
                                         0xFFB300u32,
@@ -895,8 +980,29 @@ impl Editor {
                                         ui.painter().circle_filled(r.center(), 11.0, col);
                                         if resp.clicked() {
                                             draft.color = col;
-                                            ui.close();
                                         }
+                                    }
+                                });
+                                // Name of the chosen color: it then counts as a category in every notebook.
+                                ui.separator();
+                                if draft.name_for != Some(draft.color) {
+                                    draft.name_for = Some(draft.color);
+                                    draft.name_edit = comments::color_name(names, rgb_of(draft.color))
+                                        .unwrap_or_default()
+                                        .to_owned();
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("●").color(draft.color).size(18.0),
+                                    );
+                                    let field = ui.add(
+                                        egui::TextEdit::singleline(&mut draft.name_edit)
+                                            .hint_text(crate::i18n::t("Name dieser Farbe, z. B. Frage"))
+                                            .char_limit(comments::COLOR_NAME_MAX)
+                                            .desired_width(190.0),
+                                    );
+                                    if field.changed() {
+                                        rename = Some((rgb_of(draft.color), draft.name_edit.clone()));
                                     }
                                 });
                             });
@@ -1090,6 +1196,12 @@ impl Editor {
             || ctx.input(|i| {
                 i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(outside)
             });
+        if let Some((rgb, name)) = rename.take() {
+            self.name_comment_color(rgb, &name);
+        }
+        let Some(draft) = &mut self.comment else {
+            return;
+        };
         let fresh = std::mem::take(&mut draft.fresh) || adjusting;
         if result.is_none()
             && (pressed_outside && !fresh || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
@@ -1393,6 +1505,32 @@ Zwei"
                 "Eins
 Zwei"
             )
+        );
+    }
+
+    #[test]
+    fn a_color_name_is_handed_to_the_settings_once_the_sheet_closes() {
+        let (mut ed, ctx) = open_sheet();
+        ed.sync_color_names(&Default::default());
+        ed.name_comment_color(0xFB8C00, "Frage");
+        assert_eq!(
+            comments::color_name(&ed.color_names, 0xFB8C00),
+            Some("Frage")
+        );
+        // The app's copy (still without the name) does not overwrite it while it waits to be stored.
+        ed.sync_color_names(&Default::default());
+        assert!(
+            ed.take_color_names().is_none(),
+            "not on every key while the sheet is open"
+        );
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.finish_open_comment().unwrap();
+        let names = ed.take_color_names().expect("stored after closing");
+        assert_eq!(comments::color_name(&names, 0xFB8C00), Some("Frage"));
+        assert!(ed.take_color_names().is_none());
+        assert_eq!(
+            comments::color_name(&ed.color_names, 0xFB8C00),
+            Some("Frage")
         );
     }
 

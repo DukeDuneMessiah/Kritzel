@@ -123,6 +123,7 @@ impl Editor {
             return;
         };
         let all = self.listed_comments();
+        let names = &self.color_names;
         let Some(list) = &mut self.comment_list else {
             return;
         };
@@ -134,8 +135,18 @@ impl Editor {
         };
         let width = 300.0f32.min(canvas.width() - 16.0);
         let shown = filtered(&all, list.filter, list.color);
-        let mut colors: Vec<u32> = all.iter().map(|(_, c)| rgb_of(c)).collect();
-        colors.sort_unstable();
+        // Colors in use; named ones (categories) first, by name.
+        let mut colors: Vec<(u32, Option<&str>)> = all
+            .iter()
+            .map(|(_, c)| rgb_of(c))
+            .map(|rgb| (rgb, kritzel_core::comments::color_name(names, rgb)))
+            .collect();
+        colors.sort_unstable_by(|a, b| match (a.1, b.1) {
+            (Some(x), Some(y)) => x.to_lowercase().cmp(&y.to_lowercase()).then(a.0.cmp(&b.0)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.0.cmp(&b.0),
+        });
         colors.dedup();
         let mut close = false;
         let mut jump = None;
@@ -187,24 +198,50 @@ impl Editor {
                         // Colors in use; tapping one shows only its comments, tapping it again all.
                         if colors.len() > 1 {
                             ui.horizontal_wrapped(|ui| {
-                                for &rgb in &colors {
+                                for &(rgb, name) in &colors {
                                     let col = Color32::from_rgb(
                                         (rgb >> 16) as u8,
                                         (rgb >> 8) as u8,
                                         rgb as u8,
                                     );
-                                    let (r, resp) = ui.allocate_exact_size(
-                                        vec2(row.min(30.0), row.min(30.0)),
-                                        Sense::click(),
-                                    );
+                                    let side = row.min(30.0);
+                                    // A named color gets a chip with its name.
+                                    let galley = name.map(|n| {
+                                        ui.painter().layout_no_wrap(
+                                            n.to_owned(),
+                                            font(12.5, W::Medium),
+                                            th.ink,
+                                        )
+                                    });
+                                    let w =
+                                        side + galley.as_ref().map_or(0.0, |g| g.size().x + 8.0);
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(vec2(w, side), Sense::click());
+                                    let dot = pos2(r.left() + side / 2.0, r.center().y);
                                     if list.color == Some(rgb) {
-                                        ui.painter().circle_stroke(
-                                            r.center(),
-                                            12.0,
-                                            Stroke::new(2.0, th.acc),
+                                        if galley.is_some() {
+                                            ui.painter().rect_stroke(
+                                                r,
+                                                CornerRadius::same(15),
+                                                Stroke::new(2.0, th.acc),
+                                                StrokeKind::Inside,
+                                            );
+                                        } else {
+                                            ui.painter().circle_stroke(
+                                                dot,
+                                                12.0,
+                                                Stroke::new(2.0, th.acc),
+                                            );
+                                        }
+                                    }
+                                    ui.painter().circle_filled(dot, 9.0, col);
+                                    if let Some(g) = galley {
+                                        ui.painter().galley(
+                                            pos2(r.left() + side, r.center().y - g.size().y / 2.0),
+                                            g,
+                                            th.ink,
                                         );
                                     }
-                                    ui.painter().circle_filled(r.center(), 9.0, col);
                                     if resp.clicked() {
                                         list.color = (list.color != Some(rgb)).then_some(rgb);
                                     }

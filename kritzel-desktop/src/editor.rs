@@ -554,6 +554,10 @@ pub struct Editor {
     pub(super) float_rects: Vec<Rect>,
     /// Margin cards of the last frame: a press there drags or opens the card, it starts no tool.
     pub(super) card_rects: Vec<Rect>,
+    /// Names of comment colors from the settings (`comments::color_name`).
+    pub(super) color_names: kritzel_core::comments::ColorNames,
+    /// The names were changed here; the app stores them (`take_color_names`).
+    color_names_changed: bool,
     /// Width that floating bars take on the left above the canvas; fitting and centering leave it free.
     pub(super) inset_left: f32,
     inset_seen: bool,
@@ -983,6 +987,8 @@ impl Editor {
             tool_drag: None,
             float_rects: vec![],
             card_rects: vec![],
+            color_names: Default::default(),
+            color_names_changed: false,
             inset_left: 0.0,
             inset_seen: false,
             show_pages: true,

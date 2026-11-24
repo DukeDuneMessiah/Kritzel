@@ -45,6 +45,49 @@ pub fn set_sheet_size(comment: &mut Comment, size: [f64; 2]) {
     }
 }
 
+/// Names of comment colors, keyed by "RRGGBB" (the alpha of the stored color does not count).
+pub type ColorNames = std::collections::BTreeMap<String, String>;
+
+/// Longest color name; longer input is cut.
+pub const COLOR_NAME_MAX: usize = 32;
+
+fn color_key(rgb: u32) -> String {
+    format!("{:06X}", rgb & 0xFF_FFFF)
+}
+
+/// Name of a color (0xRRGGBB, alpha ignored), if it has one.
+pub fn color_name(names: &ColorNames, rgb: u32) -> Option<&str> {
+    names.get(&color_key(rgb)).map(String::as_str)
+}
+
+/// Gives a color a name; an empty name removes it. Returns whether anything changed.
+pub fn set_color_name(names: &mut ColorNames, rgb: u32, name: &str) -> bool {
+    let name: String = name.trim().chars().take(COLOR_NAME_MAX).collect();
+    let key = color_key(rgb);
+    if name.is_empty() {
+        names.remove(&key).is_some()
+    } else if names.get(&key) == Some(&name) {
+        false
+    } else {
+        names.insert(key, name);
+        true
+    }
+}
+
+/// Named colors (0xRRGGBB, name), sorted by name: they come first in the color picker.
+pub fn named_colors(names: &ColorNames) -> Vec<(u32, String)> {
+    let mut list: Vec<(u32, String)> = names
+        .iter()
+        .filter_map(|(key, name)| Some((u32::from_str_radix(key, 16).ok()?, name.clone())))
+        .collect();
+    list.sort_by(|a, b| {
+        a.1.to_lowercase()
+            .cmp(&b.1.to_lowercase())
+            .then(a.0.cmp(&b.0))
+    });
+    list
+}
+
 const DONE_KEY: &str = "done";
 
 /// The comment is ticked off ("Erledigt", user request 2026-11-23): it turns grey and its card folds away.
@@ -701,5 +744,33 @@ mod done_tests {
         assert!(is_done(&back));
         set_done(&mut c, false);
         assert_eq!(c, before);
+    }
+}
+
+#[cfg(test)]
+mod color_name_tests {
+    use super::*;
+
+    #[test]
+    fn any_color_can_get_a_name_and_lose_it_again() {
+        let mut names = ColorNames::new();
+        assert!(set_color_name(&mut names, 0xFFFB8C00, "  Frage "));
+        assert_eq!(
+            color_name(&names, 0x00FB8C00),
+            Some("Frage"),
+            "alpha does not count"
+        );
+        assert!(!set_color_name(&mut names, 0xFB8C00, "Frage"), "unchanged");
+        assert!(set_color_name(&mut names, 0x1E88E5, "Antwort"));
+        assert!(set_color_name(&mut names, 0xE53935, "unklar"));
+        let order: Vec<String> = named_colors(&names).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(order, ["Antwort", "Frage", "unklar"]);
+        assert!(set_color_name(&mut names, 0xFB8C00, ""));
+        assert_eq!(color_name(&names, 0xFB8C00), None);
+        set_color_name(&mut names, 0x43A047, &"x".repeat(80));
+        assert_eq!(color_name(&names, 0x43A047).unwrap().len(), COLOR_NAME_MAX);
+        // Stored like the settings file has it.
+        let json = serde_json::to_string(&names).unwrap();
+        assert!(json.contains("\"1E88E5\":\"Antwort\""), "{json}");
     }
 }

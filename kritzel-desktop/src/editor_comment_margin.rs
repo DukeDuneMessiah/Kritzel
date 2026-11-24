@@ -385,6 +385,17 @@ impl Editor {
                 egui::FontId::proportional(11.0),
                 on,
             );
+            // A named color is a category: its name next to the number.
+            let rgb = (c.col.unwrap_or(kritzel_core::comments::DEFAULT_COLOR) as u32) & 0xFF_FFFF;
+            if let Some(name) = kritzel_core::comments::color_name(&self.color_names, rgb) {
+                painter.text(
+                    badge + vec2(15.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    name,
+                    egui::FontId::proportional(11.0),
+                    fade(dark),
+                );
+            }
             let mut cy = top + pad + head;
             if let Some(g) = galley {
                 painter.galley(pos2(x0 + pad, cy), g, Color32::BLACK);

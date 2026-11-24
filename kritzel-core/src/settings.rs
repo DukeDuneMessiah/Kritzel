@@ -290,6 +290,10 @@ pub struct Settings {
     pub show_comments: bool,
     #[serde(rename = "commentColor")]
     pub comment_color: i32,
+    /// Names for comment colors ("RRGGBB" -> "Frage"): colors stay free, a named color is a category
+    /// (`comments::color_name`, user decision 2026-11-23). For all notebooks.
+    #[serde(rename = "commentColorNames")]
+    pub comment_color_names: std::collections::BTreeMap<String, String>,
     #[serde(rename = "commentMargin")]
     pub comment_margin: bool,
     /// Small, faint lock on every locked object; otherwise it only appears when pointing and selecting.
@@ -427,6 +431,7 @@ impl Default for Settings {
             presets_version: 0,
             show_comments: true,
             comment_color: crate::comments::DEFAULT_COLOR as i32,
+            comment_color_names: Default::default(),
             comment_margin: true,
             // Tablet: on (no pointer to point with); PC: off, there the lock appears when pointing and selecting.
             lock_badge: cfg!(target_os = "android"),
