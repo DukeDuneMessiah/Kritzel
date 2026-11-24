@@ -145,6 +145,8 @@ mod read_only;
 mod ribbon;
 #[path = "editor_task_picker.rs"]
 mod task_picker;
+#[path = "editor_zoom.rs"]
+mod zoom;
 pub(crate) use math::math_demo;
 pub use ribbon::Ribbon;
 #[path = "editor_bookmarks.rs"]
@@ -1866,6 +1868,8 @@ impl Editor {
         self.selection_bar_ui(ui, th);
         if self.has_page_navigation() {
             self.nav(ui, canvas, th, icons);
+            // Zoom and "Seite einpassen" next to the page numbers (`editor_zoom`).
+            self.zoom_pill(ui, canvas, th, icons);
         }
         self.flip_hint(ui, canvas);
         self.add_page_hold(ui, canvas, th, icons);
@@ -2229,14 +2233,9 @@ impl Editor {
             ("r_side", "Seiten"),
             ("r_share", "Teilen und exportieren"),
             ("r_image", "Bild einfügen"),
-            (
-                "r_fit",
-                if self.active().page_ref().endless == Some(true) {
-                    "Zum Ursprung des Endlosblatts"
-                } else {
-                    "Seite einpassen"
-                },
-            ),
+            // Settings are important enough for their own button (user request 2026-11-24); "Seite einpassen"
+            // moved to the zoom at the bottom right.
+            ("r_gear", "Einstellungen"),
             (view_icon, view_title),
             ("r_comment", "Kommentar einfügen"),
             ("r_search", "Suchen"),
@@ -2275,7 +2274,7 @@ impl Editor {
                 match icon {
                     "r_undo" => self.active_mut().do_undo(),
                     "r_redo" => self.active_mut().do_redo(),
-                    "r_fit" => self.active_mut().fit_pending = true,
+                    "r_gear" => act = Some(EdAction::Settings),
                     "r_comment" => self.active_mut().toggle_comment_tool(),
                     "r_flip" | "r_scroll" => {
                         let scroll = icon == "r_flip";
@@ -4047,10 +4046,7 @@ impl Editor {
 
     /// Page navigation at the bottom right (pill with arrows and "1 / 3").
     fn nav(&mut self, ui: &mut Ui, canvas: Rect, th: &Theme, icons: &mut Icons) {
-        let r = Rect::from_min_size(
-            canvas.right_bottom() - vec2(16.0 + 120.0, 16.0 + 46.0),
-            vec2(120.0, 46.0),
-        );
+        let r = Self::nav_rect(canvas);
         let p = ui.painter();
         // Light: white pill with dark text; dark: gray pill with white text (as in the app)
         let (bg, fg) = if th.dark {

@@ -1295,8 +1295,6 @@ impl Editor {
                         },
                         scroll_possible,
                     ),
-                    // No longer in the classic header bar since 2026-11-16.
-                    (28, "r_gear", "Einstellungen", true),
                 ],
             ),
         ];

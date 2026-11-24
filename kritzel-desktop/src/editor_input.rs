@@ -157,9 +157,7 @@ impl Editor {
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
             && !self.add_hold_rect.is_some_and(|bar| bar.contains(pos))
             && !self.pdf_comment_pill.is_some_and(|pill| pill.contains(pos))
-            && (!self.has_page_navigation()
-                || !Rect::from_min_size(rect.right_bottom() - vec2(136.0, 62.0), vec2(120.0, 46.0))
-                    .contains(pos))
+            && !self.nav_blocks(rect, pos)
     }
 
     pub(super) fn update_grip_cursor(&self, ui: &Ui, cx: &CanvasFrame) {
