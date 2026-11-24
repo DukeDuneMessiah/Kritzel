@@ -1192,6 +1192,7 @@ impl Editor {
         let has_pdf_text = self.active().has_pdf_text_source();
         let paper_page = !self.active().is_endless_page();
         let paper_pages = self.active().can_add_paper_pages();
+        let can_comment_page = self.active().can_add_comment_page();
         let comments_shown = self.active().show_comments;
         let scroll_possible = self.active().scroll_possible();
         let scrolling = self.active().scroll_mode();
@@ -1231,6 +1232,12 @@ impl Editor {
                 "EINFÜGEN",
                 vec![
                     (27, "r_addpage", "Seite aus Vorlage …", paper_pages),
+                    (
+                        30,
+                        "a_addComment",
+                        "Kommentarseite anfügen",
+                        can_comment_page,
+                    ),
                     (9, "m_pan", "Handwerkzeug", true),
                     (2, "m_image", "Bild einfügen", true),
                     (17, "mi_ShowChart", "Diagramm einfügen …", true),
@@ -1364,6 +1371,11 @@ impl Editor {
         }
         if action == 29 {
             self.active_mut().toggle_comment_list();
+            return None;
+        }
+        if action == 30 {
+            // Classic menu without a submenu: the format of its page (the ribbon offers A4/A5).
+            self.active_mut().add_comment_page(None);
             return None;
         }
         if action == 19 {

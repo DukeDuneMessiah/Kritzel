@@ -83,7 +83,7 @@ impl Editor {
             // Continuous view: pen or mouse pressed on another page make it current and act there at once (user
             // report 2026-11-23: the pen could not write on another page, a marker there could not be dragged).
             if s.phase == Phase::Down
-                && self.scroll_mode()
+                && self.multi_view()
                 && self.tool != Tool::Hand
                 && (s.src != Source::Touch || !self.stylus_only)
                 && self.comment.is_none()
@@ -284,7 +284,7 @@ impl Editor {
             && !self.drawing()
             && !self.study.covering
             && self.text_edit.is_none()
-            && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+            && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
             && !ui.input(|input| input.multi_touch().is_some())
             && self.start_shape_grip(s.src, x, y, zoom)
         {
@@ -300,7 +300,7 @@ impl Editor {
                 if !study_navigation
                     && !self.study.covering
                     && self.text_edit.is_none()
-                    && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+                    && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
                     && !ui.input(|input| input.multi_touch().is_some())
                     && self.link_at(ui.painter(), x as f64, y as f64).is_some()
                 {
@@ -316,7 +316,7 @@ impl Editor {
                 if !study_navigation
                     && !self.study.covering
                     && self.text_edit.is_none()
-                    && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+                    && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
                     && !ui.input(|input| input.multi_touch().is_some())
                     && self.start_object_touch(s.src, s.pos, x, y, zoom, cx.tip_time)
                 {
@@ -357,7 +357,7 @@ impl Editor {
         }
         // Continuous: pressing on another page (without hovering over it first) makes it current first and
         // does not draw yet (like the web app). The hand only pans.
-        if self.scroll_mode() && self.tool != Tool::Hand {
+        if self.multi_view() && self.tool != Tool::Hand {
             let i = self.page_at_screen(cx.rect, s.pos);
             if i != self.page {
                 self.go_aligned(i, super::scroll::Align::Keep);
@@ -375,7 +375,7 @@ impl Editor {
         if !eraser
             && (s.src == Source::Stift || self.tool == Tool::Lasso)
             && !self.drawing()
-            && (!self.scroll_mode() || self.page_at_screen(cx.rect, s.pos) == self.page)
+            && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
             && self.start_selection_drag(s.src, x, y, zoom)
         {
             return false;

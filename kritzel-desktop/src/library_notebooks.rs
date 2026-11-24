@@ -931,6 +931,56 @@ mod tests {
         host::save_notebook(&file, &dir.join("Beispiel PDF-Kommentare.kritzel")).unwrap();
     }
 
+    /// Example notebook `claude/beispiele/kommentarseite/`: page 1 has an A5 comment page beside it.
+    /// `cargo test -p kritzel-desktop --lib example_notebook_comment_page -- --ignored`
+    #[test]
+    #[ignore]
+    fn example_notebook_comment_page() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/kommentarseite");
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-kommentarseite",
+            "title": "Beispiel Kommentarseite",
+            "pages": [
+                {"id": "s1", "w": 595, "h": 842, "tpl": "LINED"},
+                {"id": "s2", "w": 595, "h": 842, "tpl": "LINED"},
+                {"id": "s3", "w": 595, "h": 842, "tpl": "LINED"}
+            ]
+        }))
+        .unwrap();
+        let mut file = kritzel_core::archive::KritzelFile::new(meta);
+        let text = |id: &str, text: &str, y: f64, size: f64| -> kritzel_core::model::Element {
+            serde_json::from_value(serde_json::json!(
+                {"t": "x", "id": id, "text": text, "x": 48, "y": y, "size": size, "c": -16777216}
+            ))
+            .unwrap()
+        };
+        file.pages.insert(
+            "s1".into(),
+            serde_json::from_value(serde_json::json!({"elements": []})).unwrap(),
+        );
+        let page = file.pages.get_mut("s1").unwrap();
+        page.elements
+            .push(text("t1", "Satz von Pythagoras", 60.0, 22.0));
+        page.elements.push(text("t2", "a² + b² = c²", 110.0, 18.0));
+        let a5 =
+            kritzel_core::page_template::paper_page("k1", 420.0, 595.0, "GRID", 0.0, None).unwrap();
+        let at = kritzel_core::page_attach::attach(&mut file, 0, a5).unwrap();
+        assert_eq!(at, 1);
+        let note = file.pages.get_mut("k1").unwrap();
+        note.elements
+            .push(text("k1t", "Kommentarseite zu Seite 1", 40.0, 16.0));
+        note.elements.push(text(
+            "k1u",
+            "Herleitung mit ähnlichen Dreiecken: …",
+            80.0,
+            13.0,
+        ));
+        assert_eq!(kritzel_core::page_attach::main_count(&file.meta.pages), 3);
+        host::save_notebook(&file, &dir.join("Beispiel Kommentarseite.kritzel")).unwrap();
+    }
+
     #[test]
     fn several_pdfs_land_next_to_each_other_and_one_opens_directly() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

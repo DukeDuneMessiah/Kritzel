@@ -102,6 +102,9 @@ Workflow for a new feature:
 - **v1 (today):** `.kritzel` = ZIP with `doc.json`, `pages/<id>.json`, `images/*`, `study.json`, `endless.json`.
   - Unknown fields (in elements, pages, `doc.json`) and unknown files in the ZIP are preserved on save.
   - If `doc.json` / `pages/<id>.json` is missing or broken, the `.bak` file is read.
+  - A comment page is an ordinary entry of `doc.json` `pages` with `"attachedTo": "<page id>"` (`page_attach`): it
+    belongs to that page by id, not by position, is shown beside it and does not count as a page of its own. Saving,
+    sync, merge and copy treat it as a page; older versions show it as an ordinary page.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

@@ -1,7 +1,9 @@
 //! Continuous view ("Seiten im Heft: Scrollen", pages in notebook: scroll), rules without UI, like the web app (`Pane`
 //! in `kritzel-web/src/main.ts`):
 //!
-//! - All pages lie below each other, spacing [`GAP`], horizontally centered on the widest page.
+//! - All pages lie below each other, spacing [`GAP`], horizontally centered on the widest page. Comment pages
+//!   ([`crate::page_attach`]) lie to the right of their page, at its top ([`DocLayout::with_parents`]).
+//!
 //! - Current page = page under the pointer, otherwise the one in the middle of the window; the boundary lies in the
 //!   middle of the gap between two pages.
 //! - The whole notebook stays in the window: margin [`MARGIN`]; if it fits, it is centered.
@@ -24,26 +26,62 @@ pub struct DocLayout {
     /// Width (= widest page) and height of the whole notebook.
     pub w: f64,
     pub h: f64,
+    /// Rows from top to bottom: a page and its comment pages, left to right.
+    pub rows: Vec<Vec<usize>>,
 }
 
 impl DocLayout {
     /// Page sizes in notebook order.
     pub fn new(sizes: &[(f64, f64)]) -> DocLayout {
-        let w = sizes.iter().map(|s| s.0).fold(0.0, f64::max);
-        let mut y = 0.0;
-        let origins = sizes
-            .iter()
-            .map(|&(pw, ph)| {
-                let o = ((w - pw) / 2.0, y);
-                y += ph + GAP;
-                o
-            })
-            .collect();
+        DocLayout::with_parents(sizes, &vec![None; sizes.len()])
+    }
+
+    /// Like [`DocLayout::new`], with the page each page is attached to ([`crate::page_attach::parents`]): an
+    /// attached page lies to the right of its page (spacing [`GAP`], tops aligned), and the row is as high as its
+    /// highest page. The pages of their own stay centered on the widest of them.
+    pub fn with_parents(sizes: &[(f64, f64)], parents: &[Option<usize>]) -> DocLayout {
+        let parent = |i: usize| {
+            parents
+                .get(i)
+                .copied()
+                .flatten()
+                .filter(|&p| p < sizes.len())
+        };
+        let main_w = (0..sizes.len())
+            .filter(|&i| parent(i).is_none())
+            .map(|i| sizes[i].0)
+            .fold(0.0, f64::max);
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut row_of = vec![0; sizes.len()];
+        for i in (0..sizes.len()).filter(|&i| parent(i).is_none()) {
+            row_of[i] = rows.len();
+            rows.push(vec![i]);
+        }
+        for i in 0..sizes.len() {
+            if let Some(p) = parent(i) {
+                rows[row_of[p]].push(i);
+            }
+        }
+        let mut origins = vec![(0.0, 0.0); sizes.len()];
+        let (mut y, mut w) = (0.0, main_w);
+        for row in &rows {
+            let main = row[0];
+            let mut x = (main_w - sizes[main].0) / 2.0;
+            let mut h: f64 = 0.0;
+            for &i in row {
+                origins[i] = (x, y);
+                x += sizes[i].0 + GAP;
+                h = h.max(sizes[i].1);
+            }
+            w = w.max(x - GAP);
+            y += h + GAP;
+        }
         DocLayout {
             origins,
             sizes: sizes.to_vec(),
             w,
             h: (y - GAP).max(0.0),
+            rows,
         }
     }
 
@@ -51,13 +89,51 @@ impl DocLayout {
         self.origins.get(i).copied().unwrap_or_default()
     }
 
-    /// Page at a notebook height: boundary in the middle of the gap.
+    /// Page at a notebook height (the page of its own in that row): boundary in the middle of the gap.
     pub fn page_at(&self, y: f64) -> usize {
-        let mut i = 0;
-        while i + 1 < self.origins.len() && y > self.origins[i].1 + self.sizes[i].1 + GAP / 2.0 {
-            i += 1;
+        self.rows.get(self.row_at(y)).map_or(0, |r| r[0])
+    }
+
+    /// Page at a notebook point: the row by height, in it the page by the middle of the gaps.
+    pub fn page_at_point(&self, x: f64, y: f64) -> usize {
+        let Some(row) = self.rows.get(self.row_at(y)) else {
+            return 0;
+        };
+        let mut page = row[0];
+        for &i in &row[1..] {
+            if x > self.origins[i].0 - GAP / 2.0 {
+                page = i;
+            }
         }
-        i
+        page
+    }
+
+    fn row_at(&self, y: f64) -> usize {
+        let bottom = |row: &Vec<usize>| {
+            row.iter()
+                .map(|&i| self.origins[i].1 + self.sizes[i].1)
+                .fold(f64::MIN, f64::max)
+        };
+        let mut r = 0;
+        while r + 1 < self.rows.len() && y > bottom(&self.rows[r]) + GAP / 2.0 {
+            r += 1;
+        }
+        r
+    }
+
+    /// Left edge, top and size of the row of page `i` (notebook points), for fitting a page with its comment pages.
+    pub fn row_rect(&self, i: usize) -> Option<(f64, f64, f64, f64)> {
+        let row = self.rows.iter().find(|r| r.contains(&i))?;
+        let (x0, y0) = self.origins[row[0]];
+        let right = row
+            .iter()
+            .map(|&j| self.origins[j].0 + self.sizes[j].0)
+            .fold(f64::MIN, f64::max);
+        let bottom = row
+            .iter()
+            .map(|&j| self.origins[j].1 + self.sizes[j].1)
+            .fold(f64::MIN, f64::max);
+        Some((x0, y0, right - x0, bottom - y0))
     }
 }
 
@@ -171,6 +247,38 @@ mod tests {
         assert_eq!(l.page_at(100.0 + GAP / 2.0), 0);
         assert_eq!(l.page_at(100.0 + GAP / 2.0 + 0.1), 1);
         assert_eq!(l.page_at(1e6), 2);
+    }
+
+    #[test]
+    fn comment_pages_lie_right_of_their_page_and_the_row_is_as_high_as_its_highest_page() {
+        // Page 0 (A4) with an A5 comment page and a high comment page; page 2 without.
+        let sizes = [
+            (595.0, 842.0),
+            (420.0, 595.0),
+            (300.0, 1000.0),
+            (595.0, 842.0),
+        ];
+        let l = DocLayout::with_parents(&sizes, &[None, Some(0), Some(0), None]);
+        assert_eq!(l.rows, [vec![0, 1, 2], vec![3]]);
+        assert_eq!(l.origins[0], (0.0, 0.0));
+        assert_eq!(l.origins[1], (595.0 + GAP, 0.0));
+        assert_eq!(l.origins[2], (595.0 + GAP + 420.0 + GAP, 0.0));
+        assert_eq!(
+            l.origins[3],
+            (0.0, 1000.0 + GAP),
+            "below the highest page of the row"
+        );
+        assert_eq!(l.w, 595.0 + 420.0 + 300.0 + 2.0 * GAP);
+        assert_eq!(l.h, 1000.0 + GAP + 842.0);
+        assert_eq!(l.page_at(100.0), 0);
+        assert_eq!(l.page_at(1000.0 + GAP), 3);
+        assert_eq!(l.page_at_point(100.0, 100.0), 0);
+        assert_eq!(l.page_at_point(595.0 + GAP / 2.0 + 1.0, 100.0), 1);
+        assert_eq!(l.page_at_point(1300.0, 900.0), 2);
+        assert_eq!(l.page_at_point(1300.0, 1100.0), 3, "next row");
+        assert_eq!(l.row_rect(1), Some((0.0, 0.0, l.w, 1000.0)));
+        // Without parents, as before.
+        assert_eq!(DocLayout::new(&sizes[..2]).origins[1], (87.5, 842.0 + GAP));
     }
 
     #[test]

@@ -17,7 +17,7 @@ impl Editor {
     }
 
     pub(super) fn open_jump_dialog(&mut self) {
-        self.header_dialog = Some(HeaderDialog::Jump((self.page + 1).to_string()));
+        self.header_dialog = Some(HeaderDialog::Jump(self.page_numbers().0.to_string()));
     }
 
     pub(super) fn open_extract_dialog(&mut self) {
@@ -29,7 +29,8 @@ impl Editor {
 
     pub(super) fn header_dialog_ui(&mut self, ui: &Ui) -> Option<EdAction> {
         let mut dialog = self.header_dialog.take()?;
-        let pages = self.file.meta.pages.len();
+        // Comment pages do not count (`editor_comment_page`).
+        let pages = self.page_numbers().1;
         let mut done = false;
         let mut act = None;
         let modal = crate::material::modal(
@@ -71,8 +72,10 @@ impl Editor {
                         ui.horizontal(|ui| {
                             if ui.button(crate::i18n::t("Springen")).clicked() || enter {
                                 if let Ok(n) = text.parse::<usize>() {
-                                    let target = n.clamp(1, pages.max(1)) - 1;
-                                    self.go_aligned(target, scroll::Align::Top);
+                                    let target = self.index_of_number(n.clamp(1, pages.max(1)));
+                                    if let Some(target) = target {
+                                        self.go_aligned(target, scroll::Align::Top);
+                                    }
                                 }
                                 done = true;
                             }

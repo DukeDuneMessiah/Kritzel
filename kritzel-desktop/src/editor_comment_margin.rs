@@ -99,7 +99,8 @@ impl Editor {
         let pages: Vec<usize> = if self.scroll_mode() {
             (0..self.file.meta.pages.len()).collect()
         } else {
-            vec![self.page]
+            // The whole row: the cards of a page also need room while its comment page is current.
+            self.row_of(self.page).to_vec()
         };
         let mut sides = (false, false);
         for index in pages {
@@ -264,10 +265,12 @@ impl Editor {
         index: usize,
     ) -> Option<CardEvent> {
         let left = side == Side::Left;
+        // A page with comment pages: the cards go beside the whole row, not over a comment page.
+        let span = page.map(|(w, _)| self.row_span(index, w));
         // Room between the page edge and the window edge.
-        let room = match page {
-            Some(_) if left => view.to_screen(0.0, 0.0).x - 16.0 - (rect.left() + 8.0),
-            Some((w, _)) => rect.right() - 8.0 - (view.to_screen(w, 0.0).x + 16.0),
+        let room = match span {
+            Some((l, _)) if left => view.to_screen(l, 0.0).x - 16.0 - (rect.left() + 8.0),
+            Some((_, r)) => rect.right() - 8.0 - (view.to_screen(r, 0.0).x + 16.0),
             None => 0.0,
         };
         // No room left (e.g. first card on a fitted page): refit.
@@ -279,9 +282,9 @@ impl Editor {
             ui.ctx().request_repaint();
         }
         let mut card_w = room.min(240.0);
-        let mut x0 = match page {
-            Some(_) if left => view.to_screen(0.0, 0.0).x - 16.0 - card_w,
-            Some((w, _)) => view.to_screen(w, 0.0).x + 16.0,
+        let mut x0 = match span {
+            Some((l, _)) if left => view.to_screen(l, 0.0).x - 16.0 - card_w,
+            Some((_, r)) => view.to_screen(r, 0.0).x + 16.0,
             None => 0.0,
         };
         if card_w < 110.0 {

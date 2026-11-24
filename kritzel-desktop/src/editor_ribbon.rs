@@ -93,6 +93,7 @@ pub(super) enum Cmd {
     Paper,
     AddPage,
     PageFromTemplate,
+    CommentPage,
     DupPage,
     DelPage,
     PageUp,
@@ -193,6 +194,7 @@ impl Cmd {
             Self::Format => ("r_format", "Format", None, true, true),
             Self::Paper => ("r_palette", "Papierfarbe", None, true, true),
             Self::AddPage => ("r_addpage", "Neue Seite", None, true, false),
+            Self::CommentPage => ("r_comment", "Kommentarseite", None, true, true),
             Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", None, false, false),
             Self::DupPage => ("r_dup", "Seite duplizieren", None, false, false),
             Self::DelPage => ("r_del", "Seite löschen", None, false, false),
@@ -389,6 +391,7 @@ impl Editor {
                     cmds(&[
                         AddPage,
                         PageFromTemplate,
+                        CommentPage,
                         DupPage,
                         DelPage,
                         PageUp,
@@ -416,6 +419,7 @@ impl Editor {
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
             Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
+            Cmd::CommentPage => a.can_add_comment_page(),
             Cmd::DelPage => a.can_add_paper_pages() && a.file.meta.pages.len() > 1,
             Cmd::PageUp => a.page > 0,
             Cmd::PageDown => a.page + 1 < a.file.meta.pages.len(),
@@ -1132,6 +1136,12 @@ impl Editor {
                 egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| act = self.format_items(ui, th));
+            }
+            // A page beside the current one for longer comments, in a chosen format.
+            Cmd::CommentPage => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.active_mut().comment_page_items(ui));
             }
             Cmd::EndlessMode => {
                 egui::Popup::menu(&resp)
@@ -2575,6 +2585,11 @@ impl Editor {
                     act = self.format_items(ui, th)
                 });
             }
+            Cmd::CommentPage => {
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    self.active_mut().comment_page_items(ui)
+                });
+            }
             Cmd::EndlessMode => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| self.endless_items(ui));
             }
@@ -3339,6 +3354,7 @@ mod tests {
             Paper,
             AddPage,
             PageFromTemplate,
+            CommentPage,
             DupPage,
             DelPage,
             PageUp,

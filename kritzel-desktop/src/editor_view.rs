@@ -227,7 +227,14 @@ impl Editor {
             } else {
                 super::PAGE_TOP_MARGIN
             };
-            self.offset = vec2(self.inset_left + 16.0 + left, top);
+            // A page with comment pages: the whole row is fitted (`page_w` is its width), the current page may
+            // be one to the right.
+            let row_left = if self.scroll_mode() {
+                0.0
+            } else {
+                self.row_left()
+            };
+            self.offset = vec2(self.inset_left + 16.0 + left + row_left * self.zoom, top);
         }
         self.fit_zoom = self.zoom;
         self.invalidate_shapes();
@@ -317,15 +324,12 @@ impl Editor {
         if over.abs() <= 110.0 {
             return;
         }
-        let n = self.file.meta.pages.len();
         // Flipping saves in the background: with large notebooks or PDFs, saving otherwise held up every page flip.
-        if over > 0.0 && self.page + 1 < n {
+        // Comment pages are skipped (`editor_comment_page`).
+        if let Some(next) = self.step_page(over > 0.0) {
             self.save_or_toast_in_background();
-            self.go(self.page + 1);
-        } else if over < 0.0 && self.page > 0 {
-            self.save_or_toast_in_background();
-            self.go(self.page - 1);
-            self.flip_bottom = true;
+            self.go(next);
+            self.flip_bottom = over < 0.0;
         }
     }
 

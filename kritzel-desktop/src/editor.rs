@@ -100,6 +100,8 @@ mod clipboard;
 mod comment_list;
 #[path = "editor_comment_margin.rs"]
 mod comment_margin;
+#[path = "editor_comment_page.rs"]
+mod comment_page;
 #[path = "editor_comment_tool.rs"]
 mod comment_tool;
 #[path = "editor_comments.rs"]
@@ -408,6 +410,8 @@ pub struct Editor {
     comment_anchor_cache: HashMap<String, (u64, Vec<(geom::Bounds, Color32)>)>,
     /// Cards left/right of the page (`editor_comment_margin`), cached with the key of the notebook state.
     margin_cache: std::cell::Cell<Option<(u64, (bool, bool))>>,
+    /// Comment pages: who belongs to whom (`editor_comment_page`), per state of the page list.
+    attach_cache: comment_page::AttachCache,
     /// Margin card being dragged to the other page edge.
     card_drag: Option<comment_margin::CardDrag>,
     /// Number badges of anchored comments per page (comment, place, anchored), renewed with the highlights.
@@ -889,6 +893,7 @@ impl Editor {
             comment_drag: None,
             comment_anchor_cache: HashMap::new(),
             margin_cache: std::cell::Cell::new(None),
+            attach_cache: Default::default(),
             card_drag: None,
             comment_badge_cache: HashMap::new(),
             pdf_comment_request: false,
@@ -1440,7 +1445,7 @@ impl Editor {
 
     /// New page below the current one (like the legacy Android app's `addPage`: position `pageIndex + 1`).
     fn add_page(&mut self) {
-        self.insert_page_at(self.page + 1);
+        self.insert_page_at(self.after_row());
     }
 
     /// New blank page at position `index` (0 = at the very front), format and paper like the current page (core
@@ -1989,7 +1994,11 @@ impl Editor {
             let page_label = if kritzel_core::endless::single_canvas(&self.file.meta) {
                 "Endlosfläche".into()
             } else {
-                format!("Seite {} von {}", self.page + 1, self.file.meta.pages.len())
+                {
+                    // Comment pages do not count (`editor_comment_page`).
+                    let (n, of) = self.page_numbers();
+                    format!("Seite {n} von {of}")
+                }
             };
             // Tablet like the legacy Android app: tap the title = rename, tap "Seite x von y" = go to page.
             if cfg!(target_os = "android") {
@@ -3709,10 +3718,16 @@ impl Editor {
                 },
                 StrokeKind::Inside,
             );
+            let info = self.attach_info();
             p.text(
                 pos2(tr.center().x, tr.bottom() + 10.0),
                 Align2::CENTER_CENTER,
-                (i + 1).to_string(),
+                match info.parents.get(i).copied().flatten() {
+                    Some(main) => {
+                        crate::i18n::trs(format!("Kommentar zu {}", self.attach_info_number(main)))
+                    }
+                    None => self.attach_info_number(i).to_string(),
+                },
                 font(11.0, W::Medium),
                 th.ink,
             );
@@ -3889,8 +3904,7 @@ impl Editor {
     /// At the end of the notebook ("Blättern" and "Scrollen" / flip and scroll): button "Neue Seite" (new page), hold
     /// for one second (like the legacy Android app).
     fn add_page_hold(&mut self, ui: &mut Ui, canvas: Rect, th: &Theme, icons: &mut Icons) {
-        let n = self.file.meta.pages.len();
-        let at_end = n > 0 && self.page + 1 == n;
+        let at_end = self.step_page(true).is_none();
         let page_bottom = self.offset.y + self.page_ref().h as f32 * self.zoom;
         let visible = at_end
             && self.can_add_paper_pages()
@@ -3979,8 +3993,7 @@ impl Editor {
             return;
         }
         // At the end of the notebook there is no next page; the "Neue Seite" (new page) button is there.
-        let n = self.file.meta.pages.len();
-        if (o > 0.0 && self.page + 1 >= n) || (o < 0.0 && self.page == 0) {
+        if self.step_page(o > 0.0).is_none() {
             return;
         }
         let ready = o.abs() > 110.0;
@@ -4050,19 +4063,22 @@ impl Editor {
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
-            format!("{} / {}", self.page + 1, self.file.meta.pages.len()),
+            {
+                let (n, of) = self.page_numbers();
+                format!("{n} / {of}")
+            },
             font(16.0, W::Semi),
             fg,
         );
         let up = pos2(r.left() + 22.0, r.center().y);
         let down = pos2(r.right() - 22.0, r.center().y);
-        let n = self.file.meta.pages.len();
+        let (prev, next) = (self.step_page(false), self.step_page(true));
         icons.paint(
             p,
             up,
             22.0,
             "a_keyboardArrowUp",
-            if self.page > 0 {
+            if prev.is_some() {
                 fg
             } else {
                 fg.gamma_multiply(0.35)
@@ -4073,7 +4089,7 @@ impl Editor {
             down,
             22.0,
             "a_keyboardArrowDown",
-            if self.page + 1 < n {
+            if next.is_some() {
                 fg
             } else {
                 fg.gamma_multiply(0.35)
@@ -4087,10 +4103,10 @@ impl Editor {
             )
             .on_hover_text(crate::i18n::t("Vorherige Seite"))
             .clicked()
-            && self.page > 0
+            && let Some(prev) = prev
         {
             self.save_or_toast_in_background();
-            self.go_aligned(self.page - 1, scroll::Align::Top);
+            self.go_aligned(prev, scroll::Align::Top);
         }
         if ui
             .interact(
@@ -4100,10 +4116,10 @@ impl Editor {
             )
             .on_hover_text(crate::i18n::t("Nächste Seite"))
             .clicked()
-            && self.page + 1 < n
+            && let Some(next) = next
         {
             self.save_or_toast_in_background();
-            self.go_aligned(self.page + 1, scroll::Align::Top);
+            self.go_aligned(next, scroll::Align::Top);
         }
     }
 
@@ -4525,6 +4541,7 @@ impl Editor {
             .iter()
             .position(|p| p.id == current)
             .unwrap_or(to);
+        self.attach_changed();
         self.finished_page = None;
         self.dirty = true;
     }
@@ -4593,7 +4610,38 @@ impl Editor {
         self.finish_text();
         self.finish_open_comment()?;
         let id = self.page_ref().id.clone();
-        self.record_pages(&[id.as_str()]);
+        // A page goes together with its comment pages (one undo step); a comment page alone goes by itself.
+        let attached: Vec<String> = if self.attach_info().parents[self.page].is_none() {
+            self.row_of(self.page)[1..]
+                .iter()
+                .map(|&i| self.file.meta.pages[i].id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if self.file.meta.pages.len() <= attached.len() + 1 {
+            return Err("Die letzte Seite eines Hefts bleibt bestehen.".into());
+        }
+        let removed: Vec<&str> = std::iter::once(id.as_str())
+            .chain(attached.iter().map(String::as_str))
+            .collect();
+        self.record_pages(&removed);
+        for page in &attached {
+            if let Err(error) = self.file.delete_paper_page(page) {
+                self.page_undo.pop();
+                return Err(error);
+            }
+            self.strip_cache.remove(page);
+        }
+        self.attach_changed();
+        // The current page's index may have moved when a comment page before it went.
+        self.page = self
+            .file
+            .meta
+            .pages
+            .iter()
+            .position(|p| p.id == id)
+            .unwrap_or(0);
         let next = match self.file.delete_paper_page(&id) {
             Ok(next) => next,
             Err(error) => {
@@ -4601,6 +4649,7 @@ impl Editor {
                 return Err(error);
             }
         };
+        self.attach_changed();
         self.strip_cache.remove(&id);
         self.study.reload(&self.file);
         self.undo.clear();
@@ -4679,7 +4728,7 @@ impl Editor {
         }
         self.tip_timer(ui.ctx());
         let tip_time = (ui.input(|i| i.time) * 1000.) as u64;
-        let pw = self.page_ref().w as f32;
+        let pw = self.row_width();
         let endless = self.page_ref().endless == Some(true);
         let fitting = self.fit_pending;
         self.fit_if_pending(rect, pw, endless);

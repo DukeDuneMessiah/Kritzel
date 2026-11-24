@@ -53,6 +53,7 @@ mod num;
 pub mod object_touch;
 pub mod onedrive;
 pub mod onenote;
+pub mod page_attach;
 pub mod page_template;
 pub mod page_templates;
 pub mod palette;

@@ -39,7 +39,8 @@ impl Editor {
 
     pub(super) fn doc_layout(&self) -> DocLayout {
         let sizes: Vec<(f64, f64)> = self.file.meta.pages.iter().map(|p| (p.w, p.h)).collect();
-        DocLayout::new(&sizes)
+        // Comment pages beside their page (`editor_comment_page`).
+        DocLayout::with_parents(&sizes, &self.attach_info().parents)
     }
 
     /// Origin of the whole notebook (relative to the canvas), from the origin of the current page.
@@ -103,10 +104,15 @@ impl Editor {
 
     /// Page at a screen position (canvas `rect`).
     pub(super) fn page_at_screen(&self, rect: Rect, pos: Pos2) -> usize {
+        if !self.scroll_mode() {
+            // Flipping: the pages of the current row (comment pages beside it).
+            return self.row_page_at(rect, pos);
+        }
         let lay = self.doc_layout();
         let v = self.doc_origin(&lay);
+        let x = ((pos.x - rect.min.x - v.x) / self.zoom) as f64;
         let y = ((pos.y - rect.min.y - v.y) / self.zoom) as f64;
-        lay.page_at(y)
+        lay.page_at_point(x, y)
     }
 
     /// Let the current page follow scrolling: the page under the hovering pointer, otherwise the window center.
@@ -133,6 +139,26 @@ impl Editor {
 
     /// Page switch in the continuous view (otherwise like `go`).
     pub(super) fn go_aligned(&mut self, i: usize, align: Align) {
+        // Flipping within a row (a page and its comment pages): the view stays, only the current page changes.
+        let in_row = !self.scroll_mode() && i != self.page && self.row_of(self.page).contains(&i);
+        if in_row && !self.fit_pending {
+            let left = |ed: &Self| {
+                ed.row_offsets()
+                    .into_iter()
+                    .find(|(j, _)| *j == i)
+                    .map_or(0.0, |(_, x)| x)
+            };
+            let dx = left(self);
+            let (pan, tap) = (self.pan_from, self.hand_tap.take());
+            let cache = std::mem::take(&mut self.cache);
+            let (offset, zoom) = (self.offset, self.zoom);
+            self.go(i);
+            (self.fit_pending, self.offset, self.zoom) =
+                (false, offset + vec2(dx * zoom, 0.0), zoom);
+            (self.pan_from, self.hand_tap) = (pan, tap);
+            self.cache = cache;
+            return;
+        }
         if !self.scroll_mode() || self.fit_pending {
             self.go(i);
             return;
@@ -174,7 +200,15 @@ impl Editor {
     pub(super) fn scroll_after_fit(&mut self, rect: Rect) {
         let lay = self.doc_layout();
         let (_, ly) = lay.origin(self.page);
-        let x = self.inset_left + (rect.width() - self.inset_left - lay.w as f32 * self.zoom) / 2.0;
+        let free = rect.width() - self.inset_left;
+        let x = if lay.w as f32 * self.zoom <= free {
+            self.inset_left + (free - lay.w as f32 * self.zoom) / 2.0
+        } else {
+            // Wider than the window (rows with comment pages): the current row from its left edge.
+            let (row_x, ..) = lay.row_rect(self.page).unwrap_or_default();
+            let (left, _) = self.margin_reserves(free);
+            self.inset_left + 16.0 + left - row_x as f32 * self.zoom
+        };
         let y = self.offset.y - ly as f32 * self.zoom;
         self.set_doc_origin(&lay, vec2(x, y));
         self.scroll_clamp(rect);
@@ -184,7 +218,20 @@ impl Editor {
     /// `extra` extends the area (screen points) beyond the window.
     pub(super) fn drawn_pages(&self, rect: Rect, view: View, extra: f32) -> Vec<(usize, View)> {
         if !self.scroll_mode() {
-            return vec![(self.page, view)];
+            // Flipping: the current page and its row's comment pages beside it.
+            return self
+                .row_offsets()
+                .into_iter()
+                .map(|(j, x)| {
+                    (
+                        j,
+                        View {
+                            origin: view.origin + vec2(x * view.zoom, 0.0),
+                            zoom: view.zoom,
+                        },
+                    )
+                })
+                .collect();
         }
         let lay = self.doc_layout();
         let (cx, cy) = lay.origin(self.page);

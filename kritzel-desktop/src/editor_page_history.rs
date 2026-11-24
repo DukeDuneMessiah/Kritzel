@@ -41,6 +41,7 @@ impl Editor {
             self.page_undo.remove(0);
         }
         self.page_redo.clear();
+        self.attach_changed();
     }
 
     /// Restores `target` and returns the previous state for the opposite direction.
@@ -62,6 +63,7 @@ impl Editor {
             self.file.remove_page(id);
         }
         self.file.meta.pages = target.pages;
+        self.attach_changed();
         match target.study {
             Some(bytes) => self.file.set_entry("study.json", bytes),
             None => self.file.remove_entry("study.json"),

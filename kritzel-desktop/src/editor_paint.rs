@@ -646,7 +646,12 @@ impl Editor {
             .as_ref()
             .and_then(|d| d.existing.as_ref())
             .map(|t| t.id.as_str());
-        let pages: Vec<(usize, Pos2)> = if self.scroll_mode() {
+        let pages: Vec<(usize, Pos2)> = if self.row_view() {
+            self.row_offsets()
+                .into_iter()
+                .map(|(j, x)| (j, layer.origin + vec2(x * layer.zoom, 0.0)))
+                .collect()
+        } else if self.scroll_mode() {
             let lay = self.doc_layout();
             let (cx, cy) = lay.origin(self.page);
             (0..lay.origins.len())
