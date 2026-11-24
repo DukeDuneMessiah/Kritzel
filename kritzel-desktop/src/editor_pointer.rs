@@ -988,6 +988,57 @@ pub(super) fn menu_separator(ui: &mut Ui, th: &Theme) {
     );
 }
 
+/// Row with icon, label and a switch on the right (a mode or a view that is on or off). Click toggles.
+pub(super) fn menu_toggle(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    on: bool,
+) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(
+            ui.available_width().max(row_width(ui, label, "") + 40.0),
+            34.0,
+        ),
+        Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    icons.paint(
+        ui.painter(),
+        pos2(r.left() + 20.0, r.center().y),
+        18.0,
+        icon,
+        th.ink,
+    );
+    ui.painter().text(
+        pos2(r.left() + 40.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, W::Medium),
+        th.ink,
+    );
+    // Switch: track and knob, accent color when on.
+    let track = Rect::from_center_size(pos2(r.right() - 26.0, r.center().y), vec2(30.0, 18.0));
+    ui.painter().rect_filled(
+        track,
+        CornerRadius::same(9),
+        if on { th.acc } else { th.line2 },
+    );
+    let knob = if on {
+        track.right() - 9.0
+    } else {
+        track.left() + 9.0
+    };
+    ui.painter()
+        .circle_filled(pos2(knob, track.center().y), 7.0, Color32::WHITE);
+    resp.on_hover_text(crate::i18n::tx(label))
+}
+
 /// Row with icon, label and a subtle hint on the right (keyboard shortcut).
 pub(super) fn menu_row(
     ui: &mut Ui,

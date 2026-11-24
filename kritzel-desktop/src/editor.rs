@@ -119,6 +119,8 @@ mod header_dialogs;
 mod input;
 #[path = "editor_media.rs"]
 mod media;
+#[path = "editor_modes.rs"]
+mod modes;
 #[path = "editor_object_touch.rs"]
 mod object_touch;
 #[path = "editor_page_history.rs"]
@@ -178,7 +180,8 @@ use view::{CanvasFrame, View};
 
 /// Highest tool identifier in [`Editor::rail`].
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
-const RAIL_ORDER: [u8; 17] = [11, 0, 1, 2, 3, 4, 14, 5, 12, 15, 16, 13, 6, 7, 8, 9, 10];
+/// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
+const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 4, 14, 5, 17, 6, 7, 9];
 
 /// Key of a header bar tool in the settings (`toolbarMore`).
 fn rail_key(id: u8) -> &'static str {
@@ -2230,7 +2233,7 @@ impl Editor {
         // notebook alongside) are in the ⋮ menu (project decision, 2026-11-16): the row was too crowded.
         let actions: [(&'static str, &str); 10] = [
             ("r_more", "Mehr"),
-            ("r_side", "Seiten"),
+            ("r_side", "Ansicht"),
             ("r_share", "Teilen und exportieren"),
             ("r_image", "Bild einfügen"),
             // Settings are important enough for their own button (user request 2026-11-24); "Seite einpassen"
@@ -2285,7 +2288,6 @@ impl Editor {
                         }
                         act = Some(EdAction::PageView(scroll));
                     }
-                    "r_side" => self.show_pages = !self.show_pages,
                     "r_more" => self.media.menu = !self.media.menu,
                     "r_endless" => self.endless_menu_open = !self.endless_menu_open,
                     "r_image" => {
@@ -2302,6 +2304,9 @@ impl Editor {
                         )))
                     }
                 }
+            }
+            if icon == "r_side" {
+                self.view_popup(ui, &response, th, icons);
             }
             if icon == "r_share" {
                 egui::Popup::menu(&response).app_menu().show(|ui| {
@@ -2616,7 +2621,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 17] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -2629,26 +2634,11 @@ impl Editor {
         ("ag_mark", "PDF-Text einfügen", 4),
         ("m_ibeam", "PDF-Text markieren und kopieren", 14),
         ("ag_ruler", "Lineal", 5),
-        // As in the OneNote view (Zeichnen / draw section): toggles for draw-and-hold and hand mode.
+        // The modes (shape on hold, math, magnet, only the pen) behind one button (user request 2026-11-24).
         (
-            "r_hold",
-            "Form beim Halten: Stift am Ende ruhig halten macht eine Form (Ring zeigt die Zeit)",
-            12,
-        ),
-        (
-            "r_math",
-            "Mathe-Modus: Bruchstriche, Wurzeln und Unterstreichungen werden angepasst",
-            15,
-        ),
-        (
-            "r_snap",
-            "Einrasten (Magnet): Linien in 45°-Schritten, Formen an anderen Formen, mit Führungslinien",
-            16,
-        ),
-        (
-            "r_touch",
-            "Nur der Stift zeichnet: Finger verschieben und zoomen",
-            13,
+            "mi_Tune",
+            "Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet",
+            17,
         ),
         ("ag_cover", "Abdecken (Klebeband): Bereich aufziehen", 6),
         (
@@ -2656,9 +2646,7 @@ impl Editor {
             "Lernmodus: Abdeckungen decken zu, Tippen deckt auf",
             7,
         ),
-        ("m_star", "Gespeicherte Stifte", 8),
         ("a_extension", "Bausteine (eigene Symbole)", 9),
-        ("a_menu", "Seitenleiste", 10),
     ];
 
     fn rail_icon(id: u8) -> &'static str {
@@ -2716,6 +2704,7 @@ impl Editor {
                 16 => self.snap_enabled,
                 13 => self.stylus_only,
                 14 => self.active().pdf_text_mode,
+                17 => self.modes_on() > 0,
                 _ => false,
             };
             let center = if horizontal {
@@ -2815,6 +2804,24 @@ impl Editor {
             }
             if id == 3 {
                 self.shape_popup(&response, th);
+            }
+            if id == 17 {
+                // How many modes are on: a small number on the button.
+                let n = self.modes_on();
+                if n > 0 {
+                    let at = center + vec2(13.0, -13.0);
+                    ui.painter().circle_filled(at, 8.0, th.acc);
+                    ui.painter().text(
+                        at,
+                        Align2::CENTER_CENTER,
+                        n.to_string(),
+                        font(10.5, W::Semi),
+                        th.onacc,
+                    );
+                }
+                if let Some(a) = self.modes_popup(ui, &response, th, icons) {
+                    act = Some(a);
+                }
             }
             y += 48.0;
             index += 1;

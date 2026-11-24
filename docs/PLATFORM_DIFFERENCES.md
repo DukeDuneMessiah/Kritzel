@@ -134,3 +134,9 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 | Previews in the settings | Picture tiles for color scheme, layout, page view and endless canvas; animated previews play once and loop while the pointer rests on them, a click plays them again | Same tiles (large enough to tap); a tap plays a preview again (no hover) | `settings_preview.rs` |
 | Reordering notebook tabs | Press a tab with mouse or pen and drag it; a marker shows the new place | Same with the finger (the header bar does not scroll, so dragging starts directly) | `notebook_tabs.rs` (`tab_drag`) |
 | Language | Automatic from LANG (Linux) or the user locale (Windows), switchable in the settings; a system language without a catalog gets English | No LANG on Android: automatic means German, other languages are chosen in the settings | `i18n.rs` (`system`, `LANGUAGES`) |
+
+### Addendum 2026-11-24
+
+| Topic | PC and browser | New Android app | Code |
+|---|---|---|---|
+| Classic header: "Modi" and "Ansicht" | "Modi" switches shape on hold, math mode, magnet and "Nur der Stift zeichnet"; "Ansicht" switches the page sidebar and the saved pens | "Modi" only math mode and magnet (the pen draws anyway, holding stays in the settings); "Ansicht" only the page sidebar (the saved pens stay visible) | `editor_modes.rs` |

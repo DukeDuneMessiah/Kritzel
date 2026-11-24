@@ -11,15 +11,11 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("pdfText", "PDF-Text einfügen"),
     ("pdfSelect", "PDF-Text markieren"),
     ("ruler", "Lineal"),
-    ("hold", "Zeichnen und Halten"),
-    ("math", "Mathe-Modus"),
-    ("snap", "Einrasten"),
-    ("stylusOnly", "Nur der Stift zeichnet"),
+    // One button for the modes (shape on hold, math, magnet, only the pen); since 2026-11-24, before four buttons.
+    ("modes", "Modi"),
     ("cover", "Abdecken"),
     ("study", "Lernmodus"),
-    ("favorites", "Gespeicherte Stifte"),
     ("blocks", "Bausteine"),
-    ("pages", "Seitenleiste"),
 ];
 
 /// Only known keys, each once, in the order of [`TOOLS`].
