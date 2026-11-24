@@ -153,6 +153,73 @@ pub fn attach(file: &mut KritzelFile, parent: usize, mut page: PageRef) -> Resul
     Ok(at)
 }
 
+/// Duplicates page `i` with its attached pages (covers and content too, [`KritzelFile::duplicate_paper_page`]):
+/// the copies are attached to the copy of the page, and the new row goes right after the original row. `new_id`
+/// gives the ids (first the page's copy). Returns the index of the page's copy. A comment page alone is copied as
+/// another comment page of the same page.
+pub fn duplicate_row(
+    file: &mut KritzelFile,
+    i: usize,
+    mut new_id: impl FnMut() -> String,
+) -> Result<usize, String> {
+    let pages = &file.meta.pages;
+    let source = pages.get(i).ok_or("Seite nicht gefunden.")?.id.clone();
+    let row: Vec<String> = if is_main(pages, i) {
+        row(pages, i)
+            .into_iter()
+            .map(|j| pages[j].id.clone())
+            .collect()
+    } else {
+        vec![source]
+    };
+    let copies: Vec<String> = row.iter().map(|_| new_id()).collect();
+    for (from, to) in row.iter().zip(&copies) {
+        file.duplicate_paper_page(from, to)?;
+    }
+    if row.len() > 1 {
+        for copy in &copies[1..] {
+            if let Some(p) = file.meta.pages.iter_mut().find(|p| &p.id == copy) {
+                p.extra.insert(ATTACHED_TO.into(), copies[0].clone().into());
+            }
+        }
+    }
+    // The new row after the original row's last page.
+    let mut moved = Vec::new();
+    file.meta.pages.retain(|p| {
+        let new = copies.contains(&p.id);
+        if new {
+            moved.push(p.clone());
+        }
+        !new
+    });
+    moved.sort_by_key(|p| copies.iter().position(|c| *c == p.id));
+    let last = file
+        .meta
+        .pages
+        .iter()
+        .rposition(|p| row.contains(&p.id))
+        .map_or(file.meta.pages.len(), |k| k + 1);
+    let at = last;
+    for (k, p) in moved.into_iter().enumerate() {
+        file.meta.pages.insert(at + k, p);
+    }
+    Ok(at)
+}
+
+/// Pages to export for the chosen rows (row numbers from 0, as [`rows`] counts them): each page, then its
+/// attached pages if `attached` is on.
+pub fn export_order(rows: &[Vec<usize>], chosen: &[usize], attached: bool) -> Vec<usize> {
+    chosen
+        .iter()
+        .filter_map(|&r| rows.get(r))
+        .flat_map(|row| {
+            row.iter()
+                .take(if attached { row.len() } else { 1 })
+                .copied()
+        })
+        .collect()
+}
+
 /// Page order with every row together (main page, then its attached pages), for moving and exporting. Pages that
 /// are already in this order stay where they are.
 pub fn grouped_order(pages: &[PageRef]) -> Vec<usize> {
@@ -263,6 +330,58 @@ mod tests {
         );
         assert!(file.pages.contains_key("k1"));
         assert_eq!(main_count(&file.meta.pages), 2);
+    }
+
+    #[test]
+    fn duplicating_a_page_copies_its_comment_pages_as_a_new_row() {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "d", "pages": [
+                {"id": "a", "w": 595, "h": 842, "tpl": "LINED"},
+                {"id": "a1", "w": 420, "h": 595, "tpl": "GRID", "attachedTo": "a"},
+                {"id": "b", "w": 595, "h": 842, "tpl": "LINED"}
+            ]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        file.pages.get_mut("a1").unwrap().elements.push(
+            serde_json::from_value(serde_json::json!(
+                {"t": "x", "id": "t", "text": "Notiz", "x": 1, "y": 1, "size": 12, "c": 0}
+            ))
+            .unwrap(),
+        );
+        let mut n = 0;
+        let at = duplicate_row(&mut file, 0, || {
+            n += 1;
+            format!("c{n}")
+        })
+        .unwrap();
+        assert_eq!(at, 2);
+        let ids: Vec<_> = file.meta.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["a", "a1", "c1", "c2", "b"]);
+        assert_eq!(attached_to(&file.meta.pages[3]), Some("c1"));
+        assert_eq!(
+            attached_to(&file.meta.pages[1]),
+            Some("a"),
+            "the original stays"
+        );
+        assert_eq!(file.pages["c2"].elements.len(), 1, "the content is copied");
+        assert_eq!(main_count(&file.meta.pages), 3);
+        // A comment page alone: another comment page of the same page.
+        let at = duplicate_row(&mut file, 1, || "d1".into()).unwrap();
+        assert_eq!(attached_to(&file.meta.pages[at]), Some("a"));
+        assert_eq!(row(&file.meta.pages, 0).len(), 3);
+    }
+
+    #[test]
+    fn the_export_takes_each_page_with_or_without_its_attached_pages() {
+        let rows = vec![vec![0, 3], vec![1], vec![2, 4, 5]];
+        assert_eq!(export_order(&rows, &[0, 1, 2], true), [0, 3, 1, 2, 4, 5]);
+        assert_eq!(export_order(&rows, &[0, 1, 2], false), [0, 1, 2]);
+        assert_eq!(
+            export_order(&rows, &[2, 9], true),
+            [2, 4, 5],
+            "missing rows are skipped"
+        );
     }
 
     #[test]

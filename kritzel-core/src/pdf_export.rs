@@ -102,6 +102,8 @@ pub struct ExportOptions {
     pub pdf_backgrounds: bool,
     /// Comments (vector: markers with a number and comment pages).
     pub comments: bool,
+    /// Pages attached beside a page ([`crate::page_attach`]): after their page, or left out.
+    pub attached_pages: bool,
     /// Print study covers (tape) too. Default no: the PDF shows everything.
     pub covers: bool,
     /// Open with the system's program after saving.
@@ -119,6 +121,7 @@ impl Default for ExportOptions {
             template: true,
             pdf_backgrounds: true,
             comments: true,
+            attached_pages: true,
             covers: false,
             open_after: false,
         }

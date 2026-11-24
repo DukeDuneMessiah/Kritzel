@@ -644,3 +644,26 @@ fn saving_into_a_pdf_twice_keeps_one_note_per_comment() {
         assert_eq!(notes[0][1].at, [50.0, 60.0]);
     }
 }
+
+#[test]
+fn a_comment_page_survives_saving_into_an_opened_pdf_and_is_not_drawn_there() {
+    let pdf = simple_pdf(0, false);
+    let mut file = notebook(&pdf);
+    let first = file.meta.pages[0].id.clone();
+    let page = crate::page_template::paper_page("k1", 420.0, 595.0, "GRID", 0.0, None).unwrap();
+    let at = crate::page_attach::attach(&mut file, 0, page).unwrap();
+    add(&mut file, "k1", line("s1", 10.0, 10.0, 200.0, 200.0));
+    let saved = save(&pdf, &file).unwrap();
+    // Other readers: still the PDF's own pages.
+    let sizes = crate::pdf::page_sizes(Arc::new(saved.clone())).unwrap();
+    assert_eq!(
+        sizes.len(),
+        crate::pdf::page_sizes(Arc::new(pdf.clone())).unwrap().len()
+    );
+    // Kritzel: the comment page comes back beside its page with its stroke.
+    let reopened = open(saved, "x".into(), "Serie".into(), 2).unwrap();
+    let p = &reopened.meta.pages[at];
+    assert_eq!(p.id, "k1");
+    assert_eq!(crate::page_attach::attached_to(p), Some(first.as_str()));
+    assert_eq!(reopened.pages["k1"].elements.len(), 1);
+}

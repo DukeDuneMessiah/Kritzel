@@ -279,8 +279,10 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
      both page views (flipping fits the whole row), all tools write on it, page numbers, flipping, the page count and
      "Zu Seite springen" skip it, the page strip shows "Kommentar zu n", deleting a page takes its comment pages along
      (one undo step), margin cards sit beside the whole row. Ribbon Seite › "Kommentarseite" (like the page, A4 or A5),
-     classic menu "Kommentarseite anfügen". **Still open:** the PDF export option (today a comment page is exported
-     as an ordinary page after its page), duplicating a page with its comment pages, saving into an opened PDF.
+     classic menu "Kommentarseite anfügen". PDF export: the page choice counts pages as shown, "Angehängte Seiten"
+     puts comment pages after their page or leaves them out. Duplicating a page copies its comment pages as a new
+     row. In a directly opened PDF a comment page is kept in the embedded notebook (back in Kritzel on the next
+     open), other readers show only the PDF's pages.
 
 - **Links in PDFs work** (`editor_links.rs`, core `pdf_nav`): a finger tap (and the mouse or the hand tool where they do
   not draw) on a link inside the PDF jumps to the target page and to the spot on it (table of contents, named targets

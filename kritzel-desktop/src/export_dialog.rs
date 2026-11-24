@@ -41,6 +41,9 @@ pub struct ExportDialog {
     name: String,
     current: usize,
     count: usize,
+    /// Rows of the notebook: each page with its comment pages (`kritzel_core::page_attach`). The choice counts
+    /// rows (page numbers as shown), the export takes the comment pages along if wanted.
+    rows: Vec<Vec<usize>>,
     /// The notebook is exactly one PDF: all pages go onto the original (vector for the background too).
     pub fits_original: bool,
     /// New Android app: share the PDF afterwards (only this export, not in the settings).
@@ -62,9 +65,25 @@ impl ExportDialog {
             },
             current,
             count,
+            rows: (0..count).map(|i| vec![i]).collect(),
             fits_original: false,
             share_after: false,
         }
+    }
+
+    /// Count pages as shown: comment pages belong to their page (`rows` from `page_attach::rows`, `current`
+    /// the index of the current page).
+    pub fn with_rows(mut self, rows: Vec<Vec<usize>>, current: usize) -> Self {
+        self.current = rows.iter().position(|r| r.contains(&current)).unwrap_or(0);
+        self.count = rows.len();
+        self.to = self.count.max(1);
+        self.rows = rows;
+        self
+    }
+
+    /// The notebook has comment pages: the dialog offers to leave them out.
+    fn has_attached(&self) -> bool {
+        self.rows.iter().any(|r| r.len() > 1)
     }
 
     fn choice(&self) -> PageChoice {
@@ -75,9 +94,13 @@ impl ExportDialog {
         }
     }
 
-    /// Chosen pages (from 0).
+    /// Chosen pages (indices from 0), each followed by its comment pages if they go along.
     pub fn indices(&self) -> Vec<usize> {
-        self.choice().indices(self.count)
+        kritzel_core::page_attach::export_order(
+            &self.rows,
+            &self.choice().indices(self.count),
+            self.options.attached_pages,
+        )
     }
 
     /// Result on "Exportieren …" (export).
@@ -202,6 +225,7 @@ impl ExportDialog {
                                 );
                             }
                         });
+                        let has_attached = self.has_attached();
                         section(ui, "Inhalt", th, |c| {
                             let o = &mut self.options;
                             c.switch(&mut o.drawings, "Handschrift, Formen und Diagramme", None);
@@ -218,6 +242,13 @@ impl ExportDialog {
                                 "Kommentare",
                                 Some("Im Vektor-Export mit Nummern auf der Seite und eigenen Kommentarseiten."),
                             );
+                            if has_attached {
+                                c.switch(
+                                    &mut o.attached_pages,
+                                    "Angehängte Seiten",
+                                    Some("Kommentarseiten neben einer Seite kommen nach ihrer Seite."),
+                                );
+                            }
                             c.switch(
                                 &mut o.covers,
                                 "Lernabdeckungen (Klebeband)",
@@ -309,6 +340,28 @@ mod tests {
         assert_eq!(request.pages, [1, 2, 3]);
         assert!(!request.name.is_empty() && !request.name.contains(':'));
         assert!(!request.options.covers);
+    }
+
+    #[test]
+    fn page_numbers_count_rows_and_comment_pages_follow_their_page_or_stay_out() {
+        // Pages 0 and 2, page 1 is the comment page of page 0, page 3 that of page 2.
+        let rows = vec![vec![0, 1], vec![2, 3], vec![4]];
+        let mut d = ExportDialog::new(ExportOptions::default(), "Heft", 3, 5).with_rows(rows, 3);
+        assert_eq!(
+            (d.count, d.current),
+            (3, 1),
+            "3 pages, the current is page 2"
+        );
+        assert_eq!(d.indices(), [0, 1, 2, 3, 4]);
+        d.pages = Pages::Current;
+        assert_eq!(d.indices(), [2, 3]);
+        d.options.attached_pages = false;
+        assert_eq!(d.indices(), [2]);
+        d.pages = Pages::Range;
+        d.from = 2;
+        d.to = 3;
+        assert_eq!(d.indices(), [2, 4]);
+        assert!(d.has_attached());
     }
 
     #[test]

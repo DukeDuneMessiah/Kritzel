@@ -4675,18 +4675,28 @@ impl Editor {
             self.pending_toast = Some(error);
             return;
         }
-        let source = self.page_ref().id.clone();
-        self.next_id += 1;
-        let id = format!("p{}-{}", now_ms(), self.next_id);
+        let stamp = now_ms();
+        let mut next_id = self.next_id;
         self.record_pages(&[]);
-        if let Err(error) = self.file.duplicate_paper_page(&source, &id) {
-            self.page_undo.pop();
-            self.pending_toast = Some(error);
-            return;
-        }
+        // The page with its comment pages (`page_attach::duplicate_row`); the copy comes after the row.
+        let copied = kritzel_core::page_attach::duplicate_row(&mut self.file, self.page, || {
+            next_id += 1;
+            format!("p{stamp}-{next_id}")
+        });
+        self.next_id = next_id;
+        self.attach_changed();
+        let next = match copied {
+            Ok(next) => next,
+            Err(error) => {
+                // Back to the state before (a row may be half copied).
+                self.undo_pages();
+                self.page_redo.clear();
+                self.pending_toast = Some(error);
+                return;
+            }
+        };
         self.study.reload(&self.file);
         self.dirty = true;
-        let next = self.page + 1;
         self.go_aligned(next, scroll::Align::Top);
     }
 

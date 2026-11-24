@@ -392,6 +392,24 @@ mod tests {
         );
     }
     #[test]
+    fn duplicating_a_page_copies_its_comment_page_and_shows_the_copy_as_a_row() {
+        let (mut ed, _) = with_comment_page(false);
+        ed.go(0);
+        ed.duplicate_page();
+        let pages = &ed.file.meta.pages;
+        assert_eq!(pages.len(), 6);
+        assert_eq!(ed.page, 2, "the copy is current");
+        assert_eq!(
+            page_attach::attached_to(&pages[3]),
+            Some(pages[2].id.as_str())
+        );
+        assert_eq!(ed.row_of(2).len(), 2);
+        assert_eq!(ed.page_numbers(), (2, 4));
+        assert!(ed.undo_pages());
+        assert_eq!(ed.file.meta.pages.len(), 4);
+    }
+
+    #[test]
     fn in_the_continuous_view_the_comment_page_is_beside_its_page_too() {
         let (ed, _) = with_comment_page(true);
         let lay = ed.doc_layout();

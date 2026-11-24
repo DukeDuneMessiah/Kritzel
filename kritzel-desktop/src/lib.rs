@@ -2048,11 +2048,16 @@ impl eframe::App for App {
                     }
                 }
                 Some(EdAction::ExportPdf) if self.export_dialog.is_none() && !exporting => {
+                    // Page numbers as shown: comment pages belong to their page.
                     let mut dialog = export_dialog::ExportDialog::new(
                         self.cfg.settings.pdf_export.clone(),
                         &ed.file.meta.title,
                         ed.current_page_index(),
                         ed.file.meta.pages.len(),
+                    )
+                    .with_rows(
+                        kritzel_core::page_attach::rows(&ed.file.meta.pages),
+                        ed.current_page_index(),
                     );
                     dialog.fits_original = kritzel_core::pdf_overlay::fits_original(&ed.file);
                     self.export_dialog = Some(dialog);
