@@ -589,7 +589,6 @@ impl Editor {
         ink.eraser_erases_text = self.eraser_erases_text;
         ink.stylus_only = self.stylus_only;
         ink.smoothing = self.smoothing;
-        ink.shape_recognition = false;
         ink.double_tip = self.double_tip;
         ink.triple_tip = self.triple_tip;
         ink.tap_action.clone_from(&self.tap_action);
@@ -724,9 +723,58 @@ impl Editor {
             self.eraser_speed_grow,
             self.eraser_erases_text,
         );
+        // Drawing works on the sheet as on the page (user report 2026-11-24: shape on hold, math mode): the same
+        // settings every frame, a few copies of plain values.
+        let drawing = (
+            self.shape_recognition,
+            self.hold_delay,
+            self.math_mode,
+            self.snap_enabled,
+            self.snap_radius,
+            self.snap_grid,
+            self.smoothing,
+            self.stylus_only,
+            self.lasso_mode,
+            self.double_tip,
+            self.triple_tip,
+            self.text_font,
+        );
+        let math_off = [
+            self.math.no_root,
+            self.math.no_bar,
+            self.math.no_underline,
+            self.math.no_equals,
+            self.math.no_compare,
+            self.math.no_implies,
+            self.math.no_brackets,
+        ];
         let Some(draft) = &mut self.comment else {
             return;
         };
+        let ink = &mut draft.ink;
+        (
+            ink.shape_recognition,
+            ink.hold_delay,
+            ink.math_mode,
+            ink.snap_enabled,
+            ink.snap_radius,
+            ink.snap_grid,
+            ink.smoothing,
+            ink.stylus_only,
+            ink.lasso_mode,
+            ink.double_tip,
+            ink.triple_tip,
+            ink.text_font,
+        ) = drawing;
+        [
+            ink.math.no_root,
+            ink.math.no_bar,
+            ink.math.no_underline,
+            ink.math.no_equals,
+            ink.math.no_compare,
+            ink.math.no_implies,
+            ink.math.no_brackets,
+        ] = math_off;
         match tool {
             Tool::Eraser if draft.ink.tool != Tool::Eraser => draft.ink.select_tool(Tool::Eraser),
             Tool::Pen(_) if draft.ink.tool != tool || draft.ink.current_preset() != preset => {
@@ -1147,16 +1195,19 @@ impl Editor {
                             draft.ink.locked_view = None;
                             draft.ink.fit_pending = true;
                         }
+                        // Handle at the bottom right corner: drag to give the comment more (or less) room. A press
+                        // there starts no tool on the sheet (user report 2026-11-24).
+                        let grip = Rect::from_center_size(
+                            rect.right_bottom() - vec2(10.0, 10.0),
+                            vec2(button.min(28.0), button.min(28.0)),
+                        );
+                        draft.ink.float_rects.clear();
+                        draft.ink.float_rects.push(grip);
                         let eraser = pen_eraser || draft.ink.shortcut_eraser;
                         draft.ink.canvas(&mut sheet, th, pen, eraser, true);
                         if let Some(action) = draft.ink.pending_pen_action.take() {
                             let _ = draft.ink.pen_action(&action, None);
                         }
-                        // Handle at the bottom right corner: drag to give the comment more (or less) room.
-                        let grip = Rect::from_center_size(
-                            rect.right_bottom() - vec2(10.0, 10.0),
-                            vec2(button.min(28.0), button.min(28.0)),
-                        );
                         let drag = ui
                             .interact(grip, ui.scope_id().with("comment_resize"), Sense::drag())
                             .on_hover_text(crate::i18n::t("Ziehen ändert die Grösse"));
@@ -1531,6 +1582,111 @@ Zwei"
         assert_eq!(
             comments::color_name(&ed.color_names, 0xFB8C00),
             Some("Frage")
+        );
+    }
+
+    /// Screen rectangle of the open comment's writing sheet.
+    fn sheet_rect(ed: &Editor) -> Rect {
+        ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap()
+    }
+
+    #[test]
+    fn dragging_the_size_handle_starts_no_tool_on_the_sheet() {
+        use super::super::test_util::pen;
+        use crate::pen::Phase;
+        let (mut ed, ctx) = open_sheet();
+        let before = ed.comment.as_ref().unwrap().size;
+        let grip = sheet_rect(&ed).right_bottom() - vec2(10.0, 10.0);
+        let to = grip + vec2(60.0, 50.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        // The pen is reported as a mouse too (Windows): the handle gets the drag, the sheet's pen must start nothing.
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(grip)], vec![]);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![button(grip, true)],
+            vec![pen(Phase::Down, grip)],
+        );
+        let mid = grip + vec2(30.0, 25.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerMoved(mid)],
+            vec![pen(Phase::Move, mid)],
+        );
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerMoved(to)],
+            vec![pen(Phase::Move, to)],
+        );
+        let ink = &ed.comment.as_ref().unwrap().ink;
+        assert!(!ink.drawing() && ink.pointer.rect.is_none() && ink.lasso.is_none());
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![button(to, false)],
+            vec![pen(Phase::Up, to)],
+        );
+        let draft = ed.comment.as_ref().unwrap();
+        assert!(draft.ink.elements().is_empty(), "no line while resizing");
+        assert!(
+            draft.size[0] > before[0] && draft.size[1] > before[1],
+            "{:?}",
+            draft.size
+        );
+    }
+
+    #[test]
+    fn shape_on_hold_and_math_mode_work_on_the_sheet_too() {
+        use super::super::test_util::frame_at;
+        use crate::pen::{Phase, Sample, Source};
+        let (mut ed, ctx) = open_sheet();
+        ed.math_mode = true;
+        ed.hold_delay = 380;
+        frame_at(&mut ed, &ctx, Some(0), vec![], vec![]);
+        let ink = &ed.comment.as_ref().unwrap().ink;
+        assert!(ink.math_mode && ink.shape_recognition && ink.hold_delay == 380);
+        // Math mode keeps held lines as ink (only math signs come from holding): off for the line.
+        ed.math_mode = false;
+        // A straight stroke on the sheet, then the pen rests: it becomes a line like on the page.
+        let r = sheet_rect(&ed);
+        let at = |x: f32| r.left_top() + vec2(x, r.height() / 2.0);
+        let sample = |phase, pos| Sample {
+            time_ms: None,
+            captured_at: None,
+            src: Source::Stift,
+            phase,
+            pos,
+            pressure: 0.5,
+        };
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![],
+            vec![sample(Phase::Down, at(20.0))],
+        );
+        for i in 1..=10u64 {
+            let x = 20.0 + i as f32 * 12.0;
+            frame_at(
+                &mut ed,
+                &ctx,
+                Some(1000 + i * 10),
+                vec![],
+                vec![sample(Phase::Move, at(x))],
+            );
+        }
+        frame_at(&mut ed, &ctx, Some(1500), vec![], vec![]);
+        let held = &ed.comment.as_ref().unwrap().ink.held_shapes;
+        assert!(
+            matches!(held.as_slice(), [Element::Shape(s)] if s.k == "LINE"),
+            "{held:?}"
         );
     }
 

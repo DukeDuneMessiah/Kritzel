@@ -40,9 +40,21 @@ pub(super) fn frame_with(
     events: Vec<egui::Event>,
     samples: Vec<Sample>,
 ) -> egui::FullOutput {
+    frame_at(ed, ctx, None, events, samples)
+}
+
+/// Like [`frame_with`] at a given time in milliseconds (timers such as shape on hold).
+pub(super) fn frame_at(
+    ed: &mut Editor,
+    ctx: &egui::Context,
+    now_ms: Option<u64>,
+    events: Vec<egui::Event>,
+    samples: Vec<Sample>,
+) -> egui::FullOutput {
     let mut out = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+            time: now_ms.map(|t| t as f64 / 1000.0),
             events,
             ..Default::default()
         },
