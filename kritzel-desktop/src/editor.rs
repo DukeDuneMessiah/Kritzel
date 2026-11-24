@@ -125,6 +125,8 @@ mod modes;
 mod object_touch;
 #[path = "editor_page_history.rs"]
 mod page_history;
+#[path = "editor_page_panel.rs"]
+mod page_panel;
 #[path = "editor_paint.rs"]
 mod paint;
 #[path = "editor_pdf_clip.rs"]
@@ -201,15 +203,6 @@ const FAV_LIFT_S: f64 = 0.4;
 const FAV_LIFT_SLOP: f32 = 8.0;
 /// Movement beyond which a press in the page bar scrolls instead of holding.
 const STRIP_SLOP: f32 = 6.0;
-
-/// Commands in the menu of a page in the page bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StripCommand {
-    Above,
-    Below,
-    Duplicate,
-    Delete,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StripMode {
@@ -1803,6 +1796,8 @@ impl Editor {
         if let Some(action) = self.media_dialogs(ui, th) {
             act = Some(action);
         }
+        // The page menu of the sidebar and the overview (`editor_page_panel`), once per frame.
+        self.strip_page_menu(ui, th, icons);
         if let Some(right) = &mut self.split.editor {
             if let Some(action) = right.media_dialogs(ui, th) {
                 act = Some(action);
@@ -3349,19 +3344,22 @@ impl Editor {
         ];
         let mut clicked = None;
         let mut add_anchor = None;
+        let mut menu_anchor = None;
         // Tablet (user request, 2026-11-11): only add and collapse; overview, duplicate and
         // up/down are in the toolbar. On the PC the full bar stays.
         let tablet = cfg!(target_os = "android");
         let row1_items: &[(usize, &str, &str)] = if tablet {
             &[
                 (0, "m_add", "Seite hinzufügen"),
+                (3, "r_more", "Seiten-Menü"),
                 (10, "a_chevronLeft", "Seitenleiste einklappen"),
             ]
         } else {
+            // "⋯": the page menu for the selection or the current page (`editor_page_panel`); duplicating is there.
             &[
                 (0, "m_add", "Seite hinzufügen"),
                 (1, "a_gridView", "Seitenübersicht"),
-                (2, "a_contentCopy", "Seite duplizieren"),
+                (3, "r_more", "Seiten-Menü"),
             ]
         };
         let row2_items: &[(usize, &str, &str)] = if tablet {
@@ -3374,10 +3372,12 @@ impl Editor {
             ]
         };
         for (slot, &(code, icon, title)) in row1_items.iter().enumerate() {
-            let x = if tablet && slot == 1 { xs[2] } else { xs[slot] };
-            let c = pos2(x, row1);
+            let c = pos2(xs[slot], row1);
             if code == 0 {
                 add_anchor = Some(Rect::from_center_size(c, vec2(34.0, 34.0)));
+            }
+            if code == 3 {
+                menu_anchor = Some(Rect::from_center_size(c, vec2(34.0, 34.0)));
             }
             if ui
                 .interact(
@@ -3419,16 +3419,81 @@ impl Editor {
             Some(10) => self.show_pages = false,
             Some(11) => self.move_page(-1),
             Some(12) => self.move_page(1),
-            Some(2) => self.duplicate_page(),
             Some(1) => self.media.overview = true,
+            Some(3) => {
+                if let Some(anchor) = menu_anchor {
+                    self.strip_menu = Some((self.page, anchor));
+                }
+            }
             _ => {}
         }
         self.add_menu_ui(ui, th);
+        // Tabs "Seiten" / "Inhalt" (table of contents, if the notebook can have one), or the selection bar.
+        let mut top = if tablet { row1 } else { row2 } + 17.0 + 8.0;
+        let selecting = self.media.page_select;
+        if selecting || self.may_have_contents() {
+            let bar = Rect::from_min_size(pos2(r.left() + 8.0, top), vec2(r.width() - 16.0, 26.0));
+            top = bar.bottom() + 6.0;
+            if selecting {
+                let n = self.media.page_sel.len();
+                p.text(
+                    pos2(bar.left() + 4.0, bar.center().y),
+                    Align2::LEFT_CENTER,
+                    crate::i18n::trs(format!("{n} ausgewählt")),
+                    font(12.0, W::Semi),
+                    th.ink,
+                );
+                let done = Rect::from_min_max(pos2(bar.right() - 52.0, bar.top()), bar.max);
+                let resp = ui.interact(done, ui.scope_id().with("strip_sel_done"), Sense::click());
+                p.text(
+                    done.center(),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::t("Fertig"),
+                    font(12.0, W::Semi),
+                    th.acc,
+                );
+                if resp.clicked() {
+                    self.media.page_select = false;
+                    self.media.page_sel.clear();
+                }
+            } else {
+                let half = bar.width() / 2.0;
+                for (k, label) in ["Seiten", "Inhalt"].into_iter().enumerate() {
+                    let tab = Rect::from_min_size(
+                        bar.min + vec2(k as f32 * half, 0.0),
+                        vec2(half, bar.height()),
+                    );
+                    let on = self.media.contents_tab == (k == 1);
+                    if on {
+                        p.rect_filled(tab, CornerRadius::same(8), th.accc);
+                    }
+                    p.text(
+                        tab.center(),
+                        Align2::CENTER_CENTER,
+                        crate::i18n::t(label),
+                        font(12.0, if on { W::Semi } else { W::Medium }),
+                        if on { th.acc } else { th.muted },
+                    );
+                    if ui
+                        .interact(tab, ui.scope_id().with(("strip_tab", k)), Sense::click())
+                        .clicked()
+                    {
+                        self.media.contents_tab = k == 1;
+                        // Read again on opening: pages or bookmarks may have changed.
+                        self.media.toc = None;
+                    }
+                }
+            }
+        } else {
+            self.media.contents_tab = false;
+        }
+        if self.media.contents_tab && !selecting {
+            let list = Rect::from_min_max(pos2(r.left(), top), r.max);
+            self.strip_contents(ui, list, th);
+            return;
+        }
         // Previews: scroll with the wheel or by dragging, hold and drag to reorder, tap to open the page.
-        let list = Rect::from_min_max(
-            pos2(r.left(), if tablet { row1 } else { row2 } + 17.0 + 8.0),
-            r.max,
-        );
+        let list = Rect::from_min_max(pos2(r.left(), top), r.max);
         let p = ui.painter().with_clip_rect(list.intersect(r.shrink(2.0)));
         let tw = r.width() - 16.0;
         let heights: Vec<f32> = self
@@ -3532,6 +3597,7 @@ impl Editor {
             });
         }
         let mut open = None;
+        let mut tapped = None;
         let mut drop = None;
         let mut page_menu = None;
         // Right-click on a preview: the page menu.
@@ -3579,7 +3645,7 @@ impl Editor {
                 // Held and not moved: page menu instead of reordering.
                 let held_still = (at - press.origin).length() <= STRIP_SLOP;
                 match (press.mode, press.index) {
-                    (StripMode::Pending, Some(i)) => open = Some(i),
+                    (StripMode::Pending, Some(i)) => tapped = Some(i),
                     (StripMode::Reorder, Some(i)) if held_still => page_menu = Some(i),
                     (StripMode::Reorder, Some(i)) => drop = Some((i, at.y)),
                     (StripMode::Scroll, _) if press.touch => {
@@ -3589,6 +3655,12 @@ impl Editor {
                 }
                 self.strip_tracker.clear();
                 self.strip_press = None;
+            }
+        }
+        if let Some(i) = tapped {
+            let mods = ui.input(|i| i.modifiers);
+            if self.strip_click(i, mods) {
+                open = Some(i);
             }
         }
         // Momentum: finger moving down means scrolling back; it stops at the end.
@@ -3713,6 +3785,15 @@ impl Editor {
                     clip.extend(shapes);
                 }
             }
+            // Selected (several, or tapping to select): tinted with a check mark.
+            if self.media.page_sel.contains(&i)
+                && (self.media.page_sel.len() > 1 || self.media.page_select)
+            {
+                p.rect_filled(tr, CornerRadius::same(4), th.acc.gamma_multiply(0.18));
+                let check = tr.right_top() + vec2(-12.0, 12.0);
+                p.circle_filled(check, 9.0, th.acc);
+                icons.paint(&p, check, 14.0, "m_check", th.onacc);
+            }
             let cur = i == self.page;
             p.rect_stroke(
                 tr,
@@ -3807,26 +3888,23 @@ impl Editor {
         if let Some(i) = page_menu
             && let Some(&tr) = rs.get(i)
         {
+            self.menu_on_page(i);
             self.strip_menu = Some((i, tr));
         }
-        self.strip_page_menu(ui, th);
     }
 
-    /// Menu of a page in the page bar: new page above/below, duplicate, delete. Applies to the chosen
-    /// page (it becomes the current one first).
-    fn strip_page_menu(&mut self, ui: &Ui, th: &Theme) {
+    /// Menu of the page bar (`editor_page_panel::page_menu_items`) for the selected pages, at the preview or the
+    /// "⋯" button.
+    pub(super) fn strip_page_menu(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons) {
         let Some((index, anchor)) = self.strip_menu else {
             return;
         };
-        let pages = self.file.meta.pages.len();
-        if index >= pages {
+        if index >= self.file.meta.pages.len() {
             self.strip_menu = None;
             return;
         }
-        use StripCommand as Choice;
         let mut choice = None;
         let mut open = true;
-        let can_add = self.can_add_paper_pages();
         egui::Popup::new(
             egui::Id::unique("strip_page_menu"),
             ui.ctx().clone(),
@@ -3836,74 +3914,14 @@ impl Editor {
         .open_bool(&mut open)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .align(egui::RectAlign::RIGHT_START)
+        .frame(pointer::menu_frame(ui, th))
         .app_menu()
-        .show(|ui| {
-            ui.label(
-                egui::RichText::new(crate::i18n::trs(format!("Seite {} von {pages}", index + 1)))
-                    .color(th.muted),
-            );
-            if ui
-                .add_enabled(
-                    can_add,
-                    egui::Button::new(crate::i18n::t("Neue Seite darüber")),
-                )
-                .clicked()
-            {
-                choice = Some(Choice::Above);
-            }
-            if ui
-                .add_enabled(
-                    can_add,
-                    egui::Button::new(crate::i18n::t("Neue Seite darunter")),
-                )
-                .clicked()
-            {
-                choice = Some(Choice::Below);
-            }
-            if ui
-                .add_enabled(can_add, egui::Button::new(crate::i18n::t("Duplizieren")))
-                .clicked()
-            {
-                choice = Some(Choice::Duplicate);
-            }
-            ui.separator();
-            let delete =
-                egui::Button::new(egui::RichText::new(crate::i18n::t("Löschen …")).color(th.err));
-            if ui
-                .add_enabled(can_add && pages > 1, delete)
-                .on_disabled_hover_text(crate::i18n::t(
-                    "Die letzte Seite eines Hefts bleibt bestehen.",
-                ))
-                .clicked()
-            {
-                choice = Some(Choice::Delete);
-            }
-        });
+        .show(|ui| choice = self.page_menu_items(ui, th, icons));
         if !open || choice.is_some() {
             self.strip_menu = None;
         }
         if let Some(choice) = choice {
-            self.strip_page_command(index, choice);
-        }
-    }
-
-    /// Command from the menu of a page in the page bar. The page becomes the current one first; delete asks first.
-    fn strip_page_command(&mut self, index: usize, command: StripCommand) {
-        // The page bar belongs to the left notebook: commands and confirmation apply to it.
-        self.split.active = false;
-        if self.page != index {
-            self.save_or_toast_in_background();
-            self.go_aligned(index, scroll::Align::Top);
-        }
-        match command {
-            StripCommand::Above => {
-                self.insert_page_at(index);
-            }
-            StripCommand::Below => {
-                self.insert_page_at(index + 1);
-            }
-            StripCommand::Duplicate => self.duplicate_page(),
-            StripCommand::Delete => self.delete_page_prompt = true,
+            self.run_page_cmd(choice, ui.ctx());
         }
     }
 
@@ -5363,26 +5381,41 @@ mod toolbar_layout_tests {
         assert_eq!(ids(&ed), ["p1", "p2", "p3"], "nichts umgeordnet");
         // Commands: below, above, duplicate; delete asks first.
         ed.strip_menu = None;
-        ed.strip_page_command(1, StripCommand::Below);
+        {
+            ed.menu_on_page(1);
+            ed.run_page_cmd(page_panel::PageCmd::Below, &egui::Context::default());
+        }
         assert_eq!(ed.page, 2, "neue Seite unter p2 ist die aktuelle");
         let below = ids(&ed)[2].clone();
         assert!(!["p1", "p2", "p3"].contains(&below.as_str()));
-        ed.strip_page_command(0, StripCommand::Above);
+        {
+            ed.menu_on_page(0);
+            ed.run_page_cmd(page_panel::PageCmd::Above, &egui::Context::default());
+        }
         assert_eq!(ed.page, 0);
         assert_eq!(
             ids(&ed)[1..],
             ["p1".to_string(), "p2".into(), below.clone(), "p3".into()]
         );
-        ed.strip_page_command(4, StripCommand::Duplicate);
+        {
+            ed.menu_on_page(4);
+            ed.run_page_cmd(page_panel::PageCmd::Duplicate, &egui::Context::default());
+        }
         assert_eq!(ids(&ed).len(), 6);
         assert_eq!(ed.page, 5, "Kopie von p3 liegt dahinter");
-        ed.strip_page_command(2, StripCommand::Delete);
+        {
+            ed.menu_on_page(2);
+            ed.run_page_cmd(page_panel::PageCmd::Delete, &egui::Context::default());
+        }
         assert!(ed.delete_page_prompt, "Löschen fragt erst nach");
         assert_eq!(ed.page, 2);
         // Undo takes an inserted page out again.
         ed.delete_page_prompt = false;
         let before = ids(&ed).len();
-        ed.strip_page_command(0, StripCommand::Below);
+        {
+            ed.menu_on_page(0);
+            ed.run_page_cmd(page_panel::PageCmd::Below, &egui::Context::default());
+        }
         ed.do_undo();
         assert_eq!(ids(&ed).len(), before);
     }

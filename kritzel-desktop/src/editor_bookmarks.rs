@@ -19,6 +19,13 @@ impl Editor {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_owned();
+        let outline = self.notebook_outline();
+        self.media.bookmarks = Some(BookmarkDialog { name, outline });
+    }
+
+    /// Table of contents of all PDF sources, mapped to notebook pages: (title, page from 0, level). Reads the PDFs;
+    /// only on request (dialog, tab "Inhalt" of the page bar).
+    pub(super) fn notebook_outline(&mut self) -> Vec<(String, usize, u8)> {
         let mut outline = Vec::new();
         let mut seen: Vec<String> = Vec::new();
         let pages = self.file.meta.pages.clone();
@@ -48,7 +55,7 @@ impl Editor {
                 }
             }
         }
-        self.media.bookmarks = Some(BookmarkDialog { name, outline });
+        outline
     }
 
     fn set_bookmark(&mut self, label: Option<String>) {
@@ -63,6 +70,8 @@ impl Editor {
                 }
             }
             self.dirty = true;
+            // The sidebar's contents tab shows bookmarks (`editor_page_panel`).
+            self.attach_changed();
         }
     }
 

@@ -42,6 +42,8 @@ impl Editor {
         }
         self.page_redo.clear();
         self.attach_changed();
+        // Page indices change: the sidebar's selection would point at other pages.
+        self.media.page_sel.clear();
     }
 
     /// Restores `target` and returns the previous state for the opposite direction.

@@ -34,6 +34,14 @@ pub(super) struct Media {
     pub bookmarks: Option<super::bookmarks::BookmarkDialog>,
     pub page_select: bool,
     pub page_sel: std::collections::BTreeSet<usize>,
+    /// Page sidebar (`editor_page_panel`): last clicked page (Shift+click selects from there), pages waiting for
+    /// the delete confirmation, the table of contents once read, tab "Inhalt" open, pages for the background dialog's
+    /// scope "Ausgewählte Seiten".
+    pub sel_anchor: Option<usize>,
+    pub delete_pages: Option<Vec<String>>,
+    pub toc: Option<Vec<(String, usize, u8)>>,
+    pub contents_tab: bool,
+    pub bg_pages: Vec<usize>,
     pub text: Option<String>,
     /// Where the PDF text goes (page points); without a value, top left.
     text_at: Option<(f64, f64)>,
@@ -125,6 +133,11 @@ impl Default for Media {
             bookmarks: None,
             page_select: false,
             page_sel: Default::default(),
+            sel_anchor: None,
+            delete_pages: None,
+            toc: None,
+            contents_tab: false,
+            bg_pages: Vec::new(),
             text: None,
             text_at: None,
             sources: HashMap::new(),
@@ -743,92 +756,119 @@ impl Editor {
             let mut tile_h = tile_w * 1.35;
             for i in 0..self.file.meta.pages.len() {
                 let page = self.file.meta.pages[i].clone();
-                ui.vertical(|ui| {
-                    ui.set_width(tile_w);
-                    let size = vec2(
-                        tile_w,
-                        (tile_w * page.h as f32 / page.w.max(1.0) as f32)
-                            .clamp(tile_w * 0.5, tile_w * 1.45),
-                    );
-                    tile_h = size.y;
-                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                    let p = ui.painter().with_clip_rect(rect);
-                    p.rect_filled(rect, 4.0, Color32::WHITE);
-                    let z = tile_w / page.w.max(1.0) as f32;
-                    let origin = rect.min;
-                    let to_s = move |x: f32, y: f32| origin + vec2(x * z, y * z);
-                    let to_p = move |q: egui::Pos2| ((q.x - origin.x) / z, (q.y - origin.y) / z);
-                    render::background(
-                        &p,
-                        &render::Background::of(&page),
-                        rect,
-                        z,
-                        false,
-                        &to_s,
-                        &to_p,
-                    );
-                    self.pdf_background(ui.ctx(), &p, &page, rect, false);
-                    if let Some(elements) =
-                        self.file.pages.get(&page.id).map(|p| p.elements.clone())
-                    {
-                        render::load_images(ui.ctx(), &self.file, &elements, &mut self.textures);
-                        for el in &elements {
-                            p.add(render::element_thumb(el, z, &to_s, &p, &self.textures));
-                        }
-                    }
-                    p.rect_stroke(
-                        rect,
-                        4.0,
-                        egui::Stroke::new(
-                            if i == self.page { 3.0 } else { 1.0 },
-                            if i == self.page { th.acc } else { th.line },
-                        ),
-                        egui::StrokeKind::Inside,
-                    );
-                    if self.media.page_select {
-                        // Selection mode: tapping toggles; circle at the top right, blue frame.
-                        let picked = self.media.page_sel.contains(&i);
-                        if response.clicked() {
-                            if picked {
-                                self.media.page_sel.remove(&i);
-                            } else {
-                                self.media.page_sel.insert(i);
+                // A slot of fixed size per tile: otherwise the wrapping layout sees the whole width and never wraps.
+                let slot = vec2(tile_w, tile_w * 1.45 + 30.0);
+                ui.allocate_ui(slot, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(tile_w);
+                        let size = vec2(
+                            tile_w,
+                            (tile_w * page.h as f32 / page.w.max(1.0) as f32)
+                                .clamp(tile_w * 0.5, tile_w * 1.45),
+                        );
+                        tile_h = size.y;
+                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                        let p = ui.painter().with_clip_rect(rect);
+                        p.rect_filled(rect, 4.0, Color32::WHITE);
+                        let z = tile_w / page.w.max(1.0) as f32;
+                        let origin = rect.min;
+                        let to_s = move |x: f32, y: f32| origin + vec2(x * z, y * z);
+                        let to_p =
+                            move |q: egui::Pos2| ((q.x - origin.x) / z, (q.y - origin.y) / z);
+                        render::background(
+                            &p,
+                            &render::Background::of(&page),
+                            rect,
+                            z,
+                            false,
+                            &to_s,
+                            &to_p,
+                        );
+                        self.pdf_background(ui.ctx(), &p, &page, rect, false);
+                        if let Some(elements) =
+                            self.file.pages.get(&page.id).map(|p| p.elements.clone())
+                        {
+                            render::load_images(
+                                ui.ctx(),
+                                &self.file,
+                                &elements,
+                                &mut self.textures,
+                            );
+                            for el in &elements {
+                                p.add(render::element_thumb(el, z, &to_s, &p, &self.textures));
                             }
                         }
-                        let c = rect.right_top() + vec2(-18.0, 18.0);
-                        let (fill, line) = if picked {
-                            (th.acc, th.acc)
-                        } else {
-                            (th.surface.gamma_multiply(0.85), th.line2)
-                        };
-                        ui.painter()
-                            .circle(c, 12.0, fill, egui::Stroke::new(1.0, line));
-                        if picked {
-                            // Check mark as lines (the font has no ✓).
-                            ui.painter().add(egui::Shape::line(
-                                vec![
-                                    c + vec2(-5.0, 0.5),
-                                    c + vec2(-1.5, 4.0),
-                                    c + vec2(5.5, -4.0),
-                                ],
-                                egui::Stroke::new(2.2, th.onacc),
-                            ));
-                            ui.painter().rect_stroke(
-                                rect,
-                                8.0,
-                                egui::Stroke::new(2.0, th.acc),
-                                egui::StrokeKind::Inside,
-                            );
+                        p.rect_stroke(
+                            rect,
+                            4.0,
+                            egui::Stroke::new(
+                                if i == self.page { 3.0 } else { 1.0 },
+                                if i == self.page { th.acc } else { th.line },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        let mods = ui.input(|input| input.modifiers);
+                        if response.secondary_clicked() {
+                            // Right-click: the page menu for the selection (or this page).
+                            self.menu_on_page(i);
+                            self.strip_menu = Some((i, rect));
                         }
-                    } else if response.long_touched() {
-                        self.media.page_select = true;
-                        self.media.page_sel.insert(i);
-                    } else if response.clicked() {
-                        *chosen = Some(i);
-                    }
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        ui.label(crate::i18n::trs(format!("{}", i + 1)));
-                    });
+                        if self.media.page_select || self.media.page_sel.len() > 1 {
+                            // Selection mode: tapping toggles; circle at the top right, blue frame.
+                            let picked = self.media.page_sel.contains(&i);
+                            if response.clicked() {
+                                if mods.shift || mods.command {
+                                    self.strip_click(i, mods);
+                                } else if self.media.page_select {
+                                    if picked {
+                                        self.media.page_sel.remove(&i);
+                                    } else {
+                                        self.media.page_sel.insert(i);
+                                    }
+                                } else if self.strip_click(i, mods) {
+                                    *chosen = Some(i);
+                                }
+                            }
+                            let c = rect.right_top() + vec2(-18.0, 18.0);
+                            let (fill, line) = if picked {
+                                (th.acc, th.acc)
+                            } else {
+                                (th.surface.gamma_multiply(0.85), th.line2)
+                            };
+                            ui.painter()
+                                .circle(c, 12.0, fill, egui::Stroke::new(1.0, line));
+                            if picked {
+                                // Check mark as lines (the font has no ✓).
+                                ui.painter().add(egui::Shape::line(
+                                    vec![
+                                        c + vec2(-5.0, 0.5),
+                                        c + vec2(-1.5, 4.0),
+                                        c + vec2(5.5, -4.0),
+                                    ],
+                                    egui::Stroke::new(2.2, th.onacc),
+                                ));
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    8.0,
+                                    egui::Stroke::new(2.0, th.acc),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                        } else if response.long_touched() {
+                            self.media.page_select = true;
+                            self.media.page_sel.insert(i);
+                        } else if response.clicked() && self.strip_click(i, mods) {
+                            *chosen = Some(i);
+                        }
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                            // Comment pages show the number of their page (`editor_comment_page`).
+                            let n = self.attach_info_number(i);
+                            ui.label(match self.attach_info().parents.get(i).copied().flatten() {
+                                Some(_) => crate::i18n::trs(format!("Kommentar zu {n}")),
+                                None => n.to_string(),
+                            });
+                        });
+                    })
                 });
             }
             if new_tile {
@@ -1187,18 +1227,12 @@ impl Editor {
         use crate::theme::AppMenu;
         let mut action = 0;
         let study_active = self.active().study.state.active;
-        let add_pages = self.active().can_add_paper_pages() || self.active().is_endless_page();
-        let has_pages = self.active().has_page_navigation();
+        let endless_pdf = self.active().is_endless_page();
         let has_pdf_text = self.active().has_pdf_text_source();
         let paper_page = !self.active().is_endless_page();
-        let paper_pages = self.active().can_add_paper_pages();
-        let can_comment_page = self.active().can_add_comment_page();
         let comments_shown = self.active().show_comments;
         let scroll_possible = self.active().scroll_possible();
         let scrolling = self.active().scroll_mode();
-        let mut paper_choice = None;
-        let can_delete =
-            self.active().can_add_paper_pages() && self.active().file.meta.pages.len() > 1;
         let mut section = self.media.menu_section;
         // Sections like Android (⋮ menu); desktop functions without an Android counterpart are under "Einfügen"
         // (insert). Entry: (action, icon, text, available). Action 0 = not ported yet (grayed out).
@@ -1212,32 +1246,19 @@ impl Editor {
                 "TEILEN UND ANZEIGEN",
                 vec![
                     (16, "a_viewColumn", "Zweites Heft daneben …", true),
-                    (4, "a_gridView", "Seitenübersicht", has_pages),
                     (13, "a_pictureAsPdf", "Als PDF exportieren …", true),
                     (26, "mi_Share", "Seite als Bild teilen", true),
                     (23, "mi_Slideshow", "Präsentation", true),
                 ],
             ),
-            (
-                "SEITE",
-                vec![
-                    (18, "a_gridView", "Hintergrund …", paper_page),
-                    (24, "r_task", "Aufgabe einfügen …", true),
-                    (25, "mi_Assignment", "Seiten auswählen …", has_pages),
-                    (1, "mi_AttachFile", "PDF-Seiten einfügen", add_pages),
-                    (10, "a_delete", "Seite löschen …", can_delete),
-                ],
-            ),
+            // Everything about pages (background, paper color, selecting, PDF pages, templates, comment pages,
+            // deleting, overview, table of contents) is in the page sidebar since 2026-11-24 (`editor_page_panel`).
+            // The endless canvas has no sidebar: PDF pages stay here for it.
             (
                 "EINFÜGEN",
                 vec![
-                    (27, "r_addpage", "Seite aus Vorlage …", paper_pages),
-                    (
-                        30,
-                        "a_addComment",
-                        "Kommentarseite anfügen",
-                        can_comment_page,
-                    ),
+                    (24, "r_task", "Aufgabe einfügen …", true),
+                    (1, "mi_AttachFile", "PDF-Seiten einfügen", endless_pdf),
                     (9, "m_pan", "Handwerkzeug", true),
                     (2, "m_image", "Bild einfügen", true),
                     (17, "mi_ShowChart", "Diagramm einfügen …", true),
@@ -1260,12 +1281,6 @@ impl Editor {
                         paper_page,
                     ),
                     (21, "a_delete", "Vorlagen löschen …", true),
-                    (
-                        22,
-                        "mi_Bookmarks",
-                        "Lesezeichen und Inhaltsverzeichnis …",
-                        true,
-                    ),
                 ],
             ),
             (
@@ -1316,16 +1331,6 @@ impl Editor {
                             action = *id;
                             ui.close();
                         }
-                    }
-                    if n == 1 && paper_page {
-                        ui.menu_button(crate::i18n::t("Papierfarbe"), |ui| {
-                            for (color, name) in kritzel_core::endless::PAPER_COLORS {
-                                if ui.button(crate::i18n::tx(name)).clicked() {
-                                    paper_choice = Some(color);
-                                    ui.close();
-                                }
-                            }
-                        });
                     }
                 }
             });
@@ -1386,11 +1391,6 @@ impl Editor {
                 right.scroll_pages = scroll;
             }
             return Some(EdAction::PageView(scroll));
-        }
-        if let Some(color) = paper_choice
-            && let Err(error) = self.active_mut().set_page_paper(color)
-        {
-            return Some(EdAction::Toast(error));
         }
         let result = match action {
             1 => self.active_mut().pick_pdf(&response.ctx),
@@ -1587,6 +1587,7 @@ impl Editor {
             }
         }
         self.bookmark_dialog(ui, th);
+        self.delete_pages_dialog(ui, th);
         if let Some(action) = self.template_dialogs(ui, th) {
             return Some(action);
         }
@@ -1599,6 +1600,7 @@ impl Editor {
             // (`paper_picker`).
             let size = [self.page_ref().w as f32, self.page_ref().h as f32];
             let pdf_page = self.page_ref().extra.contains_key("src");
+            let selected = self.media.bg_pages.len();
             let mut pressed = None;
             let modal = crate::material::dialog(
                 ui.ctx(),
@@ -1636,6 +1638,14 @@ impl Editor {
                                 scope = value;
                             }
                         }
+                        // Several pages chosen in the page sidebar (`editor_page_panel`).
+                        if selected > 1 {
+                            let label =
+                                crate::i18n::trs(format!("Ausgewählte Seiten ({selected})"));
+                            if crate::material::chip(ui, th, scope == 3, &label) {
+                                scope = 3;
+                            }
+                        }
                     });
                     if pdf_page {
                         ui.add_space(6.0);
@@ -1650,28 +1660,35 @@ impl Editor {
                 },
             );
             if pressed == Some(1) {
-                let (first, last) = match scope {
-                    0 => (self.page, self.page),
-                    1 => (self.page, usize::MAX),
-                    _ => (0, usize::MAX),
+                let ranges: Vec<(usize, usize)> = match scope {
+                    0 => vec![(self.page, self.page)],
+                    1 => vec![(self.page, usize::MAX)],
+                    3 => self.media.bg_pages.iter().map(|&i| (i, i)).collect(),
+                    _ => vec![(0, usize::MAX)],
                 };
+                self.media.bg_pages.clear();
                 self.record_pages(&[]);
-                let result = kritzel_core::page_template::set_range_spaced(
-                    &mut self.file.meta,
-                    first,
-                    last,
-                    &choice.tpl,
-                    Some(choice.spacing_pt()),
-                )
-                .and_then(|n| {
-                    kritzel_core::page_template::set_range_paper(
-                        &mut self.file.meta,
-                        first,
-                        last,
-                        choice.paper,
-                    )
-                    .map(|m| n + m)
-                });
+                let mut result = Ok(0);
+                for (first, last) in ranges {
+                    result = result.and_then(|before| {
+                        kritzel_core::page_template::set_range_spaced(
+                            &mut self.file.meta,
+                            first,
+                            last,
+                            &choice.tpl,
+                            Some(choice.spacing_pt()),
+                        )
+                        .and_then(|n| {
+                            kritzel_core::page_template::set_range_paper(
+                                &mut self.file.meta,
+                                first,
+                                last,
+                                choice.paper,
+                            )
+                            .map(|m| before + n + m)
+                        })
+                    });
+                }
                 match result {
                     Ok(0) => {
                         self.page_undo.pop();
@@ -1691,12 +1708,15 @@ impl Editor {
                 self.media.bg_dialog = None;
             } else if pressed == Some(0) || modal.should_close() {
                 self.media.bg_dialog = None;
+                self.media.bg_pages.clear();
             } else {
                 self.media.bg_dialog = Some((choice, scope));
             }
         }
         let mut chosen = None;
-        if self.media.overview && cfg!(target_os = "android") {
+        // Full window on every platform (since 2026-11-24, before only Android): as many pages as fit, selecting
+        // like in a file manager and the page menu by right-click (`editor_page_panel`).
+        if self.media.overview {
             // Android: full-screen "Seiten" (pages) view as in the legacy Android app (back, page count, grid with
             // "Neue Seite").
             let screen = ui.ctx().content_rect();
@@ -1708,7 +1728,8 @@ impl Editor {
                 .resizable(false)
                 .movable(false)
                 .fixed_pos(screen.min)
-                .fixed_size(screen.size())
+                // The frame's margin comes on top: without subtracting it the tiles ran past the right edge.
+                .fixed_size(screen.size() - vec2(32.0, 24.0))
                 .frame(
                     egui::Frame::new()
                         .fill(th.bg)
@@ -1792,7 +1813,10 @@ impl Editor {
             // Action bar at the bottom as in the legacy Android app: forward/back (only with one page), duplicate,
             // delete.
             let mut op = None;
-            if self.media.page_select && !self.media.page_sel.is_empty() {
+            let mut more_anchor = None;
+            if (self.media.page_select || self.media.page_sel.len() > 1)
+                && !self.media.page_sel.is_empty()
+            {
                 let single = (self.media.page_sel.len() == 1)
                     .then(|| *self.media.page_sel.iter().next().unwrap());
                 let total = self.file.meta.pages.len();
@@ -1841,6 +1865,14 @@ impl Editor {
                                         op = Some((2, 0));
                                     }
                                     ui.separator();
+                                    let more = ui.add(
+                                        egui::Button::new(crate::i18n::t("Mehr …")).frame(false),
+                                    );
+                                    if more.clicked() {
+                                        op = Some((4, 0));
+                                        more_anchor = Some(more.rect);
+                                    }
+                                    ui.separator();
                                     if ui
                                         .add(
                                             egui::Button::new(
@@ -1867,6 +1899,13 @@ impl Editor {
                     self.go(i);
                     self.move_page(1);
                     self.media.page_sel = std::iter::once(i + 1).collect();
+                }
+                Some((4, _)) => {
+                    if let (Some(anchor), Some(&first)) =
+                        (more_anchor, self.media.page_sel.iter().next())
+                    {
+                        self.strip_menu = Some((first, anchor));
+                    }
                 }
                 Some((2, _)) => {
                     let pages: Vec<usize> = self.media.page_sel.iter().rev().copied().collect();
@@ -1897,21 +1936,6 @@ impl Editor {
                 self.media.page_select = false;
                 self.media.page_sel.clear();
             }
-        } else if self.media.overview {
-            let mut open = true;
-            egui::Window::new(crate::i18n::t("Seitenübersicht"))
-                .id(egui::Id::unique(("page_overview", &self.file.meta.id)))
-                .open(&mut open)
-                .default_size(vec2(850.0, 600.0))
-                .show(ui.ctx(), |ui| {
-                    if ui.button(crate::i18n::t("Seite hinzufügen")).clicked() {
-                        self.insert_page_at(self.file.meta.pages.len());
-                    }
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        self.overview_tiles(ui, th, 140.0, false, &mut chosen);
-                    });
-                });
-            self.media.overview = open;
         }
         if let Some(i) = chosen {
             self.finish_text();

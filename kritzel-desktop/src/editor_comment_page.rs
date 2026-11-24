@@ -33,6 +33,8 @@ pub(super) struct AttachInfo {
     mains: Vec<usize>,
     /// Any comment page in the notebook.
     pub any: bool,
+    /// PDF pages or own bookmarks: the page sidebar offers a table of contents.
+    pub contents: bool,
 }
 
 pub(super) type AttachCache = std::cell::RefCell<Option<((usize, usize), Arc<AttachInfo>)>>;
@@ -55,6 +57,9 @@ impl AttachInfo {
             }
         }
         AttachInfo {
+            contents: pages
+                .iter()
+                .any(|p| p.extra.contains_key("src") || p.extra.contains_key("mark")),
             mains: rows.iter().map(|r| r[0]).collect(),
             rows: rows.into_iter().map(Arc::from).collect(),
             parents,
