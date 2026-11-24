@@ -410,6 +410,8 @@ pub struct Editor {
     margin_cache: std::cell::Cell<Option<(u64, (bool, bool))>>,
     /// Comment pages: who belongs to whom (`editor_comment_page`), per state of the page list.
     attach_cache: comment_page::AttachCache,
+    /// Screen area of the open search card (`editor_search`); the pen starts nothing there.
+    search_card: Option<Rect>,
     /// Margin card being dragged to the other page edge.
     card_drag: Option<comment_margin::CardDrag>,
     /// Number badges of anchored comments per page (comment, place, anchored), renewed with the highlights.
@@ -892,6 +894,7 @@ impl Editor {
             comment_anchor_cache: HashMap::new(),
             margin_cache: std::cell::Cell::new(None),
             attach_cache: Default::default(),
+            search_card: None,
             card_drag: None,
             comment_badge_cache: HashMap::new(),
             pdf_comment_request: false,
@@ -1628,6 +1631,8 @@ impl Editor {
         self.float_rects.extend(full_bar);
         self.float_rects
             .extend(self.frame_edit.as_ref().and_then(|edit| edit.panel));
+        // The search card of the last frame (`editor_search`): it is drawn after the canvas.
+        self.float_rects.extend(self.search_card);
         if let Some(right) = &mut self.split.editor {
             right.float_rects.clone_from(&self.float_rects);
         }
@@ -1665,7 +1670,6 @@ impl Editor {
         let allow_start = !overlay_open
             && !gallery_full
             && self.pdf_clip.is_none()
-            && self.search_window.is_none()
             && !self.width_menu
             && !self.shape_menu;
         let mut split = std::mem::take(&mut self.split);
@@ -1822,7 +1826,7 @@ impl Editor {
         {
             act = Some(EdAction::TaskPicker);
         }
-        self.search_dialog(ui);
+        self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
