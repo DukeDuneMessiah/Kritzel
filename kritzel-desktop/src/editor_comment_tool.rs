@@ -661,6 +661,38 @@ mod tests {
         );
     }
 
+    /// User report 2026-11-24: with "Nur der Stift zeichnet" off the mouse did not draw on PDF pages (it selected
+    /// the text instead).
+    #[test]
+    fn the_mouse_draws_on_pdf_text_unless_only_the_pen_draws() {
+        let mouse = |phase, pos| crate::pen::Sample {
+            src: crate::pen::Source::Maus,
+            ..pen(phase, pos)
+        };
+        for stylus_only in [false, true] {
+            let (mut ed, ctx) = script();
+            ed.stylus_only = stylus_only;
+            assert!(ed.mouse_selects_pdf_text);
+            let a = screen(&ed, 62.0, 117.0);
+            let b = screen(&ed, 140.0, 117.0);
+            frame_with(&mut ed, &ctx, vec![], vec![mouse(Phase::Down, a)]);
+            frame_with(&mut ed, &ctx, vec![], vec![mouse(Phase::Move, b)]);
+            frame_with(&mut ed, &ctx, vec![], vec![mouse(Phase::Up, b)]);
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            let strokes = ed
+                .elements()
+                .iter()
+                .filter(|e| matches!(e, Element::Stroke(_)))
+                .count();
+            if stylus_only {
+                assert_eq!(strokes, 0, "the mouse selects the PDF text");
+                assert!(ed.has_pdf_text_selection());
+            } else {
+                assert_eq!(strokes, 1, "the mouse draws");
+            }
+        }
+    }
+
     #[test]
     fn ctrl_alt_m_comments_the_selection_or_places_a_new_comment() {
         let (mut ed, ctx) = script();

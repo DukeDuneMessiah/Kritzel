@@ -1155,7 +1155,7 @@ Ein kleines, blasses Schloss oben rechts an gesperrten Bildern und Objekten, son
 Daneben geöffnete PDFs schreibgeschützt	PDFs opened alongside are read-only
 Nur ansehen, Text markieren und Ausschnitte kopieren. Oben in der PDF umschaltbar.	Only view, select text and copy clips. Switchable at the top of the PDF.
 Maus markiert PDF-Text	Mouse selects PDF text
-Mit der Maus auf PDF-Text klicken und ziehen markiert ihn wie in einem PDF-Programm, ohne erst „Text markieren“ zu wählen. Der Stift schreibt weiter.	Clicking and dragging the mouse on PDF text selects it like in a PDF program, without choosing “Select text” first. The pen keeps writing.
+Mit der Maus auf PDF-Text klicken und ziehen markiert ihn wie in einem PDF-Programm, ohne erst „Text markieren“ zu wählen. Der Stift schreibt weiter. Nur solange „Nur der Stift zeichnet“ an ist; sonst zeichnet die Maus.	Clicking and dragging the mouse on PDF text selects it like in a PDF program, without choosing “Select text” first. The pen keeps writing. Only while “Only the pen draws” is on; otherwise the mouse draws.
 Stifttaste in der Bibliothek	Pen button in the library
 Öffnet dort eine schnelle Notiz, im Heft behält die Taste ihre Aufgabe.	Opens a quick note there; in a notebook the button keeps its job.
 Hinweis bei vielen schnellen Notizen	Hint when there are many quick notes

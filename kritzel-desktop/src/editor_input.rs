@@ -213,10 +213,12 @@ impl Editor {
             return false;
         }
         // Mouse with a pen on PDF text: select the text like in a PDF viewer instead of drawing (user request
-        // 2026-11-19). Only the mouse; pen and finger keep writing and panning.
+        // 2026-11-19). Only the mouse; pen and finger keep writing and panning. With "Nur der Stift zeichnet" off the
+        // mouse is a drawing tool and draws on PDF pages too (user report 2026-11-24).
         if !eraser
             && s.src == Source::Maus
             && self.mouse_selects_pdf_text
+            && self.stylus_only
             && matches!(self.tool, Tool::Pen(_))
             && self.begin_pdf_text_mouse(x, y)
         {

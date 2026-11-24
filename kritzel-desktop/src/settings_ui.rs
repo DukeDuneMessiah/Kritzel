@@ -1707,7 +1707,7 @@ fn render_section(
                 c.switch(
                     &mut s.mouse_selects_pdf_text,
                     "Maus markiert PDF-Text",
-                    Some("Mit der Maus auf PDF-Text klicken und ziehen markiert ihn wie in einem PDF-Programm, ohne erst „Text markieren“ zu wählen. Der Stift schreibt weiter."),
+                    Some("Mit der Maus auf PDF-Text klicken und ziehen markiert ihn wie in einem PDF-Programm, ohne erst „Text markieren“ zu wählen. Der Stift schreibt weiter. Nur solange „Nur der Stift zeichnet“ an ist; sonst zeichnet die Maus."),
                 );
             });
             canvas_settings(ui, s, info, th, result);
