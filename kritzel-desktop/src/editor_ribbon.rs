@@ -2322,14 +2322,20 @@ impl Editor {
             &[Cmd::Share, Cmd::Settings],
         ];
         let collapse = bar.width() < COLLAPSE_RIGHT;
+        // The real button widths (the view button carries a menu arrow): with a flat `BTN` per button the
+        // settings gear stuck out past the right edge (user report 2026-11-24).
         let right_w = if collapse {
             0.0
         } else {
-            SEP + right_groups
+            right_groups
                 .iter()
-                .map(|g| g.len() as f32 * (BTN + GAP))
+                .map(|g| {
+                    SEP + g
+                        .iter()
+                        .map(|&cmd| Self::cmd_width(ui, cmd, false) + GAP)
+                        .sum::<f32>()
+                })
                 .sum::<f32>()
-                + SEP
         };
         let mid = Rect::from_min_max(
             pos2(x, row.top()),
@@ -2730,6 +2736,23 @@ mod tests {
                 assert_eq!(ed.file, before);
                 assert!(!ed.dirty && ed.undo.is_empty());
             }
+        }
+    }
+
+    /// The settings gear ends inside the right edge, with the same margin as undo on the left (user report
+    /// 2026-11-24: the menu arrow of the view button pushed it 12 pt past the edge). Before the fix the left part
+    /// of the gear's place belonged to the share button.
+    #[test]
+    fn the_settings_gear_stays_inside_the_right_edge() {
+        for width in [COLLAPSE_RIGHT, 1100.0, 1440.0, 1920.0] {
+            let (mut ed, ctx) = onenote_editor();
+            frame(&mut ed, &ctx, width, vec![]);
+            let gear_left = width - 4.0 - GAP - BTN;
+            let act = click(&mut ed, &ctx, width, pos2(gear_left + 3.0, LINE + 24.0));
+            assert!(
+                matches!(act, Some(EdAction::Settings)),
+                "{width}: the left edge of the gear's place opens the settings"
+            );
         }
     }
 
