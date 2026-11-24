@@ -2048,6 +2048,8 @@ impl eframe::App for App {
                     }
                 }
                 Some(EdAction::ExportPdf) if self.export_dialog.is_none() && !exporting => {
+                    // From the page menu: those pages as "Bereich".
+                    let chosen = ed.export_pages.take().unwrap_or_default();
                     // Page numbers as shown: comment pages belong to their page.
                     let mut dialog = export_dialog::ExportDialog::new(
                         self.cfg.settings.pdf_export.clone(),
@@ -2058,11 +2060,12 @@ impl eframe::App for App {
                     .with_rows(
                         kritzel_core::page_attach::rows(&ed.file.meta.pages),
                         ed.current_page_index(),
-                    );
+                    )
+                    .with_pages(&chosen);
                     dialog.fits_original = kritzel_core::pdf_overlay::fits_original(&ed.file);
                     self.export_dialog = Some(dialog);
                 }
-                Some(EdAction::ExportPdf) => {}
+                Some(EdAction::ExportPdf) => ed.export_pages = None,
                 #[cfg(not(target_arch = "wasm32"))]
                 Some(EdAction::SharePageImage) if !exporting => {
                     let options = kritzel_core::pdf_export::ExportOptions {

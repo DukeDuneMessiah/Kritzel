@@ -385,6 +385,104 @@ pub(super) fn dialog_stroke(desktop: Stroke) -> Stroke {
     }
 }
 
+/// Small dialog in the app's current style (surface and border of the menus, like "Als PDF exportieren"); on the
+/// tablet the Material surface of the other dialogs. Esc or a click outside: `should_close()`.
+pub(super) fn card<R>(
+    ctx: &egui::Context,
+    th: &Theme,
+    id: egui::Id,
+    width: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> egui::ModalResponse<R> {
+    let frame = egui::Frame::new()
+        .fill(dialog_fill(th, th.surface))
+        .stroke(dialog_stroke(Stroke::new(1.0, th.line2)))
+        .corner_radius(dialog_radius(16.0))
+        .inner_margin(egui::Margin::same(20));
+    egui::Modal::new(id)
+        .area(anchored(ctx, id))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            style_if_android(ui, th);
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            add(ui)
+        })
+}
+
+/// Title of a [`card`] with an optional muted line below.
+pub(super) fn card_title(ui: &mut Ui, th: &Theme, title: &str, message: Option<&str>) {
+    ui.label(
+        egui::RichText::new(crate::i18n::tx(title))
+            .font(font(18.0, W::Semi))
+            .color(th.ink),
+    );
+    if let Some(message) = message {
+        ui.label(
+            egui::RichText::new(crate::i18n::tx(message))
+                .font(font(13.0, W::Regular))
+                .color(th.muted),
+        );
+    }
+    ui.add_space(10.0);
+}
+
+/// Buttons at the bottom right of a [`card`]: `cancel` outlined (if any), `confirm` filled in the accent color, red
+/// when `danger`. `Some(true)` confirm, `Some(false)` cancel.
+pub(super) fn card_buttons(
+    ui: &mut Ui,
+    th: &Theme,
+    cancel: Option<&str>,
+    confirm: &str,
+    danger: bool,
+) -> Option<bool> {
+    let mut hit = None;
+    let height = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        34.0
+    };
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        vec2(width, height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (fill, ink) = if danger {
+                (th.err, Color32::WHITE)
+            } else {
+                (th.acc, th.onacc)
+            };
+            let primary = egui::Button::new(
+                egui::RichText::new(crate::i18n::tx(confirm))
+                    .font(font(13.5, W::Semi))
+                    .color(ink),
+            )
+            .fill(fill)
+            .corner_radius(10.0)
+            .min_size(vec2(96.0, height));
+            if ui.add(primary).clicked() {
+                hit = Some(true);
+            }
+            if let Some(cancel) = cancel {
+                let secondary = egui::Button::new(
+                    egui::RichText::new(crate::i18n::tx(cancel))
+                        .font(font(13.5, W::Medium))
+                        .color(th.ink),
+                )
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0, th.line2))
+                .corner_radius(10.0)
+                .min_size(vec2(90.0, height));
+                if ui.add(secondary).clicked() {
+                    hit = Some(false);
+                }
+            }
+        },
+    );
+    hit
+}
+
 /// Larger font and tonal buttons in the dialog (tablet only).
 pub(super) fn style_if_android(ui: &mut Ui, th: &Theme) {
     if cfg!(target_os = "android") {

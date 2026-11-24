@@ -56,6 +56,32 @@ fn page_choice_lists_only_valid_pages() {
         "umgedreht gilt auch"
     );
     assert_eq!(PageChoice::Range(1, 9).indices(3), [1, 2]);
+    assert_eq!(PageChoice::Odd.indices(5), [0, 2, 4], "pages 1, 3, 5");
+    assert_eq!(PageChoice::Even.indices(5), [1, 3]);
+}
+
+#[test]
+fn page_ranges_read_like_a_printer_dialog_and_round_trip() {
+    use kritzel_core::pdf_export::{format_page_ranges, parse_page_ranges};
+    assert_eq!(
+        parse_page_ranges("1-4, 6-8, 12", 12).unwrap(),
+        [0, 1, 2, 3, 5, 6, 7, 11]
+    );
+    assert_eq!(parse_page_ranges(" 3 ", 5).unwrap(), [2], "a single page");
+    assert_eq!(
+        parse_page_ranges("4–2; 2 5", 5).unwrap(),
+        [1, 2, 3, 4],
+        "en dash, reversed, semicolon, spaces, each once"
+    );
+    assert_eq!(parse_page_ranges("4-", 6).unwrap(), [3, 4, 5]);
+    assert_eq!(parse_page_ranges("-2", 6).unwrap(), [0, 1]);
+    assert!(parse_page_ranges("", 6).unwrap().is_empty());
+    assert!(parse_page_ranges("0", 6).is_err());
+    assert!(parse_page_ranges("7", 6).is_err());
+    assert!(parse_page_ranges("a-b", 6).is_err());
+    assert_eq!(format_page_ranges(&[5, 0, 1, 2, 3, 7, 8, 3]), "1-4, 6, 8-9");
+    let text = format_page_ranges(&[0, 2, 3, 4, 9]);
+    assert_eq!(parse_page_ranges(&text, 10).unwrap(), [0, 2, 3, 4, 9]);
 }
 
 #[test]

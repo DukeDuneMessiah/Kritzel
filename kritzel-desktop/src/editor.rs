@@ -402,6 +402,9 @@ pub struct Editor {
     fav_armed: Option<usize>,
     /// Open menu of a page in the page bar (page, preview as anchor): right-click or long hold.
     strip_menu: Option<(usize, Rect)>,
+    /// "Als PDF exportieren …" from the page menu: these pages (indices) preselected in the export dialog. The app
+    /// takes them with the `ExportPdf` action.
+    pub(crate) export_pages: Option<Vec<usize>>,
     /// Comment marker currently being dragged.
     comment_drag: Option<comments::CommentDrag>,
     /// Highlights of commented places per page (key: state of the page), recomputed only on changes.
@@ -890,6 +893,7 @@ impl Editor {
             fav_drop: None,
             fav_armed: None,
             strip_menu: None,
+            export_pages: None,
             comment_drag: None,
             comment_anchor_cache: HashMap::new(),
             margin_cache: std::cell::Cell::new(None),
@@ -1586,7 +1590,13 @@ impl Editor {
             r
         });
         let strip = strip_open.then(|| {
-            let r = Rect::from_min_max(pos2(x, col_top), pos2(x + 96.0, col_bottom));
+            // Tab "Inhalt": titles need room, the bar widens (previews stay 96 wide).
+            let width = if self.media.contents_tab && !self.media.page_select {
+                (full.width() * 0.4).clamp(96.0, 280.0)
+            } else {
+                96.0
+            };
+            let r = Rect::from_min_max(pos2(x, col_top), pos2(x + width, col_bottom));
             x = r.right() + 12.0;
             r
         });
@@ -1830,6 +1840,10 @@ impl Editor {
         self.block_gallery_ui(ui, th, gallery_rect);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
+        }
+        // Page menu "Als PDF exportieren …" (sidebar or overview): the dialog with these pages.
+        if self.export_pages.is_some() && act.is_none() {
+            act = Some(EdAction::ExportPdf);
         }
         if std::mem::take(&mut self.strip_repaint) && self.show_pages && !self.is_endless_page() {
             // Canvas input runs after the sidebar. Give its previews one pass
@@ -3341,11 +3355,7 @@ impl Editor {
         let p = ui.painter().with_clip_rect(r.shrink(2.0));
         let row1 = r.top() + 8.0 + 17.0;
         let row2 = row1 + 34.0;
-        let xs = [
-            r.left() + 14.0 + 17.0 - 8.0,
-            r.center().x,
-            r.right() - 14.0 - 17.0 + 8.0,
-        ];
+        let xs = [r.left() + 23.0, r.left() + 48.0, r.left() + 73.0];
         let mut clicked = None;
         let mut add_anchor = None;
         let mut menu_anchor = None;
@@ -3475,7 +3485,10 @@ impl Editor {
                         tab.center(),
                         Align2::CENTER_CENTER,
                         crate::i18n::t(label),
-                        font(12.0, if on { W::Semi } else { W::Medium }),
+                        font(
+                            if half < 56.0 { 11.0 } else { 12.0 },
+                            if on { W::Semi } else { W::Medium },
+                        ),
                         if on { th.acc } else { th.muted },
                     );
                     if ui
@@ -4580,43 +4593,25 @@ impl Editor {
             let a = self.active();
             (a.page + 1, a.file.meta.pages.len())
         };
-        let mut confirm = false;
-        let mut cancel = false;
-        let modal = crate::material::modal(
+        let modal = crate::material::card(
             ui.ctx(),
+            th,
             egui::Id::unique("kritzel_delete_page"),
+            360.0,
             |ui| {
-                ui.set_width(360.0);
-                ui.label(
-                    egui::RichText::new(crate::i18n::trs(format!(
-                        "Seite {number} von {total} löschen?"
-                    )))
-                    .font(font(17.0, W::Semi)),
+                crate::material::card_title(
+                    ui,
+                    th,
+                    &crate::i18n::trs(format!("Seite {number} von {total} löschen?")),
+                    Some(
+                        "Der Inhalt bleibt als Sicherung im Heft, lässt sich hier aber nicht rückgängig machen.",
+                    ),
                 );
-                ui.add_space(4.0);
-                ui.label(
-                egui::RichText::new(
-                    crate::i18n::t("Der Inhalt bleibt als Sicherung im Heft, lässt sich hier aber nicht rückgängig machen."),
-                )
-                .color(th.muted),
-            );
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    confirm = ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(crate::i18n::t("Löschen"))
-                                    .color(Color32::WHITE)
-                                    .strong(),
-                            )
-                            .fill(th.err),
-                        )
-                        .clicked();
-                    cancel = ui.button(crate::i18n::t("Abbrechen")).clicked();
-                });
+                crate::material::card_buttons(ui, th, Some("Abbrechen"), "Löschen", true)
             },
         );
-        if cancel || modal.should_close() {
+        let confirm = modal.inner == Some(true);
+        if modal.inner == Some(false) || modal.should_close() {
             self.delete_page_prompt = false;
         }
         if confirm {

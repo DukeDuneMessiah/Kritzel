@@ -28,6 +28,7 @@ pub(super) enum PageCmd {
     Up,
     Down,
     Bookmark,
+    Export,
     Delete,
 }
 
@@ -232,6 +233,17 @@ impl Editor {
             true,
             PageCmd::Extract,
         );
+        row(
+            ui,
+            "a_pictureAsPdf",
+            if one {
+                "Als PDF exportieren …"
+            } else {
+                "Ausgewählte Seiten als PDF …"
+            },
+            true,
+            PageCmd::Export,
+        );
         pointer::menu_separator(ui, th);
         row(
             ui,
@@ -310,6 +322,7 @@ impl Editor {
                 go(self, first);
                 self.open_bookmarks();
             }
+            PageCmd::Export => self.export_pages = Some(pages),
             PageCmd::Extract => {
                 self.header_dialog = Some(header_dialogs::HeaderDialog::Extract(
                     (0..self.file.meta.pages.len())
@@ -439,33 +452,32 @@ impl Editor {
         let Some(ids) = self.media.delete_pages.clone() else {
             return;
         };
-        let mut pressed = None;
-        let modal = crate::material::dialog(
+        let modal = crate::material::card(
             ui.ctx(),
             th,
             egui::Id::unique(("delete_pages", &self.file.meta.id)),
-            420.0,
+            380.0,
             |ui| {
-                crate::material::title(
+                crate::material::card_title(
                     ui,
                     th,
                     &crate::i18n::trs(format!("{} Seiten löschen?", ids.len())),
+                    Some(
+                        "Die Seiten und ihre Kommentarseiten werden gelöscht. Mit „Rückgängig“ kommen sie zurück.",
+                    ),
                 );
-                ui.label(crate::i18n::t(
-                    "Die Seiten und ihre Kommentarseiten werden gelöscht. Mit „Rückgängig“ kommen sie zurück.",
-                ));
-                ui.add_space(12.0);
-                pressed = crate::material::buttons(ui, th, &["Abbrechen", "Löschen"]);
+                crate::material::card_buttons(ui, th, Some("Abbrechen"), "Löschen", true)
             },
         );
-        if pressed == Some(1) {
+        let pressed = modal.inner;
+        if pressed == Some(true) {
             self.media.delete_pages = None;
             self.media.page_sel.clear();
             self.media.page_select = false;
             if let Err(error) = self.delete_pages(&ids) {
                 self.pending_toast = Some(error);
             }
-        } else if pressed == Some(0) || modal.should_close() {
+        } else if pressed == Some(false) || modal.should_close() {
             self.media.delete_pages = None;
         }
     }
@@ -594,6 +606,23 @@ mod tests {
         ed.run_page_cmd(PageCmd::Select, &egui::Context::default());
         assert!(!ed.strip_click(2, plain));
         assert_eq!(ed.chosen_pages(), [0, 2]);
+    }
+
+    #[test]
+    fn exporting_selected_pages_hands_them_to_the_export_dialog() {
+        let mut ed = editor_pages(6, Tool::Pen("BALLPOINT"));
+        ed.media.page_sel = [1, 2, 4].into_iter().collect();
+        ed.run_page_cmd(PageCmd::Export, &egui::Context::default());
+        assert_eq!(ed.export_pages.as_deref(), Some(&[1, 2, 4][..]));
+        assert!(ed.media.page_sel.is_empty(), "the selection is done");
+        // A right-click on one page outside the selection exports that page.
+        ed.media.page_sel = [0, 1].into_iter().collect();
+        ed.menu_on_page(3);
+        ed.run_page_cmd(PageCmd::Export, &egui::Context::default());
+        assert_eq!(ed.export_pages.as_deref(), Some(&[3][..]));
+        let dialog = crate::export_dialog::ExportDialog::new(Default::default(), "Heft", 0, 6)
+            .with_pages(&ed.export_pages.take().unwrap());
+        assert_eq!(dialog.indices(), [3]);
     }
 
     #[test]

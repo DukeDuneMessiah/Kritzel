@@ -104,90 +104,114 @@ impl Editor {
         let mut jump = None;
         let mut set = false;
         let mut remove = false;
-        egui::Window::new(crate::i18n::t("Lesezeichen"))
-            .id(egui::Id::unique(("bookmarks", &self.file.meta.id)))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .show(ui.ctx(), |ui| {
-                ui.set_width(420.0);
+        let shown = self.attach_info_number(current);
+        let numbers: Vec<usize> = marks
+            .iter()
+            .map(|(i, _)| self.attach_info_number(*i))
+            .chain(
+                draft
+                    .outline
+                    .iter()
+                    .map(|(_, i, _)| self.attach_info_number(*i)),
+            )
+            .collect();
+        let modal = crate::material::card(
+            ui.ctx(),
+            th,
+            egui::Id::unique(("bookmarks", &self.file.meta.id)),
+            400.0,
+            |ui| {
+                crate::material::card_title(
+                    ui,
+                    th,
+                    "Lesezeichen",
+                    Some(&crate::i18n::trs(format!("Diese Seite ({shown})"))),
+                );
+                // Name and "Setzen" in one row; Enter sets it too.
+                ui.horizontal(|ui| {
+                    let label = if has_mark { "Umbenennen" } else { "Setzen" };
+                    let button_w = 104.0;
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut draft.name)
+                            .hint_text(crate::i18n::t("Name (optional)"))
+                            .font(font(13.5, W::Regular))
+                            .margin(vec2(10.0, 8.0))
+                            .desired_width(ui.available_width() - button_w - 8.0),
+                    );
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        set = true;
+                    }
+                    let button = egui::Button::new(
+                        egui::RichText::new(crate::i18n::t(label))
+                            .font(font(13.5, W::Semi))
+                            .color(th.onacc),
+                    )
+                    .fill(th.acc)
+                    .corner_radius(10.0)
+                    .min_size(vec2(button_w, 34.0));
+                    if ui.add(button).clicked() {
+                        set = true;
+                    }
+                });
+                if has_mark {
+                    let link = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::i18n::t("Lesezeichen entfernen"))
+                                .font(font(12.5, W::Medium))
+                                .color(th.err),
+                        )
+                        .sense(Sense::click()),
+                    );
+                    if link.clicked() {
+                        remove = true;
+                    }
+                }
+                ui.add_space(6.0);
+                let mut numbers = numbers.iter().copied();
                 egui::ScrollArea::vertical()
-                    .max_height(520.0)
+                    .max_height(360.0)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(crate::i18n::trs(format!(
-                                "Diese Seite ({})",
-                                current + 1
-                            )))
-                            .strong(),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut draft.name)
-                                .hint_text(crate::i18n::t("Name (optional)"))
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button(if has_mark {
-                                    "Name ändern"
-                                } else {
-                                    "Lesezeichen setzen"
-                                })
-                                .clicked()
-                            {
-                                set = true;
-                            }
-                            if has_mark && ui.button(crate::i18n::t("Entfernen")).clicked() {
-                                remove = true;
-                            }
-                        });
-                        ui.separator();
-                        ui.label(egui::RichText::new(crate::i18n::t("Meine Lesezeichen")).strong());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        pointer::menu_caption(ui, th, "Meine Lesezeichen");
                         if marks.is_empty() {
                             ui.label(
-                                egui::RichText::new(crate::i18n::t("Noch keine.")).color(th.muted),
+                                egui::RichText::new(crate::i18n::t("Noch keine."))
+                                    .font(font(12.5, W::Regular))
+                                    .color(th.muted),
                             );
                         }
                         for (i, label) in &marks {
-                            if ui
-                                .add(
-                                    egui::Button::new(crate::i18n::trs(format!(
-                                        "Seite {}: {label}",
-                                        i + 1
-                                    )))
-                                    .frame(false),
-                                )
-                                .clicked()
-                            {
+                            let number = numbers.next().unwrap_or(i + 1);
+                            if list_row(ui, th, label, number, 0, *i == current) {
                                 jump = Some(*i);
                             }
                         }
                         if !draft.outline.is_empty() {
-                            ui.separator();
-                            ui.label(
-                                egui::RichText::new(crate::i18n::t("Inhaltsverzeichnis der PDF"))
-                                    .strong(),
-                            );
+                            ui.add_space(6.0);
+                            pointer::menu_caption(ui, th, "Inhaltsverzeichnis der PDF");
                             for (title, page, level) in &draft.outline {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(f32::from(*level) * 16.0);
-                                    let text = if title.trim().is_empty() {
-                                        format!("Seite {}", page + 1)
-                                    } else {
-                                        format!("{title}  ·  {}", page + 1)
-                                    };
-                                    if ui.add(egui::Button::new(text).frame(false)).clicked() {
-                                        jump = Some(*page);
-                                    }
-                                });
+                                let number = numbers.next().unwrap_or(page + 1);
+                                let title = if title.trim().is_empty() {
+                                    crate::i18n::trs(format!("Seite {number}"))
+                                } else {
+                                    title.clone()
+                                };
+                                if list_row(ui, th, &title, number, *level, *page == current) {
+                                    jump = Some(*page);
+                                }
                             }
                         }
                     });
-                ui.add_space(6.0);
-                if ui.button(crate::i18n::t("Schliessen")).clicked() {
+                ui.add_space(10.0);
+                if crate::material::card_buttons(ui, th, None, "Schliessen", false).is_some() {
                     close = true;
                 }
-            });
+            },
+        );
+        if modal.should_close() {
+            close = true;
+        }
         if set {
             self.set_bookmark(Some(draft.name.trim().to_owned()));
         }
@@ -204,4 +228,39 @@ impl Editor {
             self.media.bookmarks = Some(draft);
         }
     }
+}
+
+/// Row of the bookmark list: title (up to two lines, indented by level) and the page number on the right, like the
+/// contents tab of the sidebar. `true` when clicked.
+fn list_row(ui: &mut Ui, th: &Theme, text: &str, number: usize, level: u8, current: bool) -> bool {
+    let width = ui.available_width();
+    let indent = 10.0 + f32::from(level.min(4)) * 14.0;
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_owned(),
+        font(13.0, if level == 0 { W::Medium } else { W::Regular }),
+        th.ink,
+        (width - indent - 44.0).max(40.0),
+    );
+    job.wrap.max_rows = 2;
+    job.wrap.overflow_character = Some('…');
+    let galley = ui.painter().layout_job(job);
+    let height = (galley.size().y + 12.0).max(32.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if resp.hovered() || current {
+        ui.painter()
+            .rect_filled(r, egui::CornerRadius::same(8), th.hover());
+    }
+    ui.painter().galley(
+        pos2(r.left() + indent, r.center().y - galley.size().y / 2.0),
+        galley,
+        th.ink,
+    );
+    ui.painter().text(
+        pos2(r.right() - 10.0, r.center().y),
+        egui::Align2::RIGHT_CENTER,
+        number.to_string(),
+        font(12.0, W::Medium),
+        th.muted,
+    );
+    resp.on_hover_text(text).clicked()
 }

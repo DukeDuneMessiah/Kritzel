@@ -6,12 +6,18 @@
 use crate::theme::{Theme, W, font};
 use eframe::egui::{self, RichText};
 use kritzel_core::model::DocMeta;
-use kritzel_core::pdf_export::{DPI_CHOICES, ExportOptions, PageChoice, vector_blocker_for};
+use kritzel_core::pdf_export::{
+    DPI_CHOICES, ExportOptions, PageChoice, format_page_ranges, parse_page_ranges,
+    vector_blocker_for,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pages {
     All,
     Current,
+    Odd,
+    Even,
+    /// Typed like in a printer dialog: "1-4, 6-8, 12".
     Range,
 }
 
@@ -35,9 +41,8 @@ pub enum Outcome {
 pub struct ExportDialog {
     pub options: ExportOptions,
     pages: Pages,
-    /// Range, counted from 1 as in the page bar.
-    from: usize,
-    to: usize,
+    /// Range as typed, page numbers from 1 as in the page bar ("1-4, 6-8, 12").
+    range: String,
     name: String,
     current: usize,
     count: usize,
@@ -56,8 +61,7 @@ impl ExportDialog {
         Self {
             options,
             pages: Pages::All,
-            from: 1,
-            to: count.max(1),
+            range: String::new(),
             name: if name.is_empty() {
                 "Kritzel".into()
             } else {
@@ -76,8 +80,20 @@ impl ExportDialog {
     pub fn with_rows(mut self, rows: Vec<Vec<usize>>, current: usize) -> Self {
         self.current = rows.iter().position(|r| r.contains(&current)).unwrap_or(0);
         self.count = rows.len();
-        self.to = self.count.max(1);
         self.rows = rows;
+        self
+    }
+
+    /// Opened from selected pages (page indices from 0, also comment pages): "Bereich" with their page numbers.
+    pub fn with_pages(mut self, pages: &[usize]) -> Self {
+        let numbers: Vec<usize> = pages
+            .iter()
+            .filter_map(|p| self.rows.iter().position(|r| r.contains(p)))
+            .collect();
+        if !numbers.is_empty() {
+            self.pages = Pages::Range;
+            self.range = format_page_ranges(&numbers);
+        }
         self
     }
 
@@ -86,19 +102,23 @@ impl ExportDialog {
         self.rows.iter().any(|r| r.len() > 1)
     }
 
-    fn choice(&self) -> PageChoice {
-        match self.pages {
+    /// Chosen page numbers (rows, from 0), or why the typed range is not valid.
+    fn chosen(&self) -> Result<Vec<usize>, String> {
+        let choice = match self.pages {
             Pages::All => PageChoice::All,
             Pages::Current => PageChoice::One(self.current),
-            Pages::Range => PageChoice::Range(self.from.max(1) - 1, self.to.max(1) - 1),
-        }
+            Pages::Odd => PageChoice::Odd,
+            Pages::Even => PageChoice::Even,
+            Pages::Range => return parse_page_ranges(&self.range, self.count),
+        };
+        Ok(choice.indices(self.count))
     }
 
     /// Chosen pages (indices from 0), each followed by its comment pages if they go along.
     pub fn indices(&self) -> Vec<usize> {
         kritzel_core::page_attach::export_order(
             &self.rows,
-            &self.choice().indices(self.count),
+            &self.chosen().unwrap_or_default(),
             self.options.attached_pages,
         )
     }
@@ -172,24 +192,36 @@ impl ExportDialog {
                         });
                         let all = format!("Alle ({})", self.count);
                         let current = format!("Aktuelle ({})", self.current + 1);
+                        let range_error = self.chosen().err();
                         section(ui, "Seiten", th, |c| {
+                            let before = self.pages;
                             c.choice(
                                 &mut self.pages,
                                 &[
                                     (Pages::All, all.as_str()),
                                     (Pages::Current, current.as_str()),
+                                    (Pages::Odd, "Ungerade"),
+                                    (Pages::Even, "Gerade"),
                                     (Pages::Range, "Bereich"),
                                 ],
                                 "Welche Seiten",
                                 None,
                             );
                             if self.pages == Pages::Range {
-                                let max = self.count.max(1);
-                                let (from, to) = (&mut self.from, &mut self.to);
-                                c.row("Von – bis", None, |ui| {
-                                    ui.add(egui::DragValue::new(to).range(1..=max));
-                                    ui.label(crate::i18n::t("bis"));
-                                    ui.add(egui::DragValue::new(from).range(1..=max));
+                                if before != Pages::Range && self.range.trim().is_empty() {
+                                    // Start from the current page, like a printer dialog.
+                                    self.range = (self.current + 1).to_string();
+                                }
+                                let help = range_error
+                                    .as_deref()
+                                    .unwrap_or("Einzelne Seiten und Bereiche, z. B. 1-4, 6-8, 12");
+                                let range = &mut self.range;
+                                c.row("Seitenzahlen", Some(help), |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(range)
+                                            .desired_width(200.0)
+                                            .hint_text(crate::i18n::t("1-4, 6-8, 12")),
+                                    );
                                 });
                             }
                         });
@@ -279,6 +311,9 @@ impl ExportDialog {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(match n {
+                            0 if self.pages == Pages::Range && !self.range.trim().is_empty() => {
+                                crate::i18n::t("Bereich prüfen").to_string()
+                            }
                             0 => crate::i18n::t("Keine Seite gewählt").to_string(),
                             1 => crate::i18n::trs(format!("1 Seite · {kind}")),
                             n => crate::i18n::trs(format!("{n} Seiten · {kind}")),
@@ -333,9 +368,18 @@ mod tests {
         d.pages = Pages::Current;
         assert_eq!(d.indices(), [2]);
         d.pages = Pages::Range;
-        d.from = 4;
-        d.to = 2;
+        d.range = "4-2".into();
         assert_eq!(d.indices(), [1, 2, 3]);
+        d.range = "1, 3-5".into();
+        assert_eq!(d.indices(), [0, 2, 3, 4]);
+        d.pages = Pages::Odd;
+        assert_eq!(d.indices(), [0, 2, 4]);
+        d.pages = Pages::Even;
+        assert_eq!(d.indices(), [1, 3]);
+        d.pages = Pages::Range;
+        d.range = "9".into();
+        assert!(d.indices().is_empty() && d.chosen().is_err(), "no page 9");
+        d.range = "2-4".into();
         let request = d.request();
         assert_eq!(request.pages, [1, 2, 3]);
         assert!(!request.name.is_empty() && !request.name.contains(':'));
@@ -358,10 +402,23 @@ mod tests {
         d.options.attached_pages = false;
         assert_eq!(d.indices(), [2]);
         d.pages = Pages::Range;
-        d.from = 2;
-        d.to = 3;
+        d.range = "2-3".into();
         assert_eq!(d.indices(), [2, 4]);
         assert!(d.has_attached());
+    }
+
+    #[test]
+    fn opened_from_selected_pages_the_range_holds_their_numbers() {
+        // Page 1 is the comment page of page 0: choosing it means page number 1.
+        let rows = vec![vec![0, 1], vec![2], vec![3], vec![4], vec![5]];
+        let d = ExportDialog::new(ExportOptions::default(), "Heft", 0, 6)
+            .with_rows(rows, 0)
+            .with_pages(&[1, 2, 3, 5]);
+        assert_eq!(d.pages, Pages::Range);
+        assert_eq!(d.range, "1-3, 5");
+        assert_eq!(d.indices(), [0, 1, 2, 3, 5]);
+        let plain = ExportDialog::new(ExportOptions::default(), "Heft", 0, 3).with_pages(&[]);
+        assert_eq!(plain.pages, Pages::All);
     }
 
     #[test]

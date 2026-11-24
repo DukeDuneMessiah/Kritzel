@@ -139,6 +139,80 @@ pub enum PageChoice {
     One(usize),
     /// From–to inclusive (index from 0).
     Range(usize, usize),
+    /// Pages 1, 3, 5 … as counted by people (indices 0, 2, 4 …).
+    Odd,
+    /// Pages 2, 4, 6 … (indices 1, 3, 5 …).
+    Even,
+}
+
+/// Page ranges as in a printer dialog: `"1-4, 6-8, 12"` → indices from 0, ascending, each once. Accepts `-` and
+/// `–`, commas, semicolons and spaces as separators, ranges in either direction and open ends (`"5-"` up to the
+/// last page, `"-3"` from the first). Error (German, for the dialog) for numbers outside `1..=count` or other text.
+pub fn parse_page_ranges(text: &str, count: usize) -> Result<Vec<usize>, String> {
+    let mut chosen = std::collections::BTreeSet::new();
+    let text = text.replace(['–', '—'], "-");
+    let parts = text
+        .split([',', ';'])
+        .flat_map(|part| {
+            // "1 3 5" without commas: spaces separate too, but not around a dash ("1 - 4").
+            let part = part.trim();
+            if part.contains('-') {
+                vec![part.to_owned()]
+            } else {
+                part.split_whitespace().map(str::to_owned).collect()
+            }
+        })
+        .filter(|part| !part.is_empty());
+    let number = |s: &str| -> Result<usize, String> {
+        let n: usize = s
+            .trim()
+            .parse()
+            .map_err(|_| format!("„{}“ ist keine Seitenzahl.", s.trim()))?;
+        if n == 0 || n > count {
+            return Err(format!("Seite {n} gibt es nicht (1–{count})."));
+        }
+        Ok(n - 1)
+    };
+    for part in parts {
+        match part.split_once('-') {
+            Some((a, b)) => {
+                let a = if a.trim().is_empty() { 0 } else { number(a)? };
+                let b = if b.trim().is_empty() {
+                    count.saturating_sub(1)
+                } else {
+                    number(b)?
+                };
+                chosen.extend(a.min(b)..=a.max(b));
+            }
+            None => {
+                chosen.insert(number(&part)?);
+            }
+        }
+    }
+    Ok(chosen.into_iter().collect())
+}
+
+/// The other way round: indices from 0 → `"1-4, 6, 8-9"` (sorted, each once).
+pub fn format_page_ranges(indices: &[usize]) -> String {
+    let mut sorted = indices.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let start = sorted[i];
+        while i + 1 < sorted.len() && sorted[i + 1] == sorted[i] + 1 {
+            i += 1;
+        }
+        let end = sorted[i];
+        out.push(if end > start {
+            format!("{}-{}", start + 1, end + 1)
+        } else {
+            (start + 1).to_string()
+        });
+        i += 1;
+    }
+    out.join(", ")
 }
 
 impl PageChoice {
@@ -153,6 +227,8 @@ impl PageChoice {
                     .filter(|i| *i < count)
                     .collect()
             }
+            PageChoice::Odd => (0..count).step_by(2).collect(),
+            PageChoice::Even => (1..count).step_by(2).collect(),
         }
     }
 }

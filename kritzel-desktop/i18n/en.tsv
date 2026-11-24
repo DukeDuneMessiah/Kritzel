@@ -2084,3 +2084,14 @@ Mehr …	More …
 1 Treffer	1 hit
 {} Treffer	{} hits
 Durchsucht getippten Text, Kommentare und PDF-Text. Enter startet die Suche.	Searches typed text, comments and PDF text. Enter starts the search.
+Ungerade	Odd
+Gerade	Even
+Seitenzahlen	Page numbers
+Einzelne Seiten und Bereiche, z. B. 1-4, 6-8, 12	Single pages and ranges, e.g. 1-4, 6-8, 12
+1-4, 6-8, 12	1-4, 6-8, 12
+Bereich prüfen	Check the range
+„{}“ ist keine Seitenzahl.	“{}” is not a page number.
+Seite {} gibt es nicht (1–{}).	There is no page {} (1–{}).
+Ausgewählte Seiten als PDF …	Selected pages as PDF …
+Setzen	Set
+Lesezeichen entfernen	Remove bookmark
