@@ -606,6 +606,61 @@ mod tests {
         );
     }
 
+    /// User report 2026-11-24: a comment on PDF text opened from its card beside the page could not be saved after
+    /// changing its color ("Dieser Kommentar hat sich geändert"): the card's copy has a moved position.
+    #[test]
+    fn a_text_comment_opened_from_its_card_saves_a_new_color() {
+        use super::super::test_util::pen;
+        use crate::pen::Phase;
+        let (mut ed, ctx) = script();
+        ed.comment_margin(true);
+        assert!(ed.select_pdf_text_between((62.0, 117.0), (140.0, 117.0)));
+        ed.toggle_comment_tool();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.set_open_comment_text("Begriff");
+        ed.finish_open_comment().unwrap();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        // Clicks like a user, with the pen (Windows reports it as a mouse as well).
+        let click = |ed: &mut Editor, pos| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame_with(ed, &ctx, vec![egui::Event::PointerMoved(pos)], vec![]);
+            frame_with(ed, &ctx, vec![button(true)], vec![pen(Phase::Down, pos)]);
+            frame_with(ed, &ctx, vec![button(false)], vec![pen(Phase::Up, pos)]);
+            frame_with(ed, &ctx, vec![], vec![]);
+        };
+        let card = ed
+            .card_rects
+            .first()
+            .expect("a card beside the page")
+            .center();
+        click(&mut ed, card);
+        assert!(ed.comment.is_some(), "the card opens its comment");
+        let at = |name: &str| super::super::comments::PROBE.with(|p| p.borrow()[name].center());
+        click(&mut ed, at("color"));
+        click(&mut ed, at("palette E53935"));
+        click(&mut ed, at("done"));
+        assert!(ed.comment.is_none(), "Fertig closes the sheet");
+        assert_eq!(ed.pending_toast, None);
+        let comments: Vec<_> = ed
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Comment(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(comments.as_slice(), [c] if c.col.map(|c| c as u32 & 0xFF_FFFF) == Some(0xE53935)),
+            "{comments:?}"
+        );
+    }
+
     #[test]
     fn ctrl_alt_m_comments_the_selection_or_places_a_new_comment() {
         let (mut ed, ctx) = script();

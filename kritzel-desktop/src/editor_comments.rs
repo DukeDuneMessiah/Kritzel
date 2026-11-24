@@ -32,6 +32,18 @@ pub(super) struct CommentDraft {
     done: bool,
 }
 
+// Screen rectangles of the sheet's controls in the last frame (tests click them like a user).
+#[cfg(test)]
+thread_local! {
+    pub(super) static PROBE: std::cell::RefCell<HashMap<String, Rect>> = Default::default();
+}
+
+#[inline]
+fn probe(_name: impl FnOnce() -> String, _rect: Rect) {
+    #[cfg(test)]
+    PROBE.with(|p| p.borrow_mut().insert(_name(), _rect));
+}
+
 /// Removes a plain Enter press (no Shift, Ctrl, Alt) from this frame's input; `true` if there was one.
 fn take_plain_enter(input: &mut egui::InputState) -> bool {
     let before = input.events.len();
@@ -961,6 +973,7 @@ impl Editor {
                                     .min_size(vec2(button, button)),
                                 )
                                 .on_hover_text(crate::i18n::t("Farbe"));
+                            probe(|| "color".into(), color.rect);
                             egui::Popup::menu(&color)
                                 .app_menu()
                                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -1026,6 +1039,7 @@ impl Editor {
                                             );
                                         }
                                         ui.painter().circle_filled(r.center(), 11.0, col);
+                                        probe(|| format!("palette {rgb:06X}"), r);
                                         if resp.clicked() {
                                             draft.color = col;
                                         }
@@ -1108,6 +1122,7 @@ impl Editor {
                                         .corner_radius(CornerRadius::same(18))
                                         .min_size(vec2(72.0, button)),
                                     );
+                                    probe(|| "done".into(), done.rect);
                                     if done.clicked() {
                                         result = Some(Finish::Save);
                                     }
@@ -1348,6 +1363,56 @@ mod tests {
         frame_with(&mut ed, &ctx, vec![], vec![]);
         frame_with(&mut ed, &ctx, vec![], vec![]);
         (ed, ctx)
+    }
+
+    #[test]
+    fn a_color_picked_by_clicks_is_saved_in_every_tool() {
+        for (i, tool) in [Tool::Pen("BALLPOINT"), Tool::Text, Tool::Lasso, Tool::Hand]
+            .into_iter()
+            .enumerate()
+        {
+            let mut ed = editor_with(
+                serde_json::json!([{"t":"c","id":"note","x":120,"y":140,"n":1,"text":"Alt"}]),
+                tool,
+            );
+            let ctx = egui::Context::default();
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            assert!(ed.open_comment_at(120.0, 140.0));
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            let at = |name: &str| PROBE.with(|p| p.borrow()[name].center());
+            let click = |ed: &mut Editor, pos| {
+                let button = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                frame_with(ed, &ctx, vec![egui::Event::PointerMoved(pos)], vec![]);
+                frame_with(ed, &ctx, vec![button(true)], vec![]);
+                frame_with(ed, &ctx, vec![button(false)], vec![]);
+                frame_with(ed, &ctx, vec![], vec![]);
+            };
+            click(&mut ed, at("color"));
+            click(&mut ed, at("palette E53935"));
+            assert!(ed.comment.is_some(), "tool {i}");
+            assert_eq!(
+                ed.comment.as_ref().unwrap().color,
+                Color32::from_rgb(0xE5, 0x39, 0x35),
+                "tool {i}"
+            );
+            click(&mut ed, at("done"));
+            assert!(ed.comment.is_none(), "tool {i}");
+            let col = match ed.elements() {
+                [Element::Comment(c)] => c.col,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(
+                col.map(|c| c as u32 & 0xFF_FFFF),
+                Some(0xE53935),
+                "tool {i}"
+            );
+        }
     }
 
     #[test]

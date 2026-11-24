@@ -178,7 +178,15 @@ impl Editor {
                 if index != self.page {
                     self.go_aligned(index, super::scroll::Align::Keep);
                 }
-                self.open_comment(c, true);
+                // The card's copy has its position moved to the end of the highlight (anchored comments): open the
+                // comment as it is on the page, or saving reports it as changed (user report 2026-11-24).
+                let on_page = self.elements().iter().find_map(|e| match e {
+                    Element::Comment(p) if p.id == c.id => Some(p.clone()),
+                    _ => None,
+                });
+                if let Some(c) = on_page {
+                    self.open_comment(c, true);
+                }
             }
             Some((index, page_view, CardEvent::Drop(c, at))) => {
                 // Which half of the page the card was dropped on (the window's on the endless canvas).
