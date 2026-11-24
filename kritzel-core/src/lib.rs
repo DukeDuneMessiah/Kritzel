@@ -65,6 +65,8 @@ pub mod pdf_ink;
 #[cfg(feature = "pdf")]
 pub mod pdf_nav;
 #[cfg(feature = "pdf")]
+pub mod pdf_notes;
+#[cfg(feature = "pdf")]
 pub mod pdf_overlay;
 pub mod pdf_select;
 pub mod pen_presets;

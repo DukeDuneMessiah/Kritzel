@@ -275,11 +275,23 @@ pub fn pdf_notebook(
         return Err("Ungültige Heftkennung.".into());
     }
     let crate::pdf_ink::TakenOver { pdf, pages } = crate::pdf_ink::take_over(bytes)?;
+    // Sticky notes and highlights with a note become comments ([`crate::pdf_notes`]).
+    let crate::pdf_notes::TakenNotes { pdf, pages: notes } = crate::pdf_notes::take_over(pdf)?;
     let pdf = std::sync::Arc::new(pdf);
     let sizes = crate::pdf::page_sizes(pdf.clone())?;
     let pdf = std::sync::Arc::unwrap_or_clone(pdf);
+    let comments = |file: &mut KritzelFile, index: usize, page_id: &str| {
+        if let (Some(page), Some(list)) = (file.pages.get_mut(page_id), notes.get(index)) {
+            page.elements
+                .extend(list.iter().cloned().map(Element::Comment));
+        }
+    };
     if is_canvas_export(&sizes) {
-        return canvas_notebook(id, title, now, pdf, pages);
+        let mut file = canvas_notebook(id, title, now, pdf, pages)?;
+        if let Some(page) = file.meta.pages.first().map(|p| p.id.clone()) {
+            comments(&mut file, 0, &page);
+        }
+        return Ok(file);
     }
     let mut file = pdf_background_notebook(id, title, now, pdf)?;
     for (index, strokes) in pages.into_iter().enumerate() {
@@ -287,6 +299,9 @@ pub fn pdf_notebook(
             page.elements
                 .extend(strokes.into_iter().map(Element::Stroke));
         }
+    }
+    for index in 0..sizes.len() {
+        comments(&mut file, index, &format!("p{index}"));
     }
     Ok(file)
 }

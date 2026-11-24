@@ -860,12 +860,17 @@ mod tests {
         };
         assert_eq!(file.meta.title, "Aufgabe");
         let elements = &file.pages["p0"].elements;
-        assert_eq!(elements.len(), 10);
+        // Ten strokes, plus the sample's sticky note as a comment (`pdf_notes`).
+        assert_eq!(elements.len(), 11);
         assert!(
-            elements
+            elements[..10]
                 .iter()
                 .all(|e| matches!(e, kritzel_core::model::Element::Stroke(_)))
         );
+        assert!(matches!(
+            &elements[10],
+            kritzel_core::model::Element::Comment(_)
+        ));
     }
 
     /// Example notebook `claude/beispiele/pdf-handschrift/`: the synthetic export and the notebook the import makes
@@ -898,6 +903,32 @@ mod tests {
         .unwrap();
         assert!(kritzel_core::endless::single_canvas(&file.meta));
         host::save_notebook(&file, &dir.join("Beispiel Unendliche Fläche.kritzel")).unwrap();
+    }
+
+    /// Example notebook `claude/beispiele/pdf-kommentare/`: a PDF with notes as Acrobat writes them and the notebook
+    /// the import makes of it. `cargo test -p kritzel-desktop --lib example_notebook_pdf_comments -- --ignored`
+    #[test]
+    #[ignore]
+    fn example_notebook_pdf_comments() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/pdf-kommentare");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = kritzel_core::pdf_notes::sample_pdf();
+        std::fs::write(dir.join("Beispiel PDF mit Notizen.pdf"), &pdf).unwrap();
+        let file = kritzel_core::assets::pdf_notebook(
+            "beispiel-pdf-kommentare".into(),
+            "Beispiel PDF-Kommentare".into(),
+            now_ms(),
+            pdf,
+        )
+        .unwrap();
+        let comments = file.pages["p0"]
+            .elements
+            .iter()
+            .filter(|e| matches!(e, kritzel_core::model::Element::Comment(_)))
+            .count();
+        assert_eq!(comments, 2);
+        host::save_notebook(&file, &dir.join("Beispiel PDF-Kommentare.kritzel")).unwrap();
     }
 
     #[test]

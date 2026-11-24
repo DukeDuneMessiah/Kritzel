@@ -265,11 +265,15 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   color menu can give the chosen color a name (e.g. orange = "Frage"), for all notebooks. Named colors come first in
   the menu, margin cards show the name next to the number, the overview's color chips carry it. Stored once the sheet
   closes. Comment text was already part of the notebook search (`search::TextKind::Comment`).
+- **PDF notes <-> comments** (core `pdf_notes.rs`): importing a PDF turns sticky notes (`/Text`, replies appended) and
+  highlights/underlines that carry a note into Kritzel comments (the latter anchored to the marked text); they leave
+  the background PDF like converted ink. Markup without a note and free text boxes stay as they are; authors are not
+  taken over. Exports with "Kommentare" and saving into an opened PDF write every comment as a real PDF note
+  (`/Highlight` over anchored text, `/Text` at the marker), replaced on the next save instead of duplicated. The local
+  Goodnotes exports contain no notes, so their import is unchanged.
 - **Comments, next phases (agreed 2026-11-23):**
   4. Comment page: a real page attached to a page (`attachedTo`), A4/A5/…, shown next to it at the same zoom, not
      counted as its own page; optionally after its page in the PDF export.
-  7. Import PDF comments (sticky notes, FreeText from Goodnotes/Acrobat/Xodo exports) as Kritzel comments; export
-     comments as real PDF notes besides the comment pages.
 
 - **Links in PDFs work** (`editor_links.rs`, core `pdf_nav`): a finger tap (and the mouse or the hand tool where they do
   not draw) on a link inside the PDF jumps to the target page and to the spot on it (table of contents, named targets

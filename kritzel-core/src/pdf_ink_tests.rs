@@ -184,12 +184,16 @@ fn rotated_pages_put_the_strokes_where_the_pdf_shows_them() {
 fn pdf_notebook_gets_editable_strokes_and_a_clean_background() {
     let file = crate::assets::pdf_notebook("n1".into(), "Export".into(), 1, sample(0, "")).unwrap();
     let elements = &file.pages["p0"].elements;
-    assert_eq!(elements.len(), 4);
-    assert!(elements.iter().all(|e| matches!(e, Element::Stroke(_))));
+    assert_eq!(elements.len(), 5);
+    assert!(elements[..4]
+        .iter()
+        .all(|e| matches!(e, Element::Stroke(_))));
+    // The foreign sticky note became a comment (`pdf_notes`), the hidden ink stays.
+    assert!(matches!(&elements[4], Element::Comment(c) if c.text.as_deref() == Some("fremd")));
     let reopened = crate::KritzelFile::read(&file.write().unwrap()).unwrap();
-    assert_eq!(reopened.pages["p0"].elements.len(), 4);
+    assert_eq!(reopened.pages["p0"].elements.len(), 5);
     let background = reopened.entry("sources/pdf.pdf").unwrap();
-    assert_eq!(remaining_annots(background), ["6 R", "7 R"]);
+    assert_eq!(remaining_annots(background), ["6 R"]);
 }
 
 #[test]
@@ -333,7 +337,9 @@ fn a_canvas_export_becomes_an_endless_notebook_with_the_page_as_locked_backgroun
     assert_eq!(background.lk, Some(true));
     assert_eq!(background.extra["src"], "pdf");
     assert_eq!(background.extra["idx"], 0);
-    assert_eq!(elements.len(), 5);
+    // Plus the foreign sticky note as a comment.
+    assert_eq!(elements.len(), 6);
+    assert!(matches!(&elements[5], Element::Comment(_)));
     let Element::Stroke(pen) = &elements[1] else {
         panic!("stroke");
     };
@@ -341,10 +347,10 @@ fn a_canvas_export_becomes_an_endless_notebook_with_the_page_as_locked_backgroun
     assert_eq!(&pen.p[..2], &[20.0, 2220.0]);
     // The background PDF no longer draws the ink, and everything survives saving.
     let reopened = crate::KritzelFile::read(&file.write().unwrap()).unwrap();
-    assert_eq!(reopened.pages[&page.id].elements.len(), 5);
+    assert_eq!(reopened.pages[&page.id].elements.len(), 6);
     assert_eq!(
         remaining_annots(reopened.entry("sources/pdf.pdf").unwrap()),
-        ["6 R", "7 R"]
+        ["6 R"]
     );
     assert!(reopened.entry("endless.json").is_some());
 }

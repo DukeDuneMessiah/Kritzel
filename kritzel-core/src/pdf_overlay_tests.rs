@@ -589,3 +589,58 @@ fn text_wrapping_uses_helvetica_widths() {
         "zu langes Wort steht allein"
     );
 }
+
+#[test]
+fn comments_go_out_as_pdf_notes_and_come_back_as_comments() {
+    let mut file = paper_notebook("BLANK", None);
+    add(
+        &mut file,
+        "a",
+        serde_json::json!({"t":"c","id":"c1","x":150,"y":40,"n":1,"col":-1754827,"text":"Hinweis"}),
+    );
+    add(
+        &mut file,
+        "a",
+        serde_json::json!({"t":"c","id":"c2","x":60,"y":100,"n":2,"text":"Begriff","anchor":{"k":"area","r":[[20,90,60,104]]}}),
+    );
+    // Empty marker: no note.
+    add(
+        &mut file,
+        "a",
+        serde_json::json!({"t":"c","id":"c3","x":10,"y":10,"n":3}),
+    );
+    let options = VectorOptions {
+        comments: true,
+        ..Default::default()
+    };
+    let pdf = export_vector_with(&file, &options).unwrap();
+    let notes = crate::pdf_notes::read(&pdf).unwrap();
+    let texts: Vec<&str> = notes[0].iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(texts, ["Hinweis", "Begriff"]);
+    assert_eq!(notes[0][0].at, [150.0, 40.0]);
+    assert_eq!(notes[0][0].color, Some(0xE53935));
+    assert_eq!(notes[0][1].rects, [[20.0, 90.0, 60.0, 104.0]]);
+    // Without the option no notes.
+    let plain = export_vector(&file).unwrap();
+    assert!(crate::pdf_notes::read(&plain).unwrap()[0].is_empty());
+}
+
+#[test]
+fn saving_into_a_pdf_twice_keeps_one_note_per_comment() {
+    let original = simple_pdf(0, false);
+    let mut file = notebook(&original);
+    add(
+        &mut file,
+        "p0",
+        serde_json::json!({"t":"c","id":"c1","x":50,"y":60,"n":1,"text":"Frage"}),
+    );
+    let once = save(&original, &file).unwrap();
+    let twice = save(&once, &file).unwrap();
+    for pdf in [&once, &twice] {
+        let notes = crate::pdf_notes::read(pdf).unwrap();
+        // The PDF's own note stays, Kritzel's is replaced, not added again.
+        let texts: Vec<&str> = notes[0].iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(texts, ["fremd (x)", "Frage"]);
+        assert_eq!(notes[0][1].at, [50.0, 60.0]);
+    }
+}

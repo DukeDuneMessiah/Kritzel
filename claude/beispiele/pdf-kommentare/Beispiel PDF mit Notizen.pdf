@@ -1,0 +1,56 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>
+endobj
+4 0 obj
+<< /Length 146 >>
+stream
+BT /F1 20 Tf 60 770 Td (Kapitel 2: Fourier-Reihen) Tj ET BT /F1 12 Tf 60 740 Td (Jede periodische Funktion laesst sich als Summe schreiben.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Text /Rect [500 700 520 720] /F 4 /T (Jemand) /C [1 0.8 0] /Contents <FEFF0057006F0068006500720020006B006F006D006D007400200064006900650020004B006F006E007300740061006E0074006500200061003F00200046006C00E40063006800650021> /Popup 7 0 R >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Popup /Rect [520 600 700 720] /Parent 6 0 R >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Text /Rect [500 700 520 720] /F 4 /IRT 6 0 R /Contents (Siehe Satz 2.3) >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [58 766 160 790] /F 4 /C [0.2 0.6 1] /QuadPoints [58 790 160 790 58 766 160 766] /Contents (Wichtig fuer die Pruefung) >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [58 736 200 752] /F 4 /C [1 1 0] /QuadPoints [58 752 200 752 58 736 200 736] >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /FreeText /Rect [60 600 300 640] /F 4 /Contents (Textfeld) /DA (/Helv 12 Tf 0 g) >>
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000289 00000 n 
+0000000486 00000 n 
+0000000583 00000 n 
+0000000860 00000 n 
+0000000948 00000 n 
+0000001064 00000 n 
+0000001243 00000 n 
+0000001381 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+1506
+%%EOF

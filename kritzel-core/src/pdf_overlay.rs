@@ -24,7 +24,7 @@ use std::sync::Arc;
 pub const SOURCE: &str = "pdf";
 /// Start of Kritzel's update; before it is the file without the Kritzel layer.
 const MARKER: &[u8] = b"\n%KritzelOverlay 1\n";
-const OVERLAY_KEY: &[u8] = b"KritzelOverlay";
+pub(crate) const OVERLAY_KEY: &[u8] = b"KritzelOverlay";
 const DOC_KEY: &[u8] = b"KritzelDoc";
 
 /// Opens a PDF for annotating. Returns a notebook with all PDF pages. If Kritzel has already annotated the file,
@@ -92,6 +92,18 @@ pub fn save(current: &[u8], file: &KritzelFile) -> Result<Vec<u8>, String> {
             continue;
         }
         let overlay = overlays.entry(index).or_default();
+        // Comments as real PDF notes, so other readers show them too.
+        let to_user = info.to_user;
+        overlay.notes = crate::pdf_notes::note_dicts(
+            elements,
+            |x, y| {
+                (
+                    to_user[0] * x + to_user[2] * y + to_user[4],
+                    to_user[1] * x + to_user[3] * y + to_user[5],
+                )
+            },
+            Some((info.id.0 as u32, info.id.1 as u16)),
+        );
         let before = overlay.content.len();
         overlay.content.push_str("q ");
         matrix(&mut overlay.content, info.to_user);
@@ -106,7 +118,7 @@ pub fn save(current: &[u8], file: &KritzelFile) -> Result<Vec<u8>, String> {
             overlay.content.push_str("Q\n");
         }
     }
-    overlays.retain(|_, o| !o.content.is_empty());
+    overlays.retain(|_, o| !o.content.is_empty() || !o.notes.is_empty());
     let payload = if has_content(file) {
         Some(file.write_without(&format!("sources/{SOURCE}.pdf"))?)
     } else {
@@ -780,8 +792,23 @@ pub fn export_mixed(
                     None,
                     &stream("", content.as_bytes()),
                 );
+                // One image for the whole page (PDF backgrounds): the comments as PDF notes on it.
+                let notes = match (options.comments, images.len(), file.pages.get(&page.id)) {
+                    (true, 1, Some(content))
+                        if page.endless != Some(true) && page.w > 0.0 && page.h > 0.0 =>
+                    {
+                        let (sx, sy) = (w / page.w, h / page.h);
+                        crate::pdf_notes::note_dicts(
+                            &content.elements,
+                            |x, y| (x * sx, h - y * sy),
+                            None,
+                        )
+                    }
+                    _ => Vec::new(),
+                };
+                let annots = note_refs(&mut out, &mut offsets, &put, &notes);
                 let page_obj = format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Contents {content_id} 0 R >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Contents {content_id} 0 R{annots} >>",
                     fmt(w),
                     fmt(h)
                 );
@@ -830,8 +857,16 @@ pub fn export_mixed(
             &stream("/Filter /FlateDecode", &deflate(o.content.as_bytes())),
         );
         let resources = resources_dict(&o, &xobjects);
+        let notes = match (options.comments, file.pages.get(&page.id)) {
+            (true, Some(content)) => {
+                let h = page.h;
+                crate::pdf_notes::note_dicts(&content.elements, |x, y| (x, h - y), None)
+            }
+            _ => Vec::new(),
+        };
+        let annots = note_refs(&mut out, &mut offsets, &put, &notes);
         let page_obj = format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources {resources} /Contents {content_id} 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources {resources} /Contents {content_id} 0 R{annots} >>",
             fmt(page.w),
             fmt(page.h)
         );
@@ -904,6 +939,23 @@ pub fn export_mixed(
     );
     out.extend_from_slice(table.as_bytes());
     Ok(out)
+}
+
+/// Writes the note dictionaries as objects and returns the page's ` /Annots [...]` entry (empty without notes).
+fn note_refs(
+    out: &mut Vec<u8>,
+    offsets: &mut Vec<usize>,
+    put: &impl Fn(&mut Vec<u8>, &mut Vec<usize>, Option<usize>, &[u8]) -> usize,
+    notes: &[String],
+) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    let refs: Vec<String> = notes
+        .iter()
+        .map(|n| format!("{} 0 R", put(out, offsets, None, n.as_bytes())))
+        .collect();
+    format!(" /Annots [{}]", refs.join(" "))
 }
 
 /// Export onto the original PDF: if the notebook is exactly one PDF (all pages from the source `pdf`, complete and in
@@ -1206,6 +1258,8 @@ fn trailer(bytes: &[u8]) -> Result<Trailer, String> {
 #[derive(Default)]
 struct Overlay {
     content: String,
+    /// PDF notes for the page's comments (`pdf_notes::note_dicts`), written as annotations of their own.
+    notes: Vec<String>,
     /// Transparenzstufen in Tausendsteln.
     alphas: Vec<u32>,
     fonts: [bool; 4],
@@ -1266,7 +1320,7 @@ fn update(
             .filter(|a| !a.ours)
             .map(|a| a.text.clone())
             .collect();
-        if let Some(overlay) = overlay {
+        if let Some(overlay) = overlay.filter(|o| !o.content.is_empty()) {
             let annot_id = alloc();
             let form_id = alloc();
             let mut xobjects = String::new();
@@ -1306,6 +1360,11 @@ fn update(
                 .as_bytes(),
             );
             annots.push(format!("{annot_id} 0 R").into_bytes());
+        }
+        for note in overlay.map_or(&[][..], |o| &o.notes[..]) {
+            let note_id = alloc();
+            object(&mut out, (note_id, 0), note.as_bytes());
+            annots.push(format!("{note_id} 0 R").into_bytes());
         }
         let mut add = Vec::new();
         if !annots.is_empty() {

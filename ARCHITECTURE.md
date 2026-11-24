@@ -43,7 +43,9 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
   Kritzel subfolder, and the menu of a directly opened PDF saves it together with the notes as a notebook. In the browser,
   which has no file paths, import is the way. **Importing** a PDF as a notebook (`assets::pdf_notebook`) turns handwriting
   stored as `/Ink` annotations (editable Goodnotes export, Acrobat, PDFium) into editable strokes and drops exactly those
-  annotations from the background PDF in an appended update (`pdf_ink`), so nothing is drawn twice. A single page far
+  annotations from the background PDF in an appended update (`pdf_ink`), so nothing is drawn twice. Sticky notes and
+  highlights with a note become comments the same way (`pdf_notes`), which also writes comments back out as PDF notes
+  on export and when saving into an opened PDF. A single page far
   larger than A3 without a paper format (Goodnotes "Infinite Space") becomes an endless notebook instead. Opening a PDF directly
   leaves its annotations untouched.
 - **File names.** In linked subject storage locations, notebooks are named after their title (`library::notebook_file_name`,
