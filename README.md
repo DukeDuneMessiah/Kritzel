@@ -165,10 +165,15 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 - Insert tasks from an exercise sheet, clip parts of PDFs, extract PDF text.
 - Screen clip from any other program (lecture slides in the browser, a video …) straight into the notebook — also on a pen
   button.
-- Bookmarks, search, tab groups per subject, notebooks as tabs that you sort by dragging.
+- Bookmarks and the PDF's table of contents in the page sidebar, search, tab groups per subject, notebooks as tabs that
+  you sort by dragging.
+- Pages handled like files in an explorer: select several, then change their background or paper color, export, move
+  them to a new notebook or delete them at once.
 
 **Files**
 - Notes on a PDF are written into the same file as an incremental update; untouched PDFs stay byte for byte unchanged.
+- PDF export as vector or image: all pages, odd or even ones, or ranges like on a printer (`1-4, 6-8, 12`), with or
+  without comments, templates and comment pages.
 - Subjects as folders on your disk (e.g. `Math/`), with the notebooks in a subfolder next to your PDFs.
 
 ## Get Kritzel

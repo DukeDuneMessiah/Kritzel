@@ -293,6 +293,35 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Bug: a starred pen jumped back after dragging it with pen or finger.** The pen release ends the pointer in the same
   frame; the drop now uses the gap the marker showed last.
 
+## User wishes of 2026-11-24 (classic view)
+
+- **Page sidebar as the place for everything about pages** (`editor_page_panel.rs`): selecting like in a file manager
+  (click opens, Ctrl+click adds, Shift+click selects a range; on touch, hold a preview and "Auswählen"), selected pages
+  tinted with a check mark. One page menu for the selection (right-click, holding still, or "⋯" in the bar header): new
+  page above/below, page from template, PDF pages, duplicate, background ("Ausgewählte Seiten" in the background dialog),
+  paper color as swatches, comment page, bookmark, move up/down, select, as a new notebook, export as PDF, delete
+  (several pages with a confirmation, one undo step). The page items left the ⋯ menu. A second tab "Inhalt" shows own
+  bookmarks and the PDF's table of contents (read only when opened); while it is open the bar is up to 280 points wide.
+  The overview fills the whole window, with the same selection and menu.
+- **"Modi" and "Ansicht"** (`editor_modes.rs`): one header button with a badge replaces the four mode buttons (shape on
+  hold, math mode, magnet, "Nur der Stift zeichnet"); "Ansicht" switches the page sidebar and the saved pens.
+- **Bug: with "Nur der Stift zeichnet" off, the mouse did not draw on PDF pages** (it selected PDF text instead); it now
+  only selects text when only the pen draws.
+- **Zoom at the bottom right** (`editor_zoom.rs`): − / percentage / + / fit next to the page numbers; the percentage
+  opens presets (50–300 %), "Seite einpassen" and a field for an own value. The settings gear is back in the classic
+  header.
+- **Search as a card** (`editor_search.rs`): top right in the menu style, hits with page badge, kind and excerpt; a hit
+  jumps and keeps the card open, Esc closes it. Only the card blocks the pen, not the whole page.
+- **New look for the old menus and dialogs**: the ⋯ menu (rows, outline icons, as wide as its longest entry), the
+  bookmark dialog and both delete confirmations (`material::card`, `card_title`, `card_buttons`: surface and border of
+  the menus).
+- **PDF export of chosen pages** (`export_dialog.rs`, core `pdf_export::parse_page_ranges`): "Welche Seiten" offers
+  Alle, Aktuelle, Ungerade, Gerade and Bereich; Bereich is typed like in a printer dialog ("1-4, 6-8, 12", "5-", "-3")
+  with an error under the field. "Als PDF exportieren …" in the page menu opens the dialog with the chosen pages as
+  Bereich. Page numbers count as shown (comment pages belong to their page).
+- **Still open:** other menus that may still look old (share, right-click on a tool, "+" menu) — waiting for the
+  user's list.
+
 ## Corrections and limits from the feedback
 
 - Early suggestions with horizontal pen scrolling or restoring old shape styles are obsolete.
