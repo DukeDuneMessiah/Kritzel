@@ -25,6 +25,13 @@ The APK is built without Gradle (Android SDK/NDK required; javac → d8 → `cla
 takes long (about two hours on a laptop), incremental builds about six minutes in release. `kritzel-desktop` also checks for
 `aarch64-linux-android` and `x86_64-linux-android` with `cargo check`.
 
+## Lifecycle
+
+The activity handles all configuration changes itself (`configChanges` in the manifest, including attaching a keyboard,
+language and font size), so it is not recreated for them. When Android destroys the activity anyway, the vendored winit
+leaves the event loop (`KRITZEL_PATCH`), the app saves, and `android_main` ends the process; the next start is a fresh
+process. winit cannot run a second event loop in the same process.
+
 ## What works
 
 - egui/wgpu runs on the device (tested on a Lenovo tablet), pressure arrives, pen latency subjectively good.

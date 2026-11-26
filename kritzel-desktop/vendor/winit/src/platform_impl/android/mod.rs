@@ -319,9 +319,10 @@ impl<T: 'static> EventLoop<T> {
                     warn!("TODO: forward onStop notification to application");
                 },
                 MainEvent::Destroy => {
-                    // XXX: maybe exit mainloop to drop things before being
-                    // killed by the OS?
-                    warn!("TODO: forward onDestroy notification to application");
+                    // KRITZEL_PATCH: leave the event loop. The Java main thread waits in `onDestroy` until
+                    // `android_main` returns; ignoring this froze the app ("not responding"). Leaving also
+                    // lets the application save (`LoopExiting`).
+                    self.window_target.p.exit();
                 },
                 MainEvent::InsetsChanged { .. } => {
                     // XXX: how to forward this state to applications?
