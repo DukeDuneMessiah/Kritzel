@@ -32,6 +32,29 @@ fn frame(
     action
 }
 
+/// User report 2026-11-26: "+" of the favorites bar did nothing, because the current pen usually is a favorite
+/// already. It now opens the "new pen" window; a changed pen goes into the set.
+#[test]
+fn the_favorites_plus_always_leads_to_a_new_pen() {
+    let ctx = context();
+    let mut ed = editor_pages(1, Tool::Pen("FOUNTAIN"));
+    ed.sync_favorites(&kritzel_core::settings::Settings::default());
+    ed.apply_preset(ed.presets[0].clone());
+    let count = ed.presets.len();
+    let anchor = Rect::from_min_size(pos2(40., 500.), vec2(44., 42.));
+    ed.add_favorite(anchor);
+    assert_eq!(ed.presets.len(), count);
+    // The window is drawn in the classic view, on a low tablet-sized screen too.
+    for _ in 0..3 {
+        frame(&mut ed, &ctx, 1000., vec![]);
+    }
+    assert!(ed.pen_window_open());
+    // A pen that is not in the set yet is still saved with one tap.
+    ed.pen_w = 3.3;
+    ed.add_favorite(anchor);
+    assert_eq!(ed.presets.len(), count + 1);
+}
+
 fn sample(phase: Phase, x: f32, y: f32) -> Sample {
     Sample {
         time_ms: None,

@@ -41,7 +41,9 @@ impl Editor {
         self.preset_source = s.preset_json().into();
         self.set_count = s.pen_set_count();
         self.set_summaries = s.pen_set_summaries().unwrap_or_default();
-        match s.favorite_set(index) {
+        let loaded = s.favorite_set(index);
+        self.presets_damaged = loaded.is_err();
+        match loaded {
             Ok(presets) => self.presets = presets,
             Err(error) => {
                 self.presets.clear();
@@ -199,11 +201,7 @@ impl Editor {
     }
     pub(super) fn edit_presets(&mut self, command: pen_presets::Command) {
         // Damaged data is preserved; editing only after a valid load.
-        let check = Settings {
-            presets_json: self.preset_source.clone(),
-            ..Default::default()
-        };
-        if !self.preset_source.is_empty() && check.favorite_set(0).is_err() {
+        if self.presets_damaged {
             self.pending_toast =
                 Some("Beschädigtes Favoriten-Set: Originaldaten bleiben erhalten.".into());
             return;
@@ -263,6 +261,26 @@ mod tests {
         reopened.store_preferences(&mut settings).unwrap();
         assert_eq!(settings.presets1, "[]");
         assert_eq!(settings.favorite_set(0).unwrap().len(), 13);
+    }
+    /// User report 2026-11-26: with `penSets` (after any command of the sets menu) every change was refused as
+    /// "damaged favorite set", also for the second and third of the old sets.
+    #[test]
+    fn favorites_stay_editable_with_pen_sets() {
+        let mut settings = Settings::default();
+        settings
+            .pen_set_command(kritzel_core::pen_sets::Command::New("Eigene".into()))
+            .unwrap();
+        let set = settings.preset_set_index();
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        for width in [2.0, 3.0] {
+            ed.pen_w = width;
+            ed.edit_presets(pen_presets::Command::Add(ed.current_preset()));
+            assert!(ed.pending_toast.is_none(), "{:?}", ed.pending_toast);
+            assert!(ed.store_preferences(&mut settings).unwrap());
+            ed.sync_favorites(&settings);
+        }
+        assert_eq!(settings.favorite_set(set).unwrap().len(), 2);
     }
     #[test]
     fn corrupt_set_cannot_be_replaced_by_add_button() {

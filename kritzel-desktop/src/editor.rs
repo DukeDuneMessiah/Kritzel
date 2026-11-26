@@ -429,6 +429,8 @@ pub struct Editor {
     presets: Vec<kritzel_core::pen_presets::Preset>,
     preset_set: usize,
     preset_source: String,
+    /// The active favorite set could not be read: no editing, so the stored data stays.
+    presets_damaged: bool,
     presets_changed: bool,
     /// Pen sets (`kritzel_core::pen_sets`): count, summaries for the menu (name, count, colors), open menu at the
     /// star, dialog (rename, delete) and the command that `store_preferences` executes.
@@ -908,6 +910,7 @@ impl Editor {
             presets: kritzel_core::pen_presets::defaults(),
             preset_set: 0,
             preset_source: String::new(),
+            presets_damaged: false,
             presets_changed: false,
             set_count: 3,
             set_summaries: vec![],
@@ -1806,6 +1809,10 @@ impl Editor {
         }
         if self.width_menu {
             self.width_popup(ui, th, icons);
+        }
+        // Classic view: the ribbon and the full view bar show this window themselves.
+        if !self.one_note_layout && !self.full_view {
+            self.classic_pen_props(ui, th);
         }
         if let Some(action) = self.media_dialogs(ui, th) {
             act = Some(action);
@@ -3258,9 +3265,7 @@ impl Editor {
             .on_hover_text(crate::i18n::t("Aktuellen Stift speichern"))
             .clicked()
         {
-            self.edit_presets(kritzel_core::pen_presets::Command::Add(
-                self.current_preset(),
-            ));
+            self.add_favorite(add);
         }
     }
 
