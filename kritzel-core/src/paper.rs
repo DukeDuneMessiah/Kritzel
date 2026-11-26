@@ -438,6 +438,37 @@ impl Mark {
     }
 }
 
+/// Lattice on which the pattern's crossings or dots lie: `(step, [x, y] of one of them)` in page points, so that
+/// snapping hits exactly what is drawn. `None` for templates without a square lattice (blank, ruled, isometric,
+/// music). Graph paper: its 5 mm lines.
+pub fn snap_lattice(tpl: &str, w_pt: f64, h_pt: f64, sp_pt: f64) -> Option<(f64, [f64; 2])> {
+    match tpl {
+        // Older templates, drawn by the UI from the page origin with the spacing in points (default 20).
+        "GRID" | "DOTS" => {
+            let step = if sp_pt.is_finite() && sp_pt > 0.0 {
+                sp_pt.max(2.0)
+            } else {
+                20.0
+            };
+            Some((step, [0.0, 0.0]))
+        }
+        "SQUARED" | "DOTTED" | "GRAPH_MM" => {
+            let (step, line_step, margin) = if tpl == "GRAPH_MM" {
+                (5.0, 10.0, 8.0)
+            } else {
+                let s = spacing_mm(tpl, sp_pt, w_pt, h_pt)?;
+                (s, s, 5.0)
+            };
+            let first = |length: f64| grid(length / PT_PER_MM, line_step, margin).first().copied();
+            Some((
+                step * PT_PER_MM,
+                [first(w_pt)? * PT_PER_MM, first(h_pt)? * PT_PER_MM],
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Dot radius for a dot spacing (any unit). User request, 2026-11-12, after GoodNotes: small, soft,
 /// light gray dots that do not disturb while writing. The diameter is 4.4 % of the spacing (5 mm → 0.22 mm), the color
 /// the paper's light line color. The generator draws larger, darker dots (0.35 mm, role "major"); the

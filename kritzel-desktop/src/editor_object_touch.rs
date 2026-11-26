@@ -109,7 +109,7 @@ impl Editor {
     fn begin_move_snap(&mut self, targets: &HashSet<String>) {
         let ids: Vec<String> = targets.iter().cloned().collect();
         self.move_scene = self.snap_enabled.then(|| {
-            kritzel_core::snap::Scene::for_move(self.elements(), &ids).with_grid(self.snap_grid)
+            self.with_snap_grid(kritzel_core::snap::Scene::for_move(self.elements(), &ids))
         });
         self.snap_hint = None;
     }
@@ -225,7 +225,7 @@ impl Editor {
         };
         self.shape_scene = self
             .snap_enabled
-            .then(|| kritzel_core::snap::Scene::new(self.elements()).with_grid(self.snap_grid));
+            .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
         let shape = self.selected_touch_shape().expect("Form").clone();
         self.shape_touch = Some(ShapeTouch {
             base: shape.clone(),

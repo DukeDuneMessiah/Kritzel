@@ -43,6 +43,13 @@ impl CardinalSnap {
     }
 }
 
+/// Value of the grid setting (`snapGrid`) that means "as drawn on the paper". Negative, so older versions read it
+/// as "off".
+pub const GRID_LIKE_PAPER: f64 = -1.0;
+
+/// Snap positions per paper square along each axis with [`GRID_LIKE_PAPER`]: quarters.
+const PAPER_PARTS: f64 = 4.0;
+
 fn line(k: &str) -> bool {
     matches!(k, "LINE" | "ARROW" | "DOUBLE_ARROW")
 }
@@ -262,6 +269,8 @@ pub struct Scene {
     moving: Option<MoveInfo>,
     /// Grid size in page points, 0 = no grid.
     grid: f64,
+    /// A point the grid runs through (paper patterns that do not start at the page corner).
+    grid_origin: [f64; 2],
     /// Width and height of the other shapes with frames (for equal sizes).
     sizes: Vec<(String, f64, f64)>,
     /// Gaps between the other objects in x and y direction (for equal spacing when moving).
@@ -383,6 +392,7 @@ impl Scene {
             boxes: Vec::new(),
             moving: None,
             grid: 0.0,
+            grid_origin: [0.0, 0.0],
             gaps_x: Vec::new(),
             gaps_y: Vec::new(),
         }
@@ -399,15 +409,30 @@ impl Scene {
         self
     }
 
-    fn grid_value(&self, v: f64) -> Option<f64> {
-        (self.grid > 0.).then(|| (v / self.grid).round() * self.grid)
+    /// The grid chosen in the settings: a step in page points, or [`GRID_LIKE_PAPER`] for the quarters of the
+    /// squares (so also halves and full lines) of the page template (`paper`: `paper::snap_lattice`, `None` = template without a square pattern, no grid).
+    pub fn with_setting(mut self, grid: f64, paper: Option<(f64, [f64; 2])>) -> Self {
+        if grid != GRID_LIKE_PAPER {
+            return self.with_grid(grid);
+        }
+        let Some((step, origin)) = paper else {
+            return self.with_grid(0.);
+        };
+        self.grid_origin = origin;
+        self.with_grid(step / PAPER_PARTS)
+    }
+
+    /// Nearest grid value along `axis` (0 = x, 1 = y).
+    fn grid_value(&self, axis: usize, v: f64) -> Option<f64> {
+        let origin = self.grid_origin[axis];
+        (self.grid > 0.).then(|| ((v - origin) / self.grid).round() * self.grid + origin)
     }
 
     /// Puts a point on the grid (unchanged without a grid).
     pub fn grid_point(&self, x: f64, y: f64) -> (f64, f64) {
         (
-            self.grid_value(x).unwrap_or(x),
-            self.grid_value(y).unwrap_or(y),
+            self.grid_value(0, x).unwrap_or(x),
+            self.grid_value(1, y).unwrap_or(y),
         )
     }
 
@@ -457,7 +482,7 @@ impl Scene {
             let sign = if value >= fixed { 1. } else { -1. };
             return (Some(fixed + sign * extent), None);
         }
-        (self.grid_value(value), None)
+        (self.grid_value(axis, value), None)
     }
 
     /// Scene for moving the objects `moving`: targets are all other objects (connection points and frames,
@@ -547,7 +572,16 @@ impl Scene {
             );
         let sx = nearest_value([b.l + dx, cx + dx, b.r + dx], x_targets, near);
         let sy = nearest_value([b.t + dy, cy + dy, b.b + dy], y_targets, near);
-        // Where no edge snaps: the same gap as between other objects, otherwise the grid (left/top edge).
+        // Where no edge snaps: the same gap as between other objects, otherwise the grid. On the grid lies the
+        // leftmost (then topmost) connection point, so that wires stay on the lines; without connection points the
+        // left/top edge of the frame (which includes half the stroke width).
+        let (gx, gy) = info
+            .anchors
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .min_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])))
+            .map_or((b.l, b.t), |p| (p[0], p[1]));
         let moved = crate::geom::Bounds {
             l: b.l + dx,
             t: b.t + dy,
@@ -556,11 +590,11 @@ impl Scene {
         };
         let adjust_x = sx.map(|v| v.0).or_else(|| {
             self.spacing(0, moved, near)
-                .or_else(|| self.grid_value(moved.l).map(|g| g - moved.l))
+                .or_else(|| self.grid_value(0, gx + dx).map(|g| g - gx - dx))
         });
         let adjust_y = sy.map(|v| v.0).or_else(|| {
             self.spacing(1, moved, near)
-                .or_else(|| self.grid_value(moved.t).map(|g| g - moved.t))
+                .or_else(|| self.grid_value(1, gy + dy).map(|g| g - gy - dy))
         });
         if adjust_x.is_none() && adjust_y.is_none() {
             return None;
@@ -981,10 +1015,10 @@ impl Scene {
                         (nx, ny) = (fx + dx / len * target, fy + dy / len * target);
                     } else {
                         let gx = (!vertical && !diagonal)
-                            .then(|| self.grid_value(mx))
+                            .then(|| self.grid_value(0, mx))
                             .flatten();
                         let gy = (!horizontal && !diagonal)
-                            .then(|| self.grid_value(my))
+                            .then(|| self.grid_value(1, my))
                             .flatten();
                         (nx, ny) = (gx.unwrap_or(mx), gy.unwrap_or(my));
                     }
@@ -1355,6 +1389,51 @@ mod tests {
         // Nothing without a grid.
         let scene = Scene::for_move(&elements, &["m".to_string()]);
         assert!(scene.snap_move((18., 23.), 16.).is_none());
+    }
+
+    #[test]
+    fn the_paper_grid_lies_on_the_drawn_lines() {
+        // 5 mm squares: the older template starts at the page corner.
+        let five_mm = 5. * crate::paper::PT_PER_MM;
+        let lattice = crate::paper::snap_lattice("GRID", 595., 842., five_mm);
+        let scene = Scene::new(&[]).with_setting(GRID_LIKE_PAPER, lattice);
+        let (x, y) = scene.grid_point(30., 55.);
+        assert!((x - 2. * five_mm).abs() < 1e-9 && (y - 4. * five_mm).abs() < 1e-9);
+        // Halves and quarters of a square catch too.
+        for part in [0.25, 0.5, 0.75] {
+            let x = scene.grid_point((2. + part) * five_mm + 0.4, 0.).0;
+            assert!((x - (2. + part) * five_mm).abs() < 1e-9, "{part}");
+        }
+        // Centered patterns: every drawn vertical line is a grid value.
+        for tpl in ["SQUARED", "GRAPH_MM"] {
+            let lattice = crate::paper::snap_lattice(tpl, 595., 842., 0.);
+            let scene = Scene::new(&[]).with_setting(GRID_LIKE_PAPER, lattice);
+            let step = lattice.unwrap().0;
+            let mut on_lattice = 0;
+            for mark in crate::paper::marks(tpl, 595., 842., 0.).unwrap() {
+                let crate::paper::Mark::Line { a, b, .. } = mark else {
+                    continue;
+                };
+                if a[0] == b[0] {
+                    let snapped = scene.grid_point(a[0] + step * 0.05, 0.).0;
+                    on_lattice += usize::from((snapped - a[0]).abs() < 1e-6);
+                }
+            }
+            assert!(on_lattice >= 30, "{tpl}: {on_lattice}");
+        }
+        // Without a square pattern there is no grid; a number stays a step from the page corner.
+        let blank = Scene::new(&[]).with_setting(GRID_LIKE_PAPER, None);
+        assert_eq!(blank.grid_point(23., 38.), (23., 38.));
+        let fixed = Scene::new(&[]).with_setting(10., lattice);
+        assert_eq!(fixed.grid_point(23., 38.), (20., 40.));
+    }
+
+    #[test]
+    fn a_moved_wire_end_lands_on_the_grid_despite_the_stroke_width() {
+        let elements = [shape("m", "LINE", &[0., 0., 40., 0.])];
+        let scene = Scene::for_move(&elements, &["m".to_string()]).with_grid(10.);
+        let (delta, _) = scene.snap_move((18., 23.), 16.).expect("grid");
+        assert_eq!(delta, (20., 20.));
     }
 
     #[test]

@@ -1144,7 +1144,7 @@ Schnellste: geringster Rückstand des Strichs. Ohne Reissen: kein Tearing, das n
 Schrift für neue Textfelder	Font for new text boxes
 Aus: Formen, Linien und Objekte lassen sich ganz frei zeichnen und verschieben, ohne Führungslinien und ohne 0°/45°/90°-Sperre. Auch über den Magnet in der Werkzeugzeile.	Off: shapes, lines and objects can be drawn and moved completely freely, without guide lines and without the 0°/45°/90° lock. Also via the magnet in the ribbon.
 Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	How close a point or edge must be for it to snap.
-Seitenpunkte. Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten.	Page points. Shapes, line ends and moved objects snap to the grid where they snap to nothing else.
+Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten. „Wie Papier“: auf den Karos oder Punkten der Seite, auch bei ½ und ¼. Zahlen: Seitenpunkte (14,2 = 5 mm).	Shapes, line ends and moved objects snap to the grid where they snap to nothing else. “Like paper”: on the squares or dots of the page, also at ½ and ¼. Numbers: page points (14.2 = 5 mm).
 Wächst beim schnellen Radieren	Grows when erasing quickly
 Aus: Textfelder bleiben stehen und lassen sich über die Auswahl löschen.	Off: text boxes stay and can be deleted via the selection.
 Einzeln blättern wie in einem Heft oder alle Seiten fortlaufend untereinander scrollen.	Flip page by page like a notebook or scroll through all pages one below the other.
@@ -1828,6 +1828,7 @@ Papierseiten	Paper pages
 Pfeile	Arrows
 Rahmenfarbe	Border color
 Raster	Grid
+Wie Papier	Like paper
 Rechts	Right
 Schatten	Shadow
 Schlicht	Plain

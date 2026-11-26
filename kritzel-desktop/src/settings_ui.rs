@@ -1624,13 +1624,14 @@ fn render_section(
                     &mut s.snap_grid,
                     &[
                         (0.0, "Aus"),
+                        (kritzel_core::snap::GRID_LIKE_PAPER, "Wie Papier"),
                         (5.0, "5"),
                         (10.0, "10"),
                         (20.0, "20"),
                         (25.0, "25"),
                     ],
                     "Raster",
-                    Some("Seitenpunkte. Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten."),
+                    Some("Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten. „Wie Papier“: auf den Karos oder Punkten der Seite, auch bei ½ und ¼. Zahlen: Seitenpunkte (14,2 = 5 mm)."),
                 );
             });
             card(ui, "Radierer", th, result, |c| {

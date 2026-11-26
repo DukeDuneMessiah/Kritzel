@@ -143,6 +143,28 @@ impl Editor {
         base * self.snap_radius.clamp(4.0, 40.0) / 16.0 / self.zoom.max(0.01) as f64
     }
 
+    /// Snapping scene with the grid from the settings, matched to the paper of the current page if chosen so.
+    pub(super) fn with_snap_grid(
+        &self,
+        scene: kritzel_core::snap::Scene,
+    ) -> kritzel_core::snap::Scene {
+        let paper = (self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER)
+            .then(|| self.paper_lattice())
+            .flatten();
+        scene.with_setting(self.snap_grid, paper)
+    }
+
+    fn paper_lattice(&self) -> Option<(f64, [f64; 2])> {
+        let page = self.page_ref();
+        if self.is_endless_page() {
+            // The cached background of the endless canvas (loaded when it is painted); it has no spacing.
+            let tpl = self.endless_config.as_ref().map_or(&page.tpl, |c| &c.bg);
+            return kritzel_core::paper::snap_lattice(tpl, 0.0, 0.0, 0.0);
+        }
+        let spacing = kritzel_core::page_template::spacing(page);
+        kritzel_core::paper::snap_lattice(&page.tpl, page.w, page.h, spacing)
+    }
+
     pub(super) fn begin_shape(&mut self, x: f64, y: f64) {
         if self.tool != Tool::Shape || !x.is_finite() || !y.is_finite() {
             return;
@@ -155,7 +177,7 @@ impl Editor {
         self.snap_hint = None;
         self.shape_scene = (self.snap_enabled
             && (self.shape_choice.is_line() || self.shape_choice.snaps_frame()))
-        .then(|| kritzel_core::snap::Scene::new(self.elements()).with_grid(self.snap_grid));
+        .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
         // The start snaps to the grid (if set); it snaps to other shapes while dragging.
         let start = self
             .shape_scene

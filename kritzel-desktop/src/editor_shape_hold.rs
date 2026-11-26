@@ -53,7 +53,7 @@ impl Editor {
             }
             let scene = (self.snap_enabled
                 && matches!(&result, Recognition::Shape(shape) if shape.kind != "ARROW"))
-            .then(|| kritzel_core::snap::Scene::new(self.elements()).with_grid(self.snap_grid));
+            .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
             // Width like the stroke just drawn (`finish_live_stroke`), without page scale: otherwise the shape gets
             // several times thicker than the chosen pen on wide pages (PDF slides) (user report, 2026-11-16).
             let width = self.width();

@@ -140,7 +140,7 @@ pub struct Settings {
     #[serde(rename = "snapRadius")]
     pub snap_radius: f64,
     /// Grid in page points to which shapes, line ends and moved objects snap where they snap to nothing
-    /// else; 0 = no grid.
+    /// else; 0 = no grid, -1 = the lines or dots of the page template (`snap::GRID_LIKE_PAPER`).
     #[serde(rename = "snapGrid")]
     pub snap_grid: f64,
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
