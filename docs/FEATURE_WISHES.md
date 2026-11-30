@@ -346,6 +346,12 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   move; drop onto a tab to group (or join its group); group label to collapse, its menu to rename, recolor, ungroup or
   close all; right-click for close others / to the right, group by top or exact folder, show in folder; Ctrl+Tab,
   Ctrl+Shift+Tab, Ctrl+W. Not yet: dragging a whole group by its label.
+- **Bug: tapping a commented text box opened the comment** instead of the box. Only comments on PDF text open from their
+  highlight; a text box's comment opens from its badge or with "Kommentieren" in the text bar (which opens the existing
+  comment). Highlights and badges move with a box while it is moved or edited, and a new comment shows its highlight
+  while its sheet is open.
+- **One pen button in the classic header**: instead of five pen buttons, one shows the pen in use; tapping it again lists
+  all pens (ballpoint, fountain pen, pencil, marker, brush, calligraphy nib, colored pencil).
 
 ## Corrections and limits from the feedback
 

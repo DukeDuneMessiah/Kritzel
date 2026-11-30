@@ -77,7 +77,8 @@ Parts A to C have been built since 2026-11-12. **Part D and part E (first round)
 headless, device acceptance open.
 - Part E: `BRUSH`, `CALLIGRAPHY`, `CRAYON` in `ink_geometry::width_factor`, `ink_style` (the shape belongs to the pen and also
   applies with "pen effects: off"), `pen_presets::{pen_kind, PEN_KINDS, EXTRA_KINDS}`, icons in `pen_symbol.rs` and `pen_art.rs`
-  (drawn in the style of the template, no separate draft). Classic header bar: fifth pen slot, tapping again chooses the type.
+  (drawn in the style of the template, no separate draft). Classic header bar: fifth pen slot, tapping again chooses the type (since 2026-11-30 one pen button for all pens, its menu
+  lists them all).
   OneNote view: pen dialog with seven types. Deviations from the plan: brush taper over the last five points instead of 12 px arc
   length (the live stroke does not know its end; the taper appears on pen up); calligraphy nib with base width 1.4 + 0.4 ×
   pressure.

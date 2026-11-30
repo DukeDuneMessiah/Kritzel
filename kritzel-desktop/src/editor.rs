@@ -243,12 +243,8 @@ fn step_index(steps: &[f64], width: f64) -> usize {
         .min_by(|(_, a), (_, b)| (*a - width).abs().total_cmp(&(*b - width).abs()))
         .map_or(0, |(i, _)| i)
 }
-const TOP_PENS: [(&str, &str); 4] = [
-    ("BALLPOINT", "Kugelschreiber"),
-    ("FOUNTAIN", "Füller"),
-    ("PENCIL", "Bleistift"),
-    ("HIGHLIGHTER", "Textmarker"),
-];
+/// The classic pens, first in the pen menu, followed by the additional ones (`pen_presets::EXTRA_KINDS`).
+const TOP_PENS: [&str; 4] = ["BALLPOINT", "FOUNTAIN", "PENCIL", "HIGHLIGHTER"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -2102,61 +2098,34 @@ impl Editor {
                 th.acc,
             );
         }
-        // Pen bar (PenBar): four pens 38 dp, then color/width as a pill (34 dp high, radius 12)
+        // Pen bar: one pen button, then color/width as a pill (34 dp high, radius 12). The button shows the pen in use
+        // (or the last one) with its tip in the current color; tapping it again opens all pens (user request
+        // 2026-11-30: one pen instead of five next to each other, less room and calmer with a color chosen).
         let mut x = if show_title {
             tx + title_w + 16.0 + 19.0
         } else {
             bar.left() + 70.0
         };
-        for (k, name) in TOP_PENS {
-            let icon: &'static str = match k {
-                "BALLPOINT" => "g_BALLPOINT",
-                "FOUNTAIN" => "g_FOUNTAIN",
-                "PENCIL" => "g_PENCIL",
-                _ => "g_HIGHLIGHTER",
-            };
-            let on = self.tool == Tool::Pen(k);
-            let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
-            let resp = ui
-                .interact(r, ui.scope_id().with(("pen", k)), Sense::click())
-                .on_hover_text(crate::i18n::tx(name));
-            if on {
-                p.rect_filled(r, CornerRadius::same(12), th.accc);
-            } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
-            }
-            // Classic view: pen icon with a colored tip (the highlighter keeps the old icon).
-            let tip = argb(if k == "HIGHLIGHTER" {
-                self.hl_color
-            } else {
-                self.pen_color
-            });
-            if !self
-                .symbol_art
-                .paint_symbol(&p, r.center(), 26.0, k, tip, th.dark)
-            {
-                icons.paint(&p, r.center(), 22.0, icon, if on { th.acc } else { th.ink });
-            }
-            if resp.clicked() {
-                self.select_tool(Tool::Pen(k));
-            }
-            x += 38.0;
-        }
-        // Fifth slot: the additional pens. Tapping chooses the last used one, tapping again shows the choice.
-        if let Tool::Pen(k) = self.tool
-            && kritzel_core::pen_presets::EXTRA_KINDS.contains(&k)
-        {
+        if let Tool::Pen(k) = self.tool {
             self.extra_pen = k;
         }
         {
             let k = self.extra_pen;
             let on = self.tool == Tool::Pen(k);
+            let (hl_color, pen_color) = (self.hl_color, self.pen_color);
+            let tip = move |kind: &str| {
+                argb(if kind == "HIGHLIGHTER" {
+                    hl_color
+                } else {
+                    pen_color
+                })
+            };
             let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
             let resp = ui
                 .interact(r, ui.scope_id().with("pen_extra"), Sense::click())
                 .on_hover_text(crate::i18n::trs(format!(
-                    "{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)",
-                    kritzel_core::pen_presets::kind_label(k)
+                    "{} (nochmal tippen: alle Stifte)",
+                    crate::i18n::tx(kritzel_core::pen_presets::kind_label(k))
                 )));
             if on {
                 p.rect_filled(r, CornerRadius::same(12), th.accc);
@@ -2165,7 +2134,7 @@ impl Editor {
             }
             if !self
                 .symbol_art
-                .paint_symbol(&p, r.center(), 26.0, k, argb(self.pen_color), th.dark)
+                .paint_symbol(&p, r.center(), 26.0, k, tip(k), th.dark)
             {
                 icons.paint(
                     &p,
@@ -2191,14 +2160,17 @@ impl Editor {
                 }
             }
             let mut chosen = None;
+            let kinds = TOP_PENS
+                .into_iter()
+                .chain(kritzel_core::pen_presets::EXTRA_KINDS);
             egui::Popup::from_response(&resp)
                 .open_bool(&mut self.extra_pen_menu)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .app_menu()
                 .show(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    for kind in kritzel_core::pen_presets::EXTRA_KINDS {
-                        let (row, hit) = ui.allocate_exact_size(vec2(210.0, 48.0), Sense::click());
+                    for kind in kinds {
+                        let (row, hit) = ui.allocate_exact_size(vec2(210.0, 44.0), Sense::click());
                         if kind == k {
                             ui.painter()
                                 .rect_filled(row, CornerRadius::same(10), th.accc);
@@ -2209,15 +2181,15 @@ impl Editor {
                         self.symbol_art.paint_symbol(
                             ui.painter(),
                             pos2(row.left() + 26.0, row.center().y),
-                            30.0,
+                            28.0,
                             kind,
-                            argb(self.pen_color),
+                            tip(kind),
                             th.dark,
                         );
                         ui.painter().text(
                             pos2(row.left() + 52.0, row.center().y),
                             Align2::LEFT_CENTER,
-                            kritzel_core::pen_presets::kind_label(kind),
+                            crate::i18n::tx(kritzel_core::pen_presets::kind_label(kind)),
                             font(15.0, W::Medium),
                             th.ink,
                         );

@@ -369,7 +369,7 @@ mod example {
             ),
             label(
                 "h",
-                "Kopfzeile: fünfter Stift (nochmal tippen wählt die Art). Sets: Stern › Aus Vorlage › Zeichnen.",
+                "Kopfzeile: der Stift-Knopf (nochmal tippen zeigt alle Stifte). Sets: Stern › Aus Vorlage › Zeichnen.",
                 40.0,
                 62.0,
                 10.0,
@@ -452,7 +452,7 @@ mod example {
             .unwrap();
     }
 
-    /// Visual check: the three pens in the notebook, the sets menu at the star and the choice at the fifth pen slot.
+    /// Visual check: the three pens in the notebook, the sets menu at the star and the menu of all pens at the pen button.
     /// `cargo test -p kritzel-desktop --lib more_pens_snapshot -- --ignored --test-threads=1`
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
