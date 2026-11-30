@@ -10,12 +10,12 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("shape", "Formen"),
     ("pdfSelect", "PDF-Text markieren"),
     ("ruler", "Lineal"),
+    ("laser", "Laserpointer"),
     // One button for the modes (shape on hold, math, magnet, only the pen); since 2026-11-24, before four buttons.
     ("modes", "Modi"),
     ("cover", "Abdecken"),
     ("study", "Lernmodus"),
     ("blocks", "Bausteine"),
-    ("laser", "Laserpointer"),
 ];
 
 /// Only known keys, each once, in the order of [`TOOLS`].

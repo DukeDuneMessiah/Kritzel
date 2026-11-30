@@ -100,7 +100,8 @@ edge.
 - **Goodnotes style (classic view):** setting in Allgemein › Darstellung. Pen, Marker and Eraser stay in the header; a
   second row below it changes with the tool: pen kinds, three thickness presets and colors (pen, color and thickness are
   chosen separately), marker widths, eraser mode/filter/sizes, shapes with one thickness and color menu, lasso shape,
-  filter and mode, text defaults for new boxes, laser dot or line. Tap the chosen preset for its slider and stroke type.
+  filter and mode, text defaults for new boxes ("Neue Textfelder" menu), laser dot or line. Tap the chosen preset for
+  its slider and stroke type. "Leistenstil" chooses a classic light row or a modern translucent bar with labels.
 - **Laser pointer:** tool in the classic header and in the ribbon's Draw section: a red line that fades after lifting,
   or only a dot. Nothing is saved.
 - **Arrows:** besides line, arrow and double arrow the shape menus offer "Winkelpfeil" (right angle with a rounded

@@ -27,6 +27,9 @@ pub(crate) enum Mock {
     Scroll,
     Free,
     Bounded,
+    /// Look of the Goodnotes tool row.
+    RowClassic,
+    RowModern,
 }
 
 /// Animated previews with the value they show.
@@ -249,6 +252,74 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
                     ),
                     float.width() * 0.22,
                     [th.ink, th.err, th.acc, th.add][i],
+                );
+            }
+        }
+        Mock::RowClassic | Mock::RowModern => {
+            let modern = mock == Mock::RowModern;
+            p.rect_filled(inner, CornerRadius::same(8), th.bg);
+            let head = Rect::from_min_size(inner.min, vec2(inner.width(), inner.height() * 0.16));
+            p.rect_filled(head, CornerRadius::ZERO, th.toolbar);
+            let page = Rect::from_min_max(
+                pos2(inner.left() + inner.width() * 0.08, head.bottom() + 6.0),
+                pos2(inner.right() - inner.width() * 0.08, inner.bottom() + 4.0),
+            );
+            p.rect_filled(page, CornerRadius::same(3), th.surface);
+            // The tool row below the header: light and square-ish, or translucent and round with labels.
+            let h = if modern { 30.0 } else { 20.0 };
+            let row = Rect::from_center_size(
+                pos2(inner.center().x, head.bottom() + 8.0 + h / 2.0),
+                vec2(inner.width() * 0.78, h),
+            );
+            if modern {
+                p.rect_filled(
+                    row,
+                    CornerRadius::same(15),
+                    th.surface2.gamma_multiply(0.75),
+                );
+                p.rect_stroke(
+                    row,
+                    CornerRadius::same(15),
+                    Stroke::new(1.0, th.line2),
+                    StrokeKind::Inside,
+                );
+            } else {
+                p.rect_filled(
+                    row.translate(vec2(0.0, 2.0)),
+                    CornerRadius::same(6),
+                    Color32::from_black_alpha(30),
+                );
+                p.rect_filled(row, CornerRadius::same(6), th.surface2);
+            }
+            let cy = row.center().y - if modern { 5.0 } else { 0.0 };
+            let colors = [th.ink, th.err, th.acc, th.add, th.star, th.muted];
+            for i in 0..3 {
+                let x = row.left() + 12.0 + i as f32 * 12.0;
+                p.line_segment(
+                    [pos2(x - 3.0, cy + 4.0), pos2(x + 3.0, cy - 4.0)],
+                    Stroke::new(1.6, th.ink),
+                );
+                if modern {
+                    p.line_segment(
+                        [
+                            pos2(x - 4.0, row.bottom() - 6.0),
+                            pos2(x + 4.0, row.bottom() - 6.0),
+                        ],
+                        Stroke::new(1.5, th.muted),
+                    );
+                }
+            }
+            for (i, c) in colors.iter().enumerate() {
+                let at = pos2(row.left() + 58.0 + i as f32 * 11.0, cy);
+                p.circle_filled(at, 4.0, *c);
+            }
+            if modern {
+                p.line_segment(
+                    [
+                        pos2(row.left() + 66.0, row.bottom() - 6.0),
+                        pos2(row.left() + 104.0, row.bottom() - 6.0),
+                    ],
+                    Stroke::new(1.5, th.muted),
                 );
             }
         }
@@ -895,17 +966,9 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
                 );
             };
             pen_icon(bar.left_center() + vec2(14.0, 0.0), th.ink, 2.0);
-            pen_icon(
-                bar.left_center() + vec2(30.0, 0.0),
-                Color32::from_rgb(0xE6, 0xC2, 0x00),
-                4.0,
-            );
-            let colors = [
-                Color32::from_rgb(0x22, 0x22, 0x22),
-                Color32::from_rgb(0xE5, 0x39, 0x35),
-                Color32::from_rgb(0x1E, 0x88, 0xE5),
-                Color32::from_rgb(0x43, 0xA0, 0x47),
-            ];
+            pen_icon(bar.left_center() + vec2(30.0, 0.0), th.star, 4.0);
+            // The pen colors of the OneNote view (`mini_window`): ink, red, light blue, green, yellow, grey.
+            let colors = [th.ink, th.err, th.acc, th.add, th.star, th.muted];
             // Steps: 1 a color, 2 a thicker preset, 3 another pen; each keeps the others.
             let step = if t < 0.22 {
                 0
@@ -1172,9 +1235,26 @@ mod tests {
             if let Some(out) = output.as_mut() {
                 qa_render::upload(out);
             }
-            output = Some(ctx.run_ui(qa_render::input(1024.0, 384.0, frame), |ui| {
+            output = Some(ctx.run_ui(qa_render::input(1024.0, 640.0, frame), |ui| {
                 let th = &Theme::LIGHT;
                 ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                // The tiles of the row style below.
+                let mut modern = true;
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(pos2(12.0, 380.0), vec2(700.0, 250.0))),
+                    |ui| {
+                        tiles(
+                            ui,
+                            th,
+                            &mut modern,
+                            &[
+                                (false, "Klassisch", Mock::RowClassic),
+                                (true, "Modern", Mock::RowModern),
+                            ],
+                        );
+                    },
+                );
                 for (i, (on, t)) in [
                     (true, 0.1),
                     (true, 0.35),
@@ -1204,7 +1284,7 @@ mod tests {
                 }
             }));
         }
-        qa_render::save(&ctx, output.unwrap(), 1024.0, 384.0, "goodnotes-vorschau");
+        qa_render::save(&ctx, output.unwrap(), 1024.0, 640.0, "goodnotes-vorschau");
     }
 
     /// Windowless picture of the reworked settings pages:

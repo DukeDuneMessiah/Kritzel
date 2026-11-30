@@ -18,6 +18,8 @@ const ROW_PENS: [&str; 6] = [
 ];
 const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 const ROW_H: f32 = 44.0;
+/// Height of the modern look: icons above small labels, like the study bar.
+const ROW_H_MODERN: f32 = 58.0;
 const BTN: f32 = 38.0;
 
 /// Open menu of the row.
@@ -41,6 +43,10 @@ pub(super) enum RowMenu {
     LassoHow,
     /// Text tool: font of new boxes.
     TextFont,
+    /// Text tool: all defaults for new boxes.
+    TextDefaults,
+    /// Marker: snap to PDF text or draw freely.
+    MarkerMode,
 }
 
 /// Which row the current tool shows.
@@ -134,36 +140,38 @@ impl Editor {
 
     /// Draws the row centered below the header bar over `canvas`, and its menus.
     pub(super) fn tool_row(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons, canvas: Rect) {
-        let Some(row) = self.row_kind().filter(|_| self.goodnotes) else {
+        let study_bar = self.study.covering || self.study.state.active;
+        let Some(row) = self.row_kind().filter(|row| {
+            self.goodnotes
+                && !self.input_blocked
+                // The tape and study bars take this place (user report 2026-11-30: both overlapped).
+                && !study_bar
+                // An open text box has its own bar.
+                && !(*row == Row::Text && self.text_edit.is_some())
+        }) else {
             self.tool_row_rect = None;
             self.row_menu = None;
             return;
         };
+        let modern = self.row_modern;
+        let row_h = if modern { ROW_H_MODERN } else { ROW_H };
+        self.row_labels.clear();
         // Width of the row from its parts (drawn centered).
         let sep = 17.0;
         let colors = self.palette.len() as f32 + 1.0;
         let width = 16.0
             + match row {
                 Row::Pen => ROW_PENS.len() as f32 * BTN + sep + 3.0 * 46.0 + sep + colors * 34.0,
-                Row::Marker => 3.0 * 46.0 + sep + colors * 34.0,
+                Row::Marker => 172.0 + sep + 3.0 * 46.0 + sep + colors * 34.0,
                 Row::Eraser => 156.0 + BTN + sep + 3.0 * 46.0,
                 Row::Shape => 11.0 * BTN + 2.0 * sep + sep + 78.0,
                 Row::Lasso => 128.0 + BTN + sep + 144.0,
-                Row::Text => {
-                    136.0
-                        + 104.0
-                        + sep
-                        + self.palette.len() as f32 * 30.0
-                        + sep
-                        + 68.0
-                        + sep
-                        + 102.0
-                }
+                Row::Text => 256.0,
                 Row::Laser => 200.0,
             };
         let rect = Rect::from_center_size(
-            pos2(canvas.center().x, canvas.top() + 10.0 + ROW_H / 2.0),
-            vec2(width, ROW_H),
+            pos2(canvas.center().x, canvas.top() + 10.0 + row_h / 2.0),
+            vec2(width, row_h),
         );
         self.tool_row_rect = Some(rect);
         // The row is an Area over the canvas: it takes its clicks itself and lies below its menus.
@@ -173,14 +181,30 @@ impl Editor {
             .show(ui.ctx(), |ui| {
                 ui.allocate_rect(rect, Sense::hover());
                 let p = ui.painter().clone();
-                p.rect_filled(
-                    rect.translate(vec2(0.0, 3.0)),
-                    CornerRadius::same(16),
-                    Color32::from_black_alpha(if th.dark { 90 } else { 34 }),
-                );
-                p.rect_filled(rect, CornerRadius::same(16), th.surface2);
+                if modern {
+                    // Like the study and tape bars: translucent surface, thin border, round ends.
+                    p.rect_filled(
+                        rect,
+                        CornerRadius::same(24),
+                        th.surface.gamma_multiply(0.62),
+                    );
+                    p.rect_stroke(
+                        rect,
+                        CornerRadius::same(24),
+                        Stroke::new(1.0, th.line),
+                        egui::StrokeKind::Inside,
+                    );
+                } else {
+                    p.rect_filled(
+                        rect.translate(vec2(0.0, 3.0)),
+                        CornerRadius::same(16),
+                        Color32::from_black_alpha(if th.dark { 90 } else { 34 }),
+                    );
+                    p.rect_filled(rect, CornerRadius::same(16), th.surface2);
+                }
                 let mut x = rect.left() + 8.0;
-                let cy = rect.center().y;
+                // Modern: the buttons sit higher, their labels below.
+                let cy = rect.center().y - if modern { 7.0 } else { 0.0 };
                 match row {
                     Row::Pen => {
                         x = self.row_pens(ui, &p, th, x, cy);
@@ -190,6 +214,24 @@ impl Editor {
                         self.row_colors(ui, &p, th, icons, row, x, cy);
                     }
                     Row::Marker => {
+                        let label = if self.marker_pdf_text {
+                            "Text markieren"
+                        } else {
+                            "Frei markieren"
+                        };
+                        x = self.row_dropdown(
+                            ui,
+                            &p,
+                            th,
+                            icons,
+                            x,
+                            cy,
+                            168.0,
+                            "g_HIGHLIGHTER",
+                            label,
+                            RowMenu::MarkerMode,
+                        );
+                        x = row_separator(&p, th, x, cy);
                         x = self.row_slots(ui, &p, th, row, x, cy);
                         x = row_separator(&p, th, x, cy);
                         self.row_colors(ui, &p, th, icons, row, x, cy);
@@ -206,6 +248,16 @@ impl Editor {
                     Row::Lasso => self.row_lasso(ui, &p, th, icons, x, cy),
                     Row::Text => self.row_text(ui, &p, th, icons, x, cy),
                     Row::Laser => self.row_laser(ui, &p, th, x, cy),
+                }
+                // Modern: small labels under the buttons.
+                for (at, label) in &self.row_labels {
+                    p.text(
+                        pos2(at.x, rect.bottom() - 10.0),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font(10.5, W::Medium),
+                        th.muted,
+                    );
                 }
             });
         self.row_menus(ui, th, icons, row);
@@ -237,6 +289,10 @@ impl Editor {
                 // Another pen: color and preset stay.
                 self.select_tool(Tool::Pen(kind));
             }
+            self.row_label(
+                r.center().x,
+                crate::i18n::tx(short_pen_name(kind)).to_string(),
+            );
             x += BTN;
         }
         x
@@ -286,6 +342,12 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
             }
             let ink = if slot == chosen { th.acc } else { th.ink };
+            let names = if row == Row::Eraser {
+                ["Klein", "Mittel", "Gross"]
+            } else {
+                ["Dünn", "Mittel", "Dick"]
+            };
+            self.row_label(r.center().x, crate::i18n::tx(names[slot]).to_string());
             match row {
                 Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
                     let s = self.tool_bar.pen[slot];
@@ -357,6 +419,8 @@ impl Editor {
         } else {
             self.pen_color
         } | 0xFF00_0000;
+        let group = x + self.palette.len() as f32 * 17.0;
+        self.row_label(group, crate::i18n::t("Farbe").to_string());
         for index in 0..self.palette.len() {
             let c = self.palette[index];
             let ctr = pos2(x + 17.0, cy);
@@ -550,6 +614,8 @@ impl Editor {
                     RowMenu::LassoFilter => self.lasso_filter_menu(ui, th, icons),
                     RowMenu::LassoHow => self.lasso_how_menu(ui, th, icons),
                     RowMenu::TextFont => self.text_font_menu(ui, th, icons),
+                    RowMenu::TextDefaults => self.text_defaults_menu(ui, th, icons),
+                    RowMenu::MarkerMode => self.marker_mode_menu(ui, th, icons),
                 })
             });
         // A press outside the menu and the row closes it.
@@ -858,6 +924,10 @@ impl Editor {
             if resp.clicked() {
                 self.shape_choice = choice;
             }
+            self.row_label(
+                r.center().x,
+                crate::i18n::tx(ShapeChoice::name(label)).to_string(),
+            );
             x += BTN;
         }
         // Math signs: the tiles of the shape menu.
@@ -1041,15 +1111,136 @@ impl Editor {
         );
     }
 
+    /// Text tool: one button with the defaults for new text boxes (font · size · color); its menu changes them. The
+    /// formatting of written text stays in the text box's own bar (user feedback 2026-11-30: two similar bars).
     fn row_text(
         &mut self,
         ui: &mut Ui,
         p: &egui::Painter,
         th: &Theme,
         icons: &mut Icons,
-        mut x: f32,
+        x: f32,
         cy: f32,
     ) {
+        let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(240.0, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_text_defaults"), Sense::click())
+            .on_hover_text(crate::i18n::t(
+                "Schrift, Grösse, Farbe und Stil für neue Textfelder",
+            ));
+        let open = self.row_menu == Some(RowMenu::TextDefaults);
+        p.rect_filled(
+            r,
+            CornerRadius::same(10),
+            if open {
+                th.accc
+            } else if resp.hovered() {
+                th.hover()
+            } else {
+                th.surface
+            },
+        );
+        let font_label = self
+            .text_font
+            .unwrap_or(kritzel_core::text::format::FontKey::Sans)
+            .label();
+        p.text(
+            pos2(r.left() + 14.0, cy),
+            Align2::LEFT_CENTER,
+            "Aa",
+            font(16.0, W::Semi),
+            argb(self.text_color),
+        );
+        p.text(
+            pos2(r.left() + 44.0, cy),
+            Align2::LEFT_CENTER,
+            format!(
+                "{} · {} pt",
+                crate::i18n::tx(font_label),
+                fmt_w(self.text_size)
+            ),
+            font(13.0, W::Semi),
+            th.ink,
+        );
+        icons.paint(
+            p,
+            pos2(r.right() - 13.0, cy),
+            16.0,
+            "a_arrowDropDown",
+            th.muted,
+        );
+        if resp.clicked() {
+            self.row_menu = if open {
+                None
+            } else {
+                Some(RowMenu::TextDefaults)
+            };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        self.row_label(
+            r.center().x,
+            crate::i18n::t("Standard für neue Textfelder").to_string(),
+        );
+    }
+
+    /// The text defaults: font, size, color, bold/italic and alignment of new boxes (the former row, now in the menu).
+    fn text_defaults_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        ui.set_width(330.0);
+        ui.label(
+            egui::RichText::new(crate::i18n::t("Neue Textfelder"))
+                .font(font(15.0, W::Semi))
+                .color(th.ink),
+        );
+        ui.add_space(4.0);
+        let (row, _) = ui.allocate_exact_size(vec2(330.0, 3.0 * 46.0), Sense::hover());
+        let p = ui.painter().clone();
+        self.row_text_controls(ui, &p, th, icons, row.left(), row.top() + 23.0);
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(crate::i18n::t(
+                "Gilt für neue Textfelder; geschriebenen Text formatiert die Leiste am Textfeld.",
+            ))
+            .font(font(12.0, W::Regular))
+            .color(th.muted),
+        );
+    }
+
+    fn marker_mode_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        ui.set_width(250.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (snap, label) in [
+            (true, "Text markieren: rastet auf PDF-Text ein"),
+            (false, "Frei markieren"),
+        ] {
+            if super::pointer::menu_choice(ui, icons, th, label, self.marker_pdf_text == snap)
+                .clicked()
+            {
+                self.set_marker_pdf_text(snap);
+                self.row_menu = None;
+            }
+        }
+    }
+
+    /// Label below a button in the modern look.
+    fn row_label(&mut self, x: f32, label: String) {
+        if self.row_modern {
+            self.row_labels.push((pos2(x, 0.0), label));
+        }
+    }
+
+    /// Font, size, colors, bold/italic and alignment of new text boxes (inside the defaults menu).
+    #[allow(clippy::too_many_arguments)]
+    fn row_text_controls(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        x0: f32,
+        cy0: f32,
+    ) {
+        // Three lines: font and size, colors, style and alignment.
+        let (mut x, mut cy) = (x0, cy0);
         let font_label = self
             .text_font
             .unwrap_or(kritzel_core::text::format::FontKey::Sans)
@@ -1107,7 +1298,8 @@ impl Editor {
             }
             x += 32.0;
         }
-        x = row_separator(p, th, x, cy);
+        x = x0;
+        cy += 46.0;
         // Colors of new text boxes.
         for index in 0..self.palette.len() {
             let c = self.palette[index];
@@ -1127,7 +1319,8 @@ impl Editor {
             }
             x += 30.0;
         }
-        x = row_separator(p, th, x, cy);
+        x = x0;
+        cy += 46.0;
         // Bold and italic.
         for (bold, label) in [(true, "B"), (false, "I")] {
             let r = Rect::from_center_size(pos2(x + 17.0, cy), vec2(34.0, BTN));
@@ -1398,6 +1591,18 @@ fn advanced_icon(p: &egui::Painter, th: &Theme, r: Rect, open: bool, hovered: bo
     }
 }
 
+/// Short name of a pen kind for the labels of the modern look.
+fn short_pen_name(kind: &str) -> &'static str {
+    match kind {
+        "BALLPOINT" => "Kuli",
+        "FOUNTAIN" => "Füller",
+        "PENCIL" => "Bleistift",
+        "BRUSH" => "Pinsel",
+        "CALLIGRAPHY" => "Feder",
+        _ => "Buntstift",
+    }
+}
+
 fn row_separator(p: &egui::Painter, th: &Theme, x: f32, cy: f32) -> f32 {
     p.line_segment(
         [pos2(x + 8.0, cy - 12.0), pos2(x + 8.0, cy + 12.0)],
@@ -1536,6 +1741,64 @@ mod tests {
         assert!(ed.laser.points.len() >= 5, "a trail to fade");
     }
 
+    /// One whole editor frame (header, canvas, row), without a GPU.
+    fn frame_with(ed: &mut Editor, ctx: &egui::Context, _: Vec<egui::Event>, _: Vec<()>) {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                ..Default::default()
+            },
+            |ui| {
+                ed.editor_ui(
+                    ui,
+                    &crate::theme::Theme::LIGHT,
+                    &mut Icons::default(),
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            },
+        );
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_row_hides_for_dialogs_the_study_bar_and_an_open_text_box() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.goodnotes = true;
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.tool_row_rect.is_some(), "shown with a pen");
+        // Settings open (user report 2026-11-30: the row lay over the settings page).
+        ed.input_blocked = true;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.tool_row_rect.is_none());
+        ed.input_blocked = false;
+        // The study bar takes the place.
+        ed.study.covering = true;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.tool_row_rect.is_none());
+        ed.study.covering = false;
+        // Text tool: the row shows the defaults, an open text box has its own bar.
+        ed.select_tool(Tool::Text);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.tool_row_rect.is_some());
+        ed.open_text(100.0, 100.0);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.tool_row_rect.is_none());
+    }
+
+    #[test]
+    fn with_the_laser_the_mouse_points_instead_of_selecting() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Laser);
+        ed.stylus_only = true;
+        assert!(!ed.mouse_selects(crate::pen::Source::Maus));
+        ed.select_tool(Tool::Lasso);
+        assert!(ed.mouse_selects(crate::pen::Source::Maus));
+    }
+
     /// Visual check of the Goodnotes-style row: `cargo test -p kritzel-desktop --lib tool_row_snapshot -- --ignored`,
     /// images `target/onenote-qa/werkzeugzeile-*.png`.
     #[test]
@@ -1554,11 +1817,19 @@ mod tests {
             ),
             ("formen", Tool::Shape, Some(RowMenu::ShapeStyle)),
             ("lasso", Tool::Lasso, Some(RowMenu::LassoFilter)),
-            ("text", Tool::Text, None),
+            ("text", Tool::Text, Some(RowMenu::TextDefaults)),
+            ("stift-modern", Tool::Pen("FOUNTAIN"), None),
+            ("klassisch-ohne", Tool::Pen("CALLIGRAPHY"), None),
+            (
+                "textmarker-modern",
+                Tool::Pen("HIGHLIGHTER"),
+                Some(RowMenu::MarkerMode),
+            ),
             ("laser", Tool::Laser, None),
         ] {
             let mut ed = editor_with(serde_json::json!([]), tool);
-            ed.goodnotes = true;
+            ed.goodnotes = !name.starts_with("klassisch");
+            ed.row_modern = name.ends_with("modern");
             ed.selection_bar_top = false;
             ed.show_pages = false;
             ed.apply_tool_bar();
@@ -1578,6 +1849,8 @@ mod tests {
                     ed.row_menu_anchor = match menu {
                         Some(RowMenu::Slot) => pos2(r.center().x + 20.0, r.bottom() - 4.0),
                         Some(RowMenu::ShapeStyle) => pos2(r.right() - 40.0, r.bottom() - 4.0),
+                        Some(RowMenu::TextDefaults) => pos2(r.center().x, r.bottom() - 4.0),
+                        Some(RowMenu::MarkerMode) => pos2(r.left() + 90.0, r.bottom() - 4.0),
                         _ => pos2(r.left() + 150.0, r.bottom() - 4.0),
                     };
                 }

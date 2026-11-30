@@ -364,6 +364,15 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   smoothed), stored as curved arrows (core `curve_shapes::elbow_arrow`, `shapes::freehand_arrow`).
 - **Laser pointer** (new tool in the classic header and the ribbon's Draw section, `editor_laser.rs`): a red line that
   fades a second after lifting, or a dot; nothing is written into the notebook.
+- **Goodnotes style, round 2** (user feedback 2026-11-30): the row hides while the settings are open, while the
+  tape/study bar is shown (it takes the place) and while a text box is open; the marker row starts with "Text
+  markieren / Frei markieren"; the text row is one "Neue Textfelder" button whose menu holds the defaults (font,
+  size, colors, bold/italic, alignment), so it no longer looks like the text box's bar. New setting "Leistenstil"
+  (Klassisch / Modern, picture tiles): modern draws the row like the study bar, translucent and round with small
+  labels. The animation uses the OneNote pen colors.
+- **Classic header pens again** (without Goodnotes style): Kugelschreiber, Füller, Bleistift (tapping it again: brush,
+  calligraphy nib, colored pencil), Textmarker. The laser pointer sits right after the ruler; with it the mouse points
+  instead of selecting, and over menus the normal cursor comes back.
 - **Bug: the shape menu vanished under the mouse** (classic view): it has its own popup id now and closes only on a
   click outside; the vanishing did not show up in a windowless test, still to be confirmed in the app.
 

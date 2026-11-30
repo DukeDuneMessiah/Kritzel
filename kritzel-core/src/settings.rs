@@ -190,6 +190,10 @@ pub struct Settings {
     /// Laser pointer: a fading line (default) or only a dot.
     #[serde(rename = "laserLine")]
     pub laser_line: bool,
+    /// Look of the Goodnotes tool row: classic (light row) or modern (translucent bar with labels like the study
+    /// bar).
+    #[serde(rename = "toolRowModern")]
+    pub tool_row_modern: bool,
     /// Snapping when drawing shapes and lines and when moving (user request, 2026-11-14). Off: everything free,
     /// also without guide lines and without the 0°/45°/90° lock. Extra field of the shared UI.
     #[serde(rename = "snapEnabled")]
@@ -455,6 +459,7 @@ impl Default for Settings {
             text_italic: false,
             text_align: "left".into(),
             laser_line: true,
+            tool_row_modern: false,
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,

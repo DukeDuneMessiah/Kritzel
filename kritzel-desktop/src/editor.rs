@@ -189,7 +189,7 @@ use view::{CanvasFrame, View};
 /// Highest tool identifier in [`Editor::rail`].
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
 /// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
-const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 17, 6, 7, 9, 18];
+const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 7, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
 type CommentMark = (geom::Bounds, Color32, Option<String>);
@@ -247,8 +247,6 @@ fn step_index(steps: &[f64], width: f64) -> usize {
         .min_by(|(_, a), (_, b)| (*a - width).abs().total_cmp(&(*b - width).abs()))
         .map_or(0, |(i, _)| i)
 }
-/// The classic pens, first in the pen menu, followed by the additional ones (`pen_presets::EXTRA_KINDS`).
-const TOP_PENS: [&str; 4] = ["BALLPOINT", "FOUNTAIN", "PENCIL", "HIGHLIGHTER"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -614,6 +612,9 @@ pub struct Editor {
     /// Laser pointer: line (setting `laserLine`) or dot, and its trail.
     pub laser_line: bool,
     laser: laser::LaserTrail,
+    /// Look of the tool row (setting `toolRowModern`) and the labels under its buttons in that look.
+    pub row_modern: bool,
+    row_labels: Vec<(Pos2, String)>,
     /// Lasso as a rectangle (setting `lassoRect`) and what it selects (settings `select*`).
     pub lasso_rect: bool,
     pub select_filter: kritzel_core::selection::SelectFilter,
@@ -1092,6 +1093,8 @@ impl Editor {
             clear_page_confirm: false,
             laser_line: true,
             laser: Default::default(),
+            row_modern: false,
+            row_labels: Vec::new(),
             lasso_rect: false,
             select_filter: Default::default(),
             lasso_prefs_changed: false,
@@ -2173,45 +2176,63 @@ impl Editor {
                 th.acc,
             );
         }
-        // Pen bar: one pen button, then color/width as a pill (34 dp high, radius 12). The button shows the pen in use
-        // (or the last one) with its tip in the current color; tapping it again opens all pens (user request
-        // 2026-11-30: one pen instead of five next to each other, less room and calmer with a color chosen).
+        // Pen bar. Classic: Kugelschreiber, Füller, Bleistift (tapping it again: the further pens behind it) and the
+        // marker, then color/width as a pill. Goodnotes style: Pen (the pen in use; the kinds are in the tool row)
+        // and Marker (user requests 2026-11-30).
         let mut x = if show_title {
             tx + title_w + 16.0 + 19.0
         } else {
             bar.left() + 70.0
         };
         if let Tool::Pen(k) = self.tool {
-            self.extra_pen = k;
             if k != "HIGHLIGHTER" {
                 self.last_ink_pen = k;
             }
+            if k == "PENCIL" || kritzel_core::pen_presets::EXTRA_KINDS.contains(&k) {
+                self.extra_pen = k;
+            }
         }
-        {
-            let k = if self.goodnotes {
-                self.last_ink_pen
+        if !matches!(
+            self.extra_pen,
+            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON"
+        ) {
+            self.extra_pen = "PENCIL";
+        }
+        // (pen kind shown, has a menu behind it)
+        let buttons: Vec<(&'static str, bool)> = if self.goodnotes {
+            vec![(self.last_ink_pen, false), ("HIGHLIGHTER", false)]
+        } else {
+            vec![
+                ("BALLPOINT", false),
+                ("FOUNTAIN", false),
+                (self.extra_pen, true),
+                ("HIGHLIGHTER", false),
+            ]
+        };
+        let (hl_color, pen_color) = (self.hl_color, self.pen_color);
+        let tip = move |kind: &str| {
+            argb(if kind == "HIGHLIGHTER" {
+                hl_color
             } else {
-                self.extra_pen
-            };
+                pen_color
+            })
+        };
+        for (k, menu) in buttons {
             let on = self.tool == Tool::Pen(k);
-            let (hl_color, pen_color) = (self.hl_color, self.pen_color);
-            let tip = move |kind: &str| {
-                argb(if kind == "HIGHLIGHTER" {
-                    hl_color
-                } else {
-                    pen_color
-                })
-            };
             let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
+            let label = crate::i18n::tx(kritzel_core::pen_presets::kind_label(k)).to_string();
             let resp = ui
-                .interact(r, ui.scope_id().with("pen_extra"), Sense::click())
-                .on_hover_text(if self.goodnotes {
-                    crate::i18n::tx(kritzel_core::pen_presets::kind_label(k)).to_string()
-                } else {
+                .interact(
+                    r,
+                    ui.scope_id().with(("pen", if menu { "extra" } else { k })),
+                    Sense::click(),
+                )
+                .on_hover_text(if menu {
                     crate::i18n::trs(format!(
-                        "{} (nochmal tippen: alle Stifte)",
-                        crate::i18n::tx(kritzel_core::pen_presets::kind_label(k))
+                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)"
                     ))
+                } else {
+                    label
                 });
             if on {
                 p.rect_filled(r, CornerRadius::same(12), th.accc);
@@ -2230,8 +2251,8 @@ impl Editor {
                     if on { th.acc } else { th.ink },
                 );
             }
-            // Small triangle at the bottom right: there is a choice behind this (Goodnotes style: in the tool row).
-            if !self.goodnotes {
+            if menu {
+                // Small triangle at the bottom right: there is a choice behind this.
                 icons.paint(
                     &p,
                     r.right_bottom() - vec2(7.0, 7.0),
@@ -2241,81 +2262,58 @@ impl Editor {
                 );
             }
             if resp.clicked() {
-                if self.goodnotes {
-                    self.select_tool(Tool::Pen(k));
-                } else if on {
+                if menu && on {
                     self.extra_pen_menu = !self.extra_pen_menu;
                 } else {
                     self.select_tool(Tool::Pen(k));
                 }
             }
-            let mut chosen = None;
-            let kinds = TOP_PENS
-                .into_iter()
-                .chain(kritzel_core::pen_presets::EXTRA_KINDS);
-            egui::Popup::from_response(&resp)
-                .open_bool(&mut self.extra_pen_menu)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .app_menu()
-                .show(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for kind in kinds {
-                        let (row, hit) = ui.allocate_exact_size(vec2(210.0, 44.0), Sense::click());
-                        if kind == k {
-                            ui.painter()
-                                .rect_filled(row, CornerRadius::same(10), th.accc);
-                        } else if hit.hovered() {
-                            ui.painter()
-                                .rect_filled(row, CornerRadius::same(10), th.surface2);
+            if menu {
+                let mut chosen = None;
+                let current = k;
+                egui::Popup::from_response(&resp)
+                    .open_bool(&mut self.extra_pen_menu)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .app_menu()
+                    .show(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for kind in
+                            std::iter::once("PENCIL").chain(kritzel_core::pen_presets::EXTRA_KINDS)
+                        {
+                            let (row, hit) =
+                                ui.allocate_exact_size(vec2(210.0, 44.0), Sense::click());
+                            if kind == current {
+                                ui.painter()
+                                    .rect_filled(row, CornerRadius::same(10), th.accc);
+                            } else if hit.hovered() {
+                                ui.painter()
+                                    .rect_filled(row, CornerRadius::same(10), th.surface2);
+                            }
+                            self.symbol_art.paint_symbol(
+                                ui.painter(),
+                                pos2(row.left() + 26.0, row.center().y),
+                                28.0,
+                                kind,
+                                tip(kind),
+                                th.dark,
+                            );
+                            ui.painter().text(
+                                pos2(row.left() + 52.0, row.center().y),
+                                Align2::LEFT_CENTER,
+                                crate::i18n::tx(kritzel_core::pen_presets::kind_label(kind)),
+                                font(15.0, W::Medium),
+                                th.ink,
+                            );
+                            if hit.clicked() {
+                                chosen = Some(kind);
+                                ui.close();
+                            }
                         }
-                        self.symbol_art.paint_symbol(
-                            ui.painter(),
-                            pos2(row.left() + 26.0, row.center().y),
-                            28.0,
-                            kind,
-                            tip(kind),
-                            th.dark,
-                        );
-                        ui.painter().text(
-                            pos2(row.left() + 52.0, row.center().y),
-                            Align2::LEFT_CENTER,
-                            crate::i18n::tx(kritzel_core::pen_presets::kind_label(kind)),
-                            font(15.0, W::Medium),
-                            th.ink,
-                        );
-                        if hit.clicked() {
-                            chosen = Some(kind);
-                            ui.close();
-                        }
-                    }
-                });
-            if let Some(kind) = chosen {
-                self.extra_pen = kind;
-                self.select_tool(Tool::Pen(kind));
-            }
-            x += 38.0;
-        }
-        // Goodnotes style: the marker next to the pen; its widths and colors are in the tool row.
-        if self.goodnotes {
-            let k = "HIGHLIGHTER";
-            let on = self.tool == Tool::Pen(k);
-            let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
-            let resp = ui
-                .interact(r, ui.scope_id().with("pen_marker"), Sense::click())
-                .on_hover_text(crate::i18n::t("Textmarker"));
-            if on {
-                p.rect_filled(r, CornerRadius::same(12), th.accc);
-            } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
-            }
-            if !self
-                .symbol_art
-                .paint_symbol(&p, r.center(), 26.0, k, argb(self.hl_color), th.dark)
-            {
-                icons.paint(&p, r.center(), 22.0, "g_HIGHLIGHTER", th.ink);
-            }
-            if resp.clicked() && !on {
-                self.select_tool(Tool::Pen(k));
+                    });
+                if let Some(kind) = chosen {
+                    self.extra_pen = kind;
+                    self.select_tool(Tool::Pen(kind));
+                }
             }
             x += 38.0;
         }
@@ -2801,6 +2799,11 @@ impl Editor {
         ("ag_shape", "Formen (nochmal tippen: Auswahl)", 3),
         ("m_ibeam", "PDF-Text markieren und kopieren", 14),
         ("ag_ruler", "Lineal", 5),
+        (
+            "r_laser",
+            "Laserpointer: Linie, die wieder verschwindet",
+            18,
+        ),
         // The modes (shape on hold, math, magnet, only the pen) behind one button (user request 2026-11-24).
         (
             "mi_Tune",
@@ -2814,11 +2817,6 @@ impl Editor {
             7,
         ),
         ("a_extension", "Bausteine (eigene Symbole)", 9),
-        (
-            "r_laser",
-            "Laserpointer: Linie, die wieder verschwindet",
-            18,
-        ),
     ];
 
     fn rail_icon(id: u8) -> &'static str {

@@ -1156,6 +1156,24 @@ fn render_section(
                         Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
                     );
                 }
+                // Look of the tool row (only in Goodnotes style).
+                if s.goodnotes_style && !s.one_note_layout {
+                    c.stacked(
+                        "Leistenstil",
+                        Some("Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit kleinen Beschriftungen, wie die Leisten von Abdecken und Lernmodus."),
+                        |ui| {
+                            crate::settings_preview::tiles(
+                                ui,
+                                th,
+                                &mut s.tool_row_modern,
+                                &[
+                                    (false, "Klassisch", crate::settings_preview::Mock::RowClassic),
+                                    (true, "Modern", crate::settings_preview::Mock::RowModern),
+                                ],
+                            );
+                        },
+                    );
+                }
                 // Android and the browser have no window frame.
                 if cfg!(any(windows, target_os = "linux")) {
                     c.switch(
@@ -2496,6 +2514,9 @@ mod tests {
                             extra: Default::default(),
                         },
                     ]),
+                    // Classic view with the Goodnotes style: its options are shown.
+                    one_note_layout: false,
+                    goodnotes_style: true,
                     ..Default::default()
                 };
                 let mut state = PageState {

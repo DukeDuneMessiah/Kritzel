@@ -1909,6 +1909,7 @@ impl eframe::App for App {
                 other: self.cfg.settings.select_other,
             };
             ed.laser_line = self.cfg.settings.laser_line;
+            ed.row_modern = self.cfg.settings.tool_row_modern;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
             // Raw pen input bypasses egui: block it while a dialog is open and while another notebook is loading.
             ed.input_blocked =

@@ -127,7 +127,11 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 impl Editor {
     /// The mouse selects and moves like a finger instead of drawing.
     pub(super) fn mouse_selects(&self, source: Source) -> bool {
-        source == Source::Maus && self.stylus_only && self.tool != Tool::Hand
+        // With the laser pointer the mouse points instead of selecting.
+        source == Source::Maus
+            && self.stylus_only
+            && self.tool != Tool::Hand
+            && self.tool != Tool::Laser
     }
 
     pub(super) fn caret_point(&self) -> Option<(f64, f64)> {
