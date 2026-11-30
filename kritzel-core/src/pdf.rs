@@ -247,6 +247,7 @@ fn collect_text<'a>(
     let mut collector = TextCollector {
         text: String::new(),
         last_y: None,
+        last_right: None,
         glyphs: locate.then(Vec::new),
     };
     hi::interpret_page(page, &mut context, &mut collector);
@@ -363,8 +364,15 @@ struct LocatedGlyph {
 struct TextCollector {
     text: String,
     last_y: Option<f64>,
+    /// Right edge of the previous character on this line, for word gaps without a space character.
+    last_right: Option<f64>,
     glyphs: Option<Vec<LocatedGlyph>>,
 }
+
+/// A gap wider than this share of the font size between two characters of a line is a word space. Many PDFs (LaTeX,
+/// most generated documents) draw no space character but move the next word to the right; without this the copied
+/// words ran together ("Helloworld"). Letter gaps and kerning stay well below, a word space is 0.25–0.33 em.
+const WORD_GAP: f64 = 0.2;
 impl<'a> hi::Device<'a> for TextCollector {
     fn set_soft_mask(&mut self, _: Option<hi::SoftMask<'a>>) {}
     fn set_blend_mode(&mut self, _: hi::BlendMode) {}
@@ -391,8 +399,36 @@ impl<'a> hi::Device<'a> for TextCollector {
     ) {
         let transform = transform * glyph_transform;
         let y = (transform * kurbo::Point::ZERO).y;
-        if self.last_y.is_some_and(|last| (last - y).abs() > 3.0) && !self.text.ends_with('\n') {
-            self.text.push('\n');
+        if self.last_y.is_some_and(|last| (last - y).abs() > 3.0) {
+            if !self.text.ends_with('\n') {
+                self.text.push('\n');
+            }
+            self.last_right = None;
+        }
+        // Outline frame on the page (glyph space is 1/1000 of the font size, as in PDF font matrices).
+        let bounds = match glyph {
+            hi::font::Glyph::Outline(outline) => {
+                Some(transform.transform_rect_bbox(outline.outline().bounding_box()))
+            }
+            _ => None,
+        }
+        .filter(|b| b.is_finite() && b.width() > 0.0 && b.height() > 0.0);
+        // Only for text running left to right (not rotated or mirrored).
+        let [a, b, ..] = transform.as_coeffs();
+        let horizontal = a > 0.0 && b.abs() < 0.1 * a;
+        // From the previous outline's right edge to this glyph's origin: only the right side bearing of the previous
+        // letter (≈0.1 em at most) plus kerning or the moved distance, not this letter's left bearing.
+        let origin = (transform * kurbo::Point::ZERO).x;
+        let gap = match (self.last_right, bounds) {
+            (Some(right), Some(_)) => origin - right,
+            _ => 0.0,
+        };
+        if horizontal
+            && gap > WORD_GAP * 1000.0 * a
+            && !self.text.is_empty()
+            && !self.text.ends_with(char::is_whitespace)
+        {
+            self.text.push(' ');
         }
         if let Some(unicode) = glyph.as_unicode() {
             let start = self.text.len();
@@ -401,22 +437,80 @@ impl<'a> hi::Device<'a> for TextCollector {
                 hi::hayro_cmap::BfString::String(s) => self.text.push_str(&s),
             }
             self.last_y = Some(y);
-            if let Some(glyphs) = &mut self.glyphs {
-                if let hi::font::Glyph::Outline(glyph) = glyph {
-                    let bounds = transform.transform_rect_bbox(glyph.outline().bounding_box());
-                    if bounds.is_finite() && bounds.width() > 0.0 && bounds.height() > 0.0 {
-                        glyphs.push(LocatedGlyph {
-                            text: start..self.text.len(),
-                            bounds: Bounds {
-                                l: bounds.x0,
-                                t: bounds.y0,
-                                r: bounds.x1,
-                                b: bounds.y1,
-                            },
-                        });
-                    }
+            if let Some(bounds) = bounds {
+                self.last_right = Some(bounds.x1);
+                if let Some(glyphs) = &mut self.glyphs {
+                    glyphs.push(LocatedGlyph {
+                        text: start..self.text.len(),
+                        bounds: Bounds {
+                            l: bounds.x0,
+                            t: bounds.y0,
+                            r: bounds.x1,
+                            b: bounds.y1,
+                        },
+                    });
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod text_spacing_tests {
+    use super::*;
+
+    /// One A4 page in Helvetica with one content stream (`BT … ET` blocks).
+    fn text_pdf(content: &str) -> Vec<u8> {
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![];
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for off in offsets {
+            pdf.extend(format!("{off:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .bytes(),
+        );
+        pdf
+    }
+
+    fn copied(content: &str) -> String {
+        let layout = page_text_layout(Arc::new(text_pdf(content)), 0).unwrap();
+        let last = layout.glyphs.len() - 1;
+        layout.text_of(crate::pdf_select::Selection {
+            start: 0,
+            end: last,
+        })
+    }
+
+    #[test]
+    fn words_spaced_by_position_instead_of_a_space_character_are_copied_with_a_space() {
+        let text = copied(
+            "BT /F1 12 Tf 60 760 Td [(Hello) -300 (world)] TJ ET \
+             BT /F1 12 Tf 60 740 Td (Gap) Tj 30 0 Td (here) Tj ET \
+             BT /F1 12 Tf 60 720 Td (Two words) Tj ET \
+             BT /F1 12 Tf 60 700 Td [(Ke) 40 (rn) -20 (ing)] TJ ET",
+        );
+        assert_eq!(text, "Hello world\nGap here\nTwo words\nKerning");
     }
 }
