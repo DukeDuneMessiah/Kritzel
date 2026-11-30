@@ -19,6 +19,9 @@ use std::collections::{HashMap, HashSet};
 
 pub const PINS: &str = "pins";
 pub const PART: &str = "part";
+/// Marks lines drawn as wires in schematic mode. Only such wires get junction dots, so the drawing inside inserted
+/// snippets stays as it is.
+pub const WIRE: &str = "wire";
 /// Marks junction dots that were set automatically and disappear again when the branch does.
 pub const AUTO: &str = "auto";
 /// Snippet category of the built-in symbols.
@@ -110,6 +113,16 @@ pub fn auto_pins(elements: &mut [Element]) {
     for (e, pins) in elements.iter_mut().zip(found) {
         if let Some(x) = extra_mut(e).filter(|_| !pins.is_empty()) {
             x.insert(PINS.into(), json!(pins));
+        }
+    }
+}
+
+/// Removes all marks, so the automatic choice applies again.
+pub fn clear_pins(elements: &mut [Element]) {
+    for e in elements {
+        if let Some(x) = extra_mut(e) {
+            x.remove(PINS);
+            x.remove(PART);
         }
     }
 }
@@ -358,7 +371,7 @@ pub fn wire_from_stroke(scene: &snap::Scene, p: &[f64], radius: f64) -> Option<V
 
 /// Radius of an automatic junction dot, only a little more than the wire itself (the outline adds half a width).
 fn dot_radius(width: f64) -> f64 {
-    (0.8 * width).max(0.7)
+    (0.8 * width).max(0.15)
 }
 
 /// A junction dot for a branch at `at`, a component of its own.
@@ -374,6 +387,19 @@ pub fn junction(at: [f64; 2], color: i64, width: f64, id: &str) -> Option<Elemen
     serde_json::from_value(value).ok()
 }
 
+/// Marks a newly drawn line as a wire.
+pub fn mark_wire(e: &mut Element) {
+    if wire_ends(e).is_some() {
+        if let Some(x) = extra_mut(e) {
+            x.insert(WIRE.into(), json!(true));
+        }
+    }
+}
+
+fn drawn_wire(e: &Element) -> bool {
+    extra(e).and_then(|x| x.get(WIRE)).and_then(Value::as_bool) == Some(true)
+}
+
 fn auto_dot(e: &Element) -> bool {
     extra(e).and_then(|x| x.get(AUTO)).and_then(Value::as_bool) == Some(true)
 }
@@ -384,12 +410,13 @@ fn dot(e: &Element) -> bool {
         && extra(e).and_then(|x| x.get(PINS)).and_then(Value::as_array) == Some(&vec![json!(4)])
 }
 
-/// Sets a junction dot wherever at least three connections meet (a wire ending on another one, three wire ends, two
-/// wires on a pin) and takes automatic dots away where that is no longer so. Crossing wires stay unconnected.
+/// Sets a junction dot wherever at least three connections meet, one of them a drawn wire (a wire ending on another
+/// one, three wire ends, two wires on a pin) and takes automatic dots away where that is no longer so. Crossing wires stay unconnected.
 pub fn tidy_junctions(elements: &mut Vec<Element>) {
+    let circuit = wire_ids(elements);
     let wires: Vec<([[f64; 2]; 2], i64, f64)> = elements
         .iter()
-        .filter_map(|e| match (wire_ends(e), e) {
+        .filter_map(|e| match (ends_in(e, &circuit), e) {
             (Some(ends), Element::Shape(s)) => Some((ends, s.c, s.w)),
             _ => None,
         })
@@ -399,8 +426,19 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
         .filter(|e| !dot(e))
         .flat_map(points_of)
         .collect();
-    // (position, color, width)
-    let mut branches: Vec<([f64; 2], i64, f64)> = Vec::new();
+    let drawn: Vec<[[f64; 2]; 2]> = elements
+        .iter()
+        .filter(|e| drawn_wire(e))
+        .filter_map(wire_ends)
+        .collect();
+    // Dots saved inside a snippet belong to its drawing: only dots on their own are ever taken away.
+    let mut members: HashMap<String, usize> = HashMap::new();
+    for part in elements.iter().filter_map(part_of) {
+        *members.entry(part.to_owned()).or_default() += 1;
+    }
+    let alone = |e: &Element| part_of(e).is_none_or(|p| members.get(p) == Some(&1));
+    // (position, color, width, a newly drawn wire takes part)
+    let mut branches: Vec<([f64; 2], i64, f64, bool)> = Vec::new();
     let candidates = wires
         .iter()
         .flat_map(|w| w.0.map(|p| (p, w.1, w.2)))
@@ -426,8 +464,11 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
             })
             .sum::<usize>()
             + pins.iter().filter(|&&p| near(p, at)).count();
+        let wired = drawn
+            .iter()
+            .any(|&w| inside(at, w) || w.iter().any(|&q| near(q, at)));
         if meeting >= 3 {
-            branches.push((at, color, width));
+            branches.push((at, color, width, wired));
         }
     }
     let center = |e: &Element| points_of(e).first().copied();
@@ -436,12 +477,34 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
         matches!(e, Element::Shape(s) if s.p.len() == 6
         && ((s.p[2] - s.p[0]) - dot_radius(width)).abs() < 0.05)
     };
-    elements.retain(|e| {
-        !auto_dot(e)
-            || center(e).is_some_and(|c| branches.iter().any(|b| near(b.0, c) && fits(e, b.2)))
-    });
+    // Existing dots stay as long as their branch does, also on wires drawn before wires were marked.
+    let mut resize: Vec<[f64; 2]> = Vec::new();
+    let removed: Vec<bool> = elements
+        .iter()
+        .map(|e| {
+            if !auto_dot(e) || !alone(e) {
+                return false;
+            }
+            let Some(c) = center(e) else {
+                return false;
+            };
+            match branches.iter().find(|b| near(b.0, c)) {
+                None => true,
+                Some(b) if !fits(e, b.2) => {
+                    resize.push(b.0);
+                    true
+                }
+                Some(_) => false,
+            }
+        })
+        .collect();
+    let mut removed = removed.into_iter();
+    elements.retain(|_| !removed.next().unwrap_or(false));
     let mut n = 0;
-    for (at, color, width) in branches {
+    for (at, color, width, wired) in branches {
+        if !wired && !resize.iter().any(|&r| near(r, at)) {
+            continue;
+        }
         if elements
             .iter()
             .any(|e| dot(e) && center(e).is_some_and(|c| near(c, at)))
@@ -469,7 +532,8 @@ pub fn slide_axis(elements: &[Element], moving: &HashSet<String>) -> Option<usiz
     if chosen.next().is_some() {
         return None;
     }
-    let ends = wire_ends(wire)?;
+    let wires = wire_ids(elements);
+    let ends = ends_in(wire, &wires)?;
     let shared = [1, 0]
         .into_iter()
         .find(|&k| (ends[0][k] - ends[1][k]).abs() < 0.5)?;
@@ -477,7 +541,7 @@ pub fn slide_axis(elements: &[Element], moving: &HashSet<String>) -> Option<usiz
         elements
             .iter()
             .filter(|e| e.id() != wire.id())
-            .filter_map(wire_ends)
+            .filter_map(|e| ends_in(e, &wires))
             .any(|w| w.iter().any(|&q| near(q, at)) || inside(at, w))
     });
     // A level wire (shared y) moves up and down only, an upright one left and right only.
@@ -495,8 +559,12 @@ fn wire_ends(e: &Element) -> Option<[[f64; 2]; 2]> {
     }
 }
 
+/// How far apart two points of a circuit may be and still be connected. Snapping makes connections exact; the small
+/// value also keeps schematics apart that were made much smaller.
+const TOUCH: f64 = 0.12;
+
 fn near(a: [f64; 2], b: [f64; 2]) -> bool {
-    (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5
+    (a[0] - b[0]).hypot(a[1] - b[1]) < TOUCH
 }
 
 /// Strictly between the ends of an axis-parallel or slanted line.
@@ -508,22 +576,88 @@ fn inside(point: [f64; 2], line: [[f64; 2]; 2]) -> bool {
     }
     let t = ((point[0] - line[0][0]) * dx + (point[1] - line[0][1]) * dy) / l2;
     let off = ((point[0] - line[0][0]) * dy - (point[1] - line[0][1]) * dx).abs() / l2.sqrt();
-    (0.0..=1.0).contains(&t) && off < 0.5
+    (0.0..=1.0).contains(&t) && off < TOUCH
 }
 
 fn points_of(e: &Element) -> Vec<[f64; 2]> {
     pin_points(e).as_chunks::<2>().0.to_vec()
 }
 
+/// Do two lines connect: an end of one on an end or on the middle of the other?
+fn linked(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> bool {
+    a.iter()
+        .any(|&p| b.iter().any(|&q| near(p, q)) || inside(p, b))
+        || b.iter().any(|&q| inside(q, a))
+}
+
+/// The lines that belong to a circuit: those drawn as wires and those ending on or passing a connection point of a
+/// component, with everything connected to them. Other lines (axes, underlines, geometry) are left alone.
+pub fn wire_ids(elements: &[Element]) -> HashSet<String> {
+    let pins: Vec<[f64; 2]> = elements
+        .iter()
+        .filter(|e| !dot(e))
+        .flat_map(points_of)
+        .collect();
+    let mut open: Vec<(&str, [[f64; 2]; 2])> = Vec::new();
+    let mut found: Vec<[[f64; 2]; 2]> = Vec::new();
+    let mut ids = HashSet::new();
+    for e in elements {
+        let (Some(id), Some(ends)) = (e.id(), wire_ends(e)) else {
+            continue;
+        };
+        let on_pin = pins
+            .iter()
+            .any(|&p| ends.iter().any(|&q| near(p, q)) || inside(p, ends));
+        if drawn_wire(e) || on_pin {
+            ids.insert(id.to_owned());
+            found.push(ends);
+        } else {
+            open.push((id, ends));
+        }
+    }
+    let mut next = 0;
+    while next < found.len() {
+        let wire = found[next];
+        next += 1;
+        open.retain(|&(id, ends)| {
+            let joins = linked(wire, ends);
+            if joins {
+                ids.insert(id.to_owned());
+                found.push(ends);
+            }
+            !joins
+        });
+    }
+    ids
+}
+
+/// The elements a new wire may start at or end on: components and wires.
+pub fn circuit(elements: &[Element]) -> Vec<Element> {
+    let wires = wire_ids(elements);
+    elements
+        .iter()
+        .filter(|e| part_of(e).is_some() || e.id().is_some_and(|id| wires.contains(id)))
+        .cloned()
+        .collect()
+}
+
+/// The ends of `e` if it is one of the circuit's lines `wires`.
+fn ends_in(e: &Element, wires: &HashSet<String>) -> Option<[[f64; 2]; 2]> {
+    e.id()
+        .filter(|id| wires.contains(*id))
+        .and_then(|_| wire_ends(e))
+}
+
 /// Wires that end on a connection point or wire end of the elements `moving` (they come along).
 pub fn attached_wires(elements: &[Element], moving: &HashSet<String>) -> HashSet<String> {
     let moved = |e: &Element| e.id().is_some_and(|id| moving.contains(id));
+    let wires = wire_ids(elements);
     let points: Vec<[f64; 2]> = elements
         .iter()
         .filter(|e| moved(e))
         .flat_map(|e| {
             let mut points = points_of(e);
-            points.extend(wire_ends(e).into_iter().flatten());
+            points.extend(ends_in(e, &wires).into_iter().flatten());
             points
         })
         .collect();
@@ -535,7 +669,7 @@ pub fn attached_wires(elements: &[Element], moving: &HashSet<String>) -> HashSet
                 && points_of(e)
                     .iter()
                     .any(|c| points.iter().any(|&p| near(*c, p)))
-                || wire_ends(e)
+                || ends_in(e, &wires)
                     .is_some_and(|ends| points.iter().any(|p| ends.iter().any(|&q| near(*p, q))))
         })
         .filter_map(|e| e.id().map(str::to_owned))
@@ -568,8 +702,9 @@ pub fn follow(before: &[Element], after: &mut Vec<Element>) {
                 .filter(|(a, b)| !near(*a, *b)),
         );
     }
+    let circuit = wire_ids(before);
     let wires: Vec<usize> = (0..after.len())
-        .filter(|i| !changed.contains(i) && wire_ends(&after[*i]).is_some())
+        .filter(|i| !changed.contains(i) && ends_in(&after[*i], &circuit).is_some())
         .collect();
     // Pins that stay where they are and hold a wire.
     let still: Vec<[f64; 2]> = after
@@ -584,9 +719,11 @@ pub fn follow(before: &[Element], after: &mut Vec<Element>) {
         let Some(&i) = old.id().and_then(|id| now.get(id)) else {
             continue;
         };
-        let (true, Some(was), Some(is)) =
-            (changed.contains(&i), wire_ends(old), wire_ends(&after[i]))
-        else {
+        let (true, Some(was), Some(is)) = (
+            changed.contains(&i),
+            ends_in(old, &circuit),
+            wire_ends(&after[i]),
+        ) else {
             continue;
         };
         for (from, to) in was.into_iter().zip(is) {
@@ -716,6 +853,7 @@ pub fn follow(before: &[Element], after: &mut Vec<Element>) {
                     id = format!("{base}-j{n}");
                 }
                 second.set_id(id);
+                mark_wire(&mut second);
                 added.push(second);
             }
             None => set(&mut after[i], ends),
@@ -737,12 +875,193 @@ pub fn follow(before: &[Element], after: &mut Vec<Element>) {
                 id = format!("{base}-l{n}");
             }
             link.set_id(id);
+            mark_wire(&mut link);
             added.push(link);
         }
     }
     after.extend(added);
     // Stretches that shrank to nothing disappear.
-    after.retain(|e| wire_ends(e).is_none_or(|ends| !near(ends[0], ends[1])));
+    let long: HashSet<&str> = before
+        .iter()
+        .filter(|e| ends_in(e, &circuit).is_some_and(|ends| !near(ends[0], ends[1])))
+        .filter_map(Element::id)
+        .collect();
+    let own: HashSet<String> = changed
+        .iter()
+        .filter_map(|&i| after[i].id().map(str::to_owned))
+        .collect();
+    after.retain(|e| {
+        !(e.id()
+            .is_some_and(|id| long.contains(id) && !own.contains(id))
+            && wire_ends(e).is_some_and(|ends| near(ends[0], ends[1])))
+    });
+}
+
+/// The wires that move while components or wires are dragged, for showing them live. Gathered once when grabbing:
+/// each step only looks at these, however full the page is.
+pub struct LiveWires {
+    base: Vec<Element>,
+    moving: HashSet<String>,
+}
+
+impl LiveWires {
+    /// `None` if nothing hangs on the moved elements.
+    pub fn new(elements: &[Element], moving: &HashSet<String>) -> Option<Self> {
+        let attached = attached_wires(elements, moving);
+        if attached.is_empty() {
+            return None;
+        }
+        let wires = wire_ids(elements);
+        let mut chosen: HashSet<String> = attached.union(moving).cloned().collect();
+        // Neighbours of the neighbours: their ends slide along, or hold an end in place.
+        for _ in 0..2 {
+            let ends: Vec<[f64; 2]> = elements
+                .iter()
+                .filter(|e| e.id().is_some_and(|id| chosen.contains(id)))
+                .filter_map(|e| ends_in(e, &wires))
+                .flatten()
+                .collect();
+            for e in elements {
+                let Some(id) = e.id().filter(|id| !chosen.contains(*id)) else {
+                    continue;
+                };
+                let meets = ends_in(e, &wires).is_some_and(|w| {
+                    ends.iter()
+                        .any(|&p| w.iter().any(|&q| near(p, q)) || inside(p, w))
+                }) || points_of(e)
+                    .iter()
+                    .any(|&c| ends.iter().any(|&p| near(c, p)));
+                if meets {
+                    chosen.insert(id.to_owned());
+                }
+            }
+        }
+        let base = elements
+            .iter()
+            .filter(|e| e.id().is_some_and(|id| chosen.contains(id)))
+            .cloned()
+            .map(|mut e| {
+                if ends_in(&e, &wires).is_some() {
+                    mark_wire(&mut e);
+                }
+                e
+            })
+            .collect();
+        Some(Self {
+            base,
+            moving: moving.clone(),
+        })
+    }
+
+    /// For the displacement of the moved elements: which other elements are shown differently (not to be drawn as
+    /// stored), and what to draw instead.
+    pub fn preview(&self, dx: f64, dy: f64) -> (HashSet<String>, Vec<Element>) {
+        let shift = Transform {
+            dx,
+            dy,
+            ..Default::default()
+        };
+        let moved = |e: &Element| e.id().is_some_and(|id| self.moving.contains(id));
+        let mut after: Vec<Element> = self
+            .base
+            .iter()
+            .map(|e| {
+                if moved(e) {
+                    selection::transform(e, shift).unwrap_or_else(|_| e.clone())
+                } else {
+                    e.clone()
+                }
+            })
+            .collect();
+        follow(&self.base, &mut after);
+        tidy_junctions(&mut after);
+        // Dots whose branch lies partly outside this excerpt stay as they are.
+        let attached = attached_wires(&self.base, &self.moving);
+        for e in &self.base {
+            if auto_dot(e)
+                && e.id().is_some_and(|id| !attached.contains(id))
+                && after.iter().all(|a| a.id() != e.id())
+            {
+                after.push(e.clone());
+            }
+        }
+        let changed: Vec<Element> = after
+            .into_iter()
+            .filter(|e| !moved(e) && !self.base.contains(e))
+            .collect();
+        let hidden = self
+            .base
+            .iter()
+            .filter(|e| !moved(e))
+            .filter_map(Element::id)
+            .filter(|id| {
+                changed.iter().any(|c| c.id() == Some(id))
+                    || (attached.contains(*id)
+                        && self.base.iter().any(|e| e.id() == Some(id) && auto_dot(e)))
+            })
+            .map(str::to_owned)
+            .collect();
+        (hidden, changed)
+    }
+}
+
+/// A place of a snippet that can be a connection point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinCandidate {
+    pub at: [f64; 2],
+    pub element: usize,
+    pub anchor: usize,
+    pub on: bool,
+}
+
+/// All places that can be connection points (line ends, corners, side middles, circle points and centers), each
+/// position once, with the current choice (or the automatic one for snippets without marked pins).
+pub fn pin_candidates(elements: &[Element]) -> Vec<PinCandidate> {
+    let mut marked = elements.to_vec();
+    auto_pins(&mut marked);
+    let on: Vec<[f64; 2]> = marked.iter().flat_map(points_of).collect();
+    let mut out: Vec<PinCandidate> = Vec::new();
+    for (element, e) in marked.iter().enumerate() {
+        let Some(anchors) = snap::element_anchors(e).filter(|_| extra(e).is_some()) else {
+            continue;
+        };
+        let mut places = anchors.as_chunks::<2>().0.to_vec();
+        if let Element::Shape(s) = e {
+            if s.k == "ELLIPSE" && s.p.len() >= 2 {
+                places.push([s.p[0], s.p[1]]);
+            }
+        }
+        for (anchor, at) in places.into_iter().enumerate() {
+            if out.iter().all(|c| !near(c.at, at)) {
+                out.push(PinCandidate {
+                    at,
+                    element,
+                    anchor,
+                    on: on.iter().any(|&p| near(p, at)),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Stores the chosen connection points. Every candidate element gets the mark, also an empty one, so that nothing is
+/// added automatically later.
+pub fn set_pins(elements: &mut [Element], chosen: &[PinCandidate]) {
+    for (i, e) in elements.iter_mut().enumerate() {
+        if snap::element_anchors(e).is_none() {
+            continue;
+        }
+        let pins: Vec<usize> = chosen
+            .iter()
+            .filter(|c| c.on && c.element == i)
+            .map(|c| c.anchor)
+            .collect();
+        if let Some(x) = extra_mut(e) {
+            x.remove(PART);
+            x.insert(PINS.into(), json!(pins));
+        }
+    }
 }
 
 /// Ink of the built-in symbols (ARGB, near black).
@@ -1055,6 +1374,10 @@ mod tests {
             wire("corner", [100.0, 0.0], [100.0, 40.0]),
             lead("part", [140.0, 20.0], [100.0, 20.0]),
         ];
+        // Lines that are no drawn wires (the inside of a snippet) get no dots.
+        tidy_junctions(&mut elements);
+        assert!(dots(&elements).is_empty());
+        elements.iter_mut().for_each(mark_wire);
         tidy_junctions(&mut elements);
         let mut found = dots(&elements);
         found.sort_by(|a, b| a[0].total_cmp(&b[0]));
@@ -1068,12 +1391,122 @@ mod tests {
     }
 
     #[test]
-    fn dragging_the_middle_of_a_zigzag_stretches_its_neighbours() {
+    fn lines_outside_a_circuit_are_left_alone() {
+        // Geometry far from any component: nothing follows, nothing is shortened away, no dots.
         let elements = [
+            wire("axis", [0.0, 0.0], [100.0, 0.0]),
+            wire("mark", [50.0, 0.0], [50.0, 40.0]),
+            wire("tick", [200.0, 200.0], [200.2, 200.0]),
+            lead("part", [330.0, 0.0], [300.0, 0.0]),
+        ];
+        assert!(wire_ids(&elements).is_empty());
+        assert_eq!(circuit(&elements).len(), 1);
+        let after = moved(&elements, "axis", 0.0, 20.0);
+        assert_eq!(lines(&after)[1..], lines(&elements)[1..]);
+        assert_eq!(after.len(), elements.len());
+        assert_eq!(
+            slide_axis(&elements, &HashSet::from(["mark".to_owned()])),
+            None
+        );
+        // Moving a component keeps tiny lines elsewhere.
+        let mut with_wire = elements.to_vec();
+        with_wire.push(wire("w", [300.0, 0.0], [360.0, 0.0]));
+        let after = moved(&with_wire, "part", 0.0, 10.0);
+        assert!(after.iter().any(|e| e.id() == Some("tick")));
+        let mut tidy = elements.to_vec();
+        tidy_junctions(&mut tidy);
+        assert!(dots(&tidy).is_empty());
+    }
+
+    #[test]
+    fn dots_of_snippets_and_of_older_wires_stay() {
+        // A dot saved inside a snippet: part of that component, never removed.
+        let mut snippet = vec![
+            junction([0.0, 0.0], 1, 1.4, "d").unwrap(),
+            wire("in", [0.0, 0.0], [20.0, 0.0]),
+        ];
+        for e in &mut snippet {
+            extra_mut(e).unwrap().insert(PART.into(), "block".into());
+        }
+        tidy_junctions(&mut snippet);
+        assert_eq!(dots(&snippet).len(), 1);
+        // Wires drawn before they were marked, on a component: their dot stays, resized if needed.
+        let mut old = vec![
+            lead("part", [-30.0, 0.0], [0.0, 0.0]),
+            wire("h", [0.0, 0.0], [80.0, 0.0]),
+            wire("v", [40.0, 0.0], [40.0, 50.0]),
+            junction([40.0, 0.0], 1, 5.0, "junction-1").unwrap(),
+        ];
+        tidy_junctions(&mut old);
+        assert_eq!(dots(&old), vec![[40.0, 0.0]]);
+        // Without the branch it goes.
+        old.retain(|e| e.id() != Some("v"));
+        tidy_junctions(&mut old);
+        assert!(dots(&old).is_empty());
+    }
+
+    /// User request 2026-11-30: a finished schematic is made small, for summaries.
+    #[test]
+    fn a_whole_schematic_can_be_made_small_and_large_again() {
+        let mut elements = symbol("Widerstand");
+        renew_parts(&mut elements, "r");
+        for (i, e) in elements.iter_mut().enumerate() {
+            e.set_id(format!("r{i}"));
+        }
+        let pin = pins(&elements)[1];
+        elements.push(wire("a", [pin.0, pin.1], [pin.0 + 60.0, pin.1]));
+        elements.push(wire(
+            "b",
+            [pin.0 + 30.0, pin.1],
+            [pin.0 + 30.0, pin.1 + 40.0],
+        ));
+        elements.push(wire("short", [pin.0 + 60.0, pin.1], [pin.0 + 61.5, pin.1]));
+        elements.iter_mut().for_each(mark_wire);
+        tidy_junctions(&mut elements);
+        assert_eq!(dots(&elements).len(), 1);
+        let ids: Vec<String> = elements
+            .iter()
+            .filter_map(|e| e.id().map(str::to_owned))
+            .collect();
+        for factor in [0.5, 0.3, 0.2] {
+            let command = selection::Command::Transform {
+                transform: Transform {
+                    scale: factor,
+                    ..Default::default()
+                },
+            };
+            let mut small = selection::apply(&elements, &ids, &command).unwrap();
+            follow(&elements, &mut small);
+            tidy_junctions(&mut small);
+            assert_eq!(small.len(), elements.len(), "nothing lost at {factor}");
+            assert_eq!(dots(&small).len(), 1, "{factor}");
+            // The wire still ends on the pin, the branch still sits on the wire.
+            let end = pins(&small[..3])[1];
+            let ends = lines(&small);
+            assert!(near(ends[0][0], [end.0, end.1]), "{factor}: {ends:?}");
+            assert!(inside(dots(&small)[0], ends[0]), "{factor}");
+            // The dot shrinks with the lines instead of swallowing them.
+            let radius = small
+                .iter()
+                .find_map(|e| match e {
+                    Element::Shape(s) if dot(e) => Some((s.p[2] - s.p[0], s.w)),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(radius.0 <= radius.1 + 1e-6, "{factor}: {radius:?}");
+            let component: Vec<_> = small.iter().filter_map(part_of).collect();
+            assert!(component.len() >= 4, "components stay components");
+        }
+    }
+
+    #[test]
+    fn dragging_the_middle_of_a_zigzag_stretches_its_neighbours() {
+        let mut elements = [
             wire("a", [0.0, 0.0], [40.0, 0.0]),
             wire("middle", [40.0, 0.0], [40.0, 60.0]),
             wire("b", [40.0, 60.0], [90.0, 60.0]),
         ];
+        elements.iter_mut().for_each(mark_wire);
         let moving = HashSet::from(["middle".to_owned()]);
         assert_eq!(slide_axis(&elements, &moving), Some(1), "sideways only");
         let after = moved(&elements, "middle", 20.0, 0.0);
@@ -1085,6 +1518,50 @@ mod tests {
                 [[60.0, 60.0], [90.0, 60.0]]
             ]
         );
+    }
+
+    #[test]
+    fn dragged_components_show_their_wires_along_the_way() {
+        let elements = [
+            lead("part", [-30.0, 0.0], [0.0, 0.0]),
+            wire("h", [0.0, 0.0], [50.0, 0.0]),
+            wire("v", [50.0, 0.0], [50.0, 80.0]),
+            wire("far", [300.0, 300.0], [350.0, 300.0]),
+        ];
+        let moving = HashSet::from(["part".to_owned()]);
+        let live = LiveWires::new(&elements, &moving).expect("wires attached");
+        let (hidden, drawn) = live.preview(0.0, 20.0);
+        assert_eq!(hidden, HashSet::from(["h".to_owned(), "v".to_owned()]));
+        assert_eq!(
+            lines(&drawn),
+            vec![[[0.0, 20.0], [50.0, 20.0]], [[50.0, 20.0], [50.0, 80.0]]]
+        );
+        assert!(LiveWires::new(&elements, &HashSet::from(["far".to_owned()])).is_none());
+    }
+
+    #[test]
+    fn pins_can_be_chosen_by_hand() {
+        let mut elements = symbol("Widerstand");
+        for e in &mut elements {
+            let x = extra_mut(e).unwrap();
+            x.remove(PINS);
+            x.remove(PART);
+        }
+        let mut found = pin_candidates(&elements);
+        assert_eq!(found.iter().filter(|c| c.on).count(), 2, "automatic choice");
+        // Only a corner of the body.
+        for c in &mut found {
+            c.on = false;
+        }
+        let corner = found.iter().position(|c| c.element == 1).unwrap();
+        found[corner].on = true;
+        set_pins(&mut elements, &found);
+        assert_eq!(
+            pins(&elements),
+            vec![(found[corner].at[0], found[corner].at[1])]
+        );
+        auto_pins(&mut elements);
+        assert_eq!(pins(&elements).len(), 1, "the choice stays");
     }
 
     #[test]

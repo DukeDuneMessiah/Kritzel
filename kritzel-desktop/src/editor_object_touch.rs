@@ -112,6 +112,11 @@ impl Editor {
             .schematic_mode
             .then(|| kritzel_core::schematic::slide_axis(self.elements(), targets))
             .flatten();
+        self.live_wires = self
+            .schematic_mode
+            .then(|| kritzel_core::schematic::LiveWires::new(self.elements(), targets))
+            .flatten()
+            .map(|live| (live, HashSet::new(), Vec::new()));
         // Wires that come along must not hold the component where it was.
         let attached = if self.schematic_mode {
             kritzel_core::schematic::attached_wires(self.elements(), targets)
@@ -138,11 +143,15 @@ impl Editor {
     /// Align the move to edges, centers and connection points of other objects; remembers the hint for display.
     fn snap_move_delta(&mut self, delta: Vec2) -> Vec2 {
         let snapped = self.snapped_delta(delta);
-        match self.move_locked_axis {
+        let delta = match self.move_locked_axis {
             Some(0) => vec2(0.0, snapped.y),
             Some(_) => vec2(snapped.x, 0.0),
             None => snapped,
+        };
+        if let Some((live, hidden, drawn)) = &mut self.live_wires {
+            (*hidden, *drawn) = live.preview(delta.x as f64, delta.y as f64);
         }
+        delta
     }
 
     fn snapped_delta(&mut self, delta: Vec2) -> Vec2 {
@@ -162,6 +171,7 @@ impl Editor {
 
     fn end_move_snap(&mut self) {
         self.move_locked_axis = None;
+        self.live_wires = None;
         self.move_scene = None;
         self.snap_hint = None;
     }
@@ -830,6 +840,7 @@ impl Editor {
     pub(super) fn cancel_object_touch(&mut self) {
         self.shape_touch = None;
         self.image_touch = None;
+        self.live_wires = None;
         if let Some(draft) = self.object_touch.take()
             && draft.delta.is_some()
         {

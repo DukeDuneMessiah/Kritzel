@@ -242,6 +242,9 @@ impl Editor {
         let id = format!("f{}-{}", super::now_ms(), self.next_id);
         element.set_id(id.clone());
         self.snapshot();
+        if self.schematic_mode {
+            kritzel_core::schematic::mark_wire(&mut element);
+        }
         self.elements_mut().push(element);
         self.tidy_schematic();
         self.sel = vec![id];

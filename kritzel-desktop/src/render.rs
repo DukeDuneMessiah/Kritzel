@@ -863,7 +863,7 @@ pub fn element(
             let marker =
                 |pts: &[f64]| Shape::mesh(ink::marker_mesh(pts, s.c, s.w, zoom, to_screen, &[]));
             let mut v = Vec::new();
-            if let Some(paths) = geom::shape_paths(&s.k, &s.p, s.w) {
+            if let Some(paths) = geom::paths_of(s) {
                 return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
             }
             let outline = geom::shape_outline(s);
@@ -899,7 +899,7 @@ pub fn element(
                 return math_glyph(&glyph, ink::color(s.c, &s.pen), to_screen);
             }
             let kind = ink::dash_kind(s.d);
-            if let Some(paths) = geom::shape_paths(&s.k, &s.p, s.w) {
+            if let Some(paths) = geom::paths_of(s) {
                 return Shape::Vec(
                     paths
                         .into_iter()

@@ -1629,15 +1629,14 @@ fn shape(o: &mut Overlay, s: &Shape) {
         alpha *= crate::marker::ALPHA as f64;
     }
     let width = (s.w * width_factor(&s.pen, 0.5) as f64).max(0.2);
-    let paths: Vec<Vec<[f64; 2]>> =
-        crate::geom::shape_paths(&s.k, &s.p, s.w).unwrap_or_else(|| {
-            vec![crate::geom::shape_outline(s)
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|p| [p[0], p[1]])
-                .collect()]
-        });
+    let paths: Vec<Vec<[f64; 2]>> = crate::geom::paths_of(s).unwrap_or_else(|| {
+        vec![crate::geom::shape_outline(s)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| [p[0], p[1]])
+            .collect()]
+    });
     let path_ops = |path: &[[f64; 2]]| {
         let mut ops = String::new();
         for (i, p) in path.iter().enumerate() {

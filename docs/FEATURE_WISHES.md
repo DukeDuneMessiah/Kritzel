@@ -358,5 +358,9 @@ built-in symbol category (users keep their own, user decision 2026-11-30); turn 
 saving a snippet, assigning several snippets at once, small cards in two rows.
 Schematic mode ("Modi"): pen strokes from a connection become right-angled wires with junction dots on lift
 ("keep handwriting" brings the stroke back), and wires follow moved, turned or mirrored components.
-Open: live preview of the following wires while dragging, labels that move with their component, marking pins of
-own snippets by hand.
+Wires move along live while dragging (only the neighbourhood gathered on grab is recomputed). Connection points of
+own snippets can be marked by hand (long press on a snippet, "Anschlüsse …").
+Open: labels that move with their component (not wanted for now, user 2026-11-30).
+
+Arrow heads can be resized by dragging their tips (user request, 2026-11-30; replaces the short-lived voltage and
+current arrow actions).

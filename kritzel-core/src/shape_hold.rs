@@ -46,7 +46,14 @@ impl Adjustment {
             }
             _ => None,
         };
-        let center = if let Some(start) = line {
+        // Curved arrows grow from their start like straight ones: the tip follows the pen.
+        let anchored = line.or_else(|| match shapes {
+            [Element::Shape(shape)] if shape.k == "CURVE_ARROW" => {
+                Some((*shape.p.first()?, *shape.p.get(1)?))
+            }
+            _ => None,
+        });
+        let center = if let Some(start) = anchored {
             start
         } else {
             shapes

@@ -1600,7 +1600,7 @@ fn render_section(
                 c.switch(
                     &mut s.shape_recognition,
                     "Form beim Halten",
-                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
+                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
                 );
                 c.preview(Anim::DrawHold(s.shape_recognition));
                 c.choice(

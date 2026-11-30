@@ -82,6 +82,10 @@ pub fn anchors(k: &str, c: &[f64]) -> Option<Vec<f64>> {
             2. * c[1] - c[5],
         ],
         "POLY" => c.to_vec(),
+        // Curves connect with their two ends.
+        k if crate::curve_shapes::is_curve(k) => {
+            vec![c[0], c[1], c[c.len() - 2], c[c.len() - 1]]
+        }
         // Math shapes: the four corners of their frame.
         k if crate::geom::is_math_shape(k) && c.len() >= 6 => vec![
             c[0],

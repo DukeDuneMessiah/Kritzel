@@ -107,6 +107,16 @@ impl Version {
         f(object);
         serde_json::to_string(&value).map_err(|e| e.to_string())
     }
+    /// The snippet with changed elements (connection points marked by hand).
+    pub fn with_elements(&self, elements: &[Element], now: i64) -> Result<String, String> {
+        if self.gone {
+            return Err("Der Baustein wurde gelöscht.".into());
+        }
+        let elements = serde_json::to_value(elements).map_err(|e| e.to_string())?;
+        self.edit(now, |o| {
+            o.insert("elements".into(), elements);
+        })
+    }
     pub fn renamed(&self, name: &str, now: i64) -> Result<String, String> {
         if self.gone {
             return Err("Der Baustein wurde gelöscht.".into());

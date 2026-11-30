@@ -2003,7 +2003,7 @@ Form beim Halten: Stift am Ende ruhig halten macht eine Form (Ring zeigt die Zei
 Einrasten (Magnet)	Snapping (magnet)
 Einrasten (Magnet): Linien in 45°-Schritten, Formen an anderen Formen, mit Führungslinien	Snapping (magnet): lines in 45° steps, shapes snap to other shapes, with guide lines
 Formen und Einrasten	Shapes and snapping
-Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Kreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen.	Keeping the pen still for a moment at the end turns the stroke into a line, circle, rectangle … A ring shows how long it still takes. Afterwards you can still drag and rotate the shape with the pen.
+Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen.	Keeping the pen still for a moment at the end turns the stroke into a line, arrow (also curved), circle, semicircle, rectangle … A ring shows how long it still takes. Afterwards you can still drag and rotate the shape with the pen.
 Haltezeit	Hold time
 Kurz	Short
 Lang	Long
@@ -2120,3 +2120,6 @@ Betrag (dB)	Magnitude (dB)
 Phase (°)	Phase (°)
 Schaltplan-Modus	Circuit mode
 Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift.	Strokes that start at a connection or a wire become right-angled wires when the pen lifts. Moved components take their wires along; everything else stays handwriting.
+Anschlüsse …	Connection points …
+Anschlüsse des Bausteins	Connection points of the snippet
+Antippen schaltet um: Ausgefüllte Kreise sind Anschlüsse.	Tap to switch: filled circles are connection points.

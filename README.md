@@ -157,7 +157,7 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 **Writing**
 - Fountain pen, ballpoint, pencil, brush, calligraphy nib, colored pencil and highlighter, with pressure; pen sets and palettes
   (GIMP/Xournal++ `.gpl` import).
-- *Draw and hold* turns a rough circle, arrow or rectangle into a clean shape; ruler; snapping to lines and corners.
+- *Draw and hold* turns a rough circle, semicircle, straight or curved arrow or rectangle into a clean shape; ruler; snapping to lines and corners.
 - Text boxes (also in a handwriting font), lists, links; comments with margin cards — like in Word.
 - Lasso with a context bar: move, scale, rotate, straighten handwriting, copy between notebooks.
 

@@ -16,6 +16,10 @@ pub struct ShapeGrip {
 
 #[derive(Clone, Copy)]
 enum GripKind {
+    /// A tip at the side of an arrow head: its distance from the arrow's point sets the head size.
+    Head {
+        tip: Point,
+    },
     Endpoint {
         index: usize,
         axis: Point,
@@ -33,6 +37,26 @@ fn project([x, y]: Point, [a, b]: Point) -> Point {
 
 fn unproject([x, y]: Point, [a, b]: Point) -> Point {
     [a * x - b * y, b * x + a * y]
+}
+
+/// Handles at the side tips of an arrow's head or heads.
+fn head_grips(shape: &Shape) -> Vec<ShapeGrip> {
+    if !matches!(shape.k.as_str(), "ARROW" | "DOUBLE_ARROW" | "CURVE_ARROW") {
+        return vec![];
+    }
+    // After the shaft every path is a head: barb, tip, barb.
+    geom::paths_of(shape)
+        .into_iter()
+        .flat_map(|paths| paths.into_iter().skip(1))
+        .filter(|head| head.len() == 3)
+        .flat_map(|head| {
+            let tip = head[1];
+            [head[0], head[2]].map(|point| ShapeGrip {
+                point,
+                kind: GripKind::Head { tip },
+            })
+        })
+        .collect()
 }
 
 pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
@@ -53,15 +77,17 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
                     point,
                     kind: GripKind::Endpoint { index, axis },
                 })
+                .chain(head_grips(shape))
                 .collect();
         }
         "RECT" | "POLY" | "DIAMOND" | "STAR" | "ELLIPSE" => {}
-        k if geom::is_math_shape(k) => {}
+        k if geom::is_math_shape(k) || crate::curve_shapes::is_curve(k) => {}
         _ => return vec![],
     }
     let axis = if (shape.k == "POLY" && shape.p.len() == 8)
         || shape.k == "ELLIPSE"
         || geom::is_math_shape(&shape.k)
+        || crate::curve_shapes::is_curve(&shape.k)
     {
         geom::primary_shape_axis(shape)
     } else {
@@ -106,6 +132,7 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
             },
         }
     })
+    .chain(head_grips(shape))
     .collect()
 }
 
@@ -114,12 +141,13 @@ impl ShapeGrip {
     pub fn endpoint_index(self) -> Option<usize> {
         match self.kind {
             GripKind::Endpoint { index, .. } => Some(index),
-            GripKind::Frame { .. } => None,
+            GripKind::Frame { .. } | GripKind::Head { .. } => None,
         }
     }
 
     pub fn direction(self) -> Point {
         match self.kind {
+            GripKind::Head { tip } => [self.point[0] - tip[0], self.point[1] - tip[1]],
             GripKind::Endpoint { axis, .. } => axis,
             GripKind::Frame { axis, spans, .. } => {
                 unproject(spans.map(|v| if v == 0.0 { 0.0 } else { v.signum() }), axis)
@@ -136,6 +164,14 @@ impl ShapeGrip {
         }
         let mut resized = shape.clone();
         match self.kind {
+            GripKind::Head { tip } => {
+                let length = (self.point[0] + delta[0] - tip[0])
+                    .hypot(self.point[1] + delta[1] - tip[1])
+                    .clamp(2.0, 200.0);
+                resized
+                    .extra
+                    .insert(geom::HEAD.into(), ((length * 100.0).round() / 100.0).into());
+            }
             GripKind::Endpoint { index, .. } => {
                 let point = resized.p.get_mut(2 * index..2 * index + 2)?;
                 point[0] += delta[0];
@@ -436,6 +472,31 @@ impl ObjectTouch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_a_tip_of_an_arrow_head_sets_its_size_without_moving_the_arrow() {
+        let arrow: crate::model::Shape = serde_json::from_value(serde_json::json!({
+            "id": "a", "k": "ARROW", "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": [0.0, 0.0, 100.0, 0.0]
+        }))
+        .unwrap();
+        let grips = super::shape_grips(&arrow);
+        assert_eq!(grips.len(), 4, "two ends and two head tips");
+        let barb = grips[2];
+        assert!(barb.endpoint_index().is_none());
+        let tip = [100.0, 0.0];
+        // Half way towards the point: half the head.
+        let delta = [
+            (tip[0] - barb.point[0]) / 2.0,
+            (tip[1] - barb.point[1]) / 2.0,
+        ];
+        let small = barb.resize(&arrow, delta, 1.0).unwrap();
+        assert_eq!(small.p, arrow.p);
+        let head = crate::geom::stored_head(&small).unwrap();
+        assert!((head - 7.0).abs() < 0.02, "{head}");
+        let paths = crate::geom::paths_of(&small).unwrap();
+        let side = (paths[1][0][0] - tip[0]).hypot(paths[1][0][1] - tip[1]);
+        assert!((side - 7.0).abs() < 0.02, "{side}");
+    }
 
     #[test]
     fn pinch_snaps_the_heading_of_a_tilted_image_not_the_turn() {

@@ -50,7 +50,14 @@ pub(crate) fn primary_shape_axis(shape: &Shape) -> [f64; 2] {
     if matches!(shape.k.as_str(), "RECT" | "DIAMOND" | "STAR") {
         return [1.0, 0.0];
     }
-    if let [x0, y0, x1, y1, ..] = shape.p.as_slice() {
+    let mut ends = shape.p.first_chunk::<4>().copied();
+    // Curves: the chord from the first to the last point.
+    if crate::curve_shapes::is_curve(&shape.k) {
+        if let (Some(ends), [.., x, y]) = (&mut ends, shape.p.as_slice()) {
+            (ends[2], ends[3]) = (*x, *y);
+        }
+    }
+    if let Some([x0, y0, x1, y1]) = ends {
         let (dx, dy) = (x1 - x0, y1 - y0);
         let length = dx.hypot(dy);
         if length.is_finite() && length > 0.0 {
@@ -60,8 +67,75 @@ pub(crate) fn primary_shape_axis(shape: &Shape) -> [f64; 2] {
     [1.0, 0.0]
 }
 
+/// Extra field of an arrow: length of the head's sides in page points, set by dragging a tip of the head.
+pub const HEAD: &str = "head";
+
+/// The chosen head length of an arrow, `None` for the automatic size.
+pub fn stored_head(s: &Shape) -> Option<f64> {
+    s.extra
+        .get(HEAD)
+        .and_then(serde_json::Value::as_f64)
+        .filter(|h| h.is_finite() && *h > 0.0)
+}
+
+fn head_length(width: f64, shaft: f64, chosen: Option<f64>) -> f64 {
+    match chosen {
+        Some(length) => length.min(shaft * 0.9),
+        None => (width * 5.0).max(14.0).min(shaft * 0.45),
+    }
+}
+
+/// Barb, tip, barb of an arrow head pointing in the unit direction `(dx, dy)`.
+fn head_path([x, y]: [f64; 2], [dx, dy]: [f64; 2], head: f64) -> Vec<[f64; 2]> {
+    let (side, back) = (26.0 * PI / 180.0).sin_cos();
+    let (cx, cy) = (x - dx * head * back, y - dy * head * back);
+    let (sx, sy) = (-dy * head * side, dx * head * side);
+    vec![[cx + sx, cy + sy], [x, y], [cx - sx, cy - sy]]
+}
+
+/// Curved shaft (the control points) and a head along its last part.
+fn curve_arrow_paths(
+    k: &str,
+    p: &[f64],
+    width: f64,
+    chosen: Option<f64>,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    if k != "CURVE_ARROW" || p.len() < 4 || !p.len().is_multiple_of(2) {
+        return None;
+    }
+    let shaft = p.as_chunks::<2>().0.to_vec();
+    let length: f64 = shaft
+        .windows(2)
+        .map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1]))
+        .sum();
+    let tip = *shaft.last()?;
+    let head = head_length(width, length, chosen);
+    // Aim from a point most of a head length back, so the head sits symmetrically on the bend.
+    let from = shaft
+        .iter()
+        .rev()
+        .find(|q| (q[0] - tip[0]).hypot(q[1] - tip[1]) >= head * 0.7)
+        .or_else(|| shaft.first())
+        .copied()?;
+    let reach = (tip[0] - from[0]).hypot(tip[1] - from[1]);
+    let barbs = (length >= 2.0 && reach > 0.0).then(|| {
+        let direction = [(tip[0] - from[0]) / reach, (tip[1] - from[1]) / reach];
+        head_path(tip, direction, head)
+    });
+    Some(std::iter::once(shaft).chain(barbs).collect())
+}
+
 /// Shaft and separate, symmetric heads. Each barb is drawn once.
 pub fn arrow_paths(k: &str, p: &[f64], width: f64) -> Option<Vec<Vec<[f64; 2]>>> {
+    sized_arrow_paths(k, p, width, None)
+}
+
+fn sized_arrow_paths(
+    k: &str,
+    p: &[f64],
+    width: f64,
+    chosen: Option<f64>,
+) -> Option<Vec<Vec<[f64; 2]>>> {
     if !matches!(k, "ARROW" | "DOUBLE_ARROW") {
         return None;
     }
@@ -72,13 +146,8 @@ pub fn arrow_paths(k: &str, p: &[f64], width: f64) -> Option<Vec<Vec<[f64; 2]>>>
     let mut paths = vec![vec![[x1, y1], [x2, y2]]];
     if len >= 2.0 {
         let (ux, uy) = ((x2 - x1) / len, (y2 - y1) / len);
-        let head = (width * 5.0).max(14.0).min(len * 0.45);
-        let (side, back) = (26.0 * PI / 180.0).sin_cos();
-        let head_path = |x: f64, y: f64, dx: f64, dy: f64| {
-            let (cx, cy) = (x - dx * head * back, y - dy * head * back);
-            let (sx, sy) = (-dy * head * side, dx * head * side);
-            vec![[cx + sx, cy + sy], [x, y], [cx - sx, cy - sy]]
-        };
+        let head = head_length(width, len, chosen);
+        let head_path = |x: f64, y: f64, dx: f64, dy: f64| head_path([x, y], [dx, dy], head);
         paths.push(head_path(x2, y2, ux, uy));
         if k == "DOUBLE_ARROW" {
             paths.push(head_path(x1, y1, -ux, -uy));
@@ -107,7 +176,32 @@ pub fn math_fill(k: &str, p: &[f64], width: f64) -> Option<Vec<Vec<[f64; 2]>>> {
 
 /// Separate paths of a shape that is not drawn as one polyline (arrows, math shapes).
 pub fn shape_paths(k: &str, p: &[f64], width: f64) -> Option<Vec<Vec<[f64; 2]>>> {
-    arrow_paths(k, p, width).or_else(|| math_paths(k, p))
+    arrow_paths(k, p, width)
+        .or_else(|| curve_arrow_paths(k, p, width, None))
+        .or_else(|| math_paths(k, p))
+}
+
+/// Like [`shape_paths`] for a stored shape, respecting its head size.
+pub fn paths_of(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
+    let chosen = stored_head(s);
+    sized_arrow_paths(&s.k, &s.p, s.w, chosen)
+        .or_else(|| curve_arrow_paths(&s.k, &s.p, s.w, chosen))
+        .or_else(|| math_paths(&s.k, &s.p))
+}
+
+/// The legacy continuous outline of a straight arrow (x/y pairs), used for hit testing and erasing.
+fn continuous_arrow(paths: Vec<Vec<[f64; 2]>>) -> Vec<f64> {
+    let mut points = Vec::new();
+    if let Some(head) = paths.get(2) {
+        points.extend([head[0], head[1], head[2], head[1]]);
+    }
+    if let Some(shaft) = paths.first() {
+        points.extend_from_slice(shaft);
+    }
+    if let Some(head) = paths.get(1) {
+        points.extend([head[0], head[1], head[2]]);
+    }
+    points.into_iter().flatten().collect()
 }
 
 /// Outline of a shape as x, y, pressure (triples).
@@ -124,6 +218,10 @@ pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
     let (t, b) = (at(1).min(at(3)), at(1).max(at(3)));
     let xy: Vec<f64> = match k {
         "LINE" => c.to_vec(),
+        // One continuous polyline for tapping, frame and erasing: shaft, then the head.
+        "CURVE_ARROW" => curve_arrow_paths(k, c, width, None)
+            .map(|paths| paths.into_iter().flatten().flatten().collect())
+            .unwrap_or_default(),
         "POLY" => closed(c.to_vec()),
         "RECT" => closed(vec![at(0), at(1), at(2), at(1), at(2), at(3), at(0), at(3)]),
         "DIAMOND" => {
@@ -151,20 +249,9 @@ pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
                 })
                 .collect()
         }
-        "ARROW" | "DOUBLE_ARROW" => {
-            let mut points = Vec::new();
-            if let Some(paths) = arrow_paths(k, c, width) {
-                // The legacy continuous outline is used for hit testing and erasing.
-                if let Some(head) = paths.get(2) {
-                    points.extend([head[0], head[1], head[2], head[1]]);
-                }
-                points.extend_from_slice(&paths[0]);
-                if let Some(head) = paths.get(1) {
-                    points.extend([head[0], head[1], head[2]]);
-                }
-            }
-            points.into_iter().flatten().collect()
-        }
+        "ARROW" | "DOUBLE_ARROW" => arrow_paths(k, c, width)
+            .map(continuous_arrow)
+            .unwrap_or_default(),
         // For tapping and the frame, one continuous polyline; drawing goes through `shape_paths`.
         // Center lines and fill corners: frame and tapping cover the whole typeset symbol.
         k if is_math_shape(k) => crate::math_shapes::glyph(k, c, width)
@@ -188,6 +275,21 @@ pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
 }
 
 pub fn shape_outline(shape: &Shape) -> Vec<f64> {
+    if stored_head(shape).is_some() {
+        if let Some(paths) = paths_of(shape) {
+            let xy = if shape.k == "CURVE_ARROW" {
+                paths.into_iter().flatten().flatten().collect()
+            } else {
+                continuous_arrow(paths)
+            };
+            return xy
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], 0.5])
+                .collect();
+        }
+    }
     let sharp = shape_points(&shape.k, &shape.p, shape.w);
     if !shape
         .extra

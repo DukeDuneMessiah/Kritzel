@@ -53,7 +53,9 @@ impl Editor {
                 return;
             }
             let scene = (self.snap_enabled
-                && matches!(&result, Recognition::Shape(shape) if shape.kind != "ARROW"))
+                // Arrows and curves keep their drawn geometry: snapping single control points would bend them.
+                && matches!(&result, Recognition::Shape(shape)
+                    if shape.kind != "ARROW" && !kritzel_core::curve_shapes::is_curve(shape.kind)))
             .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
             // Width like the stroke just drawn (`finish_live_stroke`), without page scale: otherwise the shape gets
             // several times thicker than the chosen pen on wide pages (PDF slides) (user report, 2026-11-16).
@@ -252,6 +254,9 @@ impl Editor {
                 .iter()
                 .all(|e| matches!(e, Element::Shape(s) if s.k == "LINE"));
         if wires {
+            shapes
+                .iter_mut()
+                .for_each(kritzel_core::schematic::mark_wire);
             self.snapshot();
             self.elements_mut().append(&mut shapes);
             self.tidy_schematic();
@@ -787,5 +792,120 @@ mod tests {
         assert_eq!(ed.undo.len(), 1);
         ed.do_undo();
         assert!(ed.elements().is_empty());
+    }
+
+    #[test]
+    #[ignore = "writes the example notebook"]
+    fn example_notebook_shapes() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/formerkennung");
+        std::fs::create_dir_all(&dir).unwrap();
+        let notebook = dir
+            .canonicalize()
+            .unwrap()
+            .join("Beispiel Formerkennung.kritzel");
+        let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-formerkennung",
+            "title": "Beispiel: Formerkennung",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook));
+        let ink = -14540254;
+        let text = |id: String, text: &str, x: f64, y: f64, size: f64| -> Element {
+            serde_json::from_value(serde_json::json!(
+                {"t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink}
+            ))
+            .unwrap()
+        };
+        // A slightly shaky arc from `from` over `sweep` degrees, optionally with a head in the same stroke.
+        let hand = |cy: f64, r: f64, from: f64, sweep: f64, head: bool| -> Vec<f64> {
+            let mut vertices: Vec<[f64; 2]> = (0..=40)
+                .map(|i| {
+                    let a = (from + sweep * i as f64 / 40.0).to_radians();
+                    let r = r * (1.0 + 0.02 * (i as f64 * 0.7).sin());
+                    [150.0 + r * a.cos(), cy + r * a.sin()]
+                })
+                .collect();
+            if head {
+                let (tip, before) = (vertices[40], vertices[34]);
+                let d = (tip[0] - before[0]).hypot(tip[1] - before[1]);
+                let (ux, uy) = ((tip[0] - before[0]) / d, (tip[1] - before[1]) / d);
+                let barb = |side: f64| {
+                    [
+                        tip[0] - 16.0 * (ux * 0.85 + uy * 0.55 * side),
+                        tip[1] - 16.0 * (uy * 0.85 - ux * 0.55 * side),
+                    ]
+                };
+                vertices.extend([barb(1.0), tip, barb(-1.0)]);
+            }
+            let mut stroke = Vec::new();
+            for pair in vertices.windows(2) {
+                for i in 0..6 {
+                    let t = i as f64 / 6.0;
+                    stroke.extend([
+                        pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                        pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+                        0.6,
+                    ]);
+                }
+            }
+            stroke
+        };
+        let mut elements = vec![
+            text(
+                "titel".into(),
+                "Formerkennung: Halbkreise und Pfeile",
+                40.0,
+                30.0,
+                20.0,
+            ),
+            text(
+                "hinweis".into(),
+                "Einen Strich links nachzeichnen und den Stift am Ende ruhig halten.\nDie Pfeilspitze im selben Strich zeichnen.",
+                40.0,
+                64.0,
+                11.0,
+            ),
+        ];
+        let rows = [
+            ("Halbkreis", "ARC", 180.0, 178.0, 55.0, false),
+            ("Halbkreis, seitlich", "ARC", 92.0, 184.0, 45.0, false),
+            (
+                "Leicht gebogener Pfeil",
+                "CURVE_ARROW",
+                225.0,
+                90.0,
+                80.0,
+                true,
+            ),
+            ("Halbrunder Pfeil", "CURVE_ARROW", 180.0, 180.0, 55.0, true),
+            ("Drehpfeil", "CURVE_ARROW", 40.0, -270.0, 45.0, true),
+        ];
+        for (i, (label, kind, from, sweep, r, head)) in rows.into_iter().enumerate() {
+            let y = 175.0 + i as f64 * 135.0;
+            elements.push(text(format!("t{i}"), label, 40.0, y - 75.0, 12.0));
+            let stroke = hand(y, r, from, sweep, head);
+            let shape = kritzel_core::shape_recognition::recognize_shape(&stroke).unwrap();
+            assert_eq!(shape.kind, kind, "{label}");
+            let moved: Vec<f64> = shape
+                .points
+                .chunks(2)
+                .flat_map(|p| [p[0] + 270.0, p[1]])
+                .collect();
+            let mut result = shape.as_element(moved, "BALLPOINT", ink, 2.5);
+            result.set_id(format!("f{i}"));
+            elements.push(
+                serde_json::from_value(serde_json::json!(
+                    {"t":"s","id":format!("s{i}"),"pen":"BALLPOINT","c":ink,"w":2.0,"p":stroke}
+                ))
+                .unwrap(),
+            );
+            elements.push(result);
+        }
+        ed.elements_mut().extend(elements);
+        ed.dirty = true;
+        ed.save().unwrap();
     }
 }

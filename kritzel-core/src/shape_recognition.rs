@@ -1,5 +1,9 @@
 //! Shape recognition from the legacy Android ShapeRecognizer.kt, in page coordinates.
-use crate::{geom::seg_dist, stroke_tools::simplify_indices};
+use crate::{
+    curve_shapes::{recognize_curve_arrow, recognize_semicircle},
+    geom::seg_dist,
+    stroke_tools::simplify_indices,
+};
 use serde::Serialize;
 
 type Point = [f64; 2];
@@ -58,14 +62,17 @@ impl Recognition {
     }
 }
 
-fn shape(kind: &'static str, points: impl IntoIterator<Item = Point>) -> RecognizedShape {
+pub(crate) fn shape(
+    kind: &'static str,
+    points: impl IntoIterator<Item = Point>,
+) -> RecognizedShape {
     RecognizedShape {
         kind,
         points: points.into_iter().flatten().collect(),
     }
 }
 
-fn distance(a: Point, b: Point) -> f64 {
+pub(crate) fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
@@ -129,8 +136,15 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
             return Some(arrow);
         }
     }
+    // Bent shafts can lead back close to their start, so there is no condition on the gap.
+    if let Some(arrow) = recognize_curve_arrow(&points) {
+        return Some(arrow);
+    }
     let closed = gap < (0.25 * len).max(15.0) && len > 1.9 * extent;
     if !closed {
+        if let Some(arc) = recognize_semicircle(&points) {
+            return Some(arc);
+        }
         if gap < 10.0
             || len >= 1.3 * gap
             || points
@@ -216,7 +230,19 @@ fn recognize_arrow(points: &[Point]) -> Option<RecognizedShape> {
     {
         return None;
     }
-    let (ux, uy) = ((end[0] - start[0]) / shaft, (end[1] - start[1]) / shaft);
+    let direction = [(end[0] - start[0]) / shaft, (end[1] - start[1]) / shaft];
+    arrow_head_follows(points, tip, direction, shaft).then(|| shape("ARROW", [start, end]))
+}
+
+/// Arrow head drawn in one go after the shaft reached its tip at `points[tip]`: both barbs behind the tip, open or
+/// closed. `direction` is the unit vector in which the shaft arrives, `shaft` its length.
+pub(crate) fn arrow_head_follows(
+    points: &[Point],
+    tip: usize,
+    [ux, uy]: Point,
+    shaft: f64,
+) -> bool {
+    let end = points[tip];
     let wing = |[x, y]: Point| {
         let (dx, dy) = (x - end[0], y - end[1]);
         [-(dx * ux + dy * uy), dy * ux - dx * uy]
@@ -234,7 +260,9 @@ fn recognize_arrow(points: &[Point]) -> Option<RecognizedShape> {
             *target = Some((index, side.abs()));
         }
     }
-    let (left, right) = (left?.0, right?.0);
+    let (Some((left, _)), Some((right, _))) = (left, right) else {
+        return false;
+    };
     let (first, second) = (left.min(right), left.max(right));
     let first_wing = points[first];
     let second_wing = points[second];
@@ -243,26 +271,28 @@ fn recognize_arrow(points: &[Point]) -> Option<RecognizedShape> {
     let path_follows =
         |range: &[Point], a, b| range.iter().all(|&p| deviation(p, a, b) <= tolerance);
     if !path_follows(&points[tip..=first], end, first_wing) {
-        return None;
+        return false;
     }
     let tail = &points[second..];
-    let last = *tail.last()?;
+    let last = points[points.len() - 1];
     let closed = distance(last, end) <= tolerance * 1.5
         && path_follows(&points[first..=second], first_wing, second_wing)
         && path_follows(tail, second_wing, end);
     if closed {
-        return Some(shape("ARROW", [start, end]));
+        return true;
     }
     let between = &points[first..=second];
-    let (return_index, return_point) = between
+    let Some((return_index, return_point)) = between
         .iter()
         .enumerate()
-        .min_by(|(_, &a), (_, &b)| distance(a, end).total_cmp(&distance(b, end)))?;
-    let open = distance(last, second_wing) <= tolerance
+        .min_by(|(_, &a), (_, &b)| distance(a, end).total_cmp(&distance(b, end)))
+    else {
+        return false;
+    };
+    distance(last, second_wing) <= tolerance
         && distance(*return_point, end) <= tolerance
         && path_follows(&between[..=return_index], first_wing, end)
-        && path_follows(&between[return_index..], end, second_wing);
-    open.then(|| shape("ARROW", [start, end]))
+        && path_follows(&between[return_index..], end, second_wing)
 }
 
 fn edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {

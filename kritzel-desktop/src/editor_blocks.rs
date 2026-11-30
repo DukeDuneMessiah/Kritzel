@@ -3,6 +3,7 @@ use super::*;
 use crate::host::fs;
 use kritzel_core::block_categories::Categories;
 use kritzel_core::blocks::{self, Block, Version};
+use kritzel_core::schematic::{self, PinCandidate};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -20,6 +21,8 @@ enum BlockDialog {
     /// One or several snippets get a category.
     Assign(Vec<usize>, String),
     NewCategory(String),
+    /// Connection points of a snippet marked by hand.
+    Pins(usize, Vec<PinCandidate>),
 }
 
 pub(super) struct BlockGallery {
@@ -151,6 +154,18 @@ impl BlockGallery {
     pub(super) fn categorize_block(&mut self, index: usize, category: &str) -> Result<(), String> {
         self.rewrite(index, |v| v.categorized(category, now_ms()))?;
         self.entries[index].cat = kritzel_core::block_categories::cat_name(category);
+        Ok(())
+    }
+
+    pub(super) fn mark_pins(
+        &mut self,
+        index: usize,
+        chosen: &[PinCandidate],
+    ) -> Result<(), String> {
+        let mut elements = self.entries[index].elements.clone();
+        schematic::set_pins(&mut elements, chosen);
+        self.rewrite(index, |v| v.with_elements(&elements, now_ms()))?;
+        self.entries[index].elements = elements;
         Ok(())
     }
 
@@ -522,9 +537,12 @@ impl Editor {
                     );
                     if !gallery.picking {
                         egui::Popup::context_menu(&resp).app_menu().show(|ui| {
-                            for (code, label) in
-                                [(0u8, "Kategorie …"), (1, "Umbenennen"), (2, "Löschen")]
-                            {
+                            for (code, label) in [
+                                (0u8, "Kategorie …"),
+                                (1, "Umbenennen"),
+                                (3, "Anschlüsse …"),
+                                (2, "Löschen"),
+                            ] {
                                 if ui.button(crate::i18n::tx(label)).clicked() {
                                     menu_action = Some((index, code));
                                     ui.close();
@@ -596,6 +614,12 @@ impl Editor {
                     gallery.entries[index].name.clone(),
                 ));
             }
+            Some((index, 3)) => {
+                gallery.dialog = Some(BlockDialog::Pins(
+                    index,
+                    schematic::pin_candidates(&gallery.entries[index].elements),
+                ));
+            }
             Some((index, _)) => {
                 if let Err(error) = gallery.delete_block(index) {
                     gallery.error = Some(error);
@@ -603,7 +627,7 @@ impl Editor {
             }
             None => {}
         }
-        gallery.dialog_ui(ui.ctx(), th);
+        gallery.dialog_ui(ui.ctx(), th, &editor.textures);
         // Inserting leaves the bar open so that several snippets can be placed one after another.
         if let Some(index) = insert {
             let block = &gallery.entries[index];
@@ -629,7 +653,7 @@ impl BlockGallery {
     }
 
     /// Dialogs: rename snippet, assign category, new category.
-    fn dialog_ui(&mut self, ctx: &egui::Context, th: &Theme) {
+    fn dialog_ui(&mut self, ctx: &egui::Context, th: &Theme, textures: &render::Textures) {
         let Some(mut dialog) = self.dialog.take() else {
             self.dialog_focused = false;
             return;
@@ -684,6 +708,72 @@ impl BlockGallery {
                             result = self.categorize_blocks(indices, "");
                             self.picked.clear();
                             done = true;
+                        }
+                        if ui.button(crate::i18n::t("Abbrechen")).clicked() {
+                            done = true;
+                        }
+                    });
+                }
+                BlockDialog::Pins(index, candidates) => {
+                    ui.heading(crate::i18n::t("Anschlüsse des Bausteins"));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t(
+                            "Antippen schaltet um: Ausgefüllte Kreise sind Anschlüsse.",
+                        ))
+                        .color(th.muted),
+                    );
+                    let block = &self.entries[*index];
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 260.0), Sense::click());
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, CornerRadius::same(10), Color32::WHITE);
+                    let inner = rect.shrink(22.0);
+                    let size = vec2(block.w as f32, block.h as f32);
+                    let zoom = (inner.width() / size.x.max(1.0))
+                        .min(inner.height() / size.y.max(1.0))
+                        .min(8.0);
+                    let origin = inner.center() - size * (zoom * 0.5);
+                    let to_screen = |x: f32, y: f32| origin + vec2(x, y) * zoom;
+                    for element in &block.elements {
+                        painter.add(render::element(
+                            element, zoom, &to_screen, &painter, textures,
+                        ));
+                    }
+                    let at = |c: &PinCandidate| to_screen(c.at[0] as f32, c.at[1] as f32);
+                    let pink = Color32::from_rgb(255, 64, 129);
+                    for candidate in candidates.iter() {
+                        if candidate.on {
+                            painter.circle_filled(at(candidate), 7.0, pink);
+                        } else {
+                            painter.circle(
+                                at(candidate),
+                                6.0,
+                                Color32::from_white_alpha(200),
+                                Stroke::new(1.5, pink),
+                            );
+                        }
+                    }
+                    // The nearest place within a finger's reach.
+                    if let Some(tap) = response
+                        .clicked()
+                        .then(|| response.interact_pointer_pos())
+                        .flatten()
+                        && let Some(candidate) = candidates
+                            .iter_mut()
+                            .filter(|c| at(c).distance(tap) <= 24.0)
+                            .min_by(|a, b| at(a).distance(tap).total_cmp(&at(b).distance(tap)))
+                    {
+                        candidate.on = !candidate.on;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::t("Speichern")).clicked() {
+                            result = self.mark_pins(*index, candidates);
+                            done = true;
+                        }
+                        if ui.button(crate::i18n::t("Automatisch")).clicked() {
+                            let mut plain = self.entries[*index].elements.clone();
+                            schematic::clear_pins(&mut plain);
+                            *candidates = schematic::pin_candidates(&plain);
                         }
                         if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
@@ -1027,6 +1117,72 @@ mod tests {
         output.textures_delta.clear();
         assert!(editor.elements().is_empty(), "cut");
         assert!(editor.clipboard.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hand_marked_connection_points_are_saved_with_the_snippet() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-blockpins-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut editor = super::super::test_util::editor_pages(1, Tool::Shape);
+        editor.begin_shape(20.0, 20.0);
+        editor.finish_shape(100.0, 80.0);
+        editor.sel = vec![editor.elements()[0].id().unwrap().to_owned()];
+        let mut gallery = BlockGallery::open(&dir, false).unwrap();
+        gallery.save_selection(&editor).unwrap();
+        let mut candidates = schematic::pin_candidates(&gallery.entries[0].elements);
+        assert!(
+            candidates.iter().all(|c| !c.on),
+            "a rectangle has no line ends"
+        );
+        candidates[0].on = true;
+        gallery.mark_pins(0, &candidates).unwrap();
+        let again = BlockGallery::open(&dir, false).unwrap();
+        let stored = schematic::pin_candidates(&again.entries[0].elements);
+        assert_eq!(stored.iter().filter(|c| c.on).count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The connection point window opens, a tap switches a place and "save" stores it.
+    #[test]
+    fn the_connection_point_window_shows_and_switches_places() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-pinwindow-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut editor = super::super::test_util::editor_pages(1, Tool::Shape);
+        editor.begin_shape(20.0, 20.0);
+        editor.finish_shape(100.0, 80.0);
+        editor.sel = vec![editor.elements()[0].id().unwrap().to_owned()];
+        let mut gallery = BlockGallery::open(&dir, false).unwrap();
+        gallery.save_selection(&editor).unwrap();
+        gallery.dialog = Some(BlockDialog::Pins(
+            0,
+            schematic::pin_candidates(&gallery.entries[0].elements),
+        ));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut shown = false;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))),
+                    ..Default::default()
+                },
+                |ui| gallery.dialog_ui(ui.ctx(), &Theme::LIGHT, &editor.textures),
+            );
+            shown = output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Anschlüsse"))
+            });
+            output.textures_delta.clear();
+        }
+        assert!(shown && gallery.dialog.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

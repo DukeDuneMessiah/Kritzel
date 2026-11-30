@@ -508,6 +508,12 @@ pub struct Editor {
     pub schematic_mode: bool,
     /// While dragging a middle wire: the axis it must not move along (computed once on grab).
     move_locked_axis: Option<usize>,
+    /// Wires shown live while their component is dragged, with the current picture of them.
+    live_wires: Option<(
+        kritzel_core::schematic::LiveWires,
+        std::collections::HashSet<String>,
+        Vec<Element>,
+    )>,
     /// While handwriting is restored it must not become a wire again.
     no_wire: bool,
     /// Snapping (settings `snapEnabled`, `snapRadius`, `snapGrid`).
@@ -970,6 +976,7 @@ impl Editor {
             math_mode: false,
             schematic_mode: false,
             move_locked_axis: None,
+            live_wires: None,
             no_wire: false,
             snap_enabled: true,
             snap_radius: 16.0,

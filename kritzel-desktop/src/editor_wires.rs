@@ -14,8 +14,9 @@ impl Editor {
         if radius <= 0.0 {
             return false;
         }
-        // Shapes only: handwriting neither costs time here nor attracts a wire.
-        let scene = self.with_snap_grid(kritzel_core::snap::Scene::of_shapes(self.elements()));
+        // Components and wires only: other drawings and handwriting never turn a stroke into a wire.
+        let circuit = schematic::circuit(self.elements());
+        let scene = self.with_snap_grid(kritzel_core::snap::Scene::of_shapes(&circuit));
         let Some(chain) = schematic::wire_from_stroke(&scene, &stroke.p, radius) else {
             return false;
         };
@@ -41,6 +42,7 @@ impl Editor {
         if added.is_empty() {
             return false;
         }
+        added.iter_mut().for_each(schematic::mark_wire);
         self.snapshot();
         self.elements_mut().append(&mut added);
         schematic::tidy_junctions(self.elements_mut());

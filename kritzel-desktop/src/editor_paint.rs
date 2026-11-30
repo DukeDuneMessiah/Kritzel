@@ -370,6 +370,16 @@ impl Editor {
                     continue;
                 }
                 let Some(id) = e.id() else { continue };
+                // Wires of a dragged component are drawn where they are going (below).
+                if j == self.page
+                    && drag.is_some()
+                    && self
+                        .live_wires
+                        .as_ref()
+                        .is_some_and(|(_, hidden, _)| hidden.contains(id))
+                {
+                    continue;
+                }
                 if j == self.page
                     && let Some(tf) = preview.filter(|_| drag.is_none())
                     && self.preview_moves(id)
@@ -471,6 +481,16 @@ impl Editor {
                 } else {
                     finished.push(shape);
                 }
+            }
+            if j == self.page
+                && drag.is_some()
+                && let Some((_, _, drawn)) = &self.live_wires
+            {
+                finished.extend(
+                    drawn
+                        .iter()
+                        .map(|e| render::element(e, zoom, &to_screen, painter, &self.textures)),
+                );
             }
         }
         // Finished elements as one texture; every frame then only costs the running stroke.

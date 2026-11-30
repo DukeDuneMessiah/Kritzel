@@ -179,6 +179,9 @@ impl Scene {
                                 "ELLIPSE" => s.p.len() == 6,
                                 k if geom::is_math_shape(k) => s.p.len() == 6,
                                 "POLY" => s.p.len() >= 6 && s.p.len().is_multiple_of(2),
+                                k if crate::curve_shapes::is_curve(k) => {
+                                    s.p.len() >= 4 && s.p.len().is_multiple_of(2)
+                                }
                                 _ => false,
                             }
                     }
@@ -556,6 +559,11 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
         Element::Shape(s) => {
             if tf.scale != 1.0 {
                 s.w = s.w.clamp(0.2, 80.0);
+                // A chosen arrow head grows and shrinks with its arrow.
+                if let Some(head) = geom::stored_head(s) {
+                    s.extra
+                        .insert(geom::HEAD.into(), rounded(head * tf.scale).into());
+                }
             }
         }
         Element::Text(t) => {

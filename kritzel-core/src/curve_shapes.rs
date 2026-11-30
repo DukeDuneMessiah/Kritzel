@@ -1,0 +1,459 @@
+//! Open curves for "draw and hold": semicircles (`ARC`) and curved arrows (`CURVE_ARROW`).
+//!
+//! Both store the clean curve itself as a polyline in the shape's control points. Moving, rotating and stretching are
+//! therefore exact, and older versions, which draw unknown kinds as their points, still show the curve.
+use crate::shape_recognition::{arrow_head_follows, distance, shape, RecognizedShape};
+
+type Point = [f64; 2];
+
+/// Segments of a stored curve: smooth at any zoom that is realistic for hand-drawn shapes.
+const SEGMENTS: usize = 48;
+/// Samples of the drawn stroke used for fitting and for finding the arrow head.
+const SAMPLES: usize = 128;
+
+/// Is this a stored open curve?
+pub fn is_curve(kind: &str) -> bool {
+    matches!(kind, "ARC" | "CURVE_ARROW")
+}
+
+fn length(points: &[Point]) -> f64 {
+    points.windows(2).map(|p| distance(p[0], p[1])).sum()
+}
+
+/// `n` points at equal distances along the path.
+fn resample(points: &[Point], n: usize) -> Option<Vec<Point>> {
+    let total = length(points);
+    if !total.is_finite() || total < 1e-3 || n < 2 {
+        return None;
+    }
+    let step = total / (n - 1) as f64;
+    let mut out = Vec::with_capacity(n);
+    out.push(points[0]);
+    let mut walked = 0.0;
+    for pair in points.windows(2) {
+        let d = distance(pair[0], pair[1]);
+        while out.len() < n - 1 && walked + d >= step * out.len() as f64 && d > 0.0 {
+            let t = ((step * out.len() as f64 - walked) / d).clamp(0.0, 1.0);
+            out.push([
+                pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+            ]);
+        }
+        walked += d;
+    }
+    out.resize(n, *points.last()?);
+    Some(out)
+}
+
+#[derive(Clone, Copy)]
+struct CircularArc {
+    center: Point,
+    radius: f64,
+    start: f64,
+    /// Signed angle from start to end in radians.
+    sweep: f64,
+    /// Root mean square and largest radial deviation of the ink, relative to the radius.
+    error: [f64; 2],
+}
+
+impl CircularArc {
+    fn points(self) -> Vec<Point> {
+        (0..=SEGMENTS)
+            .map(|i| {
+                let a = self.start + self.sweep * i as f64 / SEGMENTS as f64;
+                let (s, c) = a.sin_cos();
+                [
+                    self.center[0] + self.radius * c,
+                    self.center[1] + self.radius * s,
+                ]
+            })
+            .collect()
+    }
+}
+
+/// Least-squares circle through evenly spaced samples; `None` if the path is not an arc drawn in one direction.
+fn fit_arc(samples: &[Point]) -> Option<CircularArc> {
+    let n = samples.len() as f64;
+    let [mx, my] = samples
+        .iter()
+        .fold([0.0, 0.0], |[x, y], p| [x + p[0] / n, y + p[1] / n]);
+    let [mut uu, mut uv, mut vv, mut uz, mut vz, mut z] = [0.0; 6];
+    for p in samples {
+        let (u, v) = (p[0] - mx, p[1] - my);
+        let w = u * u + v * v;
+        uu += u * u;
+        uv += u * v;
+        vv += v * v;
+        uz += u * w;
+        vz += v * w;
+        z += w / n;
+    }
+    let det = uu * vv - uv * uv;
+    if det.abs() <= 1e-9 * (uu + vv).powi(2) {
+        return None;
+    }
+    let (a, b) = (
+        (uz * vv - vz * uv) / (2.0 * det),
+        (vz * uu - uz * uv) / (2.0 * det),
+    );
+    let radius = (a * a + b * b + z).sqrt();
+    let center = [mx + a, my + b];
+    if !radius.is_finite() || radius < 1.0 {
+        return None;
+    }
+    let (mut squared, mut worst) = (0.0, 0.0_f64);
+    for &p in samples {
+        let off = (distance(p, center) - radius).abs() / radius;
+        squared += off * off / n;
+        worst = worst.max(off);
+    }
+    if squared.sqrt() > 0.07 || worst > 0.17 {
+        return None;
+    }
+    let angle = |p: Point| (p[1] - center[1]).atan2(p[0] - center[0]);
+    let (mut sweep, mut travelled) = (0.0, 0.0);
+    for pair in samples.windows(2) {
+        let mut d = angle(pair[1]) - angle(pair[0]);
+        d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+        sweep += d;
+        travelled += d.abs();
+    }
+    // Back and forth is handwriting or scribbling.
+    (travelled <= 1.15 * sweep.abs()).then_some(CircularArc {
+        center,
+        radius,
+        start: angle(samples[0]),
+        sweep,
+        error: [squared.sqrt(), worst],
+    })
+}
+
+/// A hand-drawn semicircle becomes an exact one; its diameter snaps level or upright when it is close to that.
+pub(crate) fn recognize_semicircle(points: &[Point]) -> Option<RecognizedShape> {
+    let samples = resample(points, SAMPLES)?;
+    let mut arc = fit_arc(&samples)?;
+    // Stricter than for arrows: open polygons like a trapezoid stay line chains.
+    let [rms, worst] = arc.error;
+    if rms > 0.04
+        || worst > 0.12
+        || arc.radius < 9.0
+        || !(150.0..=212.0).contains(&arc.sweep.abs().to_degrees())
+    {
+        return None;
+    }
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut middle = arc.start + arc.sweep / 2.0;
+    let cardinal = (middle / quarter).round() * quarter;
+    if (middle - cardinal).abs() < 8_f64.to_radians() {
+        middle = cardinal;
+    }
+    let half = quarter.copysign(arc.sweep);
+    (arc.start, arc.sweep) = (middle - half, 2.0 * half);
+    let mut curve = arc.points();
+    for value in curve.iter_mut().flatten() {
+        // No rounding residue, so level diameters are exactly level.
+        *value = (*value * 1e6).round() / 1e6;
+    }
+    Some(shape("ARC", curve))
+}
+
+/// Smooth bend that is not circular: cubic Bézier with fixed ends, fitted by least squares.
+fn fit_bezier(samples: &[Point]) -> Option<Vec<Point>> {
+    let (first, last) = (samples[0], *samples.last()?);
+    let n = (samples.len() - 1) as f64;
+    let basis = |t: f64| {
+        let s = 1.0 - t;
+        [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t]
+    };
+    let [mut aa, mut ab, mut bb] = [0.0; 3];
+    let (mut ar, mut br) = ([0.0; 2], [0.0; 2]);
+    for (i, p) in samples.iter().enumerate() {
+        let [b0, b1, b2, b3] = basis(i as f64 / n);
+        aa += b1 * b1;
+        ab += b1 * b2;
+        bb += b2 * b2;
+        for axis in 0..2 {
+            let rest = p[axis] - b0 * first[axis] - b3 * last[axis];
+            ar[axis] += b1 * rest;
+            br[axis] += b2 * rest;
+        }
+    }
+    let det = aa * bb - ab * ab;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let c1: Point = std::array::from_fn(|i| (ar[i] * bb - br[i] * ab) / det);
+    let c2: Point = std::array::from_fn(|i| (br[i] * aa - ar[i] * ab) / det);
+    let at = |t: f64| -> Point {
+        let [b0, b1, b2, b3] = basis(t);
+        std::array::from_fn(|i| b0 * first[i] + b1 * c1[i] + b2 * c2[i] + b3 * last[i])
+    };
+    let tolerance = (0.025 * length(samples)).max(1.5);
+    let follows = samples
+        .iter()
+        .enumerate()
+        .all(|(i, &p)| distance(p, at(i as f64 / n)) <= tolerance);
+    follows.then(|| {
+        (0..=SEGMENTS)
+            .map(|i| at(i as f64 / SEGMENTS as f64))
+            .collect()
+    })
+}
+
+/// Total direction change and the part of it that goes the minority way, in radians.
+fn turning(samples: &[Point]) -> (f64, f64) {
+    // Directions over several samples, so pen jitter does not count.
+    let coarse: Vec<_> = samples.iter().step_by(8).copied().collect();
+    let (mut left, mut right) = (0.0, 0.0);
+    for p in coarse.windows(3) {
+        let a = (p[1][1] - p[0][1]).atan2(p[1][0] - p[0][0]);
+        let b = (p[2][1] - p[1][1]).atan2(p[2][0] - p[1][0]);
+        let mut d = b - a;
+        d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+        if d > 0.0 {
+            left += d;
+        } else {
+            right -= d;
+        }
+    }
+    (left + right, f64::min(left, right))
+}
+
+/// Arrow in one stroke with a bent shaft: smooth curve up to the tip, then the head like on a straight arrow.
+pub(crate) fn recognize_curve_arrow(points: &[Point]) -> Option<RecognizedShape> {
+    let samples = resample(points, SAMPLES)?;
+    let total = length(points);
+    // The tip is the first sharp reversal: compare the directions shortly before and after each sample.
+    let window = 3;
+    let turn = |i: usize| {
+        let (a, b, c) = (samples[i - window], samples[i], samples[i + window]);
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        (u[0] * v[1] - u[1] * v[0])
+            .atan2(u[0] * v[0] + u[1] * v[1])
+            .abs()
+    };
+    let sharp = 100_f64.to_radians();
+    let found = (window..SAMPLES - window).find(|&i| turn(i) > sharp)?;
+    // The shaft takes most of the stroke; an early corner belongs to a polygon or handwriting.
+    if found < SAMPLES / 2 {
+        return None;
+    }
+    // The exact corner is the drawn point next to that sample which sticks out the most.
+    let step = total / (SAMPLES - 1) as f64;
+    let target = step * found as f64;
+    let before = samples[found - window];
+    let after = samples[(found + window).min(SAMPLES - 1)];
+    let mut walked = 0.0;
+    let mut tip: Option<(usize, f64)> = None;
+    for (index, pair) in points.windows(2).enumerate() {
+        walked += distance(pair[0], pair[1]);
+        if (walked - target).abs() <= step * window as f64 {
+            let out = distance(pair[1], before) + distance(pair[1], after);
+            if tip.is_none_or(|(_, best)| out > best) {
+                tip = Some((index + 1, out));
+            }
+        }
+    }
+    let tip = tip?.0;
+    let end = points[tip];
+    let shaft = resample(&points[..=tip], SAMPLES)?;
+    let long = length(&shaft);
+    if long < 24.0 {
+        return None;
+    }
+    // Straight shafts belong to the straight arrow.
+    let (start, chord) = (shaft[0], distance(shaft[0], end));
+    let bend = shaft
+        .iter()
+        .map(|&p| crate::geom::seg_dist(p[0], p[1], start[0], start[1], end[0], end[1]))
+        .fold(0.0, f64::max);
+    if bend <= (0.09 * chord).max(3.0) {
+        return None;
+    }
+    let curve = match fit_arc(&shaft) {
+        Some(arc) if arc.sweep.abs() <= 330_f64.to_radians() => arc.points(),
+        _ => {
+            let (total, against) = turning(&shaft);
+            // One bend or a gentle S; waves and loops stay ink.
+            if total > 300_f64.to_radians() || against > 100_f64.to_radians() {
+                return None;
+            }
+            fit_bezier(&shaft)?
+        }
+    };
+    // Direction of the shaft shortly before the tip, where the head sits. Hand-drawn heads follow either the
+    // fitted curve or the ink right before the tip, so both count.
+    let back = (0.12 * long).clamp(8.0, 40.0);
+    let follows = [&curve, &shaft]
+        .into_iter()
+        .filter_map(|path| arrival(path, back))
+        .any(|direction| arrow_head_follows(points, tip, direction, long));
+    follows.then(|| shape("CURVE_ARROW", curve))
+}
+
+/// Unit direction in which the path reaches its last point, measured over about `back`.
+fn arrival(path: &[Point], back: f64) -> Option<Point> {
+    let end = *path.last()?;
+    let from = path
+        .iter()
+        .rev()
+        .copied()
+        .find(|&p| distance(p, end) >= back)?;
+    let reach = distance(from, end);
+    Some([(end[0] - from[0]) / reach, (end[1] - from[1]) / reach])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{geom, shape_hold::Adjustment, shape_recognition::recognize_shape};
+
+    /// Stroke through the given vertices with some points in between.
+    fn ink(vertices: &[Point]) -> Vec<f64> {
+        let mut out = Vec::new();
+        for pair in vertices.windows(2) {
+            for i in 0..6 {
+                let t = i as f64 / 6.0;
+                out.extend([
+                    pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                    pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+                    0.5,
+                ]);
+            }
+        }
+        let [x, y] = *vertices.last().unwrap();
+        out.extend([x, y, 0.5]);
+        out
+    }
+
+    /// Slightly shaky arc around (200, 200).
+    fn arc(radius: f64, from: f64, sweep: f64) -> Vec<Point> {
+        (0..=40)
+            .map(|i| {
+                let a = (from + sweep * i as f64 / 40.0).to_radians();
+                let r = radius * (1.0 + 0.025 * (i as f64 * 0.9).sin());
+                [200.0 + r * a.cos(), 200.0 + r * a.sin()]
+            })
+            .collect()
+    }
+
+    /// Adds an open head in one go: barb, back to the tip, other barb.
+    fn with_head(mut path: Vec<Point>, size: f64) -> Vec<Point> {
+        let tip = path[path.len() - 1];
+        let before = path[path.len() - 6];
+        let d = distance(before, tip);
+        let (ux, uy) = ((tip[0] - before[0]) / d, (tip[1] - before[1]) / d);
+        let barb = |side: f64| {
+            [
+                tip[0] - size * (ux * 0.85 + uy * 0.55 * side),
+                tip[1] - size * (uy * 0.85 - ux * 0.55 * side),
+            ]
+        };
+        path.extend([barb(1.0), tip, barb(-1.0)]);
+        path
+    }
+
+    #[test]
+    fn semicircles_in_every_direction_become_exact_arcs() {
+        for (from, sweep) in [(180.0, 180.0), (0.0, 180.0), (93.0, -172.0), (35.0, 196.0)] {
+            let found = recognize_shape(&ink(&arc(70.0, from, sweep))).unwrap();
+            assert_eq!(found.kind, "ARC", "{from} {sweep}");
+            let p = &found.points;
+            assert_eq!(p.len(), 2 * (SEGMENTS + 1));
+            let (a, b) = ([p[0], p[1]], [p[p.len() - 2], p[p.len() - 1]]);
+            assert!((distance(a, b) - 140.0).abs() < 8.0);
+        }
+        // Drawn slightly slanted: the diameter snaps level.
+        let level = recognize_shape(&ink(&arc(70.0, 184.0, 178.0))).unwrap();
+        assert!((level.points[1] - level.points[level.points.len() - 1]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn other_curves_are_not_semicircles() {
+        for path in [arc(70.0, 200.0, 70.0), arc(70.0, 0.0, 260.0)] {
+            assert!(recognize_shape(&ink(&path)).is_none_or(|s| s.kind != "ARC"));
+        }
+        let circle = recognize_shape(&ink(&arc(70.0, 0.0, 360.0))).unwrap();
+        assert_eq!(circle.kind, "ELLIPSE");
+        for vertices in [
+            vec![[0., 0.], [80., 0.], [80., 80.]],
+            vec![[80., 0.], [0., 0.], [0., 60.], [80., 60.]],
+            vec![[0., 0.], [25., -45.], [75., -45.], [100., 0.]],
+            vec![[0., 0.], [50., -50.], [100., 0.]],
+        ] {
+            assert!(recognize_shape(&ink(&vertices)).is_none_or(|s| !is_curve(s.kind)));
+        }
+        // The resting pen jitters at the end while it is held.
+        let mut held = arc(70.0, 180.0, 180.0);
+        let [x, y] = held[held.len() - 1];
+        held.extend((0..30).map(|i| [x + (i % 3) as f64 * 0.3, y + (i % 2) as f64 * 0.3]));
+        assert_eq!(recognize_shape(&ink(&held)).unwrap().kind, "ARC");
+    }
+
+    #[test]
+    fn curved_arrows_keep_their_bend_from_slight_to_three_quarters() {
+        for (radius, from, sweep) in [
+            (110.0, 220.0, 80.0),
+            (70.0, 180.0, 180.0),
+            (60.0, 40.0, -270.0),
+        ] {
+            let path = with_head(arc(radius, from, sweep), 22.0);
+            let found = recognize_shape(&ink(&path)).unwrap();
+            assert_eq!(found.kind, "CURVE_ARROW", "{from} {sweep}");
+            let p = &found.points;
+            assert!(distance([p[0], p[1]], path[0]) < 6.0);
+            assert!(distance([p[p.len() - 2], p[p.len() - 1]], path[40]) < 8.0);
+        }
+        // Parabolic bend, no circle.
+        let parabola: Vec<Point> = (0..=40)
+            .map(|i| {
+                let x = i as f64 * 5.0;
+                [x, 0.006 * (x - 70.0) * (x - 70.0)]
+            })
+            .collect();
+        let found = recognize_shape(&ink(&with_head(parabola, 24.0))).unwrap();
+        assert_eq!(found.kind, "CURVE_ARROW");
+    }
+
+    #[test]
+    fn straight_arrows_stay_straight_and_waves_stay_ink() {
+        let line = (0..=20).map(|i| [i as f64 * 8.0, 0.0]).collect();
+        let straight = recognize_shape(&ink(&with_head(line, 22.0))).unwrap();
+        assert_eq!(straight.kind, "ARROW");
+        let wave: Vec<Point> = (0..=60)
+            .map(|i| [i as f64 * 5.0, 25.0 * (i as f64 / 5.0).sin()])
+            .collect();
+        assert!(recognize_shape(&ink(&with_head(wave, 20.0))).is_none_or(|s| !is_curve(s.kind)));
+        // A bend without a head is no arrow.
+        let bare = recognize_shape(&ink(&arc(110.0, 220.0, 80.0)));
+        assert!(bare.is_none_or(|s| s.kind != "CURVE_ARROW"));
+    }
+
+    #[test]
+    fn stored_curves_draw_a_head_and_follow_the_pen_from_their_start() {
+        let path = with_head(arc(70.0, 180.0, 180.0), 22.0);
+        let found = recognize_shape(&ink(&path)).unwrap();
+        let element = found.as_element(found.points.clone(), "BALLPOINT", -1, 2.0);
+        let crate::model::Element::Shape(stored) = &element else {
+            panic!("shape expected")
+        };
+        let paths = geom::shape_paths(&stored.k, &stored.p, stored.w).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[1][1], *paths[0].last().unwrap());
+        assert!(geom::element_bounds(&element).is_some());
+        let originals = [element.clone()];
+        let hold = (stored.p[stored.p.len() - 2], stored.p[stored.p.len() - 1]);
+        let mut gesture = Adjustment::new(&originals, hold, 1.0)
+            .unwrap()
+            .with_magnet(false);
+        let moved = gesture
+            .preview(&originals, (hold.0 + 60.0, hold.1 + 30.0))
+            .unwrap();
+        let crate::model::Element::Shape(moved) = &moved[0] else {
+            panic!("shape expected")
+        };
+        assert!((moved.p[0] - stored.p[0]).abs() < 0.02 && (moved.p[1] - stored.p[1]).abs() < 0.02);
+        assert!((moved.p[moved.p.len() - 2] - hold.0 - 60.0).abs() < 0.05);
+        assert_eq!(moved.w, 2.0);
+    }
+}
