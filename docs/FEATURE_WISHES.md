@@ -239,7 +239,8 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   gone. The classic view gets tabs of the opened notebooks with × and `+` like Goodnotes, kept across restarts. In the
   OneNote view the logo is left out (2026-11-24): the subject picker starts at the left edge, its menu opens the library.
   "Systemrahmen verwenden" brings the system frame back for desktops where the own frame causes trouble. Still open: Android
-  (tablet layout), browser, tab reordering by dragging in the classic view, Windows 11 snap layouts on the maximize button.
+  (tablet layout), browser, Windows 11 snap layouts on the maximize button. Tab reordering and tab groups in the classic
+  view followed on 2026-11-30.
 - **Comments, phase 2: in place instead of a dialog** (`editor_comments.rs`): an open comment is a sheet next to its
   marker; the pens, colors, eraser, favorites and undo of the main toolbar write on it (no second pen menu); the sheet
   can be dragged larger at its corner and gets a background (blank, ruled, squared, dotted), stored per comment
@@ -321,6 +322,30 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   Bereich. Page numbers count as shown (comment pages belong to their page).
 - **Still open:** other menus that may still look old (share, right-click on a tool, "+" menu) — waiting for the
   user's list.
+
+## User wishes of 2026-11-30
+
+- **Old-looking menus in the new style**: "Neuer Ordner / Neuer Unterordner" is a card (`folder_dialog.rs`) with color
+  and level (shade) like the folder's "Ordnerfarbe" menu; the classic endless-sheet menu and the ribbon's "Endlos-Modus"
+  use the canvas menu rows (`menu_choice`, `editor_view.rs`, `editor_ribbon.rs`).
+- **Library sorting** (core `library_sort`, setting `librarySort`): name (case and umlauts folded), created, last change
+  (default, the old order), file format (paper, endless, with PDF, not yet downloaded); ascending or descending. Folders
+  stay above the notebooks and follow only the name order.
+- **Bug: a pasted picture only followed the pen at first.** Pasted and inserted content is selected like a tap
+  (`select_inserted`): a finger drags it at once, a pinch scales it.
+- **Bug: copied PDF text lost its spaces** in PDFs that place words by position instead of drawing a space (LaTeX, most
+  generated files). The text collector adds a space for a gap wider than 0.2 em (`pdf.rs`, `WORD_GAP`).
+- **"PDF-Text einfügen" removed**: it copied the whole page's text into a text box. Its place is taken by highlighting:
+  the marker switch **"PDF-Text markieren, wenn vorhanden"** (setting `markerPdfText`, off by default) turns a marker
+  stroke over PDF text into straight highlights, one per line (core `marker::text_highlights`), and **"Markieren"** next
+  to "Kommentieren" above a PDF text selection highlights it in the marker color. One undo step each.
+- **Bug: the marker slider** stood at the left end for the default width 14 and could not reach it again; 14 is a step
+  now and other widths show at the nearest step.
+- **Text bar: "Kommentieren" as a button** while writing (before only in "Mehr").
+- **Classic tabs: drag, groups, group by folder** (`classic_tabs.rs`, core `tab_groups`, setting `tabGroups`): drag to
+  move; drop onto a tab to group (or join its group); group label to collapse, its menu to rename, recolor, ungroup or
+  close all; right-click for close others / to the right, group by top or exact folder, show in folder; Ctrl+Tab,
+  Ctrl+Shift+Tab, Ctrl+W. Not yet: dragging a whole group by its label.
 
 ## Corrections and limits from the feedback
 

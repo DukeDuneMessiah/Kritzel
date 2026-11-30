@@ -1,0 +1,43 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 1060 >>
+stream
+BT /F1 22 Tf 60 770 Td (PDF-Text markieren) Tj ET
+BT /F1 12 Tf 60 735 Td (1. Textmarker mit dem Schalter "PDF-Text markieren, wenn vorhanden":) Tj ET
+BT /F1 14 Tf 60 705 Td (Diese Zeile wurde mit dem Textmarker markiert.) Tj ET
+BT /F1 12 Tf 60 665 Td (2. Text mit PDF-Text markieren auswaehlen, dann "Markieren":) Tj ET
+BT /F1 14 Tf 60 635 Td (Diese Zeile wurde ueber den Knopf Markieren hervorgehoben.) Tj ET
+BT /F1 12 Tf 60 595 Td (3. Text auswaehlen, dann "Kommentieren":) Tj ET
+BT /F1 14 Tf 60 565 Td (Zu dieser Zeile gibt es einen Kommentar.) Tj ET
+BT /F1 12 Tf 60 525 Td (4. Zum Ausprobieren: markieren, hervorheben, kommentieren, kopieren.) Tj ET
+BT /F1 14 Tf 60 495 Td [(Diese) -300 (Woerter) -300 (stehen) -300 (ohne) -300 (Leerzeichen,) -300 (nur) -300 (mit) -300 (Abstand.)] TJ ET
+BT /F1 14 Tf 60 470 Td (Beim Kopieren kommen die Abstaende trotzdem als Leerzeichen mit.) Tj ET
+BT /F1 14 Tf 60 420 Td (Platz zum Ueben: Ein Textmarker rastet auf ganze Zeilen ein.) Tj ET
+BT /F1 14 Tf 60 395 Td (Er darf etwas vor dem ersten Buchstaben beginnen.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001353 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1450
+%%EOF

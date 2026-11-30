@@ -69,9 +69,11 @@ without look-ahead. Under Linux tablet frame times are used; Windows/egui does n
 
 Insert images via the image icon. Under **Mehr (⋮)** (more) there are **PDF-Seiten einfügen** (insert PDF pages), **Bild
 einfügen** (insert image) and **Seitenübersicht** (page overview). PDF pages are rendered natively in the background; the
-original PDF stays stored in the notebook. PDF text is selected, copied, highlighted and commented with **PDF-Text markieren**
-(select PDF text); the marker can also snap to PDF text (no OCR for scans). The page overview is also reachable via the grid
-icon. The ruler icon shows the ruler: move it in the middle, rotate it at the right handle, draw near an
+original PDF stays stored in the notebook. PDF text is selected and copied with **PDF-Text markieren** (select PDF text);
+above a selection, **Kommentieren** comments it and **Markieren** highlights it in the current marker color. With the switch
+**PDF-Text markieren, wenn vorhanden** in the marker menu (classic view) or the pen dialog (ribbon), a marker stroke over PDF
+text highlights the text line by line instead of staying a free stroke (off by default; no OCR for scans). The page overview
+is also reachable via the grid icon. The ruler icon shows the ruler: move it in the middle, rotate it at the right handle, draw near an
 edge.
 
 ## Selection, text, pages and export (as of 2026-11-09)
@@ -85,13 +87,20 @@ edge.
   pen selects handwriting. A single stroke drags within the whole selection frame.
 - **Lasso:** setting "Lasso wählt aus" (lasso selects): whole, half (default like Android) or touched.
 - **Text boxes:** selecting (hand, lasso, frame, text tool) and writing are the same selection with the text bar; tapping again
-  sets the caret. A marked word can be formatted several times in a row via the buttons. Corners enlarge the whole box,
+  sets the caret. **Kommentieren** in the text bar comments the selected words (without a selection the whole box); the comment
+  stays with the words when the box moves. A marked word can be formatted several times in a row via the buttons. Corners enlarge the whole box,
   left/right change the width, top/bottom make room below the text.
 - **Eraser:** setting "Radiert Textfelder" (erases text boxes; default on, like Android).
 - **Page sidebar:** scroll previews with the wheel or by dragging, with fling after a finger swipe; the scroll bar on the right
   shows the visible portion and can be dragged (with a page indicator). Hold for 0.4 s and drag to reorder a page.
 - **Library:** notebook cards of PDF notebooks show the first PDF page. Setting "Vorschau der Hefte" (notebook preview): same size
-  (default) or document format (whole first page in its format, e.g. A4 portrait, wide slide).
+  (default) or document format (whole first page in its format, e.g. A4 portrait, wide slide). The sort button at the right of
+  the filter chips orders notebooks by name, creation date, last change (default) or file format, each ascending or descending;
+  folders stay on top. **Neu › Neuer Ordner** picks the folder's color and its level (shade) like the folder's own color menu.
+- **Tabs (classic view):** drag a tab to move it; drop it onto the middle of another tab to make a group (like Firefox). A
+  group's colored label collapses or expands it; its right-click menu renames, recolors, ungroups or closes all its tabs.
+  Right-click on a tab: close others / to the right, groups, **Nach Ordner gruppieren** (top folder or exact folder), show in
+  folder. Ctrl+Tab / Ctrl+Shift+Tab switch tabs, Ctrl+W closes one. Tabs and groups come back after a restart.
 - **PDF export:** **Teilen › Als PDF exportieren …** (share › export as PDF; classic view: PDF button at the top) opens a dialog in
   the style of the settings: pages, vector or image (100/200/300 dpi), which contents come along (study covers not by default),
   file name, open afterwards. The location comes from the file dialog. Paper pages stay vector; only pages with a PDF background

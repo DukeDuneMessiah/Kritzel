@@ -845,6 +845,187 @@ mod tests {
         assert!(highlights(&ed).is_empty());
     }
 
+    /// Synthetic one-page PDF (A4, Helvetica) for the example notebook: instructions, lines to highlight and to
+    /// comment, and a line whose words are spaced only by position (no space characters), as LaTeX writes them.
+    fn highlight_sample_pdf() -> Vec<u8> {
+        let content = [
+            "BT /F1 22 Tf 60 770 Td (PDF-Text markieren) Tj ET",
+            "BT /F1 12 Tf 60 735 Td (1. Textmarker mit dem Schalter \"PDF-Text markieren, wenn vorhanden\":) Tj ET",
+            "BT /F1 14 Tf 60 705 Td (Diese Zeile wurde mit dem Textmarker markiert.) Tj ET",
+            "BT /F1 12 Tf 60 665 Td (2. Text mit PDF-Text markieren auswaehlen, dann \"Markieren\":) Tj ET",
+            "BT /F1 14 Tf 60 635 Td (Diese Zeile wurde ueber den Knopf Markieren hervorgehoben.) Tj ET",
+            "BT /F1 12 Tf 60 595 Td (3. Text auswaehlen, dann \"Kommentieren\":) Tj ET",
+            "BT /F1 14 Tf 60 565 Td (Zu dieser Zeile gibt es einen Kommentar.) Tj ET",
+            "BT /F1 12 Tf 60 525 Td (4. Zum Ausprobieren: markieren, hervorheben, kommentieren, kopieren.) Tj ET",
+            "BT /F1 14 Tf 60 495 Td [(Diese) -300 (Woerter) -300 (stehen) -300 (ohne) -300 (Leerzeichen,) -300 (nur) -300 (mit) -300 (Abstand.)] TJ ET",
+            "BT /F1 14 Tf 60 470 Td (Beim Kopieren kommen die Abstaende trotzdem als Leerzeichen mit.) Tj ET",
+            "BT /F1 14 Tf 60 420 Td (Platz zum Ueben: Ein Textmarker rastet auf ganze Zeilen ein.) Tj ET",
+            "BT /F1 14 Tf 60 395 Td (Er darf etwas vor dem ersten Buchstaben beginnen.) Tj ET",
+        ]
+        .join("\n");
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+                .to_string(),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![];
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for off in offsets {
+            pdf.extend(format!("{off:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .bytes(),
+        );
+        pdf
+    }
+
+    /// Example `claude/beispiele/pdf-markieren/`: `cargo test -p kritzel-desktop --lib example_notebook_pdf_highlight
+    /// -- --ignored`.
+    #[test]
+    #[ignore]
+    fn example_notebook_pdf_highlight() {
+        let bytes = highlight_sample_pdf();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook(
+                "beispiel-pdf-markieren".into(),
+                "Beispiel PDF markieren".into(),
+                1_764_500_000_000,
+                bytes.clone(),
+            )
+            .unwrap(),
+            None,
+        );
+        let page = ed.page_ref().clone();
+        let text = ed.placed_pdf_text(page.w / 2.0, page.h / 2.0).unwrap();
+        // First and last character center of a line, found by its text.
+        let line = |needle: &str| {
+            let at = text
+                .text
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} in the PDF"));
+            let end = at + needle.len();
+            let glyphs: Vec<Bounds> = text
+                .glyphs
+                .iter()
+                .filter(|g| g.range.start >= at && g.range.end <= end)
+                .map(|g| g.bounds)
+                .collect();
+            let center = |b: &Bounds| ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0);
+            (center(&glyphs[0]), center(glyphs.last().unwrap()))
+        };
+        // 1. The marker (yellow), started a little before the text.
+        ed.set_marker_pdf_text(true);
+        let (a, b) = line("Diese Zeile wurde mit dem Textmarker markiert.");
+        assert!(ed.try_mark_pdf_text(&marker_stroke((a.0 - 6.0, a.1), b)));
+        // 2. Selected text and "Markieren" in green.
+        let (a, b) = line("Diese Zeile wurde ueber den Knopf Markieren hervorgehoben.");
+        ed.hl_color = 0xFF66_E07A;
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(a.0 as f32 - 2.0, a.1 as f32));
+        ed.finish_pdf_text(b.0 as f32 + 2.0, b.1 as f32)
+            .expect("tool active")
+            .expect("text selected");
+        ed.mark_pdf_selection();
+        ed.toggle_pdf_text_mode();
+        // 3. A comment anchored to a line.
+        let (a, b) = line("Zu dieser Zeile gibt es einen Kommentar.");
+        let selection = text
+            .select((a.0 - 2.0, a.1), (b.0 + 2.0, b.1), 4.0)
+            .unwrap();
+        let r = text
+            .rects_of(selection)
+            .iter()
+            .map(|b| [b.l, b.t, b.r, b.b])
+            .collect();
+        let mut comment = kritzel_core::comments::new_anchored(
+            ed.elements(),
+            "beispiel-kommentar".into(),
+            kritzel_core::comments::Anchor::Area { r },
+            Some([page.w, page.h]),
+            0xFF42_85F4_u32 as i32 as i64,
+        )
+        .unwrap();
+        comment.text =
+            Some("Kommentar zu markiertem PDF-Text: Text auswählen, dann \"Kommentieren\".".into());
+        ed.append_element(Element::Comment(comment));
+        // The copied text of the spaced line has its spaces.
+        let spaced = text
+            .text
+            .contains("Diese Woerter stehen ohne Leerzeichen, nur mit Abstand.");
+        assert!(spaced, "word gaps become spaces: {}", text.text);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/pdf-markieren");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Beispiel PDF zum Markieren.pdf"), &bytes).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel PDF markieren.kritzel")).unwrap();
+        let back =
+            KritzelFile::read(&std::fs::read(dir.join("Beispiel PDF markieren.kritzel")).unwrap())
+                .unwrap();
+        let elements = &back.pages[&page.id].elements;
+        let marks = elements
+            .iter()
+            .filter(|e| matches!(e, Element::Stroke(s) if s.pen == "HIGHLIGHTER"))
+            .count();
+        assert_eq!(marks, 2, "one highlighted line each");
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|e| matches!(e, Element::Comment(_)))
+                .count(),
+            1
+        );
+        // Picture for checking: target/onenote-qa/beispiel-pdf-markieren.png.
+        use crate::qa_render;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::Theme::LIGHT.apply(&ctx);
+        let mut icons = Icons::default();
+        let mut output: Option<egui::FullOutput> = None;
+        for i in 0..10 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1280.0, 900.0, i), |ui| {
+                ed.editor_ui(
+                    ui,
+                    &crate::theme::Theme::LIGHT,
+                    &mut icons,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            1280.0,
+            900.0,
+            "beispiel-pdf-markieren",
+        );
+    }
+
     #[test]
     fn the_mouse_selects_pdf_text_with_a_pen_but_draws_next_to_the_text() {
         let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
