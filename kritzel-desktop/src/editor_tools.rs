@@ -252,7 +252,11 @@ impl Editor {
 
     pub(super) fn shape_popup(&mut self, response: &egui::Response, th: &Theme) {
         let mut chosen = None;
+        // Its own id: the header button also has a right-click menu, which would otherwise share the popup id of the
+        // button. Only a click outside closes it (user report 2026-11-30: the menu vanished under the mouse).
         egui::Popup::from_response(response)
+            .id(egui::Id::unique("kritzel_shape_menu"))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .open_bool(&mut self.shape_menu)
             .frame(
                 egui::Frame::popup(&response.ctx.style_of(if th.dark {

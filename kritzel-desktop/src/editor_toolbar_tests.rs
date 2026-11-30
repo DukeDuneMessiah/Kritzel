@@ -274,3 +274,91 @@ fn classic_floating_snapshot() {
         qa_render::save(&ctx, output.unwrap(), 1088.0, 704.0, name);
     }
 }
+
+/// User report 2026-11-30: in the classic view the shape menu vanished as soon as the mouse moved into it, so no
+/// shape could be chosen with the mouse.
+#[test]
+fn the_shape_menu_stays_open_while_the_mouse_moves_into_it() {
+    let ctx = context();
+    let mut ed = editor_pages(1, Tool::Pen("FOUNTAIN"));
+    ed.select_tool(Tool::Shape);
+    ed.shape_menu = true;
+    let clock = std::cell::Cell::new(0.0_f64);
+    let run = |ed: &mut Editor, events: Vec<egui::Event>| {
+        // Time passes (0.25 s per frame), so tooltips can appear as in the app.
+        clock.set(clock.get() + 0.25);
+        // The app's pointer backend also reports mouse moves without a button as samples.
+        let samples: Vec<Sample> = events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::PointerMoved(at) => Some(Sample {
+                    time_ms: None,
+                    captured_at: Some(web_time::Instant::now()),
+                    phase: Phase::Move,
+                    src: Source::Maus,
+                    pos: *at,
+                    pressure: 0.0,
+                }),
+                _ => None,
+            })
+            .collect();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 860.))),
+                events,
+                time: Some(clock.get()),
+                ..Default::default()
+            },
+            |ui| {
+                ed.editor_ui(
+                    ui,
+                    &Theme::LIGHT,
+                    &mut Icons::default(),
+                    &PenFrame {
+                        samples: samples.clone(),
+                        near: false,
+                    },
+                    false,
+                );
+            },
+        );
+        output.textures_delta.clear();
+    };
+    run(&mut ed, vec![]);
+    run(&mut ed, vec![]);
+    // The menu's area: the largest foreground layer below the header.
+    let menu = ctx.memory(|m| {
+        m.layer_ids()
+            .filter(|l| l.order == egui::Order::Foreground)
+            .filter_map(|l| m.area_rect(l.id))
+            .filter(|r| r.top() > 30.0 && r.height() > 200.0)
+            .max_by(|a, b| a.area().total_cmp(&b.area()))
+    });
+    let menu = menu.expect("the shape menu is open");
+    // Closed again, then opened with a mouse click on the shape button (just above the menu), as the user does.
+    let button = pos2(menu.left() + 12.0, menu.top() - 18.0);
+    ed.shape_menu = false;
+    ed.select_tool(Tool::Pen("FOUNTAIN"));
+    run(&mut ed, vec![egui::Event::PointerMoved(button)]);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: button,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    run(&mut ed, vec![press(true)]);
+    run(&mut ed, vec![press(false)]);
+    assert!(ed.shape_menu, "the click opens the menu");
+    run(&mut ed, vec![]);
+    for step in 0..=6 {
+        let at =
+            button + (pos2(menu.left() + 40.0, menu.center().y) - button) * (step as f32 / 6.0);
+        run(&mut ed, vec![egui::Event::PointerMoved(at)]);
+        assert!(ed.shape_menu, "still open at {at:?} (step {step})");
+    }
+    // Resting on a row: its tooltip appears, the menu stays.
+    for rest in 0..6 {
+        run(&mut ed, vec![]);
+        assert!(ed.shape_menu, "still open while resting ({rest})");
+    }
+}
