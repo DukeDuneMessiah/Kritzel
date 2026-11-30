@@ -79,6 +79,7 @@ impl Editor {
     }
 
     /// Forget the cached card sides (after changing elements directly, e.g. in tests or when reloading).
+    #[cfg(test)]
     pub(super) fn margin_changed(&self) {
         self.margin_cache.set(None);
     }
@@ -128,6 +129,7 @@ impl Editor {
     }
 
     /// Width of both card columns together.
+    #[cfg(test)]
     pub(super) fn margin_reserve(&self, width: f32) -> f32 {
         let (left, right) = self.margin_reserves(width);
         left + right

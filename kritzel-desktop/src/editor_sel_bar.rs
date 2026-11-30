@@ -856,36 +856,54 @@ impl Editor {
             );
         });
         let mut command = None;
-        let steps: &[f64] = if marker { &MARKER_STEPS } else { &PEN_STEPS };
-        egui::Popup::menu(&resp).app_menu().show(|ui| {
-            ui.label(RichText::new(crate::i18n::t("Stärke")).color(th.muted));
-            for &step in steps {
-                let (rect, row) = ui.allocate_exact_size(
-                    vec2(ui.available_width().max(180.0), 32.0),
-                    Sense::click(),
-                );
-                if row.hovered() || (step - width).abs() < 0.01 {
-                    ui.painter().rect_filled(rect, 8.0, th.accc);
-                }
-                let y = rect.center().y;
-                let line = (step as f32).clamp(0.5, 18.0);
+        // The tapered slider of the tool row (user wish 2026-11-30); while dragging only the preview follows, the
+        // width is applied on release (one undo step).
+        let range = if marker {
+            kritzel_core::tool_bar::MARKER_RANGE
+        } else {
+            kritzel_core::tool_bar::PEN_RANGE
+        };
+        let drag_id = resp.id.with("width_drag");
+        egui::Popup::menu(&resp)
+            .app_menu()
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(280.0);
+                let shown: f64 = ui.data(|d| d.get_temp(drag_id)).unwrap_or(width);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(crate::i18n::t("Stärke"))
+                            .font(font(13.0, W::Semi))
+                            .color(th.ink),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} pt", fmt_w(shown)))
+                                .font(font(13.0, W::Medium))
+                                .color(th.muted),
+                        );
+                    });
+                });
+                // Preview of the stroke in its color and the chosen width.
+                let (line, _) = ui.allocate_exact_size(vec2(280.0, 30.0), Sense::hover());
                 ui.painter().line_segment(
-                    [pos2(rect.left() + 12.0, y), pos2(rect.left() + 92.0, y)],
-                    Stroke::new(line, ink::color(color, pen)),
+                    [
+                        pos2(line.left() + 16.0, line.center().y),
+                        pos2(line.right() - 16.0, line.center().y),
+                    ],
+                    Stroke::new((shown as f32).clamp(0.5, 24.0), ink::color(color, pen)),
                 );
-                ui.painter().text(
-                    pos2(rect.right() - 12.0, y),
-                    Align2::RIGHT_CENTER,
-                    format!("{step} pt"),
-                    font(14.0, W::Regular),
-                    th.ink,
-                );
-                if row.clicked() {
-                    command = Some(Command::Width { width: step });
-                    ui.close();
+                let (slider, chosen) = super::tool_row::tapered_slider(ui, th, shown, range, 280.0);
+                if let Some(w) = chosen {
+                    ui.data_mut(|d| d.insert_temp(drag_id, w));
                 }
-            }
-        });
+                if slider.drag_stopped() || slider.clicked() {
+                    if let Some(w) = chosen.filter(|w| (w - width).abs() > 1e-9) {
+                        command = Some(Command::Width { width: w });
+                    }
+                    ui.data_mut(|d| d.remove::<f64>(drag_id));
+                }
+            });
         command
     }
 }

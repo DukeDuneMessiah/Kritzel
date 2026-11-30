@@ -290,6 +290,19 @@ impl Editor {
         {
             return false;
         }
+        // Tape tool outside study mode: a finger or the mouse on a tape (or the handles of the chosen one) selects,
+        // moves and resizes it like the pen (user report 2026-11-30: tapes could only be picked with the pen). On empty
+        // space it still pans, so fingers never draw tapes.
+        if self.study.covering
+            && !self.study.state.active
+            && s.src != Source::Stift
+            && !self.drawing()
+            && !ui.input(|input| input.multi_touch().is_some())
+            && self.cover_at(x as f64, y as f64, zoom)
+        {
+            self.start_cover(cx, s.pos, x as f64, y as f64);
+            return false;
+        }
         if study_navigation
             || (s.src == Source::Touch && (self.stylus_only || self.tool == Tool::Hand))
             || self.mouse_selects(s.src)

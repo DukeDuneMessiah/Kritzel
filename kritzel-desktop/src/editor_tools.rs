@@ -145,6 +145,14 @@ impl ShapeDraft {
                 &path, &id, self.pen, self.color, self.width,
             );
         }
+        // Right-angle arrow along the drawn path (several bends possible); a plain drag gives one bend.
+        if self.choice == ShapeChoice::ElbowArrow && self.path.len() >= 2 {
+            let mut path = self.path.clone();
+            path.push([self.end.0, self.end.1]);
+            return kritzel_core::shapes::elbow_arrow_path(
+                &path, &id, self.pen, self.color, self.width,
+            );
+        }
         let (start, end) = match self.snapped {
             Some(c) => ((c[0], c[1]), (c[2], c[3])),
             None => (self.start, self.end),
@@ -266,11 +274,13 @@ impl Editor {
         let radius = self.snap_radius_at(16.0);
         if let Some(draft) = &mut self.shape_draft {
             draft.end = (x, y);
-            if draft.choice == ShapeChoice::FreeArrow
-                && draft
-                    .path
-                    .last()
-                    .is_none_or(|q| (q[0] - x).hypot(q[1] - y) > 0.5)
+            if matches!(
+                draft.choice,
+                ShapeChoice::FreeArrow | ShapeChoice::ElbowArrow
+            ) && draft
+                .path
+                .last()
+                .is_none_or(|q| (q[0] - x).hypot(q[1] - y) > 0.5)
             {
                 draft.path.push([x, y]);
             }
@@ -343,45 +353,54 @@ impl Editor {
             .show(|ui| {
                 ui.set_min_width(160.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for (choice, label) in ShapeChoice::ALL {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(160.0, 48.0), Sense::click());
-                    if resp.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, th.accc);
-                    }
-                    let draft = ShapeDraft {
-                        choice,
-                        start: (4.0, 8.0),
-                        end: (28.0, 28.0),
-                        pen: "BALLPOINT",
-                        color: i32::from_be_bytes([th.ink.a(), th.ink.r(), th.ink.g(), th.ink.b()])
-                            as i64,
-                        width: 1.8,
-                        snapped: None,
-                        path: vec![],
-                    };
-                    if let Some(element) = draft.element(String::new()) {
-                        let origin = rect.min;
-                        ui.painter().add(render::element(
-                            &element,
-                            1.0,
-                            &|x, y| origin + vec2(x, y),
-                            ui.painter(),
-                            &self.textures,
-                        ));
-                    }
-                    ui.painter().text(
-                        rect.left_center() + vec2(40.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        crate::i18n::tx(ShapeChoice::name(label)),
-                        crate::theme::font(15.0, crate::theme::W::Medium),
-                        th.ink,
-                    );
-                    if resp
-                        .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)))
-                        .clicked()
-                    {
-                        chosen = Some(choice);
-                        ui.close();
+                // Goodnotes style: the basic shapes are in the tool row, its ∑ shows only the math signs.
+                let basic = !self.goodnotes;
+                if basic {
+                    for (choice, label) in ShapeChoice::ALL {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(160.0, 48.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(rect, 4.0, th.accc);
+                        }
+                        let draft = ShapeDraft {
+                            choice,
+                            start: (4.0, 8.0),
+                            end: (28.0, 28.0),
+                            pen: "BALLPOINT",
+                            color: i32::from_be_bytes([
+                                th.ink.a(),
+                                th.ink.r(),
+                                th.ink.g(),
+                                th.ink.b(),
+                            ]) as i64,
+                            width: 1.8,
+                            snapped: None,
+                            path: vec![],
+                        };
+                        if let Some(element) = draft.element(String::new()) {
+                            let origin = rect.min;
+                            ui.painter().add(render::element(
+                                &element,
+                                1.0,
+                                &|x, y| origin + vec2(x, y),
+                                ui.painter(),
+                                &self.textures,
+                            ));
+                        }
+                        ui.painter().text(
+                            rect.left_center() + vec2(40.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            crate::i18n::tx(ShapeChoice::name(label)),
+                            crate::theme::font(15.0, crate::theme::W::Medium),
+                            th.ink,
+                        );
+                        if resp
+                            .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)))
+                            .clicked()
+                        {
+                            chosen = Some(choice);
+                            ui.close();
+                        }
                     }
                 }
                 // Math shapes as a tile grid: drag a frame, the sign fills it.

@@ -1160,7 +1160,7 @@ fn render_section(
                 if s.goodnotes_style && !s.one_note_layout {
                     c.stacked(
                         "Leistenstil",
-                        Some("Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit kleinen Beschriftungen, wie die Leisten von Abdecken und Lernmodus."),
+                        Some("Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit Kacheln, wie die Favoritenspalte. Gilt auch für Abdecken und Lernmodus."),
                         |ui| {
                             crate::settings_preview::tiles(
                                 ui,

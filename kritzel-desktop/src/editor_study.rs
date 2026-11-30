@@ -138,6 +138,21 @@ impl Editor {
         }
     }
 
+    /// Whether a tape (or the handles of the chosen tape) lies at this page point.
+    pub(super) fn cover_at(&mut self, x: f64, y: f64, zoom: f32) -> bool {
+        let page = self.page_ref().id.clone();
+        let handle = 30.0 / zoom as f64;
+        let selected = self.study.selected.clone();
+        self.study.covers(&page).iter().any(|c| {
+            let slop = if selected.as_deref() == Some(c.id.as_str()) {
+                handle
+            } else {
+                4.0 / zoom as f64
+            };
+            c.bounds().expanded(slop).contains(x, y)
+        })
+    }
+
     pub(super) fn finish_cover(&mut self, pos: Pos2, x: f64, y: f64) {
         let Some((mut drag, tap)) = self.study.drag.take() else {
             return;
@@ -296,6 +311,10 @@ impl Editor {
         );
         let colors = self.palette.clone();
         let mut toast = None;
+        // Goodnotes style: the colors of the tool row (modern: neutral selection).
+        let (goodnotes, modern) = (self.goodnotes, self.row_modern);
+        let row_theme = if goodnotes { self.row_theme(th) } else { *th };
+        let th = &row_theme;
         let bar = egui::Area::new(ui.scope_id().with("study_toolbar"))
             .order(egui::Order::Foreground)
             .pivot(Align2::CENTER_TOP)
@@ -306,11 +325,35 @@ impl Editor {
                 }
                 ui.set_clip_rect(rect);
                 ui.set_max_width((rect.width() - 24.0).max(100.0));
-                // Like Android `StudyBar`: semi-transparent surface, radius 24, icons above the labels.
+                // Like Android `StudyBar`: semi-transparent surface, radius 24, icons above the labels. In the Goodnotes
+                // style it takes the look of the tool row it replaces there (light row, or the glass of the favorites).
+                let (fill, stroke, radius) = match (goodnotes, modern) {
+                    (true, true) => (
+                        if th.dark {
+                            Color32::from_rgba_unmultiplied(0x1E, 0x1F, 0x24, 190)
+                        } else {
+                            Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 194)
+                        },
+                        th.line,
+                        24,
+                    ),
+                    (true, false) => (th.surface2, th.line2, 16),
+                    _ => (th.surface.gamma_multiply(0.62), th.line, 24),
+                };
                 egui::Frame::new()
-                    .fill(th.surface.gamma_multiply(0.62))
-                    .stroke(Stroke::new(1.0, th.line))
-                    .corner_radius(CornerRadius::same(24))
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0, stroke))
+                    .corner_radius(CornerRadius::same(radius))
+                    .shadow(if goodnotes {
+                        egui::epaint::Shadow {
+                            offset: [0, 3],
+                            blur: 10,
+                            spread: 0,
+                            color: Color32::from_black_alpha(if th.dark { 90 } else { 34 }),
+                        }
+                    } else {
+                        egui::epaint::Shadow::NONE
+                    })
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
@@ -820,6 +863,34 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(file.entry(ENTRY).unwrap()).unwrap();
         assert_eq!(json["future"], true);
         assert_eq!(json["pages"]["p1"][1]["future"], "entry");
+    }
+
+    #[test]
+    fn a_finger_moves_a_tape_but_pans_on_empty_space() {
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.toggle_cover_tool();
+        drag(&mut editor, &ctx, pos2(175.0, 190.0), pos2(295.0, 260.0));
+        let first = editor.file.study_data().unwrap().covers("p1").remove(0);
+        let finger = |editor: &mut Editor, start: Pos2, end: Pos2| {
+            frame_with(
+                editor,
+                &ctx,
+                vec![],
+                vec![
+                    touch(Phase::Down, start, 300.0),
+                    touch(Phase::Move, end, 380.0),
+                    touch(Phase::Up, end, 450.0),
+                ],
+            );
+        };
+        // On the tape: it moves.
+        finger(&mut editor, pos2(235.0, 225.0), pos2(265.0, 235.0));
+        let moved = editor.file.study_data().unwrap().covers("p1").remove(0);
+        assert_eq!((moved.x - first.x, moved.y - first.y), (30.0, 10.0));
+        // On empty space: no new tape.
+        finger(&mut editor, pos2(420.0, 420.0), pos2(500.0, 480.0));
+        assert_eq!(editor.file.study_data().unwrap().covers("p1").len(), 1);
     }
 
     #[test]

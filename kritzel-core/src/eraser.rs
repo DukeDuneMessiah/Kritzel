@@ -31,7 +31,7 @@ impl Default for EraseFilter {
             pens: true,
             pencil: true,
             marker: true,
-            text: true,
+            text: false,
         }
     }
 }

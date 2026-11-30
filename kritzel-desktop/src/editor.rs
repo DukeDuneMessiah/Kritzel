@@ -1063,7 +1063,7 @@ impl Editor {
             eraser_pixel: false,
             eraser_radius: 12.0,
             eraser_speed_grow: true,
-            eraser_erases_text: true,
+            eraser_erases_text: false,
             eraser_dynamics: Default::default(),
             fit_zoom: 1.0,
             pan_from: None,
@@ -2722,7 +2722,7 @@ impl Editor {
     /// GlassSurface: surface with radius 24 and shadow.
     /// Like Android `GlassSurface`: frosted glass (dark #1E1F24 at 74 %, light white at 76 %), 1 dp border, soft
     /// shadow.
-    fn panel(ui: &Ui, r: Rect, th: &Theme, alpha: f32) {
+    pub(super) fn panel(ui: &Ui, r: Rect, th: &Theme, alpha: f32) {
         let p = ui.painter();
         Self::soft_shadow(p, r, 24, th);
         let (base, a) = if th.dark {
@@ -2942,7 +2942,9 @@ impl Editor {
                     2 => self.select_tool(Tool::Text),
                     18 => self.select_tool(Tool::Laser),
                     3 => {
-                        let open = !self.shape_menu;
+                        // Goodnotes style: the shapes are in the tool row; only its ∑ opens the menu (user report
+                        // 2026-11-30: header and row each opened it).
+                        let open = !self.shape_menu && !self.goodnotes;
                         self.select_tool(Tool::Shape);
                         self.shape_menu = open;
                     }
@@ -2969,7 +2971,7 @@ impl Editor {
                     }
                 }
             }
-            if id == 3 {
+            if id == 3 && !self.goodnotes {
                 self.shape_popup(&response, th);
             }
             if id == 17 {

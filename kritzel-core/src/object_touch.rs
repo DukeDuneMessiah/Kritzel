@@ -484,7 +484,7 @@ mod tests {
         let barb = grips[2];
         assert!(barb.endpoint_index().is_none());
         let tip = [100.0, 0.0];
-        // Half way towards the point: half the head.
+        // Half way towards the point: half the head (default 7 for a 2-point arrow, since 2026-11-30).
         let delta = [
             (tip[0] - barb.point[0]) / 2.0,
             (tip[1] - barb.point[1]) / 2.0,
@@ -492,10 +492,10 @@ mod tests {
         let small = barb.resize(&arrow, delta, 1.0).unwrap();
         assert_eq!(small.p, arrow.p);
         let head = crate::geom::stored_head(&small).unwrap();
-        assert!((head - 7.0).abs() < 0.02, "{head}");
+        assert!((head - 3.5).abs() < 0.02, "{head}");
         let paths = crate::geom::paths_of(&small).unwrap();
         let side = (paths[1][0][0] - tip[0]).hypot(paths[1][0][1] - tip[1]);
-        assert!((side - 7.0).abs() < 0.02, "{side}");
+        assert!((side - 3.5).abs() < 0.02, "{side}");
     }
 
     #[test]

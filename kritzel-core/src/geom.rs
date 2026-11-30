@@ -81,7 +81,8 @@ pub fn stored_head(s: &Shape) -> Option<f64> {
 fn head_length(width: f64, shaft: f64, chosen: Option<f64>) -> f64 {
     match chosen {
         Some(length) => length.min(shaft * 0.9),
-        None => (width * 5.0).max(14.0).min(shaft * 0.45),
+        // Slimmer than before (user feedback 2026-11-30: the heads looked oversized), like common drawing apps.
+        None => (width * 3.5).max(7.0).min(shaft * 0.35),
     }
 }
 

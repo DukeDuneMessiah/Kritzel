@@ -546,6 +546,7 @@ impl RefreshPhase {
 /// row, `=beam` the pure beam calculation.
 #[cfg(any(windows, target_os = "linux"))]
 #[derive(Clone, Copy, PartialEq)]
+#[allow(dead_code)] // Fixed and Windows are chosen only through the environment variable in some builds.
 enum TearingModel {
     Fixed(f64),
     Windows,

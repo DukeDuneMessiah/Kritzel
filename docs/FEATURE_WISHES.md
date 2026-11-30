@@ -375,6 +375,20 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   instead of selecting, and over menus the normal cursor comes back.
 - **Bug: the shape menu vanished under the mouse** (classic view): it has its own popup id now and closes only on a
   click outside; the vanishing did not show up in a windowless test, still to be confirmed in the app.
+- **Goodnotes style round 3**: the Modern bar style looks like the favorites column (frosted glass, buttons on tiles,
+  neutral grey selection instead of blue, no labels); its menus and, in the Goodnotes style, the tape and study bars
+  follow the chosen bar style (`row_theme`). The shape tool opens its menu only from the row's ∑ (header and row both
+  opened it), and that menu then shows only the math signs.
+- **Arrows**: slimmer heads (3.5 × width, at least 7 pt, instead of 5 × and 14 pt), in the menu and on the page. The
+  right-angle arrow follows the drawn path with several bends (axis-aligned legs, small round corners,
+  `curve_shapes::elbow_path`); a plain drag still gives one bend.
+- **Bug: a filled star covered the dents between its points**: shape fills are a fan from the center instead of a
+  convex polygon (`render::fill_star_shaped`).
+- **Eraser**: text boxes are no longer erased by default (`eraserErasesText` off).
+- **Tapes with finger and mouse**: in the tape tool (outside study mode) a finger or the mouse on a tape selects, moves
+  and resizes it; on empty space it still pans.
+- **Selection bar width menu**: the tapered slider of the tool row with a stroke preview, for pens and markers; applied
+  on release (one undo step).
 
 ## Corrections and limits from the feedback
 

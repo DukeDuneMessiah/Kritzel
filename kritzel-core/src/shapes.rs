@@ -76,6 +76,32 @@ pub fn shape_from_drag(
     }))
 }
 
+/// Right-angle arrow along the drawn path (page points): axis-aligned legs with small round corners
+/// (`curve_shapes::elbow_path`), stored as a curved arrow.
+pub fn elbow_arrow_path(
+    points: &[[f64; 2]],
+    id: &str,
+    pen: &str,
+    color: i64,
+    width: f64,
+) -> Option<Element> {
+    if !width.is_finite() || width <= 0.0 {
+        return None;
+    }
+    let p = crate::curve_shapes::elbow_path(points)?;
+    Some(Element::Shape(Shape {
+        id: id.into(),
+        k: "CURVE_ARROW".into(),
+        pen: pen.into(),
+        c: color,
+        w: width,
+        p,
+        d: None,
+        f: None,
+        extra: Default::default(),
+    }))
+}
+
 /// Freehand arrow from the drawn path (page points): smoothed into a curved arrow (`CURVE_ARROW`). `None` for a path
 /// shorter than 8 points or invalid values.
 pub fn freehand_arrow(

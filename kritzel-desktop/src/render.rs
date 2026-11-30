@@ -875,7 +875,7 @@ pub fn element(
                     .map(|q| to_screen(q[0] as f32, q[1] as f32))
                     .collect();
                 if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
-                    v.push(Shape::convex_polygon(pts, ink::color(f, ""), Stroke::NONE));
+                    v.push(fill_star_shaped(&pts, ink::color(f, "")));
                 }
             }
             v.push(marker(&outline));
@@ -926,11 +926,7 @@ pub fn element(
             let mut v = Vec::new();
             if let Some(f) = s.f {
                 if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
-                    v.push(Shape::convex_polygon(
-                        pts.clone(),
-                        ink::color(f, ""),
-                        Stroke::NONE,
-                    ));
+                    v.push(fill_star_shaped(&pts, ink::color(f, "")));
                 }
             }
             v.extend(stroke_lines(pts, stroke, kind, s.w as f32, zoom));
@@ -1388,4 +1384,58 @@ fn diagram_strokes(d: &kritzel_core::model::Diagram) -> Vec<kritzel_core::model:
         cache.insert(d.id.clone(), (generation, d.clone(), strokes.clone()));
         strokes
     })
+}
+
+/// Fill of a closed shape outline that every point sees from its center (rectangle, ellipse, diamond, star): a
+/// triangle fan from the center. A convex polygon fill would also cover the dents of a star (user report 2026-11-30).
+fn fill_star_shaped(pts: &[Pos2], color: Color32) -> Shape {
+    let n = pts.len() as f32;
+    let center = pts.iter().fold(egui::Vec2::ZERO, |a, p| a + p.to_vec2()) / n;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center.to_pos2(), color);
+    for p in pts {
+        mesh.colored_vertex(*p, color);
+    }
+    let k = pts.len() as u32;
+    for i in 1..=k {
+        let j = if i == k { 1 } else { i + 1 };
+        mesh.add_triangle(0, i, j);
+    }
+    Shape::mesh(mesh)
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use egui::pos2;
+
+    #[test]
+    fn a_star_fill_leaves_the_dents_between_its_points_empty() {
+        // Five-pointed star: points at radius 50, dents at radius 20.
+        let pts: Vec<Pos2> = (0..10)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
+                let r = if i % 2 == 0 { 50.0 } else { 20.0 };
+                pos2(100.0 + r * a.cos(), 100.0 + r * a.sin())
+            })
+            .collect();
+        let Shape::Mesh(mesh) = fill_star_shaped(&pts, Color32::RED) else {
+            panic!("mesh");
+        };
+        let inside = |q: Pos2| {
+            mesh.indices.chunks(3).any(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[t[k] as usize].pos);
+                let s = |p: Pos2, q: Pos2, r: Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
+                let (d1, d2, d3) = (s(a, b, q), s(b, c, q), s(c, a, q));
+                !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+            })
+        };
+        assert!(inside(pos2(100.0, 100.0)));
+        // Between the top point and the upper right point, outside the star but inside its convex hull.
+        let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI / 5.0;
+        assert!(!inside(pos2(
+            100.0 + 35.0 * a.cos(),
+            100.0 + 35.0 * a.sin()
+        )));
+    }
 }

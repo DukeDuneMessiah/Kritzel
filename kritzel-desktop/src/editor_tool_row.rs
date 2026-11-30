@@ -18,8 +18,8 @@ const ROW_PENS: [&str; 6] = [
 ];
 const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 const ROW_H: f32 = 44.0;
-/// Height of the modern look: icons above small labels, like the study bar.
-const ROW_H_MODERN: f32 = 58.0;
+/// Height of the modern look: the buttons on tiles, like the favorites column.
+const ROW_H_MODERN: f32 = 50.0;
 const BTN: f32 = 38.0;
 
 /// Open menu of the row.
@@ -102,6 +102,23 @@ fn line_preview(p: &egui::Painter, a: Pos2, b: Pos2, width: f32, dash: i64, colo
 }
 
 impl Editor {
+    /// Colors of the tool row and its menus. Modern (like the favorites column): neutral selection instead of the
+    /// accent, a lighter tile and ink-colored icons and rings.
+    pub(super) fn row_theme(&self, th: &Theme) -> Theme {
+        if !self.row_modern {
+            return *th;
+        }
+        let mut t = *th;
+        t.accc = if th.dark {
+            Color32::from_rgb(0x5C, 0x5E, 0x66)
+        } else {
+            Color32::from_rgb(0xD2, 0xD4, 0xDA)
+        };
+        t.acc = th.ink;
+        t.surface = th.surface2;
+        t
+    }
+
     fn row_kind(&self) -> Option<Row> {
         match self.tool {
             Tool::Pen("HIGHLIGHTER") => Some(Row::Marker),
@@ -156,6 +173,8 @@ impl Editor {
         let modern = self.row_modern;
         let row_h = if modern { ROW_H_MODERN } else { ROW_H };
         self.row_labels.clear();
+        let row_theme = self.row_theme(th);
+        let th = &row_theme;
         // Width of the row from its parts (drawn centered).
         let sep = 17.0;
         let colors = self.palette.len() as f32 + 1.0;
@@ -182,18 +201,8 @@ impl Editor {
                 ui.allocate_rect(rect, Sense::hover());
                 let p = ui.painter().clone();
                 if modern {
-                    // Like the study and tape bars: translucent surface, thin border, round ends.
-                    p.rect_filled(
-                        rect,
-                        CornerRadius::same(24),
-                        th.surface.gamma_multiply(0.62),
-                    );
-                    p.rect_stroke(
-                        rect,
-                        CornerRadius::same(24),
-                        Stroke::new(1.0, th.line),
-                        egui::StrokeKind::Inside,
-                    );
+                    // Like the favorites column: frosted glass with a soft shadow, round ends.
+                    Editor::panel(ui, rect, th, 1.0);
                 } else {
                     p.rect_filled(
                         rect.translate(vec2(0.0, 3.0)),
@@ -204,7 +213,7 @@ impl Editor {
                 }
                 let mut x = rect.left() + 8.0;
                 // Modern: the buttons sit higher, their labels below.
-                let cy = rect.center().y - if modern { 7.0 } else { 0.0 };
+                let cy = rect.center().y;
                 match row {
                     Row::Pen => {
                         x = self.row_pens(ui, &p, th, x, cy);
@@ -249,16 +258,6 @@ impl Editor {
                     Row::Text => self.row_text(ui, &p, th, icons, x, cy),
                     Row::Laser => self.row_laser(ui, &p, th, x, cy),
                 }
-                // Modern: small labels under the buttons.
-                for (at, label) in &self.row_labels {
-                    p.text(
-                        pos2(at.x, rect.bottom() - 10.0),
-                        Align2::CENTER_CENTER,
-                        label,
-                        font(10.5, W::Medium),
-                        th.muted,
-                    );
-                }
             });
         self.row_menus(ui, th, icons, row);
     }
@@ -274,6 +273,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             if !self.symbol_art.paint_symbol(
                 p,
@@ -340,6 +341,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             let ink = if slot == chosen { th.acc } else { th.ink };
             let names = if row == Row::Eraser {
@@ -554,6 +557,8 @@ impl Editor {
             p.rect_filled(r, CornerRadius::same(10), th.accc);
         } else if resp.hovered() {
             p.rect_filled(r, CornerRadius::same(10), th.hover());
+        } else if self.row_modern {
+            p.rect_filled(r, CornerRadius::same(12), th.surface2);
         }
         // Two small switches, like Goodnotes' "advanced" button.
         for (dy, on) in [(-5.0, true), (5.0, false)] {
@@ -592,10 +597,18 @@ impl Editor {
         let Some(menu) = self.row_menu else {
             return;
         };
+        let modern = self.row_modern;
+        let row_theme = self.row_theme(th);
+        let th = &row_theme;
+        let glass = if th.dark {
+            Color32::from_rgba_unmultiplied(0x1E, 0x1F, 0x24, 235)
+        } else {
+            Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 240)
+        };
         let frame = egui::Frame::popup(ui.style())
-            .fill(th.surface)
-            .stroke(Stroke::new(1.0, th.line2))
-            .corner_radius(14)
+            .fill(if modern { glass } else { th.surface })
+            .stroke(Stroke::new(1.0, if modern { th.line } else { th.line2 }))
+            .corner_radius(if modern { 20 } else { 14 })
             .inner_margin(12);
         let anchor = self.row_menu_anchor + vec2(0.0, 10.0);
         let area = egui::Area::new(egui::Id::unique("kritzel_tool_row_menu"))
@@ -665,28 +678,8 @@ impl Editor {
                 );
             });
         });
-        // Tapered slider like Goodnotes: thin on the left, thick on the right; the knob at the width.
-        let (track, resp) = ui.allocate_exact_size(vec2(300.0, 34.0), Sense::click_and_drag());
-        let (l, r) = (track.left() + 12.0, track.right() - 12.0);
-        let mid = track.center().y;
-        let mut shape = vec![
-            pos2(l, mid - 1.0),
-            pos2(r, mid - 7.0),
-            pos2(r, mid + 7.0),
-            pos2(l, mid + 1.0),
-        ];
-        shape.dedup();
-        ui.painter()
-            .add(egui::Shape::convex_polygon(shape, th.line2, Stroke::NONE));
-        let t = tool_bar::slider_position(value, range) as f32;
-        let knob = pos2(l + (r - l) * t, mid);
-        ui.painter().circle_filled(knob, 11.0, Color32::WHITE);
-        ui.painter().circle_filled(knob, 7.5, th.acc);
-        if (resp.dragged() || resp.clicked())
-            && let Some(q) = resp.interact_pointer_pos()
-        {
-            let t = ((q.x - l) / (r - l)).clamp(0.0, 1.0) as f64;
-            let w = tool_bar::slider_width(t, range);
+        let (_, chosen) = tapered_slider(ui, th, value, range, 300.0);
+        if let Some(w) = chosen {
             if (w - value).abs() > 1e-9 {
                 match row {
                     Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
@@ -716,6 +709,9 @@ impl Editor {
                     } else if resp.hovered() {
                         ui.painter()
                             .rect_filled(r, CornerRadius::same(10), th.hover());
+                    } else if self.row_modern {
+                        ui.painter()
+                            .rect_filled(r, CornerRadius::same(12), th.surface2);
                     }
                     line_preview(
                         ui.painter(),
@@ -910,6 +906,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             if let Some(element) = choice.preview(ink) {
                 let origin = r.center() - vec2(16.0, 18.0);
@@ -940,6 +938,8 @@ impl Editor {
             p.rect_filled(r, CornerRadius::same(10), th.accc);
         } else if resp.hovered() {
             p.rect_filled(r, CornerRadius::same(10), th.hover());
+        } else if self.row_modern {
+            p.rect_filled(r, CornerRadius::same(12), th.surface2);
         }
         p.text(
             r.center(),
@@ -1222,10 +1222,8 @@ impl Editor {
     }
 
     /// Label below a button in the modern look.
-    fn row_label(&mut self, x: f32, label: String) {
-        if self.row_modern {
-            self.row_labels.push((pos2(x, 0.0), label));
-        }
+    fn row_label(&mut self, _x: f32, _label: String) {
+        // No labels any more (user feedback 2026-11-30); kept as the one place to add them again.
     }
 
     /// Font, size, colors, bold/italic and alignment of new text boxes (inside the defaults menu).
@@ -1340,6 +1338,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             let ink = if on { th.acc } else { th.ink };
             if bold {
@@ -1389,6 +1389,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             let ink = if on { th.acc } else { th.ink };
             for (k, len) in [(0, 14.0), (1, 9.0), (2, 14.0), (3, 9.0)] {
@@ -1418,6 +1420,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             let icon = pos2(r.left() + 22.0, cy);
             if line {
@@ -1621,6 +1625,38 @@ fn contrast_ink(c: u32) -> Color32 {
     }
 }
 
+/// Tapered width slider like Goodnotes: thin on the left, thick on the right, the knob at `value` (logarithmic over
+/// `range`). Returns the response and the width under the pointer while it is dragged or clicked. Shared by the tool
+/// row and the width menu of the selection bar.
+pub(super) fn tapered_slider(
+    ui: &mut Ui,
+    th: &Theme,
+    value: f64,
+    range: (f64, f64),
+    width: f32,
+) -> (egui::Response, Option<f64>) {
+    let (track, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click_and_drag());
+    let (l, r) = (track.left() + 12.0, track.right() - 12.0);
+    let mid = track.center().y;
+    let shape = vec![
+        pos2(l, mid - 1.0),
+        pos2(r, mid - 7.0),
+        pos2(r, mid + 7.0),
+        pos2(l, mid + 1.0),
+    ];
+    ui.painter()
+        .add(egui::Shape::convex_polygon(shape, th.line2, Stroke::NONE));
+    let t = tool_bar::slider_position(value, range) as f32;
+    let knob = pos2(l + (r - l) * t, mid);
+    ui.painter().circle_filled(knob, 11.0, Color32::WHITE);
+    ui.painter().circle_filled(knob, 7.5, th.acc);
+    let chosen = (resp.dragged() || resp.clicked() || resp.drag_stopped())
+        .then(|| resp.interact_pointer_pos())
+        .flatten()
+        .map(|q| tool_bar::slider_width(((q.x - l) / (r - l)).clamp(0.0, 1.0) as f64, range));
+    (resp, chosen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_util::editor_with;
@@ -1816,9 +1852,17 @@ mod tests {
                 Some(RowMenu::EraserAdvanced),
             ),
             ("formen", Tool::Shape, Some(RowMenu::ShapeStyle)),
+            ("formen-mathe", Tool::Shape, None),
             ("lasso", Tool::Lasso, Some(RowMenu::LassoFilter)),
             ("text", Tool::Text, Some(RowMenu::TextDefaults)),
             ("stift-modern", Tool::Pen("FOUNTAIN"), None),
+            (
+                "stift-dicke-modern",
+                Tool::Pen("FOUNTAIN"),
+                Some(RowMenu::Slot),
+            ),
+            ("abdecken-modern", Tool::Pen("FOUNTAIN"), None),
+            ("abdecken-klassisch-gn", Tool::Pen("FOUNTAIN"), None),
             ("klassisch-ohne", Tool::Pen("CALLIGRAPHY"), None),
             (
                 "textmarker-modern",
@@ -1828,12 +1872,16 @@ mod tests {
             ("laser", Tool::Laser, None),
         ] {
             let mut ed = editor_with(serde_json::json!([]), tool);
-            ed.goodnotes = !name.starts_with("klassisch");
+            ed.goodnotes = !name.starts_with("klassisch-ohne");
             ed.row_modern = name.ends_with("modern");
             ed.selection_bar_top = false;
             ed.show_pages = false;
             ed.apply_tool_bar();
             ed.pen_color = ed.palette[1];
+            if name.starts_with("abdecken") {
+                ed.toggle_cover_tool();
+            }
+            ed.shape_menu = name == "formen-mathe";
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
             crate::theme::Theme::LIGHT.apply(&ctx);

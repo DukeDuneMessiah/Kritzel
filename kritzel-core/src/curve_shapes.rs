@@ -16,38 +16,110 @@ pub fn is_curve(kind: &str) -> bool {
     matches!(kind, "ARC" | "CURVE_ARROW")
 }
 
+/// Radius of the rounded corners of right-angle arrows (page points); short legs get a smaller one.
+const ELBOW_RADIUS: f64 = 8.0;
+
+/// Replaces each inner corner of the polyline by a small round bend (quadratic curve with the corner as control
+/// point), at most `radius` and at most half of each adjacent leg.
+fn round_corners(points: &[Point], radius: f64) -> Vec<Point> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut out = vec![points[0]];
+    for w in points.windows(3) {
+        let (a, c, b) = (w[0], w[1], w[2]);
+        let (la, lb) = (distance(a, c), distance(c, b));
+        let r = radius.min(la / 2.0).min(lb / 2.0);
+        if r < 0.5 {
+            out.push(c);
+            continue;
+        }
+        let p0 = [c[0] + (a[0] - c[0]) / la * r, c[1] + (a[1] - c[1]) / la * r];
+        let p2 = [c[0] + (b[0] - c[0]) / lb * r, c[1] + (b[1] - c[1]) / lb * r];
+        const STEPS: usize = 8;
+        for i in 0..=STEPS {
+            let t = i as f64 / STEPS as f64;
+            let u = 1.0 - t;
+            out.push([
+                u * u * p0[0] + 2.0 * u * t * c[0] + t * t * p2[0],
+                u * u * p0[1] + 2.0 * u * t * c[1] + t * t * p2[1],
+            ]);
+        }
+    }
+    out.push(*points.last().expect("three points"));
+    out.dedup_by(|a, b| distance(*a, *b) < 1e-6);
+    out
+}
+
 /// Right-angle arrow from `start` to `end` (user request 2026-11-30): first along the longer direction, then along
-/// the shorter one, with a rounded corner; stored as a `CURVE_ARROW` path, so the head follows the last part. A drag
-/// that is (almost) straight gives a straight arrow.
+/// the shorter one, with a small rounded corner; stored as a `CURVE_ARROW` path, so the head follows the last part.
+/// A drag that is (almost) straight gives a straight arrow.
 pub fn elbow_arrow(start: Point, end: Point) -> Vec<f64> {
     let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
-    let (hx, vy) = (dx.signum(), dy.signum());
-    let r = (dx.abs().min(dy.abs()) / 2.0).min(24.0);
-    let mut path: Vec<Point> = vec![start];
-    if r < 1.0 {
-        path.push(end);
+    let corner = if dx.abs() >= dy.abs() {
+        [end[0], start[1]]
     } else {
-        const STEPS: usize = 10;
-        let quarter = std::f64::consts::FRAC_PI_2;
-        if dx.abs() >= dy.abs() {
-            // Horizontal, then vertical: the corner at (end.x, start.y).
-            let o = [end[0] - hx * r, start[1] + vy * r];
-            for i in 0..=STEPS {
-                let t = i as f64 / STEPS as f64 * quarter;
-                path.push([o[0] + hx * r * t.sin(), o[1] - vy * r * t.cos()]);
-            }
-        } else {
-            // Vertical, then horizontal: the corner at (start.x, end.y).
-            let o = [start[0] + hx * r, end[1] - vy * r];
-            for i in 0..=STEPS {
-                let t = i as f64 / STEPS as f64 * quarter;
-                path.push([o[0] - hx * r * t.cos(), o[1] + vy * r * t.sin()]);
-            }
-        }
-        path.push(end);
-    }
-    path.dedup_by(|a, b| distance(*a, *b) < 1e-6);
+        [start[0], end[1]]
+    };
+    let path = if dx.abs().min(dy.abs()) < 1.0 {
+        vec![start, end]
+    } else {
+        round_corners(&[start, corner, end], ELBOW_RADIUS)
+    };
     path.into_iter().flatten().collect()
+}
+
+/// Right-angle arrow along a drawn path (user request 2026-11-30, steps like a connector): the path is simplified,
+/// each piece counts as horizontal or vertical, and the legs run exactly along the axes from the start to the end,
+/// with small round corners. Few bends fall back to the single elbow of [`elbow_arrow`].
+pub fn elbow_path(points: &[Point]) -> Option<Vec<f64>> {
+    let (start, end) = (*points.first()?, *points.last()?);
+    if length(points) < 8.0 {
+        return None;
+    }
+    let xy: Vec<f64> = points.iter().flatten().copied().collect();
+    let keep = crate::stroke_tools::simplify_indices(&xy, 10.0).ok()?;
+    let simple: Vec<Point> = keep.iter().map(|&i| points[i]).collect();
+    // Runs: (horizontal?, coordinate the run ends at).
+    let mut runs: Vec<(bool, f64)> = Vec::new();
+    for seg in simple.windows(2) {
+        let (dx, dy) = (seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]);
+        if dx.hypot(dy) < 6.0 {
+            continue;
+        }
+        let horizontal = dx.abs() >= dy.abs();
+        let target = if horizontal { seg[1][0] } else { seg[1][1] };
+        match runs.last_mut() {
+            Some(last) if last.0 == horizontal => last.1 = target,
+            _ => runs.push((horizontal, target)),
+        }
+    }
+    if runs.len() < 3 {
+        return Some(elbow_arrow(start, end));
+    }
+    // The last two legs end exactly at the end point.
+    let n = runs.len();
+    for (i, run) in runs.iter_mut().enumerate().skip(n - 2) {
+        run.1 = if run.0 { end[0] } else { end[1] };
+        let _ = i;
+    }
+    let mut corners = vec![start];
+    let mut cur = start;
+    for (horizontal, target) in runs {
+        cur = if horizontal {
+            [target, cur[1]]
+        } else {
+            [cur[0], target]
+        };
+        corners.push(cur);
+    }
+    corners.dedup_by(|a, b| distance(*a, *b) < 0.5);
+    Some(
+        round_corners(&corners, ELBOW_RADIUS)
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
 }
 
 /// Freehand arrow (user request 2026-11-30): the drawn path smoothed into a calm curve (jitter of the hand gone, start
@@ -111,6 +183,45 @@ mod drawn_arrow_tests {
         assert!((tall[1][0]).abs() < 1e-9, "starts straight up");
         // Straight: a plain line.
         assert_eq!(elbow_arrow([0.0, 0.0], [100.0, 0.4]).len(), 4);
+    }
+
+    #[test]
+    fn a_stepped_path_becomes_axis_aligned_legs_with_small_round_corners() {
+        // Drawn like the user's example: right, down, right, up, right, with a wobbly hand.
+        let mut drawn: Vec<Point> = Vec::new();
+        let legs = [
+            ([0.0, 0.0], [140.0, 2.0]),
+            ([140.0, 2.0], [143.0, 120.0]),
+            ([143.0, 120.0], [340.0, 118.0]),
+            ([340.0, 118.0], [338.0, -50.0]),
+            ([338.0, -50.0], [520.0, -47.0]),
+        ];
+        for (a, b) in legs {
+            for i in 0..20 {
+                let t = i as f64 / 20.0;
+                drawn.push([
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t + (i % 3) as f64 - 1.0,
+                ]);
+            }
+        }
+        drawn.push([520.0, -47.0]);
+        let path = pairs(&elbow_path(&drawn).unwrap());
+        assert_eq!(path[0], drawn[0]);
+        assert_eq!(*path.last().unwrap(), [520.0, -47.0]);
+        // Every leg between the bends is exactly horizontal or vertical.
+        let straight = path
+            .windows(2)
+            .filter(|w| distance(w[0], w[1]) > 9.0)
+            .all(|w| (w[0][0] - w[1][0]).abs() < 1e-9 || (w[0][1] - w[1][1]).abs() < 1e-9);
+        assert!(straight, "axis-aligned legs");
+        // Four bends, each rounded (several points close together).
+        let bends = path
+            .windows(2)
+            .filter(|w| distance(w[0], w[1]) < 4.0)
+            .count();
+        assert!(bends >= 4 * 4, "round corners: {bends}");
+        assert!(elbow_path(&[[0.0, 0.0], [3.0, 0.0]]).is_none());
     }
 
     #[test]

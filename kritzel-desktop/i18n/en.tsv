@@ -2206,7 +2206,7 @@ Standard für neue Textfelder	Default for new text boxes
 Neue Textfelder	New text boxes
 Gilt für neue Textfelder; geschriebenen Text formatiert die Leiste am Textfeld.	Applies to new text boxes; written text is formatted with the bar at the text box.
 Leistenstil	Bar style
-Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit kleinen Beschriftungen, wie die Leisten von Abdecken und Lernmodus.	Classic: the light row below the header. Modern: a translucent, round bar with small labels, like the tape and study bars.
+Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit Kacheln, wie die Favoritenspalte. Gilt auch für Abdecken und Lernmodus.	Classic: the light row below the header. Modern: a translucent, round bar with tiles, like the favorites column. Also applies to the tape and study bars.
 Modern	Modern
 Dünn	Thin
 Dick	Thick

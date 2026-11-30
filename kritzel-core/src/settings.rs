@@ -135,7 +135,7 @@ pub struct Settings {
     pub palette_index: i32,
     #[serde(rename = "eraserSpeedGrow")]
     pub eraser_speed_grow: bool,
-    /// The eraser deletes touched text boxes (default, like the legacy Android app). Off: text boxes stay; they are
+    /// The eraser deletes touched text boxes. Off (default since 2026-11-30, user wish): text boxes stay; they are
     /// then deleted via the selection. Extra field of the shared UI.
     #[serde(rename = "eraserErasesText")]
     pub eraser_erases_text: bool,
@@ -438,7 +438,7 @@ impl Default for Settings {
             pen_action: "ERASER".into(),
             palette_index: 0,
             eraser_speed_grow: true,
-            eraser_erases_text: true,
+            eraser_erases_text: false,
             eraser_erases_pens: true,
             eraser_erases_pencil: true,
             eraser_erases_marker: true,

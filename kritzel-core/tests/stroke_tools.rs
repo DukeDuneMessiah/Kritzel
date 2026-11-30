@@ -59,6 +59,8 @@ fn whole_eraser_affects_all_ink_and_text_but_protects_assets() {
         "erase".into(),
     )
     .unwrap();
+    // Text boxes only with the switch on (off by default since 2026-11-30).
+    session.set_erase_text(true);
     session.sample(10., 0.).unwrap();
     assert_eq!(
         session
