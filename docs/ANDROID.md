@@ -28,7 +28,8 @@ takes long (about two hours on a laptop), incremental builds about six minutes i
 ## Lifecycle
 
 The activity handles all configuration changes itself (`configChanges` in the manifest, including attaching a keyboard,
-language and font size), so it is not recreated for them. When Android destroys the activity anyway, the vendored winit
+language, font size and new system colors after a wallpaper change, `assetsPaths`; this one needs platform
+`android-37.0` for building), so it is not recreated for them. When Android destroys the activity anyway, the vendored winit
 leaves the event loop (`KRITZEL_PATCH`), the app saves, and `android_main` ends the process; the next start is a fresh
 process. winit cannot run a second event loop in the same process.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the debug APK "Kritzel Neu" (ch.kritzel.rust) without Gradle: cargo-ndk + aapt2 + apksigner.
-# Requirements: NDK 27.2.12479018, build tools 35, cargo-ndk, JDK (Android Studio jbr).
+# Requirements: NDK 27.2.12479018, build tools 35, platforms 35 and 37.0, cargo-ndk, JDK (Android Studio jbr).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}"
@@ -13,7 +13,9 @@ if [ "${FAST:-0}" = "1" ]; then PROFILE_ARGS="--profile android-dev"; else PROFI
 cargo ndk -t arm64-v8a -o "$OUT/jni" build $PROFILE_ARGS -p kritzel-android
 # App icon (Kritzel pen, same vector icon as the legacy Android app) from kritzel-android/res.
 rm -rf "$OUT/res.zip"; "$BT/aapt2" compile --dir kritzel-android/res -o "$OUT/res.zip"
-"$BT/aapt2" link -o "$OUT/base.apk" "$OUT/res.zip" -I "$SDK/platforms/android-35/android.jar" \
+# Resources and manifest are linked against platform 37: older ones reject configChanges="assetsPaths" (new system
+# colors, e.g. after changing the wallpaper, would otherwise recreate the activity). Min and target SDK stay as below.
+"$BT/aapt2" link -o "$OUT/base.apk" "$OUT/res.zip" -I "$SDK/platforms/android-37.0/android.jar" \
   --manifest kritzel-android/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 35
 # Java helper (system file picker, kritzel-android/java): javac -> d8 -> classes.dex in the APK.
 rm -rf "$OUT/classes" "$OUT/dex"; mkdir -p "$OUT/classes" "$OUT/dex"
