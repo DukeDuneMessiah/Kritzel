@@ -160,8 +160,10 @@ mod tests {
 
     #[test]
     fn changing_the_chosen_preset_keeps_the_others() {
-        let mut p = ToolBarPresets::default();
-        p.pen_slot = 2;
+        let mut p = ToolBarPresets {
+            pen_slot: 2,
+            ..Default::default()
+        };
         p.set_pen_width(6.0);
         p.set_pen_dash(2);
         assert_eq!(p.pen[2], PenSlot { w: 6.0, dash: 2 });
