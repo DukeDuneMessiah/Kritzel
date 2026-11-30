@@ -42,9 +42,6 @@ pub(super) struct Media {
     pub toc: Option<Vec<(String, usize, u8)>>,
     pub contents_tab: bool,
     pub bg_pages: Vec<usize>,
-    pub text: Option<String>,
-    /// Where the PDF text goes (page points); without a value, top left.
-    text_at: Option<(f64, f64)>,
     sources: HashMap<String, Arc<Vec<u8>>>,
     pending: HashSet<String>,
     tx: mpsc::Sender<(String, Result<pdf::Raster, String>)>,
@@ -138,8 +135,6 @@ impl Default for Media {
             toc: None,
             contents_tab: false,
             bg_pages: Vec::new(),
-            text: None,
-            text_at: None,
             sources: HashMap::new(),
             pending: HashSet::new(),
             tx,
@@ -158,7 +153,7 @@ impl Default for Media {
 }
 impl Media {
     pub fn has_dialog(&self) -> bool {
-        self.overview || self.text.is_some()
+        self.overview
     }
 }
 
@@ -403,30 +398,6 @@ impl Editor {
         self.snapshot();
         *self.elements_mut() = changed;
         self.invalidate_shapes();
-    }
-    pub(super) fn extract_pdf_text(&mut self) -> Result<(), String> {
-        let page = self.page_ref().clone();
-        let (index, bytes, at) = if let Some((_, index, bytes)) = self.pdf_source(&page) {
-            (index, bytes, None)
-        } else if let Some((source, index, bounds)) = self.target_pdf_image() {
-            let bytes = self
-                .source_bytes(&source)
-                .ok_or("Die PDF zu dieser Seite fehlt im Heft.")?;
-            (index, bytes, Some((bounds.r + 24.0, bounds.t)))
-        } else if self.is_endless_page() {
-            return Err(
-                "Im Bild liegt keine PDF-Seite. Zuerst zu einer PDF-Seite scrollen.".into(),
-            );
-        } else {
-            return Err("Diese Seite hat keinen PDF-Hintergrund.".into());
-        };
-        let text = pdf::page_text(bytes, index)?;
-        if text.is_empty() {
-            return Err("Keine Textebene gefunden. Gescannte PDF-Seiten benötigen OCR.".into());
-        }
-        self.media.text = Some(text);
-        self.media.text_at = at;
-        Ok(())
     }
     pub(super) fn toggle_ruler(&mut self) {
         self.ruler = if self.ruler.is_some() {
@@ -1265,7 +1236,6 @@ impl Editor {
                     (14, "r_table", "Neue Excel-Tabelle …", true),
                     (15, "r_table", "Neue CSV-Tabelle …", true),
                     (11, "r_table", "Tabelle (Excel/CSV) verknüpfen", true),
-                    (3, "r_pdftext", "PDF-Text einfügen", has_pdf_text),
                     (7, "m_crop", "PDF-Ausschnitt …", has_pdf_text),
                     (12, "m_copy", "Rahmen kopieren (Ausschnitt ziehen)", true),
                 ],
@@ -1415,7 +1385,6 @@ impl Editor {
         let result = match action {
             1 => self.active_mut().pick_pdf(&response.ctx),
             2 => self.active_mut().pick_image(&response.ctx),
-            3 => self.active_mut().extract_pdf_text(),
             4 => {
                 self.active_mut().media.overview = true;
                 Ok(())
@@ -1962,41 +1931,6 @@ impl Editor {
             self.go_aligned(i, super::scroll::Align::Top);
             self.media.overview = false;
         }
-        let mut insert = false;
-        let mut dismiss = false;
-        if let Some(text) = &mut self.media.text {
-            egui::Window::new(crate::i18n::t("PDF-Text einfügen"))
-                .id(egui::Id::unique(("pdf_text", &self.file.meta.id)))
-                .default_size(vec2(560.0, 380.0))
-                .show(ui.ctx(), |ui| {
-                    ui.label(crate::i18n::t(
-                        "Text der aktuellen PDF-Seite. Vor dem Einfügen bearbeiten:",
-                    ));
-                    ui.add(
-                        egui::TextEdit::multiline(text)
-                            .desired_width(520.0)
-                            .desired_rows(12),
-                    );
-                    ui.horizontal(|ui| {
-                        insert = ui.button(crate::i18n::t("Einfügen")).clicked();
-                        dismiss = ui.button(crate::i18n::t("Abbrechen")).clicked();
-                    });
-                });
-        }
-        if insert {
-            if let Some(text) = self.media.text.take() {
-                let (x, y) = self.media.text_at.take().unwrap_or((40.0, 40.0));
-                self.select_tool(Tool::Text);
-                self.open_text(x, y);
-                if let Some(edit) = &mut self.text_edit {
-                    edit.value.text = text;
-                }
-                self.finish_text();
-            }
-        }
-        if dismiss {
-            self.media.text = None;
-        }
         None
     }
 }
@@ -2166,10 +2100,13 @@ mod tests {
         ed.pdf_clip = None;
         let first = ed.elements()[0].id().unwrap().to_owned();
         ed.sel = vec![first];
-        ed.extract_pdf_text().unwrap();
-        assert!(ed.media.text.as_ref().unwrap().contains("Mathe: 2 + 2 = 4"));
-        let (x, _) = ed.media.text_at.unwrap();
-        assert!(x > 300.0, "Text rechts neben der Seite");
+        let (source, index, _) = ed.target_pdf_image().unwrap();
+        let bytes = ed.source_bytes(&source).unwrap();
+        assert!(
+            pdf::page_text(bytes, index)
+                .unwrap()
+                .contains("Mathe: 2 + 2 = 4")
+        );
         // Lock: both pages, afterwards no longer selectable.
         ed.sel = ed
             .elements()
@@ -2194,8 +2131,13 @@ mod tests {
         assert_eq!(ed.import_pdf_bytes(pdf.to_vec()).unwrap(), 2);
         assert_eq!(ed.page, 1);
         assert_eq!(ed.file.meta.pages.len(), 3);
-        ed.extract_pdf_text().unwrap();
-        assert!(ed.media.text.as_ref().unwrap().contains("Mathe: 2 + 2 = 4"));
+        let page = ed.page_ref().clone();
+        let (_, index, bytes) = ed.pdf_source(&page).unwrap();
+        assert!(
+            pdf::page_text(bytes, index)
+                .unwrap()
+                .contains("Mathe: 2 + 2 = 4")
+        );
         let restored = KritzelFile::read(&ed.file.write().unwrap()).unwrap();
         assert_eq!(restored.pages["p1"].elements.len(), 1);
         assert_eq!(

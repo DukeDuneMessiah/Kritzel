@@ -49,7 +49,6 @@ Radierer (nochmal tippen: Pixel / ganzer Strich)	Eraser (tap again: pixel / whol
 Lasso	Lasso
 Text	Text
 Formen (nochmal tippen: Auswahl)	Shapes (tap again: choice)
-PDF-Text einfügen	Insert PDF text
 PDF-Text markieren und kopieren	Select and copy PDF text
 Lineal	Ruler
 Zeichnen und Halten: Stift am Ende ruhig halten macht eine Form	Draw and hold: holding the pen still at the end makes a shape
@@ -240,7 +239,6 @@ Auswählen	Select
 {} Seiten	{} pages
 ‹  Vor	‹  Previous
 Zurück  ›	Next  ›
-Text der aktuellen PDF-Seite. Vor dem Einfügen bearbeiten:	Text of the current PDF page. Edit before inserting:
 Tabelle bearbeiten	Edit table
 Diagramm aus Tabelle	Chart from table
 Alle Zeilen in Liste …	All rows as a list …

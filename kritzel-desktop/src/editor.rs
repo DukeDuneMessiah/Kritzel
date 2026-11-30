@@ -185,7 +185,7 @@ use view::{CanvasFrame, View};
 /// Highest tool identifier in [`Editor::rail`].
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
 /// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
-const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 4, 14, 5, 17, 6, 7, 9];
+const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 17, 6, 7, 9];
 
 /// Key of a header bar tool in the settings (`toolbarMore`).
 fn rail_key(id: u8) -> &'static str {
@@ -2652,7 +2652,6 @@ impl Editor {
 
     fn show_tool(&self, id: u8) -> bool {
         (id != 10 || !self.is_endless_page())
-            && (id != 4 || self.active().has_pdf_text_source())
             && (id != 14 || self.active().has_pdf_pages())
             && (id != 11 || self.one_note_layout)
             // On the tablet the pen draws anyway and the finger pans: "Nur der Stift" (only the pen, 13) and "Zeichnen
@@ -2668,7 +2667,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 11] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -2678,7 +2677,6 @@ impl Editor {
         ("g_lasso", "Lasso", 1),
         ("g_text", "Text", 2),
         ("ag_shape", "Formen (nochmal tippen: Auswahl)", 3),
-        ("ag_mark", "PDF-Text einfügen", 4),
         ("m_ibeam", "PDF-Text markieren und kopieren", 14),
         ("ag_ruler", "Lineal", 5),
         // The modes (shape on hold, math, magnet, only the pen) behind one button (user request 2026-11-24).
@@ -2822,11 +2820,6 @@ impl Editor {
                         self.shape_menu = open;
                     }
                     5 => self.active_mut().toggle_ruler(),
-                    4 => {
-                        if let Err(error) = self.active_mut().extract_pdf_text() {
-                            act = Some(EdAction::Toast(error));
-                        }
-                    }
                     6 => self.active_mut().toggle_cover_tool(),
                     7 => {
                         let active = self.active_mut();

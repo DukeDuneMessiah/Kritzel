@@ -8,7 +8,6 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("lasso", "Lasso"),
     ("text", "Text"),
     ("shape", "Formen"),
-    ("pdfText", "PDF-Text einfügen"),
     ("pdfSelect", "PDF-Text markieren"),
     ("ruler", "Lineal"),
     // One button for the modes (shape on hold, math, magnet, only the pen); since 2026-11-24, before four buttons.

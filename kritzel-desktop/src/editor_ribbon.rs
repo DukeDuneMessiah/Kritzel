@@ -83,7 +83,6 @@ pub(super) enum Cmd {
     PdfClip,
     Snip,
     ScreenClip,
-    PdfText,
     PdfSelect,
     Comment,
     CommentList,
@@ -163,7 +162,6 @@ impl Cmd {
                 false,
                 false,
             ),
-            Self::PdfText => ("r_pdftext", "PDF-Text", None, true, false),
             Self::PdfSelect => ("m_ibeam", "Text markieren", None, true, false),
             Self::Comment => (
                 "r_comment",
@@ -374,9 +372,7 @@ impl Editor {
                 cmds(&[Hold, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
-                cmds(&[
-                    Image, PdfPages, PdfClip, Snip, ScreenClip, PdfText, PdfSelect,
-                ]),
+                cmds(&[Image, PdfPages, PdfClip, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
                 cmds(&[Table, Diagram, Link, Clipboard]),
             ],
@@ -420,7 +416,6 @@ impl Editor {
             Cmd::Undo => a.can_undo(),
             Cmd::Redo => a.can_redo(),
             Cmd::PdfClip => a.has_pdf_text_source(),
-            Cmd::PdfText => a.has_pdf_text_source(),
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
             Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
@@ -554,7 +549,6 @@ impl Editor {
                 self.set_clip_mode(next);
                 Ok(None)
             }
-            Cmd::PdfText => self.active_mut().extract_pdf_text().map(|()| None),
             Cmd::PdfSelect => {
                 self.active_mut().toggle_pdf_text_mode();
                 Ok(None)
@@ -3424,7 +3418,6 @@ mod tests {
             PdfClip,
             Snip,
             ScreenClip,
-            PdfText,
             Comment,
             Blocks,
             Table,

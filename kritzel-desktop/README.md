@@ -68,10 +68,10 @@ without look-ahead. Under Linux tablet frame times are used; Windows/egui does n
 [Replays, limits and wet/dry ink](../docs/stift-latenz/ADAPTIVE_PREDICTION.md).
 
 Insert images via the image icon. Under **Mehr (⋮)** (more) there are **PDF-Seiten einfügen** (insert PDF pages), **Bild
-einfügen** (insert image), **PDF-Text einfügen** (insert PDF text) and **Seitenübersicht** (page overview). PDF pages are
-rendered natively in the background; the original PDF stays stored in the notebook. PDF text currently takes the text layer of
-the whole current page into an editable text, no selection of individual text areas yet and no OCR. The page overview is also
-reachable via the grid icon. The ruler icon shows the ruler: move it in the middle, rotate it at the right handle, draw near an
+einfügen** (insert image) and **Seitenübersicht** (page overview). PDF pages are rendered natively in the background; the
+original PDF stays stored in the notebook. PDF text is selected, copied, highlighted and commented with **PDF-Text markieren**
+(select PDF text); the marker can also snap to PDF text (no OCR for scans). The page overview is also reachable via the grid
+icon. The ruler icon shows the ruler: move it in the middle, rotate it at the right handle, draw near an
 edge.
 
 ## Selection, text, pages and export (as of 2026-11-09)
