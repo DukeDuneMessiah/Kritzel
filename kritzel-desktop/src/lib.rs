@@ -2389,6 +2389,8 @@ impl eframe::App for App {
             }
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
+            self.lib.sort =
+                kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
             match self
                 .lib
                 .ui(ui, &th, &mut self.icons, self.cfg.settings.one_note_layout)
@@ -2455,6 +2457,12 @@ impl eframe::App for App {
                     self.pick_root(&ctx);
                 }
                 Some(Action::Settings) => self.settings_open = true,
+                Some(Action::Sort(order)) => {
+                    self.cfg.settings.library_sort = order.to_setting();
+                    if let Err(e) = self.cfg.save() {
+                        self.toast(e);
+                    }
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 Some(Action::OneDrive) => self.onedrive.open = true,
                 #[cfg(target_arch = "wasm32")]

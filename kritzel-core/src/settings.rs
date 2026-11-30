@@ -71,6 +71,10 @@ pub struct Settings {
     /// (aspect ratio of the first page, the whole page is visible, cards of different heights).
     #[serde(rename = "libraryPreview")]
     pub library_preview: String,
+    /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
+    /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
+    #[serde(rename = "librarySort")]
+    pub library_sort: String,
     /// Lasso: `whole` (enclose fully), `half` (at least half, default like the legacy Android app) or `partly`
     /// (touching is enough). See [`crate::selection::LassoMode`].
     #[serde(rename = "lassoMode")]
@@ -352,6 +356,7 @@ impl Default for Settings {
             stylus_only: true,
             selection_bar_top: true,
             library_preview: "same".into(),
+            library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
             math_mode: false,

@@ -37,6 +37,7 @@ pub mod ink_search;
 pub mod ink_style;
 pub mod ink_text;
 pub mod library;
+pub mod library_sort;
 pub mod linked_table;
 pub mod locale;
 pub mod marker;

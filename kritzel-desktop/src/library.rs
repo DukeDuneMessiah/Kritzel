@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 use kritzel_core::folders;
 use kritzel_core::library::{FileEntry, LibraryInfo, conflict_kinds, dedupe, parse_library};
+use kritzel_core::library_sort::SortOrder;
 use kritzel_core::model::{DocMeta, Element, PageRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -157,6 +158,8 @@ pub enum Action {
     Locations,
     Refresh,
     Settings,
+    /// Another order was chosen in the sort menu (the app stores it in the settings).
+    Sort(SortOrder),
 }
 
 /// Answer to "conflict copy" as in the Android library.
@@ -253,6 +256,8 @@ pub struct Library {
     pub status: String,
     /// Preview in document format instead of equally sized cards (setting `libraryPreview`).
     pub preview_format: bool,
+    /// Order of notebooks and folders (setting `librarySort`).
+    pub sort: SortOrder,
 }
 
 /// Date in the UI language (`03.11.2025`, `3 Nov 2025`).
@@ -464,6 +469,7 @@ impl Library {
             pdf_rx,
             status: String::new(),
             preview_format: false,
+            sort: SortOrder::default(),
         }
     }
 
@@ -1406,6 +1412,10 @@ impl Library {
                 }
                 cx += w + 8.0;
             }
+            let right = full.right() - PAD;
+            if let Some(order) = self.sort_button(ui, &p, th, icons, cx, right, y + 8.0) {
+                act = Some(Action::Sort(order));
+            }
             y += 48.0;
 
             // Breadcrumbs (TextButton): "Alle Hefte" › folder › subfolder
@@ -1688,8 +1698,10 @@ impl Library {
             .filter(|e| q.is_empty() || e.meta.title.to_lowercase().contains(&q))
             .cloned()
             .collect();
-        list.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
-        let folders = if self.chip == Chip::All && q.is_empty() {
+        kritzel_core::library_sort::sort_notebooks(&mut list, self.sort, |e| {
+            (&e.meta, !e.placeholder)
+        });
+        let mut folders = if self.chip == Chip::All && q.is_empty() {
             self.subfolders()
         } else if self.chip == Chip::Fav
             && q.is_empty()
@@ -1714,6 +1726,7 @@ impl Library {
         } else {
             vec![]
         };
+        kritzel_core::library_sort::sort_folders(&mut folders, self.sort, |(path, _)| path);
         if list.is_empty() && folders.is_empty() && !search_on {
             let msg = match self.chip {
                 Chip::Fav => {
@@ -3606,6 +3619,159 @@ pub fn pill(
     resp
 }
 
+impl Library {
+    /// Sort button at the right end of the filter chips: current order with an arrow for the direction; opens the
+    /// menu with the four orders (choosing the current one again flips the direction) and both directions. Only the
+    /// arrow when the chips leave no room for the label. Returns the newly chosen order.
+    #[allow(clippy::too_many_arguments)]
+    fn sort_button(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        min_left: f32,
+        right: f32,
+        top: f32,
+    ) -> Option<SortOrder> {
+        let label = crate::i18n::tx(self.sort.key.label()).to_string();
+        let direction = if self.sort.ascending {
+            "Aufsteigend"
+        } else {
+            "Absteigend"
+        };
+        let arrow = if self.sort.ascending {
+            "a_arrowUpward"
+        } else {
+            "a_arrowDownward"
+        };
+        let text = p.layout_no_wrap(label.clone(), font(14.0, W::Medium), th.ink);
+        let full_w = 12.0 + 18.0 + 6.0 + text.size().x + 14.0;
+        let with_label = right - full_w >= min_left + 8.0;
+        let w = if with_label { full_w } else { 36.0 };
+        if right - w < min_left {
+            return None;
+        }
+        let r = Rect::from_min_size(pos2(right - w, top), vec2(w, 32.0));
+        let resp = ui
+            .interact(r, ui.scope_id().with("library_sort"), Sense::click())
+            .on_hover_text(format!(
+                "{}: {label} · {}",
+                crate::i18n::t("Sortieren"),
+                crate::i18n::tx(direction)
+            ));
+        let fill = if resp.hovered() {
+            th.hover()
+        } else {
+            th.surface2
+        };
+        p.rect_filled(r, CornerRadius::same(16), fill);
+        if with_label {
+            icons.paint(p, pos2(r.left() + 21.0, r.center().y), 18.0, arrow, th.ink);
+            p.galley(
+                pos2(r.left() + 36.0, r.center().y - text.size().y / 2.0),
+                text,
+                th.ink,
+            );
+        } else {
+            icons.paint(p, r.center(), 18.0, arrow, th.ink);
+        }
+        let mut chosen = None;
+        let current = self.sort;
+        let frame = egui::Frame::popup(ui.style())
+            .fill(th.surface)
+            .stroke(Stroke::new(1.0, th.line2))
+            .corner_radius(12)
+            .inner_margin(6);
+        egui::Popup::menu(&resp).app_menu().frame(frame).show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_width(if cfg!(target_os = "android") {
+                240.0
+            } else {
+                200.0
+            });
+            sort_caption(ui, th, "Sortieren nach");
+            for key in kritzel_core::library_sort::SortKey::ALL {
+                if sort_choice(ui, icons, th, key.label(), current.key == key).clicked() {
+                    chosen = Some(current.choose(key));
+                    ui.close();
+                }
+            }
+            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+            ui.painter().line_segment(
+                [
+                    pos2(line.left() + 8.0, line.center().y),
+                    pos2(line.right() - 8.0, line.center().y),
+                ],
+                Stroke::new(1.0, th.line),
+            );
+            sort_caption(ui, th, "Reihenfolge");
+            for (ascending, label) in [(true, "Aufsteigend"), (false, "Absteigend")] {
+                if sort_choice(ui, icons, th, label, current.ascending == ascending).clicked() {
+                    chosen = Some(SortOrder {
+                        key: current.key,
+                        ascending,
+                    });
+                    ui.close();
+                }
+            }
+        });
+        let chosen = chosen.filter(|order| *order != current)?;
+        self.sort = chosen;
+        Some(chosen)
+    }
+}
+
+/// Small muted caption above a group of rows in the sort menu (like the canvas menus).
+fn sort_caption(ui: &mut Ui, th: &Theme, text: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(
+        pos2(r.left() + 10.0, r.center().y + 1.0),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(text),
+        font(11.0, W::Medium),
+        th.muted,
+    );
+}
+
+/// Choice row in the sort menu: check mark and accent color when chosen; 44 points high on the tablet.
+fn sort_choice(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    label: &str,
+    on: bool,
+) -> egui::Response {
+    let height = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        32.0
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    let fg = if on { th.acc } else { th.ink };
+    if on {
+        icons.paint(
+            ui.painter(),
+            pos2(r.left() + 20.0, r.center().y),
+            18.0,
+            "m_check",
+            fg,
+        );
+    }
+    ui.painter().text(
+        pos2(r.left() + 40.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, if on { W::Semi } else { W::Medium }),
+        fg,
+    );
+    resp
+}
+
 /// FilterChip: round, selected = primary with onPrimary, otherwise surfaceVariant without border.
 fn chip(
     ui: &mut Ui,
@@ -4139,6 +4305,59 @@ mod preview_tests {
             800.0,
             "bibliothek-dokumentformat",
         );
+    }
+
+    /// Sort button and order by name, windowless as an image: `cargo test -p kritzel-desktop --lib
+    /// library_sort_render -- --ignored`, image in `qa_render::dir()` as `bibliothek-sortierung.png`.
+    #[test]
+    #[ignore]
+    fn library_sort_render() {
+        use crate::qa_render;
+        use kritzel_core::library_sort::SortKey;
+        let data = qa_render::dir().join("bibliothek-sortierung/_data");
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        for (id, title, created, endless) in [
+            ("z", "Zitrone", 3, false),
+            ("a", "Ärger", 1, true),
+            ("b", "banane", 2, false),
+        ] {
+            let page = if endless {
+                serde_json::json!({"id": "p", "w": 800, "h": 600, "tpl": "BLANK", "endless": true})
+            } else {
+                serde_json::json!({"id": "p", "w": 595, "h": 842, "tpl": "LINED"})
+            };
+            let file = kritzel_core::KritzelFile::new(
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "title": title, "created": created, "modified": created, "pages": [page]
+                }))
+                .unwrap(),
+            );
+            kritzel_core::storage::save_archive(&file, &data.join(format!("{id}.kritzel")))
+                .unwrap();
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut lib = Library::new();
+        lib.set_location(Some(data), None);
+        lib.sort = SortOrder {
+            key: SortKey::Name,
+            ascending: true,
+        };
+        let mut icons = Icons::default();
+        let mut output = None;
+        for frame in 0..6 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(960.0, 700.0, frame), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = lib.ui(ui, &Theme::LIGHT, &mut icons, false);
+                });
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 960.0, 700.0, "bibliothek-sortierung");
     }
 }
 
