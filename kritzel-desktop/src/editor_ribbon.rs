@@ -758,18 +758,26 @@ impl Editor {
         act
     }
 
-    fn endless_items(&mut self, ui: &mut Ui) {
+    /// "Endlos-Modus" dropdown in the canvas menu style: the three modes as choice rows with a check mark, like the
+    /// classic header's endless sheet menu.
+    fn endless_items(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
         use kritzel_core::endless::CanvasMode;
-        let current = self.active().canvas_override();
-        for (value, label) in [
+        const MODES: [(Option<CanvasMode>, &str); 3] = [
             (None, "App-Standard"),
             (Some(CanvasMode::Free), "Alle Richtungen"),
             (Some(CanvasMode::OneNote), "OneNote"),
-        ] {
-            if ui
-                .selectable_label(current == value, crate::i18n::tx(label))
-                .clicked()
-            {
+        ];
+        let current = self.active().canvas_override();
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let width = super::pointer::menu_width(ui, MODES.iter().map(|(_, label)| (*label, "")));
+        ui.set_width(if cfg!(target_os = "android") {
+            width.max(220.0)
+        } else {
+            width
+        });
+        super::pointer::menu_caption(ui, th, "Endlos-Modus");
+        for (value, label) in MODES {
+            if super::pointer::menu_choice(ui, icons, th, label, current == value).clicked() {
                 self.active_mut().set_canvas_override(value);
                 ui.close();
             }
@@ -1155,7 +1163,7 @@ impl Editor {
             Cmd::EndlessMode => {
                 egui::Popup::menu(&resp)
                     .app_menu()
-                    .show(|ui| self.endless_items(ui));
+                    .show(|ui| self.endless_items(ui, th, icons));
             }
             Cmd::Paper => {
                 egui::Popup::menu(&resp)
@@ -2657,7 +2665,12 @@ impl Editor {
                 });
             }
             Cmd::EndlessMode => {
-                ui.menu_button(crate::i18n::tx(info.label), |ui| self.endless_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    // The editor's own icons (as in the canvas menu); moved out while `self` is borrowed.
+                    let mut icons = std::mem::take(&mut self.text_icons);
+                    self.endless_items(ui, th, &mut icons);
+                    self.text_icons = icons;
+                });
             }
             Cmd::Paper => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
