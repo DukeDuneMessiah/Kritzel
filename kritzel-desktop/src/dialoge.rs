@@ -314,6 +314,28 @@ pub fn take_open_request() -> Option<String> {
     Some(text)
 }
 
+/// Android: text of the on-screen keyboard that never arrives as key events (umlauts, accents, emoji, whole words),
+/// taken once. Only call this shortly after winit reported such an event.
+#[cfg(target_os = "android")]
+pub fn take_typed_text() -> Option<String> {
+    let helper = JAVA_HELPER.get()?;
+    let mut env = helper.vm.attach_current_thread().ok()?;
+    let class = unsafe { jni::objects::JClass::from_raw(helper.class.as_obj().as_raw()) };
+    let value = env
+        .call_static_method(&class, "takeTypedText", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    if value.is_null() {
+        return None;
+    }
+    let text: String = env
+        .get_string(&jni::objects::JString::from(value))
+        .ok()?
+        .into();
+    Some(text)
+}
+
 /// Android: text from the system clipboard (first item, as text). `None` if it is empty or
 /// Android denies access (from Android 10 on, only for the app in the foreground).
 #[cfg(target_os = "android")]

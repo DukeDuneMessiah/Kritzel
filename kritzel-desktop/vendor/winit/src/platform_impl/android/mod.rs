@@ -50,6 +50,15 @@ pub fn take_back_pressed() -> bool {
     BACK_PRESSED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
+// KRITZEL_PATCH: the on-screen keyboard sends characters without a key of their own (umlauts, accents, emoji,
+// whole words) as one `ACTION_MULTIPLE` event. Its text exists only in the Java `KeyEvent`, so such an event is
+// reported as unhandled (Android then passes it on to the activity) and the UI is told to fetch the text there.
+static TYPED_TEXT_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_typed_text_pending() -> bool {
+    TYPED_TEXT_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn take_stylus_hover() -> Vec<(f32, f32, bool)> {
     STYLUS_HOVER.lock().map(|mut h| std::mem::take(&mut *h)).unwrap_or_default()
 }
@@ -532,6 +541,14 @@ impl<T: 'static> EventLoop<T> {
                         input_status = InputStatus::Unhandled
                     },
                     keycode => {
+                        // KRITZEL_PATCH: see `TYPED_TEXT_PENDING`.
+                        if matches!(keycode, Keycode::Unknown)
+                            && matches!(key.action(), KeyAction::Multiple)
+                        {
+                            TYPED_TEXT_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+                            input_status = InputStatus::Unhandled;
+                        }
+
                         let state = match key.action() {
                             KeyAction::Down => event::ElementState::Pressed,
                             KeyAction::Up => event::ElementState::Released,

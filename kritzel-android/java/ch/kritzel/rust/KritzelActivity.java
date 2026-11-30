@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.view.KeyEvent;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -83,6 +84,40 @@ public class KritzelActivity extends NativeActivity {
             String request = openRequest;
             openRequest = null;
             return request;
+        }
+    }
+
+    /** Text of the on-screen keyboard that has no key events, until Rust takes it ({@link #takeTypedText}). */
+    private static final StringBuilder TYPED_TEXT = new StringBuilder();
+
+    /**
+     * Characters without a key of their own (umlauts, accents, emoji, whole words) arrive as one ACTION_MULTIPLE
+     * event. The native layer cannot read its text, passes the event on unhandled, and it ends up here.
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN) {
+            String characters = event.getCharacters();
+            if (characters != null) {
+                synchronized (TYPED_TEXT) {
+                    TYPED_TEXT.append(characters);
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Called from Rust (UI thread, shortly after such an event): the pending text or null. */
+    public static String takeTypedText() {
+        synchronized (TYPED_TEXT) {
+            if (TYPED_TEXT.length() == 0) {
+                return null;
+            }
+            String text = TYPED_TEXT.toString();
+            TYPED_TEXT.setLength(0);
+            return text;
         }
     }
 

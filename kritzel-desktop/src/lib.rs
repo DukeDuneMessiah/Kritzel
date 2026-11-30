@@ -1413,6 +1413,44 @@ impl Drop for LabHideCursor {
     }
 }
 
+/// Android: umlauts and other characters without a key of their own from the on-screen keyboard. winit only sees that
+/// such an event happened; the Java activity receives the text a moment later, so it is fetched over the next frames.
+#[cfg(target_os = "android")]
+mod android_typed_text {
+    use eframe::egui;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    /// How long the text is awaited after the last such event. Outside of this nothing runs (no JNI call, no repaint).
+    const WAIT: Duration = Duration::from_millis(300);
+    static UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+    pub fn feed(ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Ok(mut until) = UNTIL.lock() else {
+            return;
+        };
+        if winit::platform::android::take_typed_text_pending() {
+            *until = Some(Instant::now() + WAIT);
+        }
+        let Some(end) = *until else {
+            return;
+        };
+        if let Some(mut text) = crate::dialoge::take_typed_text() {
+            text.retain(|c| !c.is_control());
+            if !text.is_empty() {
+                raw.events.push(egui::Event::Text(text));
+                ctx.request_repaint();
+            }
+        }
+        // Keep waiting until the end: a second event may still be on its way.
+        if Instant::now() < end {
+            ctx.request_repaint_after(Duration::from_millis(10));
+        } else {
+            *until = None;
+        }
+    }
+}
+
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // New Android app: "Einfügen" (paste) next to a text field stores the text; here it becomes the paste event
@@ -1427,6 +1465,8 @@ impl eframe::App for App {
             );
             raw.events.push(egui::Event::Paste(text));
         }
+        #[cfg(target_os = "android")]
+        android_typed_text::feed(ctx, raw);
         self.pen.prepare_raw(ctx, raw);
         #[cfg(target_os = "android")]
         if winit::platform::android::take_back_pressed() {

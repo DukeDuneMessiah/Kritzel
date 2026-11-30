@@ -87,6 +87,11 @@ pub fn take_back_pressed() -> bool {
     crate::platform_impl::take_back_pressed()
 }
 
+/// Did the keyboard send text that only the Java activity can read, since the last call? (Only in Kritzel's fork.)
+pub fn take_typed_text_pending() -> bool {
+    crate::platform_impl::take_typed_text_pending()
+}
+
 /// Hovering pen positions since the last call (screen pixels; `false` = the pen left the area).
 pub fn take_stylus_hover() -> Vec<(f32, f32, bool)> {
     crate::platform_impl::take_stylus_hover()
