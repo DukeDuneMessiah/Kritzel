@@ -16,6 +16,131 @@ pub fn is_curve(kind: &str) -> bool {
     matches!(kind, "ARC" | "CURVE_ARROW")
 }
 
+/// Right-angle arrow from `start` to `end` (user request 2026-11-30): first along the longer direction, then along
+/// the shorter one, with a rounded corner; stored as a `CURVE_ARROW` path, so the head follows the last part. A drag
+/// that is (almost) straight gives a straight arrow.
+pub fn elbow_arrow(start: Point, end: Point) -> Vec<f64> {
+    let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+    let (hx, vy) = (dx.signum(), dy.signum());
+    let r = (dx.abs().min(dy.abs()) / 2.0).min(24.0);
+    let mut path: Vec<Point> = vec![start];
+    if r < 1.0 {
+        path.push(end);
+    } else {
+        const STEPS: usize = 10;
+        let quarter = std::f64::consts::FRAC_PI_2;
+        if dx.abs() >= dy.abs() {
+            // Horizontal, then vertical: the corner at (end.x, start.y).
+            let o = [end[0] - hx * r, start[1] + vy * r];
+            for i in 0..=STEPS {
+                let t = i as f64 / STEPS as f64 * quarter;
+                path.push([o[0] + hx * r * t.sin(), o[1] - vy * r * t.cos()]);
+            }
+        } else {
+            // Vertical, then horizontal: the corner at (start.x, end.y).
+            let o = [start[0] + hx * r, end[1] - vy * r];
+            for i in 0..=STEPS {
+                let t = i as f64 / STEPS as f64 * quarter;
+                path.push([o[0] - hx * r * t.cos(), o[1] + vy * r * t.sin()]);
+            }
+        }
+        path.push(end);
+    }
+    path.dedup_by(|a, b| distance(*a, *b) < 1e-6);
+    path.into_iter().flatten().collect()
+}
+
+/// Freehand arrow (user request 2026-11-30): the drawn path smoothed into a calm curve (jitter of the hand gone, start
+/// and end kept), stored as a `CURVE_ARROW` path. `None` for a path shorter than 8 points.
+pub fn smooth_arrow(points: &[Point]) -> Option<Vec<f64>> {
+    if length(points) < 8.0 {
+        return None;
+    }
+    let even = resample(points, 64)?;
+    // Moving average over 9 points, three times; the ends stay where they were drawn.
+    let mut smooth = even;
+    for _ in 0..3 {
+        let prev = smooth.clone();
+        #[allow(clippy::needless_range_loop)] // neighbors of `prev` are read around `i`
+        for i in 1..prev.len() - 1 {
+            let lo = i.saturating_sub(4);
+            let hi = (i + 4).min(prev.len() - 1);
+            let n = (hi - lo + 1) as f64;
+            let sum = prev[lo..=hi]
+                .iter()
+                .fold([0.0, 0.0], |acc, q| [acc[0] + q[0], acc[1] + q[1]]);
+            smooth[i] = [sum[0] / n, sum[1] / n];
+        }
+    }
+    let out = resample(&smooth, SEGMENTS)?;
+    out.iter()
+        .all(|q| q[0].is_finite() && q[1].is_finite())
+        .then(|| out.into_iter().flatten().collect())
+}
+
+#[cfg(test)]
+mod drawn_arrow_tests {
+    use super::*;
+
+    fn pairs(p: &[f64]) -> Vec<Point> {
+        p.chunks(2).map(|c| [c[0], c[1]]).collect()
+    }
+
+    #[test]
+    fn an_elbow_arrow_runs_along_the_longer_direction_then_turns_with_a_round_corner() {
+        let path = pairs(&elbow_arrow([0.0, 0.0], [200.0, 80.0]));
+        assert_eq!(path[0], [0.0, 0.0]);
+        assert_eq!(*path.last().unwrap(), [200.0, 80.0]);
+        // The shaft is horizontal first (y stays 0 until the corner) and vertical at the end (x is 200).
+        assert!(path
+            .iter()
+            .take_while(|p| p[0] <= 176.0)
+            .all(|p| p[1].abs() < 1e-9));
+        assert!(path
+            .iter()
+            .filter(|p| p[1] >= 24.0)
+            .all(|p| (p[0] - 200.0).abs() < 1e-9));
+        // No sharp corner: every turn between two segments is small.
+        for w in path.windows(3) {
+            let a = (w[1][1] - w[0][1]).atan2(w[1][0] - w[0][0]);
+            let b = (w[2][1] - w[1][1]).atan2(w[2][0] - w[1][0]);
+            assert!((b - a).abs() < 0.3, "smooth corner");
+        }
+        // Taller than wide: vertical first.
+        let tall = pairs(&elbow_arrow([0.0, 0.0], [-40.0, -150.0]));
+        assert!((tall[1][0]).abs() < 1e-9, "starts straight up");
+        // Straight: a plain line.
+        assert_eq!(elbow_arrow([0.0, 0.0], [100.0, 0.4]).len(), 4);
+    }
+
+    #[test]
+    fn a_freehand_arrow_is_smoothed_but_keeps_its_ends() {
+        // A wavy hand line with jitter.
+        let drawn: Vec<Point> = (0..120)
+            .map(|i| {
+                let x = i as f64 * 2.0;
+                let jitter = if i % 2 == 0 { 1.5 } else { -1.5 };
+                [x, (x / 40.0).sin() * 30.0 + jitter]
+            })
+            .collect();
+        let smooth = pairs(&smooth_arrow(&drawn).unwrap());
+        assert_eq!(smooth.len(), SEGMENTS);
+        assert_eq!(smooth[0], drawn[0]);
+        assert_eq!(*smooth.last().unwrap(), *drawn.last().unwrap());
+        // The jitter is gone: neighbouring segments change direction only a little.
+        let turns = smooth.windows(3).map(|w| {
+            let a = (w[1][1] - w[0][1]).atan2(w[1][0] - w[0][0]);
+            let b = (w[2][1] - w[1][1]).atan2(w[2][0] - w[1][0]);
+            (b - a).abs()
+        });
+        assert!(turns.fold(0.0_f64, f64::max) < 0.25);
+        assert!(
+            smooth_arrow(&[[0.0, 0.0], [3.0, 0.0]]).is_none(),
+            "too short"
+        );
+    }
+}
+
 fn length(points: &[Point]) -> f64 {
     points.windows(2).map(|p| distance(p[0], p[1])).sum()
 }

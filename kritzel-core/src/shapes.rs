@@ -31,6 +31,11 @@ pub fn shape_from_drag(
     let (l, r, t, b) = (x1.min(x2), x1.max(x2), y1.min(y2), y1.max(y2));
     let (stored_kind, points) = match kind {
         "LINE" | "ARROW" | "DOUBLE_ARROW" => (kind, vec![x1, y1, x2, y2]),
+        // Right-angle arrow: a rounded elbow, stored as a curved arrow path.
+        "ELBOW_ARROW" => (
+            "CURVE_ARROW",
+            crate::curve_shapes::elbow_arrow([x1, y1], [x2, y2]),
+        ),
         "RECT" | "DIAMOND" | "STAR" => (kind, vec![l, t, r, b]),
         "TRIANGLE" => ("POLY", vec![l / 2.0 + r / 2.0, t, r, b, l, b]),
         "ELLIPSE" => {
@@ -65,6 +70,32 @@ pub fn shape_from_drag(
         c: color,
         w: width,
         p: points,
+        d: None,
+        f: None,
+        extra: Default::default(),
+    }))
+}
+
+/// Freehand arrow from the drawn path (page points): smoothed into a curved arrow (`CURVE_ARROW`). `None` for a path
+/// shorter than 8 points or invalid values.
+pub fn freehand_arrow(
+    points: &[[f64; 2]],
+    id: &str,
+    pen: &str,
+    color: i64,
+    width: f64,
+) -> Option<Element> {
+    if !width.is_finite() || width <= 0.0 {
+        return None;
+    }
+    let p = crate::curve_shapes::smooth_arrow(points)?;
+    Some(Element::Shape(Shape {
+        id: id.into(),
+        k: "CURVE_ARROW".into(),
+        pen: pen.into(),
+        c: color,
+        w: width,
+        p,
         d: None,
         f: None,
         extra: Default::default(),
