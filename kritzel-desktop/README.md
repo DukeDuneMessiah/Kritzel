@@ -97,6 +97,14 @@ edge.
   (default) or document format (whole first page in its format, e.g. A4 portrait, wide slide). The sort button at the right of
   the filter chips orders notebooks by name, creation date, last change (default) or file format, each ascending or descending;
   folders stay on top. **Neu › Neuer Ordner** picks the folder's color and its level (shade) like the folder's own color menu.
+- **Goodnotes style (classic view):** setting in Allgemein › Darstellung. Pen, Marker and Eraser stay in the header; a
+  second row below it changes with the tool: pen kinds, three thickness presets and colors (pen, color and thickness are
+  chosen separately), marker widths, eraser mode/filter/sizes, shapes with one thickness and color menu, lasso shape,
+  filter and mode, text defaults for new boxes, laser dot or line. Tap the chosen preset for its slider and stroke type.
+- **Laser pointer:** tool in the classic header and in the ribbon's Draw section: a red line that fades after lifting,
+  or only a dot. Nothing is saved.
+- **Arrows:** besides line, arrow and double arrow the shape menus offer "Winkelpfeil" (right angle with a rounded
+  corner) and "Freihandpfeil" (the drawn path, smoothed).
 - **Tabs (classic view):** drag a tab to move it; drop it onto the middle of another tab to make a group (like Firefox). A
   group's colored label collapses or expands it; its right-click menu renames, recolors, ungroups or closes all its tabs.
   Right-click on a tab: close others / to the right, groups, **Nach Ordner gruppieren** (top folder or exact folder), show in

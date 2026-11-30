@@ -459,6 +459,82 @@ mod tests {
         Editor::new(KritzelFile::new(meta), None)
     }
 
+    /// Example `claude/beispiele/pfeile/`: `cargo test -p kritzel-desktop --lib example_notebook_arrows -- --ignored`.
+    #[test]
+    #[ignore]
+    fn example_notebook_arrows() {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-pfeile", "title": "Beispiel Pfeile", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let note = |id: &str, text: &str, y: f64| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t":"x","id":id,"text":text,"x":40,"y":y,"size":13,"c":-9079435
+            }))
+            .unwrap()
+        };
+        ed.elements_mut().push(note(
+            "t1",
+            "Winkelpfeil: Formen › Winkelpfeil, vom Start zum Ziel ziehen.",
+            40.0,
+        ));
+        ed.elements_mut().push(note(
+            "t2",
+            "Freihandpfeil: Formen › Freihandpfeil, den Weg einfach zeichnen.",
+            330.0,
+        ));
+        ed.select_tool(Tool::Shape);
+        // Right-angle arrows in four directions.
+        ed.shape_choice = ShapeChoice::ElbowArrow;
+        for (a, b) in [
+            ((60.0, 90.0), (260.0, 200.0)),
+            ((300.0, 90.0), (360.0, 260.0)),
+            ((540.0, 120.0), (400.0, 220.0)),
+            ((120.0, 290.0), (300.0, 230.0)),
+        ] {
+            ed.begin_shape(a.0, a.1);
+            ed.update_shape(b.0, b.1);
+            ed.finish_shape(b.0, b.1);
+        }
+        // Freehand arrows: a wave and a loop, with hand jitter that gets smoothed.
+        ed.shape_choice = ShapeChoice::FreeArrow;
+        for (start, kind) in [((60.0, 420.0), 0), ((320.0, 420.0), 1)] {
+            ed.begin_shape(start.0, start.1);
+            let mut last = start;
+            for i in 1..=60 {
+                let t = i as f64 / 60.0;
+                let jitter = if i % 2 == 0 { 1.2 } else { -1.2 };
+                last = if kind == 0 {
+                    (
+                        start.0 + 220.0 * t,
+                        start.1 + (t * 6.0).sin() * 40.0 + jitter,
+                    )
+                } else {
+                    let a = t * std::f64::consts::TAU * 0.85;
+                    (
+                        start.0 + 110.0 + a.cos() * -90.0 + t * 60.0,
+                        start.1 + 80.0 + a.sin() * 70.0 + jitter,
+                    )
+                };
+                ed.update_shape(last.0, last.1);
+            }
+            ed.finish_shape(last.0, last.1);
+        }
+        let arrows = ed
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Shape(s) if s.k == "CURVE_ARROW"))
+            .count();
+        assert_eq!(arrows, 6);
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/pfeile");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Pfeile.kritzel")).unwrap();
+    }
+
     #[test]
     fn the_elbow_and_the_freehand_arrow_become_curved_arrows() {
         for choice in [ShapeChoice::ElbowArrow, ShapeChoice::FreeArrow] {

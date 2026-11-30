@@ -352,6 +352,20 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   while its sheet is open.
 - **One pen button in the classic header**: instead of five pen buttons, one shows the pen in use; tapping it again lists
   all pens (ballpoint, fountain pen, pencil, marker, brush, calligraphy nib, colored pencil).
+- **Goodnotes style** (setting in Allgemein › Darstellung, classic view, with an animation; `editor_tool_row.rs`, core
+  `tool_bar`): separate Pen and Marker buttons, no color/width pill, and a second row for the chosen tool. Pen: kinds |
+  three presets (width, stroke type; tap the chosen one for a slider and the stroke types) | colors. Marker: three
+  widths | colors. Eraser: mode | advanced (filter pens/pencil/highlighter/tape/text boxes, "Automatisch zurück",
+  "Seite leeren") | three sizes. Shapes: lines and arrows | closed shapes | math | one thickness/stroke/color menu.
+  Lasso: Lasso or Rechteck | what it selects | whole/half/touched. Text: defaults for new boxes (font, size, color,
+  bold/italic, alignment). Laser: dot or line. Pen, color and preset are chosen independently; the selection bar then
+  sits at the selection ("Auswahlleiste oben in der Mitte" greyed out).
+- **New arrows for every view**: "Winkelpfeil" (right angle with a rounded corner) and "Freihandpfeil" (the drawn path,
+  smoothed), stored as curved arrows (core `curve_shapes::elbow_arrow`, `shapes::freehand_arrow`).
+- **Laser pointer** (new tool in the classic header and the ribbon's Draw section, `editor_laser.rs`): a red line that
+  fades a second after lifting, or a dot; nothing is written into the notebook.
+- **Bug: the shape menu vanished under the mouse** (classic view): it has its own popup id now and closes only on a
+  click outside; the vanishing did not show up in a windowless test, still to be confirmed in the app.
 
 ## Corrections and limits from the feedback
 
