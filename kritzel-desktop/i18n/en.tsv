@@ -2135,3 +2135,5 @@ Markieren	Highlight
 Markierten Text in der Farbe des Textmarkers hervorheben	Highlight the selected text in the marker color
 Textmarker: über PDF-Text ziehen markiert den Text Zeile für Zeile.	Marker: drawing over PDF text highlights it line by line.
 Kommentieren: markierte Wörter, ohne Markierung das ganze Textfeld	Comment: the selected words, without a selection the whole text box
+Stufe: {}	Level: {}
+automatisch	automatic

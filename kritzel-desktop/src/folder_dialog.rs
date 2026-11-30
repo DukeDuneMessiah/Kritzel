@@ -10,6 +10,8 @@ pub(super) struct FolderDialog {
     name: String,
     /// Base color 0–7, `None` = like the parent folder or the default color.
     color: Option<i64>,
+    /// Level (shade 0–4) of the base color, `None` = automatic (as in the folder's "Ordnerfarbe" menu).
+    accent: Option<i64>,
     error: Option<String>,
     focused: bool,
     /// From the OneNote header bar: show the new group afterwards.
@@ -22,6 +24,7 @@ impl FolderDialog {
             parent: parent.to_string(),
             name: String::new(),
             color: None,
+            accent: None,
             error: None,
             focused: false,
             from_tabs,
@@ -48,6 +51,10 @@ impl App {
         };
         let mut cancel = false;
         let mut create = false;
+        // The level swatches show the shades of the color the folder will have (own or inherited).
+        let base = dialog
+            .color
+            .map_or_else(|| self.lib.folder_base(&dialog.parent), |c| c as usize);
         let title = if dialog.parent.is_empty() {
             "Neuer Ordner".to_string()
         } else {
@@ -133,6 +140,57 @@ impl App {
                         }
                     }
                 });
+                ui.add_space(6.0);
+                let level_name = match dialog.accent {
+                    Some(step) => folders::STEP_NAMES[step as usize],
+                    None => "automatisch",
+                };
+                ui.label(
+                    egui::RichText::new(crate::i18n::trs(format!("Stufe: {level_name}")))
+                        .font(font(12.5, W::Medium))
+                        .color(th.muted),
+                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    // "Auto" like the color row: a ring with "A" (the level follows the folder depth).
+                    let (rect, resp) =
+                        ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
+                    if dialog.accent.is_none() {
+                        ui.painter()
+                            .circle_stroke(rect.center(), 13.0, Stroke::new(2.0, th.acc));
+                    }
+                    ui.painter()
+                        .circle_stroke(rect.center(), 10.0, Stroke::new(1.5, th.line2));
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "A",
+                        font(11.0, W::Semi),
+                        th.muted,
+                    );
+                    if resp.on_hover_text(crate::i18n::t("Auto")).clicked() {
+                        dialog.accent = None;
+                    }
+                    for (step, name) in folders::STEP_NAMES.iter().enumerate() {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
+                        if dialog.accent == Some(step as i64) {
+                            ui.painter().circle_stroke(
+                                rect.center(),
+                                13.0,
+                                Stroke::new(2.0, th.acc),
+                            );
+                        }
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            10.0,
+                            rgb(folders::shade(base, step)),
+                        );
+                        if resp.on_hover_text(*name).clicked() {
+                            dialog.accent = Some(step as i64);
+                        }
+                    }
+                });
                 ui.add_space(12.0);
                 let empty = kritzel_core::library::normalize_folder(&dialog.name).is_empty();
                 match crate::material::card_buttons(ui, th, Some("Abbrechen"), "Anlegen", false) {
@@ -155,10 +213,11 @@ impl App {
         let Some(dialog) = self.folder_dialog.as_mut() else {
             return;
         };
-        let (parent, name, color, from_tabs) = (
+        let (parent, name, color, accent, from_tabs) = (
             dialog.parent.clone(),
             dialog.name.clone(),
             dialog.color,
+            dialog.accent,
             dialog.from_tabs,
         );
         let leaf = kritzel_core::library::normalize_folder(&name);
@@ -167,7 +226,7 @@ impl App {
             dialog.error = Some(format!("Den Ordner „{leaf}“ gibt es hier schon."));
             return;
         }
-        match self.lib.create_folder(&parent, &name, color) {
+        match self.lib.create_folder(&parent, &name, color, accent) {
             Ok(path) => {
                 self.folder_dialog = None;
                 if from_tabs {

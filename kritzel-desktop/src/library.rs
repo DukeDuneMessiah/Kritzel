@@ -930,6 +930,15 @@ impl Library {
         (1..=p.len()).any(|i| self.info.archived_folders.contains(&p[..i].join("/")))
     }
 
+    /// Base color (0–7) a folder shows: its own, otherwise inherited; the default color for the top level.
+    pub(crate) fn folder_base(&self, path: &str) -> usize {
+        if path.is_empty() {
+            return 0;
+        }
+        let all: Vec<&str> = self.colors.keys().map(String::as_str).collect();
+        folders::tint(path, &self.colors, Some(&all)).base.max(0) as usize
+    }
+
     fn folder_rgb(&self, path: &str) -> Color32 {
         let all: Vec<&str> = self.colors.keys().map(String::as_str).collect();
         let t = folders::tint(path, &self.colors, Some(&all));
@@ -3453,6 +3462,7 @@ impl Library {
         parent: &str,
         name: &str,
         color: Option<i64>,
+        accent: Option<i64>,
     ) -> Result<String, String> {
         let dir = self.directory.clone().ok_or("Keine Ablage gewählt.")?;
         let path = dir.join("_library.json");
@@ -3460,10 +3470,16 @@ impl Library {
         let created =
             kritzel_core::library::create_folder(old.as_deref(), parent, name, QUICK_FOLDER)?;
         write_atomic(&path, created.text)?;
-        if let Some(color) = color {
+        if color.is_some() || accent.is_some() {
             let colors = dir.join("_folders.json");
             let old = crate::host::fs::read_to_string(&colors).ok();
-            let text = folders::set_style_text(old.as_deref(), &created.path, color, -1, now_ms());
+            let text = folders::set_style_text(
+                old.as_deref(),
+                &created.path,
+                color.unwrap_or(-1),
+                accent.unwrap_or(-1),
+                now_ms(),
+            );
             match text {
                 Ok(text) => write_atomic(&colors, text)?,
                 Err(error) => {
@@ -4102,16 +4118,38 @@ mod trash_tests {
         std::fs::write(dir.join("_library.json"), r#"{"trashed":["x"]}"#).unwrap();
         let mut lib = Library::new();
         lib.set_location(Some(dir.clone()), None);
-        assert_eq!(lib.create_folder("", "Mathe", Some(2)).unwrap(), "Mathe");
+        assert_eq!(
+            lib.create_folder("", "Mathe", Some(2), None).unwrap(),
+            "Mathe"
+        );
         assert!(lib.has_folder("Mathe") && lib.all_folders() == ["Mathe"]);
         assert!(lib.info.trashed.contains("x"), "andere Felder bleiben");
         assert_eq!(lib.colors["Mathe"].color, 2);
+        assert_eq!(lib.colors["Mathe"].accent, -1, "level automatic");
         assert_eq!(
-            lib.create_folder("Mathe", "Analysis", None).unwrap(),
+            lib.create_folder("Mathe", "Analysis", None, None).unwrap(),
             "Mathe/Analysis"
         );
         assert!(lib.has_folder("Mathe/Analysis"));
-        assert!(lib.create_folder("", QUICK_FOLDER, None).is_err());
+        // A level without an own color: the shade of the inherited color.
+        assert_eq!(
+            lib.create_folder("Mathe", "Algebra", None, Some(3))
+                .unwrap(),
+            "Mathe/Algebra"
+        );
+        assert_eq!(
+            (
+                lib.colors["Mathe/Algebra"].color,
+                lib.colors["Mathe/Algebra"].accent
+            ),
+            (-1, 3)
+        );
+        assert_eq!(
+            lib.folder_base("Mathe/Algebra"),
+            2,
+            "inherits the base color"
+        );
+        assert!(lib.create_folder("", QUICK_FOLDER, None, None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
