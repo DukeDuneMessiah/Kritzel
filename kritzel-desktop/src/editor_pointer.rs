@@ -1129,6 +1129,48 @@ pub(super) fn menu_toggle(
     resp.on_hover_text(crate::i18n::tx(label))
 }
 
+/// Row of one choice in a group (mode, option): a check mark in the icon column when chosen, the label in the
+/// accent color then. Same size and font as [`menu_row`]; 44 points high on the tablet (touch target).
+pub(super) fn menu_choice(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    label: &str,
+    on: bool,
+) -> egui::Response {
+    let height = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        32.0
+    };
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width().max(row_width(ui, label, "")), height),
+        Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    let fg = if on { th.acc } else { th.ink };
+    if on {
+        icons.paint(
+            ui.painter(),
+            pos2(r.left() + 20.0, r.center().y),
+            18.0,
+            "m_check",
+            fg,
+        );
+    }
+    ui.painter().text(
+        pos2(r.left() + 40.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, if on { W::Semi } else { W::Medium }),
+        fg,
+    );
+    resp
+}
+
 /// Row with icon, label and a subtle hint on the right (keyboard shortcut).
 pub(super) fn menu_row(
     ui: &mut Ui,

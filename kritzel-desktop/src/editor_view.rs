@@ -115,7 +115,20 @@ impl Editor {
         self.canvas_override().unwrap_or(self.endless_canvas_mode)
     }
 
-    pub(super) fn endless_menu(&mut self, response: &egui::Response) {
+    /// "Endlosblatt" menu of the classic header bar, in the canvas menu style (rows with icons, small captions, the
+    /// frame of the other menus, as wide as its longest entry).
+    pub(super) fn endless_menu(
+        &mut self,
+        response: &egui::Response,
+        th: &Theme,
+        icons: &mut crate::icons::Icons,
+    ) {
+        use super::pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
+        const MODES: [(Option<CanvasMode>, &str); 3] = [
+            (None, "App-Standard"),
+            (Some(CanvasMode::Free), "Alle Richtungen"),
+            (Some(CanvasMode::OneNote), "OneNote"),
+        ];
         let current = self.active().canvas_override();
         let mut mode = None;
         let mut fit = false;
@@ -125,30 +138,41 @@ impl Editor {
             (config.bg.clone(), config.paper)
         };
         let mut paper_change: Option<(Option<&str>, Option<Option<u32>>)> = None;
+        let frame = egui::Frame::popup(&response.ctx.global_style())
+            .fill(th.surface)
+            .stroke(egui::Stroke::new(1.0, th.line2))
+            .corner_radius(12)
+            .inner_margin(6);
         egui::Popup::from_response(response)
             .open_bool(&mut self.endless_menu_open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .frame(frame)
             .show(|ui| {
-                ui.label(crate::i18n::t("Endlosblatt"));
-                for (value, label) in [
-                    (None, "App-Standard"),
-                    (Some(CanvasMode::Free), "Alle Richtungen"),
-                    (Some(CanvasMode::OneNote), "OneNote"),
-                ] {
-                    if ui
-                        .selectable_label(current == value, crate::i18n::tx(label))
-                        .clicked()
-                    {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let rows = MODES
+                    .iter()
+                    .map(|(_, label)| (*label, ""))
+                    .chain([("Inhalt anzeigen", ""), ("Ausgaberahmen …", "")]);
+                // At least as wide as the four background chips and the paper color swatches.
+                let width = menu_width(ui, rows).max(4.0 * 56.0 + 3.0 * 4.0 + 16.0);
+                ui.set_width(if cfg!(target_os = "android") {
+                    width.max(264.0)
+                } else {
+                    width
+                });
+                menu_caption(ui, th, "Endlos-Modus");
+                for (value, label) in MODES {
+                    if menu_choice(ui, icons, th, label, current == value).clicked() {
                         mode = Some(value);
                         ui.close();
                     }
                 }
-                ui.separator();
-                if ui.button(crate::i18n::t("Inhalt anzeigen")).clicked() {
+                menu_separator(ui, th);
+                if menu_row(ui, icons, th, "r_content", "Inhalt anzeigen", "", true).clicked() {
                     fit = true;
                     ui.close();
                 }
-                if ui
-                    .button(crate::i18n::t("Ausgaberahmen …"))
+                if menu_row(ui, icons, th, "r_print", "Ausgaberahmen …", "", true)
                     .on_hover_text(crate::i18n::t(
                         "Druckseiten der Fläche als Vorschau zeigen und anpassen",
                     ))
@@ -157,20 +181,25 @@ impl Editor {
                     frames = true;
                     ui.close();
                 }
-                ui.separator();
-                ui.label(crate::i18n::t("Hintergrund"));
-                ui.horizontal_wrapped(|ui| {
+                menu_separator(ui, th);
+                menu_caption(ui, th, "Hintergrund");
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     for tpl in kritzel_core::page_template::TEMPLATES {
-                        if ui
-                            .selectable_label(bg == tpl, kritzel_core::page_template::label(tpl))
+                        if menu_chip(ui, th, kritzel_core::page_template::label(tpl), bg == tpl)
                             .clicked()
                         {
                             paper_change = Some((Some(tpl), None));
                         }
                     }
                 });
-                ui.label(crate::i18n::t("Papierfarbe"));
+                ui.add_space(6.0);
+                menu_caption(ui, th, "Papierfarbe");
                 ui.horizontal_wrapped(|ui| {
+                    ui.add_space(6.0);
+                    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                     for (color, name) in kritzel_core::endless::PAPER_COLORS {
                         if paper_swatch(ui, color, paper.unwrap_or(0xFFFFFF) == color)
                             .on_hover_text(crate::i18n::tx(name))
@@ -180,6 +209,7 @@ impl Editor {
                         }
                     }
                 });
+                ui.add_space(4.0);
             });
         if let Some(mode) = mode {
             self.active_mut().set_canvas_override(mode);
@@ -571,6 +601,49 @@ impl ViewGesture {
 }
 
 /// Round color button for paper colors, ring when selected.
+/// Small chip of a choice in a menu row (background template): filled in the accent color when chosen.
+fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
+    let height = if cfg!(target_os = "android") {
+        40.0
+    } else {
+        28.0
+    };
+    let text = crate::i18n::tx(label);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        crate::theme::font(12.5, crate::theme::W::Medium),
+        th.ink,
+    );
+    let width = (galley.size().x + 20.0).max(56.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
+    let (fill, stroke, ink) = if on {
+        (th.acc, egui::Stroke::NONE, th.onacc)
+    } else if response.hovered() {
+        (th.hover(), egui::Stroke::new(1.0, th.line2), th.ink)
+    } else {
+        (
+            Color32::TRANSPARENT,
+            egui::Stroke::new(1.0, th.line2),
+            th.ink,
+        )
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(8),
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        crate::theme::font(12.5, crate::theme::W::Medium),
+        ink,
+    );
+    response
+}
+
 pub(super) fn paper_swatch(ui: &mut Ui, color: u32, on: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
     let fill = Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);

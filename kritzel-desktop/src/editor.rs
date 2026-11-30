@@ -2400,7 +2400,7 @@ impl Editor {
                 }
             }
             if icon == "r_endless" {
-                self.endless_menu(&response);
+                self.endless_menu(&response, th, icons);
             }
             index += 1;
         }

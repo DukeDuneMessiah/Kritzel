@@ -54,73 +54,94 @@ impl App {
             let leaf = dialog.parent.rsplit('/').next().unwrap_or(&dialog.parent);
             format!("Neuer Unterordner in „{leaf}“")
         };
-        let modal = crate::material::modal(ctx, egui::Id::unique("kritzel_new_folder"), |ui| {
-            ui.set_width(360.0);
-            ui.heading(crate::i18n::tx(&title));
-            ui.add_space(8.0);
-            ui.label(crate::i18n::t("Name (Unterordner mit /)"));
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut dialog.name)
-                    .hint_text(crate::i18n::t("z. B. Mathe"))
-                    .desired_width(f32::INFINITY),
-            );
-            if !dialog.focused {
-                field.request_focus();
-                dialog.focused = true;
-            }
-            if field.changed() {
-                dialog.error = None;
-            }
-            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                create = true;
-            }
-            ui.add_space(10.0);
-            let color_name = match dialog.color {
-                Some(c) => folders::BASE_NAMES[c as usize].to_string(),
-                None if dialog.parent.is_empty() => "Standardfarbe".into(),
-                None => "wie Oberordner".into(),
-            };
-            ui.label(
-                egui::RichText::new(crate::i18n::trs(format!("Farbe: {color_name}")))
-                    .color(th.muted),
-            );
-            ui.horizontal(|ui| {
-                let auto = ui.selectable_label(dialog.color.is_none(), crate::i18n::t("Auto"));
-                if auto.clicked() {
-                    dialog.color = None;
+        let modal = crate::material::card(
+            ctx,
+            th,
+            egui::Id::unique("kritzel_new_folder"),
+            360.0,
+            |ui| {
+                crate::material::card_title(ui, th, &title, Some("Name (Unterordner mit /)"));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut dialog.name)
+                        .hint_text(crate::i18n::t("z. B. Mathe"))
+                        .font(font(13.5, W::Regular))
+                        .margin(vec2(10.0, 8.0))
+                        .desired_width(f32::INFINITY),
+                );
+                if !dialog.focused {
+                    field.request_focus();
+                    dialog.focused = true;
                 }
-                for (i, base) in folders::BASE_RGB.iter().enumerate() {
+                if field.changed() {
+                    dialog.error = None;
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    create = true;
+                }
+                if let Some(error) = &dialog.error {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tx(error))
+                            .font(font(12.5, W::Regular))
+                            .color(th.err),
+                    );
+                }
+                ui.add_space(8.0);
+                let color_name = match dialog.color {
+                    Some(c) => folders::BASE_NAMES[c as usize].to_string(),
+                    None if dialog.parent.is_empty() => "Standardfarbe".into(),
+                    None => "wie Oberordner".into(),
+                };
+                ui.label(
+                    egui::RichText::new(crate::i18n::trs(format!("Farbe: {color_name}")))
+                        .font(font(12.5, W::Medium))
+                        .color(th.muted),
+                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    // "Auto": a swatch with a dashed-looking ring (no own color).
                     let (rect, resp) =
                         ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
-                    let selected = dialog.color == Some(i as i64);
-                    if selected {
+                    if dialog.color.is_none() {
                         ui.painter()
                             .circle_stroke(rect.center(), 13.0, Stroke::new(2.0, th.acc));
                     }
-                    ui.painter().circle_filled(rect.center(), 10.0, rgb(*base));
-                    if resp.on_hover_text(folders::BASE_NAMES[i]).clicked() {
-                        dialog.color = Some(i as i64);
+                    ui.painter()
+                        .circle_stroke(rect.center(), 10.0, Stroke::new(1.5, th.line2));
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "A",
+                        font(11.0, W::Semi),
+                        th.muted,
+                    );
+                    if resp.on_hover_text(crate::i18n::t("Auto")).clicked() {
+                        dialog.color = None;
                     }
-                }
-            });
-            if let Some(error) = &dialog.error {
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(crate::i18n::tx(error)).color(th.err));
-            }
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
+                    for (i, base) in folders::BASE_RGB.iter().enumerate() {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
+                        if dialog.color == Some(i as i64) {
+                            ui.painter().circle_stroke(
+                                rect.center(),
+                                13.0,
+                                Stroke::new(2.0, th.acc),
+                            );
+                        }
+                        ui.painter().circle_filled(rect.center(), 10.0, rgb(*base));
+                        if resp.on_hover_text(folders::BASE_NAMES[i]).clicked() {
+                            dialog.color = Some(i as i64);
+                        }
+                    }
+                });
+                ui.add_space(12.0);
                 let empty = kritzel_core::library::normalize_folder(&dialog.name).is_empty();
-                if ui
-                    .add_enabled(!empty, egui::Button::new(crate::i18n::t("Anlegen")))
-                    .clicked()
-                {
-                    create = true;
+                match crate::material::card_buttons(ui, th, Some("Abbrechen"), "Anlegen", false) {
+                    Some(true) if !empty => create = true,
+                    Some(false) => cancel = true,
+                    _ => {}
                 }
-                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
-                    cancel = true;
-                }
-            });
-        });
+            },
+        );
         if modal.should_close() {
             cancel = true;
         }
