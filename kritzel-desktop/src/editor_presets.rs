@@ -12,6 +12,7 @@ impl Editor {
             self.pen_w = s.last_width;
         }
         self.eraser_pixel = s.last_eraser_pixel;
+        self.marker_pdf_text = s.marker_pdf_text;
         if s.eraser_radius.is_finite() && s.eraser_radius > 0. {
             self.eraser_radius = s.eraser_radius;
         }
@@ -115,6 +116,8 @@ impl Editor {
             changed = true;
         }
         changed |= s.fav_hint_seen != self.fav_hint_seen;
+        changed |= s.marker_pdf_text != self.marker_pdf_text;
+        s.marker_pdf_text = self.marker_pdf_text;
         s.fav_hint_seen = self.fav_hint_seen;
         changed |= s.last_color != self.pen_color as i32
             || s.last_width != self.pen_w

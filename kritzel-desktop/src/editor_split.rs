@@ -81,6 +81,7 @@ struct Tools {
     shape_pen: &'static str,
     eraser_pixel: bool,
     eraser_radius: f64,
+    marker_pdf_text: bool,
 }
 impl Tools {
     fn read(ed: &Editor) -> Self {
@@ -96,6 +97,7 @@ impl Tools {
             shape_pen: ed.shape_pen,
             eraser_pixel: ed.eraser_pixel,
             eraser_radius: ed.eraser_radius,
+            marker_pdf_text: ed.marker_pdf_text,
         }
     }
     fn apply(self, ed: &mut Editor) {
@@ -113,6 +115,7 @@ impl Tools {
         ed.shape_pen = self.shape_pen;
         ed.eraser_pixel = self.eraser_pixel;
         ed.eraser_radius = self.eraser_radius;
+        ed.marker_pdf_text = self.marker_pdf_text;
         if text_changed {
             let size = self.text_size * ed.page_scale();
             if let Some(draft) = &mut ed.text_edit {

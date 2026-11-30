@@ -147,24 +147,27 @@ impl Editor {
     /// Mouse pressed with a pen: if there is PDF text right under it, a temporary text selection starts (as with
     /// the tool "Text markieren"); otherwise `false` and the pen draws as usual. Reads the page's text layout once
     /// (cached), only on a mouse press, never in the pen path.
+    /// Text of the PDF page under a page point, with the characters in page points (read once per page, cached).
+    fn placed_pdf_text(&mut self, x: f64, y: f64) -> Option<PageText> {
+        let (source, index, bytes, place) = self.pdf_page_at(x, y)?;
+        let text = self.pdf_text_layout(&source, index, bytes).ok()?;
+        let (w, h) = (place.r - place.l, place.b - place.t);
+        Some(text.mapped(|b| Bounds {
+            l: place.l + b.l * w,
+            t: place.t + b.t * h,
+            r: place.l + b.r * w,
+            b: place.t + b.b * h,
+        }))
+    }
+
     pub(super) fn begin_pdf_text_mouse(&mut self, x: f32, y: f32) -> bool {
         if self.pdf_text_mode || !self.has_pdf_pages() {
             return false;
         }
         let (x, y) = (x as f64, y as f64);
-        let Some((source, index, bytes, place)) = self.pdf_page_at(x, y) else {
+        let Some(text) = self.placed_pdf_text(x, y) else {
             return false;
         };
-        let Ok(text) = self.pdf_text_layout(&source, index, bytes) else {
-            return false;
-        };
-        let (w, h) = (place.r - place.l, place.b - place.t);
-        let text = text.mapped(|b| Bounds {
-            l: place.l + b.l * w,
-            t: place.t + b.t * h,
-            r: place.l + b.r * w,
-            b: place.t + b.b * h,
-        });
         let reach = 3.0 / self.zoom.max(0.01) as f64;
         if text.nearest(x, y, reach).is_none() {
             return false;
@@ -413,6 +416,90 @@ impl Editor {
         self.pdf_text.take().is_some()
     }
 
+    /// Highlight text lines (page points) with straight marker strokes in `color`, one per line, as one undo step.
+    /// `false` if there was nothing to highlight.
+    pub(super) fn add_text_highlights(&mut self, lines: &[Bounds], color: i64) -> bool {
+        let strokes = kritzel_core::marker::text_highlights(lines);
+        if strokes.is_empty() {
+            return false;
+        }
+        self.finish_text();
+        let mark = self.undo.len();
+        for (p, w) in strokes {
+            self.next_id += 1;
+            self.append_element(Element::Stroke(kritzel_core::model::Stroke {
+                id: format!("hl{}-{}", now_ms(), self.next_id),
+                pen: "HIGHLIGHTER".into(),
+                c: color,
+                w,
+                p,
+                d: None,
+                extra: Default::default(),
+            }));
+        }
+        // Each append records "remove from here on"; the first one alone undoes all lines together.
+        self.undo.truncate(mark + 1);
+        self.invalidate_shapes();
+        true
+    }
+
+    /// Marker with "PDF-Text markieren" switched on, drawn over PDF text: the text from where the stroke starts to
+    /// where it ends is highlighted line by line instead of keeping the free stroke. `false` (the stroke stays as
+    /// drawn) when the switch is off, for a mere dot or where there is no PDF text.
+    pub(super) fn try_mark_pdf_text(&mut self, el: &Element) -> bool {
+        let Element::Stroke(stroke) = el else {
+            return false;
+        };
+        let n = stroke.p.len();
+        if !self.marker_pdf_text || stroke.pen != "HIGHLIGHTER" || n < 6 || !self.has_pdf_pages() {
+            return false;
+        }
+        let (mut from, mut to) = (
+            (stroke.p[0], stroke.p[1]),
+            (stroke.p[n - 3], stroke.p[n - 2]),
+        );
+        if (to.0 - from.0).hypot(to.1 - from.1) < 2.0 {
+            return false;
+        }
+        // The marker covers half its width beyond its ends: a letter it touches counts (started in the middle of
+        // the first letter, the selection would otherwise begin with the second one).
+        let reach = if to.0 >= from.0 { 1.0 } else { -1.0 } * stroke.w / 2.0;
+        from.0 -= reach;
+        to.0 += reach;
+        // The page's text is read once and cached (like the selection tool), only when the pen lifts. A stroke that
+        // starts or ends a little beside the text still snaps (up to the marker's width); the selection tool's own
+        // state stays untouched.
+        let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+        let Some(text) = self.placed_pdf_text(mid.0, mid.1) else {
+            return false;
+        };
+        let Some(selection) = text.select(from, to, stroke.w.max(4.0)) else {
+            return false;
+        };
+        let lines = text.rects_of(selection);
+        self.add_text_highlights(&lines, stroke.c)
+    }
+
+    /// Switch "PDF-Text markieren, wenn vorhanden" of the marker, for both halves of a split view.
+    pub(super) fn set_marker_pdf_text(&mut self, on: bool) {
+        self.marker_pdf_text = on;
+        if let Some(right) = &mut self.split.editor {
+            right.marker_pdf_text = on;
+        }
+        if on {
+            self.pending_toast =
+                Some("Textmarker: über PDF-Text ziehen markiert den Text Zeile für Zeile.".into());
+        }
+    }
+
+    /// "Markieren" above a PDF text selection: highlight it in the current marker color, then the selection is gone.
+    pub(super) fn mark_pdf_selection(&mut self) {
+        let lines = self.pdf_text_rects();
+        if self.add_text_highlights(&lines, self.hl_color as i32 as i64) {
+            self.pdf_text = None;
+        }
+    }
+
     /// Draw the selection over the PDF page.
     pub(super) fn paint_pdf_text(
         &mut self,
@@ -492,7 +579,54 @@ impl Editor {
             if response.clicked() {
                 self.pdf_comment_request = true;
             }
-            self.pdf_comment_pill = Some(pill);
+            // Next to it "Markieren" (highlight) with a dot in the marker color it uses.
+            let mark_label = "Markieren";
+            let mark_galley =
+                painter.layout_no_wrap(crate::i18n::tx(mark_label), font(13.0, W::Semi), th.ink);
+            let mark = Rect::from_min_size(
+                pill.right_top() + vec2(8.0, 0.0),
+                vec2(mark_galley.size().x + 28.0 + 18.0, pill.height()),
+            );
+            let mark_response = ui
+                .interact(mark, ui.scope_id().with("pdf_text_mark"), Sense::click())
+                .on_hover_text(crate::i18n::t(
+                    "Markierten Text in der Farbe des Textmarkers hervorheben",
+                ));
+            painter.rect_filled(
+                mark.translate(vec2(0.0, 2.0)),
+                CornerRadius::same(14),
+                Color32::from_black_alpha(40),
+            );
+            painter.rect_filled(
+                mark,
+                CornerRadius::same(14),
+                if mark_response.hovered() {
+                    th.surface2
+                } else {
+                    th.surface
+                },
+            );
+            let dot = pos2(mark.left() + 18.0, mark.center().y);
+            let marker = self.hl_color;
+            painter.circle_filled(
+                dot,
+                6.5,
+                Color32::from_rgb((marker >> 16) as u8, (marker >> 8) as u8, marker as u8),
+            );
+            painter.circle_stroke(dot, 6.5, Stroke::new(1.0, th.line2));
+            painter.galley(
+                pos2(
+                    mark.left() + 31.0,
+                    mark.center().y - mark_galley.size().y / 2.0,
+                ),
+                mark_galley,
+                th.ink,
+            );
+            if mark_response.clicked() {
+                self.pdf_mark_request = true;
+            }
+            // Both buttons block the canvas below them.
+            self.pdf_comment_pill = Some(pill.union(mark));
         }
     }
 }
@@ -604,6 +738,114 @@ mod tests {
         assert!(!ed.begin_pdf_text(5.0, 5.0));
     }
 
+    /// Editor on the test PDF and the centers of the first line's first and last character (page points).
+    fn first_line() -> (Editor, (f64, f64), (f64, f64)) {
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let mut ed = Editor::new(
+            kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
+            None,
+        );
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(0.0, 0.0));
+        let glyphs = ed.pdf_text.as_ref().unwrap().text.glyphs.clone();
+        ed.pdf_text = None;
+        ed.toggle_pdf_text_mode();
+        let center = |b: Bounds| ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0);
+        let first = center(glyphs[0].bounds);
+        let last = glyphs
+            .iter()
+            .map(|g| center(g.bounds))
+            .filter(|c| (c.1 - first.1).abs() < 2.0)
+            .last()
+            .unwrap();
+        (ed, first, last)
+    }
+
+    fn marker_stroke(from: (f64, f64), to: (f64, f64)) -> Element {
+        let mid = ((from.0 + to.0) / 2.0, from.1 + 3.0);
+        Element::Stroke(kritzel_core::model::Stroke {
+            id: "m".into(),
+            pen: "HIGHLIGHTER".into(),
+            c: 0xFFFF_E600_u32 as i32 as i64,
+            w: 14.0,
+            p: vec![from.0, from.1, 0.5, mid.0, mid.1, 0.5, to.0, to.1, 0.5],
+            d: None,
+            extra: Default::default(),
+        })
+    }
+
+    fn highlights(ed: &Editor) -> Vec<kritzel_core::model::Stroke> {
+        ed.elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Stroke(s) if s.pen == "HIGHLIGHTER" => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_marker_highlights_pdf_text_line_by_line_only_when_switched_on() {
+        let (mut ed, first, last) = first_line();
+        let stroke = marker_stroke(first, last);
+        assert!(
+            !ed.try_mark_pdf_text(&stroke),
+            "switched off: the free stroke stays"
+        );
+        assert!(ed.elements().is_empty());
+        ed.set_marker_pdf_text(true);
+        assert!(ed.try_mark_pdf_text(&stroke));
+        let lines = highlights(&ed);
+        assert_eq!(lines.len(), 1, "one line of text, one straight stroke");
+        let line = &lines[0];
+        assert_eq!(line.c, 0xFFFF_E600_u32 as i32 as i64, "in the marker color");
+        assert_eq!(line.p.len(), 6, "straight: two points");
+        assert_eq!(line.p[1], line.p[4], "horizontal");
+        assert!(
+            (line.p[1] - first.1).abs() < line.w / 2.0,
+            "on the line of text"
+        );
+        assert!(ed.pdf_text.is_none(), "no selection is left behind");
+        // A dot or a stroke where there is no text stays a normal stroke.
+        assert!(!ed.try_mark_pdf_text(&marker_stroke(first, (first.0 + 0.5, first.1))));
+        assert!(!ed.try_mark_pdf_text(&marker_stroke((5.0, 820.0), (60.0, 820.0))));
+        // One undo step removes the highlight.
+        ed.do_undo();
+        assert!(highlights(&ed).is_empty());
+        // Started a little before the text (as one highlights), with the text selection tool on: it still snaps,
+        // the first letter is included and the tool stays on.
+        ed.toggle_pdf_text_mode();
+        let before = (first.0 - 10.0, first.1);
+        assert!(ed.try_mark_pdf_text(&marker_stroke(before, last)));
+        let line = &highlights(&ed)[0];
+        assert!(
+            line.p[0] - line.w / 2.0 <= first.0,
+            "the first letter is covered"
+        );
+        assert!(ed.pdf_text_mode, "the selection tool stays on");
+    }
+
+    #[test]
+    fn the_mark_button_highlights_the_selection_in_the_marker_color() {
+        let (mut ed, first, last) = first_line();
+        ed.hl_color = 0xFF66_E07A;
+        ed.toggle_pdf_text_mode();
+        assert!(ed.begin_pdf_text(first.0 as f32 - 0.5, first.1 as f32));
+        ed.finish_pdf_text(last.0 as f32 + 0.5, last.1 as f32)
+            .expect("tool active")
+            .expect("text selected");
+        ed.mark_pdf_selection();
+        let lines = highlights(&ed);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].c, 0xFF66_E07A_u32 as i32 as i64);
+        assert!(
+            ed.pdf_text.is_none(),
+            "the selection is replaced by the highlight"
+        );
+        ed.do_undo();
+        assert!(highlights(&ed).is_empty());
+    }
+
     #[test]
     fn the_mouse_selects_pdf_text_with_a_pen_but_draws_next_to_the_text() {
         let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
@@ -665,6 +907,22 @@ mod tests {
         let mut output: Option<egui::FullOutput> = None;
         for i in 0..12 {
             if i == 6 {
+                // The first line highlighted with the marker (snapping to the text), then a selection with its
+                // "Kommentieren" and "Markieren" buttons.
+                assert!(ed.begin_pdf_text(0.0, 0.0));
+                let glyphs = ed.pdf_text.as_ref().unwrap().text.glyphs.clone();
+                ed.pdf_text = None;
+                let center = |b: Bounds| ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0);
+                let first = center(glyphs[0].bounds);
+                let last = glyphs
+                    .iter()
+                    .map(|g| center(g.bounds))
+                    .filter(|c| (c.1 - first.1).abs() < 2.0)
+                    .last()
+                    .unwrap();
+                ed.set_marker_pdf_text(true);
+                assert!(ed.try_mark_pdf_text(&marker_stroke(first, last)));
+                ed.pending_toast = None;
                 assert!(ed.begin_pdf_text(0.0, 0.0));
                 let glyphs = &ed.pdf_text.as_ref().unwrap().text.glyphs;
                 let c = |b: Bounds| (((b.l + b.r) / 2.0) as f32, ((b.t + b.b) / 2.0) as f32);

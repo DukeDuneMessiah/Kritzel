@@ -495,6 +495,67 @@ fn add_feather(mesh: &mut Mesh, feather: f32) {
     }
 }
 
+/// Marker strokes that highlight text, one straight stroke per line rectangle (page points, as `pdf_select`
+/// gives them): through the middle of the line, as thick as the line is high, so the color covers the line like
+/// a highlighter pulled along it. The round ends reach a little past the text. Returns the stroke points
+/// (`[x, y, pressure]` twice) and the width for each line; empty or invalid rectangles are skipped.
+pub fn text_highlights(lines: &[crate::geom::Bounds]) -> Vec<(Vec<f64>, f64)> {
+    lines
+        .iter()
+        .filter(|b| [b.l, b.t, b.r, b.b].iter().all(|v| v.is_finite()) && b.r > b.l && b.b > b.t)
+        .map(|b| {
+            let width = b.b - b.t;
+            let y = (b.t + b.b) / 2.0;
+            // The round end (radius width / 2) overhangs the text by 15 % of the width on each side.
+            let inset = (width * 0.35).min((b.r - b.l) / 2.0);
+            let (x0, x1) = (b.l + inset, (b.r - inset).max(b.l + inset + 0.5));
+            (vec![x0, y, 0.5, x1, y, 0.5], width)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod text_highlight_tests {
+    use super::*;
+    use crate::geom::Bounds;
+
+    #[test]
+    fn one_straight_stroke_per_line_as_high_as_the_line() {
+        let lines = [
+            Bounds {
+                l: 100.0,
+                t: 200.0,
+                r: 300.0,
+                b: 212.0,
+            },
+            Bounds {
+                l: 100.0,
+                t: 216.0,
+                r: 104.0,
+                b: 228.0,
+            },
+            Bounds {
+                l: f64::NAN,
+                t: 0.0,
+                r: 1.0,
+                b: 1.0,
+            },
+        ];
+        let strokes = text_highlights(&lines);
+        assert_eq!(strokes.len(), 2, "the invalid rectangle is skipped");
+        let (points, width) = &strokes[0];
+        assert_eq!(*width, 12.0);
+        assert_eq!(points[1], 206.0, "through the middle of the line");
+        assert_eq!(points[4], 206.0);
+        // With the round ends (radius 6) the color reaches 1.8 past the text on both sides.
+        assert!((points[0] - 6.0 - 98.2).abs() < 1e-9);
+        assert!((points[3] + 6.0 - 301.8).abs() < 1e-9);
+        // A very short word still gets a stroke with two distinct points.
+        let (short, _) = &strokes[1];
+        assert!(short[3] > short[0]);
+    }
+}
+
 #[cfg(test)]
 mod flat_tests {
     use super::*;

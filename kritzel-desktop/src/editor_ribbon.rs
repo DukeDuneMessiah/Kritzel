@@ -1839,6 +1839,7 @@ impl Editor {
         let mut mixed = None;
         let count = self.presets.len();
         let mut dash = self.pen_dash;
+        let mut marker_pdf_text = self.marker_pdf_text;
         egui::Popup::new(
             egui::Id::unique(("kritzel_pen_props", props.id)),
             ui.ctx().clone(),
@@ -2106,6 +2107,15 @@ impl Editor {
                                 }
                             }
                         });
+                    } else {
+                        // The marker instead: highlight PDF text it is drawn over (like in the classic marker menu).
+                        ui.checkbox(
+                            &mut marker_pdf_text,
+                            crate::i18n::t("PDF-Text markieren, wenn vorhanden"),
+                        )
+                        .on_hover_text(crate::i18n::t(
+                            "Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile",
+                        ));
                     }
                     ui.add_enabled(
                         false,
@@ -2233,6 +2243,9 @@ impl Editor {
                 });
         });
         self.pen_dash = dash;
+        if marker_pdf_text != self.marker_pdf_text {
+            self.set_marker_pdf_text(marker_pdf_text);
+        }
         if let Some(index) = palette_pick {
             self.choose_palette(index);
         }

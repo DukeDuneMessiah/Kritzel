@@ -2129,3 +2129,8 @@ Absteigend	Descending
 Erstellt	Created
 Zuletzt geändert	Last modified
 Dateiformat	File format
+PDF-Text markieren, wenn vorhanden	Highlight PDF text where there is any
+Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile	Drawn over PDF text, the marker highlights the text line by line
+Markieren	Highlight
+Markierten Text in der Farbe des Textmarkers hervorheben	Highlight the selected text in the marker color
+Textmarker: über PDF-Text ziehen markiert den Text Zeile für Zeile.	Marker: drawing over PDF text highlights it line by line.

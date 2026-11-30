@@ -190,6 +190,10 @@ pub struct Settings {
     /// pen still draws). User request 2026-11-19.
     #[serde(rename = "mouseSelectsPdfText")]
     pub mouse_selects_pdf_text: bool,
+    /// The marker snaps to PDF text: drawn over text, the text is highlighted line by line in the marker color
+    /// (switch in the marker menu, user request 2026-11-30). Off by default.
+    #[serde(rename = "markerPdfText")]
+    pub marker_pdf_text: bool,
     /// Language of the interface: "de", "en" or empty for the language of the system (2026-11-19).
     pub language: String,
     /// Own order of the notebook tabs (notebook IDs, `library::tab_order`).
@@ -392,6 +396,7 @@ impl Default for Settings {
             screen_clip_hotkey: true,
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
+            marker_pdf_text: false,
             language: String::new(),
             tab_order: Vec::new(),
             dark_mode: 0,

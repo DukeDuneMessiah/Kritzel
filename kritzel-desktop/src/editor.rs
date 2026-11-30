@@ -395,6 +395,8 @@ pub struct Editor {
     read_only_mark: (usize, usize, bool),
     /// PDFs opened alongside start read-only (setting `pdfReadOnly`).
     pub pdf_read_only: bool,
+    /// The marker highlights PDF text it is drawn over (setting `markerPdfText`, `editor_pdf_select.rs`).
+    pub marker_pdf_text: bool,
     /// Mouse on PDF text with a pen selects text (setting `mouseSelectsPdfText`, `editor_pdf_select.rs`).
     pub mouse_selects_pdf_text: bool,
     palette: Vec<u32>,
@@ -441,6 +443,8 @@ pub struct Editor {
     pdf_comment_request: bool,
     /// Button "Kommentieren" (comment) above the PDF selection in the last frame (screen); no stroke starts there.
     pdf_comment_pill: Option<Rect>,
+    /// "Markieren" (highlight) above a PDF text selection was tapped: highlight it in the marker color.
+    pdf_mark_request: bool,
     /// Tests: position of the favorites in the last frame.
     #[cfg(test)]
     fav_rects: Vec<Rect>,
@@ -912,6 +916,7 @@ impl Editor {
             read_only_mark: (0, 0, false),
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
+            marker_pdf_text: false,
             palette: PALETTE.to_vec(),
             palette_index: 0,
             custom_palette: Vec::new(),
@@ -938,6 +943,7 @@ impl Editor {
             comment_badge_cache: HashMap::new(),
             pdf_comment_request: false,
             pdf_comment_pill: None,
+            pdf_mark_request: false,
             #[cfg(test)]
             fav_rects: Vec::new(),
             presets: kritzel_core::pen_presets::defaults(),
@@ -4367,6 +4373,45 @@ impl Editor {
                 }
             }
         }
+        // Marker: in the place of the line styles, the switch that makes it highlight PDF text.
+        if self.hl() {
+            let row = Rect::from_min_max(
+                pos2(r.left() + 12.0, r.top() + 158.0 - 19.0),
+                pos2(r.right() - 12.0, r.top() + 158.0 + 19.0),
+            );
+            let resp = ui
+                .interact(row, ui.scope_id().with("marker_pdf_text"), Sense::click())
+                .on_hover_text(crate::i18n::t(
+                    "Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile",
+                ));
+            if resp.hovered() {
+                p.rect_filled(row, CornerRadius::same(10), th.surface);
+            }
+            p.text(
+                pos2(row.left() + 10.0, row.center().y),
+                Align2::LEFT_CENTER,
+                crate::i18n::t("PDF-Text markieren, wenn vorhanden"),
+                font(13.5, W::Medium),
+                th.ink,
+            );
+            let on = self.marker_pdf_text;
+            let track =
+                Rect::from_center_size(pos2(row.right() - 26.0, row.center().y), vec2(34.0, 20.0));
+            p.rect_filled(
+                track,
+                CornerRadius::same(10),
+                if on { th.acc } else { th.line2 },
+            );
+            let knob = if on {
+                track.right() - 10.0
+            } else {
+                track.left() + 10.0
+            };
+            p.circle_filled(pos2(knob, track.center().y), 8.0, Color32::WHITE);
+            if resp.clicked() {
+                self.set_marker_pdf_text(!on);
+            }
+        }
         let minus = pos2(r.left() + 12.0 + 22.0, cy);
         let value = pos2(r.right() - 12.0 - 18.0, cy);
         let plus = pos2(value.x - 18.0 - 24.0, cy);
@@ -4905,6 +4950,9 @@ impl Editor {
         if std::mem::take(&mut self.pdf_comment_request) {
             let rects = self.pdf_text_rects();
             self.comment_pdf_text(rects);
+        }
+        if std::mem::take(&mut self.pdf_mark_request) {
+            self.mark_pdf_selection();
         }
         self.paint_comment_margin(ui, &painter, rect, view);
         if let Some(t) = newest {

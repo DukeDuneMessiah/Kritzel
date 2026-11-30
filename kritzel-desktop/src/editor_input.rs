@@ -864,6 +864,13 @@ impl Editor {
         if !matches!(
             tip_result,
             kritzel_core::tip_gestures::TapResult::Pending { .. }
+        ) && self.try_mark_pdf_text(&el)
+        {
+            return;
+        }
+        if !matches!(
+            tip_result,
+            kritzel_core::tip_gestures::TapResult::Pending { .. }
         ) && self.try_math(&el)
         {
             return;
