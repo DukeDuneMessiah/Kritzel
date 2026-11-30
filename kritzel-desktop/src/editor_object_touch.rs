@@ -108,14 +108,44 @@ impl Editor {
     /// Scene for aligning the moved selection with other objects, computed once on grab.
     fn begin_move_snap(&mut self, targets: &HashSet<String>) {
         let ids: Vec<String> = targets.iter().cloned().collect();
+        self.move_locked_axis = self
+            .schematic_mode
+            .then(|| kritzel_core::schematic::slide_axis(self.elements(), targets))
+            .flatten();
+        // Wires that come along must not hold the component where it was.
+        let attached = if self.schematic_mode {
+            kritzel_core::schematic::attached_wires(self.elements(), targets)
+        } else {
+            Default::default()
+        };
         self.move_scene = self.snap_enabled.then(|| {
-            self.with_snap_grid(kritzel_core::snap::Scene::for_move(self.elements(), &ids))
+            let scene = if attached.is_empty() {
+                kritzel_core::snap::Scene::for_move(self.elements(), &ids)
+            } else {
+                let others: Vec<Element> = self
+                    .elements()
+                    .iter()
+                    .filter(|e| e.id().is_none_or(|id| !attached.contains(id)))
+                    .cloned()
+                    .collect();
+                kritzel_core::snap::Scene::for_move(&others, &ids)
+            };
+            self.with_snap_grid(scene)
         });
         self.snap_hint = None;
     }
 
     /// Align the move to edges, centers and connection points of other objects; remembers the hint for display.
     fn snap_move_delta(&mut self, delta: Vec2) -> Vec2 {
+        let snapped = self.snapped_delta(delta);
+        match self.move_locked_axis {
+            Some(0) => vec2(0.0, snapped.y),
+            Some(_) => vec2(snapped.x, 0.0),
+            None => snapped,
+        }
+    }
+
+    fn snapped_delta(&mut self, delta: Vec2) -> Vec2 {
         self.snap_hint = None;
         let radius = self.snap_radius_at(12.0);
         let Some(scene) = &self.move_scene else {
@@ -131,6 +161,7 @@ impl Editor {
     }
 
     fn end_move_snap(&mut self) {
+        self.move_locked_axis = None;
         self.move_scene = None;
         self.snap_hint = None;
     }
@@ -756,7 +787,8 @@ impl Editor {
 
     pub(super) fn apply_touch_command(&mut self, command: Command) {
         match selection::apply(self.elements(), &self.sel, &command) {
-            Ok(elements) if elements != self.elements() => {
+            Ok(mut elements) if elements != self.elements() => {
+                self.follow_wires(&mut elements);
                 self.snapshot();
                 *self.elements_mut() = elements;
                 self.invalidate_shapes();

@@ -243,6 +243,7 @@ impl Editor {
         element.set_id(id.clone());
         self.snapshot();
         self.elements_mut().push(element);
+        self.tidy_schematic();
         self.sel = vec![id];
     }
 

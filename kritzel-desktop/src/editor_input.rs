@@ -850,6 +850,17 @@ impl Editor {
             d: (self.pen_dash != 0 && !self.hl()).then_some(self.pen_dash),
             extra: Default::default(),
         });
+        if self.schematic_mode
+            && !self.no_wire
+            && !self.hl()
+            && !matches!(
+                tip_result,
+                kritzel_core::tip_gestures::TapResult::Pending { .. }
+            )
+            && self.try_wire(&el)
+        {
+            return;
+        }
         if !matches!(
             tip_result,
             kritzel_core::tip_gestures::TapResult::Pending { .. }

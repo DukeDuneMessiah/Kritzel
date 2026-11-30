@@ -2118,3 +2118,5 @@ Knotenpunkt	Junction
 Bode-Diagramm	Bode plot
 Betrag (dB)	Magnitude (dB)
 Phase (°)	Phase (°)
+Schaltplan-Modus	Circuit mode
+Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift.	Strokes that start at a connection or a wire become right-angled wires when the pen lifts. Moved components take their wires along; everything else stays handwriting.

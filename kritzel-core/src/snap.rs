@@ -651,6 +651,31 @@ impl Scene {
         best.map(|(_, q, p)| (q[0] - p[0], q[1] - p[1]))
     }
 
+    /// Targets for wires: shapes only, so handwriting costs nothing and attracts nothing.
+    pub fn of_shapes(elements: &[Element]) -> Self {
+        Self::build(elements.iter().filter(|e| matches!(e, Element::Shape(_))))
+    }
+
+    /// Is there a connection point, corner or line within reach of the point?
+    pub fn connects(&self, x: f64, y: f64, radius: f64) -> bool {
+        self.nearest_target(x, y, radius, None).is_some()
+            || self
+                .segments
+                .iter()
+                .any(|s| on_segment(x, y, &s.s).0 <= radius * 0.7)
+    }
+
+    /// Does the point lie in the middle of a line, away from its ends and from every anchor (a branch)?
+    pub fn on_body(&self, x: f64, y: f64) -> bool {
+        self.nearest_target(x, y, 0.5, None).is_none()
+            && self.segments.iter().any(|s| {
+                let (d, _, _) = on_segment(x, y, &s.s);
+                d < 0.05
+                    && (x - s.s[0]).hypot(y - s.s[1]) > 0.5
+                    && (x - s.s[2]).hypot(y - s.s[3]) > 0.5
+            })
+    }
+
     /// Connects a drawn wire, given as the chain of its corner points (two for a straight line): both ends go onto
     /// a connection point, corner or line nearby, and segments that are nearly level or upright become exactly so,
     /// following the connected ends. `false` (and nothing changed) if neither end finds anything to connect to.

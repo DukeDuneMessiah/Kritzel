@@ -1794,6 +1794,7 @@ impl eframe::App for App {
             ed.endless_canvas_mode = self.cfg.settings.endless_canvas_mode;
             ed.shape_recognition = self.cfg.settings.shape_recognition;
             ed.math_mode = self.cfg.settings.math_mode;
+            ed.schematic_mode = self.cfg.settings.schematic_mode;
             ed.selection_bar_top = self.cfg.settings.selection_bar_top;
             ed.lasso_mode =
                 kritzel_core::selection::LassoMode::parse(&self.cfg.settings.lasso_mode);
@@ -2046,6 +2047,23 @@ impl eframe::App for App {
                         }
                     }
                     ed.snap_line_grid = s.snap_line_grid;
+                    ed.snap_enabled = s.snap_enabled;
+                    ed.snap_grid = s.snap_grid;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::SchematicMode(on)) => {
+                    let s = &mut self.cfg.settings;
+                    s.schematic_mode = on;
+                    // Wires need the magnet, and a raster to run on.
+                    if on {
+                        s.snap_enabled = true;
+                        if s.snap_grid == 0.0 {
+                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
+                        }
+                    }
+                    ed.schematic_mode = s.schematic_mode;
                     ed.snap_enabled = s.snap_enabled;
                     ed.snap_grid = s.snap_grid;
                     if let Err(e) = self.cfg.save() {

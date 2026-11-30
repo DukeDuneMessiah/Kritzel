@@ -356,6 +356,7 @@ Built (`kritzel-core/src/schematic.rs`): connection points on components that sn
 the grid; components selected and moved as a whole; wires drawn by hold (also with corners) connect to them; no
 built-in symbol category (users keep their own, user decision 2026-11-30); turn by 90°, mirror, dissolve; category choice when
 saving a snippet, assigning several snippets at once, small cards in two rows.
-Open: schematic mode in "Modi" (pen strokes between pins become right-angled wires with automatic junctions; no extra
-tool, user decision 2026-11-30), labels that move with their component, wires that follow a moved component, more
-symbols (coil, diode, sources, switch, transistors), marking pins of own snippets by hand.
+Schematic mode ("Modi"): pen strokes from a connection become right-angled wires with junction dots on lift
+("keep handwriting" brings the stroke back), and wires follow moved, turned or mirrored components.
+Open: live preview of the following wires while dragging, labels that move with their component, marking pins of
+own snippets by hand.

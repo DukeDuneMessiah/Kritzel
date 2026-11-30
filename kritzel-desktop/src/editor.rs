@@ -178,6 +178,8 @@ mod split;
 mod study;
 #[path = "editor_view.rs"]
 mod view;
+#[path = "editor_wires.rs"]
+mod wires;
 use view::{CanvasFrame, View};
 
 /// Highest tool identifier in [`Editor::rail`].
@@ -291,6 +293,8 @@ pub enum EdAction {
     ShapeRecognition(bool),
     /// Setting "Mathe-Modus" (math mode) from the ribbon.
     MathMode(bool),
+    /// Setting "Schaltplan-Modus" (schematic mode) from the modes or the ribbon.
+    SchematicMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
     Snap(bool),
     /// "Raster auf Linien" (line ends on other lines keep to the grid) from the modes or the ribbon.
@@ -500,6 +504,12 @@ pub struct Editor {
     pub shape_recognition: bool,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
     pub math_mode: bool,
+    /// Strokes from a connection become wires; wires follow moved components.
+    pub schematic_mode: bool,
+    /// While dragging a middle wire: the axis it must not move along (computed once on grab).
+    move_locked_axis: Option<usize>,
+    /// While handwriting is restored it must not become a wire again.
+    no_wire: bool,
     /// Snapping (settings `snapEnabled`, `snapRadius`, `snapGrid`).
     pub snap_enabled: bool,
     pub snap_radius: f64,
@@ -958,6 +968,9 @@ impl Editor {
             hold_adjustment: None,
             shape_recognition: true,
             math_mode: false,
+            schematic_mode: false,
+            move_locked_axis: None,
+            no_wire: false,
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,
@@ -4951,6 +4964,7 @@ impl Editor {
         self.sel.clear();
         self.sel_bar = None;
         self.invalidate_shapes();
+        self.tidy_schematic();
     }
 
     fn duplicate_sel(&mut self) {

@@ -10,6 +10,7 @@ impl Editor {
         [
             self.shape_recognition && !tablet,
             self.math_mode,
+            self.schematic_mode,
             self.snap_enabled,
             self.stylus_only && !tablet,
         ]
@@ -53,6 +54,18 @@ impl Editor {
                     .clicked()
                 {
                     act = Some(EdAction::MathMode(!self.math_mode));
+                }
+                if pointer::menu_toggle(
+                    ui,
+                    icons,
+                    th,
+                    "r_circuit",
+                    "Schaltplan-Modus",
+                    self.schematic_mode,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::SchematicMode(!self.schematic_mode));
                 }
                 if pointer::menu_toggle(
                     ui,

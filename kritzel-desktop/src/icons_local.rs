@@ -37,7 +37,7 @@ macro_rules! sv20 {
 
 /// Names of the icons in the OneNote ribbon.
 #[cfg(test)]
-pub const RIBBON: [&str; 68] = [
+pub const RIBBON: [&str; 69] = [
     "r_undo",
     "r_redo",
     "r_hand",
@@ -60,6 +60,7 @@ pub const RIBBON: [&str; 68] = [
     "r_ruler",
     "r_hold",
     "r_math",
+    "r_circuit",
     "r_snap",
     "r_linegrid",
     "r_touch",
@@ -324,6 +325,8 @@ pub fn svg(name: &str) -> Option<&'static str> {
             r#"<path d="M2.500 13.500 13.500 2.500l4 4-11 11zM6 10l1.800 1.800M8.500 7.500l2.700 2.700M11 5l1.800 1.800"/>"#
         ),
         "r_hold" => sv20!(r#"<path d="M3 15c2-4 3-9 5-9s1 7 3 7 1.500-5 3-5M13 3.500h4v4h-4z"/>"#),
+        // A resistor between two wires: schematic mode.
+        "r_circuit" => sv20!(r#"<path d="M1.500 10H5.500M14.500 10h4M5.500 7h9v6h-9z"/>"#),
         "r_math" => {
             sv20!(r#"<path d="M2.500 11l2-1.200 2.800 6.500L12.500 3.500H18M14 9l4 5M18 9l-4 5"/>"#)
         }

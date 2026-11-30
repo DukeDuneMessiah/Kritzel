@@ -1488,6 +1488,11 @@ fn render_section(
                     Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
                 );
                 c.preview(Anim::Math(s.math_mode));
+                c.switch(
+                    &mut s.schematic_mode,
+                    "Schaltplan-Modus",
+                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
+                );
                 c.choice(
                     &mut s.smoothing,
                     &[(0, "Aus"), (1, "Leicht"), (2, "Mittel"), (3, "Stark")],

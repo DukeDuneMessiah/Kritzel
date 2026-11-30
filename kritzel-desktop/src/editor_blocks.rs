@@ -945,7 +945,7 @@ mod tests {
         for (i, (text, y, size)) in [
             ("Schaltplan aus Bausteinen", 1.0, 18.0),
             (
-                "Bauteile aus den Bausteinen (Puzzleteil). Anschlüsse rasten aufeinander und auf Leitungen ein; ein Bauteil bleibt zusammen.\nLeitungen mit „Formen › Linie“, Raster „Wie Papier“. Auswahl › Mehr: um 90° drehen, spiegeln, Bauteil auflösen.",
+                "Bauteile aus den Bausteinen (Puzzleteil). Anschlüsse rasten aufeinander und auf Leitungen ein; ein Bauteil bleibt zusammen.\nLeitungen: „Modi › Schaltplan-Modus“ und mit dem Stift von einem Anschluss aus ziehen. Auswahl › Mehr: um 90° drehen, spiegeln, Bauteil auflösen.",
                 3.0,
                 9.0,
             ),

@@ -538,9 +538,19 @@ impl Editor {
                     &self.sel,
                     item == MoreItem::Mirror,
                 );
+                let before = self.elements().to_vec();
                 self.replace_after_command(turned);
                 // Connection points go back onto the grid.
                 self.snap_inserted_block();
+                if self.schematic_mode {
+                    let mut after = self.elements().to_vec();
+                    kritzel_core::schematic::follow(&before, &mut after);
+                    kritzel_core::schematic::tidy_junctions(&mut after);
+                    if after != self.elements() {
+                        *self.elements_mut() = after;
+                        self.invalidate_shapes();
+                    }
+                }
             }
             Some(Err(MoreItem::Ungroup)) => {
                 let split = kritzel_core::schematic::split(self.elements(), &self.sel);

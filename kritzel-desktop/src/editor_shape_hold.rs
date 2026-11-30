@@ -178,7 +178,9 @@ impl Editor {
     pub(super) fn restore_ink(&mut self) {
         if let Some(keep) = self.keep_ink.take() {
             self.do_undo();
+            self.no_wire = true;
             self.finish_live_stroke(keep.points, kritzel_core::tip_gestures::TapResult::None);
+            self.no_wire = false;
         }
     }
 
@@ -226,6 +228,11 @@ impl Editor {
     /// `ink` is the stroke as drawn; it is kept briefly so the shape can be turned back into handwriting.
     pub(super) fn commit_held_shapes(&mut self, ink: Vec<f64>) {
         self.commit_held_shapes_inner();
+        self.offer_ink(ink);
+    }
+
+    /// Offers "keep handwriting" for the stroke that just turned into something else (one undo step).
+    pub(super) fn offer_ink(&mut self, ink: Vec<f64>) {
         self.keep_ink = (ink.len() >= 9).then(|| KeepInk {
             points: ink,
             undo_len: self.undo.len(),
@@ -240,7 +247,15 @@ impl Editor {
             self.next_id += 1;
             shape.set_id(format!("f{}-{}", now_ms(), self.next_id));
         }
-        if shapes.len() == 1 {
+        let wires = self.schematic_mode
+            && shapes
+                .iter()
+                .all(|e| matches!(e, Element::Shape(s) if s.k == "LINE"));
+        if wires {
+            self.snapshot();
+            self.elements_mut().append(&mut shapes);
+            self.tidy_schematic();
+        } else if shapes.len() == 1 {
             self.append_element(shapes.remove(0));
         } else {
             let elements = self.elements_mut();

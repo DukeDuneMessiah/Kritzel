@@ -74,6 +74,7 @@ pub(super) enum Cmd {
     Ruler,
     Hold,
     Math,
+    Schematic,
     Snap,
     LineGrid,
     Stylus,
@@ -146,6 +147,7 @@ impl Cmd {
             Self::Ruler => ("r_ruler", "Lineal", None, false, false),
             Self::Hold => ("r_hold", "Form beim Halten", None, false, false),
             Self::Math => ("r_math", "Mathe-Modus", None, false, false),
+            Self::Schematic => ("r_circuit", "Schaltplan-Modus", None, false, false),
             Self::Snap => ("r_snap", "Einrasten (Magnet)", None, false, false),
             Self::LineGrid => ("r_linegrid", "Raster auf Linien", None, false, false),
             Self::Stylus => ("r_touch", "Nur der Stift zeichnet", None, false, false),
@@ -369,7 +371,7 @@ impl Editor {
             Ribbon::Draw => vec![
                 vec![Item::Pens],
                 cmds(&[Shapes, Ruler, Snap, LineGrid]),
-                cmds(&[Hold, Math, Stylus]),
+                cmds(&[Hold, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
                 cmds(&[
@@ -463,6 +465,7 @@ impl Editor {
             Cmd::Ruler => a.ruler.is_some(),
             Cmd::Hold => self.shape_recognition,
             Cmd::Math => self.math_mode,
+            Cmd::Schematic => self.schematic_mode,
             Cmd::Snap => self.snap_enabled,
             Cmd::LineGrid => self.line_grid_on(),
             Cmd::Stylus => self.stylus_only,
@@ -529,6 +532,7 @@ impl Editor {
             }
             Cmd::Hold => Ok(Some(EdAction::ShapeRecognition(!self.shape_recognition))),
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
+            Cmd::Schematic => Ok(Some(EdAction::SchematicMode(!self.schematic_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
             Cmd::LineGrid => Ok(Some(EdAction::LineGrid(!self.line_grid_on()))),
             Cmd::Stylus => Ok(Some(EdAction::StylusOnly(!self.stylus_only))),
@@ -3398,6 +3402,7 @@ mod tests {
             Ruler,
             Hold,
             Math,
+            Schematic,
             Snap,
             LineGrid,
             Stylus,

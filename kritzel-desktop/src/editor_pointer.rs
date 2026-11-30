@@ -410,9 +410,11 @@ impl Editor {
                 ..Default::default()
             },
         };
-        if let Ok(changed) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
+        if let Ok(mut changed) =
+            kritzel_core::selection::apply(self.elements(), &self.sel, &command)
             && changed != self.elements()
         {
+            self.follow_wires(&mut changed);
             self.snapshot();
             *self.elements_mut() = changed;
             self.selection_scene = None;
@@ -516,9 +518,11 @@ impl Editor {
         let command = Command::Transform {
             transform: scale.transform(),
         };
-        if let Ok(changed) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
+        if let Ok(mut changed) =
+            kritzel_core::selection::apply(self.elements(), &self.sel, &command)
             && changed != self.elements()
         {
+            self.follow_wires(&mut changed);
             self.snapshot();
             *self.elements_mut() = changed;
             self.selection_scene = None;

@@ -93,6 +93,9 @@ pub struct Settings {
     /// the legacy Android app does not know it and keeps it as an unknown field).
     #[serde(rename = "mathMode")]
     pub math_mode: bool,
+    /// Schematic mode: pen strokes from a connection become wires, wires follow moved components.
+    #[serde(rename = "schematicMode")]
+    pub schematic_mode: bool,
     #[serde(rename = "sideButtonEraser")]
     pub side_button_eraser: bool,
     /// Hovering pen: small, semi-transparent symbol of the tool (pen, eraser, lasso) next to the
@@ -352,6 +355,7 @@ impl Default for Settings {
             lasso_mode: "half".into(),
             shape_recognition: true,
             math_mode: false,
+            schematic_mode: false,
             side_button_eraser: true,
             hover_marker: true,
             ink_style: "subtle".into(),

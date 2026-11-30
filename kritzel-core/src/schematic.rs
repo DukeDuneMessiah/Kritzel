@@ -19,6 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 pub const PINS: &str = "pins";
 pub const PART: &str = "part";
+/// Marks junction dots that were set automatically and disappear again when the branch does.
+pub const AUTO: &str = "auto";
 /// Snippet category of the built-in symbols.
 pub const CATEGORY: &str = "Schaltzeichen";
 /// Raster of the built-in symbols: 5 mm in page points. All their pins lie on it.
@@ -236,6 +238,513 @@ pub fn turned(elements: &[Element], ids: &[String], mirror: bool) -> Vec<Element
         .collect()
 }
 
+/// Shortest stroke that can become a wire (one and a half raster steps): shorter ones are writing.
+const MIN_WIRE: f64 = 1.5 * GRID;
+/// A segment counts as level or upright up to this slope (about 25°).
+const SLOPE: f64 = 0.47;
+
+/// Corner points of a stroke (Ramer-Douglas-Peucker).
+fn corners(points: &[[f64; 2]], tolerance: f64, out: &mut Vec<[f64; 2]>) {
+    let (Some(&a), Some(&b)) = (points.first(), points.last()) else {
+        return;
+    };
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx.hypot(dy);
+    let far = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let d = if length < 1e-9 {
+                (p[0] - a[0]).hypot(p[1] - a[1])
+            } else {
+                ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / length
+            };
+            (i, d)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    match far {
+        Some((i, d)) if d > tolerance && i > 0 && i + 1 < points.len() => {
+            corners(&points[..=i], tolerance, out);
+            out.pop();
+            corners(&points[i..], tolerance, out);
+        }
+        _ => out.extend([a, b]),
+    }
+}
+
+/// A hand-drawn stroke as a right-angled wire (schematic mode): `p` = x, y, pressure triples. Only strokes that
+/// start at a connection point or line and consist of at most six level and upright stretches become wires; anything
+/// else is writing (`None`). Returns the corner points, ends connected.
+pub fn wire_from_stroke(scene: &snap::Scene, p: &[f64], radius: f64) -> Option<Vec<[f64; 2]>> {
+    let points: Vec<[f64; 2]> = p.as_chunks::<3>().0.iter().map(|q| [q[0], q[1]]).collect();
+    let start = *points.first()?;
+    let end = *points.last()?;
+    let drawn: f64 = points
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum();
+    if !(drawn.is_finite() && drawn >= MIN_WIRE) || !scene.connects(start[0], start[1], radius) {
+        return None;
+    }
+    let tolerance = radius.clamp(5.0, 10.0);
+    let mut chain = Vec::new();
+    corners(&points, tolerance, &mut chain);
+    // Stretches: (coordinate shared by their points: 1 = level, 0 = upright; sum of it weighted by length; length).
+    let mut runs: Vec<(usize, f64, f64)> = Vec::new();
+    for w in chain.windows(2) {
+        let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+        let length = dx.hypot(dy);
+        let axis = if dy <= dx * SLOPE {
+            1
+        } else if dx <= dy * SLOPE {
+            0
+        } else if length < 3.0 * tolerance {
+            // The rounding of a corner drawn by hand.
+            continue;
+        } else {
+            return None;
+        };
+        if length < 1.2 * tolerance {
+            continue;
+        }
+        let middle = (w[0][axis] + w[1][axis]) / 2.0;
+        match runs.last_mut() {
+            Some(run) if run.0 == axis => {
+                run.1 += middle * length;
+                run.2 += length;
+            }
+            _ => runs.push((axis, middle * length, length)),
+        }
+    }
+    if runs.is_empty() || runs.len() > 6 {
+        return None;
+    }
+    let at: Vec<(usize, f64)> = runs.iter().map(|r| (r.0, r.1 / r.2)).collect();
+    let on_run = |mut point: [f64; 2], run: (usize, f64)| {
+        point[run.0] = run.1;
+        point
+    };
+    let mut wire = vec![on_run(start, at[0])];
+    wire.extend(
+        at.windows(2)
+            .map(|w| on_run(on_run([0.0, 0.0], w[0]), w[1])),
+    );
+    wire.push(on_run(end, at[at.len() - 1]));
+    let free_end = !scene.connects(end[0], end[1], radius);
+    scene.connect_wire(&mut wire, radius);
+    let last = wire.len() - 1;
+    if free_end {
+        // A loose end stops on the grid and stays in line with its stretch.
+        let shared = at[at.len() - 1].0;
+        wire[last][shared] = wire[last - 1][shared];
+        let (x, y) = scene.grid_point(wire[last][0], wire[last][1]);
+        wire[last][1 - shared] = [x, y][1 - shared];
+    }
+    // Both ends are fixed where they connect: bend once more where a stretch would be slanted.
+    let mut out = vec![wire[0]];
+    for (i, &next) in wire.iter().enumerate().skip(1) {
+        let previous = out[out.len() - 1];
+        if (next[0] - previous[0]).abs() > 1e-6 && (next[1] - previous[1]).abs() > 1e-6 {
+            let shared = at[(i - 1).min(at.len() - 1)].0;
+            let mut bend = next;
+            bend[shared] = previous[shared];
+            out.push(bend);
+        }
+        out.push(next);
+    }
+    out.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5);
+    (out.len() >= 2).then_some(out)
+}
+
+/// Radius of an automatic junction dot, only a little more than the wire itself (the outline adds half a width).
+fn dot_radius(width: f64) -> f64 {
+    (0.8 * width).max(0.7)
+}
+
+/// A junction dot for a branch at `at`, a component of its own.
+pub fn junction(at: [f64; 2], color: i64, width: f64, id: &str) -> Option<Element> {
+    let r = dot_radius(width);
+    let mut value = json!({
+        "t": "f", "id": id, "k": "ELLIPSE", "pen": "BALLPOINT", "c": color, "w": width, "f": color,
+        "p": [at[0], at[1], at[0] + r, at[1], at[0], at[1] + r]
+    });
+    value[PINS] = json!([4]);
+    value[PART] = json!(id);
+    value[AUTO] = json!(true);
+    serde_json::from_value(value).ok()
+}
+
+fn auto_dot(e: &Element) -> bool {
+    extra(e).and_then(|x| x.get(AUTO)).and_then(Value::as_bool) == Some(true)
+}
+
+/// A junction dot, automatic or placed by hand: a filled ellipse whose only pin is its center.
+fn dot(e: &Element) -> bool {
+    matches!(e, Element::Shape(s) if s.k == "ELLIPSE" && s.f.is_some())
+        && extra(e).and_then(|x| x.get(PINS)).and_then(Value::as_array) == Some(&vec![json!(4)])
+}
+
+/// Sets a junction dot wherever at least three connections meet (a wire ending on another one, three wire ends, two
+/// wires on a pin) and takes automatic dots away where that is no longer so. Crossing wires stay unconnected.
+pub fn tidy_junctions(elements: &mut Vec<Element>) {
+    let wires: Vec<([[f64; 2]; 2], i64, f64)> = elements
+        .iter()
+        .filter_map(|e| match (wire_ends(e), e) {
+            (Some(ends), Element::Shape(s)) => Some((ends, s.c, s.w)),
+            _ => None,
+        })
+        .collect();
+    let pins: Vec<[f64; 2]> = elements
+        .iter()
+        .filter(|e| !dot(e))
+        .flat_map(points_of)
+        .collect();
+    // (position, color, width)
+    let mut branches: Vec<([f64; 2], i64, f64)> = Vec::new();
+    let candidates = wires
+        .iter()
+        .flat_map(|w| w.0.map(|p| (p, w.1, w.2)))
+        .collect::<Vec<_>>();
+    // A pin in the middle of a wire branches off there, too.
+    let on_wires = pins.iter().filter_map(|&p| {
+        let wire = wires.iter().find(|w| inside(p, w.0))?;
+        Some((p, wire.1, wire.2))
+    });
+    let candidates: Vec<_> = candidates.into_iter().chain(on_wires).collect();
+    for (at, color, width) in candidates {
+        if branches.iter().any(|b| near(b.0, at)) {
+            continue;
+        }
+        let meeting: usize = wires
+            .iter()
+            .map(|w| {
+                if inside(at, w.0) {
+                    2
+                } else {
+                    w.0.iter().filter(|&&q| near(q, at)).count()
+                }
+            })
+            .sum::<usize>()
+            + pins.iter().filter(|&&p| near(p, at)).count();
+        if meeting >= 3 {
+            branches.push((at, color, width));
+        }
+    }
+    let center = |e: &Element| points_of(e).first().copied();
+    // Dots of another size (wire width changed, older versions) are set anew.
+    let fits = |e: &Element, width: f64| {
+        matches!(e, Element::Shape(s) if s.p.len() == 6
+        && ((s.p[2] - s.p[0]) - dot_radius(width)).abs() < 0.05)
+    };
+    elements.retain(|e| {
+        !auto_dot(e)
+            || center(e).is_some_and(|c| branches.iter().any(|b| near(b.0, c) && fits(e, b.2)))
+    });
+    let mut n = 0;
+    for (at, color, width) in branches {
+        if elements
+            .iter()
+            .any(|e| dot(e) && center(e).is_some_and(|c| near(c, at)))
+        {
+            continue;
+        }
+        let id = loop {
+            n += 1;
+            let id = format!("junction-{n}");
+            if elements.iter().all(|e| e.id() != Some(&id)) {
+                break id;
+            }
+        };
+        elements.extend(junction(at, color, width, &id));
+    }
+}
+
+/// For dragging a single wire between two others: the axis along which it must not move (0 = x, 1 = y), so that a
+/// middle stretch slides sideways and its neighbours only get longer or shorter.
+pub fn slide_axis(elements: &[Element], moving: &HashSet<String>) -> Option<usize> {
+    let mut chosen = elements
+        .iter()
+        .filter(|e| !dot(e) && e.id().is_some_and(|id| moving.contains(id)));
+    let wire = chosen.next()?;
+    if chosen.next().is_some() {
+        return None;
+    }
+    let ends = wire_ends(wire)?;
+    let shared = [1, 0]
+        .into_iter()
+        .find(|&k| (ends[0][k] - ends[1][k]).abs() < 0.5)?;
+    let held = ends.iter().all(|&at| {
+        elements
+            .iter()
+            .filter(|e| e.id() != wire.id())
+            .filter_map(wire_ends)
+            .any(|w| w.iter().any(|&q| near(q, at)) || inside(at, w))
+    });
+    // A level wire (shared y) moves up and down only, an upright one left and right only.
+    held.then_some(1 - shared)
+}
+
+/// A wire: a plain line that belongs to no component.
+fn wire_ends(e: &Element) -> Option<[[f64; 2]; 2]> {
+    let Element::Shape(s) = e else {
+        return None;
+    };
+    match s.p[..] {
+        [x0, y0, x1, y1] if s.k == "LINE" && part_of(e).is_none() => Some([[x0, y0], [x1, y1]]),
+        _ => None,
+    }
+}
+
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5
+}
+
+/// Strictly between the ends of an axis-parallel or slanted line.
+fn inside(point: [f64; 2], line: [[f64; 2]; 2]) -> bool {
+    let (dx, dy) = (line[1][0] - line[0][0], line[1][1] - line[0][1]);
+    let l2 = dx * dx + dy * dy;
+    if l2 < 1e-9 || near(point, line[0]) || near(point, line[1]) {
+        return false;
+    }
+    let t = ((point[0] - line[0][0]) * dx + (point[1] - line[0][1]) * dy) / l2;
+    let off = ((point[0] - line[0][0]) * dy - (point[1] - line[0][1]) * dx).abs() / l2.sqrt();
+    (0.0..=1.0).contains(&t) && off < 0.5
+}
+
+fn points_of(e: &Element) -> Vec<[f64; 2]> {
+    pin_points(e).as_chunks::<2>().0.to_vec()
+}
+
+/// Wires that end on a connection point or wire end of the elements `moving` (they come along).
+pub fn attached_wires(elements: &[Element], moving: &HashSet<String>) -> HashSet<String> {
+    let moved = |e: &Element| e.id().is_some_and(|id| moving.contains(id));
+    let points: Vec<[f64; 2]> = elements
+        .iter()
+        .filter(|e| moved(e))
+        .flat_map(|e| {
+            let mut points = points_of(e);
+            points.extend(wire_ends(e).into_iter().flatten());
+            points
+        })
+        .collect();
+    elements
+        .iter()
+        .filter(|e| !moved(e))
+        .filter(|e| {
+            dot(e)
+                && points_of(e)
+                    .iter()
+                    .any(|c| points.iter().any(|&p| near(*c, p)))
+                || wire_ends(e)
+                    .is_some_and(|ends| points.iter().any(|p| ends.iter().any(|&q| near(*p, q))))
+        })
+        .filter_map(|e| e.id().map(str::to_owned))
+        .collect()
+}
+
+/// Wires follow moved components (schematic mode): every wire that ended on a connection point which differs between
+/// `before` and `after` ends there again. Level and upright wires stay so: the neighbouring stretch gets longer or
+/// shorter, and where an end cannot give way (a pin, a branch) the wire gets a corner.
+pub fn follow(before: &[Element], after: &mut Vec<Element>) {
+    let now: HashMap<&str, usize> = after
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| e.id().map(|id| (id, i)))
+        .collect();
+    let mut moves: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    let mut changed: HashSet<usize> = HashSet::new();
+    for old in before {
+        let Some(&i) = old.id().and_then(|id| now.get(id)) else {
+            continue;
+        };
+        if after[i] == *old {
+            continue;
+        }
+        changed.insert(i);
+        moves.extend(
+            points_of(old)
+                .into_iter()
+                .zip(points_of(&after[i]))
+                .filter(|(a, b)| !near(*a, *b)),
+        );
+    }
+    let wires: Vec<usize> = (0..after.len())
+        .filter(|i| !changed.contains(i) && wire_ends(&after[*i]).is_some())
+        .collect();
+    // Pins that stay where they are and hold a wire.
+    let still: Vec<[f64; 2]> = after
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| !changed.contains(i) && !dot(e))
+        .flat_map(|(_, e)| points_of(e))
+        .collect();
+    // Moved wires take what hangs on them along; where something else holds an end, a link keeps the connection.
+    let mut links: Vec<(usize, [f64; 2], [f64; 2])> = Vec::new();
+    for old in before {
+        let Some(&i) = old.id().and_then(|id| now.get(id)) else {
+            continue;
+        };
+        let (true, Some(was), Some(is)) =
+            (changed.contains(&i), wire_ends(old), wire_ends(&after[i]))
+        else {
+            continue;
+        };
+        for (from, to) in was.into_iter().zip(is) {
+            if near(from, to) {
+                continue;
+            }
+            let held = still.iter().any(|&p| near(p, from))
+                || wires
+                    .iter()
+                    .filter_map(|&j| wire_ends(&after[j]))
+                    .any(|w| inside(from, w));
+            if held {
+                links.push((i, from, to));
+            } else {
+                moves.push((from, to));
+            }
+        }
+        // Branches onto the middle of the moved wire.
+        let shift = [is[0][0] - was[0][0], is[0][1] - was[0][1]];
+        for &j in &wires {
+            for q in wire_ends(&after[j]).into_iter().flatten() {
+                if inside(q, was) {
+                    moves.push((q, [q[0] + shift[0], q[1] + shift[1]]));
+                }
+            }
+        }
+    }
+    if moves.is_empty() && links.is_empty() {
+        return;
+    }
+    let target = |p: [f64; 2]| moves.iter().find(|(from, _)| near(*from, p)).map(|m| m.1);
+    // Plan on the original positions, so wires handled earlier do not hide connections of later ones.
+    let original: HashMap<usize, [[f64; 2]; 2]> = wires
+        .iter()
+        .filter_map(|&i| wire_ends(&after[i]).map(|e| (i, e)))
+        .collect();
+    let fixed_pins: Vec<[f64; 2]> = after
+        .iter()
+        .filter(|e| !dot(e))
+        .flat_map(points_of)
+        .collect();
+    let mut added: Vec<Element> = Vec::new();
+    let set = |e: &mut Element, ends: [[f64; 2]; 2]| {
+        if let Element::Shape(s) = e {
+            s.p = vec![ends[0][0], ends[0][1], ends[1][0], ends[1][1]];
+        }
+    };
+    for &i in &wires {
+        let start = original[&i];
+        let goals = [target(start[0]), target(start[1])];
+        if goals.iter().all(Option::is_none) {
+            continue;
+        }
+        let Some(mut ends) = wire_ends(&after[i]) else {
+            continue;
+        };
+        // 1 = level, 0 = upright, `None` = slanted: that one simply stretches.
+        let shared = [1, 0]
+            .into_iter()
+            .find(|&k| (start[0][k] - start[1][k]).abs() < 0.5);
+        let mut corner = None;
+        match (goals[0], goals[1]) {
+            (Some(a), Some(b)) => {
+                ends = [a, b];
+                if let Some(k) = shared.filter(|&k| (a[k] - b[k]).abs() > 0.5) {
+                    let mut bend = b;
+                    bend[k] = a[k];
+                    corner = Some(bend);
+                }
+            }
+            _ => {
+                let moved = usize::from(goals[0].is_none());
+                let Some(goal) = goals[moved] else {
+                    continue;
+                };
+                let other = 1 - moved;
+                let anchor = ends[other];
+                ends[moved] = goal;
+                if let Some(k) = shared.filter(|&k| (goal[k] - anchor[k]).abs() > 0.5) {
+                    // May the other end slide along? Only if nothing holds it there.
+                    let held = fixed_pins.iter().any(|p| near(*p, anchor))
+                        || wires.iter().filter(|&&j| j != i).any(|&j| {
+                            let w = original[&j];
+                            let meets = w.iter().any(|&q| near(q, anchor));
+                            // A neighbour has to run across, so sliding only changes its length.
+                            (meets && (w[0][1 - k] - w[1][1 - k]).abs() > 0.5)
+                                || inside(anchor, w)
+                                || w.iter().any(|&q| inside(q, start))
+                        });
+                    if held {
+                        let mut bend = goal;
+                        bend[k] = anchor[k];
+                        corner = Some(bend);
+                    } else {
+                        let mut slid = anchor;
+                        slid[k] = goal[k];
+                        ends[other] = slid;
+                        for &j in wires.iter().filter(|&&j| j != i) {
+                            if let Some(mut next) = wire_ends(&after[j]) {
+                                let mut touched = false;
+                                for q in &mut next {
+                                    if near(*q, anchor) {
+                                        *q = slid;
+                                        touched = true;
+                                    }
+                                }
+                                if touched {
+                                    set(&mut after[j], next);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        match corner {
+            Some(bend) => {
+                // Two stretches that meet at the corner.
+                set(&mut after[i], [ends[0], bend]);
+                let mut second = after[i].clone();
+                set(&mut second, [bend, ends[1]]);
+                let base = second.id().unwrap_or("w").to_owned();
+                let mut n = 1;
+                let mut id = format!("{base}-j{n}");
+                while after.iter().chain(&added).any(|e| e.id() == Some(&id)) {
+                    n += 1;
+                    id = format!("{base}-j{n}");
+                }
+                second.set_id(id);
+                added.push(second);
+            }
+            None => set(&mut after[i], ends),
+        }
+    }
+    for (i, from, to) in links {
+        let bend = [to[0], from[1]];
+        for (a, b) in [(from, bend), (bend, to)] {
+            if near(a, b) {
+                continue;
+            }
+            let mut link = after[i].clone();
+            set(&mut link, [a, b]);
+            let base = link.id().unwrap_or("w").to_owned();
+            let mut n = 1;
+            let mut id = format!("{base}-l{n}");
+            while after.iter().chain(&added).any(|e| e.id() == Some(&id)) {
+                n += 1;
+                id = format!("{base}-l{n}");
+            }
+            link.set_id(id);
+            added.push(link);
+        }
+    }
+    after.extend(added);
+    // Stretches that shrank to nothing disappear.
+    after.retain(|e| wire_ends(e).is_none_or(|ends| !near(ends[0], ends[1])));
+}
+
 /// Ink of the built-in symbols (ARGB, near black).
 const INK: i64 = 0xFF1A_1A1A_u32 as i32 as i64;
 const WIDTH: f64 = 1.4;
@@ -405,6 +914,177 @@ mod tests {
         for (a, b) in pins(&twice).iter().zip(pins(&elements)) {
             assert!((a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         }
+    }
+
+    fn wire(id: &str, a: [f64; 2], b: [f64; 2]) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "f", "id": id, "k": "LINE", "pen": "BALLPOINT", "c": 0, "w": 1.4, "p": [a[0], a[1], b[0], b[1]]
+        }))
+        .unwrap()
+    }
+
+    /// A hand-drawn stroke along the corners, with a little wobble.
+    fn stroke(corners: &[[f64; 2]]) -> Vec<f64> {
+        let mut p = Vec::new();
+        for w in corners.windows(2) {
+            for i in 0..=20 {
+                let t = i as f64 / 20.0;
+                let wobble = (t * 9.0).sin() * 1.2;
+                p.extend([
+                    w[0][0] + (w[1][0] - w[0][0]) * t + wobble,
+                    w[0][1] + (w[1][1] - w[0][1]) * t + wobble,
+                    1.0,
+                ]);
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn a_stroke_from_a_pin_becomes_a_right_angled_wire_and_writing_stays() {
+        let elements = [wire("a", [0.0, 0.0], [40.0, 0.0])];
+        let scene = Scene::of_shapes(&elements).with_grid(10.0);
+        let drawn = stroke(&[[43.0, 2.0], [121.0, 4.0], [118.0, 81.0]]);
+        let found = wire_from_stroke(&scene, &drawn, 8.0).expect("wire");
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found[0], [40.0, 0.0]);
+        for w in found.windows(2) {
+            assert!(w[0][0] == w[1][0] || w[0][1] == w[1][1], "{found:?}");
+        }
+        assert_eq!(found[2][1], 80.0, "loose end on the grid: {found:?}");
+        // Far from everything, slanted or too short: writing.
+        let away = stroke(&[[300.0, 300.0], [400.0, 300.0]]);
+        assert!(wire_from_stroke(&scene, &away, 8.0).is_none());
+        let slanted = stroke(&[[41.0, 0.0], [110.0, 70.0]]);
+        assert!(wire_from_stroke(&scene, &slanted, 8.0).is_none());
+        let short = stroke(&[[41.0, 0.0], [52.0, 0.0]]);
+        assert!(wire_from_stroke(&scene, &short, 8.0).is_none());
+    }
+
+    #[test]
+    fn a_wire_ending_on_a_wire_is_a_branch() {
+        let elements = [
+            wire("a", [0.0, 0.0], [200.0, 0.0]),
+            wire("b", [0.0, 100.0], [40.0, 100.0]),
+        ];
+        let scene = Scene::of_shapes(&elements);
+        let drawn = stroke(&[[41.0, 101.0], [99.0, 99.0], [101.0, 3.0]]);
+        let found = wire_from_stroke(&scene, &drawn, 8.0).expect("wire");
+        let end = found[found.len() - 1];
+        assert!(scene.on_body(end[0], end[1]), "{found:?}");
+        assert!(!scene.on_body(found[0][0], found[0][1]));
+    }
+
+    /// A component with one pin at the right end of its drawing.
+    fn lead(id: &str, a: [f64; 2], b: [f64; 2]) -> Element {
+        let mut e = wire(id, a, b);
+        let x = extra_mut(&mut e).unwrap();
+        x.insert(PINS.into(), serde_json::json!([1]));
+        x.insert(PART.into(), id.into());
+        e
+    }
+
+    fn lines(elements: &[Element]) -> Vec<[[f64; 2]; 2]> {
+        elements.iter().filter_map(wire_ends).collect()
+    }
+
+    fn moved(elements: &[Element], id: &str, dx: f64, dy: f64) -> Vec<Element> {
+        let shift = Transform {
+            dx,
+            dy,
+            ..Default::default()
+        };
+        let mut after: Vec<Element> = elements
+            .iter()
+            .map(|e| {
+                if e.id() == Some(id) {
+                    selection::transform(e, shift).unwrap()
+                } else {
+                    e.clone()
+                }
+            })
+            .collect();
+        follow(elements, &mut after);
+        after
+    }
+
+    #[test]
+    fn wires_follow_a_moved_component_and_stay_right_angled() {
+        // Component pin at (0, 0), then level to (50, 0), then down to (50, 80).
+        let elements = [
+            lead("part", [-30.0, 0.0], [0.0, 0.0]),
+            wire("h", [0.0, 0.0], [50.0, 0.0]),
+            wire("v", [50.0, 0.0], [50.0, 80.0]),
+        ];
+        let after = moved(&elements, "part", -10.0, 20.0);
+        assert_eq!(
+            lines(&after),
+            vec![[[-10.0, 20.0], [50.0, 20.0]], [[50.0, 20.0], [50.0, 80.0]]]
+        );
+        // Between two components the wire gets a corner; at the end that stays it keeps its direction.
+        let elements = [
+            lead("left", [-30.0, 0.0], [0.0, 0.0]),
+            wire("h", [0.0, 0.0], [50.0, 0.0]),
+            lead("right", [80.0, 0.0], [50.0, 0.0]),
+        ];
+        let after = moved(&elements, "left", 0.0, 30.0);
+        assert_eq!(
+            lines(&after),
+            vec![[[0.0, 30.0], [0.0, 0.0]], [[0.0, 0.0], [50.0, 0.0]]]
+        );
+        assert_eq!(
+            attached_wires(&elements, &HashSet::from(["left".to_owned()])),
+            HashSet::from(["h".to_owned()])
+        );
+    }
+
+    fn dots(elements: &[Element]) -> Vec<[f64; 2]> {
+        elements
+            .iter()
+            .filter(|e| dot(e))
+            .flat_map(points_of)
+            .collect()
+    }
+
+    #[test]
+    fn branches_get_a_dot_which_disappears_with_them() {
+        let mut elements = vec![
+            wire("top", [0.0, 0.0], [100.0, 0.0]),
+            wire("down", [50.0, 0.0], [50.0, 60.0]),
+            wire("cross", [20.0, -20.0], [20.0, 20.0]),
+            wire("corner", [100.0, 0.0], [100.0, 40.0]),
+            lead("part", [140.0, 20.0], [100.0, 20.0]),
+        ];
+        tidy_junctions(&mut elements);
+        let mut found = dots(&elements);
+        found.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        // The branch and the pin on the middle of a wire; no dot at the crossing or the corner.
+        assert_eq!(found, vec![[50.0, 0.0], [100.0, 20.0]]);
+        tidy_junctions(&mut elements);
+        assert_eq!(dots(&elements).len(), 2, "no doubles");
+        elements.retain(|e| e.id() != Some("down"));
+        tidy_junctions(&mut elements);
+        assert_eq!(dots(&elements), vec![[100.0, 20.0]]);
+    }
+
+    #[test]
+    fn dragging_the_middle_of_a_zigzag_stretches_its_neighbours() {
+        let elements = [
+            wire("a", [0.0, 0.0], [40.0, 0.0]),
+            wire("middle", [40.0, 0.0], [40.0, 60.0]),
+            wire("b", [40.0, 60.0], [90.0, 60.0]),
+        ];
+        let moving = HashSet::from(["middle".to_owned()]);
+        assert_eq!(slide_axis(&elements, &moving), Some(1), "sideways only");
+        let after = moved(&elements, "middle", 20.0, 0.0);
+        assert_eq!(
+            lines(&after),
+            vec![
+                [[0.0, 0.0], [60.0, 0.0]],
+                [[60.0, 0.0], [60.0, 60.0]],
+                [[60.0, 60.0], [90.0, 60.0]]
+            ]
+        );
     }
 
     #[test]
