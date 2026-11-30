@@ -100,6 +100,7 @@ pub mod sync_all;
 pub mod sync_decision;
 pub mod sync_plan;
 pub mod sync_state;
+pub mod tab_groups;
 pub mod task_clip;
 pub mod text;
 pub mod text_marker;

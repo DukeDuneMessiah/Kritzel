@@ -930,6 +930,14 @@ impl Library {
         (1..=p.len()).any(|i| self.info.archived_folders.contains(&p[..i].join("/")))
     }
 
+    /// Shows the library at `folder` ("" = top level), e.g. "Im Ordner zeigen" from a classic tab.
+    pub fn show_folder(&mut self, folder: &str) {
+        self.in_trash = false;
+        self.in_archive = !folder.is_empty() && self.is_arch(folder);
+        self.chip = Chip::All;
+        self.folder = folder.to_owned();
+    }
+
     /// Base color (0–7) a folder shows: its own, otherwise inherited; the default color for the top level.
     pub(crate) fn folder_base(&self, path: &str) -> usize {
         if path.is_empty() {

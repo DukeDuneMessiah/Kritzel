@@ -210,6 +210,9 @@ pub struct Settings {
     /// Open notebooks of the classic view as tabs, in their order (file paths, local to this device).
     #[serde(rename = "openTabs")]
     pub open_tabs: Vec<String>,
+    /// Groups of those tabs (`tab_groups`): name, color, collapsed and their tabs.
+    #[serde(rename = "tabGroups")]
+    pub tab_groups: Vec<crate::tab_groups::TabGroup>,
     #[serde(rename = "penSignal")]
     pub pen_signal: String,
     #[serde(rename = "penSwipeUp")]
@@ -404,6 +407,7 @@ impl Default for Settings {
             one_note_layout: true,
             system_frame: false,
             open_tabs: Vec::new(),
+            tab_groups: Vec::new(),
             pen_signal: "".into(),
             pen_swipe_up: "".into(),
             pen_swipe_down: "".into(),

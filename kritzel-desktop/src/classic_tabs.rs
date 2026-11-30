@@ -7,11 +7,17 @@
 //! storage location are kept but only shown while it is active. Switching tabs saves the left notebook in the
 //! background like the OneNote tabs (`App::poll_opening`).
 //!
-//! Speed: per frame one look-up per visible tab in the library list (title, color), nothing that grows with a
-//! notebook; the settings are written only when a tab is opened, closed or renamed.
+//! Tabs can be dragged to another place; dropped onto another tab they form a group (like Firefox). A group has a
+//! colored label before its tabs: tapping it collapses or expands the group, its menu renames, recolors, ungroups or
+//! closes all its tabs. Right-click on a tab or the empty strip also groups all tabs by folder. Ctrl+Tab and
+//! Ctrl+Shift+Tab switch tabs, Ctrl+W closes one. The rules are in the core (`tab_groups`), stored as `tabGroups`.
+//!
+//! Speed: per frame one look-up per visible tab in the library list (title, color) and a few comparisons per tab for
+//! the groups, nothing that grows with a notebook; the settings are written only when tabs or groups change.
 use super::*;
 use crate::notebook_tabs::{notebook_color, truncate};
 use crate::theme::AppMenu;
+use kritzel_core::tab_groups::{self, FolderDepth, TabGroup};
 
 const TAB_MAX: f32 = 220.0;
 const TAB_MIN: f32 = 110.0;
@@ -20,13 +26,39 @@ const MORE_W: f32 = 30.0;
 /// Space for the close button at the right end of a tab.
 const CLOSE_W: f32 = 26.0;
 
-/// What a click in the tab strip wants.
+/// What a click or a drop in the tab strip wants.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ClassicTabAction {
     Open(PathBuf),
     Close(PathBuf),
+    /// Several tabs at once (the others, those to the right, a group).
+    CloseMany(Vec<PathBuf>),
     /// `+`: to the library, to open or create a notebook.
     Library,
+    /// Dragged into the gap before `before` (`None` = after the last tab).
+    Move {
+        tab: PathBuf,
+        before: Option<PathBuf>,
+    },
+    /// Dropped onto another tab: both in one group.
+    GroupOnto {
+        tab: PathBuf,
+        onto: PathBuf,
+    },
+    NewGroup(PathBuf),
+    AddToGroup(PathBuf, String),
+    RemoveFromGroup(PathBuf),
+    /// Group label tapped: collapse or expand.
+    ToggleGroup(String),
+    RenameGroup(String, String),
+    ColorGroup(String, u32),
+    /// Keep the tabs, remove the group.
+    Ungroup(String),
+    CloseGroup(String),
+    GroupByFolder(FolderDepth),
+    UngroupAll,
+    /// The library at the notebook's folder.
+    ShowInFolder(PathBuf),
 }
 
 /// Which tabs fit into `room` points: all, or as many as fit with the active one always among them. Returns the
@@ -46,8 +78,43 @@ fn visible(count: usize, active: Option<usize>, room: f32) -> (Vec<usize>, f32) 
     {
         // The active tab always stays visible and takes the place of the last one.
         *shown.last_mut().expect("at least one slot") = active;
+        shown.sort_unstable();
     }
     (shown, TAB_MIN)
+}
+
+/// Where a dragged tab would land.
+#[derive(Clone, Debug, PartialEq)]
+enum TabDrop {
+    /// In the gap before this tab (`None` = after the last).
+    Before(Option<PathBuf>),
+    /// Onto this tab: a group.
+    Onto(PathBuf),
+}
+
+/// Element of the strip after the layout.
+enum Slot {
+    /// Label of group `index` (in the settings' groups).
+    Label(usize),
+    /// Tab `index` (in the visible tabs).
+    Tab(usize),
+}
+
+fn rgb(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+fn group_label(group: &TabGroup, members: usize) -> String {
+    let name = if group.name.trim().is_empty() {
+        crate::i18n::t("Gruppe").to_string()
+    } else {
+        group.name.clone()
+    };
+    if group.collapsed {
+        format!("{name} · {members}")
+    } else {
+        name
+    }
 }
 
 impl App {
@@ -81,11 +148,26 @@ impl App {
         }
     }
 
-    /// The file of a notebook was renamed.
+    /// The file of a notebook was renamed: its tab and its place in a group follow.
     pub(super) fn classic_tab_moved(&mut self, from: &Path, to: &Path) {
-        let from = from.to_string_lossy();
-        if let Some(tab) = self.cfg.settings.open_tabs.iter_mut().find(|t| **t == from) {
-            *tab = to.to_string_lossy().into_owned();
+        let (from, to) = (from.to_string_lossy(), to.to_string_lossy().into_owned());
+        let settings = &mut self.cfg.settings;
+        let mut changed = false;
+        for tab in settings
+            .open_tabs
+            .iter_mut()
+            .chain(
+                settings
+                    .tab_groups
+                    .iter_mut()
+                    .flat_map(|g| g.tabs.iter_mut()),
+            )
+            .filter(|t| **t == from)
+        {
+            *tab = to.clone();
+            changed = true;
+        }
+        if changed {
             self.save_classic_tabs();
         }
     }
@@ -100,7 +182,10 @@ impl App {
         }
     }
 
+    /// Writes the tabs (after making tabs and groups consistent).
     fn save_classic_tabs(&mut self) {
+        let settings = &mut self.cfg.settings;
+        tab_groups::normalize(&mut settings.open_tabs, &mut settings.tab_groups);
         if let Err(error) = self.cfg.save() {
             self.toast(error);
         }
@@ -118,32 +203,255 @@ impl App {
         }
     }
 
+    /// Closes tabs; if the active one is among them, like a browser the next remaining tab to the right takes over,
+    /// otherwise the one to the left, without any the library.
+    fn close_classic_tabs(&mut self, closing: &[PathBuf]) {
+        let tabs = self.classic_tab_paths();
+        let current = self.editor.as_ref().and_then(|ed| ed.path.clone());
+        for path in closing {
+            let text = path.to_string_lossy();
+            self.cfg.settings.open_tabs.retain(|t| *t != text);
+        }
+        self.save_classic_tabs();
+        let Some(current) = current.filter(|c| closing.contains(c)) else {
+            return;
+        };
+        let at = tabs.iter().position(|t| *t == current).unwrap_or(0);
+        let next = tabs[at..]
+            .iter()
+            .chain(tabs[..at].iter().rev())
+            .find(|t| !closing.contains(t))
+            .cloned();
+        match next {
+            Some(next) => self.open(&next),
+            None => self.close_editor(),
+        }
+    }
+
+    fn group_index(&self, id: &str) -> Option<usize> {
+        self.cfg.settings.tab_groups.iter().position(|g| g.id == id)
+    }
+
+    /// Name for a new group of these tabs: their common folder, if they share one.
+    fn group_name_for(&self, tabs: &[&Path]) -> String {
+        let folders: Vec<String> = tabs
+            .iter()
+            .filter_map(|t| self.lib.meta_of(t).map(|m| m.folder.clone()))
+            .collect();
+        match folders.first() {
+            Some(first) if !first.is_empty() && folders.iter().all(|f| f == first) => {
+                first.rsplit('/').next().unwrap_or(first).to_owned()
+            }
+            _ => String::new(),
+        }
+    }
+
     pub(super) fn apply_classic_tab_action(&mut self, action: ClassicTabAction) {
+        let index_of = |settings: &kritzel_core::settings::Settings, path: &Path| {
+            let text = path.to_string_lossy();
+            settings.open_tabs.iter().position(|t| *t == text)
+        };
+        let new_id = || format!("g{}", now_ms());
         match action {
             ClassicTabAction::Open(path) => self.open(&path),
             ClassicTabAction::Library => self.close_editor(),
-            ClassicTabAction::Close(path) => {
-                let tabs = self.classic_tab_paths();
-                let active = self.editor.as_ref().and_then(|ed| ed.path.as_deref()) == Some(&path);
-                self.classic_tab_forget(&path);
-                if !active {
+            ClassicTabAction::Close(path) => self.close_classic_tabs(&[path]),
+            ClassicTabAction::CloseMany(paths) => self.close_classic_tabs(&paths),
+            ClassicTabAction::Move { tab, before } => {
+                let settings = &mut self.cfg.settings;
+                let Some(from) = index_of(settings, &tab) else {
                     return;
+                };
+                let gap = before
+                    .and_then(|b| index_of(settings, &b))
+                    .unwrap_or(settings.open_tabs.len());
+                if tab_groups::move_tab(
+                    &mut settings.open_tabs,
+                    &mut settings.tab_groups,
+                    from,
+                    gap,
+                ) {
+                    self.save_classic_tabs();
                 }
-                // Like a browser: the neighbor to the right takes over, otherwise the one to the left; without
-                // any the library.
-                let at = tabs.iter().position(|t| *t == path).unwrap_or(0);
-                let next = tabs
-                    .get(at + 1)
-                    .or_else(|| at.checked_sub(1).and_then(|i| tabs.get(i)));
-                match next.cloned() {
-                    Some(next) => self.open(&next),
-                    None => self.close_editor(),
+            }
+            ClassicTabAction::GroupOnto { tab, onto } => {
+                let name = self.group_name_for(&[&tab, &onto]);
+                let settings = &mut self.cfg.settings;
+                let (Some(from), Some(target)) =
+                    (index_of(settings, &tab), index_of(settings, &onto))
+                else {
+                    return;
+                };
+                let color = tab_groups::next_color(&settings.tab_groups);
+                tab_groups::group_onto(
+                    &mut settings.open_tabs,
+                    &mut settings.tab_groups,
+                    from,
+                    target,
+                    &new_id(),
+                    &name,
+                    color,
+                );
+                self.save_classic_tabs();
+            }
+            ClassicTabAction::NewGroup(tab) => {
+                let name = self.group_name_for(&[&tab]);
+                let settings = &mut self.cfg.settings;
+                let color = tab_groups::next_color(&settings.tab_groups);
+                tab_groups::new_group(
+                    &mut settings.tab_groups,
+                    &tab.to_string_lossy(),
+                    &new_id(),
+                    &name,
+                    color,
+                );
+                self.save_classic_tabs();
+            }
+            ClassicTabAction::AddToGroup(tab, id) => {
+                if let Some(group) = self.group_index(&id) {
+                    let settings = &mut self.cfg.settings;
+                    tab_groups::add_to_group(
+                        &mut settings.open_tabs,
+                        &mut settings.tab_groups,
+                        &tab.to_string_lossy(),
+                        group,
+                    );
+                    self.save_classic_tabs();
                 }
+            }
+            ClassicTabAction::RemoveFromGroup(tab) => {
+                let settings = &mut self.cfg.settings;
+                tab_groups::remove_from_group(
+                    &mut settings.open_tabs,
+                    &mut settings.tab_groups,
+                    &tab.to_string_lossy(),
+                );
+                self.save_classic_tabs();
+            }
+            ClassicTabAction::ToggleGroup(id) => {
+                if let Some(group) = self.group_index(&id) {
+                    let collapsed = &mut self.cfg.settings.tab_groups[group].collapsed;
+                    *collapsed = !*collapsed;
+                    self.save_classic_tabs();
+                }
+            }
+            ClassicTabAction::RenameGroup(id, name) => {
+                if let Some(group) = self.group_index(&id) {
+                    self.cfg.settings.tab_groups[group].name = name.trim().to_owned();
+                    self.save_classic_tabs();
+                }
+            }
+            ClassicTabAction::ColorGroup(id, color) => {
+                if let Some(group) = self.group_index(&id) {
+                    self.cfg.settings.tab_groups[group].color = color;
+                    self.save_classic_tabs();
+                }
+            }
+            ClassicTabAction::Ungroup(id) => {
+                if let Some(group) = self.group_index(&id) {
+                    self.cfg.settings.tab_groups.remove(group);
+                    self.save_classic_tabs();
+                }
+            }
+            ClassicTabAction::CloseGroup(id) => {
+                if let Some(group) = self.group_index(&id) {
+                    let closing: Vec<PathBuf> = self.cfg.settings.tab_groups[group]
+                        .tabs
+                        .iter()
+                        .map(PathBuf::from)
+                        .collect();
+                    self.cfg.settings.tab_groups.remove(group);
+                    self.close_classic_tabs(&closing);
+                }
+            }
+            ClassicTabAction::GroupByFolder(depth) => {
+                let folders: std::collections::HashMap<String, String> = self
+                    .cfg
+                    .settings
+                    .open_tabs
+                    .iter()
+                    .filter_map(|t| {
+                        let meta = self.lib.meta_of(Path::new(t))?;
+                        Some((t.clone(), meta.folder.clone()))
+                    })
+                    .collect();
+                let colors: std::collections::HashMap<String, u32> = folders
+                    .values()
+                    .flat_map(|f| {
+                        let top = f.split('/').next().unwrap_or(f).to_owned();
+                        [f.clone(), top]
+                    })
+                    .map(|f| {
+                        let color = kritzel_core::folders::BASE_RGB[self.lib.folder_base(&f)];
+                        (f, color)
+                    })
+                    .collect();
+                let settings = &mut self.cfg.settings;
+                tab_groups::group_by_folder(
+                    &mut settings.open_tabs,
+                    &mut settings.tab_groups,
+                    depth,
+                    |t| folders.get(t).cloned(),
+                    |f| {
+                        colors
+                            .get(f)
+                            .copied()
+                            .unwrap_or(kritzel_core::folders::BASE_RGB[0])
+                    },
+                );
+                self.save_classic_tabs();
+            }
+            ClassicTabAction::UngroupAll => {
+                self.cfg.settings.tab_groups.clear();
+                self.save_classic_tabs();
+            }
+            ClassicTabAction::ShowInFolder(path) => {
+                let folder = self
+                    .lib
+                    .meta_of(&path)
+                    .map(|m| m.folder.clone())
+                    .unwrap_or_default();
+                self.close_editor();
+                self.lib.show_folder(&folder);
             }
         }
     }
 
-    /// Draws the tab strip into `rect` (between logo and window buttons).
+    /// Ctrl+Tab / Ctrl+Shift+Tab switch to the next / previous tab (round), Ctrl+W closes the current one, like a
+    /// browser.
+    fn classic_tab_keys(
+        &self,
+        ui: &egui::Ui,
+        tabs: &[PathBuf],
+        active: Option<usize>,
+    ) -> Option<ClassicTabAction> {
+        let active = active?;
+        let n = tabs.len();
+        let (back, forward, close) = ui.input_mut(|i| {
+            let back = i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::Tab,
+            );
+            let forward = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Tab);
+            let close = i.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
+            (back, forward, close)
+        });
+        if close {
+            Some(ClassicTabAction::Close(tabs[active].clone()))
+        } else if (back || forward) && n > 1 {
+            let next = if forward {
+                (active + 1) % n
+            } else {
+                (active + n - 1) % n
+            };
+            Some(ClassicTabAction::Open(tabs[next].clone()))
+        } else {
+            None
+        }
+    }
+
+    /// Draws the tab strip into `rect` (between logo and window buttons): group labels, tabs (drag to move, drop on
+    /// a tab to group), the menu of tabs that do not fit and `+`.
     pub(super) fn classic_tab_strip(
         &mut self,
         ui: &mut egui::Ui,
@@ -151,91 +459,336 @@ impl App {
         th: &Theme,
     ) -> Option<ClassicTabAction> {
         let tabs = self.classic_tab_paths();
+        let groups = self.cfg.settings.tab_groups.clone();
         let current = self.editor.as_ref().and_then(|ed| ed.path.clone());
         let active = current
             .as_ref()
             .and_then(|c| tabs.iter().position(|t| t == c));
-        let (shown, tab_w) = visible(tabs.len(), active, rect.width());
-        let mut act = None;
+        let mut act = self.classic_tab_keys(ui, &tabs, active);
+        let group_of = |i: usize| tab_groups::group_of(&groups, &tabs[i].to_string_lossy());
+        // Empty part of the strip: right-click for grouping all tabs. Registered first, so the tabs win their clicks;
+        // it only takes clicks, so dragging there still moves the window.
+        let background = ui.interact(
+            rect,
+            ui.scope_id().with("classic_tab_bg"),
+            egui::Sense::click(),
+        );
+        // Layout: a label before the first tab of each group, collapsed groups hide their tabs (not the active one).
+        let label_w = |g: usize, members: usize| {
+            ui.painter()
+                .layout_no_wrap(
+                    group_label(&groups[g], members),
+                    font(12.0, W::Semi),
+                    th.ink,
+                )
+                .size()
+                .x
+                .min(140.0)
+                + 30.0
+        };
+        let members = |g: usize| (0..tabs.len()).filter(|&i| group_of(i) == Some(g)).count();
+        let mut labels = Vec::new();
+        let mut candidates = Vec::new();
+        for i in 0..tabs.len() {
+            let g = group_of(i);
+            if let Some(g) = g
+                && !labels.iter().any(|(l, _)| *l == g)
+            {
+                labels.push((g, i));
+            }
+            if g.is_none_or(|g| !groups[g].collapsed) || Some(i) == active {
+                candidates.push(i);
+            }
+        }
+        let labels_w: f32 = labels
+            .iter()
+            .map(|(g, _)| label_w(*g, members(*g)) + 4.0)
+            .sum();
+        let active_candidate = active.and_then(|a| candidates.iter().position(|c| *c == a));
+        let (shown, tab_w) = visible(candidates.len(), active_candidate, rect.width() - labels_w);
+        let shown: Vec<usize> = shown.into_iter().map(|c| candidates[c]).collect();
         let top = rect.top() + 6.0;
         let mut x = rect.left() + 4.0;
-        for &index in &shown {
-            let path = &tabs[index];
-            let on = Some(index) == active;
-            // Title and color: of the open notebook directly, of the others from the library list.
-            let (title, color) = match (&self.editor, self.lib.meta_of(path)) {
-                (Some(ed), _) if on => (ed.file.meta.title.clone(), notebook_color(&ed.file.meta)),
-                (_, Some(meta)) => (meta.title.clone(), notebook_color(meta)),
-                _ => (
-                    path.file_stem()
-                        .map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
-                    th.muted,
-                ),
-            };
-            let r = Rect::from_min_max(pos2(x, top), pos2(x + tab_w - 2.0, rect.bottom()));
-            let id = ui.scope_id().with(("classic_tab", index));
-            let response = ui
-                .interact(r, id, egui::Sense::click())
-                .on_hover_text(title.clone());
-            let close_r = Rect::from_center_size(
-                pos2(r.right() - CLOSE_W / 2.0 - 2.0, r.center().y),
-                vec2(22.0, 22.0),
-            );
-            let close = ui.interact(close_r, id.with("close"), egui::Sense::click());
-            let hot = response.hovered() || close.hovered();
-            // Active tab like the system's tabs: rounded on top, in the color of the area below.
-            if on {
-                ui.painter().rect_filled(
-                    r,
-                    CornerRadius {
-                        nw: 8,
-                        ne: 8,
-                        sw: 0,
-                        se: 0,
-                    },
-                    th.bg,
-                );
-            } else if hot {
-                ui.painter().rect_filled(
-                    r.shrink2(vec2(0.0, 2.0)),
-                    CornerRadius::same(8),
-                    th.hover(),
-                );
+        let mut slots: Vec<(Slot, Rect)> = Vec::new();
+        for i in 0..tabs.len() {
+            if let Some(&(g, _)) = labels.iter().find(|(_, first)| *first == i) {
+                let w = label_w(g, members(g));
+                slots.push((
+                    Slot::Label(g),
+                    Rect::from_min_max(
+                        pos2(x + 2.0, top + 3.0),
+                        pos2(x + 2.0 + w, rect.bottom() - 3.0),
+                    ),
+                ));
+                x += w + 4.0;
             }
-            let cy = r.center().y;
-            ui.painter()
-                .circle_filled(pos2(r.left() + 14.0, cy), 4.0, color);
-            let (text, _) = truncate(ui, &title, r.width() - 24.0 - CLOSE_W - 6.0, 12.5);
-            ui.painter().text(
-                pos2(r.left() + 24.0, cy),
+            if shown.contains(&i) {
+                slots.push((
+                    Slot::Tab(i),
+                    Rect::from_min_max(pos2(x, top), pos2(x + tab_w - 2.0, rect.bottom())),
+                ));
+                x += tab_w;
+            }
+        }
+        // Dragging a tab: where it would land (gap marker, or the tab it would group with).
+        let pointer = ui.ctx().pointer_latest_pos();
+        let tab_rects: Vec<(usize, Rect)> = slots
+            .iter()
+            .filter_map(|(s, r)| match s {
+                Slot::Tab(i) => Some((*i, *r)),
+                Slot::Label(_) => None,
+            })
+            .collect();
+        let drop_at = |from: usize, p: egui::Pos2| -> Option<TabDrop> {
+            if let Some(&(target, r)) = tab_rects
+                .iter()
+                .find(|(i, r)| *i != from && r.expand2(vec2(0.0, 8.0)).contains(p))
+                && (p.x - r.center().x).abs() < r.width() * 0.22
+            {
+                return Some(TabDrop::Onto(tabs[target].clone()));
+            }
+            let rects: Vec<Rect> = tab_rects.iter().map(|(_, r)| *r).collect();
+            let (gap, _) =
+                crate::drag_order::drop_in_line(&rects, rect.expand2(vec2(40.0, 16.0)), p, false)?;
+            let from_slot = tab_rects.iter().position(|(i, _)| *i == from)?;
+            crate::drag_order::moved_to(from_slot, gap)?;
+            Some(TabDrop::Before(
+                tab_rects.get(gap).map(|(i, _)| tabs[*i].clone()),
+            ))
+        };
+        let mut dragging = None;
+        for (slot, r) in &slots {
+            match slot {
+                Slot::Label(g) => {
+                    let group = &groups[*g];
+                    let id = ui.scope_id().with(("classic_tab_group", &group.id));
+                    let count = members(*g);
+                    let response =
+                        ui.interact(*r, id, egui::Sense::click())
+                            .on_hover_text(crate::i18n::t(if group.collapsed {
+                                "Gruppe aufklappen"
+                            } else {
+                                "Gruppe zuklappen"
+                            }));
+                    let color = rgb(group.color);
+                    ui.painter().rect_filled(
+                        *r,
+                        CornerRadius::same(7),
+                        color.gamma_multiply(if response.hovered() { 0.34 } else { 0.22 }),
+                    );
+                    ui.painter()
+                        .circle_filled(pos2(r.left() + 11.0, r.center().y), 4.0, color);
+                    let (text, _) =
+                        truncate(ui, &group_label(group, count), r.width() - 26.0, 12.0);
+                    ui.painter().text(
+                        pos2(r.left() + 20.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        text,
+                        font(12.0, W::Semi),
+                        th.ink,
+                    );
+                    if response.clicked() {
+                        act = Some(ClassicTabAction::ToggleGroup(group.id.clone()));
+                    }
+                    if let Some(a) = self.classic_group_menu(&response, group, id) {
+                        act = Some(a);
+                    }
+                }
+                Slot::Tab(index) => {
+                    let index = *index;
+                    let path = &tabs[index];
+                    let on = Some(index) == active;
+                    // Title and color: of the open notebook directly, of the others from the library list.
+                    let (title, color) = match (&self.editor, self.lib.meta_of(path)) {
+                        (Some(ed), _) if on => {
+                            (ed.file.meta.title.clone(), notebook_color(&ed.file.meta))
+                        }
+                        (_, Some(meta)) => (meta.title.clone(), notebook_color(meta)),
+                        _ => (
+                            path.file_stem()
+                                .map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
+                            th.muted,
+                        ),
+                    };
+                    let r = *r;
+                    let id = ui.scope_id().with(("classic_tab", path));
+                    let response = ui
+                        .interact(r, id, egui::Sense::click_and_drag())
+                        .on_hover_text(title.clone());
+                    let close_r = Rect::from_center_size(
+                        pos2(r.right() - CLOSE_W / 2.0 - 2.0, r.center().y),
+                        vec2(22.0, 22.0),
+                    );
+                    let close = ui.interact(close_r, id.with("close"), egui::Sense::click());
+                    let hot = response.hovered() || close.hovered();
+                    let dragged = response.dragged();
+                    if dragged {
+                        dragging = Some((index, title.clone(), color));
+                    }
+                    // Active tab like the system's tabs: rounded on top, in the color of the area below.
+                    if on {
+                        ui.painter().rect_filled(
+                            r,
+                            CornerRadius {
+                                nw: 8,
+                                ne: 8,
+                                sw: 0,
+                                se: 0,
+                            },
+                            th.bg,
+                        );
+                    } else if hot {
+                        ui.painter().rect_filled(
+                            r.shrink2(vec2(0.0, 2.0)),
+                            CornerRadius::same(8),
+                            th.hover(),
+                        );
+                    }
+                    let fade = if dragged { 0.35 } else { 1.0 };
+                    let cy = r.center().y;
+                    ui.painter().circle_filled(
+                        pos2(r.left() + 14.0, cy),
+                        4.0,
+                        color.gamma_multiply(fade),
+                    );
+                    let (text, _) = truncate(ui, &title, r.width() - 24.0 - CLOSE_W - 6.0, 12.5);
+                    ui.painter().text(
+                        pos2(r.left() + 24.0, cy),
+                        Align2::LEFT_CENTER,
+                        text,
+                        font(12.5, if on { W::Semi } else { W::Medium }),
+                        (if on { th.ink } else { th.muted }).gamma_multiply(fade),
+                    );
+                    // Tabs of a group: a line in its color along the bottom.
+                    if let Some(g) = group_of(index) {
+                        ui.painter().rect_filled(
+                            Rect::from_min_max(
+                                pos2(r.left() + 6.0, r.bottom() - 3.0),
+                                pos2(r.right() - 6.0, r.bottom() - 1.0),
+                            ),
+                            CornerRadius::same(1),
+                            rgb(groups[g].color),
+                        );
+                    }
+                    // The cross on the active tab and under the pointer, like in a browser.
+                    if (on || hot) && !dragged {
+                        if close.hovered() {
+                            ui.painter()
+                                .rect_filled(close_r, CornerRadius::same(5), th.hover());
+                        }
+                        let c = close_r.center();
+                        let s = 4.5;
+                        let stroke = Stroke::new(1.3, if on { th.ink } else { th.muted });
+                        ui.painter()
+                            .line_segment([pos2(c.x - s, c.y - s), pos2(c.x + s, c.y + s)], stroke);
+                        ui.painter()
+                            .line_segment([pos2(c.x - s, c.y + s), pos2(c.x + s, c.y - s)], stroke);
+                    }
+                    if response.drag_stopped()
+                        && let Some(p) = pointer
+                        && let Some(drop) = drop_at(index, p)
+                    {
+                        act = Some(match drop {
+                            TabDrop::Before(before) => ClassicTabAction::Move {
+                                tab: path.clone(),
+                                before,
+                            },
+                            TabDrop::Onto(onto) => ClassicTabAction::GroupOnto {
+                                tab: path.clone(),
+                                onto,
+                            },
+                        });
+                    } else if close.clicked() || response.middle_clicked() {
+                        act = Some(ClassicTabAction::Close(path.clone()));
+                    } else if response.clicked() && !on {
+                        act = Some(ClassicTabAction::Open(path.clone()));
+                    }
+                    if let Some(a) = self.classic_tab_menu(&response, &tabs, index, &groups) {
+                        act = Some(a);
+                    }
+                }
+            }
+        }
+        // The dragged tab hangs at the pointer; a bar marks the gap, a frame the tab it would group with.
+        if let (Some((index, title, color)), Some(p)) = (dragging, pointer) {
+            match drop_at(index, p) {
+                Some(TabDrop::Before(before)) => {
+                    let marker = match before.and_then(|b| {
+                        tab_rects
+                            .iter()
+                            .find(|(i, _)| tabs[*i] == b)
+                            .map(|(_, r)| *r)
+                    }) {
+                        Some(r) => r.left() - 1.0,
+                        None => tab_rects
+                            .last()
+                            .map_or(rect.left(), |(_, r)| r.right() + 1.0),
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_center_size(
+                            pos2(marker, rect.center().y + 3.0),
+                            vec2(3.0, rect.height() - 14.0),
+                        ),
+                        CornerRadius::same(2),
+                        th.acc,
+                    );
+                }
+                Some(TabDrop::Onto(onto)) => {
+                    if let Some((_, r)) = tab_rects.iter().find(|(i, _)| tabs[*i] == onto) {
+                        ui.painter().rect_stroke(
+                            r.shrink(1.0),
+                            CornerRadius::same(8),
+                            Stroke::new(2.0, th.acc),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                None => {}
+            }
+            let grouping = matches!(drop_at(index, p), Some(TabDrop::Onto(_)));
+            // A small chip hanging below-right of the pointer, so the gap or the target tab stays visible; over a tab
+            // it says that releasing makes a group.
+            let label = if grouping {
+                format!("{title} · {}", crate::i18n::t("Gruppe bilden"))
+            } else {
+                title.clone()
+            };
+            let text_w = ui
+                .painter()
+                .layout_no_wrap(label.clone(), font(12.5, W::Medium), th.ink)
+                .size()
+                .x;
+            let ghost =
+                Rect::from_min_size(p + vec2(12.0, 10.0), vec2((text_w + 34.0).min(260.0), 28.0));
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                ui.scope_id().with("classic_tab_ghost"),
+            ));
+            painter.rect_filled(
+                ghost.translate(vec2(0.0, 2.0)),
+                CornerRadius::same(8),
+                Color32::from_black_alpha(40),
+            );
+            painter.rect_filled(ghost, CornerRadius::same(8), th.surface);
+            painter.rect_stroke(
+                ghost,
+                CornerRadius::same(8),
+                Stroke::new(1.0, th.line2),
+                egui::StrokeKind::Inside,
+            );
+            painter.circle_filled(pos2(ghost.left() + 14.0, ghost.center().y), 4.0, color);
+            let (text, _) = truncate(ui, &label, ghost.width() - 30.0, 12.5);
+            painter.text(
+                pos2(ghost.left() + 24.0, ghost.center().y),
                 Align2::LEFT_CENTER,
                 text,
-                font(12.5, if on { W::Semi } else { W::Medium }),
-                if on { th.ink } else { th.muted },
+                font(12.5, W::Medium),
+                th.ink,
             );
-            // The cross on the active tab and under the pointer, like in a browser.
-            if on || hot {
-                if close.hovered() {
-                    ui.painter()
-                        .rect_filled(close_r, CornerRadius::same(5), th.hover());
-                }
-                let c = close_r.center();
-                let s = 4.5;
-                let stroke = Stroke::new(1.3, if on { th.ink } else { th.muted });
-                ui.painter()
-                    .line_segment([pos2(c.x - s, c.y - s), pos2(c.x + s, c.y + s)], stroke);
-                ui.painter()
-                    .line_segment([pos2(c.x - s, c.y + s), pos2(c.x + s, c.y - s)], stroke);
-            }
-            if close.clicked() || response.middle_clicked() {
-                act = Some(ClassicTabAction::Close(path.clone()));
-            } else if response.clicked() && !on {
-                act = Some(ClassicTabAction::Open(path.clone()));
-            }
-            x += tab_w;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
-        // The rest in a menu, if not all fit.
-        if shown.len() < tabs.len() {
+        // The rest in a menu, if not all fit (tabs of a collapsed group come back with its label).
+        if shown.len() < candidates.len() {
             let r =
                 Rect::from_center_size(pos2(x + MORE_W / 2.0, rect.center().y), vec2(26.0, 26.0));
             let response = ui
@@ -252,10 +805,11 @@ impl App {
             self.icons
                 .paint(ui.painter(), r.center(), 13.0, "r_chev", th.muted);
             egui::Popup::menu(&response).app_menu().show(|ui| {
-                for (index, path) in tabs.iter().enumerate() {
+                for &index in &candidates {
                     if shown.contains(&index) {
                         continue;
                     }
+                    let path = &tabs[index];
                     let title = self
                         .lib
                         .title_of(path)
@@ -264,7 +818,12 @@ impl App {
                             path.file_stem()
                                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
                         });
-                    if ui.button(crate::i18n::trs(title)).clicked() {
+                    // Tabs of a group show its name in front.
+                    let label = match group_of(index) {
+                        Some(g) => format!("{} › {title}", group_label(&groups[g], 0)),
+                        None => title,
+                    };
+                    if ui.button(crate::i18n::trs(label)).clicked() {
                         act = Some(ClassicTabAction::Open(path.clone()));
                         ui.close();
                     }
@@ -290,8 +849,211 @@ impl App {
         if response.clicked() {
             act = Some(ClassicTabAction::Library);
         }
+        egui::Popup::context_menu(&background)
+            .app_menu()
+            .show(|ui| {
+                if let Some(a) = grouping_items(ui, !groups.is_empty()) {
+                    act = Some(a);
+                }
+            });
         act
     }
+
+    /// Right-click menu of a tab: closing, groups, grouping by folder, showing its folder.
+    fn classic_tab_menu(
+        &self,
+        response: &egui::Response,
+        tabs: &[PathBuf],
+        index: usize,
+        groups: &[TabGroup],
+    ) -> Option<ClassicTabAction> {
+        let mut act = None;
+        let path = &tabs[index];
+        let own = tab_groups::group_of(groups, &path.to_string_lossy());
+        egui::Popup::context_menu(response).app_menu().show(|ui| {
+            let mut item =
+                |ui: &mut egui::Ui, label: &str, enabled: bool, action: ClassicTabAction| {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new(crate::i18n::tx(label)))
+                        .clicked()
+                    {
+                        act = Some(action);
+                        ui.close();
+                    }
+                };
+            item(
+                ui,
+                "Tab schliessen",
+                true,
+                ClassicTabAction::Close(path.clone()),
+            );
+            let others: Vec<PathBuf> = tabs.iter().filter(|t| *t != path).cloned().collect();
+            item(
+                ui,
+                "Andere Tabs schliessen",
+                !others.is_empty(),
+                ClassicTabAction::CloseMany(others),
+            );
+            let right: Vec<PathBuf> = tabs[index + 1..].to_vec();
+            item(
+                ui,
+                "Tabs rechts schliessen",
+                !right.is_empty(),
+                ClassicTabAction::CloseMany(right),
+            );
+            ui.separator();
+            match own {
+                Some(_) => item(
+                    ui,
+                    "Aus der Gruppe nehmen",
+                    true,
+                    ClassicTabAction::RemoveFromGroup(path.clone()),
+                ),
+                None => item(
+                    ui,
+                    "Neue Gruppe mit diesem Tab",
+                    true,
+                    ClassicTabAction::NewGroup(path.clone()),
+                ),
+            }
+            let targets: Vec<&TabGroup> = groups
+                .iter()
+                .enumerate()
+                .filter(|(g, _)| Some(*g) != own)
+                .map(|(_, g)| g)
+                .collect();
+            if !targets.is_empty() {
+                ui.menu_button(crate::i18n::t("Zur Gruppe hinzufügen"), |ui| {
+                    for group in targets {
+                        if ui.button(group_label(group, 0)).clicked() {
+                            act =
+                                Some(ClassicTabAction::AddToGroup(path.clone(), group.id.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            if let Some(a) = grouping_items(ui, !groups.is_empty()) {
+                act = Some(a);
+            }
+            ui.separator();
+            if ui.button(crate::i18n::t("Im Ordner zeigen")).clicked() {
+                act = Some(ClassicTabAction::ShowInFolder(path.clone()));
+                ui.close();
+            }
+        });
+        act
+    }
+
+    /// Right-click menu of a group label: name, color, collapse, ungroup, close all its tabs.
+    fn classic_group_menu(
+        &self,
+        response: &egui::Response,
+        group: &TabGroup,
+        id: egui::Id,
+    ) -> Option<ClassicTabAction> {
+        let mut act = None;
+        egui::Popup::context_menu(response).app_menu().show(|ui| {
+            ui.set_min_width(220.0);
+            // The name is edited in a draft and taken over with Enter or when leaving the field.
+            let draft_id = id.with("name");
+            let mut name = ui.data_mut(|d| {
+                d.get_temp_mut_or_insert_with(draft_id, || group.name.clone())
+                    .clone()
+            });
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .hint_text(crate::i18n::t("Name der Gruppe"))
+                    .desired_width(f32::INFINITY),
+            );
+            ui.data_mut(|d| d.insert_temp(draft_id, name.clone()));
+            if field.lost_focus() && name.trim() != group.name {
+                act = Some(ClassicTabAction::RenameGroup(
+                    group.id.clone(),
+                    name.clone(),
+                ));
+                ui.data_mut(|d| d.remove::<String>(draft_id));
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for color in tab_groups::COLORS {
+                    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                    if group.color == color {
+                        ui.painter().circle_stroke(
+                            r.center(),
+                            11.0,
+                            Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                        );
+                    }
+                    ui.painter().circle_filled(r.center(), 8.0, rgb(color));
+                    if resp.clicked() {
+                        act = Some(ClassicTabAction::ColorGroup(group.id.clone(), color));
+                    }
+                }
+            });
+            ui.separator();
+            let toggle = if group.collapsed {
+                "Gruppe aufklappen"
+            } else {
+                "Gruppe zuklappen"
+            };
+            if ui.button(crate::i18n::tx(toggle)).clicked() {
+                act = Some(ClassicTabAction::ToggleGroup(group.id.clone()));
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("Gruppierung aufheben")).clicked() {
+                act = Some(ClassicTabAction::Ungroup(group.id.clone()));
+                ui.close();
+            }
+            if ui
+                .button(crate::i18n::t("Gruppe schliessen"))
+                .on_hover_text(crate::i18n::t("Schliesst alle Tabs der Gruppe"))
+                .clicked()
+            {
+                act = Some(ClassicTabAction::CloseGroup(group.id.clone()));
+                ui.close();
+            }
+        });
+        act
+    }
+}
+
+/// "Nach Ordner gruppieren" (top folder or exact folder) and "Alle Gruppen aufheben", in the tab menu and the
+/// strip's menu.
+fn grouping_items(ui: &mut egui::Ui, any_groups: bool) -> Option<ClassicTabAction> {
+    let mut act = None;
+    ui.menu_button(crate::i18n::t("Nach Ordner gruppieren"), |ui| {
+        if ui
+            .button(crate::i18n::t("Nach oberstem Ordner"))
+            .on_hover_text(crate::i18n::t(
+                "Mathe/Analysis und Mathe/Algebra kommen zusammen in Mathe",
+            ))
+            .clicked()
+        {
+            act = Some(ClassicTabAction::GroupByFolder(FolderDepth::Top));
+            ui.close();
+        }
+        if ui
+            .button(crate::i18n::t("Nach genauem Ordner"))
+            .on_hover_text(crate::i18n::t("Jeder Unterordner wird eine eigene Gruppe"))
+            .clicked()
+        {
+            act = Some(ClassicTabAction::GroupByFolder(FolderDepth::Exact));
+            ui.close();
+        }
+    });
+    if ui
+        .add_enabled(
+            any_groups,
+            egui::Button::new(crate::i18n::t("Alle Gruppen aufheben")),
+        )
+        .clicked()
+    {
+        act = Some(ClassicTabAction::UngroupAll);
+        ui.close();
+    }
+    act
 }
 
 #[cfg(test)]
@@ -311,6 +1073,7 @@ mod tests {
                 let file = kritzel_core::notebook_new::create(
                     &kritzel_core::notebook_new::NewNotebook {
                         title: &format!("Blatt {n}"),
+                        folder: ["Mathe/Analysis", "Physik", "Mathe/Algebra", ""][n as usize - 1],
                         ..Default::default()
                     },
                     &format!("nb{n}"),
@@ -377,6 +1140,222 @@ mod tests {
             vec![paths[3].to_string_lossy().into_owned()]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn tab_lines(app: &App) -> Vec<String> {
+        app.classic_tab_paths()
+            .iter()
+            .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn group_lines(app: &App) -> Vec<(String, Vec<String>)> {
+        app.cfg
+            .settings
+            .tab_groups
+            .iter()
+            .map(|g| {
+                let tabs = g
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        Path::new(t)
+                            .file_stem()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect();
+                (g.name.clone(), tabs)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn dragging_moves_tabs_dropping_onto_one_groups_and_a_group_closes_at_once() {
+        let (mut app, root, paths) = classic_app("drag-groups");
+        for path in &paths {
+            app.open_wait(path);
+        }
+        assert_eq!(tab_lines(&app), ["nb1", "nb2", "nb3", "nb4"]);
+        // Dropped between: it stays at the new place.
+        app.apply_classic_tab_action(ClassicTabAction::Move {
+            tab: paths[3].clone(),
+            before: Some(paths[0].clone()),
+        });
+        assert_eq!(tab_lines(&app), ["nb4", "nb1", "nb2", "nb3"]);
+        app.apply_classic_tab_action(ClassicTabAction::Move {
+            tab: paths[3].clone(),
+            before: None,
+        });
+        assert_eq!(tab_lines(&app), ["nb1", "nb2", "nb3", "nb4"]);
+        // Dropped onto a tab: a group, named after the folder both share (Analysis and Algebra share none).
+        app.apply_classic_tab_action(ClassicTabAction::GroupOnto {
+            tab: paths[2].clone(),
+            onto: paths[0].clone(),
+        });
+        assert_eq!(tab_lines(&app), ["nb1", "nb3", "nb2", "nb4"]);
+        assert_eq!(
+            group_lines(&app),
+            [(String::new(), vec!["nb1".into(), "nb3".into()])]
+        );
+        // Collapse and rename; the active tab stays open meanwhile.
+        let id = app.cfg.settings.tab_groups[0].id.clone();
+        app.apply_classic_tab_action(ClassicTabAction::ToggleGroup(id.clone()));
+        app.apply_classic_tab_action(ClassicTabAction::RenameGroup(id.clone(), " Mathe ".into()));
+        assert!(app.cfg.settings.tab_groups[0].collapsed);
+        assert_eq!(app.cfg.settings.tab_groups[0].name, "Mathe");
+        // Groups survive a restart (stored in the settings).
+        let saved = crate::Config::from_json(app.cfg.json()).settings;
+        assert_eq!(saved.tab_groups, app.cfg.settings.tab_groups);
+        // Closing the group closes both its tabs; the open notebook (nb4) stays.
+        assert_eq!(open_path(&app).as_ref(), Some(&paths[3]));
+        app.apply_classic_tab_action(ClassicTabAction::CloseGroup(id));
+        assert_eq!(tab_lines(&app), ["nb2", "nb4"]);
+        assert!(app.cfg.settings.tab_groups.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tabs_group_by_their_top_or_exact_folder_and_close_others_or_to_the_right() {
+        let (mut app, root, paths) = classic_app("by-folder");
+        for path in &paths {
+            app.open_wait(path);
+        }
+        app.lib.scan();
+        app.apply_classic_tab_action(ClassicTabAction::GroupByFolder(FolderDepth::Top));
+        assert_eq!(tab_lines(&app), ["nb1", "nb3", "nb2", "nb4"]);
+        assert_eq!(
+            group_lines(&app),
+            [
+                ("Mathe".into(), vec!["nb1".into(), "nb3".into()]),
+                ("Physik".into(), vec!["nb2".into()]),
+            ],
+            "the notebook at the top level stays without a group"
+        );
+        app.apply_classic_tab_action(ClassicTabAction::GroupByFolder(FolderDepth::Exact));
+        assert_eq!(
+            group_lines(&app)
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["Analysis", "Algebra", "Physik"]
+        );
+        app.apply_classic_tab_action(ClassicTabAction::UngroupAll);
+        assert!(app.cfg.settings.tab_groups.is_empty());
+        assert_eq!(tab_lines(&app).len(), 4, "ungrouping keeps the tabs");
+        // Close the tabs to the right of nb3, then all others: the active one (nb4) closed moves to a neighbor.
+        app.apply_classic_tab_action(ClassicTabAction::CloseMany(vec![
+            paths[1].clone(),
+            paths[3].clone(),
+        ]));
+        app.poll_opening_wait();
+        assert_eq!(tab_lines(&app), ["nb1", "nb3"]);
+        assert!(open_path(&app).is_some_and(|p| p == paths[0] || p == paths[2]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ctrl_tab_switches_round_and_ctrl_w_closes() {
+        let (app, root, paths) = classic_app("keys");
+        let ctx = egui::Context::default();
+        let key = |key, modifiers: egui::Modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut result = None;
+        let tabs = paths[..3].to_vec();
+        let mut press = |event: egui::Event| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ui| result = app.classic_tab_keys(ui, &tabs, Some(2)),
+            );
+            out.textures_delta.clear();
+            result.clone()
+        };
+        assert_eq!(
+            press(key(egui::Key::Tab, egui::Modifiers::COMMAND)),
+            Some(ClassicTabAction::Open(paths[0].clone())),
+            "after the last tab comes the first"
+        );
+        assert_eq!(
+            press(key(
+                egui::Key::Tab,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT
+            )),
+            Some(ClassicTabAction::Open(paths[1].clone()))
+        );
+        assert_eq!(
+            press(key(egui::Key::W, egui::Modifiers::COMMAND)),
+            Some(ClassicTabAction::Close(paths[2].clone()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Visual check of the tab strip with groups (and, with `drag_to`, a tab being dragged there):
+    /// `cargo test -p kritzel-desktop --lib classic_tab_snapshot -- --ignored`, images in `qa_render::dir()`.
+    #[test]
+    #[ignore]
+    fn classic_tab_snapshot() {
+        use crate::qa_render;
+        for (name, drag) in [
+            ("klassische-tabs", None),
+            (
+                "klassische-tabs-ziehen",
+                Some((pos2(560.0, 22.0), pos2(1030.0, 22.0))),
+            ),
+            (
+                "klassische-tabs-gruppe",
+                Some((pos2(300.0, 22.0), pos2(800.0, 22.0))),
+            ),
+        ] {
+            let (mut app, root, paths) = classic_app(name);
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            for path in &paths {
+                app.open_wait(path);
+            }
+            app.lib.scan();
+            app.apply_classic_tab_action(ClassicTabAction::GroupByFolder(FolderDepth::Top));
+            let physik = app.cfg.settings.tab_groups[1].id.clone();
+            app.apply_classic_tab_action(ClassicTabAction::ToggleGroup(physik));
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut output = None;
+            for i in 0..8 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                let mut input = qa_render::input(1280.0, 160.0, i);
+                // Press on a tab, then drag it along the strip (egui needs a few frames to call it a drag).
+                if let Some((from, to)) = drag {
+                    let at = match i {
+                        0..=2 => from,
+                        3 => from + (to - from) * 0.3,
+                        _ => to,
+                    };
+                    input.events.push(egui::Event::PointerMoved(at));
+                    if i == 2 {
+                        input.events.push(egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        });
+                    }
+                }
+                output = Some(ctx.run_ui(input, |ui| {
+                    eframe::App::ui(&mut app, ui, &mut frame);
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), 1280.0, 160.0, name);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[test]

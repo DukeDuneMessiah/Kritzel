@@ -2137,3 +2137,24 @@ Textmarker: über PDF-Text ziehen markiert den Text Zeile für Zeile.	Marker: dr
 Kommentieren: markierte Wörter, ohne Markierung das ganze Textfeld	Comment: the selected words, without a selection the whole text box
 Stufe: {}	Level: {}
 automatisch	automatic
+Gruppe	Group
+Gruppe aufklappen	Expand group
+Gruppe zuklappen	Collapse group
+Gruppe bilden	Make a group
+Tab schliessen	Close tab
+Andere Tabs schliessen	Close other tabs
+Tabs rechts schliessen	Close tabs to the right
+Aus der Gruppe nehmen	Remove from group
+Neue Gruppe mit diesem Tab	New group with this tab
+Zur Gruppe hinzufügen	Add to group
+Im Ordner zeigen	Show in folder
+Name der Gruppe	Group name
+Gruppierung aufheben	Ungroup
+Gruppe schliessen	Close group
+Schliesst alle Tabs der Gruppe	Closes all tabs of the group
+Nach Ordner gruppieren	Group by folder
+Nach oberstem Ordner	By top folder
+Mathe/Analysis und Mathe/Algebra kommen zusammen in Mathe	Mathe/Analysis and Mathe/Algebra go together into Mathe
+Nach genauem Ordner	By exact folder
+Jeder Unterordner wird eine eigene Gruppe	Each subfolder becomes its own group
+Alle Gruppen aufheben	Ungroup all
