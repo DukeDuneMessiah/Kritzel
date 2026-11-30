@@ -592,6 +592,15 @@ impl Editor {
         self.invalidate_shapes();
     }
 
+    /// Selects what the user just inserted (paste, image, table, PDF pages, chart) as if it had been tapped: a
+    /// finger drags it right away and a pinch scales it, without deselecting and selecting it again first
+    /// (user finding 2026-11-30: a pasted picture only followed the pen until then).
+    pub(super) fn select_inserted(&mut self, ids: Vec<String>) {
+        self.sel = ids;
+        self.grow_selection();
+        self.pinch_selection.clone_from(&self.sel);
+    }
+
     pub(super) fn explicit_pinch_selection(&self) -> bool {
         !self.sel.is_empty() && self.sel == self.pinch_selection
     }
@@ -1886,7 +1895,7 @@ mod tests {
     fn pinching_over_images_and_shapes_zooms_the_page_until_an_explicit_selection() {
         use egui::TouchPhase::{End, Move, Start};
         for (mut ed, ctx) in [picture(), setup()] {
-            // An inserted image already shows handles; a newly recognized shape is unselected.
+            // An automatically selected image already shows handles; a newly recognized shape is unselected.
             let old = ed.elements().to_vec();
             let zoom = ed.zoom;
             let (a, b) = (pos2(180., 190.), pos2(220., 190.));
@@ -1920,5 +1929,85 @@ mod tests {
             assert!(ed.undo.is_empty() && ed.pinch_selection.is_empty());
             assert!(ed.pinch_target.is_none());
         }
+    }
+
+    /// A small PNG, as if pasted from another program.
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut bytes),
+            &vec![200u8; (w * h * 4) as usize],
+            w,
+            h,
+            image::ExtendedColorType::Rgba8,
+        )
+        .unwrap();
+        bytes
+    }
+
+    /// Drags the finger from the middle of `id` by `by` (screen points) and returns how far it moved on the page.
+    fn finger_drag(ed: &mut Editor, ctx: &egui::Context, id: &str, by: Vec2) -> Vec2 {
+        let bounds = |ed: &Editor| {
+            let element = ed.elements().iter().find(|e| e.id() == Some(id)).unwrap();
+            kritzel_core::geom::element_bounds(element).unwrap()
+        };
+        let before = bounds(ed);
+        let page = pos2(
+            ((before.l + before.r) / 2.0) as f32,
+            ((before.t + before.b) / 2.0) as f32,
+        );
+        let at = ed.offset.to_pos2() + page.to_vec2() * ed.zoom;
+        frame(ed, ctx, 1000, vec![touch(Phase::Down, at, 1000.0)]);
+        frame(
+            ed,
+            ctx,
+            1030,
+            vec![touch(Phase::Move, at + by * 0.5, 1030.0)],
+        );
+        frame(ed, ctx, 1060, vec![touch(Phase::Move, at + by, 1060.0)]);
+        frame(ed, ctx, 1090, vec![touch(Phase::Up, at + by, 1090.0)]);
+        let after = bounds(ed);
+        vec2((after.l - before.l) as f32, (after.t - before.t) as f32)
+    }
+
+    #[test]
+    fn a_pasted_image_follows_the_finger_right_away() {
+        let (mut ed, ctx) = setup();
+        frame(&mut ed, &ctx, 0, vec![]);
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.set_caret(300.0, 300.0);
+        ed.import_image_bytes(png(120, 80)).unwrap();
+        let id = ed.sel[0].clone();
+        let offset = ed.offset;
+        let moved = finger_drag(&mut ed, &ctx, &id, vec2(60.0, 40.0));
+        assert!(
+            moved.length() > 50.0,
+            "the image moved with the finger, not the page: {moved:?}"
+        );
+        assert_eq!(ed.offset, offset, "the page stays");
+        assert_eq!(ed.sel, [id], "the image stays selected");
+    }
+
+    #[test]
+    fn pasted_objects_follow_the_finger_right_away() {
+        let (mut ed, ctx) = setup();
+        frame(&mut ed, &ctx, 0, vec![]);
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        let clipboard = kritzel_core::clipboard::Clipboard::capture(
+            &ed.file,
+            &ed.page_ref().id,
+            &["box".into()],
+        )
+        .unwrap();
+        ed.paste_clipboard(&clipboard, Some((200.0, 400.0)))
+            .unwrap();
+        let id = ed.sel[0].clone();
+        assert_ne!(id, "box");
+        let offset = ed.offset;
+        let moved = finger_drag(&mut ed, &ctx, &id, vec2(60.0, 40.0));
+        assert!(moved.length() > 50.0, "the copy moved: {moved:?}");
+        assert_eq!(ed.offset, offset, "the page stays");
     }
 }

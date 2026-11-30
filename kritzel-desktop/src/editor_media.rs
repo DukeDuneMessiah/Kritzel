@@ -583,7 +583,7 @@ impl Editor {
         self.redo.clear();
         self.dirty = true;
         self.select_tool(Tool::Lasso);
-        self.sel = vec![id];
+        self.select_inserted(vec![id]);
         if self.is_endless_page() || self.caret_point().is_some() {
             // At the insertion caret; on endless canvases otherwise where the user is currently looking.
             let at = self.caret_point().unwrap_or((
@@ -711,7 +711,7 @@ impl Editor {
             self.dirty = true;
             let count = ids.len();
             self.select_tool(Tool::Lasso);
-            self.sel = ids;
+            self.select_inserted(ids);
             self.invalidate_shapes();
             self.pending_toast = Some(format!(
                 "{count} PDF-Seite(n) eingefügt. Zurechtschieben und in der Auswahlleiste sperren."

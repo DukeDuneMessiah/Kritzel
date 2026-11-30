@@ -79,7 +79,7 @@ impl Editor {
         self.invalidate_shapes();
         // A proper tool change, so that switching back (pen button, double tap) returns to the tool used before.
         self.select_tool(Tool::Lasso);
-        self.sel = ids;
+        self.select_inserted(ids);
         Ok(())
     }
     /// After copying: also put the selection on the system clipboard. A single text box as plain text

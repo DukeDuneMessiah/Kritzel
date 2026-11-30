@@ -83,7 +83,7 @@ impl Editor {
         self.dirty = true;
         self.selection_scene = None;
         self.select_tool(Tool::Lasso);
-        self.sel = vec![id];
+        self.select_inserted(vec![id]);
         self.invalidate_shapes();
         Ok(())
     }
