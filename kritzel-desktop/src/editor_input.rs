@@ -413,6 +413,8 @@ impl Editor {
                     self.begin_shape(x as f64, y as f64);
                 }
             }
+        } else if self.tool == Tool::Laser {
+            self.laser_down(x as f64, y as f64, ui.input(|i| i.time));
         } else if self.tool == Tool::Lasso {
             self.sel.clear();
             self.lasso = Some(vec![x as f64, y as f64]);
@@ -527,8 +529,18 @@ impl Editor {
             tap.moved(s.pos);
         } else if self.shape_draft.is_some() {
             self.update_shape(x as f64, y as f64);
+        } else if self.tool == Tool::Laser
+            && self.laser_move(x as f64, y as f64, ui.input(|i| i.time))
+        {
         } else if let Some(l) = self.lasso.as_mut() {
-            l.extend_from_slice(&[x as f64, y as f64]);
+            if self.lasso_rect {
+                // Rectangle from the press point to the pointer, as a four-corner outline.
+                let (x0, y0) = (l[0], l[1]);
+                let (x, y) = (x as f64, y as f64);
+                *l = vec![x0, y0, x, y0, x, y, x0, y];
+            } else {
+                l.extend_from_slice(&[x as f64, y as f64]);
+            }
         } else if let Some(from) = self.pan_from {
             if let Some(tap) = &mut self.study.nav_tap {
                 tap.moved(s.pos);
@@ -757,6 +769,7 @@ impl Editor {
             self.finish_flip();
         }
         self.pan_from = None;
+        self.laser_up(ui.input(|i| i.time));
         if let Some(poly) = self.lasso.take() {
             self.finish_lasso(&poly, cx.view.zoom);
         }
@@ -823,6 +836,9 @@ impl Editor {
                 .map(str::to_string)
                 .collect()
         };
+        // What the lasso selects (tool row): kinds switched off are left out.
+        let ids = std::mem::take(&mut self.sel);
+        self.sel = self.select_filter.keep(self.elements(), ids);
         self.grow_selection();
         self.pinch_selection.clone_from(&self.sel);
     }

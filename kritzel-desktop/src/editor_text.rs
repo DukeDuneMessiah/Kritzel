@@ -185,15 +185,30 @@ impl Editor {
                 c: self.text_color as i32 as i64,
                 extra: Default::default(),
             };
-            // Font for new text boxes from the settings.
-            if self.text_font.is_some() {
+            // Font, alignment and style for new text boxes from the settings (text tool row).
+            let align = self.text_align != kritzel_core::text::format::Align::Left;
+            if self.text_font.is_some() || align {
                 let mut format = TextFormat::read(&text);
                 format.font = self.text_font;
+                if align {
+                    format.align = Some(self.text_align);
+                }
                 format.write(&mut text);
             }
             text
         });
+        let new = existing.is_none();
         self.begin_text_draft(existing, value);
+        // Bold/italic default: the new box starts with one empty run in that style, typed text joins it.
+        if new
+            && (self.text_bold || self.text_italic)
+            && let Some(draft) = &mut self.text_edit
+        {
+            let mut run = kritzel_core::text::format::Run::plain("");
+            run.style.b = self.text_bold;
+            run.style.i = self.text_italic;
+            draft.runs = vec![run];
+        }
     }
 
     /// Android `insertDate`: today's date (DD.MM.YYYY, in English 3 Nov 2025) as a text box at the top left,

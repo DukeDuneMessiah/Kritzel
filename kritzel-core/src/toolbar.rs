@@ -15,6 +15,7 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("cover", "Abdecken"),
     ("study", "Lernmodus"),
     ("blocks", "Bausteine"),
+    ("laser", "Laserpointer"),
 ];
 
 /// Only known keys, each once, in the order of [`TOOLS`].

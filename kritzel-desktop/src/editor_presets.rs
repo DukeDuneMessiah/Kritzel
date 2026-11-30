@@ -13,6 +13,19 @@ impl Editor {
         }
         self.eraser_pixel = s.last_eraser_pixel;
         self.marker_pdf_text = s.marker_pdf_text;
+        self.text_size = if s.text_size.is_finite() && s.text_size > 0.0 {
+            s.text_size
+        } else {
+            16.0
+        };
+        self.text_color = s.text_color as u32;
+        self.text_bold = s.text_bold;
+        self.text_italic = s.text_italic;
+        self.text_align = match s.text_align.as_str() {
+            "center" => kritzel_core::text::format::Align::Center,
+            "right" => kritzel_core::text::format::Align::Right,
+            _ => kritzel_core::text::format::Align::Left,
+        };
         self.tool_bar = s.tool_bar.clone();
         self.tool_bar.sanitize();
         self.goodnotes = s.goodnotes_style && !s.one_note_layout;
@@ -127,6 +140,41 @@ impl Editor {
         s.marker_pdf_text = self.marker_pdf_text;
         if std::mem::take(&mut self.tool_bar_changed) && s.tool_bar != self.tool_bar {
             s.tool_bar = self.tool_bar.clone();
+            changed = true;
+        }
+        // Text defaults (tool row of the text tool; size and color also from the classic text pill).
+        let text_color = self.text_color as i32 as i64;
+        if s.text_size != self.text_size || s.text_color != text_color {
+            s.text_size = self.text_size;
+            s.text_color = text_color;
+            changed = true;
+        }
+        if std::mem::take(&mut self.text_prefs_changed) {
+            s.text_bold = self.text_bold;
+            s.text_italic = self.text_italic;
+            s.text_align = match self.text_align {
+                kritzel_core::text::format::Align::Center => "center",
+                kritzel_core::text::format::Align::Right => "right",
+                kritzel_core::text::format::Align::Left => "left",
+            }
+            .into();
+            s.text_font = self
+                .text_font
+                .map_or_else(|| s.text_font.clone(), |f| f.key().to_owned());
+            changed = true;
+        }
+        // Lasso row: rectangle, filter and mode.
+        if std::mem::take(&mut self.lasso_prefs_changed) {
+            let f = self.select_filter;
+            s.lasso_rect = self.lasso_rect;
+            s.select_handwriting = f.handwriting;
+            s.select_marker = f.marker;
+            s.select_shapes = f.shapes;
+            s.select_text = f.text;
+            s.select_images = f.images;
+            s.select_other = f.other;
+            s.lasso_mode = self.lasso_mode.key().into();
+            s.laser_line = self.laser_line;
             changed = true;
         }
         // Eraser menu of the tool row: filter and auto-deselect.

@@ -52,6 +52,24 @@ fn close(ed: &mut Editor, ctx: &egui::Context) -> Text {
     t.clone()
 }
 
+/// Defaults of the text tool row (user request 2026-11-30): a new box starts bold, italic and centered as chosen.
+#[test]
+fn new_text_boxes_take_the_default_style_and_alignment() {
+    let mut ed = editor_with(json!([]));
+    ed.text_bold = true;
+    ed.text_italic = true;
+    ed.text_align = kritzel_core::text::format::Align::Center;
+    ed.text_size = 22.0;
+    let ctx = egui::Context::default();
+    open(&mut ed, &ctx, 40.0, 60.0);
+    type_text(&mut ed, &ctx, "Hallo");
+    let t = close(&mut ed, &ctx);
+    assert_eq!(t.text, "Hallo");
+    assert_eq!(t.extra["rt"], json!([{ "s": "Hallo", "b": 1, "i": 1 }]));
+    assert_eq!(t.extra["al"], json!("c"));
+    assert_eq!(t.size, 22.0 * ed.page_scale());
+}
+
 #[test]
 fn formatierung_bleibt_beim_tippen_erhalten() {
     let mut ed = editor_with(json!([{

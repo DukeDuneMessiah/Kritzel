@@ -6,11 +6,15 @@ use eframe::egui::{self, Color32, Sense, vec2};
 use kritzel_core::{model::Element, shapes::shape_from_drag};
 
 /// Android's ShapeChoice order and menu labels (EditorToolbar.kt).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ShapeChoice {
     Line,
     Arrow,
     DoubleArrow,
+    /// Right-angle arrow with a rounded corner (`curve_shapes::elbow_arrow`).
+    ElbowArrow,
+    /// Freehand arrow: the drawn path, smoothed (`shapes::freehand_arrow`).
+    FreeArrow,
     Rect,
     Ellipse,
     Triangle,
@@ -26,6 +30,8 @@ impl ShapeChoice {
             Self::Line => "LINE",
             Self::Arrow => "ARROW",
             Self::DoubleArrow => "DOUBLE_ARROW",
+            Self::ElbowArrow => "ELBOW_ARROW",
+            Self::FreeArrow => "FREE_ARROW",
             Self::Rect => "RECT",
             Self::Ellipse => "ELLIPSE",
             Self::Triangle => "TRIANGLE",
@@ -60,10 +66,43 @@ impl ShapeChoice {
         self == Self::Rect || self.snaps_box()
     }
 
-    pub(super) const ALL: [(Self, &'static str); 8] = [
+    /// German name of a shape (labels of [`Self::ALL`]).
+    pub(super) fn name(label: &str) -> &'static str {
+        match label {
+            "Line" => "Linie",
+            "Arrow" => "Pfeil",
+            "Double_arrow" => "Doppelpfeil",
+            "Elbow_arrow" => "Winkelpfeil",
+            "Free_arrow" => "Freihandpfeil",
+            "Rect" => "Rechteck",
+            "Ellipse" => "Ellipse",
+            "Triangle" => "Dreieck",
+            "Diamond" => "Raute",
+            _ => "Stern",
+        }
+    }
+
+    /// Small preview of the shape in a 32×32 box (menus and the tool row).
+    pub(super) fn preview(self, ink: i64) -> Option<Element> {
+        ShapeDraft {
+            choice: self,
+            start: (4.0, 8.0),
+            end: (28.0, 28.0),
+            snapped: None,
+            path: vec![],
+            pen: "BALLPOINT",
+            color: ink,
+            width: 1.8,
+        }
+        .element(String::new())
+    }
+
+    pub(super) const ALL: [(Self, &'static str); 10] = [
         (Self::Line, "Line"),
         (Self::Arrow, "Arrow"),
         (Self::DoubleArrow, "Double_arrow"),
+        (Self::ElbowArrow, "Elbow_arrow"),
+        (Self::FreeArrow, "Free_arrow"),
         (Self::Rect, "Rect"),
         (Self::Ellipse, "Ellipse"),
         (Self::Triangle, "Triangle"),
@@ -78,6 +117,8 @@ pub(super) struct ShapeDraft {
     pub(super) end: (f64, f64),
     /// Start and end after snapping to other lines (only lines and arrows).
     pub(super) snapped: Option<[f64; 4]>,
+    /// Drawn path of a freehand arrow (page points).
+    pub(super) path: Vec<[f64; 2]>,
     pen: &'static str,
     color: i64,
     width: f64,
@@ -85,6 +126,25 @@ pub(super) struct ShapeDraft {
 
 impl ShapeDraft {
     pub(super) fn element(&self, id: String) -> Option<Element> {
+        if self.choice == ShapeChoice::FreeArrow {
+            // Without a drawn path (menu preview): a gentle S from start to end.
+            let path = if self.path.len() >= 2 {
+                self.path.clone()
+            } else {
+                let ((x1, y1), (x2, y2)) = (self.start, self.end);
+                (0..=24)
+                    .map(|i| {
+                        let t = i as f64 / 24.0;
+                        let wave =
+                            (t * std::f64::consts::TAU).sin() * (y2 - y1).abs().max(4.0) * 0.3;
+                        [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t + wave]
+                    })
+                    .collect()
+            };
+            return kritzel_core::shapes::freehand_arrow(
+                &path, &id, self.pen, self.color, self.width,
+            );
+        }
         let (start, end) = match self.snapped {
             Some(c) => ((c[0], c[1]), (c[2], c[3])),
             None => (self.start, self.end),
@@ -195,6 +255,7 @@ impl Editor {
             start,
             end: (x, y),
             snapped: None,
+            path: vec![[x, y]],
             pen: self.pen_name(),
             color: self.color() as i32 as i64,
             width: self.width() * self.page_scale(),
@@ -205,6 +266,14 @@ impl Editor {
         let radius = self.snap_radius_at(16.0);
         if let Some(draft) = &mut self.shape_draft {
             draft.end = (x, y);
+            if draft.choice == ShapeChoice::FreeArrow
+                && draft
+                    .path
+                    .last()
+                    .is_none_or(|q| (q[0] - x).hypot(q[1] - y) > 0.5)
+            {
+                draft.path.push([x, y]);
+            }
             draft.snapped = None;
             self.snap_hint = None;
             if let Some(scene) = &self.shape_scene
@@ -288,6 +357,7 @@ impl Editor {
                             as i64,
                         width: 1.8,
                         snapped: None,
+                        path: vec![],
                     };
                     if let Some(element) = draft.element(String::new()) {
                         let origin = rect.min;
@@ -302,11 +372,14 @@ impl Editor {
                     ui.painter().text(
                         rect.left_center() + vec2(40.0, 0.0),
                         egui::Align2::LEFT_CENTER,
-                        crate::i18n::tx(label),
+                        crate::i18n::tx(ShapeChoice::name(label)),
                         crate::theme::font(15.0, crate::theme::W::Medium),
                         th.ink,
                     );
-                    if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                    if resp
+                        .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)))
+                        .clicked()
+                    {
                         chosen = Some(choice);
                         ui.close();
                     }
@@ -342,6 +415,7 @@ impl Editor {
                                 ]) as i64,
                                 width: 1.8,
                                 snapped: None,
+                                path: vec![],
                             };
                             if let Some(element) = draft.element(String::new()) {
                                 let origin = rect.min;
@@ -383,6 +457,28 @@ mod tests {
         }))
         .unwrap();
         Editor::new(KritzelFile::new(meta), None)
+    }
+
+    #[test]
+    fn the_elbow_and_the_freehand_arrow_become_curved_arrows() {
+        for choice in [ShapeChoice::ElbowArrow, ShapeChoice::FreeArrow] {
+            let mut ed = editor();
+            ed.select_tool(Tool::Shape);
+            ed.shape_choice = choice;
+            ed.begin_shape(100.0, 100.0);
+            for i in 1..=30 {
+                let t = i as f64 / 30.0;
+                ed.update_shape(100.0 + 200.0 * t, 100.0 + 80.0 * t + (t * 9.0).sin() * 3.0);
+            }
+            ed.finish_shape(300.0, 180.0);
+            let Some(Element::Shape(s)) = ed.elements().last() else {
+                panic!("{choice:?}: a shape");
+            };
+            assert_eq!(s.k, "CURVE_ARROW", "{choice:?}");
+            let n = s.p.len();
+            assert_eq!([s.p[0], s.p[1]], [100.0, 100.0]);
+            assert_eq!([s.p[n - 2], s.p[n - 1]], [300.0, 180.0]);
+        }
     }
 
     fn shape(editor: &Editor) -> &kritzel_core::model::Shape {
@@ -1069,8 +1165,9 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                         .filter(|&count| count != 0)
                         .collect();
                     paths.sort_unstable();
-                    // Eight basic shapes as lines (arrows with heads); the math tiles are filled.
-                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 2, 3]);
+                    // Ten basic shapes as lines (arrows with heads, the elbow and freehand arrow as shaft and head);
+                    // the math tiles are filled.
+                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 2, 2, 2, 3]);
                 }
             }
         }

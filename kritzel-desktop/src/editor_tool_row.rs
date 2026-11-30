@@ -3,6 +3,7 @@
 //! colors. Marker: three widths | the colors. Eraser: mode | advanced settings | three sizes. Pen, color and preset
 //! are chosen independently (the rules and the stored presets are in the core, `tool_bar`). Tapping the chosen
 //! preset opens its menu (width slider, stroke type), tapping the chosen color mixes a new one.
+use super::tools::ShapeChoice;
 use super::*;
 use kritzel_core::tool_bar::{self, PenSlot};
 
@@ -30,6 +31,16 @@ pub(super) enum RowMenu {
     EraserMode,
     /// Eraser filter, auto-deselect, clear page.
     EraserAdvanced,
+    /// Shapes: thickness, stroke type and color in one menu.
+    ShapeStyle,
+    /// Lasso: free outline or rectangle.
+    LassoShape,
+    /// Lasso: what it selects.
+    LassoFilter,
+    /// Lasso: whole, half or touched.
+    LassoHow,
+    /// Text tool: font of new boxes.
+    TextFont,
 }
 
 /// Which row the current tool shows.
@@ -38,6 +49,10 @@ enum Row {
     Pen,
     Marker,
     Eraser,
+    Shape,
+    Lasso,
+    Text,
+    Laser,
 }
 
 fn argb(c: u32) -> Color32 {
@@ -86,7 +101,11 @@ impl Editor {
             Tool::Pen("HIGHLIGHTER") => Some(Row::Marker),
             Tool::Pen(_) => Some(Row::Pen),
             Tool::Eraser => Some(Row::Eraser),
-            _ => None,
+            Tool::Shape => Some(Row::Shape),
+            Tool::Lasso => Some(Row::Lasso),
+            Tool::Text => Some(Row::Text),
+            Tool::Laser => Some(Row::Laser),
+            Tool::Hand => None,
         }
     }
 
@@ -128,6 +147,19 @@ impl Editor {
                 Row::Pen => ROW_PENS.len() as f32 * BTN + sep + 3.0 * 46.0 + sep + colors * 34.0,
                 Row::Marker => 3.0 * 46.0 + sep + colors * 34.0,
                 Row::Eraser => 156.0 + BTN + sep + 3.0 * 46.0,
+                Row::Shape => 11.0 * BTN + 2.0 * sep + sep + 78.0,
+                Row::Lasso => 128.0 + BTN + sep + 144.0,
+                Row::Text => {
+                    136.0
+                        + 104.0
+                        + sep
+                        + self.palette.len() as f32 * 30.0
+                        + sep
+                        + 68.0
+                        + sep
+                        + 102.0
+                }
+                Row::Laser => 200.0,
             };
         let rect = Rect::from_center_size(
             pos2(canvas.center().x, canvas.top() + 10.0 + ROW_H / 2.0),
@@ -168,6 +200,12 @@ impl Editor {
                         x = row_separator(&p, th, x, cy);
                         self.row_slots(ui, &p, th, row, x, cy);
                     }
+                    Row::Shape => {
+                        self.row_shapes(ui, &p, th, icons, x, cy);
+                    }
+                    Row::Lasso => self.row_lasso(ui, &p, th, icons, x, cy),
+                    Row::Text => self.row_text(ui, &p, th, icons, x, cy),
+                    Row::Laser => self.row_laser(ui, &p, th, x, cy),
                 }
             });
         self.row_menus(ui, th, icons, row);
@@ -214,14 +252,14 @@ impl Editor {
         cy: f32,
     ) -> f32 {
         let chosen = match row {
-            Row::Pen => self.tool_bar.pen_slot,
+            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => self.tool_bar.pen_slot,
             Row::Marker => self.tool_bar.marker_slot,
             Row::Eraser => self.tool_bar.eraser_slot,
         };
         for slot in 0..3 {
             let r = Rect::from_center_size(pos2(x + 23.0, cy), vec2(42.0, BTN));
             let tip = match row {
-                Row::Pen => {
+                Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
                     let s = self.tool_bar.pen[slot];
                     format!(
                         "{} pt · {}",
@@ -249,7 +287,7 @@ impl Editor {
             }
             let ink = if slot == chosen { th.acc } else { th.ink };
             match row {
-                Row::Pen => {
+                Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
                     let s = self.tool_bar.pen[slot];
                     let w = (s.w as f32 * 0.9).clamp(1.0, 7.0);
                     line_preview(
@@ -288,7 +326,9 @@ impl Editor {
                     self.row_menu_anchor = r.center_bottom();
                 } else {
                     match row {
-                        Row::Pen => self.tool_bar.pen_slot = slot,
+                        Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
+                            self.tool_bar.pen_slot = slot
+                        }
                         Row::Marker => self.tool_bar.marker_slot = slot,
                         Row::Eraser => self.tool_bar.eraser_slot = slot,
                     }
@@ -505,6 +545,11 @@ impl Editor {
                     RowMenu::Color => self.color_menu(ui, th, row),
                     RowMenu::EraserMode => self.eraser_mode_menu(ui, th, icons),
                     RowMenu::EraserAdvanced => self.eraser_advanced_menu(ui, th, icons),
+                    RowMenu::ShapeStyle => self.shape_style_menu(ui, th, icons),
+                    RowMenu::LassoShape => self.lasso_shape_menu(ui, th, icons),
+                    RowMenu::LassoFilter => self.lasso_filter_menu(ui, th, icons),
+                    RowMenu::LassoHow => self.lasso_how_menu(ui, th, icons),
+                    RowMenu::TextFont => self.text_font_menu(ui, th, icons),
                 })
             });
         // A press outside the menu and the row closes it.
@@ -527,12 +572,12 @@ impl Editor {
         ui.set_width(300.0);
         ui.spacing_mut().item_spacing.y = 8.0;
         let range = match row {
-            Row::Pen => tool_bar::PEN_RANGE,
+            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => tool_bar::PEN_RANGE,
             Row::Marker => tool_bar::MARKER_RANGE,
             Row::Eraser => tool_bar::ERASER_RANGE,
         };
         let value = match row {
-            Row::Pen => self.tool_bar.pen().w,
+            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => self.tool_bar.pen().w,
             Row::Marker => self.tool_bar.marker(),
             Row::Eraser => self.tool_bar.eraser(),
         };
@@ -578,7 +623,9 @@ impl Editor {
             let w = tool_bar::slider_width(t, range);
             if (w - value).abs() > 1e-9 {
                 match row {
-                    Row::Pen => self.tool_bar.set_pen_width(w),
+                    Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
+                        self.tool_bar.set_pen_width(w)
+                    }
                     Row::Marker => self.tool_bar.set_marker_width(w),
                     Row::Eraser => self.tool_bar.set_eraser_size(w),
                 }
@@ -769,6 +816,588 @@ impl Editor {
     }
 }
 
+const TEXT_SIZES: [f64; 11] = [
+    10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0,
+];
+
+impl Editor {
+    fn row_shapes(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        mut x: f32,
+        cy: f32,
+    ) -> f32 {
+        let ink = i32::from_be_bytes([th.ink.a(), th.ink.r(), th.ink.g(), th.ink.b()]) as i64;
+        for (index, (choice, label)) in ShapeChoice::ALL.into_iter().enumerate() {
+            if index == 5 {
+                x = row_separator(p, th, x, cy);
+            }
+            let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
+            let resp = ui
+                .interact(r, egui::Id::unique(("row_shape", label)), Sense::click())
+                .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)));
+            let on = self.tool == Tool::Shape && self.shape_choice == choice;
+            if on {
+                p.rect_filled(r, CornerRadius::same(10), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, CornerRadius::same(10), th.hover());
+            }
+            if let Some(element) = choice.preview(ink) {
+                let origin = r.center() - vec2(16.0, 18.0);
+                p.add(render::element(
+                    &element,
+                    1.0,
+                    &|x, y| origin + vec2(x, y),
+                    p,
+                    &self.textures,
+                ));
+            }
+            if resp.clicked() {
+                self.shape_choice = choice;
+            }
+            x += BTN;
+        }
+        // Math signs: the tiles of the shape menu.
+        let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_shape_math"), Sense::click())
+            .on_hover_text(crate::i18n::t("Mathe-Zeichen"));
+        let math = matches!(self.shape_choice, ShapeChoice::Math(_));
+        if math {
+            p.rect_filled(r, CornerRadius::same(10), th.accc);
+        } else if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(10), th.hover());
+        }
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            "∑",
+            font(19.0, W::Medium),
+            if math { th.acc } else { th.ink },
+        );
+        if resp.clicked() {
+            self.shape_menu = !self.shape_menu;
+        }
+        self.shape_popup(&resp, th);
+        x = row_separator(p, th, x + BTN, cy);
+        // One button for thickness, stroke type and color (no presets for shapes).
+        let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(78.0, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_shape_style"), Sense::click())
+            .on_hover_text(crate::i18n::t("Dicke, Strichart und Farbe"));
+        let open = self.row_menu == Some(RowMenu::ShapeStyle);
+        p.rect_filled(
+            r,
+            CornerRadius::same(10),
+            if open {
+                th.accc
+            } else if resp.hovered() {
+                th.hover()
+            } else {
+                th.surface
+            },
+        );
+        let PenSlot { w, dash } = self.tool_bar.pen();
+        line_preview(
+            p,
+            pos2(r.left() + 10.0, cy),
+            pos2(r.left() + 40.0, cy),
+            (w as f32 * 0.9).clamp(1.0, 7.0),
+            dash,
+            th.ink,
+        );
+        p.circle_filled(pos2(r.right() - 22.0, cy), 10.0, argb(self.pen_color));
+        p.circle_stroke(pos2(r.right() - 22.0, cy), 10.0, Stroke::new(0.5, th.line2));
+        icons.paint(
+            p,
+            pos2(r.right() - 22.0, cy),
+            13.0,
+            "a_arrowDropDown",
+            contrast_ink(self.pen_color),
+        );
+        if resp.clicked() {
+            self.row_menu = if open {
+                None
+            } else {
+                Some(RowMenu::ShapeStyle)
+            };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        x + 78.0
+    }
+
+    /// A button with an icon, a label and a dropdown arrow that opens `menu`.
+    #[allow(clippy::too_many_arguments)]
+    fn row_dropdown(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        x: f32,
+        cy: f32,
+        width: f32,
+        icon: &'static str,
+        label: &str,
+        menu: RowMenu,
+    ) -> f32 {
+        let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(width, BTN));
+        let resp = ui.interact(r, egui::Id::unique(("row_dropdown", label)), Sense::click());
+        let open = self.row_menu == Some(menu);
+        p.rect_filled(
+            r,
+            CornerRadius::same(10),
+            if open {
+                th.accc
+            } else if resp.hovered() {
+                th.hover()
+            } else {
+                th.surface
+            },
+        );
+        icons.paint(p, pos2(r.left() + 18.0, cy), 19.0, icon, th.ink);
+        p.text(
+            pos2(r.left() + 34.0, cy),
+            Align2::LEFT_CENTER,
+            crate::i18n::tx(label),
+            font(13.0, W::Semi),
+            th.ink,
+        );
+        icons.paint(
+            p,
+            pos2(r.right() - 12.0, cy),
+            16.0,
+            "a_arrowDropDown",
+            th.muted,
+        );
+        if resp.clicked() {
+            self.row_menu = if open { None } else { Some(menu) };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        x + width + 4.0
+    }
+
+    fn row_lasso(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        mut x: f32,
+        cy: f32,
+    ) {
+        let (icon, label) = if self.lasso_rect {
+            ("t_border", "Rechteck")
+        } else {
+            ("r_lasso", "Lasso")
+        };
+        x = self.row_dropdown(
+            ui,
+            p,
+            th,
+            icons,
+            x,
+            cy,
+            124.0,
+            icon,
+            label,
+            RowMenu::LassoShape,
+        );
+        // What it selects: the same "advanced" button as the eraser.
+        let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_lasso_filter"), Sense::click())
+            .on_hover_text(crate::i18n::t("Was der Lasso auswählt"));
+        let open = self.row_menu == Some(RowMenu::LassoFilter);
+        advanced_icon(p, th, r, open, resp.hovered());
+        if resp.clicked() {
+            self.row_menu = if open {
+                None
+            } else {
+                Some(RowMenu::LassoFilter)
+            };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        x = row_separator(p, th, x + BTN, cy);
+        let how = match self.lasso_mode {
+            kritzel_core::selection::LassoMode::Whole => "Ganz",
+            kritzel_core::selection::LassoMode::Half => "Zur Hälfte",
+            kritzel_core::selection::LassoMode::Partly => "Berührt",
+        };
+        self.row_dropdown(
+            ui,
+            p,
+            th,
+            icons,
+            x,
+            cy,
+            140.0,
+            "r_lasso",
+            how,
+            RowMenu::LassoHow,
+        );
+    }
+
+    fn row_text(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        mut x: f32,
+        cy: f32,
+    ) {
+        let font_label = self
+            .text_font
+            .unwrap_or(kritzel_core::text::format::FontKey::Sans)
+            .label();
+        x = self.row_dropdown(
+            ui,
+            p,
+            th,
+            icons,
+            x,
+            cy,
+            156.0,
+            "g_text",
+            font_label,
+            RowMenu::TextFont,
+        );
+        // Size: − value +.
+        let step = |size: f64, up: bool| {
+            if up {
+                TEXT_SIZES.iter().copied().find(|s| *s > size + 0.01)
+            } else {
+                TEXT_SIZES.iter().rev().copied().find(|s| *s < size - 0.01)
+            }
+        };
+        for (up, icon) in [(false, "m_minus"), (true, "m_add")] {
+            if up {
+                p.text(
+                    pos2(x + 20.0, cy),
+                    Align2::CENTER_CENTER,
+                    fmt_w(self.text_size),
+                    font(14.0, W::Semi),
+                    th.ink,
+                );
+                x += 40.0;
+            }
+            let r = Rect::from_center_size(pos2(x + 16.0, cy), vec2(32.0, BTN));
+            let next = step(self.text_size, up);
+            let resp = ui
+                .interact(r, egui::Id::unique(("row_text_size", up)), Sense::click())
+                .on_hover_text(crate::i18n::t(if up { "Grösser" } else { "Kleiner" }));
+            if resp.hovered() && next.is_some() {
+                p.rect_filled(r, CornerRadius::same(8), th.hover());
+            }
+            icons.paint(
+                p,
+                r.center(),
+                18.0,
+                icon,
+                if next.is_some() { th.ink } else { th.muted },
+            );
+            if resp.clicked()
+                && let Some(size) = next
+            {
+                self.text_size = size;
+            }
+            x += 32.0;
+        }
+        x = row_separator(p, th, x, cy);
+        // Colors of new text boxes.
+        for index in 0..self.palette.len() {
+            let c = self.palette[index];
+            let ctr = pos2(x + 15.0, cy);
+            let resp = ui.interact(
+                Rect::from_center_size(ctr, vec2(30.0, BTN)),
+                egui::Id::unique(("row_text_color", index)),
+                Sense::click(),
+            );
+            p.circle_filled(ctr, 11.0, argb(c));
+            p.circle_stroke(ctr, 11.0, Stroke::new(0.5, th.line2));
+            if (self.text_color | 0xFF00_0000) == (c | 0xFF00_0000) {
+                p.circle_stroke(ctr, 14.0, Stroke::new(2.5, th.acc));
+            }
+            if resp.clicked() {
+                self.text_color = c;
+            }
+            x += 30.0;
+        }
+        x = row_separator(p, th, x, cy);
+        // Bold and italic.
+        for (bold, label) in [(true, "B"), (false, "I")] {
+            let r = Rect::from_center_size(pos2(x + 17.0, cy), vec2(34.0, BTN));
+            let on = if bold {
+                self.text_bold
+            } else {
+                self.text_italic
+            };
+            let resp = ui
+                .interact(
+                    r,
+                    egui::Id::unique(("row_text_style", bold)),
+                    Sense::click(),
+                )
+                .on_hover_text(crate::i18n::t(if bold { "Fett" } else { "Kursiv" }));
+            if on {
+                p.rect_filled(r, CornerRadius::same(10), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, CornerRadius::same(10), th.hover());
+            }
+            let ink = if on { th.acc } else { th.ink };
+            if bold {
+                p.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    font(16.0, W::Semi),
+                    ink,
+                );
+            } else {
+                // A slanted I (the fonts have no italic glyph here).
+                let c = r.center();
+                let stroke = Stroke::new(1.8, ink);
+                p.line_segment([c + vec2(-2.5, 7.0), c + vec2(2.5, -7.0)], stroke);
+                p.line_segment([c + vec2(-0.5, -7.0), c + vec2(5.5, -7.0)], stroke);
+                p.line_segment([c + vec2(-5.5, 7.0), c + vec2(0.5, 7.0)], stroke);
+            }
+            if resp.clicked() {
+                if bold {
+                    self.text_bold = !self.text_bold;
+                } else {
+                    self.text_italic = !self.text_italic;
+                }
+                self.text_prefs_changed = true;
+            }
+            x += 34.0;
+        }
+        x = row_separator(p, th, x, cy);
+        // Alignment.
+        use kritzel_core::text::format::Align;
+        for (align, name) in [
+            (Align::Left, "Linksbündig"),
+            (Align::Center, "Zentriert"),
+            (Align::Right, "Rechtsbündig"),
+        ] {
+            let r = Rect::from_center_size(pos2(x + 17.0, cy), vec2(34.0, BTN));
+            let on = self.text_align == align;
+            let resp = ui
+                .interact(
+                    r,
+                    egui::Id::unique(("row_text_align", name)),
+                    Sense::click(),
+                )
+                .on_hover_text(crate::i18n::tx(name));
+            if on {
+                p.rect_filled(r, CornerRadius::same(10), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, CornerRadius::same(10), th.hover());
+            }
+            let ink = if on { th.acc } else { th.ink };
+            for (k, len) in [(0, 14.0), (1, 9.0), (2, 14.0), (3, 9.0)] {
+                let y = cy - 7.0 + k as f32 * 4.7;
+                let (a, b) = match align {
+                    Align::Left => (r.center().x - 7.0, r.center().x - 7.0 + len),
+                    Align::Center => (r.center().x - len / 2.0, r.center().x + len / 2.0),
+                    Align::Right => (r.center().x + 7.0 - len, r.center().x + 7.0),
+                };
+                p.line_segment([pos2(a, y), pos2(b, y)], Stroke::new(1.6, ink));
+            }
+            if resp.clicked() {
+                self.text_align = align;
+                self.text_prefs_changed = true;
+            }
+            x += 34.0;
+        }
+    }
+
+    fn row_laser(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) {
+        let red = Color32::from_rgb(0xFF, 0x2D, 0x2D);
+        for (line, label) in [(false, "Punkt"), (true, "Linie")] {
+            let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(96.0, BTN));
+            let on = self.laser_line == line;
+            let resp = ui.interact(r, egui::Id::unique(("row_laser", line)), Sense::click());
+            if on {
+                p.rect_filled(r, CornerRadius::same(10), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, CornerRadius::same(10), th.hover());
+            }
+            let icon = pos2(r.left() + 22.0, cy);
+            if line {
+                let pts: Vec<Pos2> = (0..12)
+                    .map(|i| {
+                        let t = i as f32 / 11.0;
+                        icon + vec2(-10.0 + 20.0 * t, (t * 3.2).sin() * 4.0 - 1.0)
+                    })
+                    .collect();
+                p.add(egui::Shape::line(pts, Stroke::new(2.5, red)));
+            } else {
+                p.circle_filled(icon, 7.0, red.gamma_multiply(0.3));
+                p.circle_filled(icon, 3.5, red);
+            }
+            p.text(
+                pos2(r.left() + 42.0, cy),
+                Align2::LEFT_CENTER,
+                crate::i18n::tx(label),
+                font(13.0, W::Semi),
+                if on { th.acc } else { th.ink },
+            );
+            if resp.clicked() && !on {
+                self.laser_line = line;
+                self.lasso_prefs_changed = true;
+            }
+            x += 100.0;
+        }
+    }
+
+    /// Thickness, stroke type and color of the shapes in one menu.
+    fn shape_style_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        self.slot_menu(ui, th, Row::Pen);
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(crate::i18n::t("Farbe"))
+                .font(font(13.0, W::Semi))
+                .color(th.ink),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            for index in 0..self.palette.len() {
+                let c = self.palette[index];
+                let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                ui.painter().circle_filled(r.center(), 11.0, argb(c));
+                if (self.pen_color | 0xFF00_0000) == (c | 0xFF00_0000) {
+                    ui.painter()
+                        .circle_stroke(r.center(), 14.0, Stroke::new(2.5, th.acc));
+                }
+                if resp.clicked() {
+                    self.pen_color = c;
+                }
+            }
+            let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+            ui.painter()
+                .circle_stroke(r.center(), 11.0, Stroke::new(1.2, th.line2));
+            icons.paint(ui.painter(), r.center(), 15.0, "m_add", th.ink);
+            if resp
+                .on_hover_text(crate::i18n::t("Eigene Farbe mischen (mit Hex-Wert)"))
+                .clicked()
+            {
+                let color = self.pen_color;
+                self.open_row_color(color, self.row_menu_anchor);
+            }
+        });
+    }
+
+    fn lasso_shape_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        ui.set_width(200.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (rect, label) in [(false, "Lasso"), (true, "Rechteck")] {
+            if super::pointer::menu_choice(ui, icons, th, label, self.lasso_rect == rect).clicked()
+            {
+                self.lasso_rect = rect;
+                self.lasso_prefs_changed = true;
+                self.row_menu = None;
+            }
+        }
+    }
+
+    fn lasso_filter_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        ui.set_width(260.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(
+            egui::RichText::new(crate::i18n::t("Was wird ausgewählt"))
+                .font(font(15.0, W::Semi))
+                .color(th.ink),
+        );
+        ui.add_space(6.0);
+        let mut f = self.select_filter;
+        let rows: [(&'static str, &str, &mut bool); 6] = [
+            ("g_FOUNTAIN", "Handschrift", &mut f.handwriting),
+            ("g_HIGHLIGHTER", "Textmarker", &mut f.marker),
+            ("ag_shape", "Formen", &mut f.shapes),
+            ("g_text", "Textfelder", &mut f.text),
+            ("r_image", "Bilder", &mut f.images),
+            ("r_table", "Tabellen und Weiteres", &mut f.other),
+        ];
+        for (icon, label, on) in rows {
+            if super::pointer::menu_toggle(ui, icons, th, icon, label, *on).clicked() {
+                *on = !*on;
+            }
+        }
+        if f != self.select_filter {
+            self.select_filter = f;
+            self.lasso_prefs_changed = true;
+        }
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(crate::i18n::t("Der Lasso lässt Ausgeschaltetes stehen."))
+                .font(font(12.0, W::Regular))
+                .color(th.muted),
+        );
+    }
+
+    fn lasso_how_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        use kritzel_core::selection::LassoMode;
+        ui.set_width(260.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        super::pointer::menu_caption(ui, th, "Wie viel innen liegen muss");
+        for (mode, label) in [
+            (LassoMode::Whole, "Ganz: alles im Lasso"),
+            (LassoMode::Half, "Zur Hälfte"),
+            (LassoMode::Partly, "Berührt: ein Teil genügt"),
+        ] {
+            if super::pointer::menu_choice(ui, icons, th, label, self.lasso_mode == mode).clicked()
+            {
+                self.lasso_mode = mode;
+                self.lasso_prefs_changed = true;
+                self.row_menu = None;
+            }
+        }
+    }
+
+    fn text_font_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
+        use kritzel_core::text::format::FontKey;
+        ui.set_width(200.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let current = self.text_font.unwrap_or(FontKey::Sans);
+        for key in FontKey::ALL {
+            if super::pointer::menu_choice(ui, icons, th, key.label(), current == key).clicked() {
+                self.text_font = Some(key);
+                self.text_prefs_changed = true;
+                self.row_menu = None;
+            }
+        }
+    }
+}
+
+/// The "advanced settings" button: two small switches (eraser and lasso).
+fn advanced_icon(p: &egui::Painter, th: &Theme, r: Rect, open: bool, hovered: bool) {
+    if open {
+        p.rect_filled(r, CornerRadius::same(10), th.accc);
+    } else if hovered {
+        p.rect_filled(r, CornerRadius::same(10), th.hover());
+    }
+    let ink = if open { th.acc } else { th.ink };
+    for (dy, on) in [(-5.0, true), (5.0, false)] {
+        let track = Rect::from_center_size(pos2(r.center().x, r.center().y + dy), vec2(18.0, 8.0));
+        p.rect_stroke(
+            track,
+            CornerRadius::same(4),
+            Stroke::new(1.4, ink),
+            egui::StrokeKind::Inside,
+        );
+        let knob = if on {
+            track.right() - 4.0
+        } else {
+            track.left() + 4.0
+        };
+        p.circle_filled(pos2(knob, track.center().y), 2.4, ink);
+    }
+}
+
 fn row_separator(p: &egui::Painter, th: &Theme, x: f32, cy: f32) -> f32 {
     p.line_segment(
         [pos2(x + 8.0, cy - 12.0), pos2(x + 8.0, cy + 12.0)],
@@ -858,6 +1487,55 @@ mod tests {
         assert_eq!(ids(&ed), ["ink", "mark", "pdf", "note"]);
     }
 
+    /// Pen samples along a path from `a` to `b` (page points), through the real input path.
+    fn drag(ed: &mut Editor, a: (f32, f32), b: (f32, f32)) {
+        use super::super::test_util::{frame_with, pen};
+        use crate::pen::Phase;
+        let ctx = egui::Context::default();
+        frame_with(ed, &ctx, vec![], vec![]);
+        let view = ed.view(ed.canvas_rect.unwrap());
+        let at = |t: f32| view.to_screen(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        frame_with(ed, &ctx, vec![], vec![pen(Phase::Down, at(0.0))]);
+        for i in 1..=8 {
+            frame_with(ed, &ctx, vec![], vec![pen(Phase::Move, at(i as f32 / 8.0))]);
+        }
+        frame_with(ed, &ctx, vec![], vec![pen(Phase::Up, at(1.0))]);
+    }
+
+    #[test]
+    fn the_rectangle_lasso_selects_only_the_kinds_switched_on() {
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"s","id":"ink","pen":"BALLPOINT","c":-16777216,"w":2,"p":[100,100,0.5,200,110,0.5]},
+                {"t":"f","id":"box","k":"RECT","pen":"BALLPOINT","c":-16777216,"w":2,"p":[300,100,400,150]}
+            ]),
+            Tool::Lasso,
+        );
+        ed.lasso_rect = true;
+        ed.select_filter.shapes = false;
+        drag(&mut ed, (60.0, 60.0), (450.0, 200.0));
+        assert_eq!(
+            ed.sel,
+            ["ink"],
+            "the rectangle covers both, the filter leaves the shape"
+        );
+        ed.select_filter.shapes = true;
+        ed.sel.clear();
+        drag(&mut ed, (60.0, 60.0), (450.0, 200.0));
+        assert_eq!(ed.sel.len(), 2);
+    }
+
+    #[test]
+    fn the_laser_draws_nothing_into_the_page() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Laser);
+        drag(&mut ed, (100.0, 100.0), (300.0, 200.0));
+        assert!(
+            ed.elements().is_empty() && ed.undo.is_empty(),
+            "nothing written"
+        );
+        assert!(ed.laser.points.len() >= 5, "a trail to fade");
+    }
+
     /// Visual check of the Goodnotes-style row: `cargo test -p kritzel-desktop --lib tool_row_snapshot -- --ignored`,
     /// images `target/onenote-qa/werkzeugzeile-*.png`.
     #[test]
@@ -874,6 +1552,10 @@ mod tests {
                 Tool::Eraser,
                 Some(RowMenu::EraserAdvanced),
             ),
+            ("formen", Tool::Shape, Some(RowMenu::ShapeStyle)),
+            ("lasso", Tool::Lasso, Some(RowMenu::LassoFilter)),
+            ("text", Tool::Text, None),
+            ("laser", Tool::Laser, None),
         ] {
             let mut ed = editor_with(serde_json::json!([]), tool);
             ed.goodnotes = true;
@@ -895,6 +1577,7 @@ mod tests {
                     let r = ed.tool_row_rect.unwrap();
                     ed.row_menu_anchor = match menu {
                         Some(RowMenu::Slot) => pos2(r.center().x + 20.0, r.bottom() - 4.0),
+                        Some(RowMenu::ShapeStyle) => pos2(r.right() - 40.0, r.bottom() - 4.0),
                         _ => pos2(r.left() + 150.0, r.bottom() - 4.0),
                     };
                 }

@@ -115,6 +115,61 @@ pub fn kind_selectable(element: &Element, comments_visible: bool) -> bool {
     }
 }
 
+/// What the lasso selects (tool row of the Goodnotes style, user request 2026-11-30): kinds switched off are left
+/// out. All on by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectFilter {
+    pub handwriting: bool,
+    pub marker: bool,
+    pub shapes: bool,
+    pub text: bool,
+    pub images: bool,
+    /// Tables, charts, comments and everything else.
+    pub other: bool,
+}
+
+impl Default for SelectFilter {
+    fn default() -> Self {
+        SelectFilter {
+            handwriting: true,
+            marker: true,
+            shapes: true,
+            text: true,
+            images: true,
+            other: true,
+        }
+    }
+}
+
+impl SelectFilter {
+    pub fn allows(&self, element: &Element) -> bool {
+        match element {
+            Element::Stroke(s) if s.pen == "HIGHLIGHTER" => self.marker,
+            Element::Shape(s) if s.pen == "HIGHLIGHTER" => self.marker,
+            Element::Stroke(_) => self.handwriting,
+            Element::Shape(_) => self.shapes,
+            Element::Text(_) => self.text,
+            Element::Image(_) => self.images,
+            _ => self.other,
+        }
+    }
+
+    /// The selected ids whose kind the filter allows.
+    pub fn keep(&self, elements: &[Element], ids: Vec<String>) -> Vec<String> {
+        if *self == SelectFilter::default() {
+            return ids;
+        }
+        ids.into_iter()
+            .filter(|id| {
+                elements
+                    .iter()
+                    .find(|e| e.id() == Some(id.as_str()))
+                    .is_some_and(|e| self.allows(e))
+            })
+            .collect()
+    }
+}
+
 pub fn bounds(element: &Element) -> Option<Bounds> {
     let result = match element {
         Element::Comment(c) => Some(Bounds {
@@ -858,6 +913,35 @@ pub fn apply(
         result.push(e);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod select_filter_tests {
+    use super::*;
+
+    #[test]
+    fn the_filter_keeps_only_the_allowed_kinds() {
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"s","id":"ink","pen":"BALLPOINT","c":0,"w":2,"p":[0,0,0.5,10,10,0.5]},
+            {"t":"s","id":"mark","pen":"HIGHLIGHTER","c":0,"w":12,"p":[0,0,0.5,10,10,0.5]},
+            {"t":"f","id":"box","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"p":[0,0,10,10]},
+            {"t":"x","id":"txt","text":"a","x":0,"y":0,"size":12,"c":0},
+            {"t":"i","id":"img","file":"a.png","x":0,"y":0,"w":10,"h":10}
+        ]))
+        .unwrap();
+        let all: Vec<String> = ["ink", "mark", "box", "txt", "img"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(SelectFilter::default().keep(&elements, all.clone()), all);
+        let only_ink = SelectFilter {
+            marker: false,
+            shapes: false,
+            text: false,
+            images: false,
+            ..Default::default()
+        };
+        assert_eq!(only_ink.keep(&elements, all), ["ink"]);
+    }
 }
 
 #[cfg(test)]

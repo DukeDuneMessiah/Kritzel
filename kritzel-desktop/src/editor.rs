@@ -159,6 +159,8 @@ mod bookmarks;
 mod frame_edit;
 #[path = "editor_handwriting.rs"]
 pub(crate) mod handwriting;
+#[path = "editor_laser.rs"]
+mod laser;
 #[path = "editor_math.rs"]
 mod math;
 #[path = "editor_page_templates.rs"]
@@ -187,7 +189,7 @@ use view::{CanvasFrame, View};
 /// Highest tool identifier in [`Editor::rail`].
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
 /// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
-const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 17, 6, 7, 9];
+const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 17, 6, 7, 9, 18];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
 type CommentMark = (geom::Bounds, Color32, Option<String>);
@@ -256,6 +258,8 @@ enum Tool {
     Lasso,
     Text,
     Shape,
+    /// Laser pointer: a fading line or a dot, nothing is written (`editor_laser.rs`).
+    Laser,
 }
 
 struct Cached {
@@ -607,6 +611,18 @@ pub struct Editor {
     /// Study tape touched by the running erase gesture (removed when it ends).
     erased_covers: Vec<String>,
     clear_page_confirm: bool,
+    /// Laser pointer: line (setting `laserLine`) or dot, and its trail.
+    pub laser_line: bool,
+    laser: laser::LaserTrail,
+    /// Lasso as a rectangle (setting `lassoRect`) and what it selects (settings `select*`).
+    pub lasso_rect: bool,
+    pub select_filter: kritzel_core::selection::SelectFilter,
+    lasso_prefs_changed: bool,
+    /// Defaults for new text boxes besides size, color and font (settings `textBold`, `textItalic`, `textAlign`).
+    pub text_bold: bool,
+    pub text_italic: bool,
+    pub text_align: kritzel_core::text::format::Align,
+    text_prefs_changed: bool,
     extra_pen_menu: bool,
     /// Tools of the expanded part in this frame (whatever does not fit the row or was moved out).
     tools_extra: Vec<u8>,
@@ -1074,6 +1090,15 @@ impl Editor {
             eraser_prefs_changed: false,
             erased_covers: Vec::new(),
             clear_page_confirm: false,
+            laser_line: true,
+            laser: Default::default(),
+            lasso_rect: false,
+            select_filter: Default::default(),
+            lasso_prefs_changed: false,
+            text_bold: false,
+            text_italic: false,
+            text_align: Default::default(),
+            text_prefs_changed: false,
             extra_pen_menu: false,
             tools_extra: vec![],
             tools_open: false,
@@ -2764,7 +2789,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 11] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -2789,6 +2814,11 @@ impl Editor {
             7,
         ),
         ("a_extension", "Bausteine (eigene Symbole)", 9),
+        (
+            "r_laser",
+            "Laserpointer: Linie, die wieder verschwindet",
+            18,
+        ),
     ];
 
     fn rail_icon(id: u8) -> &'static str {
@@ -2833,6 +2863,7 @@ impl Editor {
                 0 => self.tool == Tool::Eraser,
                 1 => self.tool == Tool::Lasso,
                 2 => self.tool == Tool::Text,
+                18 => self.tool == Tool::Laser,
                 3 => self.tool == Tool::Shape,
                 5 => self.active().ruler.is_some(),
                 6 => self.active().study.covering,
@@ -2911,6 +2942,7 @@ impl Editor {
                     }
                     1 => self.select_tool(Tool::Lasso),
                     2 => self.select_tool(Tool::Text),
+                    18 => self.select_tool(Tool::Laser),
                     3 => {
                         let open = !self.shape_menu;
                         self.select_tool(Tool::Shape);
@@ -5026,6 +5058,7 @@ impl Editor {
         self.paint_pointer(ui, &painter, th, view);
         self.paint_quick_clip(ui, &painter, th, view);
         self.paint_pdf_text(ui, &painter, th, view);
+        self.paint_laser(ui, &painter, view);
         if std::mem::take(&mut self.pdf_comment_request) {
             let rects = self.pdf_text_rects();
             self.comment_pdf_text(rects);

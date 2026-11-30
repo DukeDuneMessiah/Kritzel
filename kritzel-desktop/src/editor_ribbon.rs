@@ -64,6 +64,7 @@ pub(super) enum Cmd {
     Redo,
     Hand,
     Lasso,
+    Laser,
     Text,
     Search,
     Split,
@@ -136,6 +137,7 @@ impl Cmd {
             Self::Redo => ("r_redo", "Wiederholen", None, false, false),
             Self::Hand => ("r_hand", "Handwerkzeug", None, false, false),
             Self::Lasso => ("r_lasso", "Lasso", None, false, false),
+            Self::Laser => ("r_laser", "Laserpointer", None, true, false),
             Self::Text => ("r_text", "Text", None, false, false),
             Self::Search => ("r_search", "Im Heft suchen", None, false, false),
             Self::Split => ("r_split", "Zweites Heft daneben", None, false, true),
@@ -368,7 +370,7 @@ impl Editor {
         match self.ribbon {
             Ribbon::Draw => vec![
                 vec![Item::Pens],
-                cmds(&[Shapes, Ruler, Snap, LineGrid]),
+                cmds(&[Shapes, Ruler, Snap, LineGrid, Laser]),
                 cmds(&[Hold, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
@@ -455,6 +457,7 @@ impl Editor {
         match cmd {
             Cmd::Hand => self.tool == Tool::Hand,
             Cmd::Lasso => self.tool == Tool::Lasso,
+            Cmd::Laser => self.tool == Tool::Laser,
             Cmd::Text => self.tool == Tool::Text,
             Cmd::Shapes => self.tool == Tool::Shape,
             Cmd::Ruler => a.ruler.is_some(),
@@ -503,6 +506,10 @@ impl Editor {
             }
             Cmd::Lasso => {
                 self.select_tool(Tool::Lasso);
+                Ok(None)
+            }
+            Cmd::Laser => {
+                self.select_tool(Tool::Laser);
                 Ok(None)
             }
             Cmd::Text => {
@@ -780,16 +787,7 @@ impl Editor {
 
     fn shape_items(&mut self, ui: &mut Ui) {
         for (choice, label) in ShapeChoice::ALL {
-            let name = match label {
-                "Line" => "Linie",
-                "Arrow" => "Pfeil",
-                "Double_arrow" => "Doppelpfeil",
-                "Rect" => "Rechteck",
-                "Ellipse" => "Ellipse",
-                "Triangle" => "Dreieck",
-                "Diamond" => "Raute",
-                _ => "Stern",
-            };
+            let name = ShapeChoice::name(label);
             if ui
                 .selectable_label(
                     self.tool == Tool::Shape && self.shape_choice == choice,

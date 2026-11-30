@@ -159,6 +159,37 @@ pub struct Settings {
     /// Presets of that row (`tool_bar`).
     #[serde(rename = "toolBar")]
     pub tool_bar: crate::tool_bar::ToolBarPresets,
+    /// Lasso as a rectangle instead of a free outline (tool row of the lasso).
+    #[serde(rename = "lassoRect")]
+    pub lasso_rect: bool,
+    /// What the lasso selects (`selection::SelectFilter`); all on by default.
+    #[serde(rename = "selectHandwriting")]
+    pub select_handwriting: bool,
+    #[serde(rename = "selectMarker")]
+    pub select_marker: bool,
+    #[serde(rename = "selectShapes")]
+    pub select_shapes: bool,
+    #[serde(rename = "selectText")]
+    pub select_text: bool,
+    #[serde(rename = "selectImages")]
+    pub select_images: bool,
+    #[serde(rename = "selectOther")]
+    pub select_other: bool,
+    /// Defaults for new text boxes (tool row of the text tool): size in points, color (ARGB), bold, italic,
+    /// alignment ("left", "center", "right"). The font is `textFont`.
+    #[serde(rename = "textSize")]
+    pub text_size: f64,
+    #[serde(rename = "textColor")]
+    pub text_color: i64,
+    #[serde(rename = "textBold")]
+    pub text_bold: bool,
+    #[serde(rename = "textItalic")]
+    pub text_italic: bool,
+    #[serde(rename = "textAlign")]
+    pub text_align: String,
+    /// Laser pointer: a fading line (default) or only a dot.
+    #[serde(rename = "laserLine")]
+    pub laser_line: bool,
     /// Snapping when drawing shapes and lines and when moving (user request, 2026-11-14). Off: everything free,
     /// also without guide lines and without the 0°/45°/90° lock. Extra field of the shared UI.
     #[serde(rename = "snapEnabled")]
@@ -411,6 +442,19 @@ impl Default for Settings {
             eraser_auto_deselect: false,
             goodnotes_style: false,
             tool_bar: Default::default(),
+            lasso_rect: false,
+            select_handwriting: true,
+            select_marker: true,
+            select_shapes: true,
+            select_text: true,
+            select_images: true,
+            select_other: true,
+            text_size: 16.0,
+            text_color: 0xFF1A_1A1A_u32 as i32 as i64,
+            text_bold: false,
+            text_italic: false,
+            text_align: "left".into(),
+            laser_line: true,
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,

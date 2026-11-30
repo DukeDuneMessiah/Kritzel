@@ -1899,6 +1899,16 @@ impl eframe::App for App {
                 text: self.cfg.settings.eraser_erases_text,
             };
             ed.eraser_erases_tape = self.cfg.settings.eraser_erases_tape;
+            ed.lasso_rect = self.cfg.settings.lasso_rect;
+            ed.select_filter = kritzel_core::selection::SelectFilter {
+                handwriting: self.cfg.settings.select_handwriting,
+                marker: self.cfg.settings.select_marker,
+                shapes: self.cfg.settings.select_shapes,
+                text: self.cfg.settings.select_text,
+                images: self.cfg.settings.select_images,
+                other: self.cfg.settings.select_other,
+            };
+            ed.laser_line = self.cfg.settings.laser_line;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
             // Raw pen input bypasses egui: block it while a dialog is open and while another notebook is loading.
             ed.input_blocked =
