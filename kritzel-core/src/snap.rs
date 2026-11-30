@@ -43,6 +43,9 @@ impl CardinalSnap {
     }
 }
 
+/// Steepness up to which a wire counts as level or upright (about 10°).
+const LEVEL: f64 = 0.18;
+
 /// Value of the grid setting (`snapGrid`) that means "as drawn on the paper". Negative, so older versions read it
 /// as "off".
 pub const GRID_LIKE_PAPER: f64 = -1.0;
@@ -120,6 +123,27 @@ fn straight_stroke(p: &[f64]) -> Option<[f64; 4]> {
         off <= tolerance
     });
     straight.then_some([x0, y0, x1, y1])
+}
+
+/// Does `at` lie on a connection point or segment of the element (within `near`)?
+pub(crate) fn touches(e: &Element, at: (f64, f64), near: f64) -> bool {
+    element_anchors(e).is_some_and(|a| {
+        a.as_chunks::<2>()
+            .0
+            .iter()
+            .any(|p| (p[0] - at.0).hypot(p[1] - at.1) <= near)
+    }) || element_segments(e)
+        .iter()
+        .any(|s| on_segment(at.0, at.1, s).0 <= near)
+}
+
+/// Targets of an element: of a component only its pins, otherwise all its anchors.
+fn target_points(e: &Element) -> Option<Vec<f64>> {
+    if crate::schematic::part_of(e).is_some() {
+        Some(crate::schematic::pin_points(e)).filter(|p| !p.is_empty())
+    } else {
+        element_anchors(e)
+    }
 }
 
 /// Segments of an element to which lines can align and attach (lines, frames, straight strokes).
@@ -258,10 +282,14 @@ struct Segment {
 struct MoveInfo {
     bounds: crate::geom::Bounds,
     anchors: Vec<f64>,
+    /// The anchors are connection points of components.
+    pins: bool,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     sets: Vec<AnchorSet>,
+    /// Connection points of components: they attract before everything else.
+    pins: Vec<AnchorSet>,
     segments: Vec<Segment>,
     /// Frames of the other objects (images, tables, text boxes, shapes, charts; without handwriting) for
     /// moving.
@@ -271,11 +299,25 @@ pub struct Scene {
     grid: f64,
     /// A point the grid runs through (paper patterns that do not start at the page corner).
     grid_origin: [f64; 2],
+    /// A line end attaching to the body of another line goes where that line meets the grid.
+    lines_to_grid: bool,
     /// Width and height of the other shapes with frames (for equal sizes).
     sizes: Vec<(String, f64, f64)>,
     /// Gaps between the other objects in x and y direction (for equal spacing when moving).
     gaps_x: Vec<f64>,
     gaps_y: Vec<f64>,
+}
+/// Points with which a group attaches: the pins of its components if it has any, otherwise all anchors.
+fn own_points<'a>(group: impl Iterator<Item = &'a Element> + Clone) -> (Vec<f64>, bool) {
+    let pins: Vec<f64> = group
+        .clone()
+        .flat_map(crate::schematic::pin_points)
+        .collect();
+    if pins.is_empty() {
+        (group.filter_map(element_anchors).flatten().collect(), false)
+    } else {
+        (pins, true)
+    }
 }
 fn nearest<'a>(
     x: f64,
@@ -375,13 +417,26 @@ impl Scene {
             sets: elements
                 .clone()
                 .filter_map(|e| {
-                    element_anchors(e).map(|points| AnchorSet {
+                    target_points(e).map(|points| AnchorSet {
                         id: e.id().unwrap_or("").into(),
                         points,
                     })
                 })
                 .collect(),
+            pins: elements
+                .clone()
+                .filter_map(|e| {
+                    Some(crate::schematic::pin_points(e))
+                        .filter(|points| !points.is_empty())
+                        .map(|points| AnchorSet {
+                            id: e.id().unwrap_or("").into(),
+                            points,
+                        })
+                })
+                .collect(),
             segments: elements
+                // The drawing inside a component is no target for wires.
+                .filter(|e| crate::schematic::part_of(e).is_none())
                 .flat_map(|e| {
                     let id = e.id().unwrap_or("").to_string();
                     element_segments(e)
@@ -393,6 +448,7 @@ impl Scene {
             moving: None,
             grid: 0.0,
             grid_origin: [0.0, 0.0],
+            lines_to_grid: false,
             gaps_x: Vec::new(),
             gaps_y: Vec::new(),
         }
@@ -420,6 +476,35 @@ impl Scene {
         };
         self.grid_origin = origin;
         self.with_grid(step / PAPER_PARTS)
+    }
+
+    /// Lets line ends that attach to another line also keep to the grid (nothing without a grid).
+    pub fn with_line_grid(mut self, on: bool) -> Self {
+        self.lines_to_grid = on;
+        self
+    }
+
+    /// The point of segment `s` next to `q` where it crosses a grid line: counted along x for flat lines, along y
+    /// for steep ones. `q` itself if this is off or the crossing lies beyond the segment.
+    fn on_line_grid(&self, s: &[f64; 4], q: (f64, f64)) -> (f64, f64) {
+        if !self.lines_to_grid {
+            return q;
+        }
+        let d = [s[2] - s[0], s[3] - s[1]];
+        let axis = usize::from(d[1].abs() > d[0].abs());
+        let Some(value) = self.grid_value(axis, [q.0, q.1][axis]) else {
+            return q;
+        };
+        let t = (value - s[axis]) / d[axis];
+        if !(-1e-9..=1. + 1e-9).contains(&t) {
+            return q;
+        }
+        let other = s[1 - axis] + t * d[1 - axis];
+        if axis == 0 {
+            (value, other)
+        } else {
+            (other, value)
+        }
     }
 
     /// Nearest grid value along `axis` (0 = x, 1 = y).
@@ -505,15 +590,195 @@ impl Scene {
         scene.gaps_x = gaps(&scene.boxes, 0);
         scene.gaps_y = gaps(&scene.boxes, 1);
         let group: Vec<&Element> = elements.iter().filter(|e| is_moving(e)).collect();
+        let (anchors, pins) = own_points(group.iter().copied());
         scene.moving = crate::geom::union_bounds(group.iter().copied()).map(|bounds| MoveInfo {
             bounds,
-            anchors: group
-                .iter()
-                .filter_map(|e| element_anchors(e))
-                .flatten()
-                .collect(),
+            anchors,
+            pins,
         });
         scene
+    }
+
+    /// Connection points that attract (x/y pairs), for showing them while snapping.
+    pub fn pin_targets(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.pins
+            .iter()
+            .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])))
+    }
+
+    /// Connection points of the moved components, before the move.
+    pub fn moving_pins(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.moving
+            .iter()
+            .filter(|m| m.pins)
+            .flat_map(|m| m.anchors.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])))
+    }
+
+    /// Nearest target for the point: a connection point first, otherwise any anchor.
+    fn nearest_target(
+        &self,
+        x: f64,
+        y: f64,
+        radius: f64,
+        self_id: Option<&str>,
+    ) -> Option<(f64, f64)> {
+        [&self.pins, &self.sets].into_iter().find_map(|sets| {
+            nearest(
+                x,
+                y,
+                sets.iter()
+                    .filter(|s| self_id.is_none_or(|id| s.id != id))
+                    .map(|s| s.points.as_slice()),
+                radius,
+            )
+        })
+    }
+
+    /// Displacement that brings one of the points onto the body of a line (a component's pin onto a wire).
+    fn onto_segment(&self, points: &[f64], delta: (f64, f64), radius: f64) -> Option<(f64, f64)> {
+        // (distance, point on the line, own point)
+        let mut best: Option<(f64, [f64; 2], [f64; 2])> = None;
+        for p in points.as_chunks::<2>().0 {
+            let at = (p[0] + delta.0, p[1] + delta.1);
+            for s in &self.segments {
+                let (d, q, _) = on_segment(at.0, at.1, &s.s);
+                if d <= radius * 0.7 && best.is_none_or(|(b, _, _)| d < b) {
+                    let (gx, gy) = self.on_line_grid(&s.s, q);
+                    best = Some((d, [gx, gy], [p[0], p[1]]));
+                }
+            }
+        }
+        best.map(|(_, q, p)| (q[0] - p[0], q[1] - p[1]))
+    }
+
+    /// Connects a drawn wire, given as the chain of its corner points (two for a straight line): both ends go onto
+    /// a connection point, corner or line nearby, and segments that are nearly level or upright become exactly so,
+    /// following the connected ends. `false` (and nothing changed) if neither end finds anything to connect to.
+    pub fn connect_wire(&self, chain: &mut [[f64; 2]], radius: f64) -> bool {
+        let n = chain.len();
+        if n < 2 || !radius.is_finite() || radius <= 0. {
+            return false;
+        }
+        // Per segment the coordinate its two points share: x for upright, y for level ones.
+        let shared: Vec<Option<usize>> = chain
+            .windows(2)
+            .map(|w| {
+                let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+                if dy <= dx * LEVEL {
+                    Some(1)
+                } else if dx <= dy * LEVEL {
+                    Some(0)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let ends: Vec<Option<[f64; 2]>> = [(0, 0), (n - 1, n - 2)]
+            .into_iter()
+            .map(|(end, segment)| {
+                let [x, y] = chain[end];
+                if let Some(hit) = self.nearest_target(x, y, radius, None) {
+                    return Some([hit.0, hit.1]);
+                }
+                let mut best: Option<(f64, [f64; 2])> = None;
+                for s in &self.segments {
+                    let (d, q, _) = on_segment(x, y, &s.s);
+                    if d > radius * 0.7 || best.is_some_and(|(b, _)| b <= d) {
+                        continue;
+                    }
+                    // A level or upright wire keeps its direction and meets the line there.
+                    let crossing = shared[segment].and_then(|axis| {
+                        let at = chain[if end == 0 { 1 } else { n - 2 }][axis];
+                        let span = s.s[axis + 2] - s.s[axis];
+                        let t = (at - s.s[axis]) / span;
+                        (span.abs() > 1e-9 && (0. ..=1.).contains(&t) && n == 2)
+                            .then(|| {
+                                [
+                                    s.s[0] + t * (s.s[2] - s.s[0]),
+                                    s.s[1] + t * (s.s[3] - s.s[1]),
+                                ]
+                            })
+                            .filter(|c| (c[0] - x).hypot(c[1] - y) <= radius)
+                    });
+                    let on_line = crossing.unwrap_or_else(|| {
+                        let (gx, gy) = self.on_line_grid(&s.s, q);
+                        [gx, gy]
+                    });
+                    best = Some((d, on_line));
+                }
+                best.map(|(_, q)| q)
+            })
+            .collect();
+        if ends.iter().all(Option::is_none) {
+            return false;
+        }
+        for point in chain.iter_mut().take(n - 1).skip(1) {
+            let (x, y) = self.grid_point(point[0], point[1]);
+            *point = [x, y];
+        }
+        for (end, hit) in [0, n - 1].into_iter().zip(&ends) {
+            if let Some(hit) = hit {
+                chain[end] = *hit;
+            }
+        }
+        if n == 2 {
+            // One end connected: the other one follows it. Both connected: they stay where they connect.
+            if let Some(axis) = shared[0] {
+                match (ends[0], ends[1]) {
+                    (Some(a), None) => chain[1][axis] = a[axis],
+                    (None, Some(b)) => chain[0][axis] = b[axis],
+                    _ => {}
+                }
+            }
+            return true;
+        }
+        // Inner corners follow their neighbours, from the start and then from the end.
+        for i in 0..n - 2 {
+            if let Some(axis) = shared[i] {
+                chain[i + 1][axis] = chain[i][axis];
+            }
+        }
+        for i in (1..n - 1).rev() {
+            if let Some(axis) = shared[i] {
+                if i + 1 == n - 1 || shared[i - 1] != Some(axis) {
+                    chain[i][axis] = chain[i + 1][axis];
+                }
+            }
+        }
+        true
+    }
+
+    /// A nearly level or upright line with exactly one end on a connection point lines up with that point.
+    fn level_with_pin(&self, line: &mut [f64]) {
+        let on_pin: Vec<bool> = [0, 2]
+            .into_iter()
+            .map(|i| {
+                self.pin_targets()
+                    .any(|(x, y)| (x - line[i]).hypot(y - line[i + 1]) < 1e-6)
+            })
+            .collect();
+        if on_pin[0] == on_pin[1] {
+            return;
+        }
+        let (pin, free) = if on_pin[0] { (0, 2) } else { (2, 0) };
+        let (dx, dy) = ((line[2] - line[0]).abs(), (line[3] - line[1]).abs());
+        if dy <= dx * LEVEL {
+            line[free + 1] = line[pin + 1];
+        } else if dx <= dy * LEVEL {
+            line[free] = line[pin];
+        }
+    }
+
+    /// Displacement that puts the leftmost (then topmost) connection point of `group` on the grid.
+    pub fn pins_onto_grid(&self, group: &[Element]) -> Option<(f64, f64)> {
+        let (points, pins) = own_points(group.iter());
+        let first = points
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .min_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])))?;
+        let (x, y) = self.grid_point(first[0], first[1]);
+        (pins && self.grid > 0.).then(|| (x - first[0], y - first[1]))
     }
 
     /// Aligns the displacement `delta` of the moved selection (see `for_move`) to other objects: first
@@ -529,12 +794,7 @@ impl Scene {
         let mut best: Option<((f64, f64), (f64, f64))> = None;
         let mut distance = radius;
         for p in info.anchors.as_chunks::<2>().0 {
-            let hit = nearest(
-                p[0] + dx,
-                p[1] + dy,
-                self.sets.iter().map(|s| s.points.as_slice()),
-                distance,
-            );
+            let hit = self.nearest_target(p[0] + dx, p[1] + dy, distance, None);
             if let Some(hit) = hit {
                 distance = (hit.0 - p[0] - dx).hypot(hit.1 - p[1] - dy);
                 best = Some(((hit.0 - p[0], hit.1 - p[1]), hit));
@@ -549,7 +809,13 @@ impl Scene {
                 },
             ));
         }
-        let near = radius * 0.6;
+        if info.pins {
+            if let Some(snapped) = self.onto_segment(&info.anchors, delta, radius) {
+                return Some((snapped, SnapHint::default()));
+            }
+        }
+        // Components line up by their pins on the grid, not by the edges of their drawing.
+        let near = if info.pins { -1. } else { radius * 0.6 };
         let b = info.bounds;
         let (cx, cy) = b.center();
         let x_targets = self
@@ -651,22 +917,17 @@ impl Scene {
         }
         let mut best = None;
         let mut distance = radius;
-        for element in group {
-            if let Some(own) = element_anchors(element) {
-                for point in own.as_chunks::<2>().0 {
-                    if let Some(hit) = nearest(
-                        point[0],
-                        point[1],
-                        self.sets.iter().map(|s| s.points.as_slice()),
-                        distance,
-                    ) {
-                        distance = (hit.0 - point[0]).hypot(hit.1 - point[1]);
-                        best = Some((hit.0 - point[0], hit.1 - point[1]));
-                    }
-                }
+        let (own, pins) = own_points(group.iter());
+        for point in own.as_chunks::<2>().0 {
+            if let Some(hit) = self.nearest_target(point[0], point[1], distance, None) {
+                distance = (hit.0 - point[0]).hypot(hit.1 - point[1]);
+                best = Some((hit.0 - point[0], hit.1 - point[1]));
             }
         }
-        best
+        best.or_else(|| {
+            pins.then(|| self.onto_segment(&own, (0., 0.), radius))
+                .flatten()
+        })
     }
     /// Leans the moved end `m` of a line against other lines (with no connection point nearby):
     /// 1. attach to a nearby line; if the new line is almost perpendicular to it (8°), exactly perpendicular from
@@ -701,14 +962,15 @@ impl Scene {
             d.min(half_turn - d)
         };
         // 1. Attach: nearest line that the moved end almost touches.
-        let mut hit: Option<(f64, (f64, f64), f64)> = None;
-        for s in &segs {
+        let mut hit: Option<(f64, (f64, f64), &[f64; 4])> = None;
+        for &s in &segs {
             let (d, q, _) = on_segment(mx, my, s);
             if d <= radius * 0.7 && hit.is_none_or(|(best, _, _)| d < best) {
-                hit = Some((d, q, (s[3] - s[1]).atan2(s[2] - s[0])));
+                hit = Some((d, q, s));
             }
         }
-        if let Some((_, q, seg_angle)) = hit {
+        if let Some((_, q, seg)) = hit {
+            let seg_angle = (seg[3] - seg[1]).atan2(seg[2] - seg[0]);
             let perpendicular = std::f64::consts::FRAC_PI_2;
             if (line_gap(angle, seg_angle) - perpendicular).abs() < 8_f64.to_radians() {
                 // Foot of the perpendicular from the fixed end onto the line's straight line.
@@ -724,6 +986,7 @@ impl Scene {
                     return Some(foot);
                 }
             }
+            let q = self.on_line_grid(seg, q);
             out[m * 2] = q.0;
             out[m * 2 + 1] = q.1;
             return Some(q);
@@ -973,7 +1236,7 @@ impl Scene {
             // Connection points (ends, corners, centers of other shapes) take precedence, for both ends.
             let mut anchored = false;
             for e in [m, f] {
-                if let Some(hit) = nearest(out[e * 2], out[e * 2 + 1], sets.iter().copied(), radius)
+                if let Some(hit) = self.nearest_target(out[e * 2], out[e * 2 + 1], radius, self_id)
                 {
                     out[e * 2] = hit.0;
                     out[e * 2 + 1] = hit.1;
@@ -1029,6 +1292,9 @@ impl Scene {
                         hint = SnapHint::default();
                     }
                 }
+            }
+            if out.len() >= 4 {
+                self.level_with_pin(&mut out);
             }
         } else if k == "RECT" && !shift && out.len() == 4 && moving < 2 {
             hint = self.align_corner(&mut out, moving, radius, self_id);
@@ -1434,6 +1700,51 @@ mod tests {
         let scene = Scene::for_move(&elements, &["m".to_string()]).with_grid(10.);
         let (delta, _) = scene.snap_move((18., 23.), 16.).expect("grid");
         assert_eq!(delta, (20., 20.));
+    }
+
+    #[test]
+    fn a_line_end_on_another_line_keeps_to_the_grid_if_wanted() {
+        let elements = [
+            shape("flat", "LINE", &[0., 0., 100., 0.]),
+            shape("slope", "LINE", &[200., 0., 300., 50.]),
+        ];
+        let end = |on: bool, from: (f64, f64), to: (f64, f64)| {
+            let out = Scene::new(&elements)
+                .with_grid(10.)
+                .with_line_grid(on)
+                .refine("LINE", &[from.0, from.1, to.0, to.1], 16., None, 1, false)
+                .unwrap();
+            (out[2], out[3])
+        };
+        // Slanted onto the flat line: free without the switch, on the grid with it.
+        assert_eq!(end(false, (20., 80.), (63., 4.)), (63., 0.));
+        assert_eq!(end(true, (20., 80.), (63., 4.)), (60., 0.));
+        // Onto a sloped line: where it crosses a vertical grid line, still on the line.
+        let (x, y) = end(true, (260., 90.), (243., 24.));
+        assert!((x - 240.).abs() < 1e-9 && (y - 20.).abs() < 1e-9, "{x} {y}");
+        // Near the end of a line the end still wins.
+        assert_eq!(end(true, (40., 80.), (98., 3.)), (100., 0.));
+    }
+
+    #[test]
+    fn a_wire_with_a_corner_connects_both_ends_and_stays_right_angled() {
+        let elements = [
+            shape("a", "LINE", &[0., 0., 40., 0.]),
+            shape("b", "LINE", &[200., 100., 200., 140.]),
+        ];
+        let scene = Scene::new(&elements);
+        // Level from near (40, 0), then down to near the end (200, 100).
+        let mut chain = [[45., 4.], [196., 2.], [199., 95.]];
+        assert!(scene.connect_wire(&mut chain, 12.));
+        assert_eq!(chain, [[40., 0.], [200., 0.], [200., 100.]]);
+        // A single line with one end on a point: the other end follows.
+        let mut line = [[43., 3.], [120., 6.]];
+        assert!(scene.connect_wire(&mut line, 12.));
+        assert_eq!(line, [[40., 0.], [120., 0.]]);
+        // Far from everything nothing changes.
+        let mut free = [[300., 300.], [400., 305.]];
+        assert!(!scene.connect_wire(&mut free, 12.));
+        assert_eq!(free, [[300., 300.], [400., 305.]]);
     }
 
     #[test]

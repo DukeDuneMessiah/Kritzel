@@ -75,6 +75,7 @@ pub(super) enum Cmd {
     Hold,
     Math,
     Snap,
+    LineGrid,
     Stylus,
     Image,
     PdfPages,
@@ -146,6 +147,7 @@ impl Cmd {
             Self::Hold => ("r_hold", "Form beim Halten", None, false, false),
             Self::Math => ("r_math", "Mathe-Modus", None, false, false),
             Self::Snap => ("r_snap", "Einrasten (Magnet)", None, false, false),
+            Self::LineGrid => ("r_linegrid", "Raster auf Linien", None, false, false),
             Self::Stylus => ("r_touch", "Nur der Stift zeichnet", None, false, false),
             Self::Image => ("r_image", "Bild", None, true, false),
             Self::PdfPages => ("r_pdf", "PDF-Seiten", None, true, false),
@@ -366,7 +368,7 @@ impl Editor {
         match self.ribbon {
             Ribbon::Draw => vec![
                 vec![Item::Pens],
-                cmds(&[Shapes, Ruler, Snap]),
+                cmds(&[Shapes, Ruler, Snap, LineGrid]),
                 cmds(&[Hold, Math, Stylus]),
             ],
             Ribbon::Insert => vec![
@@ -462,6 +464,7 @@ impl Editor {
             Cmd::Hold => self.shape_recognition,
             Cmd::Math => self.math_mode,
             Cmd::Snap => self.snap_enabled,
+            Cmd::LineGrid => self.line_grid_on(),
             Cmd::Stylus => self.stylus_only,
             Cmd::Sidebar => self.show_pages,
             Cmd::Comments => a.show_comments,
@@ -527,6 +530,7 @@ impl Editor {
             Cmd::Hold => Ok(Some(EdAction::ShapeRecognition(!self.shape_recognition))),
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
+            Cmd::LineGrid => Ok(Some(EdAction::LineGrid(!self.line_grid_on()))),
             Cmd::Stylus => Ok(Some(EdAction::StylusOnly(!self.stylus_only))),
             Cmd::Diagram => {
                 self.active_mut().begin_diagram();
@@ -3395,6 +3399,7 @@ mod tests {
             Hold,
             Math,
             Snap,
+            LineGrid,
             Stylus,
             Image,
             PdfPages,

@@ -465,6 +465,10 @@ pub struct Transform {
     pub degrees: f64,
     pub anchor_x: f64,
     pub anchor_y: f64,
+    /// Additional factors per axis around the anchor: squeeze or stretch in one direction. Line widths and text
+    /// sizes do not follow them.
+    pub stretch_x: f64,
+    pub stretch_y: f64,
 }
 impl Default for Transform {
     fn default() -> Self {
@@ -475,6 +479,8 @@ impl Default for Transform {
             degrees: 0.0,
             anchor_x: 0.0,
             anchor_y: 0.0,
+            stretch_x: 1.0,
+            stretch_y: 1.0,
         }
     }
 }
@@ -487,19 +493,42 @@ impl Transform {
             self.degrees,
             self.anchor_x,
             self.anchor_y,
+            self.stretch_x,
+            self.stretch_y,
         ]
         .iter()
         .all(|v| v.is_finite())
             && self.scale > 0.0
+            && self.stretch_x > 0.0
+            && self.stretch_y > 0.0
+    }
+    fn stretches(self) -> bool {
+        self.stretch_x != 1.0 || self.stretch_y != 1.0
+    }
+    /// Does it change more than the position?
+    pub fn reshapes(self) -> bool {
+        self.scale != 1.0 || self.degrees != 0.0 || self.stretches()
     }
     /// Image of a point: scale and rotate around the anchor, then translate.
     pub fn point(self, x: f64, y: f64) -> (f64, f64) {
         let rotate = geom::rotation(self.anchor_x, self.anchor_y, self.degrees);
         let (x, y) = rotate(
-            self.anchor_x + (x - self.anchor_x) * self.scale,
-            self.anchor_y + (y - self.anchor_y) * self.scale,
+            self.anchor_x + (x - self.anchor_x) * self.scale * self.stretch_x,
+            self.anchor_y + (y - self.anchor_y) * self.scale * self.stretch_y,
         );
         (x + self.dx, y + self.dy)
+    }
+}
+/// Stretch factors along the own width and height of a frame turned by `rotation` radians: swapped for a quarter
+/// turn, none for slanted frames (they only move).
+fn own_axes(tf: Transform, rotation: f64) -> (f64, f64) {
+    let quarters = rotation / std::f64::consts::FRAC_PI_2;
+    if (quarters - quarters.round()).abs() > 0.01 {
+        (1.0, 1.0)
+    } else if (quarters.round() as i64).rem_euclid(2) == 0 {
+        (tf.stretch_x, tf.stretch_y)
+    } else {
+        (tf.stretch_y, tf.stretch_x)
     }
 }
 fn rounded(v: f64) -> f64 {
@@ -509,7 +538,7 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
     if !tf.valid() {
         return Err("Ungültige Auswahl-Transformation.".into());
     }
-    if tf.dx == 0.0 && tf.dy == 0.0 && tf.scale == 1.0 && tf.degrees == 0.0 {
+    if tf.dx == 0.0 && tf.dy == 0.0 && !tf.reshapes() {
         return Ok(element.clone());
     }
     let mut out = match element {
@@ -532,7 +561,7 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
         Element::Text(t) => {
             let b = bounds(element).ok_or("Ungültiger Textrahmen.")?;
             let (mx, my) = b.center();
-            let (x, y) = if tf.degrees == 0.0 {
+            let (x, y) = if tf.degrees == 0.0 && !tf.stretches() {
                 tf.point(t.x, t.y)
             } else {
                 let (x, y) = tf.point(mx, my);
@@ -550,17 +579,23 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
         }
         Element::Image(i) => {
             let (mx, my) = (i.x + i.w / 2.0, i.y + i.h / 2.0);
-            let (x, y) = if tf.degrees == 0.0 {
+            // Tables keep their proportions; a stretch only moves them.
+            let (sx, sy) = if crate::linked_table::keeps_shape(i) {
+                (1.0, 1.0)
+            } else {
+                own_axes(tf, i.rotation())
+            };
+            let (x, y) = if tf.degrees == 0.0 && !tf.stretches() {
                 tf.point(i.x, i.y)
             } else {
                 let (x, y) = tf.point(mx, my);
-                (x - i.w * tf.scale / 2.0, y - i.h * tf.scale / 2.0)
+                (x - i.w * tf.scale * sx / 2.0, y - i.h * tf.scale * sy / 2.0)
             };
             i.x = rounded(x);
             i.y = rounded(y);
-            if tf.scale != 1.0 {
-                i.w = rounded((i.w * tf.scale).clamp(8.0, 4000.0));
-                i.h = rounded((i.h * tf.scale).clamp(8.0, 4000.0));
+            if tf.scale != 1.0 || tf.stretches() {
+                i.w = rounded((i.w * tf.scale * sx).clamp(8.0, 4000.0));
+                i.h = rounded((i.h * tf.scale * sy).clamp(8.0, 4000.0));
             }
             // Tables stay upright; only their position follows the rotation (like text).
             if tf.degrees != 0.0 && !crate::linked_table::keeps_shape(i) {
@@ -574,8 +609,9 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
         }
         Element::Diagram(g) => {
             let (x, y) = tf.point(g.x + g.w / 2.0, g.y + g.h / 2.0);
-            g.w = rounded(g.w * tf.scale);
-            g.h = rounded(g.h * tf.scale);
+            let (sx, sy) = own_axes(tf, g.rot.unwrap_or(0.0));
+            g.w = rounded(g.w * tf.scale * sx);
+            g.h = rounded(g.h * tf.scale * sy);
             g.x = rounded(x - g.w / 2.0);
             g.y = rounded(y - g.h / 2.0);
             if tf.degrees != 0.0 {
@@ -669,6 +705,10 @@ pub fn transform_targets(
     elements: &[Element],
     ids: &[String],
 ) -> std::collections::HashSet<String> {
+    let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    // Components move as a whole.
+    let mut ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+    crate::schematic::expand(elements, &mut ids);
     let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut targets: std::collections::HashSet<String> = elements
         .iter()
@@ -876,5 +916,33 @@ mod anchored_comment_tests {
         };
         let poly = [0.0, 0.0, 200.0, 0.0, 200.0, 200.0, 0.0, 200.0];
         assert_eq!(scene.lasso(&poly, options), ["free"]);
+    }
+
+    #[test]
+    fn a_selection_can_be_squeezed_in_one_direction() {
+        let line: Element = serde_json::from_value(serde_json::json!({
+            "t": "f", "id": "l", "k": "LINE", "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": [10.0, 20.0, 110.0, 60.0]
+        }))
+        .unwrap();
+        let image: Element = serde_json::from_value(serde_json::json!({
+            "t": "i", "id": "i", "file": "a.png", "x": 10.0, "y": 20.0, "w": 100.0, "h": 40.0
+        }))
+        .unwrap();
+        let tf = Transform {
+            anchor_x: 10.0,
+            anchor_y: 20.0,
+            stretch_x: 0.5,
+            ..Default::default()
+        };
+        assert!(tf.reshapes());
+        let Element::Shape(l) = transform(&line, tf).unwrap() else {
+            panic!("shape stays a shape");
+        };
+        assert_eq!(l.p, vec![10.0, 20.0, 60.0, 60.0]);
+        assert_eq!(l.w, 2.0, "line width does not follow");
+        let Element::Image(i) = transform(&image, tf).unwrap() else {
+            panic!("image stays an image");
+        };
+        assert_eq!((i.x, i.y, i.w, i.h), (10.0, 20.0, 50.0, 40.0));
     }
 }

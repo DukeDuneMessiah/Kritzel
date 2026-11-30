@@ -2066,6 +2066,8 @@ Zoomstufe wählen	Choose zoom level
 Modi	Modes
 Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet	Modes: shape on hold, math, magnet, only the pen draws
 Magnet (Einrasten)	Magnet (snap)
+Raster auf Linien	Grid on lines
+Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft.	A line end attached to another line snaps where that line meets the grid.
 Mathe-Funktionen …	Math functions …
 Ansicht	View
 Seiten-Menü	Page menu
@@ -2096,3 +2098,23 @@ Seite {} gibt es nicht (1–{}).	There is no page {} (1–{}).
 Ausgewählte Seiten als PDF …	Selected pages as PDF …
 Setzen	Set
 Lesezeichen entfernen	Remove bookmark
+Neue Kategorie …	New category …
+Mehrere wählen	Select several
+Mehrere Bausteine antippen und gemeinsam zuordnen	Tap several snippets and assign them together
+Kategorie zuweisen ({})	Assign category ({})
+Alle wählen	Select all
+Wählen	Select
+Kategorie für die Bausteine	Category for the snippets
+Um 90° drehen	Turn by 90°
+Spiegeln	Mirror
+Bauteil auflösen	Dissolve component
+Schaltzeichen	Circuit symbols
+Widerstand	Resistor
+Kondensator	Capacitor
+Operationsverstärker	Operational amplifier
+Masse	Ground
+Klemme	Terminal
+Knotenpunkt	Junction
+Bode-Diagramm	Bode plot
+Betrag (dB)	Magnitude (dB)
+Phase (°)	Phase (°)

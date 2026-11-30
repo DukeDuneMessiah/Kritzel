@@ -19,6 +19,7 @@ impl Editor {
     pub(super) fn cancel_shape_hold(&mut self) {
         self.shape_hold.cancel();
         self.held_shapes.clear();
+        self.hold_scene = None;
         self.hold_point = None;
         self.hold_adjustment = None;
         self.hold_ring = None;
@@ -79,6 +80,11 @@ impl Editor {
                     shape.as_element(ctrl, self.pen_name(), self.color() as i32 as i64, width)
                 })
                 .collect();
+            // Straight lines, also with corners, connect to components and wires.
+            self.hold_scene = (self.snap_enabled
+                && result.shapes().iter().all(|shape| shape.kind == "LINE"))
+            .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
+            self.connect_held_lines();
             self.hold_adjustment = self
                 .hold_point
                 .and_then(|point| {
@@ -181,6 +187,39 @@ impl Editor {
             && let Ok(preview) = adjustment.preview(originals, (x, y))
         {
             self.held_shapes = preview;
+            self.connect_held_lines();
+        }
+    }
+
+    /// Connects the held line (or chain of lines) to connection points and wires nearby.
+    fn connect_held_lines(&mut self) {
+        let radius = self.snap_radius_at(16.0);
+        let Some(scene) = &self.hold_scene else {
+            return;
+        };
+        let mut chain: Vec<[f64; 2]> = Vec::new();
+        for element in &self.held_shapes {
+            let Element::Shape(line) = element else {
+                return;
+            };
+            let [x0, y0, x1, y1] = line.p[..] else {
+                return;
+            };
+            match chain.last() {
+                None => chain.push([x0, y0]),
+                // Only a connected chain is one wire.
+                Some(last) if (last[0] - x0).hypot(last[1] - y0) > 1.0 => return,
+                Some(_) => {}
+            }
+            chain.push([x1, y1]);
+        }
+        if !scene.connect_wire(&mut chain, radius) {
+            return;
+        }
+        for (element, ends) in self.held_shapes.iter_mut().zip(chain.windows(2)) {
+            if let Element::Shape(line) = element {
+                line.p = vec![ends[0][0], ends[0][1], ends[1][0], ends[1][1]];
+            }
         }
     }
 
@@ -471,6 +510,36 @@ mod tests {
                 line.p
             );
         }
+    }
+
+    /// User report 2026-11-30: a held line ending near a connection point has to end exactly on it.
+    #[test]
+    fn a_held_line_connects_to_a_line_end_nearby() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.fit_pending = false;
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        let ctx = egui::Context::default();
+        ed.elements_mut().push(
+            kritzel_core::shapes::shape_from_drag(
+                "LINE",
+                (246.0, 143.0),
+                (300.0, 143.0),
+                "pin",
+                "BALLPOINT",
+                -1,
+                2.0,
+            )
+            .unwrap(),
+        );
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 481, vec![]);
+        frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+        let Some(Element::Shape(line)) = ed.elements().last() else {
+            panic!("line expected");
+        };
+        assert_eq!(line.p[2..4], [246.0, 143.0]);
+        assert_eq!(line.p[1], 143.0, "level with the connection: {:?}", line.p);
     }
 
     #[test]

@@ -151,7 +151,14 @@ impl Editor {
         let paper = (self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER)
             .then(|| self.paper_lattice())
             .flatten();
-        scene.with_setting(self.snap_grid, paper)
+        scene
+            .with_setting(self.snap_grid, paper)
+            .with_line_grid(self.snap_line_grid)
+    }
+
+    /// Is "Raster auf Linien" in effect (needs the magnet and a grid)?
+    pub(super) fn line_grid_on(&self) -> bool {
+        self.snap_enabled && self.snap_line_grid && self.snap_grid != 0.0
     }
 
     fn paper_lattice(&self) -> Option<(f64, [f64; 2])> {

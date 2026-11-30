@@ -243,6 +243,15 @@ impl Block {
         self.clipboard().paste(file, page, (x, y), namespace)
     }
 
+    /// For inserting: lines that end freely get connection points, and a snippet with connection points becomes one
+    /// component (`schematic`).
+    pub fn component(&self) -> Clipboard {
+        let mut clipboard = self.clipboard();
+        crate::schematic::auto_pins(&mut clipboard.elements);
+        crate::schematic::join(&mut clipboard.elements, "block");
+        clipboard
+    }
+
     pub fn clipboard(&self) -> Clipboard {
         Clipboard {
             elements: self.elements.clone(),

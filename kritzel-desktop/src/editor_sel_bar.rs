@@ -241,6 +241,9 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::LineStyle => ("mi_Gesture", "Strichart wechseln"),
         MoreItem::SaveBlock => ("mi_Bookmarks", "Als Baustein speichern …"),
         MoreItem::Comment => ("a_addComment", "Kommentieren"),
+        MoreItem::Turn => ("mi_RotateRight", "Um 90° drehen"),
+        MoreItem::Mirror => ("mi_Flip", "Spiegeln"),
+        MoreItem::Ungroup => ("mi_LinkOff", "Bauteil auflösen"),
     }
 }
 
@@ -529,8 +532,34 @@ impl Editor {
             }
             Some(Err(MoreItem::SaveBlock)) => self.pending_action = Some(EdAction::BlockGallery),
             Some(Err(MoreItem::Comment)) => self.comment_selection(),
+            Some(Err(item @ (MoreItem::Turn | MoreItem::Mirror))) => {
+                let turned = kritzel_core::schematic::turned(
+                    self.elements(),
+                    &self.sel,
+                    item == MoreItem::Mirror,
+                );
+                self.replace_after_command(turned);
+                // Connection points go back onto the grid.
+                self.snap_inserted_block();
+            }
+            Some(Err(MoreItem::Ungroup)) => {
+                let split = kritzel_core::schematic::split(self.elements(), &self.sel);
+                self.replace_after_command(split);
+            }
             _ => {}
         }
+    }
+
+    /// New elements of the page as one undo step.
+    fn replace_after_command(&mut self, elements: Vec<Element>) {
+        if elements == self.elements() {
+            return;
+        }
+        self.snapshot();
+        *self.elements_mut() = elements;
+        self.selection_scene = None;
+        self.invalidate_shapes();
+        self.dirty = true;
     }
 
     /// A selection-specific button. Returns a core command if one was chosen.

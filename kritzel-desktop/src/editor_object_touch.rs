@@ -484,6 +484,7 @@ impl Editor {
         if dragging && !draft.drag_ids.is_empty() {
             if draft.delta.is_none() {
                 self.sel.clone_from(&draft.drag_ids);
+                self.grow_selection();
                 self.sel_bar = None;
                 draft.targets = selection::transform_targets(self.elements(), &self.sel);
                 self.begin_move_snap(&draft.targets);
@@ -784,6 +785,7 @@ impl Editor {
                 self.object_context = Some(draft.screen);
             } else if draft.id.is_some() {
                 self.sel = draft.drag_ids;
+                self.grow_selection();
                 self.object_context = Some(draft.screen);
             }
         } else if let Some(deadline) = draft.gesture.deadline() {

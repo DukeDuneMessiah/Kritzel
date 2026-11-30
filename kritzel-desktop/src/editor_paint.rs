@@ -273,7 +273,7 @@ impl Editor {
         // transformed (scaling, rotating, two fingers), so the result is visible immediately.
         let preview = self.selection_preview();
         let drag = preview
-            .filter(|tf| tf.scale == 1.0 && tf.degrees == 0.0)
+            .filter(|tf| !tf.reshapes())
             .map(|tf| vec2(tf.dx as f32, tf.dy as f32) * view.zoom);
         let editing_shape = self.shape_touch.is_some() || self.image_touch.is_some();
         let stable = self.erase_session.is_none()
@@ -947,6 +947,7 @@ impl Editor {
         painter: &egui::Painter,
         to_screen: &impl Fn(f32, f32) -> Pos2,
     ) {
+        self.paint_pins(painter, to_screen);
         let Some(hint) = self.snap_hint else { return };
         let color = Color32::from_rgb(255, 64, 129);
         let clip = painter.clip_rect();
@@ -964,6 +965,29 @@ impl Editor {
             let at = to_screen(x as f32, y as f32);
             painter.circle_stroke(at, 7.0, Stroke::new(2.0, color));
             painter.circle_filled(at, 2.0, color);
+        }
+    }
+
+    /// Connection points while moving or drawing lines: the targets, and those of the moved components.
+    fn paint_pins(&self, painter: &egui::Painter, to_screen: &impl Fn(f32, f32) -> Pos2) {
+        let Some(scene) = self.move_scene.as_ref().or(self.shape_scene.as_ref()) else {
+            return;
+        };
+        let color = Color32::from_rgb(255, 64, 129);
+        let clip = painter.clip_rect().expand(8.0);
+        let delta = self.selection_drag_delta().unwrap_or_default();
+        let moved = scene
+            .moving_pins()
+            .map(|(x, y)| (x as f32 + delta.x, y as f32 + delta.y));
+        for (x, y) in scene
+            .pin_targets()
+            .map(|(x, y)| (x as f32, y as f32))
+            .chain(moved)
+        {
+            let at = to_screen(x, y);
+            if clip.contains(at) {
+                painter.circle_stroke(at, 3.5, Stroke::new(1.5, color));
+            }
         }
     }
 
@@ -1127,7 +1151,7 @@ impl Editor {
             })
             .collect();
         painter.extend(Shape::dashed_line(&c, Stroke::new(1.5, th.acc), 6.0, 4.0));
-        let turned = transform.is_some_and(|tf| tf.scale != 1.0 || tf.degrees != 0.0);
+        let turned = transform.is_some_and(|tf| tf.reshapes());
         if let Some(shape) = preview
             .or_else(|| self.selected_touch_shape())
             .filter(|_| !turned)

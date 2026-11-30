@@ -77,8 +77,9 @@ impl Editor {
         self.dirty = true;
         self.selection_scene = None;
         self.invalidate_shapes();
+        // A proper tool change, so that switching back (pen button, double tap) returns to the tool used before.
+        self.select_tool(Tool::Lasso);
         self.sel = ids;
-        self.tool = Tool::Lasso;
         Ok(())
     }
     /// After copying: also put the selection on the system clipboard. A single text box as plain text
@@ -131,7 +132,10 @@ impl Editor {
             .or_else(|| self.active().hover_page_point())
             .or_else(|| self.active().caret_point());
         self.active_mut().paste_clipboard(&clipboard, at)?;
-        self.tool = Tool::Lasso;
+        if self.tool != Tool::Lasso {
+            self.previous_tool = self.tool;
+            self.tool = Tool::Lasso;
+        }
         Ok(())
     }
 

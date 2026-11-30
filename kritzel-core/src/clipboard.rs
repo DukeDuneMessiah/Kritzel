@@ -202,6 +202,8 @@ impl Clipboard {
             ids.push(id);
             elements.push(copy);
         }
+        // A pasted component is its own, not part of the original.
+        crate::schematic::renew_parts(&mut elements, namespace);
         // The document and files are changed only after the complete check.
         for (path, bytes) in assets {
             file.set_entry(&path, bytes);

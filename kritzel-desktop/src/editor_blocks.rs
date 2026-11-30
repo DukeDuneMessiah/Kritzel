@@ -17,7 +17,8 @@ enum BlockFilter {
 /// Gallery dialog: rename, assign a category (index in the entry) or create a new category.
 enum BlockDialog {
     Rename(usize, String),
-    Assign(usize, String),
+    /// One or several snippets get a category.
+    Assign(Vec<usize>, String),
     NewCategory(String),
 }
 
@@ -38,6 +39,11 @@ pub(super) struct BlockGallery {
     /// The dialog's input field has already received focus (request only once, otherwise the
     /// on-screen keyboard on the tablet keeps popping open and closed).
     dialog_focused: bool,
+    /// Category for the next saved selection (empty = none); follows the chosen filter.
+    save_cat: String,
+    /// "Mehrere wählen": tapping marks snippets instead of inserting them.
+    picking: bool,
+    picked: HashSet<usize>,
 }
 
 impl BlockGallery {
@@ -61,6 +67,9 @@ impl BlockGallery {
             unreadable: 0,
             expanded: false,
             dialog_focused: false,
+            save_cat: String::new(),
+            picking: false,
+            picked: HashSet::new(),
         };
         let files = match fs::read_dir(&gallery.root) {
             Ok(files) => files,
@@ -99,6 +108,14 @@ impl BlockGallery {
         gallery.entries = order.iter().map(|&i| gallery.entries[i].clone()).collect();
         gallery.ids = order.iter().map(|&i| gallery.ids[i].clone()).collect();
         Ok(gallery)
+    }
+
+    /// Assign a category to several snippets.
+    fn categorize_blocks(&mut self, indices: &[usize], category: &str) -> Result<(), String> {
+        for &index in indices {
+            self.categorize_block(index, category)?;
+        }
+        Ok(())
     }
 
     fn path_of(&self, index: usize) -> PathBuf {
@@ -142,6 +159,7 @@ impl BlockGallery {
         self.rewrite(index, |v| v.tombstone(now_ms()))?;
         self.entries.remove(index);
         self.ids.remove(index);
+        self.picked.clear();
         Ok(())
     }
 
@@ -176,7 +194,8 @@ impl BlockGallery {
             .filter(|el| el.id().is_some_and(|id| ids.contains(id)))
             .cloned()
             .collect();
-        let block = Block::capture(&self.name, selection, now_ms())?;
+        let mut block = Block::capture(&self.name, selection, now_ms())?;
+        block.cat = kritzel_core::block_categories::cat_name(&self.save_cat);
         let json = block.json()?;
         let stamp = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
@@ -190,6 +209,7 @@ impl BlockGallery {
             .and_then(|()| fs::rename(&temp, &path))
             .map_err(|error| format!("Baustein konnte nicht gespeichert werden: {error}"))?;
         self.entries.push(block);
+        self.ids.push(stem);
         self.name.clear();
         self.error = None;
         Ok(())
@@ -214,27 +234,18 @@ impl Editor {
             return;
         }
         let radius = self.snap_radius_at(12.0);
-        let page = self.page_ref().id.clone();
-        let Some(content) = self.file.pages.get_mut(&page) else {
-            return;
-        };
         let is_new = |e: &Element| e.id().is_some_and(|id| ids.iter().any(|x| x == id));
-        let group: Vec<Element> = content
-            .elements
-            .iter()
-            .filter(|e| is_new(e))
-            .cloned()
-            .collect();
-        let others: Vec<Element> = content
-            .elements
-            .iter()
-            .filter(|e| !is_new(e))
-            .cloned()
-            .collect();
-        let Some((dx, dy)) = kritzel_core::snap::snap_group(&group, &others, radius) else {
+        let (group, others): (Vec<Element>, Vec<Element>) =
+            self.elements().iter().cloned().partition(is_new);
+        // Onto connection points or wires nearby; otherwise the pins go onto the grid.
+        let scene = self.with_snap_grid(kritzel_core::snap::Scene::new(&others));
+        let Some((dx, dy)) = scene
+            .snap_group(&group, radius)
+            .or_else(|| scene.pins_onto_grid(&group))
+        else {
             return;
         };
-        for element in content.elements.iter_mut().filter(|e| is_new(e)) {
+        for element in self.elements_mut().iter_mut().filter(|e| is_new(e)) {
             if let Ok(moved) = kritzel_core::selection::transform(
                 element,
                 kritzel_core::selection::Transform {
@@ -248,6 +259,13 @@ impl Editor {
         }
         self.selection_scene = None;
         self.invalidate_shapes();
+    }
+
+    /// Inserts a snippet in the middle of the view and snaps it.
+    fn insert_block(&mut self, block: &Block) -> Result<(), String> {
+        self.paste_clipboard(&block.component(), None)?;
+        self.snap_inserted_block();
+        Ok(())
     }
 
     pub fn open_block_gallery(&mut self, data: &Path) -> Result<(), String> {
@@ -283,6 +301,36 @@ impl Editor {
                     .desired_width(200.0)
                     .margin(vec2(14.0, 8.0)),
             );
+            let names: Vec<String> = gallery.category_names();
+            egui::ComboBox::from_id_salt("block_save_category")
+                .width(150.0)
+                .selected_text(if gallery.save_cat.is_empty() {
+                    crate::i18n::t("Ohne Kategorie").to_string()
+                } else {
+                    gallery.save_cat.clone()
+                })
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(
+                            gallery.save_cat.is_empty(),
+                            crate::i18n::t("Ohne Kategorie"),
+                        )
+                        .clicked()
+                    {
+                        gallery.save_cat.clear();
+                    }
+                    for name in &names {
+                        if ui
+                            .selectable_label(gallery.save_cat == *name, name)
+                            .clicked()
+                        {
+                            gallery.save_cat.clone_from(name);
+                        }
+                    }
+                    if ui.button(crate::i18n::t("Neue Kategorie …")).clicked() {
+                        gallery.dialog = Some(BlockDialog::NewCategory(String::new()));
+                    }
+                });
             if ui
                 .add_enabled(!editor.sel.is_empty(), egui::Button::new(crate::i18n::t("Auswahl speichern")))
                 .on_disabled_hover_text(
@@ -310,6 +358,33 @@ impl Editor {
                 {
                     gallery.expanded = !gallery.expanded;
                 }
+                if ui
+                    .selectable_label(gallery.picking, crate::i18n::t("Mehrere wählen"))
+                    .on_hover_text(crate::i18n::t("Mehrere Bausteine antippen und gemeinsam zuordnen"))
+                    .clicked()
+                {
+                    gallery.picking = !gallery.picking;
+                    gallery.picked.clear();
+                }
+                if gallery.picking {
+                    if ui
+                        .add_enabled(
+                            !gallery.picked.is_empty(),
+                            egui::Button::new(crate::i18n::trs(format!(
+                                "Kategorie zuweisen ({})",
+                                gallery.picked.len()
+                            ))),
+                        )
+                        .clicked()
+                    {
+                        let mut chosen: Vec<usize> = gallery.picked.iter().copied().collect();
+                        chosen.sort_unstable();
+                        gallery.dialog = Some(BlockDialog::Assign(chosen, String::new()));
+                    }
+                    if ui.button(crate::i18n::t("Alle wählen")).clicked() {
+                        gallery.picked = gallery.shown().into_iter().collect();
+                    }
+                }
             });
         });
         // Categories like Android BlockCatBar: all, each category with count, none, "Kategorie ..." creates one.
@@ -334,6 +409,7 @@ impl Editor {
                     .clicked()
                 {
                     gallery.filter = BlockFilter::Category(info.key.clone());
+                    gallery.save_cat.clone_from(&info.name);
                 }
             }
             if !infos.is_empty()
@@ -356,6 +432,7 @@ impl Editor {
             }
         });
         let mut menu_action: Option<(usize, u8)> = None;
+        let mut toggle = None;
         ui.add_space(8.0);
         let expanded = gallery.expanded;
         let area = if expanded {
@@ -363,125 +440,153 @@ impl Editor {
         } else {
             egui::ScrollArea::horizontal()
         };
-        area.id_salt("block_gallery_strip")
-            .show(ui, |ui| {
-                let content = |ui: &mut Ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
-                    if expanded {
-                        ui.spacing_mut().item_spacing.y = 14.0;
-                    }
-                    // Fixed tile at the start (Android `DiagramTile`): new diagram.
-                    let (tile, tile_resp) = ui.allocate_exact_size(vec2(120.0, 86.0), Sense::click());
-                    ui.painter()
-                        .rect_filled(tile, CornerRadius::same(16), th.acc.gamma_multiply(0.16));
-                    if tile_resp.hovered() {
+        // Small cards, two on top of each other in the bar at the bottom.
+        const CARD: egui::Vec2 = egui::Vec2::new(92.0, 50.0);
+        area.id_salt("block_gallery_strip").show(ui, |ui| {
+            // `None` is the fixed first card (Android `DiagramTile`): new diagram.
+            let mut cards: Vec<Option<usize>> = vec![None];
+            cards.extend(gallery.shown().into_iter().map(Some));
+            let mut card = |ui: &mut Ui, card: Option<usize>| {
+                ui.vertical(|ui| {
+                    ui.set_width(CARD.x);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let (rect, resp) = ui.allocate_exact_size(CARD, Sense::click());
+                    let Some(index) = card else {
                         ui.painter()
-                            .rect_filled(tile, CornerRadius::same(16), th.hover());
-                    }
-                    editor.text_icons.paint(ui.painter(), tile.center() - vec2(0.0, 14.0), 32.0, "mi_ShowChart", th.acc);
-                    ui.painter().text(
-                        tile.center() + vec2(0.0, 24.0),
-                        Align2::CENTER_CENTER,
-                        crate::i18n::t("Diagramm\neinfügen"),
-                        font(12.5, W::Medium),
-                        th.ink,
-                    );
-                    if tile_resp.clicked() {
-                        new_diagram = true;
-                    }
-                    if gallery.entries.is_empty() {
-                        ui.label(
-                            egui::RichText::new(
-                                crate::i18n::t("Noch keine Bausteine. Wähle etwas mit dem Lasso und speichere es mit „Auswahl speichern“."),
+                            .rect_filled(rect, CornerRadius::same(12), th.acc.gamma_multiply(0.16));
+                        if resp.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, CornerRadius::same(12), th.hover());
+                        }
+                        editor.text_icons.paint(
+                            ui.painter(),
+                            rect.center(),
+                            26.0,
+                            "mi_ShowChart",
+                            th.acc,
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::i18n::t("Diagramm einfügen"))
+                                    .font(font(11.5, W::Medium))
+                                    .color(th.ink),
                             )
-                            .color(th.muted),
+                            .truncate(),
+                        );
+                        if resp.clicked() {
+                            new_diagram = true;
+                        }
+                        return;
+                    };
+                    let block = &gallery.entries[index];
+                    // White card like Android `BlockThumb`, the whole card is clickable.
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, CornerRadius::same(10), Color32::WHITE);
+                    let inner = rect.shrink(5.0);
+                    let size = vec2(block.w as f32, block.h as f32);
+                    if size.is_finite() {
+                        let zoom = (inner.width() / size.x.max(1.0))
+                            .min(inner.height() / size.y.max(1.0))
+                            .min(3.0);
+                        let origin = inner.center() - size * (zoom * 0.5);
+                        let to_screen = |x, y| origin + vec2(x, y) * zoom;
+                        for element in &block.elements {
+                            painter.add(render::element(
+                                element,
+                                zoom,
+                                &to_screen,
+                                &painter,
+                                &editor.textures,
+                            ));
+                        }
+                    }
+                    let picked = gallery.picked.contains(&index);
+                    if picked || resp.hovered() {
+                        painter.rect_stroke(
+                            rect,
+                            CornerRadius::same(10),
+                            Stroke::new(if picked { 3.0 } else { 2.0 }, th.acc),
+                            StrokeKind::Inside,
                         );
                     }
-                    if !gallery.entries.is_empty() && gallery.shown().is_empty() {
-                        ui.label(
-                            egui::RichText::new(if gallery.filter == BlockFilter::NoCategory {
-                                "Alle Bausteine haben eine Kategorie."
-                            } else {
-                                "Diese Kategorie ist leer. Weise Bausteine zu: lange auf einen Baustein drücken, dann „Kategorie …“."
-                            })
-                            .color(th.muted),
-                        );
+                    if picked {
+                        painter.circle_filled(rect.right_top() + vec2(-10.0, 10.0), 6.0, th.acc);
                     }
-                    for index in gallery.shown() {
-                        let block = &gallery.entries[index];
-                        ui.vertical(|ui| {
-                            ui.set_max_width(120.0);
-                            // White card like Android `BlockThumb`, the whole card is clickable.
-                            let (rect, resp) =
-                                ui.allocate_exact_size(vec2(120.0, 86.0), Sense::click());
-                            let painter = ui.painter_at(rect);
-                            painter.rect_filled(rect, CornerRadius::same(12), Color32::WHITE);
-                            let inner = rect.shrink(8.0);
-                            let size = vec2(block.w as f32, block.h as f32);
-                            if size.is_finite() {
-                                let zoom = (inner.width() / size.x.max(1.0))
-                                    .min(inner.height() / size.y.max(1.0))
-                                    .min(3.0);
-                                let origin = inner.center() - size * (zoom * 0.5);
-                                let to_screen = |x, y| origin + vec2(x, y) * zoom;
-                                for element in &block.elements {
-                                    painter.add(render::element(
-                                        element,
-                                        zoom,
-                                        &to_screen,
-                                        &painter,
-                                        &editor.textures,
-                                    ));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::i18n::tx(&block.name))
+                                .font(font(11.5, W::Medium))
+                                .color(th.ink),
+                        )
+                        .truncate(),
+                    );
+                    if !gallery.picking {
+                        egui::Popup::context_menu(&resp).app_menu().show(|ui| {
+                            for (code, label) in
+                                [(0u8, "Kategorie …"), (1, "Umbenennen"), (2, "Löschen")]
+                            {
+                                if ui.button(crate::i18n::tx(label)).clicked() {
+                                    menu_action = Some((index, code));
+                                    ui.close();
                                 }
-                            }
-                            if resp.hovered() {
-                                painter.rect_stroke(
-                                    rect,
-                                    CornerRadius::same(12),
-                                    Stroke::new(2.0, th.acc),
-                                    StrokeKind::Inside,
-                                );
-                            }
-                            ui.add_space(2.0);
-                            ui.vertical_centered(|ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&block.name)
-                                            .font(font(13.0, W::Medium))
-                                            .color(th.ink),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                            egui::Popup::context_menu(&resp)
-                                .app_menu()
-                                .show(|ui| {
-                                    for (code, label) in [(0u8, "Kategorie …"), (1, "Umbenennen"), (2, "Löschen")] {
-                                        if ui.button(crate::i18n::tx(label)).clicked() {
-                                            menu_action = Some((index, code));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            if resp.on_hover_text(crate::i18n::t("Einfügen")).clicked() {
-                                insert = Some(index);
                             }
                         });
                     }
-                };
-                if expanded {
-                    ui.horizontal_wrapped(content);
-                } else {
-                    ui.horizontal(content);
-                }
-            });
+                    let hint = if gallery.picking {
+                        "Wählen"
+                    } else {
+                        "Einfügen"
+                    };
+                    if resp.on_hover_text(crate::i18n::t(hint)).clicked() {
+                        if !gallery.picking {
+                            insert = Some(index);
+                        } else {
+                            toggle = Some(index);
+                        }
+                    }
+                });
+            };
+            ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
+            if expanded {
+                ui.horizontal_wrapped(|ui| {
+                    for item in &cards {
+                        card(ui, *item);
+                    }
+                });
+            } else {
+                ui.horizontal_top(|ui| {
+                    for column in cards.chunks(2) {
+                        ui.vertical(|ui| {
+                            for item in column {
+                                card(ui, *item);
+                            }
+                        });
+                    }
+                });
+            }
+            if gallery.shown().is_empty() {
+                ui.label(
+                    egui::RichText::new(if gallery.filter == BlockFilter::NoCategory {
+                        "Alle Bausteine haben eine Kategorie."
+                    } else {
+                        "Diese Kategorie ist leer. Weise Bausteine zu: lange auf einen Baustein drücken, dann „Kategorie …“."
+                    })
+                    .color(th.muted),
+                );
+            }
+        });
+        if let Some(index) = toggle
+            && !gallery.picked.remove(&index)
+        {
+            gallery.picked.insert(index);
+        }
         if new_diagram {
             editor.begin_diagram();
         }
         match menu_action {
             Some((index, 0)) => {
                 gallery.dialog = Some(BlockDialog::Assign(
-                    index,
+                    vec![index],
                     gallery.entries[index].cat.clone(),
                 ));
             }
@@ -502,10 +607,8 @@ impl Editor {
         // Inserting leaves the bar open so that several snippets can be placed one after another.
         if let Some(index) = insert {
             let block = &gallery.entries[index];
-            if let Err(error) = editor.paste_clipboard(&block.clipboard(), None) {
+            if let Err(error) = editor.insert_block(block) {
                 gallery.error = Some(error);
-            } else {
-                editor.snap_inserted_block();
             }
         }
         if !close {
@@ -515,6 +618,16 @@ impl Editor {
 }
 
 impl BlockGallery {
+    /// All category names in picker order.
+    fn category_names(&self) -> Vec<String> {
+        let used: Vec<String> = self.entries.iter().map(|b| b.cat.clone()).collect();
+        self.categories
+            .list(&used)
+            .into_iter()
+            .map(|i| i.name)
+            .collect()
+    }
+
     /// Dialogs: rename snippet, assign category, new category.
     fn dialog_ui(&mut self, ctx: &egui::Context, th: &Theme) {
         let Some(mut dialog) = self.dialog.take() else {
@@ -523,18 +636,7 @@ impl BlockGallery {
         };
         let mut done = false;
         let mut result: Result<(), String> = Ok(());
-        let existing: Vec<String> = self
-            .categories
-            .list(
-                &self
-                    .entries
-                    .iter()
-                    .map(|b| b.cat.clone())
-                    .collect::<Vec<_>>(),
-            )
-            .into_iter()
-            .map(|i| i.name)
-            .collect();
+        let existing = self.category_names();
         let modal = crate::material::modal(ctx, egui::Id::unique("block_gallery_dialog"), |ui| {
             ui.set_width(320.0);
             match &mut dialog {
@@ -555,8 +657,12 @@ impl BlockGallery {
                         }
                     });
                 }
-                BlockDialog::Assign(index, text) => {
-                    ui.heading(crate::i18n::t("Kategorie für den Baustein"));
+                BlockDialog::Assign(indices, text) => {
+                    ui.heading(crate::i18n::t(if indices.len() == 1 {
+                        "Kategorie für den Baustein"
+                    } else {
+                        "Kategorie für die Bausteine"
+                    }));
                     for name in &existing {
                         let same = kritzel_core::block_categories::cat_key(text)
                             == kritzel_core::block_categories::cat_key(name);
@@ -570,11 +676,13 @@ impl BlockGallery {
                     ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
                     ui.horizontal(|ui| {
                         if ui.button(crate::i18n::t("Zuweisen")).clicked() {
-                            result = self.categorize_block(*index, text);
+                            result = self.categorize_blocks(indices, text);
+                            self.picked.clear();
                             done = true;
                         }
                         if ui.button(crate::i18n::t("Ohne Kategorie")).clicked() {
-                            result = self.categorize_block(*index, "");
+                            result = self.categorize_blocks(indices, "");
+                            self.picked.clear();
                             done = true;
                         }
                         if ui.button(crate::i18n::t("Abbrechen")).clicked() {
@@ -592,6 +700,9 @@ impl BlockGallery {
                     ui.horizontal(|ui| {
                         if ui.button(crate::i18n::t("Anlegen")).clicked() {
                             result = self.add_category(text);
+                            if result.is_ok() {
+                                self.save_cat = kritzel_core::block_categories::cat_name(text);
+                            }
                             done = true;
                         }
                         if ui.button(crate::i18n::t("Abbrechen")).clicked() {
@@ -652,6 +763,270 @@ mod tests {
             BlockGallery::open(&dir, false).unwrap().entries.is_empty(),
             "gelöscht (Grabstein)"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Crash report 2026-11-26: assigning a category to a snippet saved in the open gallery.
+    #[test]
+    fn a_freshly_saved_snippet_can_be_categorized_without_reopening() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-blockfresh-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut editor = super::super::test_util::editor_pages(1, Tool::Shape);
+        editor.begin_shape(20.0, 20.0);
+        editor.finish_shape(100.0, 80.0);
+        editor.sel = vec![editor.elements()[0].id().unwrap().to_owned()];
+        let mut gallery = BlockGallery::open(&dir, false).unwrap();
+        gallery.save_selection(&editor).unwrap();
+        gallery.categorize_block(0, "Elektrik").unwrap();
+        gallery.rename_block(0, "Spule").unwrap();
+        let again = BlockGallery::open(&dir, false).unwrap();
+        assert_eq!(again.entries[0].name, "Spule");
+        assert_eq!(again.entries[0].cat, "Elektrik");
+        gallery.delete_block(0).unwrap();
+        assert!(gallery.entries.is_empty() && gallery.ids.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_snippets_get_a_category_at_once_and_a_component_stays_together() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-blockmany-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut editor = super::super::test_util::editor_pages(1, Tool::Shape);
+        editor.begin_shape(20.0, 20.0);
+        editor.finish_shape(100.0, 80.0);
+        editor.sel = vec![editor.elements()[0].id().unwrap().to_owned()];
+        let mut gallery = BlockGallery::open(&dir, false).unwrap();
+        gallery.save_cat = "Elektrik".into();
+        gallery.save_selection(&editor).unwrap();
+        gallery.save_cat.clear();
+        gallery.save_selection(&editor).unwrap();
+        assert_eq!(gallery.entries[0].cat, "Elektrik");
+        gallery.categorize_blocks(&[0, 1], "Mechanik").unwrap();
+        let again = BlockGallery::open(&dir, false).unwrap();
+        assert!(again.entries.iter().all(|b| b.cat == "Mechanik"));
+        // A component goes in whole: tapping one of its lines moves all of it.
+        let mut target = super::super::test_util::editor_pages(1, Tool::Hand);
+        let resistor = kritzel_core::schematic::symbols().remove(0);
+        target.insert_block(&resistor).unwrap();
+        assert_eq!(target.sel.len(), 3);
+        let first = vec![target.sel[0].clone()];
+        assert_eq!(
+            kritzel_core::selection::transform_targets(target.elements(), &first).len(),
+            3
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Example notebook for circuit diagrams, assembled from the built-in symbols, plus two pictures for a look
+    /// (`target/onenote-qa/schaltplan*.png`): `cargo test -p kritzel-desktop --lib example_notebook_schematic -- --ignored`
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "writes claude/beispiele/schaltplan and needs a local wgpu adapter"]
+    fn example_notebook_schematic() {
+        use crate::pen::PenFrame;
+        use crate::qa_render;
+        use kritzel_core::schematic::{self, GRID};
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/schaltplan");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-schaltplan",
+            "title": "Beispiel: Schaltplan",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 595, "h": 420, "tpl": "GRID", "sp": GRID}]
+        }))
+        .unwrap();
+        let notebook = dir.join("Beispiel Schaltplan.kritzel");
+        let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook));
+        let ink: i64 = 0xFF1A_1A1A_u32 as i32 as i64;
+        let symbols = schematic::symbols();
+        let mut elements: Vec<Element> = Vec::new();
+        let mut count = 0;
+        // A symbol with its pin number `pin` at the raster point `at`, turned and mirrored first.
+        let mut place = |elements: &mut Vec<Element>,
+                         name: &str,
+                         turns: usize,
+                         mirror: bool,
+                         pin: usize,
+                         at: (f64, f64)| {
+            count += 1;
+            let block = symbols.iter().find(|b| b.name == name).unwrap();
+            let mut part = block.component().elements;
+            for (i, e) in part.iter_mut().enumerate() {
+                e.set_id(format!("b{count}-{i}"));
+            }
+            schematic::renew_parts(&mut part, &format!("b{count}"));
+            let ids: Vec<String> = part
+                .iter()
+                .filter_map(|e| e.id().map(str::to_owned))
+                .collect();
+            for _ in 0..turns {
+                part = schematic::turned(&part, &ids, false);
+            }
+            if mirror {
+                part = schematic::turned(&part, &ids, true);
+            }
+            let pins: Vec<f64> = part.iter().flat_map(schematic::pin_points).collect();
+            let shift = kritzel_core::selection::Transform {
+                dx: at.0 * GRID - pins[pin * 2],
+                dy: at.1 * GRID - pins[pin * 2 + 1],
+                ..Default::default()
+            };
+            for e in &part {
+                elements.push(kritzel_core::selection::transform(e, shift).unwrap());
+            }
+        };
+        place(&mut elements, "Klemme", 0, false, 0, (8.0, 14.0));
+        place(&mut elements, "Widerstand", 0, false, 0, (9.0, 14.0));
+        place(&mut elements, "Widerstand", 0, false, 0, (16.0, 14.0));
+        place(&mut elements, "Widerstand", 1, false, 0, (15.0, 8.0));
+        place(&mut elements, "Kondensator", 1, false, 0, (21.0, 9.0));
+        place(&mut elements, "Kondensator", 1, false, 0, (15.0, 15.0));
+        place(
+            &mut elements,
+            "Operationsverstärker",
+            0,
+            false,
+            0,
+            (23.0, 14.0),
+        );
+        place(&mut elements, "Klemme", 0, true, 0, (34.0, 16.0));
+        place(&mut elements, "Klemme", 1, false, 0, (8.0, 20.0));
+        place(&mut elements, "Klemme", 1, false, 0, (34.0, 20.0));
+        for x in [8.0, 15.0, 21.0, 34.0] {
+            place(&mut elements, "Masse", 0, false, 0, (x, 22.0));
+        }
+        place(&mut elements, "Knotenpunkt", 0, false, 0, (15.0, 14.0));
+        place(&mut elements, "Knotenpunkt", 0, false, 0, (21.0, 7.0));
+        // Wires between the pins, as drawn with the line tool.
+        let wires: [[f64; 4]; 17] = [
+            [8., 14., 9., 14.],
+            [13., 14., 16., 14.],
+            [20., 14., 23., 14.],
+            [15., 12., 15., 14.],
+            [15., 7., 15., 8.],
+            [15., 7., 33., 7.],
+            [33., 7., 33., 16.],
+            [31., 16., 34., 16.],
+            [21., 7., 21., 9.],
+            [21., 11., 21., 14.],
+            [15., 14., 15., 15.],
+            [15., 17., 15., 22.],
+            [23., 18., 21., 18.],
+            [21., 18., 21., 22.],
+            [8., 20., 8., 22.],
+            [34., 20., 34., 22.],
+            [33., 16., 34., 16.],
+        ];
+        for (i, w) in wires.iter().enumerate() {
+            let [a, b, c, d] = w.map(|v| v * GRID);
+            elements.push(
+                kritzel_core::shapes::shape_from_drag(
+                    "LINE",
+                    (a, b),
+                    (c, d),
+                    &format!("w{i}"),
+                    "BALLPOINT",
+                    ink,
+                    1.4,
+                )
+                .unwrap(),
+            );
+        }
+        for (i, (text, y, size)) in [
+            ("Schaltplan aus Bausteinen", 1.0, 18.0),
+            (
+                "Bauteile aus den Bausteinen (Puzzleteil). Anschlüsse rasten aufeinander und auf Leitungen ein; ein Bauteil bleibt zusammen.\nLeitungen mit „Formen › Linie“, Raster „Wie Papier“. Auswahl › Mehr: um 90° drehen, spiegeln, Bauteil auflösen.",
+                3.0,
+                9.0,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            elements.push(
+                serde_json::from_value(serde_json::json!(
+                    {"t": "x", "id": format!("t{i}"), "text": text, "x": 2.0 * GRID, "y": y * GRID, "size": size, "c": ink}
+                ))
+                .unwrap(),
+            );
+        }
+        ed.elements_mut().extend(elements);
+        ed.dirty = true;
+        ed.save().unwrap();
+
+        let shot = |ed: &mut Editor, name: &str| {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut icons = Icons::default();
+            let mut output: Option<egui::FullOutput> = None;
+            for i in 0..6 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(1088.0, 800.0, i), |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &Theme::LIGHT,
+                        &mut icons,
+                        &PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), 1088.0, 800.0, name);
+        };
+        ed.one_note_layout = true;
+        ed.show_pages = false;
+        shot(&mut ed, "schaltplan");
+        let data = std::env::temp_dir().join(format!("kritzel-schematic-{}", now_ms()));
+        fs::create_dir_all(&data).unwrap();
+        ed.open_block_gallery(&data).unwrap();
+        shot(&mut ed, "schaltplan-bausteine");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// User report 2026-11-30: with the snippet bar open nothing could be copied or cut, and the tool switching got
+    /// confused afterwards.
+    #[test]
+    fn copy_cut_and_tool_switching_work_with_the_snippet_bar_open() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-blockclip-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut editor = super::super::test_util::editor_pages(1, Tool::Pen("BALLPOINT"));
+        editor.open_block_gallery(&dir).unwrap();
+        let resistor = kritzel_core::schematic::symbols().remove(0);
+        editor.insert_block(&resistor).unwrap();
+        assert!(editor.tool == Tool::Lasso);
+        assert!(editor.previous_tool == Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Cut],
+                ..Default::default()
+            },
+            |ui| {
+                editor.shortcuts(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+        assert!(editor.elements().is_empty(), "cut");
+        assert!(editor.clipboard.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

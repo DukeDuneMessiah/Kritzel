@@ -1041,11 +1041,24 @@ pub fn element(
                     Stroke::NONE,
                 ));
             }
-            shapes.extend(
-                strokes.iter().map(|s| {
-                    Shape::mesh(ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen))
-                }),
-            );
+            shapes.extend(strokes.iter().map(|s| {
+                let kind = ink::dash_kind(s.d);
+                Shape::mesh(if kind != 0 {
+                    ink::dashed_stroke_mesh(
+                        &s.p,
+                        &s.pen,
+                        s.c,
+                        s.w,
+                        kind,
+                        zoom,
+                        to_screen,
+                        0.35,
+                        kritzel_core::ink_geometry::FEATHER,
+                    )
+                } else {
+                    ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen)
+                })
+            }));
             if strokes.is_empty() {
                 shapes.push(Shape::rect_stroke(
                     Rect::from_min_max(

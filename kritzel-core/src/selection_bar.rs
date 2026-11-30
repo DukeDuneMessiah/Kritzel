@@ -80,6 +80,12 @@ pub enum MoreItem {
     SaveBlock,
     /// Comment on the selection (as in Word): the selection is highlighted in the comment's color.
     Comment,
+    /// Turns drawings a quarter clockwise (circuit symbols).
+    Turn,
+    /// Mirrors drawings left to right.
+    Mirror,
+    /// Dissolves components so their elements can be selected one by one.
+    Ungroup,
 }
 
 /// Button with state: `enabled = false` means grayed out in its place.
@@ -143,6 +149,8 @@ pub struct Summary {
     /// Comments and unknown elements.
     pub other: usize,
     pub locked: usize,
+    /// Elements that belong to a component.
+    pub parts: usize,
 }
 
 impl Summary {
@@ -156,6 +164,9 @@ impl Summary {
             s.count += 1;
             if e.locked() {
                 s.locked += 1;
+            }
+            if crate::schematic::part_of(e).is_some() {
+                s.parts += 1;
             }
             match e {
                 Element::Stroke(_) => s.strokes += 1,
@@ -334,6 +345,11 @@ fn objects(s: Summary) -> Layout {
     // More from the legacy Android bar.
     if unlocked && s.all(s.strokes + s.shapes) {
         more.push(Entry::on(MoreItem::LineStyle));
+        more.push(Entry::on(MoreItem::Turn));
+        more.push(Entry::on(MoreItem::Mirror));
+    }
+    if unlocked && s.parts > 0 {
+        more.push(Entry::on(MoreItem::Ungroup));
     }
     more.push(Entry {
         item: MoreItem::Cover,

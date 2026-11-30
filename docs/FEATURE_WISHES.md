@@ -344,3 +344,18 @@ results.
 OCR, semantic/formula recognition beyond geometry, mixed rich text, textures, Excalidraw/Obsidian import and a special
 card/minimap type remain optional. Check the origin of original icons, fonts or third-party modules separately before taking
 them over. Technical source paths are in [RESEARCH.md](RESEARCH.md).
+
+## 2026-11-30: Bode plots
+
+Built: empty Bode plots (magnitude, phase) as presets of the chart (`Spec::bode_magnitude`, `Spec::bode_phase`): straight
+frame, dotted grid, logarithmic frequency axis, axis titles. No curves are inserted (user decision 2026-11-30).
+
+## 2026-11-30: circuit diagrams from snippets
+
+Built (`kritzel-core/src/schematic.rs`): connection points on components that snap to each other, onto wires and onto
+the grid; components selected and moved as a whole; wires drawn by hold (also with corners) connect to them; no
+built-in symbol category (users keep their own, user decision 2026-11-30); turn by 90°, mirror, dissolve; category choice when
+saving a snippet, assigning several snippets at once, small cards in two rows.
+Open: schematic mode in "Modi" (pen strokes between pins become right-angled wires with automatic junctions; no extra
+tool, user decision 2026-11-30), labels that move with their component, wires that follow a moved component, more
+symbols (coil, diode, sources, switch, transistors), marking pins of own snippets by hand.

@@ -66,6 +66,18 @@ impl Editor {
                 {
                     act = Some(EdAction::Snap(!self.snap_enabled));
                 }
+                if pointer::menu_toggle(
+                    ui,
+                    icons,
+                    th,
+                    "r_linegrid",
+                    "Raster auf Linien",
+                    self.line_grid_on(),
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::LineGrid(!self.line_grid_on()));
+                }
                 if !tablet
                     && pointer::menu_toggle(
                         ui,

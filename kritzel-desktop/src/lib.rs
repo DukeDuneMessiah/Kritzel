@@ -1830,6 +1830,7 @@ impl eframe::App for App {
             ed.toolbar_more.clone_from(&self.cfg.settings.toolbar_more);
             ed.snap_radius = self.cfg.settings.snap_radius;
             ed.snap_grid = self.cfg.settings.snap_grid;
+            ed.snap_line_grid = self.cfg.settings.snap_line_grid;
             ed.hold_delay = self.cfg.settings.hold_delay;
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
@@ -2030,6 +2031,23 @@ impl eframe::App for App {
                 Some(EdAction::Snap(on)) => {
                     self.cfg.settings.snap_enabled = on;
                     ed.snap_enabled = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::LineGrid(on)) => {
+                    let s = &mut self.cfg.settings;
+                    s.snap_line_grid = on;
+                    // Switching it on has to show an effect: magnet on, and the paper's grid if none is chosen.
+                    if on {
+                        s.snap_enabled = true;
+                        if s.snap_grid == 0.0 {
+                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
+                        }
+                    }
+                    ed.snap_line_grid = s.snap_line_grid;
+                    ed.snap_enabled = s.snap_enabled;
+                    ed.snap_grid = s.snap_grid;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

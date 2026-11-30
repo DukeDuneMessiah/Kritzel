@@ -782,6 +782,7 @@ impl Split {
             ed.snap_enabled = primary.snap_enabled;
             ed.snap_radius = primary.snap_radius;
             ed.snap_grid = primary.snap_grid;
+            ed.snap_line_grid = primary.snap_line_grid;
             ed.hold_delay = primary.hold_delay;
             ed.double_tip = primary.double_tip;
             ed.text_font = primary.text_font;

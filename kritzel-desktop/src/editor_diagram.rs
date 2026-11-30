@@ -721,6 +721,22 @@ impl Editor {
                         *spec = Spec::gauss_plane();
                     }
                 });
+                // Empty Bode plots: logarithmic frequency axis, straight lines to draw into.
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Bode-Diagramm"));
+                    if ui
+                        .selectable_label(spec.bode == 1, crate::i18n::t("Betrag (dB)"))
+                        .clicked()
+                    {
+                        *spec = Spec::bode_magnitude();
+                    }
+                    if ui
+                        .selectable_label(spec.bode == 2, crate::i18n::t("Phase (°)"))
+                        .clicked()
+                    {
+                        *spec = Spec::bode_phase();
+                    }
+                });
                 if spec.kind == 0 {
                     ui.checkbox(
                         &mut spec.y_imag,
@@ -1000,6 +1016,48 @@ mod angle_tests {
             extra: Default::default(),
         }));
         ed
+    }
+
+    /// `cargo test -p kritzel-desktop --lib example_notebook_bode -- --ignored`, stored under
+    /// `claude/beispiele/bode-diagramme/`.
+    #[test]
+    #[ignore]
+    fn example_notebook_bode() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/bode-diagramme");
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-bode",
+            "title": "Beispiel: Bode-Diagramme",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 595, "h": 842}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let hint: Element = serde_json::from_value(serde_json::json!(
+            {"t":"x","id":"hinweis","text":"Diagramm einfügen (Bausteine) › Bode-Diagramm: Betrag oder Phase.\nLeere Diagramme zum Hineinzeichnen; die Achsen lassen sich ändern.","x":50,"y":40,"size":12,"c":-11184811}
+        ))
+        .unwrap();
+        ed.elements_mut().push(hint);
+        for (id, spec, y) in [
+            ("betrag", Spec::bode_magnitude(), 90.0),
+            ("phase", Spec::bode_phase(), 420.0),
+        ] {
+            let mut s = serde_json::Map::new();
+            spec.write_into(&mut s);
+            ed.elements_mut().push(Element::Diagram(Diagram {
+                id: id.into(),
+                x: 60.0,
+                y,
+                w: 440.0,
+                h: 300.0,
+                rot: None,
+                s,
+                extra: Default::default(),
+            }));
+        }
+        let bytes = ed.file.write().unwrap();
+        std::fs::write(dir.join("Beispiel Bode-Diagramme.kritzel"), bytes).unwrap();
     }
 
     #[test]

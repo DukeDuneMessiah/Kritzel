@@ -223,6 +223,7 @@ impl ShapePinch {
             dy: center[1] - self.start[1],
             scale: self.scale,
             degrees: angle.to_degrees(),
+            ..Default::default()
         };
         let Element::Shape(mut preview) =
             selection::transform(&Element::Shape(shape.clone()), transform).ok()?
@@ -385,6 +386,7 @@ impl SelectionPinch {
             dy: center[1] - self.start[1],
             scale: self.scale,
             degrees: angle.to_degrees(),
+            ..Default::default()
         })
     }
 }

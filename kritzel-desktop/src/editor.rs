@@ -293,6 +293,8 @@ pub enum EdAction {
     MathMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
     Snap(bool),
+    /// "Raster auf Linien" (line ends on other lines keep to the grid) from the modes or the ribbon.
+    LineGrid(bool),
     /// Import (`true`) or export the pen looks of the active set via the file dialog.
     PenLooks(bool),
     /// Classic header bar: new list of tools that only appear in the expanded part (`toolbarMore`).
@@ -485,6 +487,8 @@ pub struct Editor {
     move_scene: Option<kritzel_core::snap::Scene>,
     shape_hold: kritzel_core::shape_hold::ShapeHold,
     held_shapes: Vec<Element>,
+    /// Connection targets for held lines, built once when the shape is recognized.
+    hold_scene: Option<kritzel_core::snap::Scene>,
     hold_point: Option<(f64, f64)>,
     /// Hold time in ms before a resting stroke becomes a shape (setting "Haltezeit").
     pub hold_delay: u64,
@@ -500,6 +504,7 @@ pub struct Editor {
     pub snap_enabled: bool,
     pub snap_radius: f64,
     pub snap_grid: f64,
+    pub snap_line_grid: bool,
     math: math::MathState,
     zoom: f32,
     offset: Vec2,
@@ -945,6 +950,7 @@ impl Editor {
             move_scene: None,
             shape_hold: Default::default(),
             held_shapes: Vec::new(),
+            hold_scene: None,
             hold_point: None,
             hold_delay: kritzel_core::shape_hold::DEFAULT_HOLD_MS,
             hold_ring: None,
@@ -955,6 +961,7 @@ impl Editor {
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,
+            snap_line_grid: true,
             math: Default::default(),
             zoom: 1.0,
             offset: Vec2::ZERO,
@@ -1651,7 +1658,7 @@ impl Editor {
         }
         // Snippet bar: at the bottom edge; it only takes space from the canvas and blocks nothing.
         let gallery_height = if self.block_gallery.is_some() {
-            188.0
+            236.0
         } else {
             0.0
         };
@@ -5037,7 +5044,6 @@ impl Editor {
     pub fn shortcuts(&mut self, ctx: &egui::Context) -> bool {
         if self.pdf_clip.is_some()
             || self.search_window.is_some()
-            || self.block_gallery.is_some()
             || self.media.has_dialog()
             || self.active().media.has_dialog()
             || self.alignment.is_some()
@@ -5082,7 +5088,10 @@ impl Editor {
         if ctx.egui_wants_keyboard_input() {
             return false;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        // The open snippet bar closes itself on Escape; everything else (copy, cut, paste, undo) keeps working.
+        if self.block_gallery.is_none()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             if self.cancel_comment_tool() || self.clear_pdf_text() || self.clear_pdf_matches() {
                 return false;
             }

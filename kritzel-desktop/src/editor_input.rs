@@ -823,6 +823,7 @@ impl Editor {
                 .map(str::to_string)
                 .collect()
         };
+        self.grow_selection();
         self.pinch_selection.clone_from(&self.sel);
     }
 

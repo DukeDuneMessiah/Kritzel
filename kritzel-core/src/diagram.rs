@@ -34,6 +34,9 @@ pub struct Spec {
     pub transparent: bool,
     /// y axis of the complex plane: ticks as j, 2j, … instead of numbers (key `yi`).
     pub y_imag: bool,
+    /// Bode plot (key `bd`): 0 = no, 1 = magnitude, 2 = phase. Frame with dotted grid and axis titles
+    /// instead of axes with arrows; older versions show an ordinary chart.
+    pub bode: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +66,7 @@ impl Default for Spec {
             help_grid: false,
             transparent: false,
             y_imag: false,
+            bode: 0,
         }
     }
 }
@@ -81,6 +85,38 @@ impl Spec {
             y: axis,
             y_imag: true,
             ..Spec::default()
+        }
+    }
+
+    /// Preset "Bode, magnitude": empty frame, logarithmic frequency axis from 0.1 to 100, -60 to 20 dB.
+    pub fn bode_magnitude() -> Spec {
+        Spec {
+            x: Axis {
+                min: -1.0,
+                max: 2.0,
+                step: 1.0,
+            },
+            y: Axis {
+                min: -60.0,
+                max: 20.0,
+                step: 20.0,
+            },
+            x_log: true,
+            bode: 1,
+            ..Spec::default()
+        }
+    }
+
+    /// Preset "Bode, phase": the same frequency axis, -180° to 0° in steps of 45°.
+    pub fn bode_phase() -> Spec {
+        Spec {
+            y: Axis {
+                min: -180.0,
+                max: 0.0,
+                step: 45.0,
+            },
+            bode: 2,
+            ..Spec::bode_magnitude()
         }
     }
 
@@ -120,6 +156,7 @@ impl Spec {
             help_grid: flag("hg"),
             transparent: flag("tr"),
             y_imag: flag("yi"),
+            bode: int("bd", 0),
         }
     }
 
@@ -154,6 +191,11 @@ impl Spec {
             s.insert("yi".into(), true.into());
         } else {
             s.remove("yi");
+        }
+        if self.bode != 0 {
+            s.insert("bd".into(), self.bode.into());
+        } else {
+            s.remove("bd");
         }
         if self.transparent {
             s.insert("tr".into(), true.into());
@@ -586,6 +628,14 @@ impl Out {
         self.push(col, w, pts);
     }
 
+    /// Dotted line in the chart color (Bode grid).
+    fn dotted(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, w: f64) {
+        self.line(x1, y1, x2, y2, w, None);
+        if let Some(s) = self.list.last_mut() {
+            s.d = Some(2);
+        }
+    }
+
     fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, w: f64, col: Option<i64>) {
         let col = col.unwrap_or(self.color);
         self.poly(w, col, &[x1, y1, x2, y2]);
@@ -695,9 +745,25 @@ pub fn eff_size(d: &Geo) -> f64 {
     d.spec.label_size.min(4f64.max((d.h / 9.0).min(d.w / 12.0)))
 }
 
-fn margins(size: f64, axes_only: bool) -> (f64, f64, f64, f64) {
-    let ml = if axes_only { size } else { size * 3.6 };
-    let mb = if axes_only { size } else { size * 2.3 };
+/// Margins around the plot area: left, top, right, bottom.
+fn margins(spec: &Spec, size: f64) -> (f64, f64, f64, f64) {
+    let axes_only = spec.grid == 3;
+    // A Bode plot has titles left of and below the numbers.
+    let bode = spec.bode != 0 && !axes_only;
+    let ml = if axes_only {
+        size
+    } else if bode {
+        size * 5.6
+    } else {
+        size * 3.6
+    };
+    let mb = if axes_only {
+        size
+    } else if bode {
+        size * 3.9
+    } else {
+        size * 2.3
+    };
     let mr = if axes_only { size * 1.2 } else { size * 1.5 };
     (ml, size * 1.1, mr, mb)
 }
@@ -767,7 +833,7 @@ pub fn equal_scale_height(spec: &Spec, w: f64) -> Option<f64> {
             rot: 0.0,
             spec: spec.clone(),
         });
-        let (ml, mt, mr, mb) = margins(size, spec.grid == 3);
+        let (ml, mt, mr, mb) = margins(spec, size);
         h = (w - ml - mr) + mt + mb;
     }
     Some(h)
@@ -787,11 +853,12 @@ pub fn plot_of(d: &Geo) -> Option<Plot> {
         return None;
     }
     let size = eff_size(d);
+    let (ml, mt, mr, mb) = margins(&d.spec, size);
     let p = Plot {
-        px: d.x + size * 3.6,
-        py: d.y + size * 1.1,
-        pw: d.w - size * 3.6 - size * 1.5,
-        ph: d.h - size * 1.1 - size * 2.3,
+        px: d.x + ml,
+        py: d.y + mt,
+        pw: d.w - ml - mr,
+        ph: d.h - mt - mb,
     };
     (p.pw >= 20.0 && p.ph >= 20.0).then_some(p)
 }
@@ -934,7 +1001,8 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
 fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
     let sp = &d.spec;
     let axes_only = sp.grid == 3;
-    let (ml, mt, mr, mb) = margins(size, axes_only);
+    let (ml, mt, mr, mb) = margins(sp, size);
+    let bode = sp.bode != 0 && !axes_only;
     let (px, py, pw, ph) = (d.x + ml, d.y + mt, d.w - ml - mr, d.h - mt - mb);
     if pw < 20.0 || ph < 20.0 {
         return;
@@ -942,12 +1010,12 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
     let (xa, ya) = (sp.x, sp.y);
     let fx = |v: f64| px + frac(v, xa.min, xa.max, sp.x_log) * pw;
     let fy = |v: f64| py + ph - frac(v, ya.min, ya.max, sp.y_log) * ph;
-    let x_axis_y = if !sp.y_log && ya.min < 0.0 && ya.max > 0.0 {
+    let x_axis_y = if !bode && !sp.y_log && ya.min < 0.0 && ya.max > 0.0 {
         fy(0.0)
     } else {
         py + ph
     };
-    let y_axis_x = if !sp.x_log && xa.min < 0.0 && xa.max > 0.0 {
+    let y_axis_x = if !bode && !sp.x_log && xa.min < 0.0 && xa.max > 0.0 {
         fx(0.0)
     } else {
         px
@@ -977,7 +1045,9 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
     let txm = if x_step_px >= 3.0 { 1 } else { xm };
     let tym = if y_step_px >= 3.0 { 1 } else { ym };
 
-    if (1..=2).contains(&sp.grid) {
+    if bode {
+        bode_grid(o, sp, (px, py, pw, ph), size, axis_w);
+    } else if (1..=2).contains(&sp.grid) {
         let m = Some(GRID_MAIN);
         o.line(px, py, px + pw, py, 0.5, m);
         o.line(px + pw, py, px + pw, py + ph, 0.5, m);
@@ -1046,11 +1116,37 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         }
     }
 
-    let ext = size * 0.8;
-    o.line(px, x_axis_y, px + pw + ext, x_axis_y, axis_w, None);
-    o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, size * 0.55, axis_w);
-    o.line(y_axis_x, py + ph, y_axis_x, py - ext, axis_w, None);
-    o.arrow(y_axis_x, py - ext, 0.0, -1.0, size * 0.55, axis_w);
+    if bode {
+        let title = if sp.bode == 2 {
+            "φ(jΩ) in °"
+        } else {
+            "|A(jΩ)| in dB"
+        };
+        let w = title_width(title, size);
+        emit_title(
+            o,
+            title,
+            (d.x + size * 1.3, py + (ph + w) / 2.0),
+            size,
+            lw,
+            true,
+        );
+        let w = title_width("Ω", size * 1.1);
+        emit_title(
+            o,
+            "Ω",
+            (px + (pw - w) / 2.0, py + ph + size * 3.4),
+            size * 1.1,
+            lw,
+            false,
+        );
+    } else {
+        let ext = size * 0.8;
+        o.line(px, x_axis_y, px + pw + ext, x_axis_y, axis_w, None);
+        o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, size * 0.55, axis_w);
+        o.line(y_axis_x, py + ph, y_axis_x, py - ext, axis_w, None);
+        o.arrow(y_axis_x, py - ext, 0.0, -1.0, size * 0.55, axis_w);
+    }
 
     if axes_only {
         return;
@@ -1060,16 +1156,15 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         for k in xa.min.ceil() as i32..=xa.max.floor() as i32 {
             let xx = px + frac(10f64.powi(k), xa.min, xa.max, true) * pw;
             o.line(xx, x_axis_y - tick, xx, x_axis_y + tick, axis_w * 0.8, None);
-            let w = power_width(g, k, size);
-            emit_power(
-                g,
-                o,
-                k,
-                xx - w / 2.0,
-                x_axis_y + tick + size * 1.15,
-                size,
-                lw,
-            );
+            // Bode: a little lower, clear of the lowest y number in the corner.
+            let base = x_axis_y + tick + size * if bode { 1.45 } else { 1.15 };
+            if bode && (-2..=3).contains(&k) {
+                let s = crate::locale::decimal(&fixed(10f64.powi(k), (-k).max(0) as usize));
+                g.emit(o, &s, xx - g.width(&s, size) / 2.0, base, size, lw);
+            } else {
+                let w = power_width(g, k, size);
+                emit_power(g, o, k, xx - w / 2.0, base, size, lw);
+            }
         }
     } else {
         for (i, v) in ticks(xa.min, xa.max, xa.step).into_iter().enumerate() {
@@ -1126,6 +1221,277 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 lw,
             );
         }
+    }
+}
+
+/// Frame, dotted grid and 0 line of a Bode plot. Grid "coarse" shows the decades and labeled values,
+/// "fine" also the lines within a decade and between the values.
+fn bode_grid(
+    o: &mut Out,
+    sp: &Spec,
+    (px, py, pw, ph): (f64, f64, f64, f64),
+    size: f64,
+    axis_w: f64,
+) {
+    let (xa, ya) = (sp.x, sp.y);
+    let (right, bottom) = (px + pw, py + ph);
+    let dot_w = 0.35f64.max(size * 0.07);
+    let inside = |f: f64| f > 0.001 && f < 0.999;
+    if (1..=2).contains(&sp.grid) {
+        let fine = sp.grid == 2;
+        if sp.x_log {
+            let minors = log_minors(pw / (xa.max - xa.min));
+            for k in xa.min.floor() as i32..=xa.max.floor() as i32 {
+                for mm in 1..=9 {
+                    if mm != 1 && !(fine && minors.contains(&mm)) {
+                        continue;
+                    }
+                    let f = frac(f64::from(mm) * 10f64.powi(k), xa.min, xa.max, true);
+                    if !inside(f) {
+                        continue;
+                    }
+                    let x = px + f * pw;
+                    if mm == 1 {
+                        o.dotted(x, py, x, bottom, dot_w);
+                    } else {
+                        o.line(x, py, x, bottom, 0.3, Some(GRID_LOG));
+                    }
+                }
+            }
+        } else {
+            for v in ticks(xa.min, xa.max, xa.step) {
+                let f = frac(v, xa.min, xa.max, false);
+                if inside(f) {
+                    o.dotted(px + f * pw, py, px + f * pw, bottom, dot_w);
+                }
+            }
+        }
+        if !sp.y_log {
+            if fine && ph * ya.step / (ya.max - ya.min) / 2.0 >= 8.0 {
+                for v in ticks(ya.min, ya.max, ya.step / 2.0) {
+                    let f = frac(v, ya.min, ya.max, false);
+                    if inside(f) {
+                        o.line(
+                            px,
+                            bottom - f * ph,
+                            right,
+                            bottom - f * ph,
+                            0.3,
+                            Some(GRID_LOG),
+                        );
+                    }
+                }
+            }
+            for v in ticks(ya.min, ya.max, ya.step) {
+                let f = frac(v, ya.min, ya.max, false);
+                // The 0 line is drawn solid below.
+                if inside(f) && v.abs() > 1e-9 {
+                    o.dotted(px, bottom - f * ph, right, bottom - f * ph, dot_w);
+                }
+            }
+        }
+    }
+    // The 0 dB (0°) line inside the frame stands out.
+    if !sp.y_log {
+        let f = frac(0.0, ya.min, ya.max, false);
+        if inside(f) {
+            o.line(
+                px,
+                bottom - f * ph,
+                right,
+                bottom - f * ph,
+                axis_w * 0.5,
+                None,
+            );
+        }
+    }
+    o.line(px, py, right, py, axis_w, None);
+    o.line(right, py, right, bottom, axis_w, None);
+    o.line(right, bottom, px, bottom, axis_w, None);
+    o.line(px, bottom, px, py, axis_w, None);
+}
+
+// ---------- Axis titles of the Bode plot ----------
+
+/// Pen strokes of a character as points.
+type Lines = &'static [&'static [(f64, f64)]];
+
+/// Single-stroke handwriting for the titles: digit height 1, y = 0 top edge, y = 1 baseline.
+fn title_glyph(c: char) -> Option<(f64, Lines)> {
+    Some(match c {
+        '|' => (0.12, &[&[(0.07, -0.15), (0.06, 0.5), (0.05, 1.2)]]),
+        '(' => (
+            0.28,
+            &[&[
+                (0.26, -0.12),
+                (0.09, 0.18),
+                (0.03, 0.55),
+                (0.08, 0.92),
+                (0.22, 1.18),
+            ]],
+        ),
+        ')' => (
+            0.28,
+            &[&[
+                (0.04, -0.12),
+                (0.19, 0.18),
+                (0.25, 0.55),
+                (0.20, 0.92),
+                (0.06, 1.18),
+            ]],
+        ),
+        'A' => (
+            0.74,
+            &[
+                &[(0.01, 1.0), (0.36, 0.0), (0.71, 1.0)],
+                &[(0.15, 0.65), (0.58, 0.65)],
+            ],
+        ),
+        'j' => (
+            0.36,
+            &[
+                &[
+                    (0.28, 0.36),
+                    (0.26, 0.70),
+                    (0.22, 1.08),
+                    (0.12, 1.28),
+                    (0.0, 1.22),
+                ],
+                &[(0.31, 0.08), (0.32, 0.13)],
+            ],
+        ),
+        'Ω' => (
+            0.74,
+            &[&[
+                (0.02, 0.98),
+                (0.24, 0.97),
+                (0.23, 0.84),
+                (0.09, 0.64),
+                (0.08, 0.34),
+                (0.20, 0.10),
+                (0.38, 0.01),
+                (0.56, 0.10),
+                (0.68, 0.34),
+                (0.67, 0.64),
+                (0.52, 0.84),
+                (0.51, 0.97),
+                (0.73, 0.98),
+            ]],
+        ),
+        'i' => (
+            0.14,
+            &[&[(0.07, 0.38), (0.06, 1.0)], &[(0.08, 0.10), (0.09, 0.15)]],
+        ),
+        'n' => (
+            0.48,
+            &[
+                &[(0.05, 0.38), (0.04, 1.0)],
+                &[
+                    (0.05, 0.62),
+                    (0.20, 0.42),
+                    (0.37, 0.40),
+                    (0.43, 0.58),
+                    (0.42, 1.0),
+                ],
+            ],
+        ),
+        'd' => (
+            0.52,
+            &[
+                &[
+                    (0.42, 0.52),
+                    (0.24, 0.40),
+                    (0.08, 0.52),
+                    (0.02, 0.74),
+                    (0.10, 0.96),
+                    (0.26, 0.98),
+                    (0.42, 0.82),
+                ],
+                &[(0.46, 0.0), (0.43, 0.50), (0.42, 1.0)],
+            ],
+        ),
+        'B' => (
+            0.56,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[
+                    (0.06, 0.02),
+                    (0.32, 0.01),
+                    (0.45, 0.14),
+                    (0.39, 0.37),
+                    (0.07, 0.48),
+                    (0.40, 0.50),
+                    (0.52, 0.70),
+                    (0.42, 0.93),
+                    (0.05, 1.0),
+                ],
+            ],
+        ),
+        'φ' => (
+            0.66,
+            &[
+                &[
+                    (0.32, 0.40),
+                    (0.12, 0.50),
+                    (0.03, 0.70),
+                    (0.14, 0.92),
+                    (0.32, 0.97),
+                    (0.52, 0.86),
+                    (0.62, 0.64),
+                    (0.52, 0.44),
+                    (0.32, 0.40),
+                ],
+                &[(0.40, 0.12), (0.32, 0.70), (0.25, 1.28)],
+            ],
+        ),
+        '°' => (
+            0.28,
+            &[&[
+                (0.15, 0.0),
+                (0.04, 0.09),
+                (0.07, 0.23),
+                (0.20, 0.24),
+                (0.26, 0.11),
+                (0.15, 0.0),
+            ]],
+        ),
+        _ => return None,
+    })
+}
+
+fn title_width(text: &str, size: f64) -> f64 {
+    let mut w = 0.0;
+    for (i, c) in text.chars().enumerate() {
+        if i > 0 {
+            w += GAP * size;
+        }
+        w += title_glyph(c).map_or(0.5, |g| g.0) * size;
+    }
+    w
+}
+
+/// Writes a title from `at` (left end of the baseline); `up` runs it from the bottom upward.
+fn emit_title(o: &mut Out, text: &str, at: (f64, f64), size: f64, lw: f64, up: bool) {
+    let mut cx = 0.0;
+    for c in text.chars() {
+        let g = title_glyph(c);
+        if let Some((_, strokes)) = g {
+            for st in strokes {
+                let pts: Vec<f64> = st
+                    .iter()
+                    .flat_map(|&(x, y)| {
+                        let (u, v) = (cx + x * size, (y - 1.0) * size);
+                        if up {
+                            [at.0 + v, at.1 - u, 0.5]
+                        } else {
+                            [at.0 + u, at.1 + v, 0.5]
+                        }
+                    })
+                    .collect();
+                o.push(o.color, lw, pts);
+            }
+        }
+        cx += g.map_or(0.5, |g| g.0) * size + GAP * size;
     }
 }
 
@@ -1426,6 +1792,35 @@ mod tests {
         // Equal ranges: height such that both axes are scaled equally.
         let h = equal_scale_height(&sp, 400.0).expect("quadratisch skaliert");
         assert!(h > 300.0 && h < 450.0, "{h}");
+    }
+
+    #[test]
+    fn a_bode_plot_is_an_empty_frame_with_straight_dotted_grid_and_titles() {
+        let g = glyphs();
+        for spec in [Spec::bode_magnitude(), Spec::bode_phase()] {
+            let d = geo(spec.clone());
+            let strokes = build(&d, &g);
+            let p = plot_of(&d).unwrap();
+            // Dotted grid lines are straight and run across the whole plot area.
+            let dotted: Vec<_> = strokes.iter().filter(|s| s.d == Some(2)).collect();
+            assert!(dotted.len() >= 4, "{}", dotted.len());
+            assert!(dotted.iter().all(|s| s.p.len() == 6
+                && ((s.p[0] - s.p[3]).abs() < 1e-9 || (s.p[1] - s.p[4]).abs() < 1e-9)));
+            // Nothing leaves the chart, titles included.
+            assert!(strokes
+                .iter()
+                .flat_map(|s| s.p.as_chunks::<3>().0)
+                .all(|q| { q[0] >= d.x && q[0] <= d.x + d.w && q[1] >= d.y && q[1] <= d.y + d.h }));
+            // Values are read in the same plot area.
+            let (vx, vy) = value_at(&d, p.px, p.py).unwrap();
+            assert!((vx - 0.1).abs() < 1e-9 && (vy - spec.y.max).abs() < 1e-9);
+            let mut map = Map::new();
+            spec.write_into(&mut map);
+            assert_eq!(Spec::from_map(&map), spec);
+        }
+        for c in "|A(jΩ)indBφ°".chars() {
+            assert!(title_glyph(c).is_some(), "{c}");
+        }
     }
 
     #[test]

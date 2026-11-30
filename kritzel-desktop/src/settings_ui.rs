@@ -1633,6 +1633,11 @@ fn render_section(
                     "Raster",
                     Some("Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten. „Wie Papier“: auf den Karos oder Punkten der Seite, auch bei ½ und ¼. Zahlen: Seitenpunkte (14,2 = 5 mm)."),
                 );
+                c.switch(
+                    &mut s.snap_line_grid,
+                    "Raster auf Linien",
+                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
+                );
             });
             card(ui, "Radierer", th, result, |c| {
                 c.choice(

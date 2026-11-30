@@ -143,6 +143,9 @@ pub struct Settings {
     /// else; 0 = no grid, -1 = the lines or dots of the page template (`snap::GRID_LIKE_PAPER`).
     #[serde(rename = "snapGrid")]
     pub snap_grid: f64,
+    /// A line end attaching to another line also keeps to the grid (user request, 2026-11-26).
+    #[serde(rename = "snapLineGrid")]
+    pub snap_line_grid: bool,
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
     #[serde(rename = "holdDelay")]
     pub hold_delay: u64,
@@ -368,6 +371,7 @@ impl Default for Settings {
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,
+            snap_line_grid: true,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
             toolbar_more: vec![],
             pen_sets: String::new(),

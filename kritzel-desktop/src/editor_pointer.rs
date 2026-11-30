@@ -63,6 +63,24 @@ pub(super) struct SelScale {
     start: f64,
     factor: f64,
     targets: HashSet<String>,
+    /// Side handle: only this axis (0 = x, 1 = y) is squeezed or stretched; corners keep the proportions.
+    axis: Option<usize>,
+}
+
+impl SelScale {
+    fn transform(&self) -> Transform {
+        let mut tf = Transform {
+            anchor_x: self.anchor.0,
+            anchor_y: self.anchor.1,
+            ..Default::default()
+        };
+        match self.axis {
+            None => tf.scale = self.factor,
+            Some(0) => tf.stretch_x = self.factor,
+            Some(_) => tf.stretch_y = self.factor,
+        }
+        tf
+    }
 }
 
 /// Two fingers on a selection that is not a single shape (that one has `ShapePinch`).
@@ -86,6 +104,20 @@ pub(super) struct Pointer {
     pub pinch: Option<SelPinch>,
     /// Time of the last pen sample: if the hand rests while writing, that is not a hold.
     pub pen_at: Option<f64>,
+}
+
+/// A side handle of the selection frame: (axis, handle, point on the opposite side).
+type SideHandle = (usize, (f64, f64), (f64, f64));
+
+/// The four side handles of a frame.
+fn side_handles(b: geom::Bounds) -> [SideHandle; 4] {
+    let (mx, my) = b.center();
+    [
+        (0, (b.l, my), (b.r, my)),
+        (0, (b.r, my), (b.l, my)),
+        (1, (mx, b.t), (mx, b.b)),
+        (1, (mx, b.b), (mx, b.t)),
+    ]
 }
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -203,21 +235,31 @@ impl Editor {
             }
         }
         self.sel = sel;
+        self.grow_selection();
         self.pinch_selection.clone_from(&self.sel);
         self.sel_bar = None;
         self.pointer.caret = None;
         true
     }
 
+    /// A selected part of a component selects the whole component.
+    pub(super) fn grow_selection(&mut self) {
+        let mut ids = std::mem::take(&mut self.sel);
+        kritzel_core::schematic::expand(self.elements(), &mut ids);
+        self.sel = ids;
+    }
+
     /// Selection after a click on an object with Shift (range) or Ctrl (toggle).
     pub(super) fn click_selection(&mut self, id: &str, previous: Vec<String>) -> Vec<String> {
         let mods = self.pointer.mods;
+        let mut whole = vec![id.to_owned()];
+        kritzel_core::schematic::expand(self.elements(), &mut whole);
         if mods.command || mods.ctrl {
             let mut sel = previous;
-            if let Some(i) = sel.iter().position(|s| s == id) {
-                sel.remove(i);
+            if sel.iter().any(|s| s == id) {
+                sel.retain(|s| !whole.contains(s));
             } else {
-                sel.push(id.to_owned());
+                sel.append(&mut whole);
             }
             self.pointer.anchor = Some(id.to_owned());
             return sel;
@@ -236,7 +278,7 @@ impl Editor {
             }
         }
         self.pointer.anchor = Some(id.to_owned());
-        vec![id.to_owned()]
+        whole
     }
 
     // ------------------------------------------------------------ Scaling at the corners
@@ -271,6 +313,24 @@ impl Editor {
         ]
         .into_iter()
         .find(|(corner, _)| dist(*corner, (x, y)) <= reach)
+    }
+
+    /// Middle of a side of the selection under the point, as (axis, handle, point on the opposite side).
+    fn sel_side(&self, x: f64, y: f64, reach: f64) -> Option<SideHandle> {
+        // Same conditions as for the corners; a corner within reach comes first.
+        if self.sel.is_empty()
+            || self.object_touch.is_some()
+            || self.selected_touch_shape().is_some()
+            || self.selected_touch_image().is_some()
+            || self.sel_corner(x, y, reach).is_some()
+        {
+            return None;
+        }
+        let b = self.sel_frame()?;
+        let reach = reach / self.zoom.max(0.01) as f64;
+        side_handles(b)
+            .into_iter()
+            .find(|(_, handle, _)| dist(*handle, (x, y)) <= reach)
     }
 
     /// Rotation handle above the middle of the top edge, if the selection can be rotated.
@@ -367,11 +427,17 @@ impl Editor {
             return false;
         }
         let reach = if source == Source::Touch { 17.0 } else { 12.0 };
-        let Some((_, anchor)) = self.sel_corner(x as f64, y as f64, reach) else {
+        let at = (x as f64, y as f64);
+        let (axis, anchor, start) = if let Some((_, anchor)) = self.sel_corner(at.0, at.1, reach) {
+            (None, anchor, dist(anchor, at))
+        } else if let Some((axis, _, anchor)) = self.sel_side(at.0, at.1, reach) {
+            // Signed distance from the opposite side along the axis.
+            let start = [at.0 - anchor.0, at.1 - anchor.1][axis];
+            (Some(axis), anchor, start)
+        } else {
             return false;
         };
-        let start = dist(anchor, (x as f64, y as f64));
-        if start < 1.0 {
+        if start.abs() < 1.0 {
             return false;
         }
         let targets = kritzel_core::selection::transform_targets(self.elements(), &self.sel);
@@ -383,6 +449,7 @@ impl Editor {
             start,
             factor: 1.0,
             targets,
+            axis,
         });
         self.sel_bar = None;
         true
@@ -391,12 +458,7 @@ impl Editor {
     /// Running preview of the selection (move, scale, rotate, two fingers), the same for all object kinds.
     pub(super) fn selection_preview(&self) -> Option<Transform> {
         if let Some(scale) = &self.pointer.scale {
-            return Some(Transform {
-                anchor_x: scale.anchor.0,
-                anchor_y: scale.anchor.1,
-                scale: scale.factor,
-                ..Default::default()
-            });
+            return Some(scale.transform());
         }
         if let Some(rotate) = &self.pointer.rotate {
             return Some(Transform {
@@ -433,7 +495,13 @@ impl Editor {
         let Some(scale) = &mut self.pointer.scale else {
             return false;
         };
-        scale.factor = (dist(scale.anchor, (x as f64, y as f64)) / scale.start).clamp(0.05, 20.0);
+        let at = (x as f64, y as f64);
+        let now = match scale.axis {
+            None => dist(scale.anchor, at),
+            Some(axis) => [at.0 - scale.anchor.0, at.1 - scale.anchor.1][axis],
+        };
+        // Never mirrored: dragging past the opposite side stops at the smallest size.
+        scale.factor = (now / scale.start).clamp(0.05, 20.0);
         true
     }
 
@@ -446,12 +514,7 @@ impl Editor {
             return true;
         }
         let command = Command::Transform {
-            transform: Transform {
-                anchor_x: scale.anchor.0,
-                anchor_y: scale.anchor.1,
-                scale: scale.factor,
-                ..Default::default()
-            },
+            transform: scale.transform(),
         };
         if let Ok(changed) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
             && changed != self.elements()
@@ -613,6 +676,7 @@ impl Editor {
                     self.object_context_locked = Some(id);
                 } else if !self.sel.contains(&id) {
                     self.sel = vec![id];
+                    self.grow_selection();
                 }
                 self.object_context = Some(screen);
             }
@@ -785,6 +849,22 @@ impl Editor {
                     painter.circle_filled(c, 4.5, th.surface);
                     painter.circle_stroke(c, 4.5, Stroke::new(1.5, th.acc));
                 }
+                // Side handles: squeeze or stretch in one direction.
+                for (axis, (x, y), _) in side_handles(b) {
+                    let size = if axis == 0 {
+                        vec2(6.0, 14.0)
+                    } else {
+                        vec2(14.0, 6.0)
+                    };
+                    let r = Rect::from_center_size(view.to_screen(x as f32, y as f32), size);
+                    painter.rect(
+                        r,
+                        CornerRadius::same(3),
+                        th.surface,
+                        Stroke::new(1.5, th.acc),
+                        StrokeKind::Middle,
+                    );
+                }
             }
             if let Some(rotate) = &self.pointer.rotate {
                 let at = view.to_screen(rotate.center.0 as f32, b.t as f32 - 26.0 / view.zoom);
@@ -820,6 +900,12 @@ impl Editor {
                         egui::CursorIcon::ResizeNwSe
                     } else {
                         egui::CursorIcon::ResizeNeSw
+                    });
+                } else if let Some((axis, ..)) = self.sel_side(x as f64, y as f64, 12.0) {
+                    ui.ctx().set_cursor_icon(if axis == 0 {
+                        egui::CursorIcon::ResizeHorizontal
+                    } else {
+                        egui::CursorIcon::ResizeVertical
                     });
                 }
             }
@@ -1213,6 +1299,35 @@ mod tests {
             (94.0 + (100.0 - 94.0) * 2.0, 94.0 + (100.0 - 94.0) * 2.0)
         );
         assert!(!ed.undo.is_empty());
+    }
+
+    #[test]
+    fn a_side_handle_stretches_the_selection_in_one_direction() {
+        let mut ed = images();
+        ed.sel = vec!["a".into(), "b".into()];
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let b = ed.sel_frame().unwrap();
+        let (mx, my) = b.center();
+        let Element::Image(before) = ed.elements()[0].clone() else {
+            panic!()
+        };
+        assert!(ed.start_sel_scale(Source::Stift, b.r as f32, my as f32));
+        assert!(ed.finish_sel_scale((b.l + (b.r - b.l) * 0.5) as f32, my as f32));
+        let Element::Image(after) = ed.elements()[0].clone() else {
+            panic!()
+        };
+        assert!((after.w - before.w * 0.5).abs() < 0.1, "{}", after.w);
+        assert_eq!(after.h, before.h);
+        // Bottom side: only the height.
+        let b = ed.sel_frame().unwrap();
+        assert!(ed.start_sel_scale(Source::Stift, b.center().0 as f32, b.b as f32));
+        assert!(ed.finish_sel_scale(mx as f32, (b.t + (b.b - b.t) * 1.5) as f32));
+        let Element::Image(tall) = &ed.elements()[0] else {
+            panic!()
+        };
+        assert_eq!(tall.w, after.w);
+        assert!((tall.h - before.h * 1.5).abs() < 0.1, "{}", tall.h);
     }
 
     #[test]
