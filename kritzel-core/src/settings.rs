@@ -139,6 +139,26 @@ pub struct Settings {
     /// then deleted via the selection. Extra field of the shared UI.
     #[serde(rename = "eraserErasesText")]
     pub eraser_erases_text: bool,
+    /// Eraser filter (user request 2026-11-30, like Goodnotes): the eraser ignores ink of pens, pencil or marker, or
+    /// study tape, when switched off. All on by default.
+    #[serde(rename = "eraserErasesPens")]
+    pub eraser_erases_pens: bool,
+    #[serde(rename = "eraserErasesPencil")]
+    pub eraser_erases_pencil: bool,
+    #[serde(rename = "eraserErasesMarker")]
+    pub eraser_erases_marker: bool,
+    #[serde(rename = "eraserErasesTape")]
+    pub eraser_erases_tape: bool,
+    /// After an eraser stroke, back to the tool used before (Goodnotes "Auto-Deselect"). Off by default.
+    #[serde(rename = "eraserAutoDeselect")]
+    pub eraser_auto_deselect: bool,
+    /// Goodnotes style of the classic view (user request 2026-11-30): pen, marker and eraser get a second row with
+    /// three presets and the colors; the selection bar then always sits at the selection.
+    #[serde(rename = "goodnotesStyle")]
+    pub goodnotes_style: bool,
+    /// Presets of that row (`tool_bar`).
+    #[serde(rename = "toolBar")]
+    pub tool_bar: crate::tool_bar::ToolBarPresets,
     /// Snapping when drawing shapes and lines and when moving (user request, 2026-11-14). Off: everything free,
     /// also without guide lines and without the 0°/45°/90° lock. Extra field of the shared UI.
     #[serde(rename = "snapEnabled")]
@@ -384,6 +404,13 @@ impl Default for Settings {
             palette_index: 0,
             eraser_speed_grow: true,
             eraser_erases_text: true,
+            eraser_erases_pens: true,
+            eraser_erases_pencil: true,
+            eraser_erases_marker: true,
+            eraser_erases_tape: true,
+            eraser_auto_deselect: false,
+            goodnotes_style: false,
+            tool_bar: Default::default(),
             snap_enabled: true,
             snap_radius: 16.0,
             snap_grid: 0.0,

@@ -12,6 +12,40 @@ pub enum EraserMode {
     Stroke,
     Pixel,
 }
+
+/// What the eraser may erase ("Radierer-Filter", like Goodnotes' eraser filter): the eraser ignores marks of a kind
+/// that is switched off. All on by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EraseFilter {
+    /// Ink of the pens (ballpoint, fountain pen, brush, calligraphy nib, colored pencil) and shapes drawn with them.
+    pub pens: bool,
+    pub pencil: bool,
+    pub marker: bool,
+    /// Text boxes (setting `eraserErasesText`).
+    pub text: bool,
+}
+
+impl Default for EraseFilter {
+    fn default() -> Self {
+        EraseFilter {
+            pens: true,
+            pencil: true,
+            marker: true,
+            text: true,
+        }
+    }
+}
+
+impl EraseFilter {
+    /// Ink of pen kind `pen` may be erased.
+    pub fn allows_pen(&self, pen: &str) -> bool {
+        match pen {
+            "PENCIL" => self.pencil,
+            "HIGHLIGHTER" => self.marker,
+            _ => self.pens,
+        }
+    }
+}
 pub struct EraserSession {
     page: Page,
     mode: EraserMode,
@@ -22,8 +56,8 @@ pub struct EraserSession {
     last: Option<(f64, f64)>,
     changed: bool,
     revision: u64,
-    /// Delete touched text boxes (setting `eraserErasesText`, on by default).
-    erase_text: bool,
+    /// What may be erased (pens, pencil, marker, text boxes).
+    filter: EraseFilter,
 }
 impl EraserSession {
     pub fn new(
@@ -58,7 +92,7 @@ impl EraserSession {
             last: None,
             changed: false,
             revision: 0,
-            erase_text: true,
+            filter: EraseFilter::default(),
         })
     }
     pub fn page(&self) -> &Page {
@@ -72,7 +106,12 @@ impl EraserSession {
     }
     /// Should touched text boxes disappear? Off: the eraser leaves them alone.
     pub fn set_erase_text(&mut self, erase: bool) {
-        self.erase_text = erase;
+        self.filter.text = erase;
+    }
+
+    /// What the eraser may erase; marks of a kind switched off stay.
+    pub fn set_filter(&mut self, filter: EraseFilter) {
+        self.filter = filter;
     }
 
     pub fn set_radius(&mut self, radius: f64) -> Result<(), String> {
@@ -122,12 +161,15 @@ impl EraserSession {
             if !bounds.expanded(self.radius).contains(x, y) {
                 continue;
             }
-            if matches!(element, Element::Shape(s) if geom::is_math_shape(&s.k)) {
+            if matches!(element, Element::Shape(s) if geom::is_math_shape(&s.k) && self.filter.allows_pen(&s.pen))
+            {
                 self.erase_math_shape(index, x, y)?;
                 continue;
             }
             let element = &self.page.elements[index];
             let stroke = match element {
+                Element::Stroke(s) if !self.filter.allows_pen(&s.pen) => continue,
+                Element::Shape(s) if !self.filter.allows_pen(&s.pen) => continue,
                 Element::Stroke(s) => s.clone(),
                 Element::Shape(s) => Stroke {
                     id: s.id.clone(),
@@ -138,7 +180,7 @@ impl EraserSession {
                     d: s.d,
                     extra: s.extra.clone(),
                 },
-                Element::Text(_) if !self.erase_text => continue,
+                Element::Text(_) if !self.filter.text => continue,
                 Element::Text(_) => {
                     self.page.elements.remove(index);
                     self.changed = true;
@@ -224,6 +266,50 @@ mod math_tests {
             assert!(session.sample(2.0, 30.0).unwrap());
             assert!(session.page().elements.is_empty());
         }
+    }
+
+    /// Eraser filter (user request 2026-11-30, like Goodnotes): marks of a kind switched off stay.
+    #[test]
+    fn the_filter_leaves_pencil_and_marker_when_they_are_switched_off() {
+        let page = || Page {
+            elements: serde_json::from_value(serde_json::json!([
+                {"t":"s","id":"pen","pen":"BALLPOINT","c":0,"w":2,"p":[0,5,0.5,60,5,0.5]},
+                {"t":"s","id":"pencil","pen":"PENCIL","c":0,"w":2,"p":[0,5,0.5,60,5,0.5]},
+                {"t":"s","id":"marker","pen":"HIGHLIGHTER","c":0,"w":12,"p":[0,5,0.5,60,5,0.5]},
+                {"t":"f","id":"line","k":"LINE","pen":"HIGHLIGHTER","c":0,"w":12,"p":[0,5,60,5]}
+            ]))
+            .unwrap(),
+            extra: Default::default(),
+        };
+        let left = |filter: EraseFilter| {
+            let mut session =
+                EraserSession::new(page(), EraserMode::Stroke, 4.0, "e".into()).unwrap();
+            session.set_filter(filter);
+            session.sample(30.0, 5.0).unwrap();
+            session
+                .page()
+                .elements
+                .iter()
+                .filter_map(|e| e.id().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert!(left(EraseFilter::default()).is_empty());
+        assert_eq!(
+            left(EraseFilter {
+                pencil: false,
+                marker: false,
+                ..Default::default()
+            }),
+            ["pencil", "marker", "line"],
+            "a marker shape counts as marker too"
+        );
+        assert_eq!(
+            left(EraseFilter {
+                pens: false,
+                ..Default::default()
+            }),
+            ["pen"]
+        );
     }
 
     /// Setting `eraserErasesText` (user request, 2026-11-09): by default, like the legacy Android app, a touched text
