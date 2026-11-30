@@ -227,7 +227,19 @@ struct StripPress {
 }
 
 const PEN_STEPS: [f64; 10] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
-const MARKER_STEPS: [f64; 8] = [6.0, 8.0, 12.0, 16.0, 20.0, 24.0, 30.0, 36.0];
+/// Marker widths of the slider. 14 is the default marker width (`hl_w`, pen presets): without it the slider stood at
+/// the left end for a 14 marker and only reached 12 or 16 again (user report 2026-11-30).
+const MARKER_STEPS: [f64; 9] = [6.0, 8.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0, 36.0];
+
+/// Slider position of a width: the step it equals, otherwise the nearest one (preset widths outside the list), never
+/// silently the first step.
+fn step_index(steps: &[f64], width: f64) -> usize {
+    steps
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (*a - width).abs().total_cmp(&(*b - width).abs()))
+        .map_or(0, |(i, _)| i)
+}
 const TOP_PENS: [(&str, &str); 4] = [
     ("BALLPOINT", "Kugelschreiber"),
     ("FOUNTAIN", "Füller"),
@@ -4307,10 +4319,7 @@ impl Editor {
         }
         let steps: &[f64] = if self.hl() { &MARKER_STEPS } else { &PEN_STEPS };
         let cur = self.width();
-        let idx = steps
-            .iter()
-            .position(|s| (*s - cur).abs() < 1e-6)
-            .unwrap_or(0);
+        let idx = step_index(steps, cur);
         let cy = r.top() + 104.0;
         // Line style: solid, dashed, dotted, dash-dot (not for the marker).
         if !self.hl() {
@@ -5217,6 +5226,27 @@ pub static PREDICT_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU
 
 fn predict_ahead_ms() -> f64 {
     f64::from(PREDICT_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod width_step_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_marker_width_has_its_own_slider_step() {
+        let ed = Editor::new(
+            KritzelFile::new(
+                serde_json::from_value(serde_json::json!({"id": "w", "title": "W", "pages": []}))
+                    .unwrap(),
+            ),
+            None,
+        );
+        assert_eq!(MARKER_STEPS[step_index(&MARKER_STEPS, ed.hl_w)], ed.hl_w);
+        // A width between two steps shows at the nearest one, not at the left end.
+        assert_eq!(MARKER_STEPS[step_index(&MARKER_STEPS, 25.0)], 24.0);
+        assert_eq!(PEN_STEPS[step_index(&PEN_STEPS, 5.0)], 4.0);
+        assert_eq!(step_index(&MARKER_STEPS, 99.0), MARKER_STEPS.len() - 1);
+    }
 }
 
 #[cfg(test)]
