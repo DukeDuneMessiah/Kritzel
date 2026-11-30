@@ -13,6 +13,13 @@ impl Editor {
         }
         self.eraser_pixel = s.last_eraser_pixel;
         self.marker_pdf_text = s.marker_pdf_text;
+        self.tool_bar = s.tool_bar.clone();
+        self.tool_bar.sanitize();
+        self.goodnotes = s.goodnotes_style && !s.one_note_layout;
+        if self.goodnotes {
+            self.apply_tool_bar();
+            self.tool_bar_changed = false;
+        }
         if s.eraser_radius.is_finite() && s.eraser_radius > 0. {
             self.eraser_radius = s.eraser_radius;
         }
@@ -118,6 +125,21 @@ impl Editor {
         changed |= s.fav_hint_seen != self.fav_hint_seen;
         changed |= s.marker_pdf_text != self.marker_pdf_text;
         s.marker_pdf_text = self.marker_pdf_text;
+        if std::mem::take(&mut self.tool_bar_changed) && s.tool_bar != self.tool_bar {
+            s.tool_bar = self.tool_bar.clone();
+            changed = true;
+        }
+        // Eraser menu of the tool row: filter and auto-deselect.
+        if std::mem::take(&mut self.eraser_prefs_changed) {
+            let f = self.erase_filter;
+            s.eraser_erases_pens = f.pens;
+            s.eraser_erases_pencil = f.pencil;
+            s.eraser_erases_marker = f.marker;
+            s.eraser_erases_text = f.text;
+            s.eraser_erases_tape = self.eraser_erases_tape;
+            s.eraser_auto_deselect = self.eraser_auto_deselect;
+            changed = true;
+        }
         s.fav_hint_seen = self.fav_hint_seen;
         changed |= s.last_color != self.pen_color as i32
             || s.last_width != self.pen_w

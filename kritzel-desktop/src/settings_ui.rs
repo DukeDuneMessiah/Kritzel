@@ -577,6 +577,19 @@ impl Card<'_> {
         }
     }
 
+    /// A switch shown greyed out (it follows another setting).
+    pub(crate) fn disabled_switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
+        let ui = &mut *self.ui;
+        ui.add_enabled_ui(false, |ui| {
+            let mut card = Card {
+                ui,
+                th: self.th,
+                rows: self.rows,
+            };
+            card.switch(value, title, help);
+        });
+    }
+
     pub(crate) fn switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
         let th = self.th;
         self.row_sized(title, help, Some(46.), |ui| {
@@ -1118,6 +1131,31 @@ fn render_section(
                         );
                     },
                 );
+                // Goodnotes style (classic view, user request 2026-11-30) and right below it the selection bar it decides
+                // about: the tool row takes the top, so the selection bar then always sits at the selection.
+                if !s.one_note_layout {
+                    c.switch(
+                        &mut s.goodnotes_style,
+                        "Goodnotes-Stil",
+                        Some("Stift, Textmarker und Radierer bekommen eine zweite Zeile: Stiftarten, drei Dicken und die Farben. Stift, Farbe und Dicke wählst du einzeln; die Farb- und Dickenauswahl neben dem Stift fällt weg."),
+                    );
+                    c.preview(crate::settings_preview::Anim::Goodnotes(s.goodnotes_style));
+                }
+                if s.goodnotes_style && !s.one_note_layout {
+                    // Greyed out and off: the selection bar sits at the selection.
+                    let mut at_top = false;
+                    c.disabled_switch(
+                        &mut at_top,
+                        "Auswahlleiste oben in der Mitte",
+                        Some("Im Goodnotes-Stil ist oben die Werkzeugzeile: die Auswahlleiste erscheint direkt über dem ausgewählten Element."),
+                    );
+                } else {
+                    c.switch(
+                        &mut s.selection_bar_top,
+                        "Auswahlleiste oben in der Mitte",
+                        Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
+                    );
+                }
                 // Android and the browser have no window frame.
                 if cfg!(any(windows, target_os = "linux")) {
                     c.switch(
@@ -1551,11 +1589,6 @@ fn render_section(
                     _ => 1,
                 };
                 c.preview(Anim::Lasso(lasso));
-                c.switch(
-                    &mut s.selection_bar_top,
-                    "Auswahlleiste oben in der Mitte",
-                    Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
-                );
             });
             // Desktop only: the browser and the new Android app do not choose the present mode themselves.
             if !info.browser && !cfg!(target_os = "android") {

@@ -171,6 +171,15 @@ impl Editor {
         });
     }
 
+    /// Removes tape strips (the eraser with the filter "Abdeckband"), one undo step.
+    pub(super) fn remove_covers(&mut self, ids: Vec<String>) {
+        self.apply_cover_edit(CoverEdit {
+            removed: ids,
+            added: vec![],
+        });
+        self.study.selected = None;
+    }
+
     fn apply_cover_edit(&mut self, edit: CoverEdit) {
         let page = self.page_ref().id.clone();
         let selected = edit.added.first().map(|cover| cover.id.clone());

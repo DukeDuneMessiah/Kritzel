@@ -1835,7 +1835,13 @@ impl eframe::App for App {
             ed.shape_recognition = self.cfg.settings.shape_recognition;
             ed.math_mode = self.cfg.settings.math_mode;
             ed.schematic_mode = self.cfg.settings.schematic_mode;
-            ed.selection_bar_top = self.cfg.settings.selection_bar_top;
+            // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
+            let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
+            if goodnotes && !ed.goodnotes {
+                ed.apply_tool_bar();
+            }
+            ed.goodnotes = goodnotes;
+            ed.selection_bar_top = self.cfg.settings.selection_bar_top && !goodnotes;
             ed.lasso_mode =
                 kritzel_core::selection::LassoMode::parse(&self.cfg.settings.lasso_mode);
             ed.sync_glyphs(&self.cfg.settings.glyph_json);
@@ -1885,6 +1891,15 @@ impl eframe::App for App {
             ed.clip_stays = self.cfg.settings.clip_stays;
             ed.pdf_read_only = self.cfg.settings.pdf_read_only;
             ed.mouse_selects_pdf_text = self.cfg.settings.mouse_selects_pdf_text;
+            // Eraser filter (the tool row's eraser menu writes back through `store_preferences`).
+            ed.erase_filter = kritzel_core::eraser::EraseFilter {
+                pens: self.cfg.settings.eraser_erases_pens,
+                pencil: self.cfg.settings.eraser_erases_pencil,
+                marker: self.cfg.settings.eraser_erases_marker,
+                text: self.cfg.settings.eraser_erases_text,
+            };
+            ed.eraser_erases_tape = self.cfg.settings.eraser_erases_tape;
+            ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
             // Raw pen input bypasses egui: block it while a dialog is open and while another notebook is loading.
             ed.input_blocked =
                 self.settings_open || self.opening.is_some() || self.onenote_import.is_some();

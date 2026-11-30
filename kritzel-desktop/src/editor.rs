@@ -176,6 +176,8 @@ mod shape_hold;
 mod split;
 #[path = "editor_study.rs"]
 mod study;
+#[path = "editor_tool_row.rs"]
+mod tool_row;
 #[path = "editor_view.rs"]
 mod view;
 #[path = "editor_wires.rs"]
@@ -584,6 +586,27 @@ pub struct Editor {
     /// Fifth pen slot of the classic header bar: last chosen of the additional pens (brush,
     /// calligraphy nib, colored pencil) and its choice menu.
     extra_pen: &'static str,
+    /// Goodnotes style of the classic view (setting `goodnotesStyle`): Pen and Marker buttons, no color/width pill,
+    /// a tool row below the header (`editor_tool_row.rs`).
+    pub goodnotes: bool,
+    /// Presets of the tool row (setting `toolBar`); `tool_bar_changed` asks the app to store them.
+    pub tool_bar: kritzel_core::tool_bar::ToolBarPresets,
+    tool_bar_changed: bool,
+    /// Last pen that is not the marker (the header's Pen button in Goodnotes style).
+    last_ink_pen: &'static str,
+    row_menu: Option<tool_row::RowMenu>,
+    row_menu_anchor: Pos2,
+    row_menu_rect: Option<Rect>,
+    row_mixer: Option<crate::color_picker::ColorPicker>,
+    tool_row_rect: Option<Rect>,
+    /// Eraser filter (settings `eraserErases*`), tape, back to the previous tool after erasing.
+    pub erase_filter: kritzel_core::eraser::EraseFilter,
+    pub eraser_erases_tape: bool,
+    pub eraser_auto_deselect: bool,
+    eraser_prefs_changed: bool,
+    /// Study tape touched by the running erase gesture (removed when it ends).
+    erased_covers: Vec<String>,
+    clear_page_confirm: bool,
     extra_pen_menu: bool,
     /// Tools of the expanded part in this frame (whatever does not fit the row or was moved out).
     tools_extra: Vec<u8>,
@@ -1036,6 +1059,21 @@ impl Editor {
             toolbar_more: vec![],
             fav_hint_seen: false,
             extra_pen: "BRUSH",
+            goodnotes: false,
+            tool_bar: Default::default(),
+            tool_bar_changed: false,
+            last_ink_pen: "BALLPOINT",
+            row_menu: None,
+            row_menu_anchor: Pos2::ZERO,
+            row_menu_rect: None,
+            row_mixer: None,
+            tool_row_rect: None,
+            erase_filter: Default::default(),
+            eraser_erases_tape: true,
+            eraser_auto_deselect: false,
+            eraser_prefs_changed: false,
+            erased_covers: Vec::new(),
+            clear_page_confirm: false,
             extra_pen_menu: false,
             tools_extra: vec![],
             tools_open: false,
@@ -1691,6 +1729,11 @@ impl Editor {
             .extend(self.frame_edit.as_ref().and_then(|edit| edit.panel));
         // The search card of the last frame (`editor_search`): it is drawn after the canvas.
         self.float_rects.extend(self.search_card);
+        // Tool row of the Goodnotes style and its open menu (last frame).
+        if classic {
+            self.float_rects.extend(self.tool_row_block());
+            self.float_rects.extend(self.row_menu_rect);
+        }
         if let Some(right) = &mut self.split.editor {
             right.float_rects.clone_from(&self.float_rects);
         }
@@ -1855,6 +1898,13 @@ impl Editor {
         if self.width_menu {
             self.width_popup(ui, th, icons);
         }
+        // Goodnotes style: the tool row below the header bar and the "Seite leeren" confirmation.
+        if !self.one_note_layout && !present && !full_view {
+            self.tool_row(ui, th, icons, below);
+        } else {
+            self.tool_row_rect = None;
+        }
+        self.clear_page_dialog(ui, th);
         // Classic view: the ribbon and the full view bar show this window themselves.
         if !self.one_note_layout && !self.full_view {
             self.classic_pen_props(ui, th);
@@ -2108,9 +2158,16 @@ impl Editor {
         };
         if let Tool::Pen(k) = self.tool {
             self.extra_pen = k;
+            if k != "HIGHLIGHTER" {
+                self.last_ink_pen = k;
+            }
         }
         {
-            let k = self.extra_pen;
+            let k = if self.goodnotes {
+                self.last_ink_pen
+            } else {
+                self.extra_pen
+            };
             let on = self.tool == Tool::Pen(k);
             let (hl_color, pen_color) = (self.hl_color, self.pen_color);
             let tip = move |kind: &str| {
@@ -2123,10 +2180,14 @@ impl Editor {
             let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
             let resp = ui
                 .interact(r, ui.scope_id().with("pen_extra"), Sense::click())
-                .on_hover_text(crate::i18n::trs(format!(
-                    "{} (nochmal tippen: alle Stifte)",
-                    crate::i18n::tx(kritzel_core::pen_presets::kind_label(k))
-                )));
+                .on_hover_text(if self.goodnotes {
+                    crate::i18n::tx(kritzel_core::pen_presets::kind_label(k)).to_string()
+                } else {
+                    crate::i18n::trs(format!(
+                        "{} (nochmal tippen: alle Stifte)",
+                        crate::i18n::tx(kritzel_core::pen_presets::kind_label(k))
+                    ))
+                });
             if on {
                 p.rect_filled(r, CornerRadius::same(12), th.accc);
             } else if resp.hovered() {
@@ -2144,16 +2205,20 @@ impl Editor {
                     if on { th.acc } else { th.ink },
                 );
             }
-            // Small triangle at the bottom right: there is a choice behind this.
-            icons.paint(
-                &p,
-                r.right_bottom() - vec2(7.0, 7.0),
-                12.0,
-                "a_arrowDropDown",
-                th.muted,
-            );
+            // Small triangle at the bottom right: there is a choice behind this (Goodnotes style: in the tool row).
+            if !self.goodnotes {
+                icons.paint(
+                    &p,
+                    r.right_bottom() - vec2(7.0, 7.0),
+                    12.0,
+                    "a_arrowDropDown",
+                    th.muted,
+                );
+            }
             if resp.clicked() {
-                if on {
+                if self.goodnotes {
+                    self.select_tool(Tool::Pen(k));
+                } else if on {
                     self.extra_pen_menu = !self.extra_pen_menu;
                 } else {
                     self.select_tool(Tool::Pen(k));
@@ -2205,7 +2270,32 @@ impl Editor {
             }
             x += 38.0;
         }
+        // Goodnotes style: the marker next to the pen; its widths and colors are in the tool row.
+        if self.goodnotes {
+            let k = "HIGHLIGHTER";
+            let on = self.tool == Tool::Pen(k);
+            let r = Rect::from_center_size(pos2(x, cy), vec2(38.0, 38.0));
+            let resp = ui
+                .interact(r, ui.scope_id().with("pen_marker"), Sense::click())
+                .on_hover_text(crate::i18n::t("Textmarker"));
+            if on {
+                p.rect_filled(r, CornerRadius::same(12), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+            }
+            if !self
+                .symbol_art
+                .paint_symbol(&p, r.center(), 26.0, k, argb(self.hl_color), th.dark)
+            {
+                icons.paint(&p, r.center(), 22.0, "g_HIGHLIGHTER", th.ink);
+            }
+            if resp.clicked() && !on {
+                self.select_tool(Tool::Pen(k));
+            }
+            x += 38.0;
+        }
         x += 6.0 - 19.0;
+        let goodnotes = self.goodnotes;
         let eraser = self.tool == Tool::Eraser;
         let wtxt = if eraser {
             fmt_w(self.eraser_radius)
@@ -2218,11 +2308,24 @@ impl Editor {
             .x;
         let pill = Rect::from_min_size(
             pos2(x, cy - 17.0),
-            vec2(10.0 + 16.0 + 8.0 + tw + 8.0 + 18.0 + 10.0, 34.0),
+            vec2(
+                if goodnotes {
+                    0.0
+                } else {
+                    10.0 + 16.0 + 8.0 + tw + 8.0 + 18.0 + 10.0
+                },
+                34.0,
+            ),
         );
         let presp = ui
             .interact(pill, ui.scope_id().with("widthpill"), Sense::click())
             .on_hover_text(crate::i18n::t("Farbe und Dicke"));
+        let pill_painter = if goodnotes {
+            p.with_clip_rect(Rect::NOTHING)
+        } else {
+            p.clone()
+        };
+        let p = pill_painter;
         p.rect_filled(
             pill,
             CornerRadius::same(12),
@@ -2254,7 +2357,7 @@ impl Editor {
             "a_arrowDropDown",
             th.ink,
         );
-        if presp.clicked() {
+        if presp.clicked() && !goodnotes {
             self.width_menu = !self.width_menu;
             self.width_anchor = pill.left_bottom();
         }
@@ -5048,8 +5151,12 @@ impl Editor {
             )
             .ok();
             if let Some(session) = &mut self.erase_session {
-                session.set_erase_text(self.eraser_erases_text);
+                session.set_filter(kritzel_core::eraser::EraseFilter {
+                    text: self.eraser_erases_text,
+                    ..self.erase_filter
+                });
             }
+            self.erased_covers.clear();
             self.sel.clear();
             self.selection_scene = None;
         }
@@ -5076,6 +5183,27 @@ impl Editor {
                 self.invalidate_shapes();
             }
         }
+        // Study tape the eraser touches (filter "Abdeckband"): removed when the gesture ends.
+        if self.eraser_erases_tape && self.erase_session.is_some() {
+            let page = self.page_ref().id.clone();
+            let (x, y) = (x as f64, y as f64);
+            let hit: Vec<String> = self
+                .study
+                .covers(&page)
+                .iter()
+                .filter(|c| {
+                    let nx = x.clamp(c.x, c.x + c.w);
+                    let ny = y.clamp(c.y, c.y + c.h);
+                    (x - nx).hypot(y - ny) <= radius
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            for id in hit {
+                if !self.erased_covers.contains(&id) {
+                    self.erased_covers.push(id);
+                }
+            }
+        }
     }
     fn finish_erase(&mut self) {
         let Some(session) = self.erase_session.take() else {
@@ -5085,6 +5213,18 @@ impl Editor {
             self.snapshot();
             *self.elements_mut() = session.into_page().elements;
             self.invalidate_shapes();
+        }
+        let covers = std::mem::take(&mut self.erased_covers);
+        if !covers.is_empty() {
+            self.remove_covers(covers);
+        }
+        // "Automatisch zurück" (Goodnotes auto-deselect): after an eraser stroke, the tool used before.
+        if self.eraser_auto_deselect
+            && self.tool == Tool::Eraser
+            && self.previous_tool != Tool::Eraser
+        {
+            let back = self.previous_tool;
+            self.select_tool(back);
         }
     }
 

@@ -51,6 +51,8 @@ pub(crate) enum Anim {
     EraserGrow(bool),
     /// Time window of a pen button double click in ms.
     DoubleClick(u32),
+    /// Goodnotes style of the classic view: the tool row with pens, three presets and colors.
+    Goodnotes(bool),
 }
 
 /// Length of one run of an animation in seconds.
@@ -882,6 +884,149 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
                 "Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte"
             }
         }
+        Anim::Goodnotes(on) => {
+            // Mini header bar at the top; the page below with a sample stroke.
+            let bar = Rect::from_min_size(area.min, vec2(area.width(), 18.0));
+            p.rect_filled(bar, CornerRadius::same(5), th.surface2);
+            let pen_icon = |at: Pos2, c: Color32, w: f32| {
+                p.line_segment(
+                    [at + vec2(-4.0, 5.0), at + vec2(4.0, -5.0)],
+                    Stroke::new(w, c),
+                );
+            };
+            pen_icon(bar.left_center() + vec2(14.0, 0.0), th.ink, 2.0);
+            pen_icon(
+                bar.left_center() + vec2(30.0, 0.0),
+                Color32::from_rgb(0xE6, 0xC2, 0x00),
+                4.0,
+            );
+            let colors = [
+                Color32::from_rgb(0x22, 0x22, 0x22),
+                Color32::from_rgb(0xE5, 0x39, 0x35),
+                Color32::from_rgb(0x1E, 0x88, 0xE5),
+                Color32::from_rgb(0x43, 0xA0, 0x47),
+            ];
+            // Steps: 1 a color, 2 a thicker preset, 3 another pen; each keeps the others.
+            let step = if t < 0.22 {
+                0
+            } else if t < 0.48 {
+                1
+            } else if t < 0.74 {
+                2
+            } else {
+                3
+            };
+            let color = if step >= 1 { colors[1] } else { colors[0] };
+            let width = if step >= 2 { 4.5 } else { 2.0 };
+            let calligraphy = step >= 3;
+            let page_top = bar.bottom() + 8.0;
+            let caption = if on {
+                // The row slides in below the header.
+                let slide = smoothstep((t / 0.12).min(1.0));
+                let row = Rect::from_center_size(
+                    pos2(area.center().x, bar.bottom() + 4.0 + 11.0 * slide),
+                    vec2(area.width() * 0.78, 20.0),
+                );
+                p.rect_filled(
+                    row,
+                    CornerRadius::same(7),
+                    th.surface2.gamma_multiply(slide),
+                );
+                let x0 = row.left() + 10.0;
+                // Pens: the third is the calligraphy nib, chosen in the last step.
+                for k in 0..3 {
+                    let at = pos2(x0 + k as f32 * 16.0, row.center().y);
+                    if k == if calligraphy { 2 } else { 0 } {
+                        p.rect_filled(
+                            Rect::from_center_size(at, vec2(14.0, 16.0)),
+                            CornerRadius::same(4),
+                            th.accc,
+                        );
+                    }
+                    pen_icon(at, color, if k == 2 { 3.0 } else { 1.6 });
+                }
+                // Presets: the middle one, then the thick one.
+                let px = x0 + 58.0;
+                let chosen_preset = if step >= 2 { 2 } else { 1 };
+                for k in 0..3 {
+                    let at = pos2(px + k as f32 * 22.0, row.center().y);
+                    if k == chosen_preset {
+                        p.rect_filled(
+                            Rect::from_center_size(at, vec2(20.0, 16.0)),
+                            CornerRadius::same(4),
+                            th.accc,
+                        );
+                    }
+                    p.line_segment(
+                        [at - vec2(7.0, 0.0), at + vec2(7.0, 0.0)],
+                        Stroke::new([1.0, 2.0, 3.5][k], th.ink),
+                    );
+                }
+                // Colors: black, then red.
+                let cx = px + 76.0;
+                let chosen_color = if step >= 1 { 1 } else { 0 };
+                for (k, c) in colors.iter().enumerate() {
+                    let at = pos2(cx + k as f32 * 16.0, row.center().y);
+                    p.circle_filled(at, 5.5, *c);
+                    if k == chosen_color {
+                        p.circle_stroke(at, 7.5, Stroke::new(1.5, th.acc));
+                    }
+                }
+                // The pointer moves to what changes next.
+                let target = match step {
+                    0 | 1 => pos2(cx + 16.0, row.center().y),
+                    2 => pos2(px + 44.0, row.center().y),
+                    _ => pos2(x0 + 32.0, row.center().y),
+                };
+                p.circle_filled(target + vec2(5.0, 7.0), 3.5, th.acc.gamma_multiply(0.85));
+                "Farbe, Dicke, Stift: jede Wahl lässt die anderen"
+            } else {
+                // Before: one pill with color and width; its menu opens for every change.
+                let pill = Rect::from_min_size(bar.left_top() + vec2(44.0, 3.0), vec2(30.0, 12.0));
+                p.rect_filled(pill, CornerRadius::same(6), th.line2);
+                p.circle_filled(pill.left_center() + vec2(7.0, 0.0), 3.5, color);
+                if (0.15..0.7).contains(&t) {
+                    let menu =
+                        Rect::from_min_size(pill.left_bottom() + vec2(0.0, 4.0), vec2(110.0, 30.0));
+                    p.rect_filled(menu, CornerRadius::same(6), th.surface2);
+                    for (k, c) in colors.iter().enumerate() {
+                        p.circle_filled(
+                            menu.left_top() + vec2(12.0 + k as f32 * 16.0, 10.0),
+                            5.0,
+                            *c,
+                        );
+                    }
+                    p.line_segment(
+                        [
+                            menu.left_bottom() + vec2(8.0, -8.0),
+                            menu.right_bottom() + vec2(-8.0, -8.0),
+                        ],
+                        Stroke::new(2.0, th.muted),
+                    );
+                }
+                "Aus: Farbe und Dicke im Menü neben dem Stift"
+            };
+            // Sample stroke in the current pen, color and width.
+            let wave: Vec<Pos2> = (0..40)
+                .map(|i| {
+                    let f = i as f32 / 39.0;
+                    pos2(
+                        area.right() - area.width() * 0.34 + f * area.width() * 0.3,
+                        page_top + 34.0 + (f * TAU * 1.5).sin() * 9.0,
+                    )
+                })
+                .collect();
+            if calligraphy {
+                for pair in wave.windows(2) {
+                    let d = pair[1] - pair[0];
+                    let w = width * (0.4 + 0.9 * (d.y / d.length().max(0.01)).abs());
+                    line(pair.to_vec(), w, color);
+                }
+            } else {
+                line(wave, width, color);
+            }
+            caption
+        }
         Anim::EraserGrow(grow) => {
             // Three lines; the eraser runs over them slowly, then fast. With "grows" its circle gets bigger at speed.
             for k in 0..3 {
@@ -1011,6 +1156,55 @@ mod tests {
                 run(20.0 + k as f64 * 0.3, anim);
             }
         }
+    }
+
+    /// Frames of the Goodnotes-style animation (on: four steps, off: two):
+    /// `cargo test -p kritzel-desktop --lib goodnotes_preview_snapshot -- --ignored`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn goodnotes_preview_snapshot() {
+        use crate::qa_render;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut output = None;
+        for frame in 0..3 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1024.0, 384.0, frame), |ui| {
+                let th = &Theme::LIGHT;
+                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                for (i, (on, t)) in [
+                    (true, 0.1),
+                    (true, 0.35),
+                    (true, 0.6),
+                    (true, 0.9),
+                    (false, 0.1),
+                    (false, 0.4),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = Rect::from_min_size(
+                        pos2(12.0 + (i % 3) as f32 * 336.0, 12.0 + (i / 3) as f32 * 180.0),
+                        vec2(324.0, 112.0),
+                    );
+                    let p = ui.painter().with_clip_rect(r);
+                    p.rect_filled(r, CornerRadius::same(10), paper(th));
+                    let caption =
+                        draw_anim(&p, r.shrink2(vec2(16.0, 12.0)), Anim::Goodnotes(on), t, th);
+                    p.text(
+                        r.left_bottom() + vec2(12.0, -10.0),
+                        Align2::LEFT_BOTTOM,
+                        caption,
+                        font(11.5, W::Medium),
+                        th.muted,
+                    );
+                }
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 1024.0, 384.0, "goodnotes-vorschau");
     }
 
     /// Windowless picture of the reworked settings pages:
