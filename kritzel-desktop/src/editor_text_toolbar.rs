@@ -587,6 +587,21 @@ pub(super) fn text_item(
             );
             menu(&resp, |ui| frame_menu(ui, d, th, palette, act));
         }
+        Item::TextComment => {
+            // Like "Kommentieren" on PDF text: the highlighted words, without a highlight the whole box.
+            if icon_button(
+                ui,
+                icons,
+                "a_addComment",
+                false,
+                lk,
+                "Kommentieren: markierte Wörter, ohne Markierung das ganze Textfeld",
+            )
+            .clicked()
+            {
+                act.comment = true;
+            }
+        }
         _ => {}
     }
 }

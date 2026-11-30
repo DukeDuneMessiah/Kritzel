@@ -291,6 +291,7 @@ fn is_text_item(item: Item) -> bool {
             | Item::TextHighlight
             | Item::TextLink
             | Item::TextFrame
+            | Item::TextComment
     )
 }
 

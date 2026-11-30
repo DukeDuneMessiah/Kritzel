@@ -755,8 +755,7 @@ mod tests {
         let last = glyphs
             .iter()
             .map(|g| center(g.bounds))
-            .filter(|c| (c.1 - first.1).abs() < 2.0)
-            .last()
+            .rfind(|c| (c.1 - first.1).abs() < 2.0)
             .unwrap();
         (ed, first, last)
     }
@@ -917,8 +916,7 @@ mod tests {
                 let last = glyphs
                     .iter()
                     .map(|g| center(g.bounds))
-                    .filter(|c| (c.1 - first.1).abs() < 2.0)
-                    .last()
+                    .rfind(|c| (c.1 - first.1).abs() < 2.0)
                     .unwrap();
                 ed.set_marker_pdf_text(true);
                 assert!(ed.try_mark_pdf_text(&marker_stroke(first, last)));

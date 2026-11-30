@@ -43,6 +43,9 @@ pub enum Item {
     TextHighlight,
     TextLink,
     TextFrame,
+    /// Comment on the highlighted characters, without a highlight on the whole box (as in Word). Directly in the
+    /// bar while writing, like "Kommentieren" on PDF text (user request 2026-11-30; before only in "Mehr").
+    TextComment,
     // A chart (like the legacy Android chart bar)
     DiagramAxes,
     DiagramTidy,
@@ -227,9 +230,14 @@ pub fn layout(subject: Subject) -> Layout {
                 ]
                 .map(Entry::on)
                 .to_vec(),
-                [Item::TextHighlight, Item::TextLink, Item::TextFrame]
-                    .map(Entry::on)
-                    .to_vec(),
+                [
+                    Item::TextHighlight,
+                    Item::TextLink,
+                    Item::TextFrame,
+                    Item::TextComment,
+                ]
+                .map(Entry::on)
+                .to_vec(),
             ],
             // Copy, cut and delete act on the highlighted text, without a highlight on the whole box.
             // Duplicate takes the box and puts a copy next to it.
@@ -239,14 +247,10 @@ pub fn layout(subject: Subject) -> Layout {
                 Entry::on(Item::Cut),
                 Entry::on(Item::Delete),
             ],
-            more: vec![
-                Entry {
-                    item: MoreItem::AutoWidth,
-                    enabled: fixed_width,
-                },
-                // Comment on the highlighted characters, without a highlight on the whole box (as in Word).
-                Entry::on(MoreItem::Comment),
-            ],
+            more: vec![Entry {
+                item: MoreItem::AutoWidth,
+                enabled: fixed_width,
+            }],
             done: true,
         },
     }
@@ -482,7 +486,8 @@ mod tests {
         let text = layout(Subject::Text { fixed_width: true });
         assert_eq!(
             text.more,
-            [Entry::on(MoreItem::AutoWidth), Entry::on(MoreItem::Comment)]
+            [Entry::on(MoreItem::AutoWidth)],
+            "commenting is a button in the bar while writing"
         );
         assert!(!layout(Subject::Text { fixed_width: false }).more[0].enabled);
     }
@@ -587,6 +592,7 @@ mod tests {
                 Item::TextHighlight,
                 Item::TextLink,
                 Item::TextFrame,
+                Item::TextComment,
             ]
         );
         assert_eq!(l.specific.len(), 2);
