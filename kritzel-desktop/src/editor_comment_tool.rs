@@ -595,7 +595,7 @@ mod tests {
         let (_, marks) = &ed.comment_anchor_cache[&id];
         assert!(!marks.is_empty());
         assert!(
-            marks.iter().all(|(_, c)| *c == grey.gamma_multiply(0.5)),
+            marks.iter().all(|(_, c, _)| *c == grey.gamma_multiply(0.5)),
             "{marks:?}"
         );
         let badges = &ed.comment_badge_cache[&id];

@@ -187,6 +187,9 @@ use view::{CanvasFrame, View};
 /// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
 const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 17, 6, 7, 9];
 
+/// Highlight of an anchored comment: area, color and the text box it follows.
+type CommentMark = (geom::Bounds, Color32, Option<String>);
+
 /// Key of a header bar tool in the settings (`toolbarMore`).
 fn rail_key(id: u8) -> &'static str {
     RAIL_ORDER
@@ -428,7 +431,8 @@ pub struct Editor {
     /// Comment marker currently being dragged.
     comment_drag: Option<comments::CommentDrag>,
     /// Highlights of commented places per page (key: state of the page), recomputed only on changes.
-    comment_anchor_cache: HashMap<String, (u64, Vec<(geom::Bounds, Color32)>)>,
+    /// Highlights per page: area, color and the text box it follows (moved along while that box is edited).
+    comment_anchor_cache: HashMap<String, (u64, Vec<CommentMark>)>,
     /// Cards left/right of the page (`editor_comment_margin`), cached with the key of the notebook state.
     margin_cache: std::cell::Cell<Option<(u64, (bool, bool))>>,
     /// Comment pages: who belongs to whom (`editor_comment_page`), per state of the page list.

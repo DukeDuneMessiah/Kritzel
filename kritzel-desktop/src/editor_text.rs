@@ -16,7 +16,7 @@ use kritzel_core::{
 
 pub(super) struct TextEdit {
     pub(super) existing: Option<Text>,
-    page_id: String,
+    pub(super) page_id: String,
     /// Field values (position, size, color, extra fields). `value.text` is also the input field's buffer.
     pub(super) value: Text,
     /// Content with formatting; authoritative on save. Synced with `value.text` after every input.

@@ -246,6 +246,29 @@ impl Editor {
             return;
         };
         let marking = draft.marking.filter(|(a, b)| a != b);
+        // Already commented (the highlighted words, or the box without a highlight): open that comment instead of a
+        // second one. That is how a text box's comment is reached besides its badge.
+        if let Some(box_id) = draft.existing.as_ref().map(|t| t.id.clone()) {
+            let existing = self.elements().iter().find_map(|e| match e {
+                Element::Comment(c) => {
+                    let hit = match (comments::anchor(c), marking) {
+                        (Some(comments::Anchor::Text { id, from, to, .. }), Some((a, b))) => {
+                            id == box_id && from < a.max(b) && a.min(b) < to
+                        }
+                        (Some(comments::Anchor::Text { id, .. }), None) => id == box_id,
+                        (Some(comments::Anchor::Elements { ids }), None) => ids == [box_id.clone()],
+                        _ => false,
+                    };
+                    hit.then(|| c.clone())
+                }
+                _ => None,
+            });
+            if let Some(marker) = existing {
+                self.finish_text();
+                self.open_comment(marker, true);
+                return;
+            }
+        }
         let rects = draft.marking_rects.clone();
         let existing = draft.existing.as_ref().map(|t| t.id.clone());
         let view = self.canvas_rect.map(|rect| self.view(rect));
@@ -437,6 +460,16 @@ impl Editor {
             } else {
                 self.file.pages.get(&id).map_or(&[], |p| &p.elements)
             };
+            // A new comment is not on the page until its sheet closes: its highlight shows already while it is open.
+            let open_marks: Vec<(kritzel_core::geom::Bounds, Color32)> = match &self.comment {
+                Some(draft) if draft.original.is_none() && draft.page == id => {
+                    comments::anchor_rects(&draft.marker, elements)
+                        .into_iter()
+                        .map(|b| (b, draft.color))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
             let mut key = DefaultHasher::new();
             (
                 elements.len(),
@@ -459,7 +492,7 @@ impl Editor {
                         _ => None,
                     })
                     .collect();
-                let marks: Vec<(kritzel_core::geom::Bounds, Color32)> = elements
+                let marks: Vec<(kritzel_core::geom::Bounds, Color32, Option<String>)> = elements
                     .iter()
                     .filter_map(|e| match e {
                         Element::Comment(c) => Some(c),
@@ -472,9 +505,17 @@ impl Editor {
                         } else {
                             render::comment_color(c)
                         };
+                        // The text box the highlight sits on (its words, or the box alone as the selection).
+                        let follows = match comments::anchor(c) {
+                            Some(comments::Anchor::Text { id, .. }) => Some(id),
+                            Some(comments::Anchor::Elements { ids }) if ids.len() == 1 => {
+                                ids.into_iter().next()
+                            }
+                            _ => None,
+                        };
                         comments::anchor_rects(c, elements)
                             .into_iter()
-                            .map(move |b| (b, color))
+                            .map(move |b| (b, color, follows.clone()))
                     })
                     .collect();
                 self.comment_anchor_cache.insert(id.clone(), (key, marks));
@@ -483,7 +524,14 @@ impl Editor {
             let Some((_, marks)) = self.comment_anchor_cache.get(&id) else {
                 continue;
             };
-            for (b, color) in marks {
+            // A text box being edited or moved: its highlights move with it right away, not only after "Fertig"
+            // (user report 2026-11-30).
+            let moved = self.text_edit.as_ref().and_then(|draft| {
+                let old = draft.existing.as_ref()?;
+                (draft.page_id == id)
+                    .then(|| (old.id.clone(), draft.value.x - old.x, draft.value.y - old.y))
+            });
+            let mark = |b: kritzel_core::geom::Bounds, color: Color32| {
                 let r = Rect::from_two_pos(
                     page_view.to_screen(b.l as f32, b.t as f32),
                     page_view.to_screen(b.r as f32, b.b as f32),
@@ -493,6 +541,23 @@ impl Editor {
                     [r.left_bottom(), r.right_bottom()],
                     Stroke::new(1.5, color.gamma_multiply(0.85)),
                 );
+            };
+            for (b, color, follows) in marks {
+                let b = match (&moved, follows) {
+                    (Some((box_id, dx, dy)), Some(f)) if f == box_id => {
+                        kritzel_core::geom::Bounds {
+                            l: b.l + dx,
+                            t: b.t + dy,
+                            r: b.r + dx,
+                            b: b.b + dy,
+                        }
+                    }
+                    _ => *b,
+                };
+                mark(b, *color);
+            }
+            for (b, color) in open_marks {
+                mark(b, color);
             }
             // Numbers of anchored comments at the end of their highlight (a smaller, fixed badge); without their
             // content the free marker at its place (`comments::badge_point`).
@@ -502,9 +567,23 @@ impl Editor {
                 } else {
                     comments::MARKER_RADIUS
                 };
+                // The badge of a comment on the box being moved moves with it (the anchor is read only then).
+                let (x, y) = match &moved {
+                    Some((box_id, dx, dy))
+                        if *anchored
+                            && match comments::anchor(c) {
+                                Some(comments::Anchor::Text { id, .. }) => id == *box_id,
+                                Some(comments::Anchor::Elements { ids }) => ids == [box_id.clone()],
+                                _ => false,
+                            } =>
+                    {
+                        (x + dx, y + dy)
+                    }
+                    _ => (*x, *y),
+                };
                 painter.add(render::comment_marker(
                     c,
-                    page_view.to_screen(*x as f32, *y as f32),
+                    page_view.to_screen(x as f32, y as f32),
                     radius as f32,
                     page_view.zoom,
                     painter,
@@ -1999,6 +2078,112 @@ Zwei"
             (r[0][0] - 2.0).abs() < 0.5 && (r[0][2] - 42.0).abs() < 0.5,
             "{r:?}"
         );
+    }
+
+    fn commented_text_box() -> Editor {
+        editor_with(
+            serde_json::json!([
+                {"t":"x","id":"t1","text":"Hallo World","x":120,"y":200,"size":16,"c":-16777216},
+                {"t":"c","id":"c1","x":0,"y":0,"n":1,"col":-6543440,
+                 "anchor":{"k":"text","id":"t1","from":0,"to":5,"r":[[2,0,42,20]]}}
+            ]),
+            Tool::Pen("BALLPOINT"),
+        )
+    }
+
+    #[test]
+    fn tapping_commented_words_selects_the_box_and_the_text_bar_opens_the_comment() {
+        let mut ed = commented_text_box();
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        // Finger or mouse on the commented words: no comment, the box gets the tap.
+        let tap = crate::editor::test_util::touch(crate::pen::Phase::Down, pos2(0.0, 0.0), 0.0);
+        assert!(!ed.begin_comment_drag(&tap, 140.0, 210.0));
+        assert!(!ed.open_comment_at(140.0, 210.0));
+        // The badge still opens it.
+        let Some(Element::Comment(c)) = ed.elements().iter().find(|e| e.id() == Some("c1")) else {
+            panic!("comment")
+        };
+        let ([bx, by], _) = comments::badge_point(c, ed.elements());
+        assert!(ed.open_comment_at(bx, by));
+        ed.finish_comment(Finish::Cancel).unwrap();
+        // Selected box, "Kommentieren" in the text bar: the comment that is already there opens, no second one.
+        ed.select_tool(Tool::Text);
+        ed.open_text(150.0, 205.0);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.text_edit.is_some(), "the box is selected");
+        ed.comment_text_marking();
+        let draft = ed.comment.as_ref().expect("comment open");
+        assert_eq!(draft.marker.id, "c1");
+        assert!(
+            draft.original.is_some(),
+            "the existing comment, not a new one"
+        );
+    }
+
+    /// Visual check: a commented box moved while selected keeps its highlight on the words, and a new comment shows
+    /// its highlight while its sheet is open. `cargo test -p kritzel-desktop --lib comment_highlight_snapshot --
+    /// --ignored`, image `target/onenote-qa/kommentar-markierung-*.png`.
+    #[test]
+    #[ignore]
+    fn comment_highlight_snapshot() {
+        use crate::qa_render;
+        for name in ["verschoben", "neu"] {
+            let mut ed = commented_text_box();
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            crate::theme::Theme::LIGHT.apply(&ctx);
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            ed.select_tool(Tool::Text);
+            ed.open_text(150.0, 205.0);
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            if name == "verschoben" {
+                let draft = ed.text_edit.as_mut().unwrap();
+                draft.value.x += 160.0;
+                draft.value.y += 40.0;
+            } else {
+                let view = ed.view(ed.canvas_rect.unwrap());
+                let draft = ed.text_edit.as_mut().unwrap();
+                draft.marking = Some((6, 11));
+                draft.marking_rects = vec![Rect::from_two_pos(
+                    view.to_screen(170.0, 200.0),
+                    view.to_screen(216.0, 220.0),
+                )];
+                ed.comment_color = 0xFF34_A853_u32 as i32;
+                ed.comment_text_marking();
+                assert!(ed.comment.as_ref().unwrap().original.is_none());
+            }
+            // A fresh context for the picture: the setup frames above did not upload their textures.
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            crate::theme::Theme::LIGHT.apply(&ctx);
+            let mut icons = crate::icons::Icons::default();
+            let mut output: Option<egui::FullOutput> = None;
+            for i in 0..6 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(896.0, 600.0, i), |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &crate::theme::Theme::LIGHT,
+                        &mut icons,
+                        &crate::pen::PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                }));
+            }
+            qa_render::save(
+                &ctx,
+                output.unwrap(),
+                896.0,
+                600.0,
+                &format!("kommentar-markierung-{name}"),
+            );
+        }
     }
 
     #[test]

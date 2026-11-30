@@ -394,17 +394,20 @@ pub fn badge_point(comment: &Comment, elements: &[Element]) -> ([f64; 2], bool) 
     }
 }
 
-/// Anchored comment whose highlight contains the point (with `slop` around it). For finger and mouse: tapping the
-/// highlighted text opens its comment; the pen keeps writing over it.
+/// Comment on highlighted PDF text whose highlight contains the point (with `slop` around it). For finger and mouse:
+/// tapping the highlighted PDF text opens its comment; the pen keeps writing over it. Comments on a text box or on
+/// selected objects open only from their badge: tapping the box or the objects selects and edits them as usual (user
+/// report 2026-11-30).
 pub fn hit_area(elements: &[Element], x: f64, y: f64, slop: f64) -> Option<&Comment> {
     if ![x, y, slop].iter().all(|v| v.is_finite()) || slop < 0.0 {
         return None;
     }
     elements.iter().rev().find_map(|element| match element {
         Element::Comment(comment)
-            if anchor_rects(comment, elements).iter().any(|b| {
-                x >= b.l - slop && x <= b.r + slop && y >= b.t - slop && y <= b.b + slop
-            }) =>
+            if matches!(anchor(comment), Some(Anchor::Area { .. }))
+                && anchor_rects(comment, elements).iter().any(|b| {
+                    x >= b.l - slop && x <= b.r + slop && y >= b.t - slop && y <= b.b + slop
+                }) =>
         {
             Some(comment)
         }
@@ -667,6 +670,34 @@ mod badge_tests {
         assert!(
             hit_area(&elements, 52.0, 48.0, 0.0).is_none(),
             "free markers have no area"
+        );
+    }
+
+    #[test]
+    fn a_comment_on_a_text_box_leaves_the_box_to_tapping_and_opens_from_its_badge() {
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"x","id":"t1","text":"Hallo World","x":100,"y":100,"size":20,"c":0},
+            {"t":"c","id":"on-text","x":0,"y":0,"n":1,
+             "anchor":{"k":"text","id":"t1","from":0,"to":5,"r":[[0,0,60,24]]}},
+            {"t":"c","id":"on-box","x":0,"y":0,"n":2,"anchor":{"k":"elements","ids":["t1"]}}
+        ]))
+        .unwrap();
+        assert!(
+            hit_area(&elements, 130.0, 112.0, 0.0).is_none(),
+            "tapping the commented words selects the text box"
+        );
+        let (badge, anchored) = badge_point(
+            match &elements[1] {
+                Element::Comment(c) => c,
+                _ => unreachable!(),
+            },
+            &elements,
+        );
+        assert!(anchored);
+        assert_eq!(
+            hit(&elements, badge[0], badge[1], 1.0, 0.0).map(|c| c.id.as_str()),
+            Some("on-text"),
+            "the badge opens the comment"
         );
     }
 }
