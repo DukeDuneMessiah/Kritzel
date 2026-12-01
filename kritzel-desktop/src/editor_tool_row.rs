@@ -23,6 +23,8 @@ const COMPACT_W: f32 = 62.0;
 /// Height of the modern look: the buttons on tiles, like the favorites column.
 const ROW_H_MODERN: f32 = 50.0;
 const BTN: f32 = 38.0;
+/// Corner radius of the modern row's glass panel (`Editor::panel`).
+const PANEL_RADIUS: f32 = 24.0;
 
 /// Open menu of the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +127,40 @@ impl Editor {
         t.acc = th.ink;
         t.surface = th.surface2;
         t
+    }
+
+    /// Corners of a button tile in the row. Modern: tiles at the row's ends follow the panel's round ends (concentric
+    /// corners) instead of looking cut off (user report 2026-12-01). Tiles outside the row (menus) keep `base`.
+    fn tile_corners(&self, r: Rect, base: u8) -> CornerRadius {
+        let Some(row) = self
+            .tool_row_rect
+            .filter(|row| self.row_modern && row.expand(1.0).contains_rect(r))
+        else {
+            return CornerRadius::same(base);
+        };
+        let outer = |inset: f32| {
+            if inset < 20.0 {
+                ((PANEL_RADIUS - inset.max(0.0)).round() as u8).max(base)
+            } else {
+                base
+            }
+        };
+        let (left, right) = (outer(r.left() - row.left()), outer(row.right() - r.right()));
+        CornerRadius {
+            nw: left,
+            sw: left,
+            ne: right,
+            se: right,
+        }
+    }
+
+    /// Modern: a small gap between neighbouring tiles (pens, shapes), like between the thickness tiles.
+    fn tile_gap(&self, r: Rect) -> Rect {
+        if self.row_modern {
+            r.shrink2(vec2(2.0, 0.0))
+        } else {
+            r
+        }
     }
 
     fn row_kind(&self) -> Option<Row> {
@@ -313,12 +349,13 @@ impl Editor {
                 .interact(r, egui::Id::unique(("row_pen", kind)), Sense::click())
                 .on_hover_text(crate::i18n::tx(kritzel_core::pen_presets::kind_label(kind)));
             let on = self.tool == Tool::Pen(kind);
+            let r = self.tile_gap(r);
             if on {
-                p.rect_filled(r, CornerRadius::same(10), th.accc);
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
             } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(10), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
             } else if self.row_modern {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
             }
             if !self.symbol_art.paint_symbol(
                 p,
@@ -382,11 +419,11 @@ impl Editor {
                     tip
                 });
             if slot == chosen {
-                p.rect_filled(r, CornerRadius::same(10), th.accc);
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
             } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(10), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
             } else if self.row_modern {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
             }
             let ink = if slot == chosen { th.acc } else { th.ink };
             let names = if row == Row::Eraser {
@@ -467,11 +504,11 @@ impl Editor {
             .on_hover_text(crate::i18n::t("Stiftart wählen"));
         let open = self.row_menu == Some(RowMenu::PenKind);
         if open {
-            p.rect_filled(r, CornerRadius::same(10), th.accc);
+            p.rect_filled(r, self.tile_corners(r, 10), th.accc);
         } else if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(10), th.hover());
+            p.rect_filled(r, self.tile_corners(r, 10), th.hover());
         } else if self.row_modern {
-            p.rect_filled(r, CornerRadius::same(12), th.surface2);
+            p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
         }
         let kind = match self.tool {
             Tool::Pen(kind) => kind,
@@ -516,9 +553,9 @@ impl Editor {
             .on_hover_text(crate::i18n::t("Farbe"));
         let open = self.row_menu == Some(RowMenu::Palette);
         if open {
-            p.rect_filled(r, CornerRadius::same(10), th.accc);
+            p.rect_filled(r, self.tile_corners(r, 10), th.accc);
         } else if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(10), th.hover());
+            p.rect_filled(r, self.tile_corners(r, 10), th.hover());
         }
         let c = if row == Row::Marker {
             self.hl_color
@@ -637,7 +674,7 @@ impl Editor {
             .on_hover_text(crate::i18n::t("Was der Radierer entfernt"));
         p.rect_filled(
             r,
-            CornerRadius::same(10),
+            self.tile_corners(r, 10),
             if resp.hovered() {
                 th.hover()
             } else {
@@ -689,11 +726,11 @@ impl Editor {
             .on_hover_text(crate::i18n::t("Erweiterte Einstellungen"));
         let open = self.row_menu == Some(RowMenu::EraserAdvanced);
         if open {
-            p.rect_filled(r, CornerRadius::same(10), th.accc);
+            p.rect_filled(r, self.tile_corners(r, 10), th.accc);
         } else if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(10), th.hover());
+            p.rect_filled(r, self.tile_corners(r, 10), th.hover());
         } else if self.row_modern {
-            p.rect_filled(r, CornerRadius::same(12), th.surface2);
+            p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
         }
         // Two small switches, like Goodnotes' "advanced" button.
         for (dy, on) in [(-5.0, true), (5.0, false)] {
@@ -1089,12 +1126,13 @@ impl Editor {
                 .interact(r, egui::Id::unique(("row_shape", label)), Sense::click())
                 .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)));
             let on = self.tool == Tool::Shape && self.shape_choice == choice;
+            let r = self.tile_gap(r);
             if on {
-                p.rect_filled(r, CornerRadius::same(10), th.accc);
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
             } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(10), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
             } else if self.row_modern {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
             }
             if let Some(element) = choice.preview(ink) {
                 let origin = r.center() - vec2(16.0, 18.0);
@@ -1134,11 +1172,11 @@ impl Editor {
             .on_hover_text(crate::i18n::t("Form wählen"));
         let open = self.row_menu == Some(RowMenu::Shapes);
         if open {
-            p.rect_filled(r, CornerRadius::same(10), th.accc);
+            p.rect_filled(r, self.tile_corners(r, 10), th.accc);
         } else if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(10), th.hover());
+            p.rect_filled(r, self.tile_corners(r, 10), th.hover());
         } else if self.row_modern {
-            p.rect_filled(r, CornerRadius::same(12), th.surface2);
+            p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
         }
         let ink = i32::from_be_bytes([th.ink.a(), th.ink.r(), th.ink.g(), th.ink.b()]) as i64;
         let shown = if matches!(self.shape_choice, ShapeChoice::Math(_)) {
@@ -1190,12 +1228,13 @@ impl Editor {
             .interact(r, egui::Id::unique("row_shape_math"), Sense::click())
             .on_hover_text(crate::i18n::t("Mathe-Zeichen"));
         let math = matches!(self.shape_choice, ShapeChoice::Math(_));
+        let r = self.tile_gap(r);
         if math {
-            p.rect_filled(r, CornerRadius::same(10), th.accc);
+            p.rect_filled(r, self.tile_corners(r, 10), th.accc);
         } else if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(10), th.hover());
+            p.rect_filled(r, self.tile_corners(r, 10), th.hover());
         } else if self.row_modern {
-            p.rect_filled(r, CornerRadius::same(12), th.surface2);
+            p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
         }
         p.text(
             r.center(),
@@ -1217,7 +1256,7 @@ impl Editor {
         let open = self.row_menu == Some(RowMenu::ShapeStyle);
         p.rect_filled(
             r,
-            CornerRadius::same(10),
+            self.tile_corners(r, 10),
             if open {
                 th.accc
             } else if resp.hovered() {
@@ -1275,7 +1314,7 @@ impl Editor {
         let open = self.row_menu == Some(menu);
         p.rect_filled(
             r,
-            CornerRadius::same(10),
+            self.tile_corners(r, 10),
             if open {
                 th.accc
             } else if resp.hovered() {
@@ -1390,7 +1429,7 @@ impl Editor {
         let open = self.row_menu == Some(RowMenu::TextDefaults);
         p.rect_filled(
             r,
-            CornerRadius::same(10),
+            self.tile_corners(r, 10),
             if open {
                 th.accc
             } else if resp.hovered() {
@@ -1536,7 +1575,7 @@ impl Editor {
                 .interact(r, egui::Id::unique(("row_text_size", up)), Sense::click())
                 .on_hover_text(crate::i18n::t(if up { "Grösser" } else { "Kleiner" }));
             if resp.hovered() && next.is_some() {
-                p.rect_filled(r, CornerRadius::same(8), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 8), th.hover());
             }
             icons.paint(
                 p,
@@ -1616,11 +1655,11 @@ impl Editor {
                 .interact(r, egui::Id::unique(("row_text_style", k)), Sense::click())
                 .on_hover_text(crate::i18n::tx(name));
             if on {
-                p.rect_filled(r, CornerRadius::same(10), th.accc);
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
             } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(10), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
             } else if self.row_modern {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
             }
             let ink = if on { th.acc } else { th.ink };
             let c = r.center();
@@ -1690,11 +1729,11 @@ impl Editor {
                 )
                 .on_hover_text(crate::i18n::tx(name));
             if on {
-                p.rect_filled(r, CornerRadius::same(10), th.accc);
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
             } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(10), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
             } else if self.row_modern {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
             }
             let ink = if on { th.acc } else { th.ink };
             for (row, len) in [(0, 14.0), (1, 9.0), (2, 14.0), (3, 9.0)] {
@@ -1720,11 +1759,11 @@ impl Editor {
             let on = self.laser_line == line;
             let resp = ui.interact(r, egui::Id::unique(("row_laser", line)), Sense::click());
             if on {
-                p.rect_filled(r, CornerRadius::same(10), th.accc);
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
             } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(10), th.hover());
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
             } else if self.row_modern {
-                p.rect_filled(r, CornerRadius::same(12), th.surface2);
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
             }
             let icon = pos2(r.left() + 22.0, cy);
             if line {
@@ -2183,6 +2222,8 @@ mod tests {
                 Some(RowMenu::MarkerMode),
             ),
             ("laser", Tool::Laser, None),
+            ("formen-modern", Tool::Shape, None),
+            ("text-modern", Tool::Text, None),
             // Narrow windows with the page bar open: the row folds instead of covering the side columns.
             ("stift-schmal", Tool::Pen("FOUNTAIN"), None),
             ("stift-eng", Tool::Pen("FOUNTAIN"), Some(RowMenu::PenKind)),
