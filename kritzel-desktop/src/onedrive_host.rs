@@ -807,7 +807,8 @@ fn make_pdf(path: &Path, id: &str, data: &Path, pdf: &PdfSync) -> PdfOutcome {
     let mut options = pdf.options.clone();
     options.vector = true;
     if options.pdf_backgrounds && !options.covers {
-        let prepared = prepare(&file, &pages, &options);
+        let mut prepared = prepare(&file, &pages, &options);
+        kritzel_core::pdf_overlay::adopt_single_source(&mut prepared);
         if let Some(result) = export_on_original(&prepared) {
             return match result {
                 Ok(bytes) => PdfOutcome::Made(bytes),
@@ -834,6 +835,25 @@ fn make_pdf(path: &Path, id: &str, data: &Path, pdf: &PdfSync) -> PdfOutcome {
     ) {
         Ok(bytes) => PdfOutcome::Made(bytes),
         Err(error) => PdfOutcome::Failed(error),
+    }
+}
+
+/// Notebooks with source PDFs next to them (legacy Android app) for which a first PDF was tried: ID → state of the
+/// notebook then. Without this a notebook that cannot become a PDF would be tried at every sync.
+const PDF_TRIED: &str = "pdf_tried.json";
+
+fn read_pdf_tried() -> std::collections::BTreeMap<String, i64> {
+    provider_file(PDF_TRIED)
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn record_pdf_tried(id: &str, modified: i64) {
+    let mut all = read_pdf_tried();
+    all.insert(id.to_owned(), modified);
+    if let Some(file) = provider_file(PDF_TRIED) {
+        write_atomic(&file, &serde_json::to_string(&all).unwrap_or_default());
     }
 }
 
@@ -864,6 +884,83 @@ fn fetch_doc(
     Ok(fetched)
 }
 
+/// Names (without `.pdf`) of the source PDFs next to a notebook (`<id>.src/`).
+fn local_sources(data: &Path, id: &str) -> Ids {
+    std::fs::read_dir(data.join(format!("{id}.src")))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".pdf").map(str::to_owned)
+        })
+        .collect()
+}
+
+/// Brings the source PDFs of a notebook to both sides: uploads what the provider lacks and fetches what is missing
+/// here. Without them another device only sees empty pages. Nothing is replaced or deleted. Returns the names now on
+/// both sides.
+fn sync_sources(token: &Conn, data: &Path, id: &str, remote_folder: bool) -> Result<Ids, String> {
+    let folder = format!("{ROOT}/_data/{id}.src");
+    let remote: Ids = if remote_folder {
+        list(&folder, token)?
+            .iter()
+            .filter(|i| !i.is_folder)
+            .filter_map(|i| i.name.strip_suffix(".pdf").map(str::to_owned))
+            .collect()
+    } else {
+        Ids::new()
+    };
+    let local = local_sources(data, id);
+    let dir = data.join(format!("{id}.src"));
+    for name in remote.difference(&local) {
+        let file = format!("{name}.pdf");
+        download(&format!("{folder}/{file}"), token, &dir.join(&file))?;
+    }
+    let mut folder_ready = remote_folder;
+    for name in local.difference(&remote) {
+        if !folder_ready {
+            ensure_folder(&folder, token)?;
+            folder_ready = true;
+        }
+        let file = format!("{name}.pdf");
+        match upload_file(&format!("{folder}/{file}"), token, &dir.join(&file)) {
+            Ok(_) => {}
+            Err(UploadError::Changed) => {
+                return Err("PDF-Vorlage änderte sich in der Cloud".into());
+            }
+            Err(UploadError::Other(error)) => return Err(error),
+        }
+    }
+    Ok(local.union(&remote).cloned().collect())
+}
+
+/// Does a page point to a source PDF that is neither inside the archive nor next to it?
+fn lacks_source(path: &Path, data: &Path, id: &str, meta: &kritzel_core::model::DocMeta) -> bool {
+    let beside = local_sources(data, id);
+    let needed: Ids = meta
+        .pages
+        .iter()
+        .filter_map(|p| p.extra.get("src").and_then(Value::as_str))
+        .filter(|source| !beside.contains(*source))
+        .map(str::to_owned)
+        .collect();
+    if needed.is_empty() {
+        return false;
+    }
+    let Ok(archive) = std::fs::File::open(path)
+        .map_err(|e| e.to_string())
+        .and_then(|file| zip::ZipArchive::new(file).map_err(|e| e.to_string()))
+    else {
+        return false;
+    };
+    needed.iter().any(|source| {
+        archive
+            .index_for_name(&format!("sources/{source}.pdf"))
+            .is_none()
+    })
+}
+
 fn local_meta(path: &Path) -> Result<kritzel_core::model::DocMeta, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     kritzel_core::archive::read_meta_from(file).map_err(|e| e.to_string())
@@ -871,11 +968,23 @@ fn local_meta(path: &Path) -> Result<kritzel_core::model::DocMeta, String> {
 
 /// Trash of this storage location (`_library.json` in the `_data` folder).
 fn local_trashed(data: &Path) -> std::collections::BTreeSet<String> {
-    std::fs::read_to_string(data.join("_library.json"))
+    local_library(data)
         .ok()
-        .and_then(|text| kritzel_core::library::parse_library(&text))
+        .flatten()
         .map(|info| info.trashed)
         .unwrap_or_default()
+}
+
+/// `_library.json` of the storage location. `None`: there is none. `Err`: there is one but it cannot be read.
+fn local_library(data: &Path) -> Result<Option<kritzel_core::library::LibraryInfo>, String> {
+    let text = match std::fs::read_to_string(data.join("_library.json")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("_library.json: {error}")),
+    };
+    kritzel_core::library::parse_library(&text)
+        .map(Some)
+        .ok_or_else(|| "_library.json nicht lesbar".into())
 }
 
 type Ids = std::collections::BTreeSet<String>;
@@ -891,6 +1000,15 @@ pub(crate) fn merge_trash(remote: &Ids, local: &Ids, last: &Ids) -> Ids {
         .difference(&restored_here)
         .cloned()
         .chain(added_here)
+        .collect()
+}
+
+/// The merged result plus what changed on this device since the sync read its state (`start` → `now`). Permanently
+/// deleted IDs stay out.
+fn apply_late_changes(merged: &Ids, now: &Ids, start: &Ids, purged: &Ids) -> Ids {
+    merge_trash(merged, now, start)
+        .difference(purged)
+        .cloned()
         .collect()
 }
 
@@ -1051,6 +1169,11 @@ pub fn record_purged(ids: &[String]) {
     let mut all = read_id_list("purged_local.json");
     all.extend(ids.iter().cloned());
     write_id_list("purged_local.json", &all);
+}
+
+/// Permanently deleted here and not yet synced. Asked per notebook: "empty trash" may happen while a sync runs.
+fn is_purge_pending(id: &str) -> bool {
+    read_id_list("purged_local.json").contains(id)
 }
 
 /// Since when each notebook has been in this trash (ID → ms): only for this storage location and this device, not in
@@ -1227,7 +1350,16 @@ fn sync_library(tokens: &mut Account, data: &Path, report: &mut DownloadReport, 
         let alt_path = format!("{ROOT}/_data/_library.json");
         let neu_path = format!("{ROOT}/_data/_library-neu.json");
         let mut snapshot = load_trash_snapshot();
-        let local = local_trashed(data);
+        // The state of this device at the start; whatever the user changes while the requests run is added at the end.
+        // Without a file nothing was restored here: an empty list would restore everything on all devices.
+        let (local, local_fav, local_arch) = match local_library(data)? {
+            Some(info) => (info.trashed, info.fav_folders, info.archived_folders),
+            None => (
+                snapshot.neu.clone(),
+                snapshot.neu_fav.clone(),
+                snapshot.neu_arch.clone(),
+            ),
+        };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
@@ -1305,32 +1437,43 @@ fn sync_library(tokens: &mut Account, data: &Path, report: &mut DownloadReport, 
             .chain(from_others.iter().cloned())
             .collect();
         merged = merged.difference(&purged_all).cloned().collect();
-        let (added, restored) = set_local_trash(data, &merged);
+        // Apply here, keeping what was trashed or restored while the requests ran (a note deleted during a sync would
+        // otherwise reappear). The next sync sends these late changes to the other devices.
+        let during = local_library(data)?;
+        let target = match &during {
+            Some(info) => apply_late_changes(&merged, &info.trashed, &local, &purged_all),
+            None => merged.clone(),
+        };
+        let (added, restored) = set_local_trash(data, &target);
         // Favorite and archive folders travel between the new-app devices like the trash (three-way merge).
-        let local_info = std::fs::read_to_string(data.join("_library.json"))
-            .ok()
-            .and_then(|t| kritzel_core::library::parse_library(&t))
-            .unwrap_or_default();
         let fav_merged = match &neu {
-            Some(remote) => merge_trash(&remote.fav, &local_info.fav_folders, &snapshot.neu_fav),
-            None => local_info.fav_folders.clone(),
+            Some(remote) => merge_trash(&remote.fav, &local_fav, &snapshot.neu_fav),
+            None => local_fav.clone(),
         };
         let arch_merged = match &neu {
-            Some(remote) => merge_trash(
-                &remote.archived,
-                &local_info.archived_folders,
-                &snapshot.neu_arch,
+            Some(remote) => merge_trash(&remote.archived, &local_arch, &snapshot.neu_arch),
+            None => local_arch.clone(),
+        };
+        let (fav_target, arch_target) = match &during {
+            Some(info) => (
+                apply_late_changes(&fav_merged, &info.fav_folders, &local_fav, &Ids::new()),
+                apply_late_changes(
+                    &arch_merged,
+                    &info.archived_folders,
+                    &local_arch,
+                    &Ids::new(),
+                ),
             ),
-            None => local_info.archived_folders.clone(),
+            None => (fav_merged.clone(), arch_merged.clone()),
         };
         let flags_changed = set_local_flags(
             data,
             kritzel_core::library::FolderFlag::Favorite,
-            &fav_merged,
+            &fav_target,
         ) + set_local_flags(
             data,
             kritzel_core::library::FolderFlag::Archived,
-            &arch_merged,
+            &arch_target,
         );
         // Never download deleted IDs again.
         if !purged_all.is_empty() {
@@ -1438,8 +1581,13 @@ pub fn download_missing(
             break;
         }
         (hooks.progress)(index, total, id);
+        if is_purge_pending(id) {
+            continue;
+        }
         let token = access_token(tokens)?;
         match fetch_doc(id, &token, data) {
+            // Deleted while it was loading.
+            Ok(_) if is_purge_pending(id) => delete_local_doc(data, id),
             Ok(fetched) => {
                 report.loaded += 1;
                 (hooks.doc_ready)(&data.join(format!("{id}.kritzel")));
@@ -2714,6 +2862,7 @@ pub fn sync_docs(
     let token = access_token(tokens)?;
     let remote_items = list(&format!("{ROOT}/_data"), &token)?;
     let classified = kritzel_core::sync_all::classify_remote(&remote_items);
+    let source_folders = kritzel_core::sync_all::remote_source_folders(&remote_items);
     // Read all headers once (cheap: only `doc.json` from the archive). From that: PDF paths and the notebooks that have
     // something to do. Only those run through the sync and count in the bar; unchanged notebooks cost no call.
     let mut locals: Vec<(String, PathBuf, kritzel_core::model::DocMeta)> = Vec::new();
@@ -2780,24 +2929,51 @@ pub fn sync_docs(
         let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
         (1..=parts.len()).any(|i| archived_folders.contains(&parts[..i].join("/")))
     };
+    // Source PDFs travel separately from the notebook, also for unchanged and archived ones.
+    let sources_pending: Ids = locals
+        .iter()
+        .filter(|(id, _, _)| {
+            let done = state.docs.get(id).map(|i| i.src_done.clone());
+            kritzel_core::sync_all::sources_need_sync(
+                &local_sources(data, id),
+                &done.unwrap_or_default(),
+                source_folders.contains(id),
+            )
+        })
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    // Notebooks with a source PDF next to them that never got a PDF: made once, also without a change.
+    let tried = read_pdf_tried();
+    let first_pdf: Ids = locals
+        .iter()
+        .filter(|(id, _, meta)| {
+            pdf.mode != PdfMode::Off
+                && pdf_paths.contains_key(id)
+                && !in_archive(&meta.folder)
+                && state.docs.get(id).is_none_or(|i| i.pdf_id.is_none())
+                && tried.get(id) != Some(&meta.modified)
+                && !local_sources(data, id).is_empty()
+        })
+        .map(|(id, _, _)| id.clone())
+        .collect();
     let work: Vec<usize> = locals
         .iter()
         .enumerate()
         .filter(|(_, (id, _, meta))| {
-            !(in_archive(&meta.folder)
-                && state.docs.contains_key(id)
-                && classified.by_doc.contains_key(id))
-        })
-        .filter(|(_, (id, _, meta))| {
-            doc_has_work(
-                id,
-                meta,
-                state.docs.get(id).cloned().unwrap_or_default(),
-                classified.by_doc.get(id),
-                pdf,
-                &pdf_paths,
-                trashed.contains(id),
-            )
+            sources_pending.contains(id)
+                || first_pdf.contains(id)
+                || (!(in_archive(&meta.folder)
+                    && state.docs.contains_key(id)
+                    && classified.by_doc.contains_key(id))
+                    && doc_has_work(
+                        id,
+                        meta,
+                        state.docs.get(id).cloned().unwrap_or_default(),
+                        classified.by_doc.get(id),
+                        pdf,
+                        &pdf_paths,
+                        trashed.contains(id),
+                    ))
         })
         .map(|(index, _)| index)
         .collect();
@@ -2809,8 +2985,37 @@ pub fn sync_docs(
         }
         let (id, path, meta) = locals[position].clone();
         (hooks.progress)(index, total, &meta.title);
+        // Permanently deleted since the list was read: neither load it again nor report a missing file.
+        if is_purge_pending(&id) || !path.exists() {
+            continue;
+        }
         let remote = classified.by_doc.get(&id);
         let mut info: SyncInfo = state.docs.get(&id).cloned().unwrap_or_default();
+        // Sources first, so the notebook is complete on other devices and the PDF below can be made.
+        if sources_pending.contains(&id) {
+            let had = local_sources(data, &id);
+            match access_token(tokens)
+                .and_then(|token| sync_sources(&token, data, &id, source_folders.contains(&id)))
+            {
+                Ok(done) => {
+                    if !done.is_subset(&had) {
+                        (hooks.doc_ready)(&path);
+                    }
+                    info.src_done = done;
+                    if let Some(entry) = state.docs.get_mut(&id) {
+                        entry.src_done = info.src_done.clone();
+                    }
+                }
+                Err(error) => report
+                    .failed
+                    .push(format!("{}: PDF-Vorlage: {error}", meta.title)),
+            }
+            // An archived notebook that is already synced needs nothing else.
+            if in_archive(&meta.folder) && state.docs.contains_key(&id) && remote.is_some() {
+                let _ = save_sync_state(&state);
+                continue;
+            }
+        }
         let keep_local = (hooks.open_doc)().as_deref() == Some(id.as_str());
         let plan = plan_doc(&DocInput {
             id: &id,
@@ -2932,12 +3137,28 @@ pub fn sync_docs(
         let mut pdf_rewritten = false;
         // Finished PDF: after every upload of the notebook (or if none is remembered yet); errors here are not fatal.
         // Also without upload, when the notebook is back from the trash (marker: empty path): recreate the PDF.
-        if (report.uploaded > uploaded_before || old_pdf_path.as_deref() == Some(""))
+        let uploaded_now = report.uploaded > uploaded_before;
+        let backfill = first_pdf.contains(&id) && state.docs.contains_key(&id);
+        if (uploaded_now || backfill || old_pdf_path.as_deref() == Some(""))
             && !trashed.contains(&id)
             && let Some(target) = pdf_paths.get(&id)
         {
             let known = state.docs.get(&id).is_some_and(|i| i.pdf_id.is_some());
-            if pdf.always || !known {
+            // A first PDF for an unchanged notebook never replaces a file that is already there (for example the
+            // user's own PDF of the same name, or one from the legacy app).
+            let occupied = backfill
+                && !uploaded_now
+                && !known
+                && match access_token(tokens).and_then(|token| stat(target, &token)) {
+                    Ok(found) => found.is_some(),
+                    Err(error) => {
+                        report.failed.push(format!("PDF „{title}“: {error}"));
+                        continue;
+                    }
+                };
+            if occupied {
+                record_pdf_tried(&id, meta.modified);
+            } else if pdf.always || !known {
                 match make_pdf(&path, &id, data, pdf) {
                     PdfOutcome::Made(bytes) => {
                         let result = access_token(tokens).and_then(|token| {
@@ -2962,6 +3183,7 @@ pub fn sync_docs(
                                 }
                                 report.pdfs += 1;
                                 pdf_rewritten = true;
+                                record_pdf_tried(&id, meta.modified);
                                 // New location (title or folder changed): do not leave the old PDF behind.
                                 if let (Some(old_id), Some(old)) = (&old_pdf_id, &old_pdf_path)
                                     && !old.is_empty()
@@ -2974,8 +3196,9 @@ pub fn sync_docs(
                             Err(error) => report.failed.push(format!("PDF „{title}“: {error}")),
                         }
                     }
-                    PdfOutcome::Ignored => {}
+                    PdfOutcome::Ignored => record_pdf_tried(&id, meta.modified),
                     PdfOutcome::Skipped(reason) => {
+                        record_pdf_tried(&id, meta.modified);
                         report.pdf_skipped.push(format!("{title}: {reason}"))
                     }
                     PdfOutcome::Failed(error) => {
@@ -3021,6 +3244,24 @@ pub fn sync_docs(
     }
     (hooks.progress)(total, total, "");
     let _ = save_sync_state(&state);
+    // Say it aloud if pages have lost their PDF: a backup holds it only for a few weeks.
+    if only.is_none() && !(hooks.cancelled)() {
+        let lacking: Vec<&str> = locals
+            .iter()
+            .filter(|(id, path, meta)| {
+                !trashed.contains(id) && path.exists() && lacks_source(path, data, id, meta)
+            })
+            .map(|(_, _, meta)| meta.title.as_str())
+            .collect();
+        if !lacking.is_empty() {
+            let names = lacking.iter().take(3).copied().collect::<Vec<_>>();
+            report.failed.push(format!(
+                "PDF-Vorlage fehlt in {} Heft(en), z. B. {}. Sie liegt vielleicht noch in einer Sicherung unter Kritzel/_backup.",
+                lacking.len(),
+                names.join(", ")
+            ));
+        }
+    }
     // After a full sync: remove renamed, moved or deleted folders on OneDrive (only with the
     // PDF folders in the legacy Android style).
     if only.is_none() && pdf.mode == PdfMode::Tree {
@@ -3240,6 +3481,55 @@ mod tests {
             merge_trash(&ids(&["a", "c"]), &ids(&["a", "d"]), &ids(&["a"])),
             ids(&["a", "c", "d"])
         );
+    }
+
+    #[test]
+    fn what_changes_during_a_sync_survives_it() {
+        use super::{Ids, apply_late_changes};
+        let ids = |v: &[&str]| -> Ids { v.iter().map(|s| s.to_string()).collect() };
+        // "b" trashed and "a" restored while the sync ran; "c" arrived from another device.
+        assert_eq!(
+            apply_late_changes(&ids(&["a", "c"]), &ids(&["b"]), &ids(&["a"]), &ids(&[])),
+            ids(&["b", "c"])
+        );
+        // Permanently deleted IDs do not return to the trash.
+        assert_eq!(
+            apply_late_changes(&ids(&["c"]), &ids(&["p"]), &ids(&[]), &ids(&["p"])),
+            ids(&["c"])
+        );
+    }
+
+    #[test]
+    fn a_page_without_its_source_pdf_is_noticed() {
+        use super::{lacks_source, local_sources};
+        let data = std::env::temp_dir().join(format!("kritzel-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "n", "title": "N",
+            "pages": [{"id": "p", "w": 595, "h": 842, "tpl": "BLANK", "src": "s", "idx": 0}]
+        }))
+        .unwrap();
+        let path = data.join("n.kritzel");
+        let mut file = kritzel_core::archive::KritzelFile::new(meta.clone());
+        kritzel_core::storage::save_archive(&file, &path).unwrap();
+        assert!(lacks_source(&path, &data, "n", &meta));
+        std::fs::create_dir_all(data.join("n.src")).unwrap();
+        std::fs::write(data.join("n.src/s.pdf"), b"%PDF").unwrap();
+        assert!(!lacks_source(&path, &data, "n", &meta));
+        assert_eq!(local_sources(&data, "n"), ["s".to_string()].into());
+        std::fs::remove_dir_all(data.join("n.src")).unwrap();
+        file.set_entry("sources/s.pdf", b"%PDF".to_vec());
+        kritzel_core::storage::save_archive(&file, &path).unwrap();
+        assert!(!lacks_source(&path, &data, "n", &meta));
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn tests_never_use_the_real_configuration() {
+        let config = crate::config_path().unwrap();
+        assert!(config.starts_with(std::env::temp_dir()), "{config:?}");
+        assert!(super::load_tokens().is_none());
     }
 
     #[test]

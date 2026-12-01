@@ -2214,3 +2214,6 @@ Klein	Small
 Gross	Large
 Kuli	Ballpoint
 Feder	Nib
+PDF-Vorlage änderte sich in der Cloud	The source PDF changed in the cloud
+{}: PDF-Vorlage: {}	{}: source PDF: {}
+PDF-Vorlage fehlt in {} Heft(en), z. B. {}. Sie liegt vielleicht noch in einer Sicherung unter Kritzel/_backup.	Source PDF missing in {} notebook(s), e.g. {}. A backup under Kritzel/_backup may still have it.

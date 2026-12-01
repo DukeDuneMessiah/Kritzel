@@ -374,15 +374,35 @@ fn cover(o: &mut Overlay, c: &crate::study::Cover) {
 /// Circle as four Bézier curves.
 fn circle(content: &mut String, cx: f64, cy: f64, r: f64) {
     let k = 0.5523 * r;
-    let _ =
-        writeln!(
+    let _ = writeln!(
         content,
         "{} {} m {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c h",
-        fmt(cx + r), fmt(cy),
-        fmt(cx + r), fmt(cy + k), fmt(cx + k), fmt(cy + r), fmt(cx), fmt(cy + r),
-        fmt(cx - k), fmt(cy + r), fmt(cx - r), fmt(cy + k), fmt(cx - r), fmt(cy),
-        fmt(cx - r), fmt(cy - k), fmt(cx - k), fmt(cy - r), fmt(cx), fmt(cy - r),
-        fmt(cx + k), fmt(cy - r), fmt(cx + r), fmt(cy - k), fmt(cx + r), fmt(cy)
+        fmt(cx + r),
+        fmt(cy),
+        fmt(cx + r),
+        fmt(cy + k),
+        fmt(cx + k),
+        fmt(cy + r),
+        fmt(cx),
+        fmt(cy + r),
+        fmt(cx - k),
+        fmt(cy + r),
+        fmt(cx - r),
+        fmt(cy + k),
+        fmt(cx - r),
+        fmt(cy),
+        fmt(cx - r),
+        fmt(cy - k),
+        fmt(cx - k),
+        fmt(cy - r),
+        fmt(cx),
+        fmt(cy - r),
+        fmt(cx + k),
+        fmt(cy - r),
+        fmt(cx + r),
+        fmt(cy - k),
+        fmt(cx + r),
+        fmt(cy)
     );
 }
 
@@ -956,6 +976,37 @@ fn note_refs(
         .map(|n| format!("{} 0 R", put(out, offsets, None, n.as_bytes())))
         .collect();
     format!(" /Annots [{}]", refs.join(" "))
+}
+
+/// A notebook whose pages all come from one source PDF with another name (legacy Android app: `sources/<id>.pdf`
+/// or a file next to the archive) gets that source renamed to [`SOURCE`], so [`export_on_original`] can take it. For a
+/// copy that is only exported; does nothing if the notebook already has [`SOURCE`] or uses several sources or paper
+/// pages.
+pub fn adopt_single_source(file: &mut KritzelFile) {
+    let own = format!("sources/{SOURCE}.pdf");
+    let of = |p: &PageRef| {
+        p.extra
+            .get("src")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    };
+    let Some(id) = file.meta.pages.first().and_then(of) else {
+        return;
+    };
+    if file.entry(&own).is_some() || file.meta.pages.iter().any(|p| of(p).as_ref() != Some(&id)) {
+        return;
+    }
+    let old = format!("sources/{id}.pdf");
+    let Some(bytes) = file.entry(&old).map(<[u8]>::to_vec) else {
+        return;
+    };
+    file.remove_entry(&old);
+    file.set_entry(&own, bytes);
+    for page in &mut file.meta.pages {
+        page.extra.insert("src".into(), SOURCE.into());
+    }
+    file.meta.sources.retain(|s| *s != id);
+    file.meta.sources.push(SOURCE.into());
 }
 
 /// Export onto the original PDF: if the notebook is exactly one PDF (all pages from the source `pdf`, complete and in

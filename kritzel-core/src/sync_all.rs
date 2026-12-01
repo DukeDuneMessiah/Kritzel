@@ -121,6 +121,32 @@ pub fn classify_remote(items: &[RemoteItem]) -> Classified {
     out
 }
 
+/// Notebooks with a folder of source PDFs (`<ID>.src`) in the listing of `Kritzel/_data`.
+pub fn remote_source_folders(items: &[RemoteItem]) -> BTreeSet<String> {
+    items
+        .iter()
+        .filter(|i| i.is_folder)
+        .filter_map(|i| i.name.strip_suffix(".src"))
+        .filter(|id| is_doc_file_id(id))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Do the source PDFs of a notebook need a look at the provider? `local`: names in `<ID>.src/` here, `done`: names
+/// known to be at the provider, `remote_folder`: the provider lists `<ID>.src`. True if something here may be missing
+/// there (also after the folder vanished there) or the provider has sources and there are none here.
+pub fn sources_need_sync(
+    local: &BTreeSet<String>,
+    done: &BTreeSet<String>,
+    remote_folder: bool,
+) -> bool {
+    if local.is_empty() {
+        remote_folder
+    } else {
+        !remote_folder || !local.is_subset(done)
+    }
+}
+
 /// Message about ignored conflict copies, only if the list has changed since the last message.
 /// Result: (notice, entry for the error log, new remembered value).
 pub fn strange_note(strange: &[String], last: &str) -> (Option<String>, Option<String>, String) {
@@ -438,6 +464,27 @@ mod tests {
     }
 
     #[test]
+    fn source_pdfs_go_both_ways_until_both_sides_have_them() {
+        let ids = |v: &[&str]| -> BTreeSet<String> { v.iter().map(|s| s.to_string()).collect() };
+        // Never uploaded, or the folder vanished at the provider.
+        assert!(sources_need_sync(&ids(&["a"]), &ids(&[]), false));
+        assert!(sources_need_sync(&ids(&["a"]), &ids(&["a"]), false));
+        // A new source next to uploaded ones.
+        assert!(sources_need_sync(&ids(&["a", "b"]), &ids(&["a"]), true));
+        // Missing here.
+        assert!(sources_need_sync(&ids(&[]), &ids(&["a"]), true));
+        // Up to date, or a notebook without sources.
+        assert!(!sources_need_sync(&ids(&["a"]), &ids(&["a"]), true));
+        assert!(!sources_need_sync(&ids(&[]), &ids(&[]), false));
+        let mut folder = item("1", "nb1.src");
+        folder.is_folder = true;
+        assert_eq!(
+            remote_source_folders(&[folder, item("2", "nb2.src"), item("3", "nb3.kritzel")]),
+            ids(&["nb1"])
+        );
+    }
+
+    #[test]
     fn the_report_reads_like_android() {
         let mut r = SyncReport::default();
         assert_eq!(r.summary(), "alles aktuell");
@@ -447,7 +494,10 @@ mod tests {
         r.conflicts = 3;
         r.notes.push("Hinweis".into());
         r.errors.push("x".into());
-        assert_eq!(r.summary(), "2 hochgeladen, 1 geladen, 1 PDF vom PC übernommen, 3 Konflikt(e) als Kopie gesichert, Hinweis, 1 Fehler");
+        assert_eq!(
+            r.summary(),
+            "2 hochgeladen, 1 geladen, 1 PDF vom PC übernommen, 3 Konflikt(e) als Kopie gesichert, Hinweis, 1 Fehler"
+        );
         assert_eq!(
             SyncReport {
                 errors: vec!["x".into()],

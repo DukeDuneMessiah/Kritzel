@@ -119,7 +119,14 @@ pub(crate) fn config_path() -> Option<PathBuf> {
     {
         Some(PathBuf::from("browser/config.json"))
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    // Tests never see the user's configuration: it holds the cloud sign-in and the sync notes, so a test app would
+    // sync its temporary folder with the real account (restoring deleted notebooks, moving folders).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    {
+        let dir = std::env::temp_dir().join(format!("kritzel-test-config-{}", std::process::id()));
+        Some(dir.join("config.json"))
+    }
+    #[cfg(all(not(test), not(target_arch = "wasm32")))]
     {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
