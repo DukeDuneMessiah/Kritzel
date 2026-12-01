@@ -176,9 +176,15 @@ impl EraserSession {
                     pen: s.pen.clone(),
                     c: s.c,
                     w: s.w,
-                    p: geom::shape_points(&s.k, &s.p, s.w),
+                    // An arrow keeps the head size chosen for it.
+                    p: if geom::stored_head(s).is_some() {
+                        geom::shape_outline(s)
+                    } else {
+                        geom::shape_points(&s.k, &s.p, s.w)
+                    },
                     d: s.d,
-                    extra: s.extra.clone(),
+                    // Cut pieces are ink: no connection points, component or wire marks.
+                    extra: crate::schematic::plain(&s.extra),
                 },
                 Element::Text(_) if !self.filter.text => continue,
                 Element::Text(_) => {
@@ -345,5 +351,26 @@ mod math_tests {
                 "der Strich geht in beiden Fällen"
             );
         }
+    }
+
+    #[test]
+    fn pieces_cut_off_a_component_are_plain_ink_and_arrows_keep_their_head() {
+        let shape: crate::model::Shape = serde_json::from_value(serde_json::json!({
+            "id": "a", "k": "ARROW", "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": [0.0, 0.0, 100.0, 0.0],
+            "pins": [0], "part": "x", "wire": true, "head": 30.0, "future": 1
+        }))
+        .unwrap();
+        let extra = crate::schematic::plain(&shape.extra);
+        assert!(["pins", "part", "wire"]
+            .iter()
+            .all(|k| !extra.contains_key(*k)));
+        assert!(extra.contains_key("future"));
+        let tall = crate::geom::shape_outline(&shape)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| p[1].abs())
+            .fold(0.0, f64::max);
+        assert!(tall > 10.0, "the chosen head: {tall}");
     }
 }

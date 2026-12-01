@@ -19,6 +19,7 @@ enum GripKind {
     /// A tip at the side of an arrow head: its distance from the arrow's point sets the head size.
     Head {
         tip: Point,
+        length: f64,
     },
     Endpoint {
         index: usize,
@@ -39,6 +40,11 @@ fn unproject([x, y]: Point, [a, b]: Point) -> Point {
     [a * x - b * y, b * x + a * y]
 }
 
+/// Least distance of a head handle from the arrow's point, in page points.
+const HEAD_HANDLE: f64 = 12.0;
+/// Smallest head that can be set by hand.
+const MIN_HEAD: f64 = 3.0;
+
 /// Handles at the side tips of an arrow's head or heads.
 fn head_grips(shape: &Shape) -> Vec<ShapeGrip> {
     if !matches!(shape.k.as_str(), "ARROW" | "DOUBLE_ARROW" | "CURVE_ARROW") {
@@ -51,9 +57,21 @@ fn head_grips(shape: &Shape) -> Vec<ShapeGrip> {
         .filter(|head| head.len() == 3)
         .flat_map(|head| {
             let tip = head[1];
-            [head[0], head[2]].map(|point| ShapeGrip {
-                point,
-                kind: GripKind::Head { tip },
+            [head[0], head[2]].map(|barb| {
+                let length = (barb[0] - tip[0]).hypot(barb[1] - tip[1]);
+                // Handles of a small head sit further out, clear of the handle at the arrow's end.
+                let out = if length > 0.0 {
+                    length.max(HEAD_HANDLE) / length
+                } else {
+                    1.0
+                };
+                ShapeGrip {
+                    point: [
+                        tip[0] + (barb[0] - tip[0]) * out,
+                        tip[1] + (barb[1] - tip[1]) * out,
+                    ],
+                    kind: GripKind::Head { tip, length },
+                }
             })
         })
         .collect()
@@ -147,7 +165,7 @@ impl ShapeGrip {
 
     pub fn direction(self) -> Point {
         match self.kind {
-            GripKind::Head { tip } => [self.point[0] - tip[0], self.point[1] - tip[1]],
+            GripKind::Head { tip, .. } => [self.point[0] - tip[0], self.point[1] - tip[1]],
             GripKind::Endpoint { axis, .. } => axis,
             GripKind::Frame { axis, spans, .. } => {
                 unproject(spans.map(|v| if v == 0.0 { 0.0 } else { v.signum() }), axis)
@@ -164,10 +182,12 @@ impl ShapeGrip {
         }
         let mut resized = shape.clone();
         match self.kind {
-            GripKind::Head { tip } => {
-                let length = (self.point[0] + delta[0] - tip[0])
-                    .hypot(self.point[1] + delta[1] - tip[1])
-                    .clamp(2.0, 200.0);
+            GripKind::Head { tip, length } => {
+                // As far as the handle moved towards or away from the point.
+                let reach = |x: f64, y: f64| (x - tip[0]).hypot(y - tip[1]);
+                let moved = reach(self.point[0] + delta[0], self.point[1] + delta[1])
+                    - reach(self.point[0], self.point[1]);
+                let length = (length + moved).clamp(MIN_HEAD, 200.0);
                 resized
                     .extra
                     .insert(geom::HEAD.into(), ((length * 100.0).round() / 100.0).into());
@@ -484,10 +504,12 @@ mod tests {
         let barb = grips[2];
         assert!(barb.endpoint_index().is_none());
         let tip = [100.0, 0.0];
-        // Half way towards the point: half the head (default 7 for a 2-point arrow, since 2026-11-30).
+        // 3.5 towards the point: half the head (default 7 for a 2-point arrow, since 2026-11-30). The handle of such a
+        // small head sits further out than the head reaches.
+        let share = 3.5 / (barb.point[0] - tip[0]).hypot(barb.point[1] - tip[1]);
         let delta = [
-            (tip[0] - barb.point[0]) / 2.0,
-            (tip[1] - barb.point[1]) / 2.0,
+            (tip[0] - barb.point[0]) * share,
+            (tip[1] - barb.point[1]) * share,
         ];
         let small = barb.resize(&arrow, delta, 1.0).unwrap();
         assert_eq!(small.p, arrow.p);
@@ -496,6 +518,17 @@ mod tests {
         let paths = crate::geom::paths_of(&small).unwrap();
         let side = (paths[1][0][0] - tip[0]).hypot(paths[1][0][1] - tip[1]);
         assert!((side - 3.5).abs() < 0.02, "{side}");
+        // Dragged all the way onto the point: the head keeps a smallest size and can be made larger again.
+        let grip = super::shape_grips(&small)[2];
+        let onto = [tip[0] - grip.point[0], tip[1] - grip.point[1]];
+        let tiny = grip.resize(&small, onto, 1.0).unwrap();
+        assert_eq!(crate::geom::stored_head(&tiny), Some(3.0));
+        let grip = super::shape_grips(&tiny)[2];
+        let away = (grip.point[0] - tip[0]).hypot(grip.point[1] - tip[1]);
+        assert!(away >= 12.0 - 1e-9, "reachable: {away}");
+        let out = [grip.point[0] - tip[0], grip.point[1] - tip[1]];
+        let larger = grip.resize(&tiny, out, 1.0).unwrap();
+        assert!(crate::geom::stored_head(&larger).unwrap() > 10.0);
     }
 
     #[test]

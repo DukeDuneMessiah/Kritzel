@@ -117,6 +117,15 @@ pub fn auto_pins(elements: &mut [Element]) {
     }
 }
 
+/// The extra fields of an element without any circuit marks.
+pub fn plain(extra: &Extra) -> Extra {
+    let mut out = extra.clone();
+    for key in [PINS, PART, WIRE, AUTO] {
+        out.remove(key);
+    }
+    out
+}
+
 /// Removes all marks, so the automatic choice applies again.
 pub fn clear_pins(elements: &mut [Element]) {
     for e in elements {
