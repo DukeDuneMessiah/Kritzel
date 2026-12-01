@@ -1900,6 +1900,7 @@ impl eframe::App for App {
             };
             ed.eraser_erases_tape = self.cfg.settings.eraser_erases_tape;
             ed.lasso_rect = self.cfg.settings.lasso_rect;
+            ed.show_favs = self.cfg.settings.show_favorites;
             ed.select_filter = kritzel_core::selection::SelectFilter {
                 handwriting: self.cfg.settings.select_handwriting,
                 marker: self.cfg.settings.select_marker,

@@ -5,6 +5,7 @@ use kritzel_core::{
 };
 impl Editor {
     pub fn restore_preferences(&mut self, s: &Settings) {
+        self.show_favs = s.show_favorites;
         let pen = pen_presets::pen_kind(&s.last_pen).unwrap_or("BALLPOINT");
         self.select_tool(Tool::Pen(pen));
         self.pen_color = s.last_ink_color() as u32;
@@ -163,6 +164,11 @@ impl Editor {
                 .map_or_else(|| s.text_font.clone(), |f| f.key().to_owned());
             changed = true;
         }
+        // Favorites column on or off (user report 2026-12-01: it came back on every tab and after menus).
+        if std::mem::take(&mut self.favs_changed) {
+            s.show_favorites = self.show_favs;
+            changed = true;
+        }
         // Lasso row: rectangle, filter and mode.
         if std::mem::take(&mut self.lasso_prefs_changed) {
             let f = self.select_filter;
@@ -304,6 +310,25 @@ mod tests {
     fn editor() -> Editor {
         Editor::new(KritzelFile::new(serde_json::from_value(serde_json::json!({"id":"p","title":"Presets","pages":[{"id":"one","w":600,"h":800,"tpl":"BLANK"}]})).unwrap()),None)
     }
+    #[test]
+    fn hiding_the_favorites_column_is_remembered_for_new_tabs() {
+        let mut settings = Settings::default();
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        assert!(ed.show_favs, "on by default");
+        // Toggled off in the view menu.
+        ed.show_favs = false;
+        ed.favs_changed = true;
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert!(!settings.show_favorites);
+        // A new tab (fresh editor) and the settings file keep it off.
+        let mut next = editor();
+        next.restore_preferences(&settings);
+        assert!(!next.show_favs);
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["showFavorites"], false);
+    }
+
     #[test]
     fn favorites_sets_edits_and_tools_persist_without_document_changes() {
         let mut ed = editor();

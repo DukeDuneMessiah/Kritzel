@@ -153,6 +153,7 @@ impl Editor {
                     .clicked()
                 {
                     self.show_favs = !self.show_favs;
+                    self.favs_changed = true;
                 }
             });
     }

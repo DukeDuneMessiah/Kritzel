@@ -580,7 +580,9 @@ pub struct Editor {
     /// Measured size of the selection bar in the last frame (for its position).
     sel_bar_size: Vec2,
     /// Bars open by default, as in the app.
-    show_favs: bool,
+    pub show_favs: bool,
+    /// `show_favs` was toggled; `store_preferences` writes it into the settings.
+    favs_changed: bool,
     /// Classic header bar: tools that only appear in the expanded part (setting `toolbarMore`).
     pub toolbar_more: Vec<String>,
     /// The hint "Halten: ändern" (hold: change) in the favorites bar is done (setting `favHintSeen`).
@@ -1073,6 +1075,7 @@ impl Editor {
             sel_bar: None,
             sel_bar_size: vec2(360.0, 52.0),
             show_favs: true,
+            favs_changed: false,
             toolbar_more: vec![],
             fav_hint_seen: false,
             extra_pen: "BRUSH",
@@ -2954,7 +2957,10 @@ impl Editor {
                         let active = self.active_mut();
                         active.set_study_mode(!active.study.state.active);
                     }
-                    8 => self.show_favs = !self.show_favs,
+                    8 => {
+                        self.show_favs = !self.show_favs;
+                        self.favs_changed = true;
+                    }
                     9 => act = Some(EdAction::BlockGallery),
                     10 => self.show_pages = !self.show_pages,
                     11 => self.select_tool(Tool::Hand),

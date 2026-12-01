@@ -159,6 +159,9 @@ pub struct Settings {
     /// Presets of that row (`tool_bar`).
     #[serde(rename = "toolBar")]
     pub tool_bar: crate::tool_bar::ToolBarPresets,
+    /// Favorites column ("Gespeicherte Stifte") shown in the classic view; remembered across tabs and restarts.
+    #[serde(rename = "showFavorites")]
+    pub show_favorites: bool,
     /// Lasso as a rectangle instead of a free outline (tool row of the lasso).
     #[serde(rename = "lassoRect")]
     pub lasso_rect: bool,
@@ -446,6 +449,7 @@ impl Default for Settings {
             eraser_auto_deselect: false,
             goodnotes_style: false,
             tool_bar: Default::default(),
+            show_favorites: true,
             lasso_rect: false,
             select_handwriting: true,
             select_marker: true,
