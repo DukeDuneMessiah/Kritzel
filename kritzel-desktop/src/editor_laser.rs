@@ -3,43 +3,65 @@
 //! memory, on the page it was drawn on. Frames are requested only while something is visible or fading.
 use super::*;
 
-/// How long the line stays after lifting before it is gone (seconds); the dot fades quicker.
+/// How long the line stays after lifting before it is gone (seconds); the dot fades quicker. The line first stays fully
+/// visible for `LINE_HOLD`, so the next stroke of a word or sketch can follow.
+const LINE_HOLD: f64 = 0.5;
 const LINE_FADE: f64 = 1.0;
 const DOT_FADE: f64 = 0.35;
 /// A long trail keeps only its newest points (the oldest have faded in practice).
 const MAX_POINTS: usize = 2000;
 
-/// Trail of the laser pointer: page points with their time (seconds, egui time).
+/// Trail of the laser pointer: strokes of page points with their time (seconds, egui time). All strokes fade together:
+/// a new stroke while the earlier ones are still visible brings them back to full strength, and they go only after
+/// the last stroke has faded (user wish 2026-12-01: write several strokes, let them go when done).
 #[derive(Default)]
 pub(super) struct LaserTrail {
     page: String,
-    pub(super) points: Vec<(f64, f64, f64)>,
+    pub(super) strokes: Vec<Vec<(f64, f64, f64)>>,
     down: bool,
     /// Time the pen was lifted (start of the fade).
     lifted: Option<f64>,
 }
 
+impl LaserTrail {
+    pub(super) fn point_count(&self) -> usize {
+        self.strokes.iter().map(Vec::len).sum()
+    }
+}
+
 impl Editor {
     pub(super) fn laser_down(&mut self, x: f64, y: f64, now: f64) {
         let page = self.page_ref().id.clone();
-        // A new gesture starts a new line (a line still fading disappears).
-        self.laser = LaserTrail {
-            page,
-            points: vec![(x, y, now)],
-            down: true,
-            lifted: None,
-        };
+        // Still visible on the same page (line mode): the new stroke joins them and all are bright again.
+        let keep = self.laser_line && self.laser.page == page && self.laser_alpha(now) > 0.0;
+        if !keep {
+            self.laser.strokes.clear();
+        }
+        self.laser.page = page;
+        self.laser.strokes.push(vec![(x, y, now)]);
+        self.laser.down = true;
+        self.laser.lifted = None;
     }
 
     pub(super) fn laser_move(&mut self, x: f64, y: f64, now: f64) -> bool {
         if !self.laser.down {
             return false;
         }
-        let points = &mut self.laser.points;
+        let Some(points) = self.laser.strokes.last_mut() else {
+            return false;
+        };
         if points.last().is_none_or(|p| (p.0 - x).hypot(p.1 - y) > 0.3) {
             points.push((x, y, now));
-            if points.len() > MAX_POINTS {
-                points.drain(..points.len() - MAX_POINTS);
+        }
+        // Bounded memory: the oldest points go first (whole strokes when they are used up).
+        let mut over = self.laser.point_count().saturating_sub(MAX_POINTS);
+        while over > 0 {
+            let first = &mut self.laser.strokes[0];
+            let n = over.min(first.len());
+            first.drain(..n);
+            over -= n;
+            if first.is_empty() {
+                self.laser.strokes.remove(0);
             }
         }
         true
@@ -52,13 +74,17 @@ impl Editor {
         }
     }
 
-    /// Opacity of the trail at `now`: 1 while drawing, then fading to 0.
+    /// Opacity of the trail at `now`: 1 while drawing and shortly after (line), then fading to 0.
     fn laser_alpha(&self, now: f64) -> f32 {
-        let fade = if self.laser_line { LINE_FADE } else { DOT_FADE };
+        let (hold, fade) = if self.laser_line {
+            (LINE_HOLD, LINE_FADE)
+        } else {
+            (0.0, DOT_FADE)
+        };
         match self.laser.lifted {
             None if self.laser.down => 1.0,
             None => 0.0,
-            Some(t) => (1.0 - (now - t) / fade).clamp(0.0, 1.0) as f32,
+            Some(t) => (1.0 - (now - t - hold).max(0.0) / fade).clamp(0.0, 1.0) as f32,
         }
     }
 
@@ -79,22 +105,21 @@ impl Editor {
             laser_dot(painter, pos, 1.0, red);
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         }
-        if self.laser.page != self.page_ref().id || self.laser.points.is_empty() {
+        if self.laser.page != self.page_ref().id || self.laser.strokes.is_empty() {
             return;
         }
         let alpha = self.laser_alpha(now);
         if alpha <= 0.0 {
-            self.laser.points.clear();
+            self.laser.strokes.clear();
             return;
         }
-        let screen: Vec<Pos2> = self
-            .laser
-            .points
-            .iter()
-            .map(|p| view.to_screen(p.0 as f32, p.1 as f32))
-            .collect();
-        if self.laser_line {
-            if screen.len() >= 2 {
+        let mut last = None;
+        for stroke in &self.laser.strokes {
+            let screen: Vec<Pos2> = stroke
+                .iter()
+                .map(|p| view.to_screen(p.0 as f32, p.1 as f32))
+                .collect();
+            if self.laser_line && screen.len() >= 2 {
                 // A soft glow under a bright core.
                 painter.add(egui::Shape::line(
                     screen.clone(),
@@ -105,13 +130,14 @@ impl Editor {
                     Stroke::new(3.5, red.gamma_multiply(alpha)),
                 ));
             }
-            if let Some(last) = screen.last() {
-                laser_dot(painter, *last, alpha, red);
-            }
-        } else if let Some(last) = screen.last() {
-            laser_dot(painter, *last, alpha, red);
+            last = screen.last().copied().or(last);
         }
-        if alpha < 1.0 || self.laser.down {
+        // The dot only at the end of the newest stroke.
+        if let Some(last) = last {
+            laser_dot(painter, last, alpha, red);
+        }
+        // While drawing, holding and fading (only while something is visible).
+        if alpha < 1.0 || self.laser.down || self.laser.lifted.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
@@ -137,17 +163,50 @@ mod tests {
         for i in 1..20 {
             assert!(ed.laser_move(10.0 + i as f64 * 5.0, 10.0, i as f64 * 0.01));
         }
-        assert_eq!(ed.laser.points.len(), 20);
+        assert_eq!(ed.laser.point_count(), 20);
         assert_eq!(ed.laser_alpha(0.5), 1.0, "visible while drawing");
         ed.laser_up(1.0);
         assert!(ed.elements().is_empty(), "nothing written");
         assert!(ed.undo.is_empty());
+        assert_eq!(
+            ed.laser_alpha(1.0 + LINE_HOLD / 2.0),
+            1.0,
+            "bright a moment"
+        );
+        let mid = 1.0 + LINE_HOLD + LINE_FADE / 2.0;
         assert!(
-            ed.laser_alpha(1.5) > 0.0 && ed.laser_alpha(1.5) < 1.0,
+            ed.laser_alpha(mid) > 0.0 && ed.laser_alpha(mid) < 1.0,
             "fading"
         );
-        assert_eq!(ed.laser_alpha(1.0 + LINE_FADE + 0.01), 0.0, "gone");
+        assert_eq!(
+            ed.laser_alpha(1.0 + LINE_HOLD + LINE_FADE + 0.01),
+            0.0,
+            "gone"
+        );
         // Moving without pressing adds nothing.
         assert!(!ed.laser_move(300.0, 300.0, 2.0));
+    }
+
+    #[test]
+    fn a_new_laser_stroke_brings_the_fading_ones_back_until_it_fades_itself() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Laser);
+        ed.laser_line = true;
+        ed.laser_down(10.0, 10.0, 0.0);
+        ed.laser_move(60.0, 10.0, 0.1);
+        ed.laser_up(0.2);
+        // Half faded: the next stroke joins, everything is bright again.
+        let t = 0.2 + LINE_HOLD + LINE_FADE / 2.0;
+        assert!(ed.laser_alpha(t) < 1.0);
+        ed.laser_down(10.0, 50.0, t);
+        ed.laser_move(60.0, 50.0, t + 0.1);
+        assert_eq!(ed.laser.strokes.len(), 2);
+        assert_eq!(ed.laser_alpha(t + 0.1), 1.0);
+        ed.laser_up(t + 0.2);
+        // The first stroke stays as long as the new one.
+        assert!(ed.laser_alpha(t + 0.2 + LINE_HOLD + LINE_FADE / 2.0) > 0.0);
+        // After everything faded, a new stroke starts alone.
+        let later = t + 0.2 + LINE_HOLD + LINE_FADE + 0.1;
+        ed.laser_down(10.0, 90.0, later);
+        assert_eq!(ed.laser.strokes.len(), 1);
     }
 }

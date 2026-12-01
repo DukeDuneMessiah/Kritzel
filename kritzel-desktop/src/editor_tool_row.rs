@@ -2213,7 +2213,7 @@ mod tests {
             ed.elements().is_empty() && ed.undo.is_empty(),
             "nothing written"
         );
-        assert!(ed.laser.points.len() >= 5, "a trail to fade");
+        assert!(ed.laser.point_count() >= 5, "a trail to fade");
     }
 
     /// One whole editor frame (header, canvas, row), without a GPU.
