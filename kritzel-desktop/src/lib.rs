@@ -1874,13 +1874,22 @@ impl eframe::App for App {
             ed.eraser_speed_grow = self.cfg.settings.eraser_speed_grow;
             ed.eraser_erases_text = self.cfg.settings.eraser_erases_text;
             ed.snap_enabled = self.cfg.settings.snap_enabled;
-            ed.toolbar_more.clone_from(&self.cfg.settings.toolbar_more);
+            // Own header bar only when switched on (setting "Eigene Kopfzeile"); otherwise the standard bar.
+            if self.cfg.settings.custom_header() {
+                ed.toolbar_more.clone_from(&self.cfg.settings.toolbar_more);
+                ed.toolbar_order
+                    .clone_from(&self.cfg.settings.toolbar_order);
+            } else {
+                ed.toolbar_more.clear();
+                ed.toolbar_order.clear();
+            }
             ed.snap_radius = self.cfg.settings.snap_radius;
             ed.snap_grid = self.cfg.settings.snap_grid;
             ed.snap_line_grid = self.cfg.settings.snap_line_grid;
             ed.hold_delay = self.cfg.settings.hold_delay;
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
+            ed.hover_dot = self.cfg.settings.hover_dot;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -2075,6 +2084,8 @@ impl eframe::App for App {
                 Some(EdAction::ToolbarMore(list)) => {
                     ed.toolbar_more.clone_from(&list);
                     self.cfg.settings.toolbar_more = list;
+                    // Moving a tool in the notebook is customizing: the own header bar is on from then on.
+                    self.cfg.settings.custom_header_bar = Some(true);
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

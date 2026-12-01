@@ -106,6 +106,10 @@ pub struct Settings {
     /// pen tip (extra field of the shared UI; the legacy Android app keeps it as an unknown field).
     #[serde(rename = "hoverMarker")]
     pub hover_marker: bool,
+    /// Hovering pen: the small ring (ink dot) under the pen tip where the stroke will begin (user wish 2026-12-01:
+    /// can be turned off).
+    #[serde(rename = "hoverDot")]
+    pub hover_dot: bool,
     /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
     /// UI; the legacy Android app shows the smooth stroke and keeps the field.
     #[serde(rename = "inkStyle")]
@@ -222,6 +226,13 @@ pub struct Settings {
     /// Everything else always sits in the bar as far as space allows. Extra field of the shared UI.
     #[serde(rename = "toolbarMore", skip_serializing_if = "Vec::is_empty")]
     pub toolbar_more: Vec<String>,
+    /// Own order of the classic header bar tools (keys of `toolbar::TOOLS`); empty = the standard order.
+    #[serde(rename = "toolbarOrder", skip_serializing_if = "Vec::is_empty")]
+    pub toolbar_order: Vec<String>,
+    /// "Eigene Kopfzeile" (user wish 2026-12-01): only when on do `toolbarMore` and `toolbarOrder` apply and the
+    /// settings show the header bar editor. Missing in older files: on if tools were already moved out.
+    #[serde(rename = "customHeaderBar", skip_serializing_if = "Option::is_none")]
+    pub custom_header_bar: Option<bool>,
     /// Pen sets as a JSON list (`pen_sets::PenSet`). Empty: the three old keys `presetsJson`,
     /// `presets1`, `presets2` apply. `presetSet` is the number of the active set.
     #[serde(rename = "penSets", skip_serializing_if = "String::is_empty")]
@@ -432,6 +443,7 @@ impl Default for Settings {
             schematic_mode: false,
             side_button_eraser: true,
             hover_marker: true,
+            hover_dot: true,
             ink_style: "subtle".into(),
             ink_end_dot: true,
             double_tip_toggle: true,
@@ -476,6 +488,8 @@ impl Default for Settings {
             snap_line_grid: true,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
             toolbar_more: vec![],
+            toolbar_order: vec![],
+            custom_header_bar: None,
             pen_sets: String::new(),
             fav_hint_seen: false,
             pdf_export: Default::default(),
@@ -559,6 +573,12 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Whether the own header bar (`toolbarMore`, `toolbarOrder`) applies; see `custom_header_bar`.
+    pub fn custom_header(&self) -> bool {
+        self.custom_header_bar
+            .unwrap_or(!self.toolbar_more.is_empty())
+    }
+
     /// Font for new text boxes; `None` = default font (sans serif), anything unknown likewise.
     pub fn text_font(&self) -> Option<crate::text::format::FontKey> {
         crate::text::format::FontKey::parse(&self.text_font)

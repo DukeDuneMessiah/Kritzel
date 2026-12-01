@@ -36,6 +36,35 @@ pub fn set_more(list: &[String], key: &str, more: bool) -> Vec<String> {
     clean(&next)
 }
 
+/// The tool keys in the user's order: the known keys of `saved` first (each once), then the rest in the order of
+/// [`TOOLS`] (new tools appear at their standard place at the end).
+pub fn order(saved: &[String]) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::with_capacity(TOOLS.len());
+    for key in saved {
+        if let Some((k, _)) = TOOLS.iter().find(|(k, _)| k == key) {
+            if !out.contains(k) {
+                out.push(k);
+            }
+        }
+    }
+    for (k, _) in TOOLS {
+        if !out.contains(k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Move `key` to position `to` (in the full order); the result is the full order to store.
+pub fn move_to(saved: &[String], key: &str, to: usize) -> Vec<String> {
+    let mut keys = order(saved);
+    if let Some(from) = keys.iter().position(|k| *k == key) {
+        let k = keys.remove(from);
+        keys.insert(to.min(keys.len()), k);
+    }
+    keys.into_iter().map(str::to_string).collect()
+}
+
 /// Split of the visible tools: `(bar, expanded part)` as indices into `visible`.
 /// `slots` is the space in the bar. If there is an expanded part, its button takes one slot;
 /// whatever no longer fits into the bar moves in front of the deliberately moved-out tools.
@@ -60,6 +89,22 @@ mod tests {
 
     fn keys(list: &[&str]) -> Vec<String> {
         list.iter().map(|k| k.to_string()).collect()
+    }
+
+    #[test]
+    fn an_own_order_keeps_known_tools_once_and_adds_new_ones_at_the_end() {
+        assert_eq!(
+            order(&[]),
+            TOOLS.iter().map(|(k, _)| *k).collect::<Vec<_>>()
+        );
+        let o = order(&keys(&["text", "gone", "hand", "text"]));
+        assert_eq!(&o[..3], &["text", "hand", "eraser"]);
+        assert_eq!(o.len(), TOOLS.len());
+        let moved = move_to(&[], "blocks", 0);
+        assert_eq!(moved[0], "blocks");
+        assert_eq!(moved[1], "hand");
+        let back = move_to(&moved, "blocks", 99);
+        assert_eq!(back.last().map(String::as_str), Some("blocks"));
     }
 
     #[test]

@@ -201,6 +201,14 @@ fn rail_key(id: u8) -> &'static str {
         .position(|i| *i == id)
         .map_or("", |i| kritzel_core::toolbar::TOOLS[i].0)
 }
+/// Icon of a header bar tool by its settings key (for the header bar editor in the settings).
+pub(crate) fn header_tool_icon(key: &str) -> &'static str {
+    kritzel_core::toolbar::TOOLS
+        .iter()
+        .position(|(k, _)| *k == key)
+        .map_or("m_more", |i| Editor::rail_icon(RAIL_ORDER[i]))
+}
+
 /// Colors of the pen bar like `PEN_PALETTE` in the web app.
 const PALETTE: [u32; 9] = kritzel_core::palette::STANDARD;
 /// Margin above a page fitted to the width (as in the app); none in the full view.
@@ -388,6 +396,8 @@ pub struct Editor {
     pub double_tip: bool,
     /// Icon of the tool for the hovering pen (setting `hoverMarker`).
     pub hover_marker: bool,
+    /// Ring under the hovering pen tip (setting `hoverDot`).
+    pub hover_dot: bool,
     pub triple_tip: bool,
     pub tap_action: String,
     /// Clip mode stays on until it is triggered again (setting `clipStays`).
@@ -585,6 +595,8 @@ pub struct Editor {
     favs_changed: bool,
     /// Classic header bar: tools that only appear in the expanded part (setting `toolbarMore`).
     pub toolbar_more: Vec<String>,
+    /// Own order of the header bar tools (setting `toolbarOrder`, empty = standard order).
+    pub toolbar_order: Vec<String>,
     /// The hint "Halten: ändern" (hold: change) in the favorites bar is done (setting `favHintSeen`).
     fav_hint_seen: bool,
     /// Fifth pen slot of the classic header bar: last chosen of the additional pens (brush,
@@ -603,6 +615,10 @@ pub struct Editor {
     row_menu_rect: Option<Rect>,
     row_mixer: Option<crate::color_picker::ColorPicker>,
     tool_row_rect: Option<Rect>,
+    /// Right edge of the side columns (favorites, page bar): the tool row stays right of it.
+    row_left: f32,
+    /// How far the tool row is folded for the space: 0 all, 1 pens/marker mode/shapes, 2 also the colors.
+    row_fold: u8,
     /// Eraser filter (settings `eraserErases*`), tape, back to the previous tool after erasing.
     pub erase_filter: kritzel_core::eraser::EraseFilter,
     pub eraser_erases_tape: bool,
@@ -953,6 +969,7 @@ impl Editor {
             pending_pen_action: None,
             double_tip: true,
             hover_marker: true,
+            hover_dot: true,
             triple_tip: true,
             tap_action: "ERASER".into(),
             clip_stays: true,
@@ -1079,6 +1096,7 @@ impl Editor {
             show_favs: true,
             favs_changed: false,
             toolbar_more: vec![],
+            toolbar_order: vec![],
             fav_hint_seen: false,
             extra_pen: "BRUSH",
             goodnotes: false,
@@ -1090,6 +1108,8 @@ impl Editor {
             row_menu_rect: None,
             row_mixer: None,
             tool_row_rect: None,
+            row_left: 0.0,
+            row_fold: 0,
             erase_filter: Default::default(),
             eraser_erases_tape: true,
             eraser_auto_deselect: false,
@@ -1729,6 +1749,12 @@ impl Editor {
                 self.strip(ui, r, th, icons);
             }
         }
+        // The Goodnotes tool row must not reach over the side columns (user report 2026-12-01).
+        self.row_left = if favs.is_some() || strip.is_some() {
+            x
+        } else {
+            0.0
+        };
         let inset = if floating && (favs.is_some() || strip.is_some()) {
             x - below.left()
         } else {
@@ -2536,7 +2562,16 @@ impl Editor {
         let mut shown = [0u8; RAIL_ORDER.len()];
         let mut keys = [""; RAIL_ORDER.len()];
         let mut count = 0;
-        for id in RAIL_ORDER {
+        // In the user's order (`toolbarOrder`); `RAIL_ORDER[i]` belongs to `TOOLS[i]`.
+        let ordered = kritzel_core::toolbar::order(&self.toolbar_order)
+            .into_iter()
+            .filter_map(|key| {
+                kritzel_core::toolbar::TOOLS
+                    .iter()
+                    .position(|(k, _)| *k == key)
+                    .map(|i| RAIL_ORDER[i])
+            });
+        for id in ordered {
             if self.show_tool(id) {
                 shown[count] = id;
                 keys[count] = rail_key(id);
@@ -2853,10 +2888,11 @@ impl Editor {
         let items = Self::RAIL_ITEMS;
         let columns = Self::tool_columns(r.width());
         let mut index = 0;
-        for (icon, title, id) in items {
-            if !ids.contains(&id) {
+        // In the order of `ids` (the user's header bar order).
+        for &want in ids {
+            let Some(&(icon, title, id)) = items.iter().find(|item| item.2 == want) else {
                 continue;
-            }
+            };
             if !horizontal && (id == 3 || id == 9) {
                 ui.painter().line_segment(
                     [pos2(cx - 16.0, y - 24.0), pos2(cx + 16.0, y - 24.0)],
@@ -3437,7 +3473,10 @@ impl Editor {
         _th: &Theme,
         pen_eraser: bool,
     ) {
-        let Some(pos) = self.pen_hover.filter(|_| self.hover_marker) else {
+        let Some(pos) = self
+            .pen_hover
+            .filter(|_| self.hover_marker || self.hover_dot)
+        else {
             return;
         };
         if ui.input(|i| i.pointer.any_down()) {
@@ -3483,7 +3522,7 @@ impl Editor {
                 .max(1.5),
             _ => 3.0,
         };
-        if !erasing {
+        if !erasing && self.hover_dot {
             let outline = if self.tool == Tool::Lasso {
                 dark
             } else {
@@ -3492,6 +3531,9 @@ impl Editor {
             painter.circle_stroke(pos, ring + 0.5, Stroke::new(2.0, paper.gamma_multiply(0.8)));
             painter.circle_stroke(pos, ring, Stroke::new(1.2, outline.gamma_multiply(0.9)));
             painter.circle_filled(pos, 1.0, outline);
+        }
+        if !self.hover_marker {
+            return;
         }
         self.text_icons.paint(
             painter,

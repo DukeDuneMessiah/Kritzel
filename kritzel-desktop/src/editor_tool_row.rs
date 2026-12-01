@@ -18,6 +18,8 @@ const ROW_PENS: [&str; 6] = [
 ];
 const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 const ROW_H: f32 = 44.0;
+/// Width of a folded part (pens, marker mode, colors) in a narrow window: icon and chevron.
+const COMPACT_W: f32 = 62.0;
 /// Height of the modern look: the buttons on tiles, like the favorites column.
 const ROW_H_MODERN: f32 = 50.0;
 const BTN: f32 = 38.0;
@@ -47,6 +49,12 @@ pub(super) enum RowMenu {
     TextDefaults,
     /// Marker: snap to PDF text or draw freely.
     MarkerMode,
+    /// Narrow window: the pen kinds behind one button.
+    PenKind,
+    /// Narrow window: the colors behind one button.
+    Palette,
+    /// Narrow window: the shapes behind one button.
+    Shapes,
 }
 
 /// Which row the current tool shows.
@@ -178,18 +186,41 @@ impl Editor {
         // Width of the row from its parts (drawn centered).
         let sep = 17.0;
         let colors = self.palette.len() as f32 + 1.0;
-        let width = 16.0
-            + match row {
-                Row::Pen => ROW_PENS.len() as f32 * BTN + sep + 3.0 * 46.0 + sep + colors * 34.0,
-                Row::Marker => 172.0 + sep + 3.0 * 46.0 + sep + colors * 34.0,
+        // Space right of the side columns (favorites, page bar); the row never reaches over them. When it gets
+        // narrow, parts fold behind buttons (user wish 2026-12-01): first the pens (marker: the mode text), then
+        // the colors.
+        let left = self.row_left.max(canvas.left()) + 8.0;
+        let avail = canvas.right() - 8.0 - left;
+        let width_at = |fold: u8| {
+            let pens = if fold >= 1 {
+                COMPACT_W
+            } else {
+                ROW_PENS.len() as f32 * BTN
+            };
+            let mode = if fold >= 1 { COMPACT_W } else { 172.0 };
+            let palette = if fold >= 2 { COMPACT_W } else { colors * 34.0 };
+            16.0 + match row {
+                Row::Pen => pens + sep + 3.0 * 46.0 + sep + palette,
+                Row::Marker => mode + sep + 3.0 * 46.0 + sep + palette,
                 Row::Eraser => 156.0 + BTN + sep + 3.0 * 46.0,
+                Row::Shape if fold >= 1 => COMPACT_W + BTN + sep + 78.0,
                 Row::Shape => 11.0 * BTN + 2.0 * sep + sep + 78.0,
                 Row::Lasso => 128.0 + BTN + sep + 144.0,
                 Row::Text => 256.0,
                 Row::Laser => 200.0,
-            };
+            }
+        };
+        let fold = (0..=2u8).find(|f| width_at(*f) <= avail).unwrap_or(2);
+        self.row_fold = fold;
+        let width = width_at(fold);
+        // Centered on the canvas, pushed right where the side columns would be covered.
+        let cx = canvas
+            .center()
+            .x
+            .max(left + width / 2.0)
+            .min((canvas.right() - 8.0 - width / 2.0).max(left + width / 2.0));
         let rect = Rect::from_center_size(
-            pos2(canvas.center().x, canvas.top() + 10.0 + row_h / 2.0),
+            pos2(cx, canvas.top() + 10.0 + row_h / 2.0),
             vec2(width, row_h),
         );
         self.tool_row_rect = Some(rect);
@@ -216,11 +247,19 @@ impl Editor {
                 let cy = rect.center().y;
                 match row {
                     Row::Pen => {
-                        x = self.row_pens(ui, &p, th, x, cy);
+                        x = if fold >= 1 {
+                            self.row_pen_button(ui, &p, th, icons, x, cy)
+                        } else {
+                            self.row_pens(ui, &p, th, x, cy)
+                        };
                         x = row_separator(&p, th, x, cy);
                         x = self.row_slots(ui, &p, th, row, x, cy);
                         x = row_separator(&p, th, x, cy);
-                        self.row_colors(ui, &p, th, icons, row, x, cy);
+                        if fold >= 2 {
+                            self.row_palette_button(ui, &p, th, icons, row, x, cy);
+                        } else {
+                            self.row_colors(ui, &p, th, icons, row, x, cy);
+                        }
                     }
                     Row::Marker => {
                         let label = if self.marker_pdf_text {
@@ -228,6 +267,7 @@ impl Editor {
                         } else {
                             "Frei markieren"
                         };
+                        // Narrow: only the icon (the menu still names the mode).
                         x = self.row_dropdown(
                             ui,
                             &p,
@@ -235,15 +275,19 @@ impl Editor {
                             icons,
                             x,
                             cy,
-                            168.0,
+                            if fold >= 1 { COMPACT_W - 4.0 } else { 168.0 },
                             "g_HIGHLIGHTER",
-                            label,
+                            if fold >= 1 { "" } else { label },
                             RowMenu::MarkerMode,
                         );
                         x = row_separator(&p, th, x, cy);
                         x = self.row_slots(ui, &p, th, row, x, cy);
                         x = row_separator(&p, th, x, cy);
-                        self.row_colors(ui, &p, th, icons, row, x, cy);
+                        if fold >= 2 {
+                            self.row_palette_button(ui, &p, th, icons, row, x, cy);
+                        } else {
+                            self.row_colors(ui, &p, th, icons, row, x, cy);
+                        }
                     }
                     Row::Eraser => {
                         x = self.row_eraser_mode(ui, &p, th, icons, x, cy);
@@ -407,6 +451,97 @@ impl Editor {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Narrow window: the chosen pen with a chevron; its menu holds all pen kinds.
+    fn row_pen_button(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        x: f32,
+        cy: f32,
+    ) -> f32 {
+        let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(COMPACT_W - 4.0, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_pen_kind"), Sense::click())
+            .on_hover_text(crate::i18n::t("Stiftart wählen"));
+        let open = self.row_menu == Some(RowMenu::PenKind);
+        if open {
+            p.rect_filled(r, CornerRadius::same(10), th.accc);
+        } else if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(10), th.hover());
+        } else if self.row_modern {
+            p.rect_filled(r, CornerRadius::same(12), th.surface2);
+        }
+        let kind = match self.tool {
+            Tool::Pen(kind) => kind,
+            _ => "BALLPOINT",
+        };
+        let at = pos2(r.left() + 20.0, cy);
+        if !self
+            .symbol_art
+            .paint_symbol(p, at, 26.0, kind, argb(self.pen_color), th.dark)
+        {
+            p.circle_filled(at, 5.0, argb(self.pen_color));
+        }
+        icons.paint(
+            p,
+            pos2(r.right() - 11.0, cy),
+            16.0,
+            "a_arrowDropDown",
+            th.muted,
+        );
+        if resp.clicked() {
+            self.row_menu = if open { None } else { Some(RowMenu::PenKind) };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        x + COMPACT_W
+    }
+
+    /// Narrow window: the chosen color with a chevron; its menu holds the palette.
+    #[allow(clippy::too_many_arguments)]
+    fn row_palette_button(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        row: Row,
+        x: f32,
+        cy: f32,
+    ) -> f32 {
+        let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(COMPACT_W - 4.0, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_palette"), Sense::click())
+            .on_hover_text(crate::i18n::t("Farbe"));
+        let open = self.row_menu == Some(RowMenu::Palette);
+        if open {
+            p.rect_filled(r, CornerRadius::same(10), th.accc);
+        } else if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(10), th.hover());
+        }
+        let c = if row == Row::Marker {
+            self.hl_color
+        } else {
+            self.pen_color
+        };
+        let at = pos2(r.left() + 19.0, cy);
+        p.circle_filled(at, 12.0, argb(c));
+        p.circle_stroke(at, 12.0, Stroke::new(0.5, th.line2));
+        icons.paint(
+            p,
+            pos2(r.right() - 11.0, cy),
+            16.0,
+            "a_arrowDropDown",
+            th.muted,
+        );
+        if resp.clicked() {
+            self.row_menu = if open { None } else { Some(RowMenu::Palette) };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        x + COMPACT_W
+    }
+
     fn row_colors(
         &mut self,
         ui: &mut Ui,
@@ -629,6 +764,40 @@ impl Editor {
                     RowMenu::TextFont => self.text_font_menu(ui, th, icons),
                     RowMenu::TextDefaults => self.text_defaults_menu(ui, th, icons),
                     RowMenu::MarkerMode => self.marker_mode_menu(ui, th, icons),
+                    RowMenu::PenKind => {
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(ROW_PENS.len() as f32 * BTN, BTN),
+                            Sense::hover(),
+                        );
+                        let p = ui.painter().clone();
+                        let before = self.tool;
+                        self.row_pens(ui, &p, th, r.left(), r.center().y);
+                        if self.tool != before {
+                            self.row_menu = None;
+                        }
+                    }
+                    RowMenu::Shapes => {
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(ShapeChoice::ALL.len() as f32 * BTN + 17.0, BTN),
+                            Sense::hover(),
+                        );
+                        let p = ui.painter().clone();
+                        let before = self.shape_choice;
+                        self.row_shape_buttons(ui, &p, th, r.left(), r.center().y);
+                        if self.shape_choice != before {
+                            self.row_menu = None;
+                        }
+                    }
+                    RowMenu::Palette => {
+                        let n = self.palette.len() as f32 + 1.0;
+                        let (r, _) = ui.allocate_exact_size(vec2(n * 34.0, BTN), Sense::hover());
+                        let p = ui.painter().clone();
+                        let before = (self.pen_color, self.hl_color);
+                        self.row_colors(ui, &p, th, icons, row, r.left(), r.center().y);
+                        if (self.pen_color, self.hl_color) != before {
+                            self.row_menu = None;
+                        }
+                    }
                 })
             });
         // A press outside the menu and the row closes it.
@@ -901,12 +1070,12 @@ fn parse_text_size(text: &str) -> Option<f64> {
 }
 
 impl Editor {
-    fn row_shapes(
+    /// The shapes as buttons (in the row, or in the menu of the folded shape button).
+    fn row_shape_buttons(
         &mut self,
         ui: &mut Ui,
         p: &egui::Painter,
         th: &Theme,
-        icons: &mut Icons,
         mut x: f32,
         cy: f32,
     ) -> f32 {
@@ -946,6 +1115,75 @@ impl Editor {
             );
             x += BTN;
         }
+        x
+    }
+
+    /// Narrow window: the chosen shape with a chevron; its menu holds all shapes.
+    fn row_shape_button(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        x: f32,
+        cy: f32,
+    ) -> f32 {
+        let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(COMPACT_W - 4.0, BTN));
+        let resp = ui
+            .interact(r, egui::Id::unique("row_shape_kind"), Sense::click())
+            .on_hover_text(crate::i18n::t("Form wählen"));
+        let open = self.row_menu == Some(RowMenu::Shapes);
+        if open {
+            p.rect_filled(r, CornerRadius::same(10), th.accc);
+        } else if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(10), th.hover());
+        } else if self.row_modern {
+            p.rect_filled(r, CornerRadius::same(12), th.surface2);
+        }
+        let ink = i32::from_be_bytes([th.ink.a(), th.ink.r(), th.ink.g(), th.ink.b()]) as i64;
+        let shown = if matches!(self.shape_choice, ShapeChoice::Math(_)) {
+            ShapeChoice::ALL[0].0
+        } else {
+            self.shape_choice
+        };
+        if let Some(element) = shown.preview(ink) {
+            let origin = pos2(r.left() + 20.0, cy) - vec2(16.0, 18.0);
+            p.add(render::element(
+                &element,
+                1.0,
+                &|x, y| origin + vec2(x, y),
+                p,
+                &self.textures,
+            ));
+        }
+        icons.paint(
+            p,
+            pos2(r.right() - 11.0, cy),
+            16.0,
+            "a_arrowDropDown",
+            th.muted,
+        );
+        if resp.clicked() {
+            self.row_menu = if open { None } else { Some(RowMenu::Shapes) };
+            self.row_menu_anchor = r.center_bottom();
+        }
+        x + COMPACT_W
+    }
+
+    fn row_shapes(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        mut x: f32,
+        cy: f32,
+    ) -> f32 {
+        x = if self.row_fold >= 1 {
+            self.row_shape_button(ui, p, th, icons, x, cy)
+        } else {
+            self.row_shape_buttons(ui, p, th, x, cy)
+        };
         // Math signs: the tiles of the shape menu.
         let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
         let resp = ui
@@ -1047,13 +1285,16 @@ impl Editor {
             },
         );
         icons.paint(p, pos2(r.left() + 18.0, cy), 19.0, icon, th.ink);
-        p.text(
-            pos2(r.left() + 34.0, cy),
-            Align2::LEFT_CENTER,
-            crate::i18n::tx(label),
-            font(13.0, W::Semi),
-            th.ink,
-        );
+        // Narrow window: icon only (the menu still names the choice).
+        if !label.is_empty() {
+            p.text(
+                pos2(r.left() + 34.0, cy),
+                Align2::LEFT_CENTER,
+                crate::i18n::tx(label),
+                font(13.0, W::Semi),
+                th.ink,
+            );
+        }
         icons.paint(
             p,
             pos2(r.right() - 12.0, cy),
@@ -1942,12 +2183,29 @@ mod tests {
                 Some(RowMenu::MarkerMode),
             ),
             ("laser", Tool::Laser, None),
+            // Narrow windows with the page bar open: the row folds instead of covering the side columns.
+            ("stift-schmal", Tool::Pen("FOUNTAIN"), None),
+            ("stift-eng", Tool::Pen("FOUNTAIN"), Some(RowMenu::PenKind)),
+            (
+                "textmarker-eng",
+                Tool::Pen("HIGHLIGHTER"),
+                Some(RowMenu::Palette),
+            ),
+            ("formen-eng", Tool::Shape, Some(RowMenu::Shapes)),
         ] {
+            let narrow = name.ends_with("-schmal") || name.ends_with("-eng");
+            let w = if name.ends_with("-eng") {
+                672.0
+            } else if narrow {
+                864.0
+            } else {
+                1280.0
+            };
             let mut ed = editor_with(serde_json::json!([]), tool);
             ed.goodnotes = !name.starts_with("klassisch-ohne");
             ed.row_modern = name.ends_with("modern");
             ed.selection_bar_top = false;
-            ed.show_pages = false;
+            ed.show_pages = narrow;
             ed.apply_tool_bar();
             ed.pen_color = ed.palette[1];
             if name.starts_with("abdecken") {
@@ -1971,10 +2229,14 @@ mod tests {
                         Some(RowMenu::ShapeStyle) => pos2(r.right() - 40.0, r.bottom() - 4.0),
                         Some(RowMenu::TextDefaults) => pos2(r.center().x, r.bottom() - 4.0),
                         Some(RowMenu::MarkerMode) => pos2(r.left() + 90.0, r.bottom() - 4.0),
+                        Some(RowMenu::PenKind | RowMenu::Shapes) => {
+                            pos2(r.left() + 36.0, r.bottom() - 4.0)
+                        }
+                        Some(RowMenu::Palette) => pos2(r.right() - 36.0, r.bottom() - 4.0),
                         _ => pos2(r.left() + 150.0, r.bottom() - 4.0),
                     };
                 }
-                output = Some(ctx.run_ui(qa_render::input(1280.0, 520.0, i), |ui| {
+                output = Some(ctx.run_ui(qa_render::input(w, 520.0, i), |ui| {
                     ed.editor_ui(
                         ui,
                         &crate::theme::Theme::LIGHT,
@@ -1990,7 +2252,7 @@ mod tests {
             qa_render::save(
                 &ctx,
                 output.unwrap(),
-                1280.0,
+                w,
                 520.0,
                 &format!("werkzeugzeile-{name}"),
             );

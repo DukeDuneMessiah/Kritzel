@@ -30,6 +30,15 @@ pub(crate) enum Mock {
     /// Look of the Goodnotes tool row.
     RowClassic,
     RowModern,
+    /// Own title bar with the tabs, or the system's frame above it.
+    FrameOwn,
+    FrameSystem,
+    /// Library cards: all the same size, or in the format of the first page.
+    PreviewSame,
+    PreviewFormat,
+    /// Library stack: task sheet or solution notebook in front.
+    StackTask,
+    StackNotebook,
 }
 
 /// Animated previews with the value they show.
@@ -56,6 +65,8 @@ pub(crate) enum Anim {
     DoubleClick(u32),
     /// Goodnotes style of the classic view: the tool row with pens, three presets and colors.
     Goodnotes(bool),
+    /// Selection bar at the top center (`true`) or right above the selection.
+    SelectionBar(bool),
 }
 
 /// Length of one run of an animation in seconds.
@@ -321,6 +332,159 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
                     ],
                     Stroke::new(1.5, th.muted),
                 );
+            }
+        }
+        Mock::FrameOwn | Mock::FrameSystem => {
+            let system = mock == Mock::FrameSystem;
+            p.rect_filled(inner, CornerRadius::same(8), th.bg);
+            let mut top = inner.top();
+            let glyphs = |p: &Painter, right: f32, cy: f32, c: Color32| {
+                let s = Stroke::new(1.3, c);
+                p.line_segment([pos2(right - 46.0, cy), pos2(right - 40.0, cy)], s);
+                p.rect_stroke(
+                    Rect::from_center_size(pos2(right - 27.0, cy), vec2(6.0, 6.0)),
+                    CornerRadius::ZERO,
+                    s,
+                    StrokeKind::Inside,
+                );
+                p.line_segment(
+                    [pos2(right - 13.0, cy - 3.0), pos2(right - 7.0, cy + 3.0)],
+                    s,
+                );
+                p.line_segment(
+                    [pos2(right - 13.0, cy + 3.0), pos2(right - 7.0, cy - 3.0)],
+                    s,
+                );
+            };
+            if system {
+                // The system's own title bar above the app.
+                let title = Rect::from_min_size(inner.min, vec2(inner.width(), 14.0));
+                p.rect_filled(
+                    title,
+                    CornerRadius {
+                        nw: 8,
+                        ne: 8,
+                        sw: 0,
+                        se: 0,
+                    },
+                    if th.dark {
+                        Color32::from_rgb(0x10, 0x11, 0x14)
+                    } else {
+                        Color32::from_rgb(0xDC, 0xDE, 0xE3)
+                    },
+                );
+                p.line_segment(
+                    [
+                        pos2(title.left() + 8.0, title.center().y),
+                        pos2(title.left() + 46.0, title.center().y),
+                    ],
+                    Stroke::new(2.0, th.muted),
+                );
+                glyphs(p, title.right() - 24.0, title.center().y, th.muted);
+                top = title.bottom();
+            }
+            // The app's bar with the tabs; with its own window buttons only without the system frame.
+            let bar = Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), top + 18.0));
+            p.rect_filled(bar, CornerRadius::ZERO, th.toolbar);
+            for k in 0..3 {
+                let tab = Rect::from_min_size(
+                    pos2(bar.left() + 6.0 + k as f32 * 34.0, bar.top() + 4.0),
+                    vec2(30.0, 11.0),
+                );
+                p.rect_filled(
+                    tab,
+                    CornerRadius::same(4),
+                    if k == 0 { th.accc } else { th.surface2 },
+                );
+            }
+            if !system {
+                glyphs(p, bar.right() - 24.0, bar.center().y, th.ink);
+            }
+            let page = Rect::from_min_max(
+                pos2(inner.left() + inner.width() * 0.12, bar.bottom() + 6.0),
+                pos2(inner.right() - inner.width() * 0.12, inner.bottom() + 4.0),
+            );
+            p.rect_filled(page, CornerRadius::same(3), paper_sheet(th));
+        }
+        Mock::PreviewSame | Mock::PreviewFormat => {
+            // Three notebook cards: a portrait page, a landscape page, a long page.
+            let format = mock == Mock::PreviewFormat;
+            let w = (inner.width() - 16.0) / 3.0;
+            let ratios = [1.41_f32, 0.7, 2.2];
+            for (k, ratio) in ratios.iter().enumerate() {
+                let h = if format {
+                    (w * ratio).clamp(w * 0.45, w * 1.5)
+                } else {
+                    w * 1.2
+                };
+                let card = Rect::from_min_size(
+                    pos2(inner.left() + k as f32 * (w + 8.0), inner.top() + 4.0),
+                    vec2(w, h.min(inner.height() - 4.0)),
+                );
+                p.rect_filled(card, CornerRadius::same(5), th.surface2);
+                let sheet = card.shrink(4.0);
+                p.rect_filled(sheet, CornerRadius::same(2), paper_sheet(th));
+                // Writing on the page; in "same size" long pages are cut off.
+                let lines = (sheet.height() / 7.0) as usize;
+                for l in 0..lines.min(8) {
+                    let y = sheet.top() + 6.0 + l as f32 * 7.0;
+                    p.line_segment(
+                        [
+                            pos2(sheet.left() + 4.0, y),
+                            pos2(sheet.right() - 4.0 - (l % 3) as f32 * 5.0, y),
+                        ],
+                        Stroke::new(1.2, th.muted),
+                    );
+                }
+            }
+        }
+        Mock::StackTask | Mock::StackNotebook => {
+            // A stack: the task sheet and two solution notebooks; the chosen one lies in front.
+            let notebook_front = mock == Mock::StackNotebook;
+            let size = vec2(inner.width() * 0.46, inner.height() * 0.78);
+            let base = pos2(inner.center().x - size.x * 0.5 - 8.0, inner.top() + 2.0);
+            let task = |p: &Painter, r: Rect| {
+                p.rect_filled(r, CornerRadius::same(4), paper_sheet(th));
+                p.rect_filled(
+                    Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(r.width() * 0.5, 4.0)),
+                    CornerRadius::same(1),
+                    th.ink,
+                );
+                for l in 0..5 {
+                    let y = r.top() + 16.0 + l as f32 * 7.0;
+                    p.line_segment(
+                        [pos2(r.left() + 5.0, y), pos2(r.right() - 5.0, y)],
+                        Stroke::new(1.2, th.muted),
+                    );
+                }
+            };
+            let notebook = |p: &Painter, r: Rect| {
+                p.rect_filled(r, CornerRadius::same(4), paper_sheet(th));
+                for l in 0..4 {
+                    let y = r.top() + 10.0 + l as f32 * 9.0;
+                    let pts: Vec<Pos2> = (0..14)
+                        .map(|i| {
+                            let x = r.left() + 5.0 + i as f32 * (r.width() - 14.0) / 13.0;
+                            pos2(x, y + ((i as f32 + l as f32) * 1.7).sin() * 2.0)
+                        })
+                        .collect();
+                    p.add(Shape::line(pts, Stroke::new(1.3, th.acc)));
+                }
+            };
+            for k in (0..3).rev() {
+                let r = Rect::from_min_size(base + vec2(k as f32 * 8.0, k as f32 * 4.0), size);
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(4),
+                    Stroke::new(1.0, th.line2),
+                    StrokeKind::Outside,
+                );
+                let front = k == 0;
+                if front == notebook_front {
+                    notebook(p, r);
+                } else {
+                    task(p, r);
+                }
             }
         }
         Mock::Flip => {
@@ -955,6 +1119,68 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
                 "Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte"
             }
         }
+        Anim::SelectionBar(top) => {
+            // A word on the page is selected; the bar appears at the top center or right above it.
+            let word = Rect::from_min_size(
+                pos2(
+                    area.left() + area.width() * 0.18,
+                    area.top() + area.height() * 0.5,
+                ),
+                vec2(area.width() * 0.34, area.height() * 0.3),
+            );
+            let pts: Vec<Pos2> = (0..40)
+                .map(|i| {
+                    let x = word.left() + 6.0 + i as f32 * (word.width() - 12.0) / 39.0;
+                    pos2(
+                        x,
+                        word.center().y + (i as f32 * 0.9).sin() * word.height() * 0.28,
+                    )
+                })
+                .collect();
+            line(pts, 2.2, ink);
+            if t > 0.15 {
+                // Selection frame.
+                let a = smoothstep(((t - 0.15) / 0.12).min(1.0));
+                p.rect_stroke(
+                    word,
+                    CornerRadius::same(3),
+                    Stroke::new(1.2, th.acc.gamma_multiply(a)),
+                    StrokeKind::Outside,
+                );
+            }
+            if t > 0.32 {
+                let a = smoothstep(((t - 0.32) / 0.14).min(1.0));
+                let size = vec2(area.width() * 0.3, 14.0);
+                let at = if top {
+                    pos2(area.center().x, area.top() + 9.0)
+                } else {
+                    pos2(word.center().x, word.top() - 12.0)
+                };
+                let bar = Rect::from_center_size(at, size);
+                p.rect_filled(bar, CornerRadius::same(7), th.surface2.gamma_multiply(a));
+                p.rect_stroke(
+                    bar,
+                    CornerRadius::same(7),
+                    Stroke::new(1.0, th.line2.gamma_multiply(a)),
+                    StrokeKind::Inside,
+                );
+                for k in 0..4 {
+                    p.circle_filled(
+                        pos2(
+                            bar.left() + 10.0 + k as f32 * (bar.width() - 20.0) / 3.0,
+                            bar.center().y,
+                        ),
+                        2.5,
+                        th.ink.gamma_multiply(a),
+                    );
+                }
+            }
+            if top {
+                "Die Leiste erscheint oben in der Mitte"
+            } else {
+                "Die Leiste erscheint direkt über der Auswahl"
+            }
+        }
         Anim::Goodnotes(on) => {
             // Mini header bar at the top; the page below with a sample stroke.
             let bar = Rect::from_min_size(area.min, vec2(area.width(), 18.0));
@@ -1214,6 +1440,8 @@ mod tests {
             Anim::InkStyle(2),
             Anim::StylusOnly(true),
             Anim::StylusOnly(false),
+            Anim::SelectionBar(true),
+            Anim::SelectionBar(false),
         ] {
             for k in 0..12 {
                 run(20.0 + k as f64 * 0.3, anim);

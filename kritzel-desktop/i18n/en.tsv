@@ -2214,3 +2214,23 @@ Klein	Small
 Gross	Large
 Kuli	Ballpoint
 Feder	Nib
+Fensterrahmen	Window frame
+Eigene Leiste	Own bar
+Systemrahmen	System frame
+Systemrahmen: die Titelleiste des Systems über der eigenen Leiste mit den Tabs. Nur nötig, wenn das Fenster sich nicht richtig verschieben, vergrössern oder schliessen lässt.	System frame: the system's title bar above the own bar with the tabs. Only needed if the window cannot be moved, resized or closed properly.
+Aufgabenstapel	Task stacks
+Ein Aufgabenblatt und die Lösungshefte dazu liegen in der Bibliothek als ein Stapel. Hier wählst du, welche Karte oben liegt und angezeigt wird.	A task sheet and its solution notebooks lie in the library as one stack. Here you choose which card lies on top and is shown.
+Aufgabenblatt vorne	Task sheet in front
+Lösungsheft vorne	Solution notebook in front
+Eigene Kopfzeile	Custom header bar
+Aus: die Standard-Kopfzeile. Ein: Werkzeuge ein- und ausblenden und ihre Reihenfolge ändern.	Off: the standard header bar. On: show or hide tools and change their order.
+Werkzeuge der Kopfzeile	Header bar tools
+Tippen: in der Leiste oder nur hinter dem Pfeil (grau). Ziehen: an eine andere Stelle. Was nicht in die Zeile passt, kommt von selbst hinter den Pfeil.	Tap: in the bar or only behind the arrow (grey). Drag: to another place. Whatever does not fit into the bar goes behind the arrow by itself.
+Standard wiederherstellen	Restore default
+Die Leiste erscheint oben in der Mitte	The bar appears at the top center
+Die Leiste erscheint direkt über der Auswahl	The bar appears right above the selection
+Tintenpunkt unter dem Stift	Ink dot under the pen
+Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.	While hovering, a small ring shows where and how thick the stroke begins.
+Finger	Finger
+Stiftart wählen	Choose pen kind
+Form wählen	Choose shape

@@ -577,19 +577,6 @@ impl Card<'_> {
         }
     }
 
-    /// A switch shown greyed out (it follows another setting).
-    pub(crate) fn disabled_switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
-        let ui = &mut *self.ui;
-        ui.add_enabled_ui(false, |ui| {
-            let mut card = Card {
-                ui,
-                th: self.th,
-                rows: self.rows,
-            };
-            card.switch(value, title, help);
-        });
-    }
-
     pub(crate) fn switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
         let th = self.th;
         self.row_sized(title, help, Some(46.), |ui| {
@@ -656,6 +643,120 @@ impl Card<'_> {
         content(self.ui);
         self.ui.add_space(9.);
     }
+}
+
+/// Header bar editor (setting "Eigene Kopfzeile"): the tools as in the real header bar. Tap: always in the bar or only
+/// behind the arrow (`toolbarMore`); drag: own order (`toolbarOrder`). Returns whether something changed.
+fn header_bar_editor(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    more: &mut Vec<String>,
+    order: &mut Vec<String>,
+) -> bool {
+    use kritzel_core::toolbar;
+    let keys = toolbar::order(order);
+    let n = keys.len() as f32;
+    let width = ui.available_width().min(n * 48.0 + 16.0);
+    let cell = ((width - 16.0) / n).min(48.0);
+    let (bar, _) = ui.allocate_exact_size(vec2(width, 56.0), egui::Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(bar, CornerRadius::same(14), th.toolbar);
+    p.rect_stroke(
+        bar,
+        CornerRadius::same(14),
+        Stroke::new(1.0, th.line),
+        egui::StrokeKind::Inside,
+    );
+    let drag_id = egui::Id::unique("header_bar_editor_drag");
+    let dragging: Option<String> = ui.data(|d| d.get_temp(drag_id));
+    let pointer = ui.input(|i| i.pointer.latest_pos());
+    let slot_at =
+        |x: f32| (((x - bar.left() - 8.0) / cell).floor().max(0.0) as usize).min(keys.len() - 1);
+    let mut changed = false;
+    for (i, key) in keys.iter().enumerate() {
+        let center = pos2(bar.left() + 8.0 + cell * (i as f32 + 0.5), bar.center().y);
+        let r = Rect::from_center_size(center, vec2(cell - 4.0, 44.0));
+        let label = toolbar::TOOLS
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or("", |(_, l)| *l);
+        let resp = ui
+            .interact(r, drag_id.with(*key), egui::Sense::click_and_drag())
+            .on_hover_text(crate::i18n::tx(label));
+        let in_bar = !more.iter().any(|m| m == key);
+        let lifted = dragging.as_deref() == Some(*key);
+        if resp.hovered() && !lifted {
+            p.rect_filled(r, CornerRadius::same(10), th.hover());
+        }
+        if !lifted {
+            let color = if in_bar {
+                th.ink
+            } else {
+                th.muted.gamma_multiply(0.6)
+            };
+            icons.paint(
+                &p,
+                center,
+                22.0,
+                crate::editor::header_tool_icon(key),
+                color,
+            );
+            if !in_bar {
+                // Behind the arrow: a small arrow mark under the icon.
+                let y = r.bottom() - 5.0;
+                p.line_segment(
+                    [pos2(center.x - 4.0, y - 2.0), pos2(center.x, y + 1.0)],
+                    Stroke::new(1.4, th.muted),
+                );
+                p.line_segment(
+                    [pos2(center.x, y + 1.0), pos2(center.x + 4.0, y - 2.0)],
+                    Stroke::new(1.4, th.muted),
+                );
+            }
+        }
+        if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(drag_id, key.to_string()));
+        }
+        if resp.drag_stopped() {
+            if let Some(q) = pointer {
+                let to = slot_at(q.x);
+                let next = toolbar::move_to(order, key, to);
+                if next != *order {
+                    *order = next;
+                    changed = true;
+                }
+            }
+            ui.data_mut(|d| d.remove::<String>(drag_id));
+        } else if resp.clicked() {
+            *more = toolbar::set_more(more, key, in_bar);
+            changed = true;
+        }
+    }
+    // The lifted tool follows the pointer; a line marks where it lands.
+    if let (Some(key), Some(q)) = (dragging, pointer) {
+        let to = slot_at(q.x);
+        let x = bar.left()
+            + 8.0
+            + cell * to as f32
+            + if to > keys.iter().position(|k| *k == key).unwrap_or(0) {
+                cell
+            } else {
+                0.0
+            };
+        p.line_segment(
+            [pos2(x, bar.top() + 8.0), pos2(x, bar.bottom() - 8.0)],
+            Stroke::new(2.5, th.acc),
+        );
+        let lp = ui
+            .ctx()
+            .layer_painter(egui::LayerId::new(egui::Order::Tooltip, drag_id));
+        let r = Rect::from_center_size(q, vec2(44.0, 44.0));
+        lp.rect_filled(r, CornerRadius::same(12), th.accc);
+        icons.paint(&lp, q, 22.0, crate::editor::header_tool_icon(&key), th.acc);
+        ui.ctx().request_repaint();
+    }
+    changed
 }
 
 /// Card like in the settings, for other dialogs (export, …): heading, rows with a thin line.
@@ -1141,20 +1242,17 @@ fn render_section(
                     );
                     c.preview(crate::settings_preview::Anim::Goodnotes(s.goodnotes_style));
                 }
-                if s.goodnotes_style && !s.one_note_layout {
-                    // Greyed out and off: the selection bar sits at the selection.
-                    let mut at_top = false;
-                    c.disabled_switch(
-                        &mut at_top,
-                        "Auswahlleiste oben in der Mitte",
-                        Some("Im Goodnotes-Stil ist oben die Werkzeugzeile: die Auswahlleiste erscheint direkt über dem ausgewählten Element."),
-                    );
-                } else {
+                // In the Goodnotes style the tool row is at the top and the selection bar always at the selection, so
+                // the choice is not shown there (user wish 2026-12-01).
+                if !(s.goodnotes_style && !s.one_note_layout) {
                     c.switch(
                         &mut s.selection_bar_top,
                         "Auswahlleiste oben in der Mitte",
                         Some("Wie bei Android. Aus: die Leiste erscheint direkt über dem ausgewählten Element."),
                     );
+                    c.preview(crate::settings_preview::Anim::SelectionBar(
+                        s.selection_bar_top,
+                    ));
                 }
                 // Look of the tool row (only in Goodnotes style).
                 if s.goodnotes_style && !s.one_note_layout {
@@ -1176,42 +1274,84 @@ fn render_section(
                 }
                 // Android and the browser have no window frame.
                 if cfg!(any(windows, target_os = "linux")) {
-                    c.switch(
-                        &mut s.system_frame,
-                        "Systemrahmen verwenden",
-                        Some("Zeigt die Titelleiste des Systems statt der eigenen Leiste mit den Tabs. Nur nötig, wenn das Fenster sich nicht richtig verschieben, vergrössern oder schliessen lässt."),
+                    c.stacked(
+                        "Fensterrahmen",
+                        Some("Systemrahmen: die Titelleiste des Systems über der eigenen Leiste mit den Tabs. Nur nötig, wenn das Fenster sich nicht richtig verschieben, vergrössern oder schliessen lässt."),
+                        |ui| {
+                            crate::settings_preview::tiles(
+                                ui,
+                                th,
+                                &mut s.system_frame,
+                                &[
+                                    (false, "Eigene Leiste", crate::settings_preview::Mock::FrameOwn),
+                                    (true, "Systemrahmen", crate::settings_preview::Mock::FrameSystem),
+                                ],
+                            );
+                        },
                     );
                 }
-                c.choice(
-                    &mut s.library_preview,
-                    &[
-                        ("same".to_string(), "Gleiche Grösse"),
-                        ("format".to_string(), "Dokumentformat"),
-                    ],
-                    "Vorschau der Hefte",
-                    Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),
-                );
-                c.switch(
-                    &mut s.stack_notebook_front,
-                    "Im Stapel liegt das Lösungsheft vorne",
-                    Some("Aus: das Aufgabenblatt liegt vorne (Aufgabenblatt mit seinen Lösungsheften als Stapel)."),
-                );
+                // Cards of the classic library only; the OneNote view lists the notebooks without pictures.
+                if !s.one_note_layout {
+                    c.stacked(
+                        "Vorschau der Hefte",
+                        Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),
+                        |ui| {
+                            crate::settings_preview::tiles(
+                                ui,
+                                th,
+                                &mut s.library_preview,
+                                &[
+                                    ("same".to_string(), "Gleiche Grösse", crate::settings_preview::Mock::PreviewSame),
+                                    ("format".to_string(), "Dokumentformat", crate::settings_preview::Mock::PreviewFormat),
+                                ],
+                            );
+                        },
+                    );
+                    c.stacked(
+                        "Aufgabenstapel",
+                        Some("Ein Aufgabenblatt und die Lösungshefte dazu liegen in der Bibliothek als ein Stapel. Hier wählst du, welche Karte oben liegt und angezeigt wird."),
+                        |ui| {
+                            crate::settings_preview::tiles(
+                                ui,
+                                th,
+                                &mut s.stack_notebook_front,
+                                &[
+                                    (false, "Aufgabenblatt vorne", crate::settings_preview::Mock::StackTask),
+                                    (true, "Lösungsheft vorne", crate::settings_preview::Mock::StackNotebook),
+                                ],
+                            );
+                        },
+                    );
+                }
             });
             if !s.one_note_layout {
                 card(ui, "Kopfzeile (klassische Ansicht)", th, result, |c| {
-                    c.row(
-                        "Immer in der Kopfzeile",
-                        Some("Ausgeschaltete Werkzeuge stehen nur im ausgeklappten Teil hinter dem Pfeil. Was nicht mehr in die Zeile passt, kommt von selbst dazu. Im Heft geht es auch durch Ziehen eines Werkzeugs oder mit langem Drücken darauf."),
-                        |_| {},
+                    // One switch (user wish 2026-12-01); the editor only for those who want to customize.
+                    let mut custom = s.custom_header();
+                    c.switch(
+                        &mut custom,
+                        "Eigene Kopfzeile",
+                        Some("Aus: die Standard-Kopfzeile. Ein: Werkzeuge ein- und ausblenden und ihre Reihenfolge ändern."),
                     );
-                    for (key, label) in kritzel_core::toolbar::TOOLS {
-                        let mut always = !s.toolbar_more.iter().any(|k| k == key);
-                        let before = always;
-                        c.switch(&mut always, label, None);
-                        if always != before {
-                            s.toolbar_more =
-                                kritzel_core::toolbar::set_more(&s.toolbar_more, key, !always);
-                        }
+                    if custom != s.custom_header() {
+                        s.custom_header_bar = Some(custom);
+                    }
+                    if custom {
+                        c.stacked(
+                            "Werkzeuge der Kopfzeile",
+                            Some("Tippen: in der Leiste oder nur hinter dem Pfeil (grau). Ziehen: an eine andere Stelle. Was nicht in die Zeile passt, kommt von selbst hinter den Pfeil."),
+                            |ui| {
+                                header_bar_editor(ui, th, icons, &mut s.toolbar_more, &mut s.toolbar_order);
+                                ui.add_space(8.0);
+                                if ui
+                                    .button(crate::i18n::t("Standard wiederherstellen"))
+                                    .clicked()
+                                {
+                                    s.toolbar_more.clear();
+                                    s.toolbar_order.clear();
+                                }
+                            },
+                        );
                     }
                 });
             }
@@ -1237,7 +1377,18 @@ fn render_section(
                     Some("Erweitert: das Signal jeder Belegung, zum Bearbeiten von Kombinationen und angelernten Tasten."),
                 );
                 c.ui.data_mut(|d| d.insert_temp(advanced_id, advanced));
+                // Side button 1 without an own assignment erases while held (`side_button_eraser`); shown as a normal
+                // row of the list, so it can be changed or removed there (user wish 2026-12-01: no extra switch).
                 let mut bindings = s.effective_bindings();
+                if s.side_button_eraser && !bindings.iter().any(|b| b.signal == "BTN:PRIMARY") {
+                    bindings.push(PenBinding {
+                        signal: "BTN:PRIMARY".into(),
+                        action: "ERASER".into(),
+                        hold: true,
+                        extra: Default::default(),
+                    });
+                }
+                let shown = bindings.clone();
                 let mut remove = None;
                 let mut add = None;
                 for group in pen_groups(&bindings) {
@@ -1249,7 +1400,7 @@ fn render_section(
                             &group,
                             &mut bindings,
                             advanced,
-                            s.side_button_eraser,
+                            false,
                             &mut remove,
                             &mut add,
                         );
@@ -1261,8 +1412,10 @@ fn render_section(
                 if let Some(binding) = add {
                     bindings.push(binding);
                 }
-                if bindings != s.effective_bindings() {
+                if bindings != shown {
+                    // From now on the list says everything, also whether side button 1 erases.
                     s.pen_bindings = Some(bindings);
+                    s.side_button_eraser = false;
                 }
                 c.block(|ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -1366,13 +1519,6 @@ fn render_section(
                 );
                 s.pen_action = action;
             });
-            card(ui, "Seitentaste", th, result, |c| {
-                c.switch(
-                    &mut s.side_button_eraser,
-                    "Gedrückt halten radiert",
-                    Some("Eine eigene Belegung der Seitentaste oben hat Vorrang."),
-                );
-            });
             // Screen clip from other programs (`screen_clip.rs`), only on the PC.
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             card(ui, "Bildschirmausschnitt", th, result, |c| {
@@ -1406,70 +1552,6 @@ fn render_section(
                             ui.ctx().copy_text(format!("\"{exe}\" --screen-clip"));
                         }
                     },
-                );
-            });
-            let (mut look_import, mut look_export, mut look_error) = (false, None, None);
-            card(ui, "Stiftlooks teilen", th, result, |c| {
-                let (mut import, mut export) = (false, false);
-                c.row(
-                    "Favoriten-Set",
-                    Some("Das aktuelle Set als kleine Datei weitergeben (.kritzel-pens) oder Stifte aus einer Datei anhängen. Es wird nichts ausgeführt; Doppelte und alles über 16 Stifte werden übersprungen."),
-                    |ui| {
-                        export = ui.button(crate::i18n::t("Exportieren …")).clicked();
-                        import = ui.button(crate::i18n::t("Importieren …")).clicked();
-                    },
-                );
-                look_import |= import;
-                if export {
-                    match s.export_looks() {
-                        Ok(json) => {
-                            look_export = Some(("Stiftlooks.kritzel-pens".to_string(), json))
-                        }
-                        Err(error) => look_error = Some(error),
-                    }
-                }
-            });
-            result.import_looks |= look_import;
-            if look_export.is_some() {
-                result.export_looks = look_export;
-            }
-            if look_error.is_some() {
-                result.error = look_error;
-            }
-            card(ui, "Stifteffekte", th, result, |c| {
-                c.choice(
-                    &mut s.ink_style,
-                    &[
-                        ("off".to_string(), "Aus"),
-                        ("subtle".to_string(), "Dezent"),
-                        ("strong".to_string(), "Kräftig"),
-                    ],
-                    "Tintenfluss und Körnung",
-                    Some(
-                        "Füller: langsam breiter und satter, schnell schlanker, mit Tintenpunkt am Anfang. Bleistift: feine Körnung, bei leichtem Druck stärker. Kugelschreiber und Textmarker bleiben glatt. Die Datei ändert sich nicht.",
-                    ),
-                );
-                let level = match s.ink_style.as_str() {
-                    "off" => 0,
-                    "strong" => 2,
-                    _ => 1,
-                };
-                c.preview(crate::settings_preview::Anim::InkStyle(level));
-                c.switch(
-                    &mut s.ink_end_dot,
-                    "Füller: Tintenpunkt am Strichende",
-                    Some(
-                        "Beim Abheben wird das Ende des Füllerstrichs kurz etwas dicker, wie wenn Tinte stehen bleibt. Aus: das Ende bleibt, wie es beim Schreiben aussah.",
-                    ),
-                );
-            });
-            card(ui, "Schwebender Stift", th, result, |c| {
-                c.switch(
-                    &mut s.hover_marker,
-                    "Werkzeugsymbol an der Stiftspitze",
-                    Some(
-                        "Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.",
-                    ),
                 );
             });
             card(ui, "Stiftspitze", th, result, |c| {
@@ -1519,13 +1601,49 @@ fn render_section(
         // ---------------- Writing and erasing
         2 => {
             use crate::settings_preview::Anim;
-            card(ui, "Finger und Stift", th, result, |c| {
+            // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
+            card(ui, "Modi", th, result, |c| {
+                c.switch(
+                    &mut s.shape_recognition,
+                    "Form beim Halten",
+                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
+                );
+                c.preview(Anim::DrawHold(s.shape_recognition));
+                c.choice(
+                    &mut s.hold_delay,
+                    &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
+                    "Haltezeit",
+                    Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
+                );
+                c.switch(
+                    &mut s.math_mode,
+                    "Mathe-Modus",
+                    Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
+                );
+                c.preview(Anim::Math(s.math_mode));
+                c.switch(
+                    &mut s.schematic_mode,
+                    "Schaltplan-Modus",
+                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
+                );
+                c.switch(
+                    &mut s.snap_enabled,
+                    "Einrasten (Magnet)",
+                    Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
+                );
+                c.switch(
+                    &mut s.snap_line_grid,
+                    "Raster auf Linien",
+                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
+                );
                 c.switch(
                     &mut s.stylus_only,
                     "Nur der Stift zeichnet",
                     Some("Finger verschieben und zoomen die Ansicht."),
                 );
                 c.preview(Anim::StylusOnly(s.stylus_only));
+            });
+            card(ui, "Finger", th, result, |c| {
                 c.switch(
                     &mut s.finger_undo,
                     "Fingertipp: Rückgängig und Wiederholen",
@@ -1538,17 +1656,6 @@ fn render_section(
                 );
             });
             card(ui, "Schreibhilfen", th, result, |c| {
-                c.switch(
-                    &mut s.math_mode,
-                    "Mathe-Modus",
-                    Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
-                );
-                c.preview(Anim::Math(s.math_mode));
-                c.switch(
-                    &mut s.schematic_mode,
-                    "Schaltplan-Modus",
-                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
-                );
                 c.choice(
                     &mut s.smoothing,
                     &[(0, "Aus"), (1, "Leicht"), (2, "Mittel"), (3, "Stark")],
@@ -1589,6 +1696,49 @@ fn render_section(
                     }
                 }
                 c.preview(Anim::Prediction(predict.then_some(ms)));
+            });
+            card(ui, "Stifteffekte", th, result, |c| {
+                c.choice(
+                    &mut s.ink_style,
+                    &[
+                        ("off".to_string(), "Aus"),
+                        ("subtle".to_string(), "Dezent"),
+                        ("strong".to_string(), "Kräftig"),
+                    ],
+                    "Tintenfluss und Körnung",
+                    Some(
+                        "Füller: langsam breiter und satter, schnell schlanker, mit Tintenpunkt am Anfang. Bleistift: feine Körnung, bei leichtem Druck stärker. Kugelschreiber und Textmarker bleiben glatt. Die Datei ändert sich nicht.",
+                    ),
+                );
+                let level = match s.ink_style.as_str() {
+                    "off" => 0,
+                    "strong" => 2,
+                    _ => 1,
+                };
+                c.preview(crate::settings_preview::Anim::InkStyle(level));
+                c.switch(
+                    &mut s.ink_end_dot,
+                    "Füller: Tintenpunkt am Strichende",
+                    Some(
+                        "Beim Abheben wird das Ende des Füllerstrichs kurz etwas dicker, wie wenn Tinte stehen bleibt. Aus: das Ende bleibt, wie es beim Schreiben aussah.",
+                    ),
+                );
+            });
+            card(ui, "Schwebender Stift", th, result, |c| {
+                c.switch(
+                    &mut s.hover_marker,
+                    "Werkzeugsymbol an der Stiftspitze",
+                    Some(
+                        "Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.",
+                    ),
+                );
+                c.switch(
+                    &mut s.hover_dot,
+                    "Tintenpunkt unter dem Stift",
+                    Some(
+                        "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
+                    ),
+                );
             });
             card(ui, "Auswahl", th, result, |c| {
                 c.choice(
@@ -1647,24 +1797,7 @@ fn render_section(
                 );
                 s.text_font = font;
             });
-            card(ui, "Formen und Einrasten", th, result, |c| {
-                c.switch(
-                    &mut s.shape_recognition,
-                    "Form beim Halten",
-                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
-                );
-                c.preview(Anim::DrawHold(s.shape_recognition));
-                c.choice(
-                    &mut s.hold_delay,
-                    &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
-                    "Haltezeit",
-                    Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
-                );
-                c.switch(
-                    &mut s.snap_enabled,
-                    "Einrasten (Magnet)",
-                    Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
-                );
+            card(ui, "Einrasten", th, result, |c| {
                 let mut radius = s.snap_radius.clamp(4., 40.);
                 c.row(
                     "Fangradius",
@@ -1688,11 +1821,6 @@ fn render_section(
                     ],
                     "Raster",
                     Some("Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten. „Wie Papier“: auf den Karos oder Punkten der Seite, auch bei ½ und ¼. Zahlen: Seitenpunkte (14,2 = 5 mm)."),
-                );
-                c.switch(
-                    &mut s.snap_line_grid,
-                    "Raster auf Linien",
-                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
                 );
             });
             card(ui, "Radierer", th, result, |c| {
@@ -1813,7 +1941,38 @@ fn render_section(
             });
         }
         // ---------------- Colors
-        4 => palette_section(ui, s, &mut state.palette, th, icons, result),
+        4 => {
+            palette_section(ui, s, &mut state.palette, th, icons, result);
+            // The favorites set as a file (moved here from "Stift und Tasten", user wish 2026-12-01).
+            let (mut look_import, mut look_export, mut look_error) = (false, None, None);
+            card(ui, "Stiftlooks teilen", th, result, |c| {
+                let (mut import, mut export) = (false, false);
+                c.row(
+                    "Favoriten-Set",
+                    Some("Das aktuelle Set als kleine Datei weitergeben (.kritzel-pens) oder Stifte aus einer Datei anhängen. Es wird nichts ausgeführt; Doppelte und alles über 16 Stifte werden übersprungen."),
+                    |ui| {
+                        export = ui.button(crate::i18n::t("Exportieren …")).clicked();
+                        import = ui.button(crate::i18n::t("Importieren …")).clicked();
+                    },
+                );
+                look_import |= import;
+                if export {
+                    match s.export_looks() {
+                        Ok(json) => {
+                            look_export = Some(("Stiftlooks.kritzel-pens".to_string(), json))
+                        }
+                        Err(error) => look_error = Some(error),
+                    }
+                }
+            });
+            result.import_looks |= look_import;
+            if look_export.is_some() {
+                result.export_looks = look_export;
+            }
+            if look_error.is_some() {
+                result.error = look_error;
+            }
+        }
         // ---------------- Storage and backup
         5 => {
             if info.browser {
@@ -2472,6 +2631,79 @@ mod tests {
         assert_eq!(round.json()["future"], 17);
         assert_eq!(round.json()["settings"]["futureSetting"], true);
     }
+    /// The new pictures of 2026-12-01 (window frame, notebook preview, stack, selection bar) and the header bar
+    /// editor: `cargo test -p kritzel-desktop --lib general_pictures_snapshot -- --ignored`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn general_pictures_snapshot() {
+        use crate::qa_render;
+        use crate::settings_preview::Mock;
+        let th = Theme::DARK;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut icons = crate::icons::Icons::default();
+        let mut output = None;
+        for frame in 0..3 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1024.0, 1088.0, frame), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                let mut frame_sys = false;
+                let mut preview = "format".to_string();
+                let mut stack = true;
+                let mut more = vec!["blocks".to_string()];
+                let mut order = vec!["text".to_string()];
+                ui.vertical(|ui| {
+                    ui.set_width(700.0);
+                    crate::settings_preview::tiles(
+                        ui,
+                        &th,
+                        &mut frame_sys,
+                        &[
+                            (false, "Eigene Leiste", Mock::FrameOwn),
+                            (true, "Systemrahmen", Mock::FrameSystem),
+                        ],
+                    );
+                    crate::settings_preview::tiles(
+                        ui,
+                        &th,
+                        &mut preview,
+                        &[
+                            ("same".to_string(), "Gleiche Grösse", Mock::PreviewSame),
+                            ("format".to_string(), "Dokumentformat", Mock::PreviewFormat),
+                        ],
+                    );
+                    crate::settings_preview::tiles(
+                        ui,
+                        &th,
+                        &mut stack,
+                        &[
+                            (false, "Aufgabenblatt vorne", Mock::StackTask),
+                            (true, "Lösungsheft vorne", Mock::StackNotebook),
+                        ],
+                    );
+                    crate::settings_preview::animated(
+                        ui,
+                        &th,
+                        crate::settings_preview::Anim::SelectionBar(false),
+                    );
+                    ui.add_space(12.0);
+                    header_bar_editor(ui, &th, &mut icons, &mut more, &mut order);
+                });
+            }));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            1024.0,
+            1088.0,
+            "einstellungen-bilder",
+        );
+    }
+
     /// Windowless capture of all sections: `cargo test -p kritzel-desktop --lib snapshots -- --ignored`.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -2517,6 +2749,10 @@ mod tests {
                     // Classic view with the Goodnotes style: its options are shown.
                     one_note_layout: false,
                     goodnotes_style: true,
+                    // The header bar editor with one tool behind the arrow and one moved.
+                    custom_header_bar: Some(true),
+                    toolbar_more: vec!["blocks".into()],
+                    toolbar_order: vec!["text".into()],
                     ..Default::default()
                 };
                 let mut state = PageState {

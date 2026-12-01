@@ -390,6 +390,24 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Selection bar width menu**: the tapered slider of the tool row with a stroke preview, for pens and markers; applied
   on release (one undo step).
 
+## User wishes of 2026-12-01
+
+- **Favorites column remembered** (setting `showFavorites`): hiding it in the view menu now lasts across tabs, menus
+  and restarts.
+- **Text defaults menu**: one common width, the size can be typed (4 to 144 pt), steps from 6 pt, underline and
+  strikethrough defaults (`textUnderline`, `textStrike`).
+- **Settings, Allgemein**: the selection bar choice has an animation and is hidden in the Goodnotes style; the window
+  frame, the notebook preview and the task stacks are picture tiles (the last two only in the classic view, the OneNote
+  view lists notebooks without cards). The header bar has one switch "Eigene Kopfzeile" (`customHeaderBar`, off; older
+  files with moved-out tools count as on); when on, a mock header bar: tap = in the bar or behind the arrow, drag = own
+  order (`toolbarOrder`, core `toolbar::order`/`move_to`).
+- **Settings, pen and buttons**: no separate "hold to erase" switch; side button 1 without an assignment shows its hold
+  eraser as a normal row of the list. The favorites set import/export moved to Farben; pen effects and the hovering pen
+  moved to Schreiben und Radieren, with a new switch for the ink dot under the pen (`hoverDot`).
+- **Settings, writing**: the modes of the first bar's "Modi" button (shape on hold, math, schematic, magnet, grid on
+  lines, only the pen draws) together in one card.
+- **Goodnotes row never covers the side columns**: it stays right of the favorites column and the page bar and folds
+  when narrow: pens (marker: the mode text, shapes: the shape buttons) behind one button, then the colors.
 ## Corrections and limits from the feedback
 
 - Early suggestions with horizontal pen scrolling or restoring old shape styles are obsolete.
