@@ -188,6 +188,10 @@ pub struct Settings {
     pub text_bold: bool,
     #[serde(rename = "textItalic")]
     pub text_italic: bool,
+    #[serde(rename = "textUnderline")]
+    pub text_underline: bool,
+    #[serde(rename = "textStrike")]
+    pub text_strike: bool,
     #[serde(rename = "textAlign")]
     pub text_align: String,
     /// Laser pointer: a fading line (default) or only a dot.
@@ -461,6 +465,8 @@ impl Default for Settings {
             text_color: 0xFF1A_1A1A_u32 as i32 as i64,
             text_bold: false,
             text_italic: false,
+            text_underline: false,
+            text_strike: false,
             text_align: "left".into(),
             laser_line: true,
             tool_row_modern: false,

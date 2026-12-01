@@ -199,14 +199,17 @@ impl Editor {
         });
         let new = existing.is_none();
         self.begin_text_draft(existing, value);
-        // Bold/italic default: the new box starts with one empty run in that style, typed text joins it.
+        // Bold/italic/underline/strikethrough default: the new box starts with one empty run in that style, typed
+        // text joins it.
         if new
-            && (self.text_bold || self.text_italic)
+            && (self.text_bold || self.text_italic || self.text_underline || self.text_strike)
             && let Some(draft) = &mut self.text_edit
         {
             let mut run = kritzel_core::text::format::Run::plain("");
             run.style.b = self.text_bold;
             run.style.i = self.text_italic;
+            run.style.u = self.text_underline;
+            run.style.st = self.text_strike;
             draft.runs = vec![run];
         }
     }

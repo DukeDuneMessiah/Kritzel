@@ -22,6 +22,8 @@ impl Editor {
         self.text_color = s.text_color as u32;
         self.text_bold = s.text_bold;
         self.text_italic = s.text_italic;
+        self.text_underline = s.text_underline;
+        self.text_strike = s.text_strike;
         self.text_align = match s.text_align.as_str() {
             "center" => kritzel_core::text::format::Align::Center,
             "right" => kritzel_core::text::format::Align::Right,
@@ -153,6 +155,8 @@ impl Editor {
         if std::mem::take(&mut self.text_prefs_changed) {
             s.text_bold = self.text_bold;
             s.text_italic = self.text_italic;
+            s.text_underline = self.text_underline;
+            s.text_strike = self.text_strike;
             s.text_align = match self.text_align {
                 kritzel_core::text::format::Align::Center => "center",
                 kritzel_core::text::format::Align::Right => "right",

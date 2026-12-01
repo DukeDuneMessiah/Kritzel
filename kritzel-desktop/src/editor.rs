@@ -624,6 +624,8 @@ pub struct Editor {
     /// Defaults for new text boxes besides size, color and font (settings `textBold`, `textItalic`, `textAlign`).
     pub text_bold: bool,
     pub text_italic: bool,
+    pub text_underline: bool,
+    pub text_strike: bool,
     pub text_align: kritzel_core::text::format::Align,
     text_prefs_changed: bool,
     extra_pen_menu: bool,
@@ -1103,6 +1105,8 @@ impl Editor {
             lasso_prefs_changed: false,
             text_bold: false,
             text_italic: false,
+            text_underline: false,
+            text_strike: false,
             text_align: Default::default(),
             text_prefs_changed: false,
             extra_pen_menu: false,

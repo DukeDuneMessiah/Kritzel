@@ -878,9 +878,27 @@ impl Editor {
     }
 }
 
-const TEXT_SIZES: [f64; 11] = [
-    10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0,
+/// Steps of − and + for the size of new text boxes.
+const TEXT_SIZES: [f64; 15] = [
+    6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0,
 ];
+/// Range of a typed text size (pt).
+const TEXT_SIZE_RANGE: (f64, f64) = (4.0, 144.0);
+/// Width of the controls in the text defaults menu.
+const TEXT_MENU_W: f32 = 330.0;
+
+/// A typed text size: comma or dot, clamped to [`TEXT_SIZE_RANGE`], to quarter points; `None` for no number.
+fn parse_text_size(text: &str) -> Option<f64> {
+    let v: f64 = text
+        .trim()
+        .trim_end_matches("pt")
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .ok()?;
+    v.is_finite()
+        .then(|| (v.clamp(TEXT_SIZE_RANGE.0, TEXT_SIZE_RANGE.1) * 4.0).round() / 4.0)
+}
 
 impl Editor {
     fn row_shapes(
@@ -1192,9 +1210,12 @@ impl Editor {
                 .color(th.ink),
         );
         ui.add_space(4.0);
-        let (row, _) = ui.allocate_exact_size(vec2(330.0, 3.0 * 46.0), Sense::hover());
+        // Draw first, then move the layout below the block: the size field (`ui.put`) sets the cursor back up to
+        // its own bottom, which put the note on top of the colors.
+        let row = Rect::from_min_size(ui.cursor().min, vec2(TEXT_MENU_W, 3.0 * 46.0));
         let p = ui.painter().clone();
         self.row_text_controls(ui, &p, th, icons, row.left(), row.top() + 23.0);
+        ui.advance_cursor_after_rect(row);
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(crate::i18n::t(
@@ -1237,25 +1258,29 @@ impl Editor {
         x0: f32,
         cy0: f32,
     ) {
-        // Three lines: font and size, colors, style and alignment.
-        let (mut x, mut cy) = (x0, cy0);
+        // Three lines on one common width (user feedback 2026-12-01: unevenly spaced): font and size, colors, style
+        // and alignment.
+        let w = TEXT_MENU_W;
+        let mut cy = cy0;
+        // Line 1: font dropdown fills the space left of − [size] +.
+        let size_w = 32.0 + 60.0 + 32.0;
         let font_label = self
             .text_font
             .unwrap_or(kritzel_core::text::format::FontKey::Sans)
             .label();
-        x = self.row_dropdown(
+        self.row_dropdown(
             ui,
             p,
             th,
             icons,
-            x,
+            x0,
             cy,
-            156.0,
+            w - size_w - 12.0,
             "g_text",
             font_label,
             RowMenu::TextFont,
         );
-        // Size: − value +.
+        let sx = x0 + w - size_w;
         let step = |size: f64, up: bool| {
             if up {
                 TEXT_SIZES.iter().copied().find(|s| *s > size + 0.01)
@@ -1263,18 +1288,8 @@ impl Editor {
                 TEXT_SIZES.iter().rev().copied().find(|s| *s < size - 0.01)
             }
         };
-        for (up, icon) in [(false, "m_minus"), (true, "m_add")] {
-            if up {
-                p.text(
-                    pos2(x + 20.0, cy),
-                    Align2::CENTER_CENTER,
-                    fmt_w(self.text_size),
-                    font(14.0, W::Semi),
-                    th.ink,
-                );
-                x += 40.0;
-            }
-            let r = Rect::from_center_size(pos2(x + 16.0, cy), vec2(32.0, BTN));
+        for (up, icon, at) in [(false, "m_minus", sx), (true, "m_add", sx + 92.0)] {
+            let r = Rect::from_min_size(pos2(at, cy - BTN / 2.0), vec2(32.0, BTN));
             let next = step(self.text_size, up);
             let resp = ui
                 .interact(r, egui::Id::unique(("row_text_size", up)), Sense::click())
@@ -1294,16 +1309,39 @@ impl Editor {
             {
                 self.text_size = size;
             }
-            x += 32.0;
         }
-        x = x0;
+        // The size can also be typed (TEXT_SIZE_RANGE); applied on Enter or when the field loses focus.
+        let field = Rect::from_min_size(pos2(sx + 34.0, cy - 15.0), vec2(56.0, 30.0));
+        let buf_id = egui::Id::unique("row_text_size_field");
+        let mut buf: String = ui
+            .data(|d| d.get_temp(buf_id))
+            .unwrap_or_else(|| fmt_w(self.text_size));
+        let resp = ui.put(
+            field,
+            egui::TextEdit::singleline(&mut buf)
+                .align(egui::Align2::CENTER_CENTER)
+                .font(font(14.0, W::Semi))
+                .text_color(th.ink)
+                .margin(egui::Margin::symmetric(4, 4)),
+        );
+        if resp.has_focus() || resp.changed() {
+            ui.data_mut(|d| d.insert_temp(buf_id, buf.clone()));
+        }
+        if resp.lost_focus() {
+            if let Some(size) = parse_text_size(&buf) {
+                self.text_size = size;
+            }
+            ui.data_mut(|d| d.remove::<String>(buf_id));
+        }
         cy += 46.0;
-        // Colors of new text boxes.
+        // Line 2: colors spread over the width.
+        let n = self.palette.len().max(1) as f32;
+        let pitch = w / n;
         for index in 0..self.palette.len() {
             let c = self.palette[index];
-            let ctr = pos2(x + 15.0, cy);
+            let ctr = pos2(x0 + pitch * (index as f32 + 0.5), cy);
             let resp = ui.interact(
-                Rect::from_center_size(ctr, vec2(30.0, BTN)),
+                Rect::from_center_size(ctr, vec2(pitch.min(34.0), BTN)),
                 egui::Id::unique(("row_text_color", index)),
                 Sense::click(),
             );
@@ -1315,25 +1353,27 @@ impl Editor {
             if resp.clicked() {
                 self.text_color = c;
             }
-            x += 30.0;
         }
-        x = x0;
         cy += 46.0;
-        // Bold and italic.
-        for (bold, label) in [(true, "B"), (false, "I")] {
-            let r = Rect::from_center_size(pos2(x + 17.0, cy), vec2(34.0, BTN));
-            let on = if bold {
-                self.text_bold
-            } else {
-                self.text_italic
-            };
+        // Line 3: bold, italic, underline, strikethrough | left, center, right; seven buttons spread over the width.
+        use kritzel_core::text::format::Align;
+        let sep = 17.0;
+        let pitch = (w - sep) / 7.0;
+        let at = |k: usize| x0 + pitch * (k as f32 + 0.5) + if k >= 4 { sep } else { 0.0 };
+        for (k, name) in ["Fett", "Kursiv", "Unterstrichen", "Durchgestrichen"]
+            .into_iter()
+            .enumerate()
+        {
+            let r = Rect::from_center_size(pos2(at(k), cy), vec2(38.0, BTN));
+            let on = [
+                self.text_bold,
+                self.text_italic,
+                self.text_underline,
+                self.text_strike,
+            ][k];
             let resp = ui
-                .interact(
-                    r,
-                    egui::Id::unique(("row_text_style", bold)),
-                    Sense::click(),
-                )
-                .on_hover_text(crate::i18n::t(if bold { "Fett" } else { "Kursiv" }));
+                .interact(r, egui::Id::unique(("row_text_style", k)), Sense::click())
+                .on_hover_text(crate::i18n::tx(name));
             if on {
                 p.rect_filled(r, CornerRadius::same(10), th.accc);
             } else if resp.hovered() {
@@ -1342,41 +1382,64 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             let ink = if on { th.acc } else { th.ink };
-            if bold {
-                p.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    font(16.0, W::Semi),
-                    ink,
-                );
-            } else {
-                // A slanted I (the fonts have no italic glyph here).
-                let c = r.center();
-                let stroke = Stroke::new(1.8, ink);
-                p.line_segment([c + vec2(-2.5, 7.0), c + vec2(2.5, -7.0)], stroke);
-                p.line_segment([c + vec2(-0.5, -7.0), c + vec2(5.5, -7.0)], stroke);
-                p.line_segment([c + vec2(-5.5, 7.0), c + vec2(0.5, 7.0)], stroke);
+            let c = r.center();
+            match k {
+                0 => {
+                    p.text(c, Align2::CENTER_CENTER, "B", font(16.0, W::Semi), ink);
+                }
+                1 => {
+                    // A slanted I (the fonts have no italic glyph here).
+                    let stroke = Stroke::new(1.8, ink);
+                    p.line_segment([c + vec2(-2.5, 7.0), c + vec2(2.5, -7.0)], stroke);
+                    p.line_segment([c + vec2(-0.5, -7.0), c + vec2(5.5, -7.0)], stroke);
+                    p.line_segment([c + vec2(-5.5, 7.0), c + vec2(0.5, 7.0)], stroke);
+                }
+                2 => {
+                    p.text(
+                        c + vec2(0.0, -2.0),
+                        Align2::CENTER_CENTER,
+                        "U",
+                        font(16.0, W::Medium),
+                        ink,
+                    );
+                    p.line_segment(
+                        [c + vec2(-6.0, 9.0), c + vec2(6.0, 9.0)],
+                        Stroke::new(1.6, ink),
+                    );
+                }
+                _ => {
+                    p.text(c, Align2::CENTER_CENTER, "S", font(16.0, W::Medium), ink);
+                    p.line_segment(
+                        [c + vec2(-7.0, 0.5), c + vec2(7.0, 0.5)],
+                        Stroke::new(1.6, ink),
+                    );
+                }
             }
             if resp.clicked() {
-                if bold {
-                    self.text_bold = !self.text_bold;
-                } else {
-                    self.text_italic = !self.text_italic;
-                }
+                let flag = match k {
+                    0 => &mut self.text_bold,
+                    1 => &mut self.text_italic,
+                    2 => &mut self.text_underline,
+                    _ => &mut self.text_strike,
+                };
+                *flag = !*flag;
                 self.text_prefs_changed = true;
             }
-            x += 34.0;
         }
-        x = row_separator(p, th, x, cy);
-        // Alignment.
-        use kritzel_core::text::format::Align;
-        for (align, name) in [
+        let sep_x = x0 + pitch * 4.0 + sep / 2.0;
+        p.line_segment(
+            [pos2(sep_x, cy - 12.0), pos2(sep_x, cy + 12.0)],
+            Stroke::new(1.0, th.line2),
+        );
+        for (k, (align, name)) in [
             (Align::Left, "Linksbündig"),
             (Align::Center, "Zentriert"),
             (Align::Right, "Rechtsbündig"),
-        ] {
-            let r = Rect::from_center_size(pos2(x + 17.0, cy), vec2(34.0, BTN));
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::from_center_size(pos2(at(k + 4), cy), vec2(38.0, BTN));
             let on = self.text_align == align;
             let resp = ui
                 .interact(
@@ -1393,8 +1456,8 @@ impl Editor {
                 p.rect_filled(r, CornerRadius::same(12), th.surface2);
             }
             let ink = if on { th.acc } else { th.ink };
-            for (k, len) in [(0, 14.0), (1, 9.0), (2, 14.0), (3, 9.0)] {
-                let y = cy - 7.0 + k as f32 * 4.7;
+            for (row, len) in [(0, 14.0), (1, 9.0), (2, 14.0), (3, 9.0)] {
+                let y = cy - 7.0 + row as f32 * 4.7;
                 let (a, b) = match align {
                     Align::Left => (r.center().x - 7.0, r.center().x - 7.0 + len),
                     Align::Center => (r.center().x - len / 2.0, r.center().x + len / 2.0),
@@ -1406,7 +1469,6 @@ impl Editor {
                 self.text_align = align;
                 self.text_prefs_changed = true;
             }
-            x += 34.0;
         }
     }
 
@@ -1824,6 +1886,16 @@ mod tests {
         ed.open_text(100.0, 100.0);
         frame_with(&mut ed, &ctx, vec![], vec![]);
         assert!(ed.tool_row_rect.is_none());
+    }
+
+    #[test]
+    fn a_typed_text_size_is_read_with_comma_or_dot_and_kept_in_range() {
+        assert_eq!(super::parse_text_size("9"), Some(9.0));
+        assert_eq!(super::parse_text_size(" 7,5 pt"), Some(7.5));
+        assert_eq!(super::parse_text_size("1"), Some(4.0));
+        assert_eq!(super::parse_text_size("500"), Some(144.0));
+        assert_eq!(super::parse_text_size("abc"), None);
+        assert_eq!(super::TEXT_SIZES[0], 6.0);
     }
 
     #[test]
