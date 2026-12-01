@@ -410,6 +410,10 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   remembered across tabs like the favorites column (`showPageBar`), whichever button toggles it.
 - **Title bar tiles**: wide and low, "Kritzel-Titelleiste" against the plain grey "Windows-Titelleiste"; the notebook
   preview tiles show a picture page that "same size" crops. Hidden header tools are greyed and struck through.
+- **Settings order**: the pen page is "Stift, Tasten und Gesten" and holds the finger gestures; on the writing page
+  the frame presentation sits below the prediction time, the modes card further down (between hovering pen and
+  selection); the text card holds the same defaults as the row's "Neue Textfelder" menu (font dropdown, size, color,
+  B/I/U/S, alignment); the performance display moved to the end of Hilfe.
 - **Goodnotes row never covers the side columns**: it stays right of the favorites column and the page bar and folds
   when narrow: pens (marker: the mode text, shapes: the shape buttons) behind one button, then the colors.
 ## Corrections and limits from the feedback

@@ -7,7 +7,7 @@ use kritzel_core::settings::{PenBinding, Settings};
 /// Settings sections with icons.
 const SECTIONS: [(&str, &str); 7] = [
     ("Allgemein", "r_gear"),
-    ("Stift und Tasten", "r_pen2"),
+    ("Stift, Tasten und Gesten", "r_pen2"),
     ("Schreiben und Radieren", "r_hold"),
     ("Seiten und Hefte", "r_addpage"),
     ("Farben", "r_palette"),
@@ -1356,13 +1356,6 @@ fn render_section(
                     }
                 });
             }
-            card(ui, "Diagnose", th, result, |c| {
-                c.switch(
-                    &mut s.show_perf,
-                    "Leistungsanzeige",
-                    Some("Bilder pro Sekunde und Zeichenzeit im Editor (F12)."),
-                );
-            });
         }
         // ---------------- Pen and buttons
         1 => {
@@ -1555,6 +1548,18 @@ fn render_section(
                     },
                 );
             });
+            card(ui, "Finger", th, result, |c| {
+                c.switch(
+                    &mut s.finger_undo,
+                    "Fingertipp: Rückgängig und Wiederholen",
+                    Some("Kurz mit zwei Fingern auf die Seite tippen macht rückgängig, mit drei Fingern wiederholt."),
+                );
+                c.switch(
+                    &mut s.finger_clipboard,
+                    "Drei Finger wischen: Kopieren und Einfügen",
+                    Some("Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot."),
+                );
+            });
             card(ui, "Stiftspitze", th, result, |c| {
                 c.switch(
                     &mut s.double_tip_toggle,
@@ -1602,60 +1607,6 @@ fn render_section(
         // ---------------- Writing and erasing
         2 => {
             use crate::settings_preview::Anim;
-            // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
-            card(ui, "Modi", th, result, |c| {
-                c.switch(
-                    &mut s.shape_recognition,
-                    "Form beim Halten",
-                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
-                );
-                c.preview(Anim::DrawHold(s.shape_recognition));
-                c.choice(
-                    &mut s.hold_delay,
-                    &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
-                    "Haltezeit",
-                    Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
-                );
-                c.switch(
-                    &mut s.math_mode,
-                    "Mathe-Modus",
-                    Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
-                );
-                c.preview(Anim::Math(s.math_mode));
-                c.switch(
-                    &mut s.schematic_mode,
-                    "Schaltplan-Modus",
-                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
-                );
-                c.switch(
-                    &mut s.snap_enabled,
-                    "Einrasten (Magnet)",
-                    Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
-                );
-                c.switch(
-                    &mut s.snap_line_grid,
-                    "Raster auf Linien",
-                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
-                );
-                c.switch(
-                    &mut s.stylus_only,
-                    "Nur der Stift zeichnet",
-                    Some("Finger verschieben und zoomen die Ansicht."),
-                );
-                c.preview(Anim::StylusOnly(s.stylus_only));
-            });
-            card(ui, "Finger", th, result, |c| {
-                c.switch(
-                    &mut s.finger_undo,
-                    "Fingertipp: Rückgängig und Wiederholen",
-                    Some("Kurz mit zwei Fingern auf die Seite tippen macht rückgängig, mit drei Fingern wiederholt."),
-                );
-                c.switch(
-                    &mut s.finger_clipboard,
-                    "Drei Finger wischen: Kopieren und Einfügen",
-                    Some("Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot."),
-                );
-            });
             card(ui, "Schreibhilfen", th, result, |c| {
                 c.choice(
                     &mut s.smoothing,
@@ -1697,6 +1648,27 @@ fn render_section(
                     }
                 }
                 c.preview(Anim::Prediction(predict.then_some(ms)));
+                // Frame presentation belongs to the writing feel (user wish 2026-12-01); desktop only, the browser and
+                // the new Android app do not choose the present mode themselves.
+                if !info.browser && !cfg!(target_os = "android") {
+                    let mut mode = match s.present_mode.as_str() {
+                        "mailbox" | "vsync" => s.present_mode.clone(),
+                        _ => String::new(),
+                    };
+                    c.choice(
+                        &mut mode,
+                        &[
+                            (String::new(), "Schnellste"),
+                            ("mailbox".to_string(), "Ohne Reissen"),
+                            ("vsync".to_string(), "Bildsynchronisierung"),
+                        ],
+                        "Bildwechsel (gilt nach Neustart)",
+                        Some("Schnellste: geringster Rückstand des Strichs. Ohne Reissen: kein Tearing, das neueste Bild gewinnt, kaum langsamer; hilft, wenn im Vollbild kurz schwarze Bilder erscheinen. Bildsynchronisierung: jedes Bild wartet auf den Bildschirm, der Strich hängt bis zu ein Bild weiter hinterher."),
+                    );
+                    if mode != s.present_mode {
+                        s.present_mode = mode;
+                    }
+                }
             });
             card(ui, "Stifteffekte", th, result, |c| {
                 c.choice(
@@ -1741,6 +1713,48 @@ fn render_section(
                     ),
                 );
             });
+            // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
+            card(ui, "Modi", th, result, |c| {
+                c.switch(
+                    &mut s.shape_recognition,
+                    "Form beim Halten",
+                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
+                );
+                c.preview(Anim::DrawHold(s.shape_recognition));
+                c.choice(
+                    &mut s.hold_delay,
+                    &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
+                    "Haltezeit",
+                    Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
+                );
+                c.switch(
+                    &mut s.math_mode,
+                    "Mathe-Modus",
+                    Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
+                );
+                c.preview(Anim::Math(s.math_mode));
+                c.switch(
+                    &mut s.schematic_mode,
+                    "Schaltplan-Modus",
+                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
+                );
+                c.switch(
+                    &mut s.snap_enabled,
+                    "Einrasten (Magnet)",
+                    Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
+                );
+                c.switch(
+                    &mut s.snap_line_grid,
+                    "Raster auf Linien",
+                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
+                );
+                c.switch(
+                    &mut s.stylus_only,
+                    "Nur der Stift zeichnet",
+                    Some("Finger verschieben und zoomen die Ansicht."),
+                );
+                c.preview(Anim::StylusOnly(s.stylus_only));
+            });
             card(ui, "Auswahl", th, result, |c| {
                 c.choice(
                     &mut s.lasso_mode,
@@ -1759,44 +1773,8 @@ fn render_section(
                 };
                 c.preview(Anim::Lasso(lasso));
             });
-            // Desktop only: the browser and the new Android app do not choose the present mode themselves.
-            if !info.browser && !cfg!(target_os = "android") {
-                card(ui, "Anzeige", th, result, |c| {
-                    let mut mode = match s.present_mode.as_str() {
-                        "mailbox" | "vsync" => s.present_mode.clone(),
-                        _ => String::new(),
-                    };
-                    c.choice(
-                        &mut mode,
-                        &[
-                            (String::new(), "Schnellste"),
-                            ("mailbox".to_string(), "Ohne Reissen"),
-                            ("vsync".to_string(), "Bildsynchronisierung"),
-                        ],
-                        "Bildwechsel (gilt nach Neustart)",
-                        Some("Schnellste: geringster Rückstand des Strichs. Ohne Reissen: kein Tearing, das neueste Bild gewinnt, kaum langsamer; hilft, wenn im Vollbild kurz schwarze Bilder erscheinen. Bildsynchronisierung: jedes Bild wartet auf den Bildschirm, der Strich hängt bis zu ein Bild weiter hinterher."),
-                    );
-                    if mode != s.present_mode {
-                        s.present_mode = mode;
-                    }
-                });
-            }
-            card(ui, "Text", th, result, |c| {
-                let mut font = kritzel_core::text::format::FontKey::parse(&s.text_font)
-                    .unwrap_or_default()
-                    .key()
-                    .to_string();
-                let choices: Vec<(String, &str)> = kritzel_core::text::format::FontKey::ALL
-                    .iter()
-                    .map(|f| (f.key().to_string(), f.label()))
-                    .collect();
-                c.choice(
-                    &mut font,
-                    &choices,
-                    "Schrift für neue Textfelder",
-                    Some("Vorhandene Felder behalten ihre Schrift."),
-                );
-                s.text_font = font;
+            card(ui, "Neue Textfelder", th, result, |c| {
+                text_defaults_card(c, s, th);
             });
             card(ui, "Einrasten", th, result, |c| {
                 let mut radius = s.snap_radius.clamp(4., 40.);
@@ -2083,8 +2061,141 @@ fn render_section(
                 }
                 c.row("Version", Some(env!("CARGO_PKG_VERSION")), |_| {});
             });
+            card(ui, "Diagnose", th, result, |c| {
+                c.switch(
+                    &mut s.show_perf,
+                    "Leistungsanzeige",
+                    Some("Bilder pro Sekunde und Zeichenzeit im Editor (F12)."),
+                );
+            });
         }
     }
+}
+
+/// Defaults for new text boxes, the same as the "Neue Textfelder" menu of the Goodnotes tool row (user wish
+/// 2026-12-01): font, size, color, bold/italic/underline/strikethrough and alignment.
+fn text_defaults_card(c: &mut Card, s: &mut Settings, th: &Theme) {
+    use kritzel_core::text::format::FontKey;
+    let mut font_key = FontKey::parse(&s.text_font).unwrap_or_default();
+    c.row(
+        "Schrift",
+        Some("Vorhandene Felder behalten ihre Schrift."),
+        |ui| {
+            egui::ComboBox::from_id_salt("settings_text_font")
+                .selected_text(crate::i18n::tx(font_key.label()))
+                .width(170.)
+                .show_ui(ui, |ui| {
+                    for f in FontKey::ALL {
+                        ui.selectable_value(&mut font_key, f, crate::i18n::tx(f.label()));
+                    }
+                });
+        },
+    );
+    s.text_font = font_key.key().to_string();
+    // The row controls are laid out right to left: added in reverse order so they read left to right.
+    c.row("Grösse", Some("4 bis 144 pt"), |ui| {
+        if ui.button("+").clicked() {
+            s.text_size = (s.text_size + 1.0).min(144.0);
+        }
+        ui.add(
+            egui::DragValue::new(&mut s.text_size)
+                .range(4.0..=144.0)
+                .speed(0.25)
+                .suffix(" pt"),
+        );
+        if ui.button("−").clicked() {
+            s.text_size = (s.text_size - 1.0).max(4.0);
+        }
+    });
+    c.row("Farbe", None, |ui| {
+        ui.spacing_mut().item_spacing.x = 6.;
+        for color in s.palette_colors().into_iter().rev() {
+            let (r, resp) = ui.allocate_exact_size(vec2(28., 28.), egui::Sense::click());
+            let c32 = Color32::from_rgba_unmultiplied(
+                (color >> 16) as u8,
+                (color >> 8) as u8,
+                color as u8,
+                255,
+            );
+            ui.painter().circle_filled(r.center(), 11., c32);
+            ui.painter()
+                .circle_stroke(r.center(), 11., Stroke::new(0.5, th.line2));
+            let on = (s.text_color as u32 | 0xFF00_0000) == (color | 0xFF00_0000);
+            if on {
+                ui.painter()
+                    .circle_stroke(r.center(), 13.5, Stroke::new(2., th.acc));
+            }
+            if resp.clicked() {
+                s.text_color = color as i32 as i64;
+            }
+        }
+    });
+    c.row("Stil und Ausrichtung", None, |ui| {
+        // Alignment (drawn like in the tool row): right, center, left.
+        for (key, tip) in [
+            ("right", "Rechtsbündig"),
+            ("center", "Zentriert"),
+            ("left", "Linksbündig"),
+        ] {
+            let on = s.text_align == key || (key == "left" && s.text_align.is_empty());
+            let (r, resp) = ui.allocate_exact_size(vec2(38., 32.), egui::Sense::click());
+            if on {
+                ui.painter().rect_filled(r, CornerRadius::same(8), th.accc);
+            } else if resp.hovered() {
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(8), th.hover());
+            }
+            let ink = if on { th.acc } else { th.ink };
+            let cx = r.center().x;
+            for (k, len) in [(0, 14.0_f32), (1, 9.0), (2, 14.0), (3, 9.0)] {
+                let y = r.center().y - 7.0 + k as f32 * 4.7;
+                let (a, b) = match key {
+                    "left" => (cx - 7.0, cx - 7.0 + len),
+                    "center" => (cx - len / 2.0, cx + len / 2.0),
+                    _ => (cx + 7.0 - len, cx + 7.0),
+                };
+                ui.painter()
+                    .line_segment([pos2(a, y), pos2(b, y)], Stroke::new(1.6, ink));
+            }
+            if resp.on_hover_text(crate::i18n::tx(tip)).clicked() {
+                s.text_align = key.to_string();
+            }
+        }
+        ui.separator();
+        let toggle = |ui: &mut egui::Ui, on: &mut bool, text: egui::RichText, tip: &str| {
+            if ui
+                .add(egui::Button::selectable(*on, text.size(16.)).min_size(vec2(34., 32.)))
+                .on_hover_text(crate::i18n::tx(tip))
+                .clicked()
+            {
+                *on = !*on;
+            }
+        };
+        toggle(
+            ui,
+            &mut s.text_strike,
+            egui::RichText::new("S").strikethrough(),
+            "Durchgestrichen",
+        );
+        toggle(
+            ui,
+            &mut s.text_underline,
+            egui::RichText::new("U").underline(),
+            "Unterstrichen",
+        );
+        toggle(
+            ui,
+            &mut s.text_italic,
+            egui::RichText::new("I").italics(),
+            "Kursiv",
+        );
+        toggle(
+            ui,
+            &mut s.text_bold,
+            egui::RichText::new("B").strong(),
+            "Fett",
+        );
+    });
 }
 
 /// "Farben" (colors) page: all palettes to choose from, manage custom palettes (several, import/export as a GIMP
@@ -2694,6 +2805,15 @@ mod tests {
                     );
                     ui.add_space(12.0);
                     header_bar_editor(ui, &th, &mut icons, &mut more, &mut order);
+                    let mut settings = Settings {
+                        text_bold: true,
+                        text_underline: true,
+                        ..Default::default()
+                    };
+                    let mut result = PageResult::default();
+                    card(ui, "Neue Textfelder", &th, &mut result, |c| {
+                        text_defaults_card(c, &mut settings, &th);
+                    });
                 });
             }));
         }
