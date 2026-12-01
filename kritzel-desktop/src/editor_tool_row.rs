@@ -246,8 +246,9 @@ impl Editor {
                 Row::Shape if fold >= 1 => COMPACT_W + BTN + sep + 78.0,
                 Row::Shape => 11.0 * BTN + 2.0 * sep + sep + 78.0,
                 Row::Lasso => 128.0 + BTN + sep + 144.0,
-                Row::Text => 256.0,
-                Row::Laser => 200.0,
+                // Exactly the buttons: the ends then follow the panel's round ends (`tile_corners`).
+                Row::Text => 240.0,
+                Row::Laser => 196.0,
             }
         };
         let fold = (0..=2u8).find(|f| width_at(*f) <= avail).unwrap_or(2);
@@ -1534,7 +1535,8 @@ impl Editor {
             Align2::LEFT_CENTER,
             "Aa",
             font(16.0, W::Semi),
-            argb(self.text_color),
+            // Readable on the tile also with dark text on the dark style.
+            Self::visible_pen_color(argb(self.text_color), th.surface),
         );
         p.text(
             pos2(r.left() + 44.0, cy),
@@ -2327,6 +2329,8 @@ mod tests {
                 Some(RowMenu::PaletteColor),
             ),
             ("text-modern", Tool::Text, None),
+            ("text-dunkel-modern", Tool::Text, None),
+            ("laser-dunkel-modern", Tool::Laser, None),
             // Narrow windows with the page bar open: the row folds instead of covering the side columns.
             ("stift-schmal", Tool::Pen("FOUNTAIN"), None),
             ("stift-eng", Tool::Pen("FOUNTAIN"), Some(RowMenu::PenKind)),
@@ -2362,7 +2366,12 @@ mod tests {
             }
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
-            crate::theme::Theme::LIGHT.apply(&ctx);
+            let theme = if name.contains("dunkel") {
+                crate::theme::Theme::DARK
+            } else {
+                crate::theme::Theme::LIGHT
+            };
+            theme.apply(&ctx);
             let mut icons = Icons::default();
             let mut output: Option<egui::FullOutput> = None;
             for i in 0..6 {
@@ -2387,7 +2396,7 @@ mod tests {
                 output = Some(ctx.run_ui(qa_render::input(w, 520.0, i), |ui| {
                     ed.editor_ui(
                         ui,
-                        &crate::theme::Theme::LIGHT,
+                        &theme,
                         &mut icons,
                         &crate::pen::PenFrame {
                             samples: vec![],
