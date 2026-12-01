@@ -1548,7 +1548,7 @@ Kritzel: Systemablage gelesen: {}	Kritzel: system clipboard read: {}
 Java-Helfer fehlt.	Java helper missing.
 Weitere Werkzeuge einklappen	Collapse more tools
 Weitere Werkzeuge ausklappen	Expand more tools
-Gespeicherte Stifte	Saved pens
+Lieblingsstifte	Favourite pens
 Bausteine (eigene Symbole)	Snippets (own symbols)
 Nur ausgeklappt anzeigen	Show only when expanded
 Bearbeiten …	Edit …
@@ -2225,7 +2225,7 @@ Lösungsheft vorne	Solution notebook in front
 Eigene Kopfzeile	Custom header bar
 Aus: die Standard-Kopfzeile. Ein: Werkzeuge ein- und ausblenden und ihre Reihenfolge ändern.	Off: the standard header bar. On: show or hide tools and change their order.
 Werkzeuge der Kopfzeile	Header bar tools
-Tippen: in der Leiste oder nur hinter dem Pfeil (grau). Ziehen: an eine andere Stelle. Was nicht in die Zeile passt, kommt von selbst hinter den Pfeil.	Tap: in the bar or only behind the arrow (grey). Drag: to another place. Whatever does not fit into the bar goes behind the arrow by itself.
+Tippen: ein- oder ausblenden; ausgeblendete Werkzeuge sind durchgestrichen und stehen nur hinter dem Pfeil. Ziehen: an eine andere Stelle. Was nicht in die Zeile passt, kommt von selbst hinter den Pfeil.	Tap: show or hide; hidden tools are struck through and only sit behind the arrow. Drag: to another place. Whatever does not fit into the bar goes behind the arrow by itself.
 Standard wiederherstellen	Restore default
 Die Leiste erscheint oben in der Mitte	The bar appears at the top center
 Die Leiste erscheint direkt über der Auswahl	The bar appears right above the selection
@@ -2234,3 +2234,8 @@ Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.	While 
 Finger	Finger
 Stiftart wählen	Choose pen kind
 Form wählen	Choose shape
+Titelleiste	Title bar
+Kritzel: Tabs und Fensterknöpfe in einer Leiste, passend zur App. System: zusätzlich die schlichte graue Titelleiste des Systems darüber. Nur nötig, wenn sich das Fenster sonst nicht richtig verschieben, vergrössern oder schliessen lässt.	Kritzel: tabs and window buttons in one bar that matches the app. System: in addition the plain grey title bar of the system above it. Only needed if the window cannot be moved, resized or closed properly otherwise.
+Kritzel-Titelleiste	Kritzel title bar
+Windows-Titelleiste	Windows title bar
+System-Titelleiste	System title bar

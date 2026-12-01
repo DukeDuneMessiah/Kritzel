@@ -106,10 +106,36 @@ pub(crate) fn tiles<T: PartialEq + Clone>(
     value: &mut T,
     options: &[(T, &str, Mock)],
 ) -> bool {
+    tiles_sized(ui, th, value, options, None)
+}
+
+/// Like [`tiles`], across the full width with pictures of the given height (wide, low mock-ups).
+pub(crate) fn tiles_wide<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    value: &mut T,
+    options: &[(T, &str, Mock)],
+    height: f32,
+) -> bool {
+    tiles_sized(ui, th, value, options, Some(height))
+}
+
+fn tiles_sized<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    value: &mut T,
+    options: &[(T, &str, Mock)],
+    height: Option<f32>,
+) -> bool {
     let n = options.len().max(1) as f32;
     let gap = 10.0;
-    let w = ((ui.available_width() - gap * (n - 1.0)) / n).clamp(96.0, 200.0);
-    let h = (w * 0.6).round();
+    let (w, h) = match height {
+        Some(h) => (((ui.available_width() - gap * (n - 1.0)) / n).max(96.0), h),
+        None => {
+            let w = ((ui.available_width() - gap * (n - 1.0)) / n).clamp(96.0, 200.0);
+            (w, (w * 0.6).round())
+        }
+    };
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
@@ -335,8 +361,10 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
             }
         }
         Mock::FrameOwn | Mock::FrameSystem => {
+            // Kritzel's own title bar (tabs and window buttons in one bar, in the app's colors) or the plain grey
+            // title bar of the system above it (user wish 2026-12-01: make the difference clear).
             let system = mock == Mock::FrameSystem;
-            p.rect_filled(inner, CornerRadius::same(8), th.bg);
+            p.rect_filled(inner, CornerRadius::same(6), th.bg);
             let mut top = inner.top();
             let glyphs = |p: &Painter, right: f32, cy: f32, c: Color32| {
                 let s = Stroke::new(1.3, c);
@@ -357,52 +385,57 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
                 );
             };
             if system {
-                // The system's own title bar above the app.
-                let title = Rect::from_min_size(inner.min, vec2(inner.width(), 14.0));
+                // Plain system bar: flat grey, app icon and title text, square buttons.
+                let title = Rect::from_min_size(inner.min, vec2(inner.width(), 16.0));
+                let grey = if th.dark {
+                    Color32::from_rgb(0x2B, 0x2B, 0x2B)
+                } else {
+                    Color32::from_rgb(0xE6, 0xE6, 0xE6)
+                };
+                let text = if th.dark {
+                    Color32::from_rgb(0xC8, 0xC8, 0xC8)
+                } else {
+                    Color32::from_rgb(0x30, 0x30, 0x30)
+                };
+                p.rect_filled(title, CornerRadius::ZERO, grey);
                 p.rect_filled(
-                    title,
-                    CornerRadius {
-                        nw: 8,
-                        ne: 8,
-                        sw: 0,
-                        se: 0,
-                    },
-                    if th.dark {
-                        Color32::from_rgb(0x10, 0x11, 0x14)
-                    } else {
-                        Color32::from_rgb(0xDC, 0xDE, 0xE3)
-                    },
+                    Rect::from_center_size(
+                        pos2(title.left() + 9.0, title.center().y),
+                        vec2(7.0, 7.0),
+                    ),
+                    CornerRadius::same(1),
+                    th.acc,
                 );
-                p.line_segment(
-                    [
-                        pos2(title.left() + 8.0, title.center().y),
-                        pos2(title.left() + 46.0, title.center().y),
-                    ],
-                    Stroke::new(2.0, th.muted),
+                p.text(
+                    pos2(title.left() + 18.0, title.center().y),
+                    Align2::LEFT_CENTER,
+                    "Kritzel",
+                    font(9.0, W::Regular),
+                    text,
                 );
-                glyphs(p, title.right() - 24.0, title.center().y, th.muted);
+                glyphs(p, title.right() - 4.0, title.center().y, text);
                 top = title.bottom();
             }
-            // The app's bar with the tabs; with its own window buttons only without the system frame.
+            // The app's bar with the tabs; with its own round window buttons only without the system frame.
             let bar = Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), top + 18.0));
             p.rect_filled(bar, CornerRadius::ZERO, th.toolbar);
             for k in 0..3 {
                 let tab = Rect::from_min_size(
-                    pos2(bar.left() + 6.0 + k as f32 * 34.0, bar.top() + 4.0),
-                    vec2(30.0, 11.0),
+                    pos2(bar.left() + 6.0 + k as f32 * 40.0, bar.top() + 4.0),
+                    vec2(36.0, 11.0),
                 );
                 p.rect_filled(
                     tab,
-                    CornerRadius::same(4),
+                    CornerRadius::same(5),
                     if k == 0 { th.accc } else { th.surface2 },
                 );
             }
             if !system {
-                glyphs(p, bar.right() - 24.0, bar.center().y, th.ink);
+                glyphs(p, bar.right() - 26.0, bar.center().y, th.ink);
             }
             let page = Rect::from_min_max(
-                pos2(inner.left() + inner.width() * 0.12, bar.bottom() + 6.0),
-                pos2(inner.right() - inner.width() * 0.12, inner.bottom() + 4.0),
+                pos2(inner.left() + inner.width() * 0.18, bar.bottom() + 5.0),
+                pos2(inner.right() - inner.width() * 0.18, inner.bottom() + 4.0),
             );
             p.rect_filled(page, CornerRadius::same(3), paper_sheet(th));
         }
@@ -410,7 +443,7 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
             // Three notebook cards: a portrait page, a landscape page, a long page.
             let format = mock == Mock::PreviewFormat;
             let w = (inner.width() - 16.0) / 3.0;
-            let ratios = [1.41_f32, 0.7, 2.2];
+            let ratios = [1.41_f32, 0.66, 2.2];
             for (k, ratio) in ratios.iter().enumerate() {
                 let h = if format {
                     (w * ratio).clamp(w * 0.45, w * 1.5)
@@ -424,6 +457,46 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
                 p.rect_filled(card, CornerRadius::same(5), th.surface2);
                 let sheet = card.shrink(4.0);
                 p.rect_filled(sheet, CornerRadius::same(2), paper_sheet(th));
+                if k == 1 {
+                    // A picture: sky, sun and hills; cut to the card in "same size".
+                    let pic = p.with_clip_rect(sheet);
+                    pic.rect_filled(
+                        sheet,
+                        CornerRadius::same(2),
+                        Color32::from_rgb(0x8E, 0xC5, 0xF0),
+                    );
+                    pic.circle_filled(
+                        sheet.left_top() + vec2(sheet.width() * 0.72, sheet.height() * 0.3),
+                        sheet.width() * 0.11,
+                        Color32::from_rgb(0xFF, 0xD3, 0x4D),
+                    );
+                    let ground = sheet.top() + sheet.height() * 0.62;
+                    pic.add(Shape::convex_polygon(
+                        vec![
+                            pos2(sheet.left() - 4.0, sheet.bottom()),
+                            pos2(
+                                sheet.left() + sheet.width() * 0.32,
+                                ground - sheet.height() * 0.28,
+                            ),
+                            pos2(sheet.left() + sheet.width() * 0.7, sheet.bottom()),
+                        ],
+                        Color32::from_rgb(0x4C, 0x9A, 0x5B),
+                        Stroke::NONE,
+                    ));
+                    pic.add(Shape::convex_polygon(
+                        vec![
+                            pos2(sheet.left() + sheet.width() * 0.35, sheet.bottom()),
+                            pos2(
+                                sheet.left() + sheet.width() * 0.72,
+                                ground - sheet.height() * 0.12,
+                            ),
+                            pos2(sheet.right() + 6.0, sheet.bottom()),
+                        ],
+                        Color32::from_rgb(0x37, 0x7D, 0x48),
+                        Stroke::NONE,
+                    ));
+                    continue;
+                }
                 // Writing on the page; in "same size" long pages are cut off.
                 let lines = (sheet.height() / 7.0) as usize;
                 for l in 0..lines.min(8) {

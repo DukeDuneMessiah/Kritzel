@@ -593,6 +593,9 @@ pub struct Editor {
     pub show_favs: bool,
     /// `show_favs` was toggled; `store_preferences` writes it into the settings.
     favs_changed: bool,
+    /// `show_pages` as last taken from the settings: any toggle (view menu, ribbon, page bar) that differs from it
+    /// is written back by `store_preferences`.
+    pages_synced: Option<bool>,
     /// Classic header bar: tools that only appear in the expanded part (setting `toolbarMore`).
     pub toolbar_more: Vec<String>,
     /// Own order of the header bar tools (setting `toolbarOrder`, empty = standard order).
@@ -1095,6 +1098,7 @@ impl Editor {
             sel_bar_size: vec2(360.0, 52.0),
             show_favs: true,
             favs_changed: false,
+            pages_synced: None,
             toolbar_more: vec![],
             toolbar_order: vec![],
             fav_hint_seen: false,
@@ -2820,7 +2824,7 @@ impl Editor {
             // und Halten" (draw and hold, 12) stay in the settings there and take no room in the toolbar.
             && (!cfg!(target_os = "android") || (id != 12 && id != 13 && id != 5))
             // Tablet: "PDF-Text markieren" (select PDF text) is dropped (a long finger press on PDF text selects it),
-            // as is the "Gespeicherte Stifte" (saved pens) button (the favorites bar stays visible).
+            // as is the "Lieblingsstifte" (favourite pens) button (the favorites bar stays visible).
             && (!cfg!(target_os = "android") || (id != 14 && id != 8))
     }
 

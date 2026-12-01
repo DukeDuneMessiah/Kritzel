@@ -4,8 +4,17 @@ use kritzel_core::{
     settings::Settings,
 };
 impl Editor {
+    /// Take the page sidebar choice from the settings when it changed there (another tab, the settings file).
+    pub fn sync_page_bar(&mut self, on: bool) {
+        if self.pages_synced != Some(on) {
+            self.show_pages = on;
+            self.pages_synced = Some(on);
+        }
+    }
+
     pub fn restore_preferences(&mut self, s: &Settings) {
         self.show_favs = s.show_favorites;
+        self.sync_page_bar(s.show_page_bar);
         let pen = pen_presets::pen_kind(&s.last_pen).unwrap_or("BALLPOINT");
         self.select_tool(Tool::Pen(pen));
         self.pen_color = s.last_ink_color() as u32;
@@ -169,6 +178,12 @@ impl Editor {
                 .map_or_else(|| s.text_font.clone(), |f| f.key().to_owned());
             changed = true;
         }
+        // Page sidebar: whichever button toggled it, the choice is kept for all tabs.
+        if self.pages_synced != Some(self.show_pages) {
+            s.show_page_bar = self.show_pages;
+            self.pages_synced = Some(self.show_pages);
+            changed = true;
+        }
         // Favorites column on or off (user report 2026-12-01: it came back on every tab and after menus).
         if std::mem::take(&mut self.favs_changed) {
             s.show_favorites = self.show_favs;
@@ -315,6 +330,28 @@ mod tests {
     fn editor() -> Editor {
         Editor::new(KritzelFile::new(serde_json::from_value(serde_json::json!({"id":"p","title":"Presets","pages":[{"id":"one","w":600,"h":800,"tpl":"BLANK"}]})).unwrap()),None)
     }
+    #[test]
+    fn hiding_the_page_sidebar_is_remembered_for_new_tabs() {
+        let mut settings = Settings::default();
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        assert!(ed.show_pages, "on by default");
+        // Closed by any button.
+        ed.show_pages = false;
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert!(!settings.show_page_bar);
+        // The next frame's sync does not open it again, a new tab starts closed.
+        ed.sync_page_bar(settings.show_page_bar);
+        assert!(!ed.show_pages);
+        assert!(
+            !ed.store_preferences(&mut settings).unwrap(),
+            "nothing new to store"
+        );
+        let mut next = editor();
+        next.restore_preferences(&settings);
+        assert!(!next.show_pages);
+    }
+
     #[test]
     fn hiding_the_favorites_column_is_remembered_for_new_tabs() {
         let mut settings = Settings::default();

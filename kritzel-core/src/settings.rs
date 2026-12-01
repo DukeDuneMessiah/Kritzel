@@ -166,6 +166,9 @@ pub struct Settings {
     /// Favorites column ("Gespeicherte Stifte") shown in the classic view; remembered across tabs and restarts.
     #[serde(rename = "showFavorites")]
     pub show_favorites: bool,
+    /// Page sidebar (page bar) shown; remembered across tabs and restarts (user wish 2026-12-01).
+    #[serde(rename = "showPageBar")]
+    pub show_page_bar: bool,
     /// Lasso as a rectangle instead of a free outline (tool row of the lasso).
     #[serde(rename = "lassoRect")]
     pub lasso_rect: bool,
@@ -466,6 +469,7 @@ impl Default for Settings {
             goodnotes_style: false,
             tool_bar: Default::default(),
             show_favorites: true,
+            show_page_bar: true,
             lasso_rect: false,
             select_handwriting: true,
             select_marker: true,

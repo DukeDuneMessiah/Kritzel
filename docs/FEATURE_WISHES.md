@@ -406,6 +406,10 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   moved to Schreiben und Radieren, with a new switch for the ink dot under the pen (`hoverDot`).
 - **Settings, writing**: the modes of the first bar's "Modi" button (shape on hold, math, schematic, magnet, grid on
   lines, only the pen draws) together in one card.
+- **"Lieblingsstifte"** (favourite pens) instead of "Gespeicherte Stifte" in the view menu. The page sidebar is
+  remembered across tabs like the favorites column (`showPageBar`), whichever button toggles it.
+- **Title bar tiles**: wide and low, "Kritzel-Titelleiste" against the plain grey "Windows-Titelleiste"; the notebook
+  preview tiles show a picture page that "same size" crops. Hidden header tools are greyed and struck through.
 - **Goodnotes row never covers the side columns**: it stays right of the favorites column and the page bar and folds
   when narrow: pens (marker: the mode text, shapes: the shape buttons) behind one button, then the colors.
 ## Corrections and limits from the feedback

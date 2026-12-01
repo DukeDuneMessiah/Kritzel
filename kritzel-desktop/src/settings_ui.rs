@@ -703,15 +703,10 @@ fn header_bar_editor(
                 color,
             );
             if !in_bar {
-                // Behind the arrow: a small arrow mark under the icon.
-                let y = r.bottom() - 5.0;
+                // Off (only behind the arrow): greyed out with a line through (user wish 2026-12-01).
                 p.line_segment(
-                    [pos2(center.x - 4.0, y - 2.0), pos2(center.x, y + 1.0)],
-                    Stroke::new(1.4, th.muted),
-                );
-                p.line_segment(
-                    [pos2(center.x, y + 1.0), pos2(center.x + 4.0, y - 2.0)],
-                    Stroke::new(1.4, th.muted),
+                    [center + vec2(-13.0, 13.0), center + vec2(13.0, -13.0)],
+                    Stroke::new(2.0, th.muted),
                 );
             }
         }
@@ -1274,18 +1269,24 @@ fn render_section(
                 }
                 // Android and the browser have no window frame.
                 if cfg!(any(windows, target_os = "linux")) {
+                    let system_bar = if cfg!(windows) {
+                        "Windows-Titelleiste"
+                    } else {
+                        "System-Titelleiste"
+                    };
                     c.stacked(
-                        "Fensterrahmen",
-                        Some("Systemrahmen: die Titelleiste des Systems über der eigenen Leiste mit den Tabs. Nur nötig, wenn das Fenster sich nicht richtig verschieben, vergrössern oder schliessen lässt."),
+                        "Titelleiste",
+                        Some("Kritzel: Tabs und Fensterknöpfe in einer Leiste, passend zur App. System: zusätzlich die schlichte graue Titelleiste des Systems darüber. Nur nötig, wenn sich das Fenster sonst nicht richtig verschieben, vergrössern oder schliessen lässt."),
                         |ui| {
-                            crate::settings_preview::tiles(
+                            crate::settings_preview::tiles_wide(
                                 ui,
                                 th,
                                 &mut s.system_frame,
                                 &[
-                                    (false, "Eigene Leiste", crate::settings_preview::Mock::FrameOwn),
-                                    (true, "Systemrahmen", crate::settings_preview::Mock::FrameSystem),
+                                    (false, "Kritzel-Titelleiste", crate::settings_preview::Mock::FrameOwn),
+                                    (true, system_bar, crate::settings_preview::Mock::FrameSystem),
                                 ],
+                                82.0,
                             );
                         },
                     );
@@ -1339,7 +1340,7 @@ fn render_section(
                     if custom {
                         c.stacked(
                             "Werkzeuge der Kopfzeile",
-                            Some("Tippen: in der Leiste oder nur hinter dem Pfeil (grau). Ziehen: an eine andere Stelle. Was nicht in die Zeile passt, kommt von selbst hinter den Pfeil."),
+                            Some("Tippen: ein- oder ausblenden; ausgeblendete Werkzeuge sind durchgestrichen und stehen nur hinter dem Pfeil. Ziehen: an eine andere Stelle. Was nicht in die Zeile passt, kommt von selbst hinter den Pfeil."),
                             |ui| {
                                 header_bar_editor(ui, th, icons, &mut s.toolbar_more, &mut s.toolbar_order);
                                 ui.add_space(8.0);
@@ -2658,14 +2659,15 @@ mod tests {
                 let mut order = vec!["text".to_string()];
                 ui.vertical(|ui| {
                     ui.set_width(700.0);
-                    crate::settings_preview::tiles(
+                    crate::settings_preview::tiles_wide(
                         ui,
                         &th,
                         &mut frame_sys,
                         &[
-                            (false, "Eigene Leiste", Mock::FrameOwn),
-                            (true, "Systemrahmen", Mock::FrameSystem),
+                            (false, "Kritzel-Titelleiste", Mock::FrameOwn),
+                            (true, "Windows-Titelleiste", Mock::FrameSystem),
                         ],
+                        82.0,
                     );
                     crate::settings_preview::tiles(
                         ui,

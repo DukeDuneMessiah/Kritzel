@@ -147,7 +147,7 @@ impl Editor {
                         icons,
                         th,
                         "m_star",
-                        "Gespeicherte Stifte",
+                        "Lieblingsstifte",
                         self.show_favs,
                     )
                     .clicked()
