@@ -124,7 +124,7 @@ Conflicts are resolved **per element**, not per file:
 
 ## 5. User interface
 
-- **Two views; the OneNote view is the default.** Header bar with pill tabs for notebooks and user-defined tab groups of the
+- **Two views; a new installation starts in the classic view** (existing settings keep their view). The OneNote view: header bar with pill tabs for notebooks and user-defined tab groups of the
   active storage location, the fixed subject folder switcher on the left, at the same height as the window buttons. Below it
   a ribbon with the sections Draw, Insert, Page, Learn (`notebook_tabs.rs`, `editor_ribbon.rs`, prototype in
   `docs/referenzen/Wunschlayout_Mocku_zum_testen/`). Every action has one unique place there; the available actions depend on

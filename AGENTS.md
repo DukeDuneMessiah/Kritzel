@@ -72,7 +72,7 @@ predictor, in the shared Rust core.
 **Device comparison:** Linux and Windows recordings go under `trainingsdaten/vergleich/{linux,windows}/` (local-only), workflow
 in the README there. They are not part of the training corpus.
 
-**Two views; the OneNote view is the default.** Header bar with pill tabs and a ribbon with the sections Draw, Insert, Page,
+**Two views; a new installation starts in the classic view** (existing settings keep their view). The OneNote view: header bar with pill tabs and a ribbon with the sections Draw, Insert, Page,
 Learn (`notebook_tabs.rs`, `editor_ribbon.rs`), and the classic view with floating bars. Wire every feature into **both**
 views, in the OneNote view logically in the matching ribbon section. Show what is still missing there greyed out.
 

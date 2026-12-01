@@ -421,6 +421,10 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   mixer to change or delete it; a chosen palette color shows "Farbpalette bearbeiten", which opens Settings › Farben.
 - **Modern row**: small gaps between the pen and shape tiles; tiles at the row's ends have corners that follow the
   round ends. The settings text card's size and color now take effect (the editor wrote its old values back).
+- **Laser**: strokes fade together; a new stroke while earlier ones are visible brings them back to full strength, so
+  a word or sketch of several strokes stays until it is done.
+- **First start in the classic view**: a machine without settings starts classic (not OneNote, not Goodnotes);
+  saved settings without `oneNoteLayout` keep the OneNote view they had.
 
 ## Corrections and limits from the feedback
 

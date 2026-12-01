@@ -277,6 +277,9 @@ pub struct Settings {
     pub tab_order: Vec<String>,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
+    /// OneNote view (header bar with pill tabs and ribbon) instead of the classic view. Off for a new installation, so
+    /// the first look is the plain classic view and every other style is one choice away (user decision 2026-12-01).
+    /// Settings saved before without this entry had the OneNote view as default and keep it (`Config::from_json`).
     #[serde(rename = "oneNoteLayout")]
     pub one_note_layout: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
@@ -512,7 +515,7 @@ impl Default for Settings {
             tab_order: Vec::new(),
             dark_mode: 0,
             // The OneNote view is the default on the desktop (project decision, 2026-11-07).
-            one_note_layout: true,
+            one_note_layout: false,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),

@@ -215,6 +215,13 @@ impl Config {
             .cloned()
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default();
+        // Existing users keep their view: settings from before without the entry had the OneNote view as the default.
+        // Only a machine without settings starts in the classic view (user decision 2026-12-01).
+        if v.get("settings")
+            .is_some_and(|s| s.get("oneNoteLayout").is_none())
+        {
+            settings.one_note_layout = true;
+        }
         if v.get("settings").and_then(|s| s.get("darkMode")).is_none() {
             settings.dark_mode = match v.get("theme").and_then(|t| t.as_str()) {
                 Some("light") => 1,

@@ -2743,6 +2743,22 @@ mod tests {
         assert_eq!(round.json()["future"], 17);
         assert_eq!(round.json()["settings"]["futureSetting"], true);
     }
+
+    #[test]
+    fn a_new_installation_starts_classic_but_existing_users_keep_their_view() {
+        // Never opened on this machine: the plain classic view (not OneNote, not Goodnotes).
+        let fresh = Config::from_json(serde_json::Value::Null).settings;
+        assert!(!fresh.one_note_layout && !fresh.goodnotes_style && !fresh.tool_row_modern);
+        // Saved settings without the entry had the OneNote view by default and keep it.
+        let old = Config::from_json(serde_json::json!({"settings":{"smoothing":2}})).settings;
+        assert!(old.one_note_layout);
+        // A saved choice stays as it is, also after a round trip.
+        for on in [false, true] {
+            let cfg = Config::from_json(serde_json::json!({"settings":{"oneNoteLayout":on}}));
+            assert_eq!(cfg.settings.one_note_layout, on);
+            assert_eq!(Config::from_json(cfg.json()).settings.one_note_layout, on);
+        }
+    }
     /// The new pictures of 2026-12-01 (window frame, notebook preview, stack, selection bar) and the header bar
     /// editor: `cargo test -p kritzel-desktop --lib general_pictures_snapshot -- --ignored`.
     #[cfg(not(target_arch = "wasm32"))]
