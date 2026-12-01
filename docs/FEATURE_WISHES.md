@@ -416,6 +416,12 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   B/I/U/S, alignment); the performance display moved to the end of Hilfe.
 - **Goodnotes row never covers the side columns**: it stays right of the favorites column and the page bar and folds
   when narrow: pens (marker: the mode text, shapes: the shape buttons) behind one button, then the colors.
+- **Own colors apart from the palette** (Goodnotes row): palette colors | own colors (`extraColors`, at most 8, core
+  `palette::add_extra_color`) | "+". "+" adds an own color without touching the palette; a chosen own color opens the
+  mixer to change or delete it; a chosen palette color shows "Farbpalette bearbeiten", which opens Settings › Farben.
+- **Modern row**: small gaps between the pen and shape tiles; tiles at the row's ends have corners that follow the
+  round ends. The settings text card's size and color now take effect (the editor wrote its old values back).
+
 ## Corrections and limits from the feedback
 
 - Early suggestions with horizontal pen scrolling or restoring old shape styles are obsolete.

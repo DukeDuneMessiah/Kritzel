@@ -52,6 +52,17 @@ impl Editor {
     }
     pub fn sync_favorites(&mut self, s: &Settings) {
         self.fav_hint_seen |= s.fav_hint_seen;
+        // Own colors of the tool row (a few numbers, compared every frame).
+        if !self.extra_colors_changed
+            && (self.extra_colors.len() != s.extra_colors.len()
+                || self
+                    .extra_colors
+                    .iter()
+                    .zip(&s.extra_colors)
+                    .any(|(a, b)| *a != *b as u32))
+        {
+            self.extra_colors = s.extra_colors.iter().map(|c| *c as u32).collect();
+        }
         // Rebuild only on changes (runs every frame).
         if self.palette_index != s.palette_index
             || self.custom_palette != s.custom_colors
@@ -203,6 +214,10 @@ impl Editor {
             s.text_font = self
                 .text_font
                 .map_or_else(|| s.text_font.clone(), |f| f.key().to_owned());
+            changed = true;
+        }
+        if std::mem::take(&mut self.extra_colors_changed) {
+            s.extra_colors = self.extra_colors.iter().map(|c| *c as i32 as i64).collect();
             changed = true;
         }
         // Page sidebar: whichever button toggled it, the choice is kept for all tabs.
@@ -377,6 +392,29 @@ mod tests {
         let mut next = editor();
         next.restore_preferences(&settings);
         assert!(!next.show_pages);
+    }
+
+    #[test]
+    fn own_pen_colors_are_saved_apart_from_the_palette() {
+        let mut settings = Settings::default();
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        let palette_before = (settings.palette_index, settings.custom_palettes.clone());
+        ed.extra_colors = vec![0xFF12_3456];
+        ed.extra_colors_changed = true;
+        // The frame's sync runs before the write-back and must not take the old (empty) list.
+        ed.sync_favorites(&settings);
+        assert_eq!(ed.extra_colors, vec![0xFF12_3456]);
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert_eq!(settings.extra_colors, vec![0xFF12_3456_u32 as i32 as i64]);
+        assert_eq!(
+            (settings.palette_index, settings.custom_palettes.clone()),
+            palette_before
+        );
+        // A new tab gets them from the settings.
+        let mut next = editor();
+        next.restore_preferences(&settings);
+        assert_eq!(next.extra_colors, vec![0xFF12_3456]);
     }
 
     #[test]

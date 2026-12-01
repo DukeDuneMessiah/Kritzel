@@ -78,6 +78,38 @@ pub const MAX_COLORS: usize = 16;
 pub const MAX_PALETTES: usize = 24;
 /// Name of the first custom palette, as the legacy Android app calls it.
 pub const FIRST_CUSTOM_NAME: &str = "Eigene";
+/// At most this many own pen colors beside the palette in the tool row (setting `extraColors`).
+pub const MAX_EXTRA_COLORS: usize = 8;
+
+/// Own pen colors beside the palette (tool row "+", user wish 2026-12-01): adds `color` (opaque) at the end. A color
+/// already in the list or in `palette` is not doubled; beyond [`MAX_EXTRA_COLORS`] the oldest goes.
+pub fn add_extra_color(extra: &[u32], palette: &[u32], color: u32) -> Vec<u32> {
+    let color = color | 0xFF00_0000;
+    let mut out = extra.to_vec();
+    if out.iter().chain(palette).any(|c| c | 0xFF00_0000 == color) {
+        return out;
+    }
+    out.push(color);
+    if out.len() > MAX_EXTRA_COLORS {
+        out.drain(..out.len() - MAX_EXTRA_COLORS);
+    }
+    out
+}
+
+/// Changes the own color at `index`; if it now equals another one, the two become one.
+pub fn replace_extra_color(extra: &[u32], index: usize, color: u32) -> Vec<u32> {
+    let mut out = extra.to_vec();
+    if let Some(c) = out.get_mut(index) {
+        *c = color | 0xFF00_0000;
+    }
+    let mut seen = Vec::with_capacity(out.len());
+    out.retain(|c| {
+        let new = !seen.contains(c);
+        seen.push(*c);
+        new
+    });
+    out
+}
 
 /// Custom palette with a name. Colors as signed ARGB like `customColors` (Android `Int`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -649,6 +681,30 @@ pub fn command_json(settings_json: &str, request_json: &str) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn own_colors_stay_apart_from_the_palette_without_doubles() {
+        let palette = [0xFF00_0000, 0xFFFF_0000];
+        // A palette color is not added again (it is chosen there).
+        assert!(add_extra_color(&[], &palette, 0x00FF_0000).is_empty());
+        let one = add_extra_color(&[], &palette, 0x0012_3456);
+        assert_eq!(one, vec![0xFF12_3456]);
+        assert_eq!(add_extra_color(&one, &palette, 0xFF12_3456), one);
+        // Full: the oldest goes.
+        let mut list = vec![];
+        for i in 0..MAX_EXTRA_COLORS as u32 + 2 {
+            list = add_extra_color(&list, &palette, 0xFF00_1000 + i);
+        }
+        assert_eq!(list.len(), MAX_EXTRA_COLORS);
+        assert_eq!(list[0], 0xFF00_1002);
+        // Changing a color into another one merges them.
+        let two = vec![0xFF00_0001, 0xFF00_0002];
+        assert_eq!(
+            replace_extra_color(&two, 1, 0xFF00_0003),
+            vec![0xFF00_0001, 0xFF00_0003]
+        );
+        assert_eq!(replace_extra_color(&two, 1, 0x0000_0001), vec![0xFF00_0001]);
+    }
+
     #[test]
     fn android_palette_names_colors_and_negative_index_match() {
         let mut s = Settings {

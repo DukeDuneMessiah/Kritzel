@@ -1952,6 +1952,11 @@ impl eframe::App for App {
             match act {
                 Some(EdAction::Back) => back = true,
                 Some(EdAction::Settings) => self.settings_open = true,
+                Some(EdAction::EditPalette) => {
+                    // Straight to "Farben" (index in `settings_ui::SECTIONS`).
+                    self.settings_section = 4;
+                    self.settings_open = true;
+                }
                 Some(EdAction::Split) => {
                     let docs = self.lib.split_candidates(&ed.file.meta.id);
                     let (root, label, data) = split_places(&self.cfg);

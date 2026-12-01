@@ -297,6 +297,8 @@ impl PageEdit {
 pub enum EdAction {
     Back,
     Settings,
+    /// "Farbpalette bearbeiten" at a palette color of the tool row: the settings on the colors page.
+    EditPalette,
     Split,
     /// Show the files of the subject folder on the right, to open a PDF alongside.
     SplitPdf,
@@ -617,6 +619,11 @@ pub struct Editor {
     row_menu_anchor: Pos2,
     row_menu_rect: Option<Rect>,
     row_mixer: Option<crate::color_picker::ColorPicker>,
+    /// The mixer changes this own color (`None`: adds a new one with "+").
+    row_color_edit: Option<usize>,
+    /// Own pen colors beside the palette (setting `extraColors`); `extra_colors_changed` writes them back.
+    pub(super) extra_colors: Vec<u32>,
+    extra_colors_changed: bool,
     tool_row_rect: Option<Rect>,
     /// Right edge of the side columns (favorites, page bar): the tool row stays right of it.
     row_left: f32,
@@ -1111,6 +1118,9 @@ impl Editor {
             row_menu_anchor: Pos2::ZERO,
             row_menu_rect: None,
             row_mixer: None,
+            row_color_edit: None,
+            extra_colors: Vec::new(),
+            extra_colors_changed: false,
             tool_row_rect: None,
             row_left: 0.0,
             row_fold: 0,

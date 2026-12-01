@@ -31,8 +31,10 @@ const PANEL_RADIUS: f32 = 24.0;
 pub(super) enum RowMenu {
     /// Width (and stroke type) of the chosen preset.
     Slot,
-    /// New color (mixer), anchored at the chosen color or "+".
+    /// Own color (mixer): a new one from "+" or the chosen own color to change or delete.
     Color,
+    /// Chosen palette color: palette colors are changed in the settings ("Farbpalette bearbeiten").
+    PaletteColor,
     /// Eraser mode: whole stroke or pixel.
     EraserMode,
     /// Eraser filter, auto-deselect, clear page.
@@ -221,7 +223,9 @@ impl Editor {
         let th = &row_theme;
         // Width of the row from its parts (drawn centered).
         let sep = 17.0;
-        let colors = self.palette.len() as f32 + 1.0;
+        // Palette, a line, the own colors and "+".
+        let colors = (self.palette.len() + self.extra_colors.len()) as f32 + 1.0;
+        let colors_w = colors * 34.0 + sep;
         // Space right of the side columns (favorites, page bar); the row never reaches over them. When it gets
         // narrow, parts fold behind buttons (user wish 2026-12-01): first the pens (marker: the mode text), then
         // the colors.
@@ -234,7 +238,7 @@ impl Editor {
                 ROW_PENS.len() as f32 * BTN
             };
             let mode = if fold >= 1 { COMPACT_W } else { 172.0 };
-            let palette = if fold >= 2 { COMPACT_W } else { colors * 34.0 };
+            let palette = if fold >= 2 { COMPACT_W } else { colors_w };
             16.0 + match row {
                 Row::Pen => pens + sep + 3.0 * 46.0 + sep + palette,
                 Row::Marker => mode + sep + 3.0 * 46.0 + sep + palette,
@@ -596,8 +600,19 @@ impl Editor {
         } | 0xFF00_0000;
         let group = x + self.palette.len() as f32 * 17.0;
         self.row_label(group, crate::i18n::t("Farbe").to_string());
-        for index in 0..self.palette.len() {
-            let c = self.palette[index];
+        // The palette's colors first, then after a line the own ones (user wish 2026-12-01): a palette color is
+        // changed in the palette, an own one right here.
+        let palette = self.palette.len();
+        let colors: Vec<u32> = self
+            .palette
+            .iter()
+            .chain(&self.extra_colors)
+            .copied()
+            .collect();
+        for (index, c) in colors.into_iter().enumerate() {
+            if index == palette {
+                x = row_separator(p, th, x, cy);
+            }
             let ctr = pos2(x + 17.0, cy);
             let resp = ui.interact(
                 Rect::from_center_size(ctr, vec2(32.0, BTN)),
@@ -609,19 +624,28 @@ impl Editor {
             p.circle_stroke(ctr, 12.0, Stroke::new(0.5, th.line2));
             if on {
                 p.circle_stroke(ctr, 15.5, Stroke::new(2.5, th.acc));
-                // Chosen color: a chevron, tapping it again mixes a new color (like Goodnotes).
+                // Chosen color: a chevron, tapping it again opens its menu (like Goodnotes).
                 icons.paint(p, ctr, 14.0, "a_arrowDropDown", contrast_ink(c));
             } else if resp.hovered() {
                 p.circle_stroke(ctr, 14.5, Stroke::new(1.5, th.line2));
             }
             if resp.clicked() {
-                if on {
-                    self.open_row_color(c, ctr);
-                } else {
+                if !on {
                     self.set_row_color(row, c);
+                } else if index < palette {
+                    self.row_menu = match self.row_menu {
+                        Some(RowMenu::PaletteColor) => None,
+                        _ => Some(RowMenu::PaletteColor),
+                    };
+                    self.row_menu_anchor = ctr + vec2(0.0, 20.0);
+                } else {
+                    self.open_row_color(c, ctr, Some(index - palette));
                 }
             }
             x += 34.0;
+        }
+        if self.extra_colors.is_empty() {
+            x = row_separator(p, th, x, cy);
         }
         let plus = pos2(x + 17.0, cy);
         let resp = ui
@@ -630,7 +654,7 @@ impl Editor {
                 egui::Id::unique("row_color_plus"),
                 Sense::click(),
             )
-            .on_hover_text(crate::i18n::t("Eigene Farbe mischen (mit Hex-Wert)"));
+            .on_hover_text(crate::i18n::t("Eigene Farbe hinzufügen (mit Hex-Wert)"));
         p.circle_stroke(
             plus,
             12.0,
@@ -638,7 +662,7 @@ impl Editor {
         );
         icons.paint(p, plus, 16.0, "m_add", th.ink);
         if resp.clicked() {
-            self.open_row_color(current, plus);
+            self.open_row_color(current, plus, None);
         }
     }
 
@@ -650,11 +674,12 @@ impl Editor {
         }
     }
 
-    fn open_row_color(&mut self, color: u32, at: Pos2) {
+    fn open_row_color(&mut self, color: u32, at: Pos2, edit: Option<usize>) {
         self.row_menu = match self.row_menu {
-            Some(RowMenu::Color) => None,
+            Some(RowMenu::Color) if self.row_color_edit == edit => None,
             _ => Some(RowMenu::Color),
         };
+        self.row_color_edit = edit;
         self.row_mixer = Some(crate::color_picker::ColorPicker::new(color));
         self.row_menu_anchor = at + vec2(0.0, 20.0);
     }
@@ -792,6 +817,7 @@ impl Editor {
                 frame.show(ui, |ui| match menu {
                     RowMenu::Slot => self.slot_menu(ui, th, row),
                     RowMenu::Color => self.color_menu(ui, th, row),
+                    RowMenu::PaletteColor => self.palette_color_menu(ui, th),
                     RowMenu::EraserMode => self.eraser_mode_menu(ui, th, icons),
                     RowMenu::EraserAdvanced => self.eraser_advanced_menu(ui, th, icons),
                     RowMenu::ShapeStyle => self.shape_style_menu(ui, th, icons),
@@ -826,8 +852,9 @@ impl Editor {
                         }
                     }
                     RowMenu::Palette => {
-                        let n = self.palette.len() as f32 + 1.0;
-                        let (r, _) = ui.allocate_exact_size(vec2(n * 34.0, BTN), Sense::hover());
+                        let n = (self.palette.len() + self.extra_colors.len()) as f32 + 1.0;
+                        let (r, _) =
+                            ui.allocate_exact_size(vec2(n * 34.0 + 17.0, BTN), Sense::hover());
                         let p = ui.painter().clone();
                         let before = (self.pen_color, self.hl_color);
                         self.row_colors(ui, &p, th, icons, row, r.left(), r.center().y);
@@ -945,21 +972,81 @@ impl Editor {
         picker.ui_on(ui, th, th.surface);
         let color = picker.color();
         ui.add_space(8.0);
-        let mut take = false;
+        let edit = self.row_color_edit.filter(|i| *i < self.extra_colors.len());
+        let (mut take, mut delete) = (false, false);
         ui.horizontal(|ui| {
+            let label = if edit.is_some() {
+                "Übernehmen"
+            } else {
+                "Hinzufügen"
+            };
             let primary = egui::Button::new(
-                egui::RichText::new(crate::i18n::t("Verwenden und merken"))
+                egui::RichText::new(crate::i18n::t(label))
                     .color(th.onacc)
                     .strong(),
             )
             .fill(th.acc);
             take = ui.add(primary).clicked();
+            if edit.is_some() {
+                delete = ui
+                    .button(crate::i18n::t("Löschen"))
+                    .on_hover_text(crate::i18n::t("Diese eigene Farbe entfernen"))
+                    .clicked();
+            }
         });
+        // Own colors only: the palette stays as it is (user wish 2026-12-01).
         if take {
-            self.set_row_color(row, color);
-            self.add_mixed_color(color);
+            self.extra_colors = match edit {
+                Some(i) => kritzel_core::palette::replace_extra_color(&self.extra_colors, i, color),
+                None => {
+                    kritzel_core::palette::add_extra_color(&self.extra_colors, &self.palette, color)
+                }
+            };
+            self.extra_colors_changed = true;
+            self.set_row_color(row, color | 0xFF00_0000);
+        } else if let (true, Some(i)) = (delete, edit) {
+            self.extra_colors.remove(i);
+            self.extra_colors_changed = true;
+        }
+        if take || delete {
             self.row_menu = None;
             self.row_mixer = None;
+            self.row_color_edit = None;
+        }
+    }
+
+    /// Chosen palette color: no mixer, the palette is changed in the settings (user wish 2026-12-01).
+    fn palette_color_menu(&mut self, ui: &mut Ui, th: &Theme) {
+        ui.set_width(250.0);
+        let name = self
+            .palette_choices
+            .iter()
+            .find(|(i, ..)| *i == self.palette_index)
+            .map(|(_, name, _)| crate::i18n::tx(name))
+            .unwrap_or_default();
+        ui.label(
+            egui::RichText::new(format!("{} «{name}»", crate::i18n::t("Farbe der Palette")))
+                .font(font(14.0, W::Semi))
+                .color(th.ink),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(crate::i18n::t(
+                "Eigene Farben fügst du mit + rechts hinzu. Die Farben der Palette änderst du in den Einstellungen.",
+            ))
+            .font(font(12.5, W::Regular))
+            .color(th.muted),
+        );
+        ui.add_space(8.0);
+        let edit = egui::Button::new(
+            egui::RichText::new(crate::i18n::t("Farbpalette bearbeiten"))
+                .color(th.onacc)
+                .strong(),
+        )
+        .fill(th.acc);
+        if ui.add(edit).clicked() {
+            self.pending_action = Some(EdAction::EditPalette);
+            self.row_menu = None;
         }
     }
 
@@ -1804,8 +1891,18 @@ impl Editor {
         );
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            for index in 0..self.palette.len() {
-                let c = self.palette[index];
+            // Palette, a line, the own colors (as in the row).
+            let palette = self.palette.len();
+            let colors: Vec<u32> = self
+                .palette
+                .iter()
+                .chain(&self.extra_colors)
+                .copied()
+                .collect();
+            for (index, c) in colors.into_iter().enumerate() {
+                if index == palette {
+                    ui.separator();
+                }
                 let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
                 ui.painter().circle_filled(r.center(), 11.0, argb(c));
                 if (self.pen_color | 0xFF00_0000) == (c | 0xFF00_0000) {
@@ -1821,11 +1918,11 @@ impl Editor {
                 .circle_stroke(r.center(), 11.0, Stroke::new(1.2, th.line2));
             icons.paint(ui.painter(), r.center(), 15.0, "m_add", th.ink);
             if resp
-                .on_hover_text(crate::i18n::t("Eigene Farbe mischen (mit Hex-Wert)"))
+                .on_hover_text(crate::i18n::t("Eigene Farbe hinzufügen (mit Hex-Wert)"))
                 .clicked()
             {
                 let color = self.pen_color;
-                self.open_row_color(color, self.row_menu_anchor);
+                self.open_row_color(color, self.row_menu_anchor, None);
             }
         });
     }
@@ -2223,6 +2320,12 @@ mod tests {
             ),
             ("laser", Tool::Laser, None),
             ("formen-modern", Tool::Shape, None),
+            ("stift-eigene-modern", Tool::Pen("FOUNTAIN"), None),
+            (
+                "palettenfarbe",
+                Tool::Pen("FOUNTAIN"),
+                Some(RowMenu::PaletteColor),
+            ),
             ("text-modern", Tool::Text, None),
             // Narrow windows with the page bar open: the row folds instead of covering the side columns.
             ("stift-schmal", Tool::Pen("FOUNTAIN"), None),
@@ -2253,6 +2356,10 @@ mod tests {
                 ed.toggle_cover_tool();
             }
             ed.shape_menu = name == "formen-mathe";
+            if name.contains("eigene") {
+                ed.extra_colors = vec![0xFF8A_5A2B, 0xFF2E_8B57];
+                ed.pen_color = 0xFF2E_8B57;
+            }
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
             crate::theme::Theme::LIGHT.apply(&ctx);
