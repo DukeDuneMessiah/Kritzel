@@ -111,6 +111,33 @@ impl Editor {
         if before.last_eraser_pixel != after.last_eraser_pixel {
             self.eraser_pixel = after.last_eraser_pixel;
         }
+        // Text defaults from the settings page ("Neue Textfelder"): into the editor, otherwise `store_preferences`
+        // writes the editor's old size and color straight back (user report 2026-12-01: size and color not clickable).
+        if before.text_size != after.text_size
+            && after.text_size.is_finite()
+            && after.text_size > 0.0
+        {
+            self.text_size = after.text_size;
+        }
+        if before.text_color != after.text_color {
+            self.text_color = after.text_color as u32;
+        }
+        if before.text_bold != after.text_bold
+            || before.text_italic != after.text_italic
+            || before.text_underline != after.text_underline
+            || before.text_strike != after.text_strike
+            || before.text_align != after.text_align
+        {
+            self.text_bold = after.text_bold;
+            self.text_italic = after.text_italic;
+            self.text_underline = after.text_underline;
+            self.text_strike = after.text_strike;
+            self.text_align = match after.text_align.as_str() {
+                "center" => kritzel_core::text::format::Align::Center,
+                "right" => kritzel_core::text::format::Align::Right,
+                _ => kritzel_core::text::format::Align::Left,
+            };
+        }
         self.sync_favorites(after);
         if let Some(right) = &mut self.split.editor {
             right.apply_settings_options(before, after);
@@ -494,5 +521,24 @@ mod preference_update_tests {
         assert!(!ed.store_preferences(&mut after).unwrap());
         assert!(!ed.dirty);
         assert!(ed.undo.is_empty());
+    }
+
+    #[test]
+    fn text_defaults_from_the_settings_page_are_not_overwritten_by_the_editor() {
+        let mut ed=Editor::new(KritzelFile::new(serde_json::from_value(serde_json::json!({"id":"p","title":"p","pages":[{"id":"p","w":600,"h":800,"tpl":"BLANK"}]})).unwrap()),None);
+        let before = Settings::default();
+        ed.restore_preferences(&before);
+        let mut after = before.clone();
+        after.text_size = before.text_size + 3.0;
+        after.text_color = 0xff00_8800_u32 as i32 as i64;
+        after.text_underline = true;
+        after.text_align = "center".into();
+        ed.apply_settings_options(&before, &after);
+        // The next frame's write-back keeps the settings page's choice.
+        assert!(!ed.store_preferences(&mut after).unwrap());
+        assert_eq!(after.text_size, before.text_size + 3.0);
+        assert_eq!(after.text_color, 0xff00_8800_u32 as i32 as i64);
+        assert!(ed.text_underline);
+        assert_eq!(ed.text_align, kritzel_core::text::format::Align::Center);
     }
 }
