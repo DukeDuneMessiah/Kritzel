@@ -36,7 +36,11 @@ impl Editor {
         }
         if let Some(result) = self
             .shape_hold
-            .tick(now, self.live.as_deref().unwrap_or_default())
+            .tick_at_zoom(
+                now,
+                self.live.as_deref().unwrap_or_default(),
+                self.zoom as f64,
+            )
         {
             // In math mode the math check comes before shape recognition (otherwise a fraction bar would become a line
             // and a root straight lines). Only the math signs (integral, sum, root) are still created by holding.

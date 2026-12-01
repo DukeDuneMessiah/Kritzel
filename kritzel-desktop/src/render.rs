@@ -813,7 +813,82 @@ pub fn element_thumb(
     }
 }
 
+/// A polyline between two corners with its cumulative lengths.
+struct Piece {
+    pts: Vec<Pos2>,
+    cum: Vec<f32>,
+    len: f32,
+}
+
+impl Piece {
+    fn new(pts: &[Pos2]) -> Self {
+        let mut cum = vec![0.0];
+        for pair in pts.windows(2) {
+            cum.push(cum.last().copied().unwrap_or(0.0) + (pair[1] - pair[0]).length());
+        }
+        let len = cum.last().copied().unwrap_or(0.0);
+        Piece {
+            pts: pts.to_vec(),
+            cum,
+            len,
+        }
+    }
+
+    /// The part of the polyline between the distances `a` and `b`.
+    fn sub(&self, a: f32, b: f32) -> Vec<Pos2> {
+        let at = |d: f32| {
+            let i = self
+                .cum
+                .partition_point(|c| *c <= d)
+                .saturating_sub(1)
+                .min(self.pts.len() - 2);
+            let t = ((d - self.cum[i]) / (self.cum[i + 1] - self.cum[i])).clamp(0.0, 1.0);
+            (i, self.pts[i] + (self.pts[i + 1] - self.pts[i]) * t)
+        };
+        let (ia, pa) = at(a.clamp(0.0, self.len));
+        let (ib, pb) = at(b.clamp(0.0, self.len));
+        let mut v = vec![pa];
+        v.extend((ia + 1..=ib).map(|i| self.pts[i]));
+        v.push(pb);
+        v
+    }
+}
+
+/// Turn at `b` coming from `a` and going to `c` sharper than about 35°?
+fn is_corner(a: Pos2, b: Pos2, c: Pos2) -> bool {
+    let (u, v) = ((b - a).normalized(), (c - b).normalized());
+    u.dot(v) < 0.82
+}
+
+/// Lay marks of the lengths `marks` (cycled) with the gap `gap` between them as `gap mark gap … mark gap` into `room`:
+/// as many as fit best, the whole pattern stretched to end exactly at both ends. Returns (start, end) pairs.
+fn fit_between(room: f32, marks: &[f32], gap: f32) -> Vec<(f32, f32)> {
+    let mut best = (0usize, gap);
+    let mut total = gap;
+    let mut k = 0usize;
+    while total < room * 1.5 + gap && k < 20_000 {
+        k += 1;
+        total += marks[(k - 1) % marks.len()] + gap;
+        if (total - room).abs() < (best.1 - room).abs() {
+            best = (k, total);
+        }
+    }
+    let scale = room / best.1;
+    let mut at = gap * scale;
+    (0..best.0)
+        .map(|i| {
+            let len = marks[i % marks.len()] * scale;
+            let span = (at, at + len);
+            at += len + gap * scale;
+            span
+        })
+        .collect()
+}
+
 /// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
+///
+/// The pattern is fitted to the outline: every straight side starts and ends with a mark that wraps around the corner
+/// (a rectangle gets a closed L at each corner, not a gap), and the gaps are stretched evenly so no side ends in a stub.
 fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
     if kind == 0 || points.len() < 2 {
         return vec![Shape::line(points, stroke)];
@@ -822,14 +897,234 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         .iter()
         .map(|v| (v * zoom).max(0.5))
         .collect();
-    // Dots as short dashes at stroke width (egui has no round caps here).
-    let dot = stroke.width.max(1.0);
-    let (dashes, gaps): (Vec<f32>, Vec<f32>) = match kind {
-        1 => (vec![pattern[0]], vec![pattern[1]]),
-        2 => (vec![dot], vec![pattern[1]]),
-        _ => (vec![pattern[0], dot], vec![pattern[1], pattern[3]]),
+    // Dots are marks of length 0, drawn as round discs of the stroke width (not as short square dashes).
+    let (marks, gap): (Vec<f32>, f32) = match kind {
+        1 => (vec![pattern[0]], pattern[1]),
+        2 => (vec![0.0], pattern[1]),
+        _ => (vec![pattern[0], 0.0], pattern[1]),
     };
-    Shape::dashed_line_with_offset(&points, stroke, &dashes, &gaps, 0.0)
+    let mut pts: Vec<Pos2> = Vec::with_capacity(points.len());
+    for p in &points {
+        if pts.last().is_none_or(|q| q.distance(*p) > 1e-3) {
+            pts.push(*p);
+        }
+    }
+    if pts.len() < 2 {
+        return vec![Shape::line(points, stroke)];
+    }
+    let radius = (stroke.width / 2.0).max(0.5);
+    let line = |v: Vec<Pos2>| {
+        let length: f32 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+        if length < 1e-3 {
+            Shape::circle_filled(v[0], radius, stroke.color)
+        } else {
+            Shape::line(v, stroke)
+        }
+    };
+    let mut n = pts.len();
+    let closed = n > 2 && pts[0].distance(pts[n - 1]) < 1e-3;
+    let corner = |pts: &[Pos2], i: usize| is_corner(pts[i - 1], pts[i], pts[i + 1]);
+    let mut start_is_corner = false;
+    if closed {
+        start_is_corner = is_corner(pts[n - 2], pts[0], pts[1]);
+        if !start_is_corner && let Some(c) = (1..n - 1).find(|i| corner(&pts, *i)) {
+            // Begin at a corner, so the wrap-around is a corner like the others.
+            let mut rotated: Vec<Pos2> = pts[c..n - 1].to_vec();
+            rotated.extend_from_slice(&pts[..=c]);
+            pts = rotated;
+            n = pts.len();
+            start_is_corner = true;
+        }
+    }
+    let mut out = Vec::new();
+    // Smooth closed outline (ellipse): marks around the loop, no corner at all.
+    if closed && !start_is_corner {
+        let piece = Piece::new(&pts);
+        let mut best = (2 * marks.len(), 0.0f32);
+        let mut total = 0.0;
+        let step = marks.len();
+        let mut k = 0usize;
+        while total < piece.len * 1.5 + gap && k < 20_000 {
+            for i in 0..step {
+                total += marks[(k + i) % marks.len()] + gap;
+            }
+            k += step;
+            // At least two marks, so a small ring never becomes one arc with one gap.
+            if k >= 2 * step
+                && (best.1 == 0.0 || (total - piece.len).abs() < (best.1 - piece.len).abs())
+            {
+                best = (k, total);
+            }
+        }
+        let scale = piece.len / best.1.max(1e-3);
+        let mut at = 0.0;
+        for i in 0..best.0 {
+            let len = marks[i % marks.len()] * scale;
+            out.push(line(piece.sub(at, at + len)));
+            at += (marks[i % marks.len()] + gap) * scale;
+        }
+        return out;
+    }
+    let mut cuts = vec![0usize];
+    cuts.extend((1..n - 1).filter(|i| corner(&pts, *i)));
+    cuts.push(n - 1);
+    let pieces: Vec<Piece> = cuts
+        .windows(2)
+        .map(|w| Piece::new(&pts[w[0]..=w[1]]))
+        .collect();
+    // Half a mark on each side of a corner; a free end of an open outline starts with a whole mark.
+    let half = marks[0] / 2.0;
+    let mut head: Vec<f32> = pieces
+        .iter()
+        .enumerate()
+        .map(|(j, p)| {
+            let h = if closed || j > 0 { half } else { marks[0] };
+            h.min(p.len / 2.0)
+        })
+        .collect();
+    let mut tail: Vec<f32> = pieces
+        .iter()
+        .enumerate()
+        .map(|(j, p)| {
+            let h = if j + 1 < pieces.len() || closed {
+                half
+            } else {
+                marks[0]
+            };
+            h.min(p.len / 2.0)
+        })
+        .collect();
+    // A short side must still show a gap: the end marks give way instead of closing it up to a solid line.
+    let min_gap = gap * 0.6;
+    for (j, piece) in pieces.iter().enumerate() {
+        if piece.len - head[j] - tail[j] < min_gap {
+            let room = (piece.len - min_gap) / 2.0;
+            if room >= stroke.width * 0.75 {
+                head[j] = head[j].min(room);
+                tail[j] = tail[j].min(room);
+            }
+        }
+    }
+    for (j, piece) in pieces.iter().enumerate() {
+        let (a, b) = (head[j], piece.len - tail[j]);
+        for (from, to) in fit_between(b - a, &marks, gap) {
+            out.push(line(piece.sub(a + from, a + to)));
+        }
+        // The mark at the end of this piece: around the corner with the next one, or alone at a free end.
+        let next = (j + 1 < pieces.len()).then_some(j + 1).or(closed.then_some(0));
+        let mut cap = piece.sub(piece.len - tail[j], piece.len);
+        if let Some(q) = next {
+            cap.extend(pieces[q].sub(0.0, head[q]).into_iter().skip(1));
+        }
+        out.push(line(cap));
+        if j == 0 && !closed {
+            out.push(line(piece.sub(0.0, head[0])));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod dash_fit_tests {
+    use super::*;
+
+    fn points_of(shapes: &[Shape]) -> Vec<Vec<Pos2>> {
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Path(p) => Some(p.points.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_dashed_rectangle_has_a_closed_mark_around_every_corner() {
+        let (a, b, c, d) = (
+            Pos2::new(0.0, 0.0),
+            Pos2::new(200.0, 0.0),
+            Pos2::new(200.0, 120.0),
+            Pos2::new(0.0, 120.0),
+        );
+        let shapes = stroke_lines(vec![a, b, c, d, a], Stroke::new(2.0, Color32::BLACK), 1, 2.0, 1.0);
+        let lines = points_of(&shapes);
+        for corner in [a, b, c, d] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.len() >= 3 && l.iter().any(|p| p.distance(corner) < 1e-3)),
+                "corner {corner:?} is not covered by one bent mark"
+            );
+        }
+        // Everything stays on the outline.
+        for p in lines.iter().flatten() {
+            let on_edge = p.x.abs() < 1e-3
+                || (p.x - 200.0).abs() < 1e-3
+                || p.y.abs() < 1e-3
+                || (p.y - 120.0).abs() < 1e-3;
+            assert!(on_edge, "{p:?} is off the outline");
+        }
+    }
+
+    #[test]
+    fn dotted_lines_are_round_discs_of_the_stroke_width() {
+        let shapes = stroke_lines(
+            vec![Pos2::new(0.0, 0.0), Pos2::new(100.0, 0.0), Pos2::new(100.0, 60.0)],
+            Stroke::new(3.0, Color32::BLACK),
+            2,
+            3.0,
+            1.0,
+        );
+        let discs: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Circle(c) => Some(c.radius),
+                _ => None,
+            })
+            .collect();
+        assert!(discs.len() > 8 && discs.iter().all(|r| (*r - 1.5).abs() < 1e-6));
+        assert!(shapes.iter().all(|s| matches!(s, Shape::Circle(_))), "no square dashes");
+    }
+
+    #[test]
+    fn a_short_dashed_line_still_shows_its_gap_and_a_small_ring_has_several_arcs() {
+        let width = Stroke::new(2.0, Color32::BLACK);
+        // Dash 12, gap 6.2 at width 2: the whole line is hardly longer than two dashes.
+        let short = stroke_lines(vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)], width, 1, 2.0, 1.0);
+        let lines = points_of(&short);
+        assert!(lines.len() >= 2, "a gap must remain: {lines:?}");
+        let ring: Vec<Pos2> = (0..=48)
+            .map(|i| {
+                let t = i as f32 / 48.0 * std::f32::consts::TAU;
+                Pos2::new(20.0 * t.cos(), 20.0 * t.sin())
+            })
+            .collect();
+        assert!(points_of(&stroke_lines(ring, width, 1, 2.0, 1.0)).len() >= 4);
+    }
+
+    #[test]
+    fn a_dashed_ellipse_and_an_open_line_still_break_into_marks() {
+        let ring: Vec<Pos2> = (0..=64)
+            .map(|i| {
+                let t = i as f32 / 64.0 * std::f32::consts::TAU;
+                Pos2::new(100.0 + 80.0 * t.cos(), 100.0 + 50.0 * t.sin())
+            })
+            .collect();
+        let shapes = stroke_lines(ring, Stroke::new(2.0, Color32::BLACK), 1, 2.0, 1.0);
+        assert!(points_of(&shapes).len() > 10);
+        let open = stroke_lines(
+            vec![Pos2::new(0.0, 0.0), Pos2::new(150.0, 0.0)],
+            Stroke::new(2.0, Color32::BLACK),
+            3,
+            2.0,
+            1.0,
+        );
+        let lines = points_of(&open);
+        assert!(lines.len() > 3);
+        let first = lines.iter().flatten().map(|p| p.x).fold(f32::MAX, f32::min);
+        let last = lines.iter().flatten().map(|p| p.x).fold(f32::MIN, f32::max);
+        assert!(first.abs() < 1e-3 && (last - 150.0).abs() < 1e-3, "ends with a mark");
+    }
 }
 
 pub fn element(

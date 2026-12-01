@@ -262,6 +262,10 @@ pub fn turned(elements: &[Element], ids: &[String], mirror: bool) -> Vec<Element
 
 /// Shortest stroke that can become a wire (one and a half raster steps): shorter ones are writing.
 const MIN_WIRE: f64 = 1.5 * GRID;
+/// A sideways offset below this many page points between two connection points is not a jog in the wire: pins of
+/// components placed by hand are rarely exactly in line, and a step of a pixel or two looks like a mistake while a
+/// stretch that is a hair off the level is invisible.
+const JOG: f64 = 2.0;
 /// A segment counts as level or upright up to this slope (about 25°).
 const SLOPE: f64 = 0.47;
 
@@ -366,7 +370,8 @@ pub fn wire_from_stroke(scene: &snap::Scene, p: &[f64], radius: f64) -> Option<V
     let mut out = vec![wire[0]];
     for (i, &next) in wire.iter().enumerate().skip(1) {
         let previous = out[out.len() - 1];
-        if (next[0] - previous[0]).abs() > 1e-6 && (next[1] - previous[1]).abs() > 1e-6 {
+        let (dx, dy) = ((next[0] - previous[0]).abs(), (next[1] - previous[1]).abs());
+        if dx > 1e-6 && dy > 1e-6 && dx.min(dy) >= JOG {
             let shared = at[(i - 1).min(at.len() - 1)].0;
             let mut bend = next;
             bend[shared] = previous[shared];
@@ -797,7 +802,7 @@ pub fn follow(before: &[Element], after: &mut Vec<Element>) {
         match (goals[0], goals[1]) {
             (Some(a), Some(b)) => {
                 ends = [a, b];
-                if let Some(k) = shared.filter(|&k| (a[k] - b[k]).abs() > 0.5) {
+                if let Some(k) = shared.filter(|&k| (a[k] - b[k]).abs() > JOG) {
                     let mut bend = b;
                     bend[k] = a[k];
                     corner = Some(bend);
@@ -811,7 +816,7 @@ pub fn follow(before: &[Element], after: &mut Vec<Element>) {
                 let other = 1 - moved;
                 let anchor = ends[other];
                 ends[moved] = goal;
-                if let Some(k) = shared.filter(|&k| (goal[k] - anchor[k]).abs() > 0.5) {
+                if let Some(k) = shared.filter(|&k| (goal[k] - anchor[k]).abs() > JOG) {
                     // May the other end slide along? Only if nothing holds it there.
                     let held = fixed_pins.iter().any(|p| near(*p, anchor))
                         || wires.iter().filter(|&&j| j != i).any(|&j| {
@@ -1287,6 +1292,20 @@ mod tests {
         assert!(wire_from_stroke(&scene, &slanted, 8.0).is_none());
         let short = stroke(&[[41.0, 0.0], [52.0, 0.0]]);
         assert!(wire_from_stroke(&scene, &short, 8.0).is_none());
+    }
+
+    #[test]
+    fn pins_a_pixel_out_of_line_get_a_straight_wire_not_a_step() {
+        let elements = [
+            lead("a", [0.0, 0.0], [40.0, 0.0]),
+            lead("b", [240.0, 1.2], [200.0, 1.2]),
+        ];
+        let scene = Scene::of_shapes(&elements);
+        let drawn = stroke(&[[43.0, 1.0], [120.0, 0.5], [198.0, 1.0]]);
+        let found = wire_from_stroke(&scene, &drawn, 8.0).expect("wire");
+        assert_eq!(found.len(), 2, "no jog for a 1.2 point offset: {found:?}");
+        assert_eq!(found[0], [40.0, 0.0]);
+        assert_eq!(found[1], [200.0, 1.2]);
     }
 
     #[test]

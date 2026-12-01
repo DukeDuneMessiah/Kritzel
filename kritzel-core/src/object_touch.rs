@@ -154,7 +154,29 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
     .collect()
 }
 
+/// What a handle does, so the UI can draw the kinds apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GripRole {
+    /// Moves the start of a line or arrow.
+    Start,
+    /// Moves the end of a line or arrow (the tip of an arrow).
+    End,
+    /// Sets the size of an arrow head; `tip` is the point the head's side hangs on.
+    Head { tip: Point },
+    /// Scales the whole object from the opposite side of its frame.
+    Frame,
+}
+
 impl ShapeGrip {
+    pub fn role(self) -> GripRole {
+        match self.kind {
+            GripKind::Endpoint { index: 0, .. } => GripRole::Start,
+            GripKind::Endpoint { .. } => GripRole::End,
+            GripKind::Head { tip, .. } => GripRole::Head { tip },
+            GripKind::Frame { .. } => GripRole::Frame,
+        }
+    }
+
     /// Which end point of a line (0 start, 1 end) is moved with this handle; `None` for frame handles.
     pub fn endpoint_index(self) -> Option<usize> {
         match self.kind {

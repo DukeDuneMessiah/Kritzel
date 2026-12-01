@@ -308,6 +308,16 @@ impl Editor {
         }
     }
 
+    /// A new shape takes the line style chosen for the pen (solid, dashed, dotted, dash-dot), also while it is dragged.
+    pub(super) fn apply_pen_dash(&self, element: &mut Element) {
+        if self.pen_dash != 0
+            && !self.hl()
+            && let Element::Shape(shape) = element
+        {
+            shape.d = Some(self.pen_dash);
+        }
+    }
+
     pub(super) fn finish_shape(&mut self, x: f64, y: f64) {
         self.update_shape(x, y);
         self.snap_hint = None;
@@ -320,6 +330,7 @@ impl Editor {
         self.next_id += 1;
         let id = format!("f{}-{}", super::now_ms(), self.next_id);
         element.set_id(id.clone());
+        self.apply_pen_dash(&mut element);
         self.snapshot();
         if self.schematic_mode {
             kritzel_core::schematic::mark_wire(&mut element);

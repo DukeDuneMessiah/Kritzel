@@ -23,10 +23,93 @@ pub struct LiveMeshCache {
     style: Option<kritzel_core::ink_style::StrokeStyle>,
     chunks: Vec<Arc<Mesh>>,
     tail: Arc<Mesh>,
+    /// Raw points whose smoothed final position is already in `stream` (`get_smoothed_stroke`).
+    fed: usize,
 }
 impl LiveMeshCache {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Like [`Self::get_stroke`], but with the finished stroke's post-smoothing (`stroke_tools::post_smooth`) applied
+    /// while writing, so small handwriting looks the same under the pen as after lifting it. A point's smoothed
+    /// position is final once `margin` newer points exist; only those are fed into the stream. The newest points get
+    /// a provisional smoothing and live in the replaceable tail. Per frame this touches only the new points plus a
+    /// constant window, never the whole stroke.
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_smoothed_stroke(
+        &mut self,
+        key: u64,
+        pts: &[f64],
+        pen: &str,
+        c: i64,
+        width: f64,
+        zoom: f32,
+        to_screen: impl Fn(f32, f32) -> Pos2,
+        smoothing: u8,
+    ) -> Vec<Arc<Mesh>> {
+        let source = pts.as_chunks::<3>().0;
+        if self.key != Some(key)
+            || self.seen > source.len()
+            || (self.seen > 0 && self.last_source != source.get(self.seen - 1).copied())
+        {
+            self.clear();
+            self.key = Some(key);
+        }
+        if self.seen != source.len() {
+            if self.seen == 0 {
+                self.style = source.first().and_then(|p| {
+                    kritzel_core::ink_style::StrokeStyle::new(
+                        pen,
+                        kritzel_core::ink_style::level(),
+                        kritzel_core::ink_style::seed_of(p[0], p[1]),
+                    )
+                });
+            }
+            let n = source.len();
+            // Influence radius of the smoothing: passes plus the corner detection around a point.
+            let margin = usize::from(smoothing.min(3)) * 2 + 4;
+            let from = self.fed.saturating_sub(margin);
+            let mut window: Vec<f64> = pts[from * 3..].to_vec();
+            let _ = kritzel_core::stroke_tools::post_smooth(&mut window, smoothing);
+            let smoothed = window.as_chunks::<3>().0;
+            let point_at = |style: &mut Option<kritzel_core::ink_style::StrokeStyle>, i: usize| {
+                let p = &smoothed[i - from];
+                let pos = to_screen(p[0] as f32, p[1] as f32);
+                styled_point(
+                    style,
+                    p,
+                    pos,
+                    width as f32 * width_factor(pen, p[2] as f32) * zoom / 2.,
+                    0.35,
+                )
+            };
+            let final_count = n.saturating_sub(margin).max(self.fed);
+            for i in self.fed..final_count {
+                let point = point_at(&mut self.style, i);
+                self.stream.push(point);
+            }
+            self.fed = final_count;
+            let mut provisional_style = self.style.clone();
+            let extra: Vec<kritzel_core::ink_geometry::Point> = (final_count..n)
+                .map(|i| point_at(&mut provisional_style, i))
+                .collect();
+            self.seen = n;
+            self.last_source = source.last().copied();
+            let update = self.stream.take_update();
+            self.chunks.extend(
+                update
+                    .prefix
+                    .into_iter()
+                    .map(|geometry| Arc::new(core_mesh(geometry, color(c, pen)))),
+            );
+            self.tail = Arc::new(core_mesh(self.stream.preview_tail(&extra), color(c, pen)));
+        }
+        self.chunks
+            .iter()
+            .cloned()
+            .chain(std::iter::once(self.tail.clone()))
+            .collect()
     }
     pub fn get_stroke(
         &mut self,
