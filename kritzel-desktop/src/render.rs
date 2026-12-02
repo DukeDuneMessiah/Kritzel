@@ -860,6 +860,52 @@ fn is_corner(a: Pos2, b: Pos2, c: Pos2) -> bool {
     u.dot(v) < 0.82
 }
 
+/// Which inner vertices are corners. A sharp vertex turns by more than about 35° at once; a rounded corner (rectangles
+/// with `roundCorners`) turns just as much, but spread over several close vertices, and counts once, at its middle.
+fn corner_flags(pts: &[Pos2], zoom: f32) -> Vec<bool> {
+    let n = pts.len();
+    let mut flags = vec![false; n];
+    // Vertices closer together than this belong to the same rounded corner; the whole bend must stay this short.
+    let reach = 8.0 * zoom.max(0.05);
+    let turn = |i: usize| {
+        let (u, v) = (pts[i] - pts[i - 1], pts[i + 1] - pts[i]);
+        (u.x * v.y - u.y * v.x).atan2(u.dot(v))
+    };
+    let small = 3_f32.to_radians();
+    let mut i = 1;
+    while i + 1 < n {
+        if turn(i).abs() < small {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut total = turn(i);
+        i += 1;
+        while i + 1 < n && turn(i).abs() >= small && pts[i].distance(pts[i - 1]) <= reach / 3.0 {
+            total += turn(i);
+            i += 1;
+        }
+        let end = i - 1;
+        let length: f32 = (start..end).map(|k| pts[k].distance(pts[k + 1])).sum();
+        let bend = if start == end {
+            total.abs() >= 35_f32.to_radians()
+        } else {
+            total.abs() >= 40_f32.to_radians() && length <= reach
+        };
+        if bend {
+            let mut walked = 0.0;
+            let middle = (start..=end)
+                .find(|k| {
+                    walked += turn(*k).abs();
+                    walked >= total.abs() / 2.0
+                })
+                .unwrap_or(start);
+            flags[middle] = true;
+        }
+    }
+    flags
+}
+
 /// Lay marks of the lengths `marks` (cycled) with the gap `gap` between them as `gap mark gap … mark gap` into `room`:
 /// as many as fit best, the whole pattern stretched to end exactly at both ends. Returns (start, end) pairs.
 fn fit_between(room: f32, marks: &[f32], gap: f32) -> Vec<(f32, f32)> {
@@ -923,16 +969,17 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
     };
     let mut n = pts.len();
     let closed = n > 2 && pts[0].distance(pts[n - 1]) < 1e-3;
-    let corner = |pts: &[Pos2], i: usize| is_corner(pts[i - 1], pts[i], pts[i + 1]);
+    let mut flags = corner_flags(&pts, zoom);
     let mut start_is_corner = false;
     if closed {
         start_is_corner = is_corner(pts[n - 2], pts[0], pts[1]);
-        if !start_is_corner && let Some(c) = (1..n - 1).find(|i| corner(&pts, *i)) {
+        if !start_is_corner && let Some(c) = (1..n - 1).find(|i| flags[*i]) {
             // Begin at a corner, so the wrap-around is a corner like the others.
             let mut rotated: Vec<Pos2> = pts[c..n - 1].to_vec();
             rotated.extend_from_slice(&pts[..=c]);
             pts = rotated;
             n = pts.len();
+            flags = corner_flags(&pts, zoom);
             start_is_corner = true;
         }
     }
@@ -966,7 +1013,7 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         return out;
     }
     let mut cuts = vec![0usize];
-    cuts.extend((1..n - 1).filter(|i| corner(&pts, *i)));
+    cuts.extend((1..n - 1).filter(|i| flags[*i]));
     cuts.push(n - 1);
     let pieces: Vec<Piece> = cuts
         .windows(2)
@@ -1011,7 +1058,9 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
             out.push(line(piece.sub(a + from, a + to)));
         }
         // The mark at the end of this piece: around the corner with the next one, or alone at a free end.
-        let next = (j + 1 < pieces.len()).then_some(j + 1).or(closed.then_some(0));
+        let next = (j + 1 < pieces.len())
+            .then_some(j + 1)
+            .or(closed.then_some(0));
         let mut cap = piece.sub(piece.len - tail[j], piece.len);
         if let Some(q) = next {
             cap.extend(pieces[q].sub(0.0, head[q]).into_iter().skip(1));
@@ -1046,7 +1095,13 @@ mod dash_fit_tests {
             Pos2::new(200.0, 120.0),
             Pos2::new(0.0, 120.0),
         );
-        let shapes = stroke_lines(vec![a, b, c, d, a], Stroke::new(2.0, Color32::BLACK), 1, 2.0, 1.0);
+        let shapes = stroke_lines(
+            vec![a, b, c, d, a],
+            Stroke::new(2.0, Color32::BLACK),
+            1,
+            2.0,
+            1.0,
+        );
         let lines = points_of(&shapes);
         for corner in [a, b, c, d] {
             assert!(
@@ -1066,10 +1121,61 @@ mod dash_fit_tests {
         }
     }
 
+    /// User report 2026-12-02: a dashed rectangle with rounded corners (what shape hold makes) had a mark around some
+    /// corners and a gap at others, because the bend is spread over several close vertices.
+    #[test]
+    fn a_dashed_rounded_rectangle_has_a_bent_mark_at_every_corner() {
+        let rect = kritzel_core::shapes::shape_from_drag(
+            "RECT",
+            (10.0, 10.0),
+            (420.0, 300.0),
+            "r",
+            "BALLPOINT",
+            -1,
+            2.0,
+        )
+        .unwrap();
+        let Element::Shape(mut rect) = rect else {
+            panic!("shape expected")
+        };
+        rect.extra.insert("roundCorners".into(), true.into());
+        let pts: Vec<Pos2> = geom::shape_outline(&rect)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| Pos2::new(q[0] as f32, q[1] as f32))
+            .collect();
+        assert!(pts.len() > 20, "rounded: {}", pts.len());
+        let lines = points_of(&stroke_lines(
+            pts,
+            Stroke::new(2.0, Color32::BLACK),
+            1,
+            2.0,
+            1.0,
+        ));
+        for corner in [(10.0, 10.0), (420.0, 10.0), (420.0, 300.0), (10.0, 300.0)] {
+            let near = |p: &Pos2| (p.x - corner.0).abs() < 5.0 && (p.y - corner.1).abs() < 5.0;
+            assert!(
+                lines.iter().any(|l| {
+                    l.iter().any(near)
+                        && l.iter()
+                            .any(|p| (p.x - corner.0).abs() > 3.0 && (p.y - corner.1).abs() < 1.0)
+                        && l.iter()
+                            .any(|p| (p.y - corner.1).abs() > 3.0 && (p.x - corner.0).abs() < 1.0)
+                }),
+                "no mark bends around the corner {corner:?}"
+            );
+        }
+    }
+
     #[test]
     fn dotted_lines_are_round_discs_of_the_stroke_width() {
         let shapes = stroke_lines(
-            vec![Pos2::new(0.0, 0.0), Pos2::new(100.0, 0.0), Pos2::new(100.0, 60.0)],
+            vec![
+                Pos2::new(0.0, 0.0),
+                Pos2::new(100.0, 0.0),
+                Pos2::new(100.0, 60.0),
+            ],
             Stroke::new(3.0, Color32::BLACK),
             2,
             3.0,
@@ -1083,14 +1189,23 @@ mod dash_fit_tests {
             })
             .collect();
         assert!(discs.len() > 8 && discs.iter().all(|r| (*r - 1.5).abs() < 1e-6));
-        assert!(shapes.iter().all(|s| matches!(s, Shape::Circle(_))), "no square dashes");
+        assert!(
+            shapes.iter().all(|s| matches!(s, Shape::Circle(_))),
+            "no square dashes"
+        );
     }
 
     #[test]
     fn a_short_dashed_line_still_shows_its_gap_and_a_small_ring_has_several_arcs() {
         let width = Stroke::new(2.0, Color32::BLACK);
         // Dash 12, gap 6.2 at width 2: the whole line is hardly longer than two dashes.
-        let short = stroke_lines(vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)], width, 1, 2.0, 1.0);
+        let short = stroke_lines(
+            vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)],
+            width,
+            1,
+            2.0,
+            1.0,
+        );
         let lines = points_of(&short);
         assert!(lines.len() >= 2, "a gap must remain: {lines:?}");
         let ring: Vec<Pos2> = (0..=48)
@@ -1123,7 +1238,10 @@ mod dash_fit_tests {
         assert!(lines.len() > 3);
         let first = lines.iter().flatten().map(|p| p.x).fold(f32::MAX, f32::min);
         let last = lines.iter().flatten().map(|p| p.x).fold(f32::MIN, f32::max);
-        assert!(first.abs() < 1e-3 && (last - 150.0).abs() < 1e-3, "ends with a mark");
+        assert!(
+            first.abs() < 1e-3 && (last - 150.0).abs() < 1e-3,
+            "ends with a mark"
+        );
     }
 }
 

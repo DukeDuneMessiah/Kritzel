@@ -145,13 +145,16 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
         if let Some(arc) = recognize_semicircle(&points) {
             return Some(arc);
         }
-        if gap < 10.0
-            || len >= 1.3 * gap
+        if gap < 10.0 {
+            return None;
+        }
+        if len >= 1.3 * gap
             || points
                 .iter()
                 .any(|&p| deviation(p, first, last) >= (0.10 * gap).max(1.2))
         {
-            return None;
+            // Not straight: a calm bend becomes a clean smooth curve.
+            return crate::curve_shapes::recognize_smooth_curve(&points);
         }
         let [dx, dy] = [(last[0] - first[0]).abs(), (last[1] - first[1]).abs()];
         let mut end = last;

@@ -34,14 +34,11 @@ impl Editor {
         if self.shape_hold.deadline().is_none() {
             return;
         }
-        if let Some(result) = self
-            .shape_hold
-            .tick_at_zoom(
-                now,
-                self.live.as_deref().unwrap_or_default(),
-                self.zoom as f64,
-            )
-        {
+        if let Some(result) = self.shape_hold.tick_at_zoom(
+            now,
+            self.live.as_deref().unwrap_or_default(),
+            self.zoom as f64,
+        ) {
             // In math mode the math check comes before shape recognition (otherwise a fraction bar would become a line
             // and a root straight lines). Only the math signs (integral, sum, root) are still created by holding.
             if self.math_mode
@@ -83,7 +80,11 @@ impl Editor {
                                 .ok()
                         })
                         .unwrap_or_else(|| shape.points.clone());
-                    shape.as_element(ctrl, self.pen_name(), self.color() as i32 as i64, width)
+                    let mut element =
+                        shape.as_element(ctrl, self.pen_name(), self.color() as i32 as i64, width);
+                    // The held shape keeps the line style of the pen (dashed, dotted, dash-dot).
+                    self.apply_pen_dash(&mut element);
+                    element
                 })
                 .collect();
             // Straight lines, also with corners, connect to components and wires; ordinary drawings attract them
@@ -413,6 +414,32 @@ mod tests {
             };
             assert_eq!(stroke.w, width);
         }
+    }
+
+    /// User report 2026-12-02: a shape made by holding a dashed pen has to stay dashed, preview and saved shape.
+    #[test]
+    fn a_held_shape_keeps_the_dashed_line_style_of_the_pen() {
+        for dash in [1, 2, 3] {
+            let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+            ed.pen_dash = dash;
+            let ctx = egui::Context::default();
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 481, vec![]);
+            let [Element::Shape(preview)] = ed.held_shapes.as_slice() else {
+                panic!("shape preview expected");
+            };
+            assert_eq!(preview.d, Some(dash), "preview");
+            frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+            let Some(Element::Shape(saved)) = ed.elements().last() else {
+                panic!("shape expected");
+            };
+            assert_eq!(saved.d, Some(dash), "saved");
+        }
+        let mut solid = editor_pages(1, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        draw(&mut solid, &ctx, 0);
+        frame(&mut solid, &ctx, 481, vec![]);
+        assert!(matches!(solid.held_shapes.as_slice(), [Element::Shape(s)] if s.d.is_none()));
     }
 
     #[test]

@@ -13,7 +13,7 @@ const SAMPLES: usize = 128;
 
 /// Is this a stored open curve?
 pub fn is_curve(kind: &str) -> bool {
-    matches!(kind, "ARC" | "CURVE_ARROW")
+    matches!(kind, "ARC" | "CURVE_ARROW" | "CURVE")
 }
 
 /// Radius of the rounded corners of right-angle arrows (page points); short legs get a smaller one.
@@ -455,6 +455,49 @@ fn turning(samples: &[Point]) -> (f64, f64) {
     (left + right, f64::min(left, right))
 }
 
+/// A calm hand-drawn curve (a function graph, a swung line) becomes one clean smooth curve with the drawn ends kept.
+/// Straight lines are recognized before, loops, waves, scribbles and anything with a sharp corner stay ink.
+pub(crate) fn recognize_smooth_curve(points: &[Point]) -> Option<RecognizedShape> {
+    let samples = resample(points, SAMPLES)?;
+    let total = length(points);
+    let (first, last) = (samples[0], *samples.last()?);
+    let chord = distance(first, last);
+    if total < 40.0 || chord < 24.0 {
+        return None;
+    }
+    // Clearly bent, otherwise it is a (slightly shaky) line.
+    let bend = samples
+        .iter()
+        .map(|&p| crate::geom::seg_dist(p[0], p[1], first[0], first[1], last[0], last[1]))
+        .fold(0.0, f64::max);
+    if bend <= (0.04 * chord).max(3.0) {
+        return None;
+    }
+    // One bend or a gentle S; no loops, no waves, no sharp corner (that is a polygon or handwriting).
+    let (turned, against) = turning(&samples);
+    if turned > 200_f64.to_radians() || against > 60_f64.to_radians() {
+        return None;
+    }
+    // The ends are left out: a small hook where the pen came to rest is not a corner.
+    let sharpest = (8..SAMPLES - 8)
+        .map(|i| {
+            let (a, b, c) = (samples[i - 3], samples[i], samples[i + 3]);
+            let before = (b[1] - a[1]).atan2(b[0] - a[0]);
+            let after = (c[1] - b[1]).atan2(c[0] - b[0]);
+            let d = after - before;
+            (d - (d / std::f64::consts::TAU).round() * std::f64::consts::TAU).abs()
+        })
+        .fold(0.0, f64::max);
+    if sharpest > 45_f64.to_radians() {
+        return None;
+    }
+    let curve = fit_bezier(&samples)?;
+    curve
+        .iter()
+        .all(|q| q[0].is_finite() && q[1].is_finite())
+        .then(|| shape("CURVE", curve))
+}
+
 /// Arrow in one stroke with a bent shaft: smooth curve up to the tip, then the head like on a straight arrow.
 pub(crate) fn recognize_curve_arrow(points: &[Point]) -> Option<RecognizedShape> {
     let samples = resample(points, SAMPLES)?;
@@ -649,6 +692,56 @@ mod tests {
             .collect();
         let found = recognize_shape(&ink(&with_head(parabola, 24.0))).unwrap();
         assert_eq!(found.kind, "CURVE_ARROW");
+    }
+
+    /// User report 2026-12-02: a swung line (function graph) has to be recognized and smoothed too.
+    #[test]
+    fn a_calm_swung_line_becomes_one_smooth_curve_with_its_ends_kept() {
+        // Shaky exponential-like graph with a slow start and a steep end, then the pen rests.
+        let mut drawn: Vec<Point> = (0..=60)
+            .map(|i| {
+                let t = i as f64 / 60.0;
+                let wobble = 1.2 * (i as f64 * 1.3).sin();
+                [20.0 + 400.0 * t, 300.0 - 280.0 * t.powi(2) + wobble]
+            })
+            .collect();
+        let end = *drawn.last().unwrap();
+        drawn.extend(
+            (0..20).map(|i| [end[0] + (i % 3) as f64 * 0.3, end[1] + (i % 2) as f64 * 0.3]),
+        );
+        let found = recognize_shape(&ink(&drawn)).expect("curve");
+        assert_eq!(found.kind, "CURVE");
+        let p = pairs_of(&found.points);
+        assert_eq!(p.len(), SEGMENTS + 1);
+        assert!(distance(p[0], drawn[0]) < 1e-6);
+        assert!(distance(*p.last().unwrap(), end) < 2.0);
+        // Smooth: no turn between neighbouring segments is sharp.
+        for w in p.windows(3) {
+            let a = (w[1][1] - w[0][1]).atan2(w[1][0] - w[0][0]);
+            let b = (w[2][1] - w[1][1]).atan2(w[2][0] - w[1][0]);
+            assert!((b - a).abs() < 0.2);
+        }
+        assert!(is_curve("CURVE"));
+        // A gentle S also counts; zigzags, waves and loops stay ink.
+        let s: Vec<Point> = (0..=60)
+            .map(|i| {
+                [
+                    i as f64 * 6.0,
+                    40.0 * (i as f64 / 60.0 * std::f64::consts::PI).sin(),
+                ]
+            })
+            .collect();
+        assert_eq!(recognize_shape(&ink(&s)).map(|c| c.kind), Some("CURVE"));
+        let zigzag = [[0., 0.], [60., -50.], [120., 0.], [180., -50.], [240., 0.]];
+        assert!(recognize_shape(&ink(&zigzag)).is_none_or(|s| s.kind != "CURVE"));
+        let wave: Vec<Point> = (0..=80)
+            .map(|i| [i as f64 * 5.0, 25.0 * (i as f64 / 6.0).sin()])
+            .collect();
+        assert!(recognize_shape(&ink(&wave)).is_none_or(|s| s.kind != "CURVE"));
+    }
+
+    fn pairs_of(p: &[f64]) -> Vec<Point> {
+        p.chunks(2).map(|c| [c[0], c[1]]).collect()
     }
 
     #[test]
