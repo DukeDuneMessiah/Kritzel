@@ -1153,6 +1153,12 @@ pub fn symbols() -> Vec<Block> {
         draft()
             .shape("ELLIPSE", &[0.0, 0.0, 0.22, 0.0, 0.0, 0.22], &[4], true)
             .block("Knotenpunkt"),
+        draft()
+            .lead([0.0, 0.0], [1.0, 0.0], 0)
+            .shape("POLY", &[1.0, -1.0, 1.0, 1.0, 3.0, 0.0], &[], false)
+            .line([3.0, -1.0], [3.0, 1.0])
+            .lead([3.0, 0.0], [4.0, 0.0], 1)
+            .block("Diode"),
     ]
     .into_iter()
     .flatten()
@@ -1189,7 +1195,7 @@ mod tests {
     #[test]
     fn every_symbol_is_one_component_with_pins_on_the_raster() {
         let all = symbols();
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 7);
         for block in all {
             let found = pins(&block.elements);
             assert!(!found.is_empty(), "{}", block.name);

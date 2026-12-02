@@ -268,7 +268,10 @@ fn objects(s: Summary) -> Layout {
     if unlocked && s.all(s.strokes + s.shapes + s.texts) {
         ink.push(Entry::on(Item::Color));
     }
-    if unlocked && s.all(s.fillable_shapes) {
+    // A whole component (circuit symbol) can be filled although its leads and bars are lines: the command only
+    // touches its closed shapes (`selection::apply` skips the rest).
+    let component_fill = s.fillable_shapes > 0 && s.parts == s.count && s.all(s.strokes + s.shapes);
+    if unlocked && (s.all(s.fillable_shapes) || component_fill) {
         ink.push(Entry::on(Item::ShapeFill));
     }
     let mut specific = if text_only {
@@ -461,6 +464,42 @@ mod tests {
             specific(&for_ids(&["r1"])),
             [Item::InkWidth, Item::Color, Item::ShapeFill]
         );
+    }
+
+    #[test]
+    fn a_whole_circuit_symbol_can_be_filled_and_only_its_closed_shapes_take_the_color() {
+        use crate::selection::{apply, Command};
+        for name in ["Widerstand", "Diode", "Operationsverstärker"] {
+            let elements = crate::schematic::symbols()
+                .into_iter()
+                .find(|b| b.name == name)
+                .unwrap()
+                .elements;
+            let ids: Vec<String> = elements
+                .iter()
+                .filter_map(|e| e.id().map(str::to_owned))
+                .collect();
+            let l = layout(Subject::Objects(Summary::of(&elements, &ids)));
+            let items: Vec<Item> = l.specific.iter().flatten().map(|e| e.item).collect();
+            assert!(items.contains(&Item::ShapeFill), "{name}");
+            let filled =
+                apply(&elements, &ids, &Command::FillColor { color: 0xFFFF_0000 }).unwrap();
+            let fills: Vec<bool> = filled
+                .iter()
+                .filter_map(|e| match e {
+                    Element::Shape(s) => Some((s.k.as_str(), s.f.is_some())),
+                    _ => None,
+                })
+                .map(|(k, f)| f == matches!(k, "RECT" | "POLY"))
+                .collect();
+            assert!(fills.iter().all(|ok| *ok), "{name}");
+            assert!(
+                filled
+                    .iter()
+                    .any(|e| matches!(e, Element::Shape(s) if s.f.is_some())),
+                "{name}"
+            );
+        }
     }
 
     #[test]
