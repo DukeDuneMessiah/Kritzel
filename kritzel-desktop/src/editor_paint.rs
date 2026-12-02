@@ -188,6 +188,9 @@ impl Editor {
                 &to_page,
             );
             self.paint_pdf_matches(painter, &page, page_rect);
+            if !self.search_marks.is_empty() {
+                self.paint_search_marks(painter, &page.id, view);
+            }
         }
     }
 

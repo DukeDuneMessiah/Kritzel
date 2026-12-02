@@ -797,6 +797,8 @@ pub struct Editor {
     task_picker: Option<task_picker::TaskPicker>,
     header_dialog: Option<header_dialogs::HeaderDialog>,
     search_window: Option<search::SearchWindow>,
+    /// Marks of the notebook search (page, bounds in page coordinates, chosen); see `paint_search_marks`.
+    search_marks: Vec<(String, kritzel_core::geom::Bounds, bool)>,
     block_gallery: Option<blocks_ui::BlockGallery>,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
@@ -1221,6 +1223,7 @@ impl Editor {
             task_picker: None,
             header_dialog: None,
             search_window: None,
+            search_marks: Vec::new(),
             block_gallery: None,
             ruler: None,
             ruler_edge: None,

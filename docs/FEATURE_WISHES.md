@@ -425,6 +425,10 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   a word or sketch of several strokes stays until it is done.
 - **First start in the classic view**: a machine without settings starts classic (not OneNote, not Goodnotes);
   saved settings without `oneNoteLayout` keep the OneNote view they had.
+- **Notebook search like a code editor's find box**: hits on the current page are marked (yellow, the chosen one with
+  an orange frame) without jumping; a counter with first/previous/next/last buttons, Enter/Shift+Enter and F3 step
+  through them and bring the text box into view; the list shows about six compact rows. Core hits carry their text
+  box or comment (`search::Hit::element`).
 
 ## Corrections and limits from the feedback
 

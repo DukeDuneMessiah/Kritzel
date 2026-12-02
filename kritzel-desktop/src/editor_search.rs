@@ -1,6 +1,9 @@
-//! Search in the active notebook. Hits stay assigned to the page and the chosen half.
+//! Search in the active notebook, like the find box of an editor (user wish 2026-12-01): the hits on the current page
+//! are marked without jumping, the buttons (and Enter, Shift+Enter, F3) step to the first, previous, next or last hit,
+//! and the list below holds all hits. Hits stay assigned to the page and the chosen half.
 use super::*;
 use crate::host;
+use kritzel_core::geom::Bounds;
 use kritzel_core::search::{BookText, SearchResult, TextKind};
 use std::sync::{
     Arc,
@@ -8,12 +11,34 @@ use std::sync::{
     mpsc,
 };
 
+/// Height of one row of the hit list; the list shows about six rows and scrolls. Tablet: 48 dp touch targets.
+const HIT_ROW: f32 = if cfg!(target_os = "android") {
+    48.0
+} else {
+    40.0
+};
+/// Size of the find buttons (tablet: 44 dp, there are no keyboard shortcuts there).
+const FIND_BUTTON: f32 = if cfg!(target_os = "android") {
+    44.0
+} else {
+    30.0
+};
+const VISIBLE_HITS: f32 = 6.0;
+
 pub(super) struct SearchWindow {
     right: bool,
     query: String,
     focus: bool,
     task: Option<SearchTask>,
     report: Option<Result<SearchResult, String>>,
+    /// Hit stepped to (index into the report), `None` while none is chosen.
+    current: Option<usize>,
+    /// A new report still has to be placed on the current page.
+    placed: bool,
+    /// Bring this page point into view once the page is shown (page index, x, y).
+    reveal: Option<(usize, f64, f64)>,
+    /// The list scrolls to the chosen row once.
+    scroll_list: bool,
 }
 
 struct SearchTask {
@@ -46,23 +71,182 @@ impl SearchTask {
     }
 }
 
+/// Where the find buttons step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    First,
+    Prev,
+    Next,
+    Last,
+}
+
+/// The hit a step leads to. Without a chosen hit, "next" starts at the current page (`page`, index) and "previous"
+/// before it; both wrap around at the ends.
+pub(super) fn step(
+    pages: &[usize],
+    current: Option<usize>,
+    page: usize,
+    step: Step,
+) -> Option<usize> {
+    let n = pages.len();
+    if n == 0 {
+        return None;
+    }
+    Some(match (step, current) {
+        (Step::First, _) => 0,
+        (Step::Last, _) => n - 1,
+        (Step::Next, Some(i)) => (i + 1) % n,
+        (Step::Prev, Some(i)) => (i + n - 1) % n,
+        (Step::Next, None) => pages.iter().position(|p| *p >= page).unwrap_or(0),
+        (Step::Prev, None) => pages.iter().rposition(|p| *p <= page).unwrap_or(n - 1),
+    })
+}
+
 impl Editor {
     pub(super) fn begin_search(&mut self) {
         let active = self.active_mut();
         active.finish_text();
         active.clear_pdf_matches();
+        active.search_marks.clear();
         self.search_window = Some(SearchWindow {
             right: self.split.active && self.split.editor.is_some(),
             query: String::new(),
             focus: true,
             task: None,
             report: None,
+            current: None,
+            placed: true,
+            reveal: None,
+            scroll_list: false,
         });
     }
 
-    /// Search as a card at the top right in the menu style (user request 2026-11-24, before a plain dialog): field
-    /// with icon, hits as rows (page, kind, excerpt). A hit jumps there and the card stays open to step through them;
-    /// Esc or ✕ closes it. The pen starts nothing under the card.
+    /// Marks of the text boxes and comments with a hit (page coordinates), worked out once per report or step, so the
+    /// frame only paints them.
+    fn mark_hits(&mut self, report: &SearchResult, current: Option<usize>) {
+        let mut marks = Vec::new();
+        for (index, hit) in report.hits.iter().enumerate() {
+            let Some(id) = &hit.element else {
+                continue;
+            };
+            let Some(element) = self.file.pages.get(&hit.page_id).and_then(|page| {
+                page.elements
+                    .iter()
+                    .find(|e| e.id().is_some_and(|e| e == id.as_str()))
+            }) else {
+                continue;
+            };
+            let bounds = match element {
+                Element::Comment(c) => Some(Bounds {
+                    l: c.x - 14.0,
+                    t: c.y - 14.0,
+                    r: c.x + 14.0,
+                    b: c.y + 14.0,
+                }),
+                other => kritzel_core::geom::element_bounds(other),
+            };
+            if let Some(bounds) = bounds {
+                marks.push((hit.page_id.clone(), bounds, Some(index) == current));
+            }
+        }
+        self.search_marks = marks;
+    }
+
+    /// Steps to hit `index`: its page, its marks (PDF text too) and its place in view.
+    fn go_to_hit(&mut self, ctx: &egui::Context, search: &mut SearchWindow, index: usize) {
+        let Some(Ok(report)) = &search.report else {
+            return;
+        };
+        let Some(hit) = report.hits.get(index) else {
+            return;
+        };
+        let Some(page) = self
+            .file
+            .meta
+            .pages
+            .iter()
+            .position(|p| p.id == hit.page_id)
+        else {
+            return;
+        };
+        if page != self.page {
+            self.go_aligned(page, super::scroll::Align::Top);
+        }
+        if hit.kind == TextKind::Pdf {
+            self.show_pdf_matches(ctx, search.query.clone());
+        } else {
+            self.clear_pdf_matches();
+        }
+        search.current = Some(index);
+        search.scroll_list = true;
+        let (kind, element) = (hit.kind, hit.element.clone());
+        let marks_report = search.report.take();
+        if let Some(Ok(report)) = &marks_report {
+            self.mark_hits(report, search.current);
+        }
+        search.report = marks_report;
+        search.reveal = element.and_then(|id| {
+            self.search_marks
+                .iter()
+                .find(|(_, _, current)| *current)
+                .map(|(_, b, _)| (page, (b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
+                .filter(|_| kind != TextKind::Pdf && !id.is_empty())
+        });
+    }
+
+    /// A new report: mark what is on the current page, without jumping (none there: nothing moves).
+    fn place_report(&mut self, ctx: &egui::Context, search: &mut SearchWindow) {
+        search.placed = true;
+        search.current = None;
+        let Some(Ok(report)) = &search.report else {
+            self.search_marks.clear();
+            return;
+        };
+        let here = self.page_ref().id.clone();
+        let first = report.hits.iter().position(|hit| hit.page_id == here);
+        let pdf_here = report
+            .hits
+            .iter()
+            .any(|hit| hit.page_id == here && hit.kind == TextKind::Pdf);
+        let marks_report = search.report.take();
+        if let Some(Ok(report)) = &marks_report {
+            self.mark_hits(report, first);
+        }
+        search.report = marks_report;
+        search.current = first;
+        search.scroll_list = first.is_some();
+        if pdf_here {
+            self.show_pdf_matches(ctx, search.query.clone());
+        }
+    }
+
+    /// Brings the chosen hit into view once its page is laid out.
+    fn reveal_hit(&mut self, search: &mut SearchWindow) {
+        let Some((page, x, y)) = search.reveal else {
+            return;
+        };
+        let Some(canvas) = self.canvas_rect else {
+            return;
+        };
+        if page != self.page || self.fit_pending {
+            return;
+        }
+        search.reveal = None;
+        let at = self.view(canvas).to_screen(x as f32, y as f32);
+        let inner = canvas.shrink2(vec2(48.0, 64.0));
+        if inner.contains(at) {
+            return;
+        }
+        let target = pos2(
+            at.x.clamp(inner.left(), inner.right()),
+            canvas.top() + canvas.height() * 0.4,
+        );
+        self.offset += target - at;
+        self.scroll_clamp(canvas);
+    }
+
+    /// Search as a card at the top right in the menu style: field, counter with the find buttons, and the hits as a
+    /// list of about six rows. Esc or ✕ closes it (and removes the marks). The pen starts nothing under the card.
     pub(super) fn search_dialog(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons) {
         let Some(mut search) = self.search_window.take() else {
             self.search_card = None;
@@ -88,13 +272,27 @@ impl Editor {
             if let Some(report) = report {
                 search.report = Some(report);
                 search.task = None;
+                search.placed = false;
             }
         }
-        let mut pick = None;
+        if !search.placed {
+            editor.place_report(ui.ctx(), &mut search);
+        }
+        editor.reveal_hit(&mut search);
+        let mut pick: Option<Step> = None;
+        let mut pick_index = None;
         let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        // F3 / Shift+F3 step through the hits as in other programs.
+        if ui.input(|i| i.key_pressed(egui::Key::F3)) {
+            pick = Some(if ui.input(|i| i.modifiers.shift) {
+                Step::Prev
+            } else {
+                Step::Next
+            });
+        }
         let width = (canvas.width() - 32.0).clamp(220.0, 400.0);
         let at = pos2(canvas.right() - width - 16.0, canvas.top() + 12.0);
-        let current = editor.page_ref().id.clone();
+        let current_page = editor.page_ref().id.clone();
         let area = egui::Area::new(egui::Id::unique("notebook_search"))
             .order(egui::Order::Foreground)
             .fixed_pos(at)
@@ -128,10 +326,23 @@ impl Editor {
                             }
                             if field.changed() {
                                 search.report = None;
+                                search.current = None;
                             }
                             let enter = field.lost_focus()
                                 && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                            start = enter && !busy && !search.query.trim().is_empty();
+                            if enter {
+                                // Enter again: the next hit (Shift: the previous one), as in a code editor.
+                                if matches!(search.report, Some(Ok(_))) {
+                                    pick = Some(if ui.input(|i| i.modifiers.shift) {
+                                        Step::Prev
+                                    } else {
+                                        Step::Next
+                                    });
+                                } else {
+                                    start = !busy && !search.query.trim().is_empty();
+                                }
+                                search.focus = true;
+                            }
                             let (x, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
                             if resp.hovered() {
                                 ui.painter().rect_filled(x, CornerRadius::same(16), th.hover());
@@ -165,19 +376,45 @@ impl Editor {
                         match &search.report {
                             Some(Ok(report)) => {
                                 pointer::menu_separator(ui, th);
-                                if report.hits.is_empty() {
+                                let n = report.hits.len();
+                                if n == 0 {
                                     note(ui, "Keine Treffer.");
                                 } else {
-                                    let n = report.hits.len();
-                                    pointer::menu_caption(
-                                        ui,
-                                        th,
-                                        &if n == 1 {
-                                            crate::i18n::t("1 Treffer").to_owned()
-                                        } else {
-                                            crate::i18n::trs(format!("{n} Treffer"))
-                                        },
-                                    );
+                                    // Counter on the left, the find buttons on the right.
+                                    ui.horizontal(|ui| {
+                                        let shown = search
+                                            .current
+                                            .map_or_else(|| "–".to_owned(), |i| (i + 1).to_string());
+                                        ui.label(
+                                            egui::RichText::new(format!("{shown} / {n}"))
+                                                .font(font(13.0, W::Semi))
+                                                .color(th.ink),
+                                        );
+                                        if search.current.is_none() {
+                                            ui.label(
+                                                egui::RichText::new(crate::i18n::t("nicht auf dieser Seite"))
+                                                    .font(font(12.0, W::Regular))
+                                                    .color(th.muted),
+                                            );
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 2.0;
+                                            // Right to left: last, next, previous, first.
+                                            for (step, tip) in [
+                                                (Step::Last, "Letzter Treffer"),
+                                                (Step::Next, "Nächster Treffer (Enter, F3)"),
+                                                (Step::Prev, "Vorheriger Treffer (Umschalt+Enter)"),
+                                                (Step::First, "Erster Treffer"),
+                                            ] {
+                                                if find_button(ui, th, icons, step)
+                                                    .on_hover_text(crate::i18n::t(tip))
+                                                    .clicked()
+                                                {
+                                                    pick = Some(step);
+                                                }
+                                            }
+                                        });
+                                    });
                                 }
                                 if report.unreadable_pdf_pages > 0 {
                                     note(
@@ -188,39 +425,45 @@ impl Editor {
                                         )),
                                     );
                                 }
+                                let scroll_to = std::mem::take(&mut search.scroll_list)
+                                    .then_some(search.current)
+                                    .flatten();
                                 egui::ScrollArea::vertical()
-                                    .max_height((canvas.height() * 0.6).max(160.0))
+                                    .max_height(
+                                        (HIT_ROW * VISIBLE_HITS + 4.0).min((canvas.height() * 0.6).max(160.0)),
+                                    )
                                     .auto_shrink([false, true])
                                     .show(ui, |ui| {
                                         ui.spacing_mut().item_spacing.y = 2.0;
-                                        for hit in &report.hits {
+                                        for (index, hit) in report.hits.iter().enumerate() {
                                             let kind = match hit.kind {
                                                 TextKind::Note => "Text",
                                                 TextKind::Comment => "Kommentar",
                                                 TextKind::Pdf => "PDF",
                                             };
-                                            let mut job = egui::text::LayoutJob::simple(
-                                                hit.excerpt.clone(),
-                                                font(13.0, W::Regular),
-                                                th.ink,
-                                                ui.available_width() - 56.0,
-                                            );
-                                            job.wrap.max_rows = 2;
-                                            job.wrap.overflow_character = Some('…');
-                                            let galley = ui.painter().layout_job(job);
                                             let (r, resp) = ui.allocate_exact_size(
-                                                vec2(ui.available_width(), galley.size().y + 30.0),
+                                                vec2(ui.available_width(), HIT_ROW),
                                                 Sense::click(),
                                             );
-                                            if resp.hovered() || hit.page_id == current {
+                                            let chosen = search.current == Some(index);
+                                            if chosen {
+                                                ui.painter().rect_filled(r, CornerRadius::same(8), th.accc);
+                                            } else if resp.hovered() || hit.page_id == current_page {
                                                 ui.painter().rect_filled(r, CornerRadius::same(8), th.hover());
                                             }
-                                            // Page number as a badge, the kind above the excerpt.
+                                            if scroll_to == Some(index) {
+                                                ui.scroll_to_rect(r, None);
+                                            }
+                                            // Page number as a badge, the kind above a one-line excerpt.
                                             let badge = Rect::from_min_size(
-                                                r.min + vec2(6.0, 8.0),
+                                                pos2(r.left() + 6.0, r.center().y - 11.0),
                                                 vec2(36.0, 22.0),
                                             );
-                                            ui.painter().rect_filled(badge, CornerRadius::same(11), th.accc);
+                                            ui.painter().rect_filled(
+                                                badge,
+                                                CornerRadius::same(11),
+                                                if chosen { th.surface } else { th.accc },
+                                            );
                                             ui.painter().text(
                                                 badge.center(),
                                                 Align2::CENTER_CENTER,
@@ -228,20 +471,26 @@ impl Editor {
                                                 font(12.0, W::Semi),
                                                 th.acc,
                                             );
+                                            let text_x = badge.right() + 10.0;
                                             ui.painter().text(
-                                                pos2(badge.right() + 10.0, r.top() + 10.0),
+                                                pos2(text_x, r.top() + 4.0),
                                                 Align2::LEFT_TOP,
                                                 crate::i18n::tx(kind),
-                                                font(11.0, W::Medium),
+                                                font(10.5, W::Medium),
                                                 th.muted,
                                             );
-                                            ui.painter().galley(
-                                                pos2(badge.right() + 10.0, r.top() + 25.0),
-                                                galley,
+                                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                                hit.excerpt.replace('\n', " "),
+                                                font(13.0, W::Regular),
                                                 th.ink,
                                             );
+                                            job.wrap.max_width = r.right() - 8.0 - text_x;
+                                            job.wrap.max_rows = 1;
+                                            job.wrap.overflow_character = Some('…');
+                                            let galley = ui.painter().layout_job(job);
+                                            ui.painter().galley(pos2(text_x, r.top() + 18.0), galley, th.ink);
                                             if resp.clicked() {
-                                                pick = Some((hit.page_id.clone(), hit.kind));
+                                                pick_index = Some(index);
                                             }
                                         }
                                     });
@@ -255,15 +504,17 @@ impl Editor {
                     });
             });
         let card = area.response.rect;
-        if let Some((id, kind)) = pick {
-            if let Some(index) = editor.file.meta.pages.iter().position(|page| page.id == id) {
-                if index != editor.page {
-                    editor.go_aligned(index, super::scroll::Align::Top);
-                }
-                if kind == TextKind::Pdf {
-                    editor.show_pdf_matches(ui.ctx(), search.query.clone());
-                }
-            }
+        if let (Some(step_to), Some(Ok(report))) = (pick, &search.report) {
+            let pages: Vec<usize> = report.hits.iter().map(|hit| hit.page_number - 1).collect();
+            pick_index = step(&pages, search.current, editor.page, step_to).or(pick_index);
+        }
+        if let Some(index) = pick_index {
+            editor.go_to_hit(ui.ctx(), &mut search, index);
+        }
+        if close {
+            // The marks go with the card.
+            editor.search_marks.clear();
+            editor.clear_pdf_matches();
         }
         // No stroke under the card (taken into `float_rects` in the next frame, before the canvas).
         self.search_card = (!close).then_some(card);
@@ -271,6 +522,65 @@ impl Editor {
             self.search_window = Some(search);
         }
     }
+
+    /// Marks of the search hits under the ink of a drawn page: a yellow marker on each text box or comment with a hit,
+    /// the chosen one with an orange frame. Only the few cached rectangles of the report, nothing per element.
+    pub(super) fn paint_search_marks(&self, painter: &egui::Painter, page: &str, view: View) {
+        for (page_id, b, current) in &self.search_marks {
+            if page_id != page {
+                continue;
+            }
+            let r = Rect::from_min_max(
+                view.to_screen(b.l as f32, b.t as f32),
+                view.to_screen(b.r as f32, b.b as f32),
+            )
+            .expand(3.0);
+            let yellow =
+                Color32::from_rgba_unmultiplied(255, 197, 0, if *current { 110 } else { 60 });
+            painter.rect_filled(r, CornerRadius::same(4), yellow);
+            if *current {
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same(4),
+                    Stroke::new(2.0, Color32::from_rgb(0xF5, 0x8A, 0x00)),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        }
+    }
+}
+
+/// A round find button: up/down arrow, for first/last with a bar at the end.
+fn find_button(ui: &mut Ui, th: &Theme, icons: &mut Icons, step: Step) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(FIND_BUTTON, FIND_BUTTON), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same((FIND_BUTTON / 2.0) as u8), th.hover());
+    }
+    let up = matches!(step, Step::First | Step::Prev);
+    let icon = if up {
+        "a_keyboardArrowUp"
+    } else {
+        "a_keyboardArrowDown"
+    };
+    let c = r.center();
+    if matches!(step, Step::First | Step::Last) {
+        let y = if up { c.y - 7.0 } else { c.y + 7.0 };
+        ui.painter().line_segment(
+            [pos2(c.x - 6.0, y), pos2(c.x + 6.0, y)],
+            Stroke::new(1.8, th.ink),
+        );
+        icons.paint(
+            ui.painter(),
+            c + vec2(0.0, if up { 2.5 } else { -2.5 }),
+            20.0,
+            icon,
+            th.ink,
+        );
+    } else {
+        icons.paint(ui.painter(), c, 20.0, icon, th.ink);
+    }
+    resp
 }
 
 #[cfg(test)]
@@ -310,6 +620,151 @@ mod tests {
             full(ed, ctx, vec![], vec![pen(phase, at + vec2(d, d / 3.0))]);
         }
         full(ed, ctx, vec![], vec![]);
+    }
+
+    #[test]
+    fn find_buttons_step_and_wrap_like_a_code_editor() {
+        // Hits on pages 0, 2, 2, 5.
+        let pages = [0, 2, 2, 5];
+        assert_eq!(step(&pages, Some(1), 3, Step::Next), Some(2));
+        assert_eq!(step(&pages, Some(3), 3, Step::Next), Some(0), "wraps");
+        assert_eq!(step(&pages, Some(0), 3, Step::Prev), Some(3), "wraps back");
+        assert_eq!(step(&pages, Some(2), 3, Step::First), Some(0));
+        assert_eq!(step(&pages, None, 3, Step::Last), Some(3));
+        // Nothing chosen (no hit on page 3): next goes forward from the page, previous backward.
+        assert_eq!(step(&pages, None, 3, Step::Next), Some(3));
+        assert_eq!(step(&pages, None, 3, Step::Prev), Some(2));
+        assert_eq!(
+            step(&pages, None, 6, Step::Next),
+            Some(0),
+            "past the last page: from the start"
+        );
+        assert_eq!(step(&[], None, 0, Step::Next), None);
+    }
+
+    #[test]
+    fn a_report_marks_the_current_page_without_jumping() {
+        use kritzel_core::search::Hit;
+        let mut ed = editor_pages(3, Tool::Pen("BALLPOINT"));
+        let ids: Vec<String> = ed.file.meta.pages.iter().map(|p| p.id.clone()).collect();
+        let text = |id: &str, y: f64| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t": "x", "id": id, "text": "Satz des Pythagoras", "x": 40.0, "y": y, "size": 16.0, "c": -16777216
+            }))
+            .unwrap()
+        };
+        ed.file
+            .pages
+            .get_mut(&ids[2])
+            .unwrap()
+            .elements
+            .push(text("t2", 120.0));
+        let hit = |page: usize, element: &str| Hit {
+            page_id: ids[page].clone(),
+            page_number: page + 1,
+            kind: TextKind::Note,
+            excerpt: "Satz des Pythagoras".into(),
+            element: Some(element.into()),
+        };
+        let ctx = egui::Context::default();
+        ed.begin_search();
+        let mut search = ed.search_window.take().unwrap();
+        search.query = "pythagoras".into();
+        search.report = Some(Ok(SearchResult {
+            hits: vec![hit(2, "t2")],
+            unreadable_pdf_pages: 0,
+        }));
+        // Nothing on page 1: no jump, nothing chosen.
+        ed.place_report(&ctx, &mut search);
+        assert_eq!(ed.page, 0);
+        assert_eq!(search.current, None);
+        assert_eq!(ed.search_marks.len(), 1, "the mark waits on its page");
+        assert!(!ed.search_marks[0].2);
+        // "Next" goes there and marks it as chosen.
+        ed.go_to_hit(&ctx, &mut search, 0);
+        assert_eq!(ed.page, 2);
+        assert_eq!(search.current, Some(0));
+        assert!(ed.search_marks[0].2);
+        // A new report on that page chooses its hit at once, still without moving.
+        search.placed = false;
+        ed.place_report(&ctx, &mut search);
+        assert_eq!((ed.page, search.current), (2, Some(0)));
+    }
+
+    /// The find card with marks on the page: `cargo test -p kritzel-desktop --lib search_card_snapshot -- --ignored`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn search_card_snapshot() {
+        use crate::qa_render;
+        use kritzel_core::search::Hit;
+        let mut ed = editor_pages(3, Tool::Pen("BALLPOINT"));
+        let ids: Vec<String> = ed.file.meta.pages.iter().map(|p| p.id.clone()).collect();
+        let mut hits = Vec::new();
+        for (page, id, y, text) in [
+            (
+                0,
+                "a",
+                120.0,
+                "Der Satz des Pythagoras gilt im rechtwinkligen Dreieck.",
+            ),
+            (0, "b", 300.0, "Pythagoras: a² + b² = c²"),
+            (1, "c", 200.0, "Beweis nach Pythagoras mit Flächen"),
+            (2, "d", 160.0, "Umkehrung des Satzes von Pythagoras"),
+        ] {
+            let element: Element = serde_json::from_value(serde_json::json!({
+                "t": "x", "id": id, "text": text, "x": 60.0, "y": y, "size": 16.0, "c": -16777216
+            }))
+            .unwrap();
+            ed.file
+                .pages
+                .get_mut(&ids[page])
+                .unwrap()
+                .elements
+                .push(element);
+            hits.push(Hit {
+                page_id: ids[page].clone(),
+                page_number: page + 1,
+                kind: TextKind::Note,
+                excerpt: text.into(),
+                element: Some(id.into()),
+            });
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut icons = crate::icons::Icons::default();
+        let mut output: Option<egui::FullOutput> = None;
+        let (w, h) = (1280.0, 760.0);
+        for i in 0..6 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            if i == 1 {
+                ed.begin_search();
+                let search = ed.search_window.as_mut().unwrap();
+                search.query = "Pythagoras".into();
+                search.focus = false;
+                search.report = Some(Ok(SearchResult {
+                    hits: std::mem::take(&mut hits),
+                    unreadable_pdf_pages: 0,
+                }));
+                search.placed = false;
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, i), |ui| {
+                ed.editor_ui(
+                    ui,
+                    &Theme::LIGHT,
+                    &mut icons,
+                    &crate::pen::PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "heftsuche");
     }
 
     #[test]

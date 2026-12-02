@@ -19,6 +19,10 @@ pub struct Hit {
     pub page_number: usize,
     pub kind: TextKind,
     pub excerpt: String,
+    /// The text box or comment that holds the hit (`None` for PDF text): the search marks it on the page and steps
+    /// to it (user wish 2026-12-01).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -30,7 +34,7 @@ pub struct SearchResult {
 
 struct PageText {
     id: String,
-    text: Vec<(TextKind, String)>,
+    text: Vec<(TextKind, Option<String>, String)>,
 }
 
 #[cfg(feature = "pdf")]
@@ -56,30 +60,32 @@ impl BookText {
     }
 
     pub fn notes(file: &KritzelFile) -> Self {
-        let pages = file
-            .meta
-            .pages
-            .iter()
-            .map(|page| {
-                let text = file
-                    .pages
-                    .get(&page.id)
-                    .into_iter()
-                    .flat_map(|page| &page.elements)
-                    .filter_map(|element| match element {
-                        Element::Text(text) => Some((TextKind::Note, text.text.clone())),
-                        Element::Comment(comment) => {
-                            comment.text.clone().map(|text| (TextKind::Comment, text))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                PageText {
-                    id: page.id.clone(),
-                    text,
-                }
-            })
-            .collect();
+        let pages =
+            file.meta
+                .pages
+                .iter()
+                .map(|page| {
+                    let text =
+                        file.pages
+                            .get(&page.id)
+                            .into_iter()
+                            .flat_map(|page| &page.elements)
+                            .filter_map(|element| match element {
+                                Element::Text(text) => {
+                                    Some((TextKind::Note, Some(text.id.clone()), text.text.clone()))
+                                }
+                                Element::Comment(comment) => comment.text.clone().map(|text| {
+                                    (TextKind::Comment, Some(comment.id.clone()), text)
+                                }),
+                                _ => None,
+                            })
+                            .collect();
+                    PageText {
+                        id: page.id.clone(),
+                        text,
+                    }
+                })
+                .collect();
         Self {
             pages,
             #[cfg(feature = "pdf")]
@@ -97,8 +103,8 @@ impl BookText {
             if cancelled() {
                 return result;
             }
-            for (kind, text) in &page.text {
-                self.add_match(&mut result, index, *kind, text, &query);
+            for (kind, element, text) in &page.text {
+                self.add_match(&mut result, index, *kind, element.clone(), text, &query);
             }
         }
         #[cfg(feature = "pdf")]
@@ -114,7 +120,7 @@ impl BookText {
                 crate::pdf::visit_page_texts(bytes.clone(), &source.pages, |index, text| {
                     match text {
                         Ok(text) => {
-                            self.add_match(&mut result, index, TextKind::Pdf, &text, &query)
+                            self.add_match(&mut result, index, TextKind::Pdf, None, &text, &query)
                         }
                         Err(_) => result.unreadable_pdf_pages += 1,
                     }
@@ -133,6 +139,7 @@ impl BookText {
         result: &mut SearchResult,
         index: usize,
         kind: TextKind,
+        element: Option<String>,
         text: &str,
         query: &str,
     ) {
@@ -142,6 +149,7 @@ impl BookText {
                 page_number: index + 1,
                 kind,
                 excerpt,
+                element,
             });
         }
     }

@@ -51,6 +51,7 @@ The result of the check belongs in the commit message ("Tablet: adapted" or "Tab
 
 | Topic | PC | New Android app | Code |
 |---|---|---|---|
+| Notebook search: find buttons | 30 px buttons and 40 px rows; Enter / Shift+Enter and F3 step through the hits | 44 dp buttons and 48 dp rows (no keyboard shortcuts) | `editor_search.rs` (`FIND_BUTTON`, `HIT_ROW`) |
 | Experiment for independent stroke frames | Under Linux the present thread can reuse the existing UI frame with `KRITZEL_INK_REPLAY=1`. | Not connected to the Linux present thread. | `native_wet.rs`, `vendor/egui-wgpu` |
 | Paced presentation with VRR | Under Linux/Wayland the present thread holds frames back until just before the earliest refresh as soon as the compositor reports VRR (`refresh = 0`). Windows unchanged. | No VRR pacing; Android has its own Choreographer pacing. | `native_latency::vrr`, `vendor/egui-wgpu` |
 | Toolbar | Contains "PDF-Text markieren", "Lieblingsstifte", draw and hold, only the pen, ruler | These buttons are missing (settings or gestures replace them) | `Editor::show_tool` |
