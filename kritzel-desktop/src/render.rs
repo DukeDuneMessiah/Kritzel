@@ -1011,7 +1011,9 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
             out.push(line(piece.sub(a + from, a + to)));
         }
         // The mark at the end of this piece: around the corner with the next one, or alone at a free end.
-        let next = (j + 1 < pieces.len()).then_some(j + 1).or(closed.then_some(0));
+        let next = (j + 1 < pieces.len())
+            .then_some(j + 1)
+            .or(closed.then_some(0));
         let mut cap = piece.sub(piece.len - tail[j], piece.len);
         if let Some(q) = next {
             cap.extend(pieces[q].sub(0.0, head[q]).into_iter().skip(1));
@@ -1046,7 +1048,13 @@ mod dash_fit_tests {
             Pos2::new(200.0, 120.0),
             Pos2::new(0.0, 120.0),
         );
-        let shapes = stroke_lines(vec![a, b, c, d, a], Stroke::new(2.0, Color32::BLACK), 1, 2.0, 1.0);
+        let shapes = stroke_lines(
+            vec![a, b, c, d, a],
+            Stroke::new(2.0, Color32::BLACK),
+            1,
+            2.0,
+            1.0,
+        );
         let lines = points_of(&shapes);
         for corner in [a, b, c, d] {
             assert!(
@@ -1069,7 +1077,11 @@ mod dash_fit_tests {
     #[test]
     fn dotted_lines_are_round_discs_of_the_stroke_width() {
         let shapes = stroke_lines(
-            vec![Pos2::new(0.0, 0.0), Pos2::new(100.0, 0.0), Pos2::new(100.0, 60.0)],
+            vec![
+                Pos2::new(0.0, 0.0),
+                Pos2::new(100.0, 0.0),
+                Pos2::new(100.0, 60.0),
+            ],
             Stroke::new(3.0, Color32::BLACK),
             2,
             3.0,
@@ -1083,14 +1095,23 @@ mod dash_fit_tests {
             })
             .collect();
         assert!(discs.len() > 8 && discs.iter().all(|r| (*r - 1.5).abs() < 1e-6));
-        assert!(shapes.iter().all(|s| matches!(s, Shape::Circle(_))), "no square dashes");
+        assert!(
+            shapes.iter().all(|s| matches!(s, Shape::Circle(_))),
+            "no square dashes"
+        );
     }
 
     #[test]
     fn a_short_dashed_line_still_shows_its_gap_and_a_small_ring_has_several_arcs() {
         let width = Stroke::new(2.0, Color32::BLACK);
         // Dash 12, gap 6.2 at width 2: the whole line is hardly longer than two dashes.
-        let short = stroke_lines(vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)], width, 1, 2.0, 1.0);
+        let short = stroke_lines(
+            vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)],
+            width,
+            1,
+            2.0,
+            1.0,
+        );
         let lines = points_of(&short);
         assert!(lines.len() >= 2, "a gap must remain: {lines:?}");
         let ring: Vec<Pos2> = (0..=48)
@@ -1123,7 +1144,10 @@ mod dash_fit_tests {
         assert!(lines.len() > 3);
         let first = lines.iter().flatten().map(|p| p.x).fold(f32::MAX, f32::min);
         let last = lines.iter().flatten().map(|p| p.x).fold(f32::MIN, f32::max);
-        assert!(first.abs() < 1e-3 && (last - 150.0).abs() < 1e-3, "ends with a mark");
+        assert!(
+            first.abs() < 1e-3 && (last - 150.0).abs() < 1e-3,
+            "ends with a mark"
+        );
     }
 }
 

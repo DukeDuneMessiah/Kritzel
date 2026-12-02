@@ -308,7 +308,11 @@ mod tests {
             panic!("Rechteck fehlt")
         };
         assert_eq!(found.kind, "RECT");
-        assert!(found.points.iter().all(|v| (-0.01..=6.01).contains(v)), "{:?}", found.points);
+        assert!(
+            found.points.iter().all(|v| (-0.01..=6.01).contains(v)),
+            "{:?}",
+            found.points
+        );
     }
 
     #[test]

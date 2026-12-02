@@ -85,7 +85,11 @@ fn live_smoothing_matches_the_finished_stroke_while_writing() {
     for i in 0..120 {
         let t = i as f64 * 0.12;
         let jitter = if i % 2 == 0 { 0.35 } else { -0.35 };
-        raw.extend([20.0 + 6.0 * t.cos() + jitter, 20.0 + 6.0 * t.sin() - jitter, 0.6]);
+        raw.extend([
+            20.0 + 6.0 * t.cos() + jitter,
+            20.0 + 6.0 * t.sin() - jitter,
+            0.6,
+        ]);
     }
     let mut cache = LiveMeshCache::default();
     let mut live = Vec::new();
