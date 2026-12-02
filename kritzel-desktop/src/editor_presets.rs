@@ -23,6 +23,7 @@ impl Editor {
         }
         self.eraser_pixel = s.last_eraser_pixel;
         self.marker_pdf_text = s.marker_pdf_text;
+        self.marker_merge = s.marker_merge;
         self.text_size = if s.text_size.is_finite() && s.text_size > 0.0 {
             s.text_size
         } else {
@@ -189,6 +190,8 @@ impl Editor {
         changed |= s.fav_hint_seen != self.fav_hint_seen;
         changed |= s.marker_pdf_text != self.marker_pdf_text;
         s.marker_pdf_text = self.marker_pdf_text;
+        changed |= s.marker_merge != self.marker_merge;
+        s.marker_merge = self.marker_merge;
         if std::mem::take(&mut self.tool_bar_changed) && s.tool_bar != self.tool_bar {
             s.tool_bar = self.tool_bar.clone();
             changed = true;

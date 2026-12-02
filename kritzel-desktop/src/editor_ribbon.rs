@@ -1838,6 +1838,7 @@ impl Editor {
         let count = self.presets.len();
         let mut dash = self.pen_dash;
         let mut marker_pdf_text = self.marker_pdf_text;
+        let mut marker_merge = self.marker_merge;
         egui::Popup::new(
             egui::Id::unique(("kritzel_pen_props", props.id)),
             ui.ctx().clone(),
@@ -2114,6 +2115,23 @@ impl Editor {
                         .on_hover_text(crate::i18n::t(
                             "Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile",
                         ));
+                        // Where two markers overlap: intensify or look like one area (stored per stroke).
+                        ui.horizontal(|ui| {
+                            ui.label(crate::i18n::t("Überlagern"));
+                            for (merge, name) in [(false, "verstärken"), (true, "gleich")] {
+                                if ui
+                                    .selectable_label(marker_merge == merge, crate::i18n::t(name))
+                                    .on_hover_text(crate::i18n::t(if merge {
+                                        "Überlappende Marker sehen wie eine Fläche aus"
+                                    } else {
+                                        "Überlappende Marker werden dunkler"
+                                    }))
+                                    .clicked()
+                                {
+                                    marker_merge = merge;
+                                }
+                            }
+                        });
                     }
                     ui.add_enabled(
                         false,
@@ -2243,6 +2261,9 @@ impl Editor {
         self.pen_dash = dash;
         if marker_pdf_text != self.marker_pdf_text {
             self.set_marker_pdf_text(marker_pdf_text);
+        }
+        if marker_merge != self.marker_merge {
+            self.set_marker_merge(marker_merge);
         }
         if let Some(index) = palette_pick {
             self.choose_palette(index);

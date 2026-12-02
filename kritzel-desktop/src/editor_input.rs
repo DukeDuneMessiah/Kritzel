@@ -881,7 +881,7 @@ impl Editor {
             l.extend_from_within(0..3);
         }
         self.next_id += 1;
-        let el = Element::Stroke(kritzel_core::model::Stroke {
+        let mut el = Element::Stroke(kritzel_core::model::Stroke {
             id: format!("s{}-{}", now_ms(), self.next_id),
             pen: self.pen_name().into(),
             c: self.color() as i32 as i64,
@@ -890,6 +890,12 @@ impl Editor {
             d: (self.pen_dash != 0 && !self.hl()).then_some(self.pen_dash),
             extra: Default::default(),
         });
+        if let Element::Stroke(stroke) = &mut el
+            && self.hl()
+            && self.marker_merge
+        {
+            kritzel_core::marker::set_merge(&mut stroke.extra, true);
+        }
         if self.schematic_mode
             && !self.no_wire
             && !self.hl()

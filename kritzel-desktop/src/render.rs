@@ -1245,6 +1245,51 @@ mod dash_fit_tests {
     }
 }
 
+/// A highlighter that merges with overlapping ones ("gleich"): strokes and unfilled shapes with the merge flag.
+pub fn is_merge_marker(e: &Element) -> bool {
+    match e {
+        Element::Stroke(s) => s.pen == "HIGHLIGHTER" && kritzel_core::marker::merges(&s.extra),
+        Element::Shape(s) => {
+            s.pen == "HIGHLIGHTER" && s.f.is_none() && kritzel_core::marker::merges(&s.extra)
+        }
+        _ => false,
+    }
+}
+
+/// The same marker as [`element`], but opaque: it is drawn into its own layer and laid over the page with the marker
+/// opacity, so where several overlap the area is as strong as a single one.
+pub fn opaque_marker(
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+) -> Option<Shape> {
+    match e {
+        Element::Stroke(s) => Some(Shape::mesh(
+            ink::marker_mesh_opaque(&s.p, s.c, s.w, zoom, to_screen, &[]).0,
+        )),
+        Element::Shape(s) => {
+            let mut mesh = match geom::paths_of(s) {
+                Some(paths) => ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen),
+                None => ink::marker_mesh(&geom::shape_outline(s), s.c, s.w, zoom, to_screen, &[]),
+            };
+            // Vertex colors carry the marker opacity times the soft edge: scale back to opaque times the soft edge.
+            let full = ink::color(s.c, "HIGHLIGHTER");
+            let [r, g, b, a] = full.to_srgba_unmultiplied();
+            let opaque = Color32::from_rgb(r, g, b);
+            for v in &mut mesh.vertices {
+                let edge = if a == 0 {
+                    0.0
+                } else {
+                    (v.color.a() as f32 / a as f32).min(1.0)
+                };
+                v.color = opaque.gamma_multiply(edge);
+            }
+            Some(Shape::mesh(mesh))
+        }
+        _ => None,
+    }
+}
+
 pub fn element(
     e: &Element,
     zoom: f32,

@@ -2256,3 +2256,10 @@ Erster Treffer	First match
 PDF-Vorlage änderte sich in der Cloud	The source PDF changed in the cloud
 {}: PDF-Vorlage: {}	{}: source PDF: {}
 PDF-Vorlage fehlt in {} Heft(en), z. B. {}. Sie liegt vielleicht noch in einer Sicherung unter Kritzel/_backup.	Source PDF missing in {} notebook(s), e.g. {}. A backup under Kritzel/_backup may still have it.
+Überlagern	Overlap
+verstärken	intensify
+gleich	merge
+Überlagern: verstärken	Overlap: intensify
+Überlagern: gleich	Overlap: merge into one area
+Überlappende Marker sehen wie eine Fläche aus	Overlapping markers look like one area
+Überlappende Marker werden dunkler	Overlapping markers get darker

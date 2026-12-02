@@ -244,7 +244,10 @@ struct StripPress {
 const PEN_STEPS: [f64; 10] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
 /// Marker widths of the slider. 14 is the default marker width (`hl_w`, pen presets): without it the slider stood at
 /// the left end for a 14 marker and only reached 12 or 16 again (user report 2026-11-30).
-const MARKER_STEPS: [f64; 9] = [6.0, 8.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0, 36.0];
+/// Very thin markers (1.5 to 4) for underlining and fine marking (user wish 2026-12-02).
+const MARKER_STEPS: [f64; 13] = [
+    1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0, 36.0,
+];
 
 /// Slider position of a width: the step it equals, otherwise the nearest one (preset widths outside the list), never
 /// silently the first step.
@@ -412,6 +415,8 @@ pub struct Editor {
     pub pdf_read_only: bool,
     /// The marker highlights PDF text it is drawn over (setting `markerPdfText`, `editor_pdf_select.rs`).
     pub marker_pdf_text: bool,
+    /// New markers merge where they overlap ("gleich") instead of intensifying (setting `markerMerge`, flag per stroke).
+    pub marker_merge: bool,
     /// Mouse on PDF text with a pen selects text (setting `mouseSelectsPdfText`, `editor_pdf_select.rs`).
     pub mouse_selects_pdf_text: bool,
     palette: Vec<u32>,
@@ -734,6 +739,12 @@ pub struct Editor {
     /// and the slots in this frame's draw list: finished markers, running marker (`paint_page`).
     under_layer: render::ShapeLayer,
     under_layer_count: usize,
+    /// Markers set to "gleich" (merge): drawn opaque into their own layer, laid over with the marker opacity, so
+    /// overlapping ones look like one area. Redrawn completely when something changes (no per-frame work).
+    under_merge_layer: render::ShapeLayer,
+    under_merge_count: usize,
+    /// Opaque shapes of those markers by id, valid for one revision of the normal cache entry.
+    merge_cache: std::collections::HashMap<String, (u64, Shape)>,
     under_slots: Option<(egui::layers::ShapeIdx, egui::layers::ShapeIdx)>,
     /// Assigns new revisions to prepared elements.
     page_layer_gen: u64,
@@ -994,6 +1005,7 @@ impl Editor {
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
             marker_pdf_text: false,
+            marker_merge: false,
             palette: PALETTE.to_vec(),
             palette_index: 0,
             custom_palette: Vec::new(),
@@ -1195,6 +1207,9 @@ impl Editor {
             page_layer: Default::default(),
             under_layer: Default::default(),
             under_layer_count: 0,
+            under_merge_layer: Default::default(),
+            under_merge_count: 0,
+            merge_cache: Default::default(),
             under_slots: None,
             page_layer_gen: 0,
             page_layer_count: 0,
@@ -4428,7 +4443,11 @@ impl Editor {
         let colors = (self.palette.len() + 1) as f32;
         let r = Rect::from_min_size(
             self.width_anchor + vec2(0.0, 8.0),
-            vec2((24.0 + 44.0 + colors * pitch).max(380.0), 190.0),
+            vec2(
+                (24.0 + 44.0 + colors * pitch).max(380.0),
+                // The marker has one more row: how overlapping markers look.
+                if self.hl() { 236.0 } else { 190.0 },
+            ),
         );
         let p = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -4595,6 +4614,51 @@ impl Editor {
             p.circle_filled(pos2(knob, track.center().y), 8.0, Color32::WHITE);
             if resp.clicked() {
                 self.set_marker_pdf_text(!on);
+            }
+            // Where two markers overlap: intensify (as before) or look like one area. Stored per stroke.
+            let y = r.top() + 158.0 + 46.0;
+            p.text(
+                pos2(r.left() + 22.0, y),
+                Align2::LEFT_CENTER,
+                crate::i18n::t("Überlagern"),
+                font(13.5, W::Medium),
+                th.ink,
+            );
+            for (k, (merge, name)) in [(false, "verstärken"), (true, "gleich")]
+                .into_iter()
+                .enumerate()
+            {
+                let rect = Rect::from_center_size(
+                    pos2(r.right() - 12.0 - 42.0 - (1 - k) as f32 * 92.0, y),
+                    vec2(84.0, 34.0),
+                );
+                let resp = ui
+                    .interact(
+                        rect,
+                        ui.scope_id().with(("marker_merge", k)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(crate::i18n::t(if merge {
+                        "Überlappende Marker sehen wie eine Fläche aus"
+                    } else {
+                        "Überlappende Marker werden dunkler"
+                    }));
+                let on = self.marker_merge == merge;
+                if on {
+                    p.rect_filled(rect, CornerRadius::same(10), th.accc);
+                } else if resp.hovered() {
+                    p.rect_filled(rect, CornerRadius::same(10), th.surface);
+                }
+                p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::t(name),
+                    font(13.5, W::Medium),
+                    if on { th.acc } else { th.ink },
+                );
+                if resp.clicked() {
+                    self.set_marker_merge(merge);
+                }
             }
         }
         let minus = pos2(r.left() + 12.0 + 22.0, cy);

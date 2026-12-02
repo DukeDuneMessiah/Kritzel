@@ -270,6 +270,9 @@ pub struct Settings {
     /// (switch in the marker menu, user request 2026-11-30). Off by default.
     #[serde(rename = "markerPdfText")]
     pub marker_pdf_text: bool,
+    /// New markers merge where they overlap ("gleich") instead of intensifying (intensify); stored per stroke.
+    #[serde(rename = "markerMerge")]
+    pub marker_merge: bool,
     /// Language of the interface: "de", "en" or empty for the language of the system (2026-11-19).
     pub language: String,
     /// Own order of the notebook tabs (notebook IDs, `library::tab_order`).
@@ -511,6 +514,7 @@ impl Default for Settings {
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
             marker_pdf_text: false,
+            marker_merge: false,
             language: String::new(),
             tab_order: Vec::new(),
             dark_mode: 0,

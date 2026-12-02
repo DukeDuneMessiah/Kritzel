@@ -1609,6 +1609,19 @@ impl Editor {
                 self.row_menu = None;
             }
         }
+        ui.add_space(6.0);
+        // Where two markers overlap: intensify, or look like one area. Stored per stroke.
+        for (merge, label) in [
+            (false, "Überlagern: verstärken"),
+            (true, "Überlagern: gleich"),
+        ] {
+            if super::pointer::menu_choice(ui, icons, th, label, self.marker_merge == merge)
+                .clicked()
+            {
+                self.set_marker_merge(merge);
+                self.row_menu = None;
+            }
+        }
     }
 
     /// Label below a button in the modern look.

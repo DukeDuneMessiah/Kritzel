@@ -492,6 +492,15 @@ impl Editor {
         }
     }
 
+    /// Marker overlap mode for new markers: merge where they overlap ("gleich") or intensify ("verstärken"), for both
+    /// halves of a split view.
+    pub(super) fn set_marker_merge(&mut self, on: bool) {
+        self.marker_merge = on;
+        if let Some(right) = &mut self.split.editor {
+            right.marker_merge = on;
+        }
+    }
+
     /// "Markieren" above a PDF text selection: highlight it in the current marker color, then the selection is gone.
     pub(super) fn mark_pdf_selection(&mut self) {
         let lines = self.pdf_text_rects();

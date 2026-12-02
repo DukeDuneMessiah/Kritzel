@@ -117,6 +117,7 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
     } else {
         [1.0, 0.0]
     };
+    let ends: Vec<Point> = curve_end_grips(shape).iter().map(|g| g.point).collect();
     let outline = geom::shape_points(&shape.k, &shape.p, shape.w);
     let mut low = [f64::INFINITY; 2];
     let mut high = [f64::NEG_INFINITY; 2];
@@ -156,9 +157,16 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
             },
         }
     })
+    // A frame handle on the end of a curve (the ends are corners of its frame) would scale the whole curve and move
+    // both ends; the end has a handle of its own, so the frame one goes.
+    .filter(|grip| {
+        !ends
+            .iter()
+            .any(|end| (grip.point[0] - end[0]).hypot(grip.point[1] - end[1]) < 3.0)
+    })
     .chain(head_grips(shape))
     .fold(
-        // The ends of a curve come first: where they meet a frame handle, the end wins.
+        // The ends of a curve come first.
         curve_end_grips(shape),
         |mut all, grip| {
             all.push(grip);
@@ -633,6 +641,19 @@ mod tests {
             panic!("shape expected")
         };
         let grips = shape_grips(&arc);
+        // The ends are corners of the frame: no frame handle may sit on them, or it would move both ends.
+        let on_end = |p: [f64; 2]| {
+            [&arc.p[..2], &arc.p[arc.p.len() - 2..]]
+                .iter()
+                .any(|e| (p[0] - e[0]).hypot(p[1] - e[1]) < 3.0)
+        };
+        assert_eq!(
+            grips
+                .iter()
+                .filter(|g| g.role() == GripRole::Frame && on_end(g.point))
+                .count(),
+            0
+        );
         let (start, end) = (arc.p[..2].to_vec(), arc.p[arc.p.len() - 2..].to_vec());
         let first = grips[0];
         assert_eq!(first.role(), GripRole::Start);

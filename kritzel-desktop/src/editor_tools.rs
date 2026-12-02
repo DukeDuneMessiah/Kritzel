@@ -316,6 +316,12 @@ impl Editor {
         {
             shape.d = Some(self.pen_dash);
         }
+        if self.hl()
+            && self.marker_merge
+            && let Element::Shape(shape) = element
+        {
+            kritzel_core::marker::set_merge(&mut shape.extra, true);
+        }
     }
 
     pub(super) fn finish_shape(&mut self, x: f64, y: f64) {

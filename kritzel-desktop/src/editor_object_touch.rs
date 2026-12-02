@@ -1285,6 +1285,61 @@ mod tests {
         assert!(ed.snap_hint.is_none());
     }
 
+    /// User report 2026-12-02: with a finger on a selected arc only the end under it moves, the other one stays.
+    #[test]
+    fn dragging_one_end_of_a_selected_arc_leaves_the_other_end_in_place() {
+        let arc: Vec<f64> = (0..=48)
+            .flat_map(|i| {
+                let a = (180.0 + 180.0 * i as f64 / 48.0).to_radians();
+                [300.0 + 100.0 * a.cos(), 300.0 + 100.0 * a.sin()]
+            })
+            .collect();
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"f","id":"arc","k":"ARC","pen":"BALLPOINT","c":-16777216,"w":2,"p":arc}
+            ]),
+            Tool::Pen("BALLPOINT"),
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ed.sel = vec!["arc".into()];
+        ed.pinch_selection.clone_from(&ed.sel);
+        let before = ed.elements()[0].clone();
+        let Element::Shape(first) = &before else {
+            panic!("Form erwartet")
+        };
+        let (start, end) = (
+            [first.p[0], first.p[1]],
+            [first.p[first.p.len() - 2], first.p[first.p.len() - 1]],
+        );
+        // Touch the start end, a few points beside it, and drag it away.
+        let at = pos2(start[0] as f32 + 3.0, start[1] as f32 + 2.0);
+        let to = at + vec2(-53.0, 48.0);
+        frame(&mut ed, &ctx, 0, vec![touch(Phase::Down, at, 0.0)]);
+        frame(&mut ed, &ctx, 20, vec![touch(Phase::Move, to, 20.0)]);
+        let preview = &ed.shape_touch.as_ref().unwrap().preview;
+        assert_eq!(preview.p[..2], [start[0] - 53.0, start[1] + 48.0]);
+        assert_eq!(preview.p[preview.p.len() - 2..], end, "the other end stays");
+        frame(&mut ed, &ctx, 40, vec![touch(Phase::Up, to, 40.0)]);
+        let Element::Shape(done) = ed.elements()[0].clone() else {
+            panic!("Form erwartet")
+        };
+        assert_eq!(done.p[done.p.len() - 2..], end);
+        assert!((done.p[0] - (start[0] - 53.0)).abs() < 1e-6);
+        assert_eq!(ed.undo.len(), 1);
+        // And the other way round: the end under the finger moves, the start stays.
+        let at = pos2(end[0] as f32 - 2.0, end[1] as f32 + 3.0);
+        let to = at + vec2(20.0, -40.0);
+        frame(&mut ed, &ctx, 60, vec![touch(Phase::Down, at, 60.0)]);
+        frame(&mut ed, &ctx, 80, vec![touch(Phase::Move, to, 80.0)]);
+        frame(&mut ed, &ctx, 100, vec![touch(Phase::Up, to, 100.0)]);
+        let Element::Shape(done2) = &ed.elements()[0] else {
+            panic!("Form erwartet")
+        };
+        assert_eq!(done2.p[..2], done.p[..2], "the start stays");
+        assert!((done2.p[done2.p.len() - 2] - (end[0] + 20.0)).abs() < 1e-6);
+    }
+
     #[test]
     fn side_and_corner_grips_resize_without_moving_the_opposite_corner() {
         let (mut ed, ctx) = setup();

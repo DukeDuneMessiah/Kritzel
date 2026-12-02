@@ -443,6 +443,44 @@ mod tests {
     }
 
     #[test]
+    fn a_new_marker_carries_the_overlap_mode_chosen_in_the_marker_options() {
+        let merge_of = |element: &Element| match element {
+            Element::Shape(s) => kritzel_core::marker::merges(&s.extra),
+            Element::Stroke(s) => kritzel_core::marker::merges(&s.extra),
+            _ => panic!("stroke or shape expected"),
+        };
+        for merge in [false, true] {
+            // Held: the marker turns into a straight shape.
+            let mut ed = editor_pages(1, Tool::Pen("HIGHLIGHTER"));
+            ed.marker_merge = merge;
+            let ctx = egui::Context::default();
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 481, vec![]);
+            frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+            let held = ed.elements().last().expect("shape saved").clone();
+            assert!(matches!(held, Element::Shape(_)));
+            assert_eq!(merge_of(&held), merge, "held shape");
+            // Lifted at once: a plain stroke.
+            let mut ed = editor_pages(1, Tool::Pen("HIGHLIGHTER"));
+            ed.marker_merge = merge;
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 100, vec![sample(Phase::Up, 240.0, 140.0)]);
+            let stroke = ed.elements().last().expect("stroke saved").clone();
+            assert!(matches!(stroke, Element::Stroke(_)));
+            assert_eq!(merge_of(&stroke), merge, "stroke");
+        }
+        // A pen is not a marker: it never gets the flag.
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.marker_merge = true;
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 100, vec![sample(Phase::Up, 240.0, 140.0)]);
+        assert!(
+            matches!(ed.elements().last(), Some(Element::Stroke(s)) if !kritzel_core::marker::merges(&s.extra))
+        );
+    }
+
+    #[test]
     fn a_line_dragged_over_a_diagram_shows_its_angle() {
         let mut ed = editor_pages(1, Tool::Shape);
         ed.shape_choice = tools::ShapeChoice::Line;
@@ -944,6 +982,115 @@ mod tests {
             );
             elements.push(result);
         }
+        ed.elements_mut().extend(elements);
+        ed.dirty = true;
+        ed.save().unwrap();
+    }
+
+    #[test]
+    #[ignore = "writes the example notebook"]
+    fn example_notebook_markers() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/marker");
+        std::fs::create_dir_all(&dir).unwrap();
+        let notebook = dir.canonicalize().unwrap().join("Beispiel Marker.kritzel");
+        let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-marker",
+            "title": "Beispiel: Marker",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook));
+        let ink = -14540254;
+        let text = |id: &str, text: &str, x: f64, y: f64, size: f64| -> Element {
+            serde_json::from_value(serde_json::json!(
+                {"t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink}
+            ))
+            .unwrap()
+        };
+        // A marker stroke straight across the page, optionally with the merge flag ("gleich").
+        let marker = |id: String,
+                      c: i64,
+                      w: f64,
+                      (x0, y0): (f64, f64),
+                      (x1, y1): (f64, f64),
+                      merge: bool| {
+            let mut v = serde_json::json!(
+                {"t":"s","id":id,"pen":"HIGHLIGHTER","c":c,"w":w,"p":[x0,y0,0.5,(x0+x1)/2.0,(y0+y1)/2.0,0.5,x1,y1,0.5]}
+            );
+            if merge {
+                v["merge"] = true.into();
+            }
+            serde_json::from_value::<Element>(v).unwrap()
+        };
+        let yellow = -256;
+        let blue = -16744193;
+        let mut elements = vec![
+            text("titel", "Marker: sehr duenn und Ueberlagern", 40.0, 30.0, 20.0),
+            text(
+                "hinweis",
+                "Marker-Einstellungen (Stiftmenue): Ueberlagern \"verstaerken\" oder \"gleich\"; die Wahl gilt pro Strich.
+Sehr duenne Marker (1.5 bis 4) eignen sich zum Unterstreichen. Im PDF-Export liegt der Marker unter der Schrift.",
+                40.0,
+                64.0,
+                11.0,
+            ),
+            text("t1", "Duenne Marker: 1.5, 2, 3, 4", 40.0, 140.0, 12.0),
+            text("t2", "Verstaerken: zwei Marker uebereinander werden dunkler", 40.0, 290.0, 12.0),
+            text("t3", "Gleich: zwei Marker uebereinander sehen wie eine Flaeche aus", 40.0, 440.0, 12.0),
+            text("t4", "Marker unter der Schrift (auch im PDF-Export)", 40.0, 590.0, 12.0),
+        ];
+        for (i, w) in [1.5, 2.0, 3.0, 4.0].into_iter().enumerate() {
+            let y = 175.0 + i as f64 * 22.0;
+            elements.push(marker(
+                format!("thin{i}"),
+                yellow,
+                w,
+                (40.0, y),
+                (300.0, y),
+                false,
+            ));
+        }
+        for (row, merge) in [(0, false), (1, true)] {
+            let top = 325.0 + row as f64 * 150.0;
+            for (k, c) in [yellow, blue].into_iter().enumerate() {
+                // A crossing pair of each color: a horizontal and a slanted marker.
+                let x = 40.0 + k as f64 * 270.0;
+                elements.push(marker(
+                    format!("a{row}{k}"),
+                    c,
+                    18.0,
+                    (x, top),
+                    (x + 240.0, top),
+                    merge,
+                ));
+                elements.push(marker(
+                    format!("b{row}{k}"),
+                    c,
+                    18.0,
+                    (x + 40.0, top - 30.0),
+                    (x + 190.0, top + 50.0),
+                    merge,
+                ));
+            }
+        }
+        // Drawn after the ink: in the app and in the export it still lies below.
+        elements.push(text(
+            "under",
+            "Dieser Text liegt ueber dem Marker",
+            60.0,
+            640.0,
+            18.0,
+        ));
+        elements.push(marker(
+            "m_under".into(),
+            yellow,
+            22.0,
+            (50.0, 651.0),
+            (400.0, 651.0),
+            false,
+        ));
         ed.elements_mut().extend(elements);
         ed.dirty = true;
         ed.save().unwrap();

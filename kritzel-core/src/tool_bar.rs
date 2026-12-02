@@ -42,7 +42,7 @@ impl Default for ToolBarPresets {
 /// Width range of the pen presets (page points), as the pen menu offers it.
 pub const PEN_RANGE: (f64, f64) = (0.25, 16.0);
 /// Width range of the marker presets.
-pub const MARKER_RANGE: (f64, f64) = (4.0, 40.0);
+pub const MARKER_RANGE: (f64, f64) = (1.0, 40.0);
 /// Radius range of the eraser presets.
 pub const ERASER_RANGE: (f64, f64) = (3.0, 40.0);
 

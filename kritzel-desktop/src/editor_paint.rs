@@ -30,6 +30,10 @@ impl FinishedView {
     }
 
     fn image(self, texture: egui::TextureId) -> Shape {
+        self.image_tinted(texture, Color32::WHITE)
+    }
+
+    fn image_tinted(self, texture: egui::TextureId, tint: Color32) -> Shape {
         let [width, height] = self.size;
         Shape::image(
             texture,
@@ -38,7 +42,7 @@ impl FinishedView {
                 vec2(width as f32, height as f32) / self.pixels_per_point,
             ),
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
+            tint,
         )
     }
 
@@ -308,6 +312,7 @@ impl Editor {
         if stable
             && !self.page_layer.redraw_pending()
             && !self.under_layer.redraw_pending()
+            && !self.under_merge_layer.redraw_pending()
             && let Some(texture) = self.page_layer.texture()
             && let Some(mut cached) = saved
             && cached.view == finished_view
@@ -341,6 +346,10 @@ impl Editor {
         // Highlighters separate: their own layer below PDF text and ink, with their own key.
         let mut under = Vec::new();
         let mut under_key = DefaultHasher::new();
+        // Markers that merge where they overlap: their own opaque layer (only with a GPU and a settled page).
+        let use_merge = render::GPU.get().is_some() && preview.is_none() && !editing_shape;
+        let mut under_merge = Vec::new();
+        let mut merge_key = DefaultHasher::new();
         let under_previous = self.under_layer_count;
         let mut under_prefix = None;
         // Keep shapes ready for one window height above and below the window (continuous; no gaps when
@@ -470,6 +479,27 @@ impl Editor {
                         c.shape = shape;
                     }
                 }
+                let revision = self.cache[id].revision;
+                if below && use_merge && render::is_merge_marker(e) {
+                    let opaque = match self.merge_cache.get(id) {
+                        Some((r, shape)) if *r == revision => Some(shape.clone()),
+                        _ => render::opaque_marker(e, zoom, &to_screen).inspect(|shape| {
+                            self.merge_cache
+                                .insert(id.to_string(), (revision, shape.clone()));
+                        }),
+                    };
+                    if let Some(mut shape) = opaque {
+                        (id, revision).hash(&mut merge_key);
+                        if j == self.page
+                            && let Some(delta) = drag
+                            && self.preview_moves(id)
+                        {
+                            shape.translate(delta);
+                        }
+                        under_merge.push(shape);
+                        continue;
+                    }
+                }
                 let cached = &self.cache[id];
                 (id, cached.revision).hash(if below { &mut under_key } else { &mut key });
                 let mut shape = cached.shape.clone();
@@ -550,6 +580,28 @@ impl Editor {
             }
         }
         self.under_layer_count = under.len();
+        // Merging markers: opaque into their own layer, drawn again completely when something changes.
+        self.under_merge_count = under_merge.len();
+        if under_merge.is_empty() {
+            self.under_merge_layer.invalidate();
+            self.merge_cache.clear();
+        } else {
+            let merge_layer_key = finished_view.layer_key(merge_key);
+            if self.under_merge_layer.stale(merge_layer_key) {
+                self.under_merge_layer.draw(
+                    ui.ctx(),
+                    size,
+                    ppp,
+                    rect,
+                    &under_merge,
+                    eframe::wgpu::FilterMode::Nearest,
+                );
+                under_changed = true;
+            }
+            if self.under_merge_layer.redraw_pending() {
+                ui.ctx().request_repaint();
+            }
+        }
         let ink_stale = !appended && self.page_layer.stale(layer_key);
         if ink_stale {
             self.page_layer.draw(
@@ -744,13 +796,23 @@ impl Editor {
 
     /// Marker layer as a texture in its slot; without a GPU texture, the shapes themselves.
     fn paint_under(&mut self, painter: &egui::Painter, view: FinishedView, shapes: Vec<Shape>) {
-        if self.under_layer_count == 0 {
+        if self.under_layer_count == 0 && self.under_merge_count == 0 {
             return;
         }
+        let mut layers = Vec::new();
         match self.under_layer.texture() {
-            Some(texture) => self.set_under(painter, view.image(texture)),
-            None => self.set_under(painter, Shape::Vec(shapes)),
+            Some(texture) if self.under_layer_count > 0 => layers.push(view.image(texture)),
+            Some(_) => {}
+            None => layers.extend(shapes),
         }
+        if self.under_merge_count > 0
+            && let Some(texture) = self.under_merge_layer.texture()
+        {
+            // Opaque layer, laid over with the marker opacity: overlapping markers look like one area.
+            let alpha = ink::color(0xFF00_0000_u32 as i64, "HIGHLIGHTER").a();
+            layers.push(view.image_tinted(texture, Color32::from_white_alpha(alpha)));
+        }
+        self.set_under(painter, Shape::Vec(layers));
     }
 
     /// Page and content state (undo steps, element count), for the page texture while moving along.
