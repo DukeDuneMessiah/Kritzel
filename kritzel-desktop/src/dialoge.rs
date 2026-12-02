@@ -336,6 +336,45 @@ pub fn take_typed_text() -> Option<String> {
     Some(text)
 }
 
+/// Android: time stamp of the current system clipboard content (`ClipDescription.getTimestamp`, API 26). Reads only
+/// the description, never the content, so it shows no pop-up. `None` if the clipboard is empty or not readable.
+#[cfg(target_os = "android")]
+pub fn clipboard_stamp() -> Option<i64> {
+    let helper = JAVA_HELPER.get()?;
+    let mut env = helper.vm.attach_current_thread().ok()?;
+    let result = (|| -> Result<Option<i64>, jni::errors::Error> {
+        use jni::objects::JValue;
+        let service = env.new_string("clipboard")?;
+        let manager = env
+            .call_method(
+                helper.activity.as_obj(),
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        let description = env
+            .call_method(
+                &manager,
+                "getPrimaryClipDescription",
+                "()Landroid/content/ClipDescription;",
+                &[],
+            )?
+            .l()?;
+        if description.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            env.call_method(&description, "getTimestamp", "()J", &[])?
+                .j()?,
+        ))
+    })();
+    result.unwrap_or_else(|_| {
+        let _ = env.exception_clear();
+        None
+    })
+}
+
 /// Android: text from the system clipboard (first item, as text). `None` if it is empty or
 /// Android denies access (from Android 10 on, only for the app in the foreground).
 #[cfg(target_os = "android")]

@@ -271,6 +271,7 @@ impl Editor {
         if selection_grips
             && !eraser
             && (self.start_sel_rotate(x, y)
+                || self.start_part_button(x, y)
                 || self.start_image_grip(s.src, x, y, zoom)
                 || self.start_sel_scale(s.src, x, y))
         {
@@ -496,6 +497,7 @@ impl Editor {
             return false;
         }
         if self.move_sel_rotate(x, y)
+            || self.move_part_button()
             || self.move_image_grip(s.src, x, y)
             || self.move_sel_scale(x, y)
             || self.move_rect_select(x, y)
@@ -676,6 +678,7 @@ impl Editor {
             return false;
         }
         if self.finish_sel_rotate(x, y)
+            || self.finish_part_button(x, y)
             || self.finish_image_grip(s.src, x, y)
             || self.finish_sel_scale(x, y)
             || self.finish_rect_select(s.pos, x, y)

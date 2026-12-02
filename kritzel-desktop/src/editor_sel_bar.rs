@@ -534,30 +534,35 @@ impl Editor {
             Some(Err(MoreItem::SaveBlock)) => self.pending_action = Some(EdAction::BlockGallery),
             Some(Err(MoreItem::Comment)) => self.comment_selection(),
             Some(Err(item @ (MoreItem::Turn | MoreItem::Mirror))) => {
-                let turned = kritzel_core::schematic::turned(
-                    self.elements(),
-                    &self.sel,
-                    item == MoreItem::Mirror,
-                );
-                let before = self.elements().to_vec();
-                self.replace_after_command(turned);
-                // Connection points go back onto the grid.
-                self.snap_inserted_block();
-                if self.schematic_mode {
-                    let mut after = self.elements().to_vec();
-                    kritzel_core::schematic::follow(&before, &mut after);
-                    kritzel_core::schematic::tidy_junctions(&mut after);
-                    if after != self.elements() {
-                        *self.elements_mut() = after;
-                        self.invalidate_shapes();
-                    }
-                }
+                self.turn_selection(item == MoreItem::Mirror, 1);
             }
             Some(Err(MoreItem::Ungroup)) => {
                 let split = kritzel_core::schematic::split(self.elements(), &self.sel);
                 self.replace_after_command(split);
             }
             _ => {}
+        }
+    }
+
+    /// Turns the selection by `quarters` clockwise quarter turns, or mirrors it left to right, as one undo step; wires
+    /// of a circuit follow. Used by the "more" menu and by the buttons above a selected component.
+    pub(super) fn turn_selection(&mut self, mirror: bool, quarters: usize) {
+        let before = self.elements().to_vec();
+        let mut turned = before.clone();
+        for _ in 0..quarters.max(1) {
+            turned = kritzel_core::schematic::turned(&turned, &self.sel, mirror);
+        }
+        self.replace_after_command(turned);
+        // Connection points go back onto the grid.
+        self.snap_inserted_block();
+        if self.schematic_mode {
+            let mut after = self.elements().to_vec();
+            kritzel_core::schematic::follow(&before, &mut after);
+            kritzel_core::schematic::tidy_junctions(&mut after);
+            if after != self.elements() {
+                *self.elements_mut() = after;
+                self.invalidate_shapes();
+            }
         }
     }
 

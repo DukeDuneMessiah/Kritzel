@@ -1253,7 +1253,7 @@ impl Editor {
         let above = r.top()
             - size.y
             - 10.0
-            - if self.rot_handle().is_some() {
+            - if self.rot_handle().is_some() || self.part_buttons().is_some() {
                 34.0
             } else {
                 0.0
@@ -1483,7 +1483,11 @@ fn paint_grip(
                 center + vec2(0.0, r),
                 center + vec2(-r, 0.0),
             ];
-            painter.add(Shape::convex_polygon(diamond, head, Stroke::new(1.5, th.surface)));
+            painter.add(Shape::convex_polygon(
+                diamond,
+                head,
+                Stroke::new(1.5, th.surface),
+            ));
         }
         GripRole::Frame => {
             let square = Rect::from_center_size(center, vec2(8.0, 8.0));

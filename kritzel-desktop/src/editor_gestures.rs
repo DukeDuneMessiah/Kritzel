@@ -227,6 +227,7 @@ impl Editor {
         self.pointer.hold = None;
         self.pointer.scale = None;
         self.pointer.rotate = None;
+        self.pointer.part_button = None;
         self.pointer.pinch = None;
         self.comment_drag = None;
         self.quick_clip = None;

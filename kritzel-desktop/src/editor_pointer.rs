@@ -101,6 +101,8 @@ pub(super) struct Pointer {
     pub anchor: Option<String>,
     pub scale: Option<SelScale>,
     pub rotate: Option<SelRotate>,
+    /// A press on one of the buttons above a selected component (0 turn left, 1 mirror, 2 turn right).
+    pub part_button: Option<usize>,
     pub pinch: Option<SelPinch>,
     /// Time of the last pen sample: if the hand rests while writing, that is not a hold.
     pub pen_at: Option<f64>,
@@ -122,6 +124,75 @@ fn side_handles(b: geom::Bounds) -> [SideHandle; 4] {
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// The three small buttons above a selected component: a curved arrow with a triangle head turning left, the mirror
+/// symbol, and the arrow turning right. `hover` highlights the one under the pointer.
+fn paint_part_buttons(
+    painter: &egui::Painter,
+    th: &Theme,
+    centers: [Pos2; 3],
+    hover: Option<Pos2>,
+) {
+    let reach = if cfg!(target_os = "android") {
+        26.0
+    } else {
+        14.0
+    };
+    for (i, center) in centers.into_iter().enumerate() {
+        let color = if hover.is_some_and(|p| p.distance(center) <= reach) {
+            th.acc
+        } else {
+            th.acc.gamma_multiply(0.8)
+        };
+        let stroke = Stroke::new(2.0, color);
+        if i == 1 {
+            // Mirror: dashed axis between a hollow and a filled triangle.
+            for y in [-8.0, -2.0, 4.0] {
+                painter.line_segment(
+                    [center + vec2(0.0, y), center + vec2(0.0, y + 3.5)],
+                    Stroke::new(1.5, color),
+                );
+            }
+            let left = vec![
+                center + vec2(-2.5, -7.0),
+                center + vec2(-2.5, 7.0),
+                center + vec2(-9.5, 7.0),
+            ];
+            let right = vec![
+                center + vec2(2.5, -7.0),
+                center + vec2(2.5, 7.0),
+                center + vec2(9.5, 7.0),
+            ];
+            painter.add(Shape::convex_polygon(left, th.surface, stroke));
+            painter.add(Shape::convex_polygon(right, color, stroke));
+            continue;
+        }
+        // Arrow: a swung line that ends in a triangle pointing down and out; the right one mirrors the left one.
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let at = |x: f32, y: f32| center + vec2(side * x, y);
+        let (p0, p1, p2, p3) = (at(7.0, -6.0), at(-1.0, -6.0), at(-7.0, -2.0), at(-9.0, 4.0));
+        let curve: Vec<Pos2> = (0..=10)
+            .map(|k| {
+                let t = k as f32 / 10.0;
+                let u = 1.0 - t;
+                (p0.to_vec2() * (u * u * u)
+                    + p1.to_vec2() * (3.0 * u * u * t)
+                    + p2.to_vec2() * (3.0 * u * t * t)
+                    + p3.to_vec2() * (t * t * t))
+                    .to_pos2()
+            })
+            .collect();
+        let tangent = (p3 - p2).normalized();
+        let across = vec2(-tangent.y, tangent.x);
+        let head = vec![
+            p3 + tangent * 6.0,
+            p3 + across * 4.0 - tangent * 1.0,
+            p3 - across * 4.0 - tangent * 1.0,
+        ];
+        painter.add(Shape::line(curve, stroke));
+        painter.add(Shape::convex_polygon(head, th.surface, stroke));
+    }
 }
 
 impl Editor {
@@ -337,9 +408,89 @@ impl Editor {
             .find(|(_, handle, _)| dist(*handle, (x, y)) <= reach)
     }
 
+    /// Does the selection contain a component (circuit symbol)?
+    fn selects_part(&self) -> bool {
+        self.elements().iter().any(|e| {
+            e.id().is_some_and(|id| self.sel.iter().any(|s| s == id))
+                && kritzel_core::schematic::part_of(e).is_some()
+        })
+    }
+
+    /// Buttons above a selected component (user request 2026-12-02): turn a quarter left, mirror, turn a quarter right.
+    /// They replace the free rotation handle there. Centers in page coordinates, `None` without a component.
+    pub(super) fn part_buttons(&self) -> Option<[(f64, f64); 3]> {
+        if self.sel.is_empty()
+            || self.lasso.is_some()
+            || self.object_touch.is_some()
+            || !self.selects_part()
+        {
+            return None;
+        }
+        let b = self.sel_frame()?;
+        let zoom = self.zoom.max(0.01) as f64;
+        // Tablet: finger-sized targets (platform difference, see docs/PLATFORM_DIFFERENCES.md).
+        let gap = (if cfg!(target_os = "android") {
+            56.0
+        } else {
+            34.0
+        }) / zoom;
+        let (x, y) = ((b.l + b.r) / 2.0, b.t - 26.0 / zoom);
+        Some([(x - gap, y), (x, y), (x + gap, y)])
+    }
+
+    fn part_button_reach(&self) -> f64 {
+        (if cfg!(target_os = "android") {
+            26.0
+        } else {
+            14.0
+        }) / self.zoom.max(0.01) as f64
+    }
+
+    fn part_button_at(&self, x: f32, y: f32) -> Option<usize> {
+        let reach = self.part_button_reach();
+        self.part_buttons()?
+            .iter()
+            .position(|center| dist(*center, (x as f64, y as f64)) <= reach)
+    }
+
+    pub(super) fn start_part_button(&mut self, x: f32, y: f32) -> bool {
+        if self.drawing() {
+            return false;
+        }
+        let Some(index) = self.part_button_at(x, y) else {
+            return false;
+        };
+        self.pointer.part_button = Some(index);
+        self.sel_bar = None;
+        true
+    }
+
+    pub(super) fn move_part_button(&self) -> bool {
+        self.pointer.part_button.is_some()
+    }
+
+    /// Lifting on the same button does what it shows.
+    pub(super) fn finish_part_button(&mut self, x: f32, y: f32) -> bool {
+        let Some(index) = self.pointer.part_button.take() else {
+            return false;
+        };
+        if self.part_button_at(x, y) == Some(index) {
+            match index {
+                0 => self.turn_selection(false, 3),
+                1 => self.turn_selection(true, 1),
+                _ => self.turn_selection(false, 1),
+            }
+        }
+        true
+    }
+
     /// Rotation handle above the middle of the top edge, if the selection can be rotated.
     pub(super) fn rot_handle(&self) -> Option<(f64, f64)> {
         if self.sel.is_empty() || self.lasso.is_some() || self.object_touch.is_some() {
+            return None;
+        }
+        // Components turn by quarters through their own buttons.
+        if self.selects_part() {
             return None;
         }
         // Only tables selected: tables are not rotated.
@@ -886,6 +1037,14 @@ impl Editor {
                     Rect::from_center_size(at + vec2(0.0, -6.0), galley.size() + vec2(12.0, 6.0));
                 painter.rect_filled(pill, CornerRadius::same(9), th.acc);
                 painter.galley(pill.min + vec2(6.0, 3.0), galley, th.onacc);
+            } else if !previewing && let Some(centers) = self.part_buttons() {
+                let hover = ui.input(|i| i.pointer.hover_pos());
+                paint_part_buttons(
+                    painter,
+                    th,
+                    centers.map(|(x, y)| view.to_screen(x as f32, y as f32)),
+                    hover,
+                );
             } else if !previewing && let Some((hx, hy)) = self.rot_handle() {
                 let top = view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32);
                 let handle = view.to_screen(hx as f32, hy as f32);
@@ -1415,6 +1574,62 @@ mod tests {
         ed.secondary_click(pos2(150.0, 150.0), 150.0, 150.0, 1.0);
         assert!(ed.object_context.is_some());
         assert_eq!(ed.sel, ["a"]);
+    }
+
+    /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring
+    /// instead of the free rotation handle.
+    #[test]
+    fn a_selected_component_has_turn_and_mirror_buttons_instead_of_the_rotation_handle() {
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[100,200,0.5,300,200,0.5],"part":"c1"},
+                {"t":"s","id":"b","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[200,150,0.5,200,250,0.5],"part":"c1"},
+                {"t":"s","id":"free","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[400,200,0.5,500,200,0.5]}
+            ]),
+            Tool::Lasso,
+        );
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.sel = vec!["free".into()];
+        assert!(ed.part_buttons().is_none() && ed.rot_handle().is_some());
+        ed.sel = vec!["a".into(), "b".into()];
+        assert!(ed.rot_handle().is_none(), "no free rotation for components");
+        let stroke = |ed: &Editor, id: &str| -> Vec<f64> {
+            ed.elements()
+                .iter()
+                .find_map(|e| match e {
+                    Element::Stroke(s) if s.id == id => Some(s.p.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let press = |ed: &mut Editor, index: usize| {
+            let (x, y) = ed.part_buttons().unwrap()[index];
+            assert!(ed.start_part_button(x as f32, y as f32));
+            assert!(ed.move_part_button());
+            assert!(ed.finish_part_button(x as f32, y as f32));
+        };
+        // Right arrow: a quarter turn clockwise about the middle (200, 200).
+        press(&mut ed, 2);
+        let a = stroke(&ed, "a");
+        assert!((a[0] - 200.0).abs() < 1e-6 && (a[1] - 100.0).abs() < 1e-6);
+        assert_eq!(ed.undo.len(), 1, "one undo step");
+        // Left arrow: back again.
+        press(&mut ed, 0);
+        let a = stroke(&ed, "a");
+        assert!((a[0] - 100.0).abs() < 1e-6 && (a[1] - 200.0).abs() < 1e-6);
+        assert_eq!(ed.undo.len(), 2);
+        // Mirror in the middle: left and right swap.
+        press(&mut ed, 1);
+        let a = stroke(&ed, "a");
+        assert!((a[0] - 300.0).abs() < 1e-6 && (a[3] - 100.0).abs() < 1e-6);
+        // Beside the buttons nothing happens.
+        let (x, y) = ed.part_buttons().unwrap()[2];
+        assert!(!ed.start_part_button(x as f32 + 60.0, y as f32));
+        // Lifting somewhere else does nothing.
+        assert!(ed.start_part_button(x as f32, y as f32));
+        assert!(ed.finish_part_button(x as f32 + 60.0, y as f32));
+        assert_eq!(ed.undo.len(), 3);
     }
 
     #[test]

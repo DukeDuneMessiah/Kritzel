@@ -25,6 +25,12 @@ enum GripKind {
         index: usize,
         axis: Point,
     },
+    /// An end of a curve (arc, curved arrow, smooth curve): it moves on its own while the other end stays, and the
+    /// whole curve turns and scales with it, so its shape is kept.
+    CurveEnd {
+        index: usize,
+        axis: Point,
+    },
     Frame {
         axis: Point,
         anchor: Point,
@@ -151,7 +157,30 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
         }
     })
     .chain(head_grips(shape))
-    .collect()
+    .fold(
+        // The ends of a curve come first: where they meet a frame handle, the end wins.
+        curve_end_grips(shape),
+        |mut all, grip| {
+            all.push(grip);
+            all
+        },
+    )
+}
+
+/// The two ends of a curve as handles of their own.
+fn curve_end_grips(shape: &Shape) -> Vec<ShapeGrip> {
+    if !crate::curve_shapes::is_curve(&shape.k) || shape.p.len() < 4 {
+        return vec![];
+    }
+    let axis = geom::primary_shape_axis(shape);
+    let pairs = shape.p.as_chunks::<2>().0;
+    [(0, pairs[0]), (1, pairs[pairs.len() - 1])]
+        .into_iter()
+        .map(|(index, point)| ShapeGrip {
+            point,
+            kind: GripKind::CurveEnd { index, axis },
+        })
+        .collect()
 }
 
 /// What a handle does, so the UI can draw the kinds apart.
@@ -170,8 +199,10 @@ pub enum GripRole {
 impl ShapeGrip {
     pub fn role(self) -> GripRole {
         match self.kind {
-            GripKind::Endpoint { index: 0, .. } => GripRole::Start,
-            GripKind::Endpoint { .. } => GripRole::End,
+            GripKind::Endpoint { index: 0, .. } | GripKind::CurveEnd { index: 0, .. } => {
+                GripRole::Start
+            }
+            GripKind::Endpoint { .. } | GripKind::CurveEnd { .. } => GripRole::End,
             GripKind::Head { tip, .. } => GripRole::Head { tip },
             GripKind::Frame { .. } => GripRole::Frame,
         }
@@ -180,7 +211,7 @@ impl ShapeGrip {
     /// Which end point of a line (0 start, 1 end) is moved with this handle; `None` for frame handles.
     pub fn endpoint_index(self) -> Option<usize> {
         match self.kind {
-            GripKind::Endpoint { index, .. } => Some(index),
+            GripKind::Endpoint { index, .. } | GripKind::CurveEnd { index, .. } => Some(index),
             GripKind::Frame { .. } | GripKind::Head { .. } => None,
         }
     }
@@ -188,7 +219,7 @@ impl ShapeGrip {
     pub fn direction(self) -> Point {
         match self.kind {
             GripKind::Head { tip, .. } => [self.point[0] - tip[0], self.point[1] - tip[1]],
-            GripKind::Endpoint { axis, .. } => axis,
+            GripKind::Endpoint { axis, .. } | GripKind::CurveEnd { axis, .. } => axis,
             GripKind::Frame { axis, spans, .. } => {
                 unproject(spans.map(|v| if v == 0.0 { 0.0 } else { v.signum() }), axis)
             }
@@ -218,6 +249,37 @@ impl ShapeGrip {
                 let point = resized.p.get_mut(2 * index..2 * index + 2)?;
                 point[0] += delta[0];
                 point[1] += delta[1];
+            }
+            GripKind::CurveEnd { index, .. } => {
+                let pairs = resized.p.as_chunks_mut::<2>().0;
+                let last = pairs.len().checked_sub(1)?;
+                let (fixed, old) = if index == 0 {
+                    (pairs[last], pairs[0])
+                } else {
+                    (pairs[0], pairs[last])
+                };
+                let moved = [old[0] + delta[0], old[1] + delta[1]];
+                let (before, after) = (
+                    [old[0] - fixed[0], old[1] - fixed[1]],
+                    [moved[0] - fixed[0], moved[1] - fixed[1]],
+                );
+                let (from, to) = (before[0].hypot(before[1]), after[0].hypot(after[1]));
+                if from < 1e-9 || to < min_size / 4.0 {
+                    return None;
+                }
+                // Turn and scale about the fixed end so that the old chord becomes the new one.
+                let scale = to / from;
+                let turn = after[1].atan2(after[0]) - before[1].atan2(before[0]);
+                let (sin, cos) = turn.sin_cos();
+                for point in pairs.iter_mut() {
+                    let (x, y) = (point[0] - fixed[0], point[1] - fixed[1]);
+                    *point = [
+                        fixed[0] + scale * (cos * x - sin * y),
+                        fixed[1] + scale * (sin * x + cos * y),
+                    ];
+                }
+                // The end that was dragged lands exactly where the pen is.
+                pairs[if index == 0 { 0 } else { last }] = moved;
             }
             GripKind::Frame {
                 axis,
@@ -551,6 +613,64 @@ mod tests {
         let out = [grip.point[0] - tip[0], grip.point[1] - tip[1]];
         let larger = grip.resize(&tiny, out, 1.0).unwrap();
         assert!(crate::geom::stored_head(&larger).unwrap() > 10.0);
+    }
+
+    /// User report 2026-12-02: the ends of an arc, a curved arrow and a smooth curve move independently.
+    #[test]
+    fn the_ends_of_a_curve_move_on_their_own_and_keep_its_shape() {
+        let found = crate::shape_recognition::recognize_shape(
+            &(0..=40)
+                .flat_map(|i| {
+                    let a = (180.0 + 180.0 * i as f64 / 40.0).to_radians();
+                    [200.0 + 70.0 * a.cos(), 200.0 + 70.0 * a.sin(), 0.5]
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert_eq!(found.kind, "ARC");
+        let Element::Shape(arc) = found.as_element(found.points.clone(), "BALLPOINT", -1, 2.0)
+        else {
+            panic!("shape expected")
+        };
+        let grips = shape_grips(&arc);
+        let (start, end) = (arc.p[..2].to_vec(), arc.p[arc.p.len() - 2..].to_vec());
+        let first = grips[0];
+        assert_eq!(first.role(), GripRole::Start);
+        assert_eq!(first.point.to_vec(), start);
+        assert_eq!(grips[1].role(), GripRole::End);
+        assert_eq!(grips[1].point.to_vec(), end);
+        // Dragging the start leaves the end where it was and puts the start under the pen.
+        let moved = first.resize(&arc, [30.0, -20.0], 8.0).unwrap();
+        assert!((moved.p[0] - (start[0] + 30.0)).abs() < 1e-9);
+        assert!((moved.p[1] - (start[1] - 20.0)).abs() < 1e-9);
+        let n = moved.p.len();
+        assert!((moved.p[n - 2] - end[0]).abs() < 1e-9 && (moved.p[n - 1] - end[1]).abs() < 1e-9);
+        // The curve stays a circular arc: all points are at the same distance from one center.
+        let pts: Vec<[f64; 2]> = moved.p.as_chunks::<2>().0.to_vec();
+        let (a, b, c) = (pts[0], pts[pts.len() / 2], pts[pts.len() - 1]);
+        let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+        let center = [
+            ((a[0].powi(2) + a[1].powi(2)) * (b[1] - c[1])
+                + (b[0].powi(2) + b[1].powi(2)) * (c[1] - a[1])
+                + (c[0].powi(2) + c[1].powi(2)) * (a[1] - b[1]))
+                / d,
+            ((a[0].powi(2) + a[1].powi(2)) * (c[0] - b[0])
+                + (b[0].powi(2) + b[1].powi(2)) * (a[0] - c[0])
+                + (c[0].powi(2) + c[1].powi(2)) * (b[0] - a[0]))
+                / d,
+        ];
+        let radius = (a[0] - center[0]).hypot(a[1] - center[1]);
+        for p in &pts {
+            assert!(((p[0] - center[0]).hypot(p[1] - center[1]) - radius).abs() < 1e-6);
+        }
+        // The end moves without touching the start.
+        let other = grips[1].resize(&arc, [-10.0, 15.0], 8.0).unwrap();
+        assert_eq!(other.p[..2], arc.p[..2]);
+        assert!((other.p[n - 2] - (end[0] - 10.0)).abs() < 1e-9);
+        // Straight onto the other end is refused.
+        assert!(first
+            .resize(&arc, [end[0] - start[0], end[1] - start[1]], 8.0)
+            .is_none());
     }
 
     #[test]

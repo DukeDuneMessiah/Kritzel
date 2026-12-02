@@ -92,6 +92,7 @@ impl Editor {
             return;
         };
         self.clipboard_image = None;
+        self.internal_clip_stamp = None;
         if let [Element::Text(t)] = clipboard.elements.as_slice() {
             ctx.copy_text(t.text.clone());
             super::text_clipboard::remember(ctx, kritzel_core::text::TextFormat::read(t).runs);
@@ -111,10 +112,27 @@ impl Editor {
             ));
             self.clipboard_image = Some(size);
             self.clipboard_plain = None;
+        } else if cfg!(target_os = "android") {
+            // Tablet: drawings stay in the app. Putting their code on the system clipboard made Android show a
+            // "copied" pop-up on every copy (user report 2026-12-02). Text and images still go to the system.
+            self.clipboard_plain = None;
+            #[cfg(target_os = "android")]
+            {
+                self.internal_clip_stamp = Some(crate::dialoge::clipboard_stamp());
+            }
         } else {
             ctx.copy_text(clipboard.to_system_text(&self.clipboard_id));
             self.clipboard_plain = None;
         }
+    }
+
+    /// Tablet: has the system clipboard stayed as it was when a drawing was copied inside the app?
+    #[cfg(target_os = "android")]
+    fn own_drawing_is_newest(&self) -> bool {
+        self.clipboard.is_some()
+            && self
+                .internal_clip_stamp
+                .is_some_and(|stamp| stamp == crate::dialoge::clipboard_stamp())
     }
 
     /// Paste via menu, bar or pen button: first query the system clipboard (images, text from
@@ -232,8 +250,12 @@ impl Editor {
                     Some("Stift über die gewünschte Stelle halten, dann einfügen.".into());
                 return;
             }
+            // A drawing copied in the app is newer than anything on the system clipboard: paste it without reading
+            // the system clipboard (reading it can also show a pop-up).
+            let result = if self.own_drawing_is_newest() {
+                self.paste_internal(wait.at)
             // Image from the clipboard (gallery, browser, screenshot tool): insert as a new image.
-            let result = if let Some(bytes) = crate::dialoge::clipboard_image() {
+            } else if let Some(bytes) = crate::dialoge::clipboard_image() {
                 self.paste_incoming(Incoming::ImageBytes(bytes), wait.at)
             } else {
                 match crate::dialoge::clipboard_text() {

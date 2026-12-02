@@ -143,3 +143,10 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 | Topic | PC and browser | New Android app | Code |
 |---|---|---|---|
 | Classic header: "Modi" and "Ansicht" | "Modi" switches shape on hold, math mode, magnet and "Nur der Stift zeichnet"; "Ansicht" switches the page sidebar and the saved pens | "Modi" only math mode and magnet (the pen draws anyway, holding stays in the settings); "Ansicht" only the page sidebar (the saved pens stay visible) | `editor_modes.rs` |
+
+### Addendum 2026-12-02
+
+| Topic | PC and browser | New Android app | Code |
+|---|---|---|---|
+| Copying drawings | A copied selection also goes to the system clipboard as tagged text, so it can be pasted into another Kritzel window | Stays inside the app: Android shows a "copied" pop-up for every system clipboard write. Pasting takes the app's own copy as long as the system clipboard is unchanged (`ClipDescription` time stamp, read without content). Text and images still go to the system | `editor_clipboard.rs` (`publish_copy`, `own_drawing_is_newest`), `dialoge::clipboard_stamp` |
+| Buttons above a selected component (quarter turn left, mirror, quarter turn right) | 34 points apart, 14 points reach | 56 points apart, 26 points reach (finger) | `editor_pointer.rs` (`part_buttons`) |
