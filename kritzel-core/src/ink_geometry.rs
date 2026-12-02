@@ -185,6 +185,35 @@ impl StrokeStream {
     }
 }
 
+impl StrokeStream {
+    /// The line the stream would continue with if `extra` points were pushed too, without changing the stream:
+    /// the new confirmed curves and the replaceable end. Costs only the length of the end, not of the stroke.
+    fn preview_line(&self, extra: &[Point]) -> Vec<Point> {
+        let anchored = !self.interior.is_empty();
+        let mut copy = if anchored {
+            StrokeStream {
+                interior: self.interior[self.next_control..].to_vec(),
+                last: self.last,
+                stable: vec![*self.stable.last().unwrap()],
+                next_control: 0,
+            }
+        } else {
+            StrokeStream {
+                interior: Vec::new(),
+                last: self.last,
+                stable: self.stable.clone(),
+                next_control: 0,
+            }
+        };
+        for point in extra {
+            copy.push(*point);
+        }
+        let mut line = copy.stable[usize::from(anchored)..].to_vec();
+        line.extend(copy.tail());
+        line
+    }
+}
+
 /// Shared packetizer for native/WASM renderers and prepared mobile bindings.
 /// Every prefix mesh is emitted exactly once; `tail` replaces the previous end each time.
 #[derive(Default)]
@@ -200,6 +229,21 @@ pub struct MeshUpdate {
 impl StrokeTessellator {
     pub fn push(&mut self, point: Point) -> bool {
         self.stream.push(point)
+    }
+    /// Mesh of the end of the stroke as it would look with the provisional points `extra` appended, without
+    /// consuming them (they may still change). Replaces the `tail` of [`Self::take_update`].
+    pub fn preview_tail(&self, extra: &[Point]) -> Geometry {
+        let line = self.stream.stable();
+        let from = self.segments.saturating_sub(1);
+        let mut tail = line[from.min(line.len())..].to_vec();
+        tail.extend(self.stream.preview_line(extra));
+        tessellate_span(
+            &tail,
+            usize::from(self.segments > 0),
+            tail.len().saturating_sub(1),
+            self.segments == 0,
+            true,
+        )
     }
     pub fn take_update(&mut self) -> MeshUpdate {
         let line = self.stream.stable();

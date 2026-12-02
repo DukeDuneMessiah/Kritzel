@@ -36,7 +36,11 @@ impl Editor {
         }
         if let Some(result) = self
             .shape_hold
-            .tick(now, self.live.as_deref().unwrap_or_default())
+            .tick_at_zoom(
+                now,
+                self.live.as_deref().unwrap_or_default(),
+                self.zoom as f64,
+            )
         {
             // In math mode the math check comes before shape recognition (otherwise a fraction bar would become a line
             // and a root straight lines). Only the math signs (integral, sum, root) are still created by holding.
@@ -82,10 +86,14 @@ impl Editor {
                     shape.as_element(ctrl, self.pen_name(), self.color() as i32 as i64, width)
                 })
                 .collect();
-            // Straight lines, also with corners, connect to components and wires.
+            // Straight lines, also with corners, connect to components and wires; ordinary drawings attract them
+            // no more than before.
             self.hold_scene = (self.snap_enabled
                 && result.shapes().iter().all(|shape| shape.kind == "LINE"))
-            .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
+            .then(|| {
+                let circuit = kritzel_core::schematic::circuit(self.elements());
+                self.with_snap_grid(kritzel_core::snap::Scene::new(&circuit))
+            });
             self.connect_held_lines();
             self.hold_adjustment = self
                 .hold_point
@@ -552,6 +560,11 @@ mod tests {
             )
             .unwrap(),
         );
+        // The line end is a connection point of a component.
+        if let Some(Element::Shape(pin)) = ed.elements_mut().last_mut() {
+            pin.extra.insert("pins".into(), serde_json::json!([0]));
+            pin.extra.insert("part".into(), "c".into());
+        }
         draw(&mut ed, &ctx, 0);
         frame(&mut ed, &ctx, 481, vec![]);
         frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);

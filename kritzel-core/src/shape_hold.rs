@@ -1,5 +1,5 @@
 //! Timing rules from the legacy Android InkPageView.kt. The host schedules repaints and ends every contact.
-use crate::shape_recognition::{recognize_polyline, recognize_shape, Recognition};
+use crate::shape_recognition::{recognize_polyline, recognize_shape, Recognition, RecognizedShape};
 use crate::{
     geom::{primary_shape_axis, Bounds},
     model::Element,
@@ -211,6 +211,36 @@ impl ShapeHold {
     }
 
     pub fn tick(&mut self, now_ms: u64, points: &[f64]) -> Option<Recognition> {
+        self.tick_at_zoom(now_ms, points, 1.0)
+    }
+
+    /// Like [`Self::tick`] for a view zoomed by `zoom`: the recognition rules (minimum sizes, tolerances) are tuned in
+    /// units of about one screen point, so the page points are scaled to screen size first and the result scaled back.
+    /// Small shapes drawn deep inside the page are recognized like large ones.
+    pub fn tick_at_zoom(&mut self, now_ms: u64, points: &[f64], zoom: f64) -> Option<Recognition> {
+        let scale = if zoom.is_finite() && zoom > 0.0 {
+            zoom.clamp(0.05, 200.0)
+        } else {
+            1.0
+        };
+        if (scale - 1.0).abs() < 1e-9 {
+            return self.tick_page(now_ms, points);
+        }
+        let scaled: Vec<f64> = points
+            .iter()
+            .enumerate()
+            .map(|(i, v)| if i % 3 == 2 { *v } else { v * scale })
+            .collect();
+        let back = |shape: &mut RecognizedShape| shape.points.iter_mut().for_each(|v| *v /= scale);
+        let mut recognized = self.tick_page(now_ms, &scaled)?;
+        match &mut recognized {
+            Recognition::Shape(shape) => back(shape),
+            Recognition::Polyline(lines) => lines.iter_mut().for_each(back),
+        }
+        Some(recognized)
+    }
+
+    fn tick_page(&mut self, now_ms: u64, points: &[f64]) -> Option<Recognition> {
         let (deadline, stage) = self.pending?;
         if now_ms < deadline {
             return None;
@@ -263,6 +293,22 @@ mod tests {
         let [x, y] = *vertices.last().unwrap();
         points.extend([x, y, 0.5]);
         points
+    }
+
+    #[test]
+    fn small_shapes_deep_in_a_zoomed_page_are_recognized_like_large_ones() {
+        // A 6 x 5 page-point rectangle drawn at zoom 12 is 72 x 60 screen points.
+        let rect = ink(&[[0., 0.], [6., 0.], [6., 5.], [0., 5.], [0., 0.]]);
+        let mut hold = ShapeHold::default();
+        hold.moved(0, 0.0, 0.0);
+        assert!(hold.tick_at_zoom(380, &rect, 1.0).is_none());
+        hold.cancel();
+        hold.moved(0, 0.0, 0.0);
+        let Some(Recognition::Shape(found)) = hold.tick_at_zoom(380, &rect, 12.0) else {
+            panic!("Rechteck fehlt")
+        };
+        assert_eq!(found.kind, "RECT");
+        assert!(found.points.iter().all(|v| (-0.01..=6.01).contains(v)), "{:?}", found.points);
     }
 
     #[test]

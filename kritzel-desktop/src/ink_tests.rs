@@ -79,6 +79,49 @@ fn wet_geometry_is_shared_until_samples_or_view_change() {
 }
 
 #[test]
+fn live_smoothing_matches_the_finished_stroke_while_writing() {
+    // Small wobbly handwriting (jitter around a loop), fed point by point like the pen does.
+    let mut raw = Vec::new();
+    for i in 0..120 {
+        let t = i as f64 * 0.12;
+        let jitter = if i % 2 == 0 { 0.35 } else { -0.35 };
+        raw.extend([20.0 + 6.0 * t.cos() + jitter, 20.0 + 6.0 * t.sin() - jitter, 0.6]);
+    }
+    let mut cache = LiveMeshCache::default();
+    let mut live = Vec::new();
+    for n in 1..=120 {
+        live = cache.get_smoothed_stroke(1, &raw[..n * 3], "BALLPOINT", -1, 1.5, 4., pos2, 1);
+    }
+    let mut smoothed = raw.clone();
+    kritzel_core::stroke_tools::post_smooth(&mut smoothed, 1).unwrap();
+    let finished = stroke_mesh(&smoothed, "BALLPOINT", -1, 1.5, 4., pos2);
+    let area = |meshes: &[Mesh]| -> f32 {
+        meshes
+            .iter()
+            .map(|m| {
+                m.indices
+                    .chunks(3)
+                    .map(|t| {
+                        let (a, b, c) = (
+                            m.vertices[t[0] as usize].pos,
+                            m.vertices[t[1] as usize].pos,
+                            m.vertices[t[2] as usize].pos,
+                        );
+                        ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0
+                    })
+                    .sum::<f32>()
+            })
+            .sum()
+    };
+    let live_meshes: Vec<Mesh> = live.iter().map(|m| (**m).clone()).collect();
+    let (live_area, finished_area) = (area(&live_meshes), area(&[finished]));
+    assert!(
+        (live_area - finished_area).abs() / finished_area < 0.03,
+        "live {live_area} vs finished {finished_area}"
+    );
+}
+
+#[test]
 fn core_geometry_matches_the_previous_renderer() {
     let mut pts = Vec::new();
     for i in 0..250 {

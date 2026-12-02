@@ -213,6 +213,42 @@ fn mixed_export_keeps_paper_pages_vector_and_inserts_rendered_pages() {
 /// A notebook that is exactly one PDF: export onto the original, the background stays vector.
 #[cfg(feature = "pdf")]
 #[test]
+fn a_single_source_with_another_name_exports_onto_its_original_too() {
+    use kritzel_core::pdf_overlay::{adopt_single_source, export_on_original, open};
+    let original = include_bytes!("fixtures/media.pdf").to_vec();
+    let mut file =
+        kritzel_core::assets::pdf_notebook("p".into(), "Skript".into(), 0, original.clone())
+            .unwrap();
+    // As the legacy Android app stored it: a source with an ID of its own.
+    let bytes = file.entry("sources/pdf.pdf").unwrap().to_vec();
+    file.remove_entry("sources/pdf.pdf");
+    file.set_entry("sources/5b4f.pdf", bytes);
+    for page in &mut file.meta.pages {
+        page.extra.insert("src".into(), "5b4f".into());
+    }
+    file.meta.sources = vec!["5b4f".into()];
+    let first = file.meta.pages[0].id.clone();
+    file.pages.entry(first.clone()).or_default().elements = serde_json::from_value(serde_json::json!([
+        {"t":"s","id":"s","pen":"BALLPOINT","c":-16777216,"w":3,"p":[80,200,0.5,200,170,0.7,320,230,0.5]}
+    ]))
+    .unwrap();
+    assert!(export_on_original(&file).is_none());
+    adopt_single_source(&mut file);
+    let out = export_on_original(&file).expect("passt").unwrap();
+    assert!(out.starts_with(&original));
+    // The result opens again with the strokes.
+    let again = open(out, "q".into(), "Skript".into(), 0).unwrap();
+    assert_eq!(again.pages[&first].elements.len(), 1);
+    // A second source or a paper page: left as it is.
+    let mut mixed = file.clone();
+    mixed.meta.pages[0].extra.remove("src");
+    let before = mixed.meta.clone();
+    adopt_single_source(&mut mixed);
+    assert_eq!(mixed.meta, before);
+}
+
+#[cfg(feature = "pdf")]
+#[test]
 fn a_pdf_notebook_exports_onto_its_original_pages() {
     use kritzel_core::pdf_overlay::export_on_original;
     let original = include_bytes!("fixtures/media.pdf").to_vec();

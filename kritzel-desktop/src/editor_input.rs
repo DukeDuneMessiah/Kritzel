@@ -718,13 +718,21 @@ impl Editor {
                 .tip_gestures
                 .is_short_tap(cx.tip_time, s.pos.x as f64, s.pos.y as f64)
         {
+            // The tap only deselects, but it still counts as the first tap of a double tap: cancelling the sequence
+            // here made the double tap (tool switch) fail whenever something was selected.
+            let tip_result = self.tip_gestures.release(
+                cx.tip_time,
+                s.pos.x as f64,
+                s.pos.y as f64,
+                self.double_tip,
+                self.triple_tip,
+            );
             self.sel.clear();
             self.sel_bar = None;
             self.live = None;
             self.ruler_edge = None;
             self.cancel_shape_hold();
-            self.finish_pending_dot();
-            self.tip_gestures.cancel();
+            self.tip_command(tip_result);
             return false;
         }
         let tip_result = self.tip_gestures.release(

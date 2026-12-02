@@ -830,7 +830,8 @@ impl Editor {
                 && self.ruler.is_none()
                 && self.text_edit.is_none()
                 && matches!(self.tool, Tool::Pen(_))
-                && !self.shortcut_eraser)
+                && !self.shortcut_eraser
+                && self.pen_dash == 0)
                 .then(|| crate::cursor_tip_linux::Style {
                     clip: painter.clip_rect(),
                     pen: self.pen_name(),
@@ -844,6 +845,8 @@ impl Editor {
             && self.text_edit.is_none()
             && matches!(self.tool, Tool::Pen(_))
             && !self.shortcut_eraser
+            // A dashed line is drawn by the dashed mesh below; the solid native trail would fill the gaps.
+            && self.pen_dash == 0
         {
             crate::ink_trail::offer_style(
                 painter.clip_rect(),
@@ -857,6 +860,7 @@ impl Editor {
             if !self.input_blocked
                 && self.ruler.is_none()
                 && self.text_edit.is_none()
+                && self.pen_dash == 0
                 && let Some([x, y, p]) = l.as_chunks::<3>().0.last()
             {
                 crate::native_wet::offer(
@@ -893,6 +897,20 @@ impl Editor {
                     Some((_, slot)) => painter.set(slot, live),
                     None => shapes.push(live),
                 }
+            } else if self.pen_dash != 0 {
+                // Dashed, dotted or dash-dot: same mesh as the finished stroke, so nothing changes on lift-off.
+                // Only while drawing a dashed line; the solid pen path above stays untouched.
+                shapes.push(Shape::mesh(ink::dashed_stroke_mesh(
+                    l,
+                    self.pen_name(),
+                    self.color() as i32 as i64,
+                    self.width(),
+                    self.pen_dash & 0xF,
+                    zoom,
+                    to_screen,
+                    0.35,
+                    kritzel_core::ink_geometry::FEATHER,
+                )));
             } else {
                 let mut wet_key = DefaultHasher::new();
                 let pen = self.pen_name();
@@ -903,14 +921,28 @@ impl Editor {
                     color,
                     width.to_bits(),
                     zoom.to_bits(),
+                    self.smoothing,
                     view.origin.x.to_bits(),
                     view.origin.y.to_bits(),
                 )
                     .hash(&mut wet_key);
                 let key = wet_key.finish();
-                let meshes = self
-                    .wet_mesh
-                    .get_stroke(key, l, pen, color, width, zoom, to_screen);
+                // The same post-smoothing as the finished stroke, so small writing does not change on lift-off.
+                let meshes = if self.smoothing > 0 {
+                    self.wet_mesh.get_smoothed_stroke(
+                        key,
+                        l,
+                        pen,
+                        color,
+                        width,
+                        zoom,
+                        to_screen,
+                        self.smoothing,
+                    )
+                } else {
+                    self.wet_mesh
+                        .get_stroke(key, l, pen, color, width, zoom, to_screen)
+                };
                 if let Some((tail, prefix)) = meshes.split_last() {
                     if let Some(image) =
                         self.wet_layer
@@ -942,7 +974,8 @@ impl Editor {
             }
         }
         if let Some(draft) = &self.shape_draft {
-            if let Some(element) = draft.element(String::new()) {
+            if let Some(mut element) = draft.element(String::new()) {
+                self.apply_pen_dash(&mut element);
                 shapes.push(render::element(
                     &element,
                     zoom,
@@ -1182,8 +1215,14 @@ impl Editor {
             for grip in kritzel_core::object_touch::shape_grips(shape) {
                 let center = view.to_screen(grip.point[0] as f32, grip.point[1] as f32)
                     + drag.unwrap_or_default() * view.zoom;
-                painter.circle_filled(center, 4.5, th.surface);
-                painter.circle_stroke(center, 4.5, Stroke::new(1.5, th.acc));
+                let tip = match grip.role() {
+                    kritzel_core::object_touch::GripRole::Head { tip } => Some(
+                        view.to_screen(tip[0] as f32, tip[1] as f32)
+                            + drag.unwrap_or_default() * view.zoom,
+                    ),
+                    _ => None,
+                };
+                paint_grip(painter, th, center, grip.role(), tip);
             }
         }
         // Image: the same handles as for shapes, on the (rotated) image.
@@ -1193,8 +1232,13 @@ impl Editor {
             for grip in kritzel_core::object_touch::image_grips(image) {
                 let center = view.to_screen(grip.point[0] as f32, grip.point[1] as f32)
                     + drag.unwrap_or_default() * view.zoom;
-                painter.circle_filled(center, 4.5, th.surface);
-                painter.circle_stroke(center, 4.5, Stroke::new(1.5, th.acc));
+                paint_grip(
+                    painter,
+                    th,
+                    center,
+                    kritzel_core::object_touch::GripRole::Frame,
+                    None,
+                );
             }
         }
         if transform.is_some()
@@ -1403,5 +1447,53 @@ mod tests {
             elapsed[0].as_secs_f64() * 1e4,
             elapsed[1].as_secs_f64() * 1e4,
         );
+    }
+}
+
+/// A handle of the selected shape, drawn by what it does so they cannot be mixed up:
+/// a filled disc moves the start or the end of a line or arrow (the end has a ring around it),
+/// an orange diamond with a thin line to the arrow's point sets the head size,
+/// a small hollow square on the frame scales the whole shape.
+fn paint_grip(
+    painter: &egui::Painter,
+    th: &Theme,
+    center: Pos2,
+    role: kritzel_core::object_touch::GripRole,
+    tip: Option<Pos2>,
+) {
+    use kritzel_core::object_touch::GripRole;
+    let head = Color32::from_rgb(255, 143, 0);
+    match role {
+        GripRole::Start => {
+            painter.circle_filled(center, 6.0, th.acc);
+            painter.circle_stroke(center, 6.0, Stroke::new(1.5, th.surface));
+        }
+        GripRole::End => {
+            painter.circle_filled(center, 6.0, th.acc);
+            painter.circle_stroke(center, 8.5, Stroke::new(1.5, th.acc));
+        }
+        GripRole::Head { .. } => {
+            if let Some(tip) = tip {
+                painter.line_segment([tip, center], Stroke::new(1.0, head));
+            }
+            let r = 6.0;
+            let diamond = vec![
+                center + vec2(0.0, -r),
+                center + vec2(r, 0.0),
+                center + vec2(0.0, r),
+                center + vec2(-r, 0.0),
+            ];
+            painter.add(Shape::convex_polygon(diamond, head, Stroke::new(1.5, th.surface)));
+        }
+        GripRole::Frame => {
+            let square = Rect::from_center_size(center, vec2(8.0, 8.0));
+            painter.rect_filled(square, 1.5, th.surface);
+            painter.rect_stroke(
+                square,
+                1.5,
+                Stroke::new(1.5, th.acc),
+                egui::StrokeKind::Middle,
+            );
+        }
     }
 }
