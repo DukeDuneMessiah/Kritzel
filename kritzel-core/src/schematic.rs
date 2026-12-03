@@ -418,6 +418,63 @@ fn auto_dot(e: &Element) -> bool {
     extra(e).and_then(|x| x.get(AUTO)).and_then(Value::as_bool) == Some(true)
 }
 
+/// Flat list of points (x, y, x, y, …) on a wire where the user deleted the automatic junction dot: no dot is set
+/// there again as long as the branch stays. Older versions ignore the key.
+pub const NODOT: &str = "nodot";
+
+fn vetoes(e: &Element) -> Vec<[f64; 2]> {
+    extra(e)
+        .and_then(|x| x.get(NODOT))
+        .and_then(Value::as_array)
+        .map(|a| {
+            let v: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            v.as_chunks::<2>().0.to_vec()
+        })
+        .unwrap_or_default()
+}
+
+fn set_vetoes(e: &mut Element, points: &[[f64; 2]]) {
+    let Some(x) = extra_mut(e) else {
+        return;
+    };
+    if points.is_empty() {
+        x.remove(NODOT);
+    } else {
+        let flat: Vec<f64> = points.iter().flatten().copied().collect();
+        x.insert(NODOT.into(), json!(flat));
+    }
+}
+
+/// Call after elements were removed: for every automatic junction dot of `before` that is gone from `after`, the wires
+/// that meet there remember "no dot here", so [`tidy_junctions`] does not bring it back.
+pub fn forbid_dots(before: &[Element], after: &mut [Element]) {
+    let kept: HashSet<&str> = after.iter().filter_map(Element::id).collect();
+    let gone: Vec<[f64; 2]> = before
+        .iter()
+        .filter(|e| auto_dot(e) && e.id().is_some_and(|id| !kept.contains(id)))
+        .filter_map(|e| points_of(e).first().copied())
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
+    for e in after.iter_mut() {
+        let Some(ends) = wire_ends(e) else {
+            continue;
+        };
+        let mut marks = vetoes(e);
+        let before_len = marks.len();
+        for &p in &gone {
+            let touches = ends.iter().any(|&q| near(p, q)) || inside(p, ends);
+            if touches && !marks.iter().any(|&m| near(m, p)) {
+                marks.push(p);
+            }
+        }
+        if marks.len() != before_len {
+            set_vetoes(e, &marks);
+        }
+    }
+}
+
 /// A junction dot, automatic or placed by hand: a filled ellipse whose only pin is its center.
 fn dot(e: &Element) -> bool {
     matches!(e, Element::Shape(s) if s.k == "ELLIPSE" && s.f.is_some())
@@ -486,6 +543,9 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
         }
     }
     let center = |e: &Element| points_of(e).first().copied();
+    // Places where the user took the dot away: they stay without one while the branch exists.
+    let vetoed: Vec<[f64; 2]> = elements.iter().flat_map(vetoes).collect();
+    let forbidden = |at: [f64; 2]| vetoed.iter().any(|&m| near(m, at));
     // Dots of another size (wire width changed, older versions) are set anew.
     let fits = |e: &Element, width: f64| {
         matches!(e, Element::Shape(s) if s.p.len() == 6
@@ -504,6 +564,7 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
             };
             match branches.iter().find(|b| near(b.0, c)) {
                 None => true,
+                Some(b) if forbidden(b.0) => true,
                 Some(b) if !fits(e, b.2) => {
                     resize.push(b.0);
                     true
@@ -514,9 +575,24 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
         .collect();
     let mut removed = removed.into_iter();
     elements.retain(|_| !removed.next().unwrap_or(false));
+    // Marks whose branch is gone (wires moved or removed) are dropped.
+    if !vetoed.is_empty() {
+        let spots: Vec<[f64; 2]> = branches.iter().map(|b| b.0).collect();
+        for e in elements.iter_mut() {
+            let marks = vetoes(e);
+            let live: Vec<[f64; 2]> = marks
+                .iter()
+                .copied()
+                .filter(|&m| spots.iter().any(|&s| near(s, m)))
+                .collect();
+            if live.len() != marks.len() {
+                set_vetoes(e, &live);
+            }
+        }
+    }
     let mut n = 0;
     for (at, color, width, wired) in branches {
-        if !wired && !resize.iter().any(|&r| near(r, at)) {
+        if forbidden(at) || (!wired && !resize.iter().any(|&r| near(r, at))) {
             continue;
         }
         if elements
@@ -1422,6 +1498,43 @@ mod tests {
         elements.retain(|e| e.id() != Some("down"));
         tidy_junctions(&mut elements);
         assert_eq!(dots(&elements), vec![[100.0, 20.0]]);
+    }
+
+    #[test]
+    fn a_deleted_junction_dot_stays_away_until_its_branch_is_gone() {
+        let mut elements = vec![
+            wire("top", [0.0, 0.0], [100.0, 0.0]),
+            wire("down", [50.0, 0.0], [50.0, 60.0]),
+        ];
+        elements.iter_mut().for_each(mark_wire);
+        tidy_junctions(&mut elements);
+        assert_eq!(dots(&elements), vec![[50.0, 0.0]]);
+        // The user deletes the dot.
+        let before = elements.clone();
+        elements.retain(|e| !auto_dot(e));
+        forbid_dots(&before, &mut elements);
+        tidy_junctions(&mut elements);
+        assert!(dots(&elements).is_empty(), "no dot comes back");
+        tidy_junctions(&mut elements);
+        assert!(dots(&elements).is_empty());
+        // The mark survives saving and loading.
+        let json = serde_json::to_string(&elements).unwrap();
+        let mut again: Vec<Element> = serde_json::from_str(&json).unwrap();
+        tidy_junctions(&mut again);
+        assert!(dots(&again).is_empty());
+        // The branch goes away: the mark goes with it, a new branch there gets its dot again.
+        again.retain(|e| e.id() != Some("down"));
+        tidy_junctions(&mut again);
+        assert!(again.iter().all(|e| vetoes(e).is_empty()));
+        let mut branch = wire("new", [50.0, 0.0], [50.0, -30.0]);
+        mark_wire(&mut branch);
+        again.push(branch);
+        tidy_junctions(&mut again);
+        assert_eq!(dots(&again), vec![[50.0, 0.0]]);
+        // Deleting a hand-placed dot (not automatic) leaves no mark.
+        let by_hand = vec![junction([5.0, 5.0], 0, 1.4, "d").unwrap()];
+        let mut none = Vec::new();
+        forbid_dots(&by_hand, &mut none);
     }
 
     #[test]

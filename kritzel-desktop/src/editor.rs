@@ -5254,13 +5254,15 @@ impl Editor {
     }
 
     fn delete_sel(&mut self) {
-        let Ok(next) = kritzel_core::selection::apply(
+        let Ok(mut next) = kritzel_core::selection::apply(
             self.elements(),
             &self.sel,
             &kritzel_core::selection::Command::Delete,
         ) else {
             return;
         };
+        // A deleted automatic junction dot stays away (the wires remember it).
+        kritzel_core::schematic::forbid_dots(self.elements(), &mut next);
         if next == self.elements() {
             self.sel.clear();
             self.sel_bar = None;
