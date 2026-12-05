@@ -418,31 +418,50 @@ fn auto_dot(e: &Element) -> bool {
     extra(e).and_then(|x| x.get(AUTO)).and_then(Value::as_bool) == Some(true)
 }
 
-/// Flat list of points (x, y, x, y, …) on a wire where the user deleted the automatic junction dot: no dot is set
-/// there again as long as the branch stays. Older versions ignore the key.
+/// Positions along a wire (0 = first end, 1 = second end, in between = a branch in its middle) where the user deleted
+/// the automatic junction dot: no dot is set there again as long as the branch stays. Stored relative to the wire, so
+/// the mark moves, scales and turns with it. Older versions ignore the key.
 pub const NODOT: &str = "nodot";
 
-fn vetoes(e: &Element) -> Vec<[f64; 2]> {
+fn mark_ts(e: &Element) -> Vec<f64> {
     extra(e)
         .and_then(|x| x.get(NODOT))
         .and_then(Value::as_array)
-        .map(|a| {
-            let v: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
-            v.as_chunks::<2>().0.to_vec()
-        })
+        .map(|a| a.iter().filter_map(Value::as_f64).collect())
         .unwrap_or_default()
 }
 
-fn set_vetoes(e: &mut Element, points: &[[f64; 2]]) {
+fn set_marks(e: &mut Element, ts: &[f64]) {
     let Some(x) = extra_mut(e) else {
         return;
     };
-    if points.is_empty() {
+    if ts.is_empty() {
         x.remove(NODOT);
     } else {
-        let flat: Vec<f64> = points.iter().flatten().copied().collect();
-        x.insert(NODOT.into(), json!(flat));
+        x.insert(NODOT.into(), json!(ts));
     }
+}
+
+fn along(ends: [[f64; 2]; 2], t: f64) -> [f64; 2] {
+    [
+        ends[0][0] + (ends[1][0] - ends[0][0]) * t,
+        ends[0][1] + (ends[1][1] - ends[0][1]) * t,
+    ]
+}
+
+/// Where `p` lies along the wire, 0 to 1.
+fn param(ends: [[f64; 2]; 2], p: [f64; 2]) -> f64 {
+    let (dx, dy) = (ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]);
+    let l2 = (dx * dx + dy * dy).max(1e-9);
+    (((p[0] - ends[0][0]) * dx + (p[1] - ends[0][1]) * dy) / l2).clamp(0.0, 1.0)
+}
+
+/// The marked points of a wire in page coordinates.
+fn vetoes(e: &Element) -> Vec<[f64; 2]> {
+    let Some(ends) = wire_ends(e) else {
+        return Vec::new();
+    };
+    mark_ts(e).into_iter().map(|t| along(ends, t)).collect()
 }
 
 /// Call after elements were removed: for every automatic junction dot of `before` that is gone from `after`, the wires
@@ -461,16 +480,44 @@ pub fn forbid_dots(before: &[Element], after: &mut [Element]) {
         let Some(ends) = wire_ends(e) else {
             continue;
         };
-        let mut marks = vetoes(e);
-        let before_len = marks.len();
+        let mut ts = mark_ts(e);
+        let before_len = ts.len();
         for &p in &gone {
             let touches = ends.iter().any(|&q| near(p, q)) || inside(p, ends);
-            if touches && !marks.iter().any(|&m| near(m, p)) {
-                marks.push(p);
+            if touches && !ts.iter().any(|&t| near(along(ends, t), p)) {
+                ts.push(param(ends, p));
             }
         }
-        if marks.len() != before_len {
-            set_vetoes(e, &marks);
+        if ts.len() != before_len {
+            set_marks(e, &ts);
+        }
+    }
+}
+
+/// Keeps the marks whose branch still exists. A wire that was mirrored has its ends swapped: its marks are turned
+/// around. The rest (wires moved apart, branches removed) is dropped.
+fn tidy_marks(elements: &mut [Element], spots: &[[f64; 2]]) {
+    for e in elements.iter_mut() {
+        let ts = mark_ts(e);
+        if ts.is_empty() {
+            continue;
+        }
+        let ends = wire_ends(e);
+        let at_spot = |t: f64| ends.is_some_and(|w| spots.iter().any(|&s| near(s, along(w, t))));
+        let live: Vec<f64> = ts
+            .iter()
+            .filter_map(|&t| {
+                if at_spot(t) {
+                    Some(t)
+                } else if at_spot(1.0 - t) {
+                    Some(1.0 - t)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if live != ts {
+            set_marks(e, &live);
         }
     }
 }
@@ -543,7 +590,10 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
         }
     }
     let center = |e: &Element| points_of(e).first().copied();
-    // Places where the user took the dot away: they stay without one while the branch exists.
+    // Places where the user took the dot away: they stay without one while the branch exists. Marks of branches that
+    // are gone are dropped first.
+    let spots: Vec<[f64; 2]> = branches.iter().map(|b| b.0).collect();
+    tidy_marks(elements, &spots);
     let vetoed: Vec<[f64; 2]> = elements.iter().flat_map(vetoes).collect();
     let forbidden = |at: [f64; 2]| vetoed.iter().any(|&m| near(m, at));
     // Dots of another size (wire width changed, older versions) are set anew.
@@ -575,21 +625,6 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
         .collect();
     let mut removed = removed.into_iter();
     elements.retain(|_| !removed.next().unwrap_or(false));
-    // Marks whose branch is gone (wires moved or removed) are dropped.
-    if !vetoed.is_empty() {
-        let spots: Vec<[f64; 2]> = branches.iter().map(|b| b.0).collect();
-        for e in elements.iter_mut() {
-            let marks = vetoes(e);
-            let live: Vec<[f64; 2]> = marks
-                .iter()
-                .copied()
-                .filter(|&m| spots.iter().any(|&s| near(s, m)))
-                .collect();
-            if live.len() != marks.len() {
-                set_vetoes(e, &live);
-            }
-        }
-    }
     let mut n = 0;
     for (at, color, width, wired) in branches {
         if forbidden(at) || (!wired && !resize.iter().any(|&r| near(r, at))) {
@@ -1517,6 +1552,19 @@ mod tests {
         assert!(dots(&elements).is_empty(), "no dot comes back");
         tidy_junctions(&mut elements);
         assert!(dots(&elements).is_empty());
+        // Moving, scaling or mirroring the drawing keeps the mark with its wires.
+        for (dx, dy, scale) in [(30.0, 20.0, 1.0), (0.0, 0.0, 0.5), (0.0, 0.0, -1.0)] {
+            let mut moved = elements.clone();
+            for e in &mut moved {
+                if let Element::Shape(s) = e {
+                    for (i, v) in s.p.iter_mut().enumerate() {
+                        *v = *v * scale + if i % 2 == 0 { dx } else { dy };
+                    }
+                }
+            }
+            tidy_junctions(&mut moved);
+            assert!(dots(&moved).is_empty(), "scale {scale}: {:?}", dots(&moved));
+        }
         // The mark survives saving and loading.
         let json = serde_json::to_string(&elements).unwrap();
         let mut again: Vec<Element> = serde_json::from_str(&json).unwrap();
