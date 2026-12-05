@@ -12,6 +12,7 @@ pub mod block_sync;
 pub mod blocks;
 pub mod chart;
 pub mod clip;
+pub mod clip_text;
 pub mod clipboard;
 pub mod comments;
 pub mod conflict;

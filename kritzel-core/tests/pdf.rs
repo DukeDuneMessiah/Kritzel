@@ -400,3 +400,27 @@ fn a_rendered_section_matches_the_same_spot_of_the_whole_page() {
     )
     .is_err());
 }
+
+/// Inserted tasks keep the text of their area, so the text marker works on the picture.
+#[test]
+fn a_pdf_clip_carries_the_text_of_its_area() {
+    use kritzel_core::model::Element;
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let page = bytes();
+    let clipboard = pdf::clip_page_choice(page.clone(), 0, [0.0, 0.0, 1.0, 1.0], false).unwrap();
+    let Some(Element::Image(image)) = clipboard.elements.first() else {
+        panic!("image");
+    };
+    let text = kritzel_core::clip_text::decode(image).expect("text layer");
+    assert!(
+        text.glyphs
+            .iter()
+            .all(|g| g.bounds.l >= -0.05 && g.bounds.r <= 1.05),
+        "frames are fractions of the image"
+    );
+    let sel = text.select((0.0, 0.0), (1.0, 1.0), 2.0).unwrap();
+    assert_eq!(
+        squash(&text.text_of(sel)),
+        squash(&pdf::page_text(page, 0).unwrap())
+    );
+}

@@ -29,6 +29,27 @@ impl Editor {
                 .elements()
                 .iter()
                 .any(|e| kritzel_core::assets::pdf_image_source(e).is_some())
+            // Inserted tasks keep the text of their PDF area.
+            || self.elements().iter().any(kritzel_core::clip_text::has)
+    }
+
+    /// Text layer of an inserted PDF clip (a task) under a page point, frames in page points. The picture carries its
+    /// text (`clip_text`), the PDF itself stays in the task sheet.
+    fn clip_text_at(&self, x: f64, y: f64) -> Option<PageText> {
+        self.elements().iter().rev().find_map(|element| {
+            let Element::Image(image) = element else {
+                return None;
+            };
+            let inside =
+                x >= image.x && x <= image.x + image.w && y >= image.y && y <= image.y + image.h;
+            let text = kritzel_core::clip_text::decode(image).filter(|_| inside)?;
+            Some(text.mapped(|b| Bounds {
+                l: image.x + b.l * image.w,
+                t: image.y + b.t * image.h,
+                r: image.x + b.r * image.w,
+                b: image.y + b.b * image.h,
+            }))
+        })
     }
 
     /// Switch the tool on or off.
@@ -113,6 +134,18 @@ impl Editor {
             return false;
         }
         let (x, y) = (x as f64, y as f64);
+        if let Some(text) = self.clip_text_at(x, y) {
+            self.pdf_text = Some(PdfTextSelect {
+                page: self.page_ref().id.clone(),
+                text,
+                from: (x, y),
+                to: (x, y),
+                selection: None,
+                dragging: true,
+                mouse: false,
+            });
+            return true;
+        }
         let Some((source, index, bytes, place)) = self.pdf_page_at(x, y) else {
             self.pdf_text = None;
             self.pending_toast = Some("Hier liegt keine PDF-Seite.".into());
@@ -149,6 +182,9 @@ impl Editor {
     /// (cached), only on a mouse press, never in the pen path.
     /// Text of the PDF page under a page point, with the characters in page points (read once per page, cached).
     fn placed_pdf_text(&mut self, x: f64, y: f64) -> Option<PageText> {
+        if let Some(text) = self.clip_text_at(x, y) {
+            return Some(text);
+        }
         let (source, index, bytes, place) = self.pdf_page_at(x, y)?;
         let text = self.pdf_text_layout(&source, index, bytes).ok()?;
         let (w, h) = (place.r - place.l, place.b - place.t);
@@ -229,7 +265,9 @@ impl Editor {
     /// Long press with the finger: if there is PDF text there, the word is selected and the selection follows the
     /// finger. `false`: no PDF text at this position (then the page menu applies).
     pub(super) fn begin_pdf_text_hold(&mut self, x: f64, y: f64) -> bool {
-        if !self.has_pdf_pages() || self.pdf_page_at(x, y).is_none() {
+        if !self.has_pdf_pages()
+            || (self.clip_text_at(x, y).is_none() && self.pdf_page_at(x, y).is_none())
+        {
             return false;
         }
         let was = self.pdf_text_mode;
@@ -831,6 +869,60 @@ mod tests {
             "the first letter is covered"
         );
         assert!(ed.pdf_text_mode, "the selection tool stays on");
+    }
+
+    /// User wish 2026-12-05: the PDF text marker and the marker also work on inserted tasks (pictures of a PDF area).
+    #[test]
+    fn the_text_marker_and_the_selection_work_on_an_inserted_task() {
+        let pdf = std::sync::Arc::new(
+            include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec(),
+        );
+        let clip =
+            kritzel_core::pdf::clip_page_choice(pdf, 0, [0.0, 0.0, 1.0, 1.0], false).unwrap();
+        // A solution notebook without any PDF of its own.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "l", "title": "Lösung",
+            "pages": [{"id": "p1", "w": 595.0, "h": 842.0, "tpl": "BLANK"}]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        file.pages.insert("p1".into(), Default::default());
+        let mut ed = Editor::new(file, None);
+        assert!(!ed.has_pdf_pages());
+        ed.insert_task_clip(&clip, 300.0, "aufgabe").unwrap();
+        assert!(ed.has_pdf_pages(), "the task brings its text along");
+        // First line of the task text, in page points.
+        ed.toggle_pdf_text_mode();
+        let Element::Image(image) = ed.elements()[0].clone() else {
+            panic!("task image");
+        };
+        let at = (image.x + image.w / 2.0, image.y + image.h / 2.0);
+        assert!(ed.begin_pdf_text(at.0 as f32, at.1 as f32));
+        let glyphs = ed.pdf_text.as_ref().unwrap().text.glyphs.clone();
+        assert!(!glyphs.is_empty(), "text of the task");
+        ed.pdf_text = None;
+        ed.toggle_pdf_text_mode();
+        let center = |b: Bounds| ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0);
+        assert!(glyphs.iter().all(|g| {
+            let (x, y) = center(g.bounds);
+            x >= image.x - 1.0
+                && x <= image.x + image.w + 1.0
+                && y >= image.y - 1.0
+                && y <= image.y + image.h + 1.0
+        }));
+        let first = center(glyphs[0].bounds);
+        let last = glyphs
+            .iter()
+            .map(|g| center(g.bounds))
+            .rfind(|c| (c.1 - first.1).abs() < 2.0)
+            .unwrap();
+        // The marker with "PDF-Text markieren" highlights the line.
+        ed.set_marker_pdf_text(true);
+        assert!(ed.try_mark_pdf_text(&marker_stroke(first, last)));
+        assert_eq!(highlights(&ed).len(), 1);
+        // A long press selects a word of the task text.
+        assert!(ed.begin_pdf_text_hold(first.0, first.1));
+        assert!(ed.pdf_text.as_ref().unwrap().selection.is_some());
     }
 
     #[test]
