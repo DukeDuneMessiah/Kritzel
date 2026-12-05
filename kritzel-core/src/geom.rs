@@ -67,6 +67,32 @@ pub(crate) fn primary_shape_axis(shape: &Shape) -> [f64; 2] {
     [1.0, 0.0]
 }
 
+/// Axis of the frame handles of a shape. Like [`primary_shape_axis`], except for an ellipse that is a circle or lies
+/// almost level: its frame stays horizontal. Recognized circles carry an arbitrary turn from the fit, which put the
+/// handles at odd places around the circle and made resizing look tilted.
+pub(crate) fn frame_axis(shape: &Shape) -> [f64; 2] {
+    if let ("ELLIPSE", [cx, cy, ux, uy, ..]) = (shape.k.as_str(), shape.p.as_slice()) {
+        let (u, lu) = ([ux - cx, uy - cy], (ux - cx).hypot(uy - cy));
+        // Within 10 degrees of horizontal or vertical.
+        let level = lu > 0.0 && u[0].abs().min(u[1].abs()) < 0.1736 * lu;
+        if circle_radius(shape).is_some() || level {
+            return [1.0, 0.0];
+        }
+    }
+    primary_shape_axis(shape)
+}
+
+/// Radius of an ellipse whose two radius vectors are equally long and square to each other.
+pub(crate) fn circle_radius(shape: &Shape) -> Option<f64> {
+    let ("ELLIPSE", [cx, cy, ux, uy, vx, vy, ..]) = (shape.k.as_str(), shape.p.as_slice()) else {
+        return None;
+    };
+    let (u, v) = ([ux - cx, uy - cy], [vx - cx, vy - cy]);
+    let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+    let square = (u[0] * v[0] + u[1] * v[1]).abs() < 0.05 * lu * lv;
+    (lu > 0.0 && lv > 0.0 && square && (lu - lv).abs() < 0.02 * lu.max(lv)).then_some(lu)
+}
+
 /// Extra field of an arrow: length of the head's sides in page points, set by dragging a tip of the head.
 pub const HEAD: &str = "head";
 

@@ -113,7 +113,7 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
         || geom::is_math_shape(&shape.k)
         || crate::curve_shapes::is_curve(&shape.k)
     {
-        geom::primary_shape_axis(shape)
+        geom::frame_axis(shape)
     } else {
         [1.0, 0.0]
     };
@@ -312,6 +312,13 @@ impl ShapeGrip {
                         ],
                         axis,
                     );
+                }
+                // A circle becomes a level ellipse with the radii of the new frame (its own turn means nothing), so
+                // the handles stay where they are and do not jump after the first drag.
+                let round = geom::circle_radius(shape).filter(|_| axis == [1.0, 0.0]);
+                if let Some(r) = round {
+                    let (cx, cy) = (resized.p[0], resized.p[1]);
+                    resized.p = vec![cx, cy, cx + r * scale[0], cy, cx, cy + r * scale[1]];
                 }
             }
         }
@@ -621,6 +628,70 @@ mod tests {
         let out = [grip.point[0] - tip[0], grip.point[1] - tip[1]];
         let larger = grip.resize(&tiny, out, 1.0).unwrap();
         assert!(crate::geom::stored_head(&larger).unwrap() > 10.0);
+    }
+
+    /// User report 2026-12-05: the handles of a drawn circle sat at odd places and resizing looked tilted, because the
+    /// recognized circle carried an arbitrary turn.
+    #[test]
+    fn a_circle_keeps_level_handles_also_with_its_own_turn_and_after_resizing() {
+        let turn = 0.6_f64;
+        let (s, c) = turn.sin_cos();
+        let circle = |p: Vec<f64>| -> crate::model::Shape {
+            serde_json::from_value(serde_json::json!({
+                "id": "e", "k": "ELLIPSE", "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": p
+            }))
+            .unwrap()
+        };
+        let turned = circle(vec![
+            100.0,
+            100.0,
+            100.0 + 40.0 * c,
+            100.0 + 40.0 * s,
+            100.0 - 40.0 * s,
+            100.0 + 40.0 * c,
+        ]);
+        let level = |shape: &crate::model::Shape| {
+            let xs: Vec<f64> = super::shape_grips(shape)
+                .iter()
+                .map(|g| g.point[0])
+                .collect();
+            let ys: Vec<f64> = super::shape_grips(shape)
+                .iter()
+                .map(|g| g.point[1])
+                .collect();
+            let near = |v: &[f64], a: f64| v.iter().filter(|x| (**x - a).abs() < 0.01).count();
+            // Corners and sides on the horizontal and vertical frame: three handles on each of its four lines.
+            (
+                near(&xs, 60.0),
+                near(&xs, 140.0),
+                near(&ys, 60.0),
+                near(&ys, 140.0),
+            )
+        };
+        assert_eq!(level(&turned), (3, 3, 3, 3), "frame is level");
+        // Dragging the lower right corner out: the handles stay level, the circle becomes a level ellipse.
+        let grips = super::shape_grips(&turned);
+        let corner = *grips
+            .iter()
+            .find(|g| (g.point[0] - 140.0).abs() < 0.01 && (g.point[1] - 140.0).abs() < 0.01)
+            .unwrap();
+        let wide = corner.resize(&turned, [40.0, 0.0], 1.0).unwrap();
+        // (the frame comes from the outline polygon, so the numbers are right to about a thousandth)
+        let expected = [120.0, 100.0, 180.0, 100.0, 120.0, 140.0];
+        assert!(
+            wide.p
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.01),
+            "{:?}",
+            wide.p
+        );
+        let again = super::shape_grips(&wide);
+        let xs: Vec<f64> = again.iter().map(|g| g.point[0]).collect();
+        assert!(
+            xs.iter().any(|x| (x - 60.0).abs() < 0.01)
+                && xs.iter().any(|x| (x - 180.0).abs() < 0.01)
+        );
     }
 
     /// User report 2026-12-02: the ends of an arc, a curved arrow and a smooth curve move independently.

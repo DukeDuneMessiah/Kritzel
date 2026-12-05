@@ -382,11 +382,21 @@ fn fit_ellipse(points: &[Point]) -> Option<RecognizedShape> {
     if (mean_sq - mean * mean).max(0.0).sqrt() >= 0.11 || !(0.85..=1.12).contains(&mean) {
         return None;
     }
-    if (a - b).abs() < 0.15 * a.max(b) {
+    let round = (a - b).abs() < 0.15 * a.max(b);
+    if round {
         a = (a + b) / 2.0;
         b = a;
     }
     let (x, y) = (mx + u * c - v * s, my + u * s + v * c);
+    // A circle has no turn of its own, and an ellipse that is only a little tilted was meant level (or upright): the
+    // fit's arbitrary angle would otherwise show up as tilted handles when the shape is edited.
+    let turn = s.atan2(c);
+    let level = (turn / std::f64::consts::FRAC_PI_2).round() * std::f64::consts::FRAC_PI_2;
+    let (s, c) = if round || (turn - level).abs() < 10f64.to_radians() {
+        level.sin_cos()
+    } else {
+        (s, c)
+    };
     Some(shape(
         "ELLIPSE",
         [[x, y], [x + a * c, y + a * s], [x - b * s, y + b * c]],

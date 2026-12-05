@@ -1096,7 +1096,7 @@ impl Scene {
         };
         // Like `shape_grips`: only the ellipse has its own axis, all other frames are horizontal.
         let axis = if shape.k == "ELLIPSE" {
-            crate::geom::primary_shape_axis(shape)
+            crate::geom::frame_axis(shape)
         } else {
             [1., 0.]
         };
