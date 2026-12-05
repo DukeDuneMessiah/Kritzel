@@ -4,7 +4,7 @@ use crate::model::{Element, Shape};
 
 /// Construct a v1 shape from a page-space drag, matching Android's ShapeFactory.
 ///
-/// `kind` is LINE, ARROW, DOUBLE_ARROW, RECT, ELLIPSE, TRIANGLE, DIAMOND or STAR.
+/// `kind` is LINE, ARROW, DOUBLE_ARROW, RECT, ELLIPSE, TRIANGLE, DIAMOND, STAR or SINE (stored as CURVE).
 /// TRIANGLE is stored as POLY. Drags shorter than 8 page points, ellipses with
 /// a radius below 2 points, nonfinite coordinates and nonpositive/nonfinite
 /// widths are rejected. Near-circular ellipses become circles, as on Android.
@@ -38,6 +38,14 @@ pub fn shape_from_drag(
         ),
         "RECT" | "DIAMOND" | "STAR" => (kind, vec![l, t, r, b]),
         "TRIANGLE" => ("POLY", vec![l / 2.0 + r / 2.0, t, r, b, l, b]),
+        // Sine wave of two periods across the frame, stored as a smooth curve (so its ends, frame handles, turning and
+        // scaling work like for every curve).
+        "SINE" => {
+            if b - t < 4.0 || r - l < 8.0 {
+                return None;
+            }
+            ("CURVE", sine_points(l, r, t, b))
+        }
         "ELLIPSE" => {
             let (cx, cy) = (l / 2.0 + r / 2.0, t / 2.0 + b / 2.0);
             let (mut rx, mut ry) = ((r - l) / 2.0, (b - t) / 2.0);
@@ -74,6 +82,24 @@ pub fn shape_from_drag(
         f: None,
         extra: Default::default(),
     }))
+}
+
+/// Periods of the sine shape inside its frame.
+const SINE_PERIODS: f64 = 2.0;
+
+/// Points (x, y, x, y, …) of a sine wave from the left to the right edge of the frame, starting at the middle line
+/// and going up first.
+fn sine_points(l: f64, r: f64, t: f64, b: f64) -> Vec<f64> {
+    const STEPS: usize = 64;
+    let (cy, amplitude) = ((t + b) / 2.0, (b - t) / 2.0);
+    (0..=STEPS)
+        .flat_map(|i| {
+            let f = i as f64 / STEPS as f64;
+            let angle = std::f64::consts::TAU * SINE_PERIODS * f;
+            // Rounded to 0.01 point: exact in the saved file and small.
+            [l + (r - l) * f, cy - amplitude * angle.sin()].map(|v| (v * 100.0).round() / 100.0)
+        })
+        .collect()
 }
 
 /// Right-angle arrow along the drawn path (page points): axis-aligned legs with small round corners
@@ -132,6 +158,43 @@ pub fn freehand_arrow(
 mod tests {
     use super::*;
     use crate::{geom, model::Element};
+
+    #[test]
+    fn a_sine_shape_is_a_curve_of_two_periods_inside_its_frame() {
+        let Some(Element::Shape(sine)) = shape_from_drag(
+            "SINE",
+            (210.0, 100.0),
+            (10.0, 40.0),
+            "s",
+            "BALLPOINT",
+            0,
+            2.0,
+        ) else {
+            panic!("sine");
+        };
+        assert_eq!(sine.k, "CURVE");
+        assert!(crate::curve_shapes::is_curve(&sine.k));
+        let pairs = sine.p.as_chunks::<2>().0;
+        let near =
+            |p: [f64; 2], x: f64, y: f64| (p[0] - x).abs() < 0.011 && (p[1] - y).abs() < 0.011;
+        assert!(
+            near(pairs[0], 10.0, 70.0),
+            "starts on the middle line, left"
+        );
+        assert!(near(pairs[64], 210.0, 70.0), "ends there, right");
+        // Up first: a crest after an eighth of the width, then a trough, then the second period.
+        assert!(near(pairs[8], 35.0, 40.0), "{:?}", pairs[8]);
+        assert!(near(pairs[24], 85.0, 100.0), "{:?}", pairs[24]);
+        assert!(near(pairs[40], 135.0, 40.0), "{:?}", pairs[40]);
+        assert!(near(pairs[56], 185.0, 100.0), "{:?}", pairs[56]);
+        // Too flat or too narrow: no shape.
+        assert!(
+            shape_from_drag("SINE", (0.0, 0.0), (200.0, 2.0), "s", "BALLPOINT", 0, 2.0).is_none()
+        );
+        assert!(
+            shape_from_drag("SINE", (0.0, 0.0), (6.0, 80.0), "s", "BALLPOINT", 0, 2.0).is_none()
+        );
+    }
 
     #[test]
     fn drag_controls_match_android_for_every_choice() {

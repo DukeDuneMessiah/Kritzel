@@ -20,6 +20,8 @@ pub(super) enum ShapeChoice {
     Triangle,
     Diamond,
     Star,
+    /// Sine wave of two periods across the dragged frame (`shapes::shape_from_drag`, stored as a curve).
+    Sine,
     /// Math shape from `kritzel_core::geom::MATH_KINDS` (root, sum, integral …).
     Math(&'static str),
 }
@@ -37,6 +39,7 @@ impl ShapeChoice {
             Self::Triangle => "TRIANGLE",
             Self::Diamond => "DIAMOND",
             Self::Star => "STAR",
+            Self::Sine => "SINE",
             Self::Math(kind) => kind,
         }
     }
@@ -78,6 +81,7 @@ impl ShapeChoice {
             "Ellipse" => "Ellipse",
             "Triangle" => "Dreieck",
             "Diamond" => "Raute",
+            "Sine" => "Sinus",
             _ => "Stern",
         }
     }
@@ -97,7 +101,7 @@ impl ShapeChoice {
         .element(String::new())
     }
 
-    pub(super) const ALL: [(Self, &'static str); 10] = [
+    pub(super) const ALL: [(Self, &'static str); 11] = [
         (Self::Line, "Line"),
         (Self::Arrow, "Arrow"),
         (Self::DoubleArrow, "Double_arrow"),
@@ -108,6 +112,7 @@ impl ShapeChoice {
         (Self::Triangle, "Triangle"),
         (Self::Diamond, "Diamond"),
         (Self::Star, "Star"),
+        (Self::Sine, "Sine"),
     ];
 }
 
@@ -571,6 +576,52 @@ mod tests {
         crate::host::save_notebook(&ed.file, &dir.join("Beispiel Pfeile.kritzel")).unwrap();
     }
 
+    /// Example `claude/beispiele/sinus/`: `cargo test -p kritzel-desktop --lib example_notebook_sine -- --ignored`.
+    #[test]
+    #[ignore]
+    fn example_notebook_sine() {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-sinus", "title": "Beispiel Sinus", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let note = |id: &str, text: &str, y: f64| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t":"x","id":id,"text":text,"x":40,"y":y,"size":13,"c":-9079435
+            }))
+            .unwrap()
+        };
+        ed.elements_mut().push(note(
+            "t1",
+            "Sinus: Formen › Sinus, einen Rahmen aufziehen (zwei Perioden). Griffpunkte, Drehen und Strichart wie bei jeder Linie.",
+            40.0,
+        ));
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Sine;
+        // A wide and flat one, a tall one and a small one.
+        for (a, b) in [
+            ((60.0, 120.0), (520.0, 220.0)),
+            ((60.0, 300.0), (260.0, 520.0)),
+            ((340.0, 380.0), (540.0, 440.0)),
+        ] {
+            ed.begin_shape(a.0, a.1);
+            ed.update_shape(b.0, b.1);
+            ed.finish_shape(b.0, b.1);
+        }
+        let waves = ed
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Shape(s) if s.k == "CURVE"))
+            .count();
+        assert_eq!(waves, 3);
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/sinus");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Sinus.kritzel")).unwrap();
+    }
+
     #[test]
     fn the_elbow_and_the_freehand_arrow_become_curved_arrows() {
         for choice in [ShapeChoice::ElbowArrow, ShapeChoice::FreeArrow] {
@@ -843,6 +894,7 @@ mod tests {
             (ShapeChoice::Triangle, "POLY"),
             (ShapeChoice::Diamond, "DIAMOND"),
             (ShapeChoice::Star, "STAR"),
+            (ShapeChoice::Sine, "CURVE"),
         ] {
             ed.shape_choice = choice;
             ed.begin_shape(10.0, 20.0);
@@ -857,7 +909,7 @@ mod tests {
         assert_eq!(reopened.pages["p1"].elements, ed.elements());
         let ids: std::collections::HashSet<_> =
             ed.elements().iter().filter_map(Element::id).collect();
-        assert_eq!(ids.len(), 8);
+        assert_eq!(ids.len(), 9);
     }
 
     #[test]
@@ -1277,9 +1329,9 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                         .filter(|&count| count != 0)
                         .collect();
                     paths.sort_unstable();
-                    // Ten basic shapes as lines (arrows with heads, the elbow and freehand arrow as shaft and head);
+                    // Eleven basic shapes as lines (arrows with heads, the elbow and freehand arrow as shaft and head);
                     // the math tiles are filled.
-                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 2, 2, 2, 3]);
+                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3]);
                 }
             }
         }
