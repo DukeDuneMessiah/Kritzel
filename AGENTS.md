@@ -17,7 +17,8 @@ history, other branches, tags, remotes and local-only data (recordings, notes). 
   it: `git config user.name <github-login>` and `git config user.email <id>+<github-login>@users.noreply.github.com`
   (the address is shown under GitHub › Settings › Emails; `gh api user -q '"\(.id)+\(.login)@users.noreply.github.com"'`
   prints it). An AI agent uses the login of the person it works for, never the repository owner's or another person's.
-  Never use a real name or a real e-mail address, also not in `Co-Authored-By` lines.
+  Never use a real name or a real e-mail address, also not in `Co-Authored-By` lines. Preserve existing commit authors and
+  never rewrite history to change their attribution.
 - **Branches: `dev` for work, `main` for releases.** New features and fixes are committed and pushed to `dev` first (directly
   or via feature branches merged into `dev`). Every few days `dev` is merged into `main` as an official release (then tag
   `vX.Y.Z` and push that single tag by name). Commit directly to `main` only for release/hygiene fixes.

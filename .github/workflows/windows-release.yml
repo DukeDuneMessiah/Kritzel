@@ -1,0 +1,30 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - name: Build Windows executable
+        run: cargo build --locked --release -p kritzel-desktop
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path kritzel-desktop/Cargo.toml -Pattern '^version\s*=\s*"(\d+)\.(\d+)\.\d+"' | Select-Object -First 1).Matches[0]
+          if (-not $version) { throw 'Could not determine desktop package version' }
+          $tag = "v$($version.Groups[1].Value).$($version.Groups[2].Value).$env:GITHUB_RUN_ID"
+          gh release create $tag target/release/kritzel-desktop.exe --target $env:GITHUB_SHA --title "Kritzel Windows $tag" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
