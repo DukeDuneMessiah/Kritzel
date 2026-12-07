@@ -230,5 +230,5 @@ empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/R
 
 ## License
 
-The repository does not contain a project license file yet. Vendored third-party code keeps its own license:
+Kritzel is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). Vendored third-party code keeps its own license:
 `kritzel-desktop/vendor/` (`winit`, `egui-wgpu`, `octotablet`) and `kritzel-core/vendor/hayro`, see the license files there.
