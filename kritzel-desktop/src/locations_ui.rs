@@ -516,8 +516,11 @@ impl App {
         }
         if refresh || close {
             self.refresh_library_location();
+        } else {
+            self.sync_library_subjects();
         }
         if close {
+            self.lib.close_subjects();
             self.locations_ui.open = false;
         }
         Ok(())

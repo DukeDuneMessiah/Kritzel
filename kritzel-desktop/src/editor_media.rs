@@ -1741,9 +1741,13 @@ impl Editor {
                         let total = self.file.meta.pages.len();
                         ui.label(
                             egui::RichText::new(if selecting {
-                                format!("{} von {} ausgewählt", self.media.page_sel.len(), total)
+                                crate::i18n::trs(format!(
+                                    "{} von {} ausgewählt",
+                                    self.media.page_sel.len(),
+                                    total
+                                ))
                             } else {
-                                "Seiten".to_owned()
+                                crate::i18n::t("Seiten").to_owned()
                             })
                             .size(26.0)
                             .strong(),

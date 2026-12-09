@@ -449,15 +449,33 @@ pub mod fs {
     }
 }
 
-/// Open a validated address (http/https/mailto, see `kritzel_core::text::command::normalize_link`) in the default
-/// browser or mail program. No command line/shell: the address is always a single argument.
-/// Deliberately without an extra library (`webbrowser` would pull in about 20 crates).
+/// Open a validated web or mail address (`http://`, `https://`, `mailto:`) in the default browser or mail
+/// program. Rejects any other scheme, control characters or whitespace so an untrusted link or server response
+/// cannot launch local files or executables.
 #[cfg(target_os = "windows")]
 pub fn open_url(_ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
+    if !kritzel_core::text::command::is_web_link(url) {
+        return Err("Ungültiger Link.".into());
+    }
+    shell_open_windows(url)
+}
+
+/// Open a local file or folder in the default system application (e.g. an exported PDF or folder).
+#[cfg(target_os = "windows")]
+pub fn open_path(_ctx: &eframe::egui::Context, path: &Path) -> Result<(), String> {
+    let text = path.to_string_lossy();
+    if text.is_empty() || text.contains('\0') {
+        return Err("Ungültiger Pfad.".into());
+    }
+    shell_open_windows(&text)
+}
+
+#[cfg(target_os = "windows")]
+fn shell_open_windows(target_str: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (verb, target) = (wide("open"), wide(url));
+    let (verb, target) = (wide("open"), wide(target_str));
     // SAFETY: Both strings are null-terminated and live until after the call; the other pointers are null.
     let result = unsafe {
         ShellExecuteW(
@@ -481,30 +499,65 @@ pub fn open_url(_ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
 }
 
 /// Android: `Intent.ACTION_VIEW` via the Java helper access (JNI from Rust, `dialoge::view_url`).
-/// Web and mail addresses only; local paths (e.g. "open after export") were already handled by the system dialog.
+/// Web and mail addresses only.
 #[cfg(target_os = "android")]
 pub fn open_url(_ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
-    let lower = url.to_ascii_lowercase();
-    if ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
+    if kritzel_core::text::command::is_web_link(url) {
         crate::dialoge::view_url(url)
-    } else if url.contains("/cache/export/") {
-        // PDF just stored via "Save as" (export): open it in a PDF app.
-        crate::dialoge::view_saved(Path::new(url))
+    } else {
+        Err("Ungültiger Link.".into())
+    }
+}
+
+/// Android: open a locally exported PDF in a PDF app.
+#[cfg(target_os = "android")]
+pub fn open_path(_ctx: &eframe::egui::Context, path: &Path) -> Result<(), String> {
+    if path.to_string_lossy().contains("/cache/export/") {
+        crate::dialoge::view_saved(path)
     } else {
         Err("Dieses Ziel lässt sich auf dem Tablet nicht öffnen.".into())
     }
 }
 
-/// Linux/macOS (and WSL): launch the system program with the address as its only argument.
+/// Linux/macOS (and WSL): open a validated web or mail address in the default browser or mail client.
 #[cfg(all(
     not(target_arch = "wasm32"),
     not(target_os = "windows"),
     not(target_os = "android")
 ))]
 pub fn open_url(_ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
+    if !kritzel_core::text::command::is_web_link(url) {
+        return Err("Ungültiger Link.".into());
+    }
+    spawn_open_unix(url)
+}
+
+/// Linux/macOS (and WSL): open a local file or folder in the default system application.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "windows"),
+    not(target_os = "android")
+))]
+pub fn open_path(_ctx: &eframe::egui::Context, path: &Path) -> Result<(), String> {
+    let text = path.to_string_lossy();
+    if text.is_empty() || text.contains('\0') {
+        return Err("Ungültiger Pfad.".into());
+    }
+    // Avoid a relative filename starting with `-` being parsed as an option by `xdg-open` or `open`.
+    let safe = if text.starts_with('-') {
+        format!("./{text}")
+    } else {
+        text.into_owned()
+    };
+    spawn_open_unix(&safe)
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "windows"),
+    not(target_os = "android")
+))]
+fn spawn_open_unix(target: &str) -> Result<(), String> {
     let wsl = std::env::var_os("WSL_DISTRO_NAME").is_some();
     let program = if cfg!(target_os = "macos") {
         "open"
@@ -515,9 +568,9 @@ pub fn open_url(_ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
         "xdg-open"
     };
     let arg = if wsl {
-        url.replace(',', "%2C")
+        target.replace(',', "%2C")
     } else {
-        url.to_string()
+        target.to_string()
     };
     let mut child = std::process::Command::new(program)
         .arg(arg)
@@ -533,9 +586,44 @@ pub fn open_url(_ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Browser: eframe opens the address itself in a new tab.
+/// Browser: eframe opens a validated web or mail address in a new tab.
 #[cfg(target_arch = "wasm32")]
 pub fn open_url(ctx: &eframe::egui::Context, url: &str) -> Result<(), String> {
+    if !kritzel_core::text::command::is_web_link(url) {
+        return Err("Ungültiger Link.".into());
+    }
     ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn open_path(_ctx: &eframe::egui::Context, _path: &Path) -> Result<(), String> {
+    Err("Dieses Ziel lässt sich im Browser nicht öffnen.".into())
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn open_url_rejects_dangerous_schemes_and_control_chars() {
+        let ctx = eframe::egui::Context::default();
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "file:///C:/Windows/System32/calc.exe",
+            "C:\\Windows\\System32\\calc.exe",
+            "\\\\attacker\\share\\evil.exe",
+            "ms-msdt:/id",
+            "javascript:alert(1)",
+            "--help",
+            "https://example.com\0ignored",
+            "https://example.com\nfoo",
+            "https://example.com/a b",
+        ] {
+            assert!(open_url(&ctx, bad).is_err(), "open_url must reject {bad:?}");
+        }
+        assert!(open_path(&ctx, Path::new("")).is_err());
+        assert!(open_path(&ctx, Path::new("bad\0path")).is_err());
+    }
 }

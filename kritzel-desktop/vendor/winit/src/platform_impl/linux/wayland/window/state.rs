@@ -1,7 +1,34 @@
 //! The state of the window, which is shared with the event-loop.
 
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, Weak};
+
+// KRITZEL_PATCH: active Wayland tablet-tool and touch down serials (`0` = none, `(serial << 1) | 1` = active).
+static TABLET_DOWN_SERIAL: AtomicU64 = AtomicU64::new(0);
+static TOUCH_DOWN_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn set_tablet_down_serial(serial: Option<u32>) {
+    let raw = serial.map_or(0, |s| (u64::from(s) << 1) | 1);
+    TABLET_DOWN_SERIAL.store(raw, AtomicOrdering::Release);
+}
+
+pub(crate) fn set_touch_down_serial(serial: Option<u32>) {
+    let raw = serial.map_or(0, |s| (u64::from(s) << 1) | 1);
+    TOUCH_DOWN_SERIAL.store(raw, AtomicOrdering::Release);
+}
+
+fn active_non_pointer_serial() -> Option<u32> {
+    let tablet = TABLET_DOWN_SERIAL.load(AtomicOrdering::Acquire);
+    if tablet & 1 != 0 {
+        return Some((tablet >> 1) as u32);
+    }
+    let touch = TOUCH_DOWN_SERIAL.load(AtomicOrdering::Acquire);
+    if touch & 1 != 0 {
+        return Some((touch >> 1) as u32);
+    }
+    None
+}
 use std::time::Duration;
 
 use ahash::HashSet;
@@ -68,6 +95,9 @@ pub struct WindowState {
 
     /// The pointers observed on the window.
     pub pointers: Vec<Weak<ThemedPointer<WinitPointerData>>>,
+
+    /// KRITZEL_PATCH: known seats for starting stylus/touch drags even before a pointer enters the surface.
+    seats: Vec<WlSeat>,
 
     selected_cursor: SelectedCursor,
 
@@ -206,6 +236,7 @@ impl WindowState {
             resize_increments: None,
             pointer_constraints,
             pointers: Default::default(),
+            seats: winit_state.seat_state.seats().collect(),
             queue_handle: queue_handle.clone(),
             resizable: true,
             scale_factor: 1.,
@@ -431,13 +462,20 @@ impl WindowState {
     /// Start interacting drag resize.
     pub fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError> {
         let xdg_toplevel = self.window.xdg_toplevel();
-
-        // TODO(kchibisov) handle touch serials.
+        // KRITZEL_PATCH: use active stylus/touch grab serial when dragging with pen or finger.
+        let override_serial = active_non_pointer_serial();
+        let mut started = false;
         self.apply_on_pointer(|_, data| {
-            let serial = data.latest_button_serial();
+            let serial = override_serial.unwrap_or_else(|| data.latest_button_serial());
             let seat = data.seat();
             xdg_toplevel.resize(seat, serial, direction.into());
+            started = true;
         });
+        if !started {
+            if let (Some(serial), Some(seat)) = (override_serial, self.seats.first()) {
+                xdg_toplevel.resize(seat, serial, direction.into());
+            }
+        }
 
         Ok(())
     }
@@ -445,12 +483,20 @@ impl WindowState {
     /// Start the window drag.
     pub fn drag_window(&self) -> Result<(), ExternalError> {
         let xdg_toplevel = self.window.xdg_toplevel();
-        // TODO(kchibisov) handle touch serials.
+        // KRITZEL_PATCH: use active stylus/touch grab serial when dragging with pen or finger.
+        let override_serial = active_non_pointer_serial();
+        let mut started = false;
         self.apply_on_pointer(|_, data| {
-            let serial = data.latest_button_serial();
+            let serial = override_serial.unwrap_or_else(|| data.latest_button_serial());
             let seat = data.seat();
             xdg_toplevel._move(seat, serial);
+            started = true;
         });
+        if !started {
+            if let (Some(serial), Some(seat)) = (override_serial, self.seats.first()) {
+                xdg_toplevel._move(seat, serial);
+            }
+        }
 
         Ok(())
     }

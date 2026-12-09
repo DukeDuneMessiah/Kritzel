@@ -706,6 +706,9 @@ impl App {
         app.prune_classic_tabs();
         if let Some(f) = open_file {
             app.open(&f);
+        } else if app.lib.has_subjects() {
+            // Start on the subject folder overview whenever multiple subjects/locations are linked.
+            app.lib.open_subjects();
         }
         app
     }
@@ -748,6 +751,51 @@ impl App {
                 self.lib.set_location(None, label);
                 self.toast(error);
             }
+        }
+        self.sync_library_subjects();
+    }
+
+    pub(crate) fn sync_library_subjects(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut items = Vec::new();
+            if !self.cfg.locations.entries.is_empty() {
+                if let Some(root) = &self.cfg.root {
+                    items.push(library::SubjectItem {
+                        id: None,
+                        name: "Kritzel-Ordner".into(),
+                        detail: root.display().to_string(),
+                        data_dir: Some(root.join("_data")),
+                        nextcloud: false,
+                    });
+                }
+                for loc in &self.cfg.locations.entries {
+                    let remote = loc.remote();
+                    let detail = match &remote {
+                        Some(r) => {
+                            let host = r
+                                .server
+                                .split_once("://")
+                                .map_or(r.server.as_str(), |(_, h)| h);
+                            if r.path.trim_matches('/').is_empty() {
+                                host.to_owned()
+                            } else {
+                                format!("{host} › {}", r.path.trim_matches('/'))
+                            }
+                        }
+                        None => loc.parent.display().to_string(),
+                    };
+                    items.push(library::SubjectItem {
+                        id: Some(loc.id.clone()),
+                        name: loc.name.clone(),
+                        detail,
+                        data_dir: loc.data_path().ok(),
+                        nextcloud: remote.is_some(),
+                    });
+                }
+            }
+            self.lib
+                .set_subjects(items, self.cfg.locations.active.clone());
         }
     }
 
@@ -1406,7 +1454,7 @@ fn after_export(ctx: &egui::Context, path: &std::path::Path, open_after: bool, s
     #[cfg(not(target_os = "android"))]
     let _ = share_after;
     if open_after {
-        let _ = crate::host::open_url(ctx, &path.to_string_lossy());
+        let _ = crate::host::open_path(ctx, path);
     }
 }
 
@@ -1802,6 +1850,7 @@ impl eframe::App for App {
 
         let mut back = false;
         let mut preferences_changed = false;
+        title_bar::begin_frame();
         let mut tabbed_body;
         let ui = if self.cfg.settings.one_note_layout
             && self.editor.is_some()
@@ -1819,6 +1868,8 @@ impl eframe::App for App {
                 title_bar::plain_bar(ui, &th, notebook_tabs::HEAD_HEIGHT, frame, |row, rect| {
                     if classic {
                         tab_action = self.classic_tab_strip(row, rect, &th);
+                    } else if frame {
+                        title_bar::add_caption_rect(rect);
                     }
                 });
             tabbed_body = body;
@@ -2381,12 +2432,12 @@ impl eframe::App for App {
                                         ui.horizontal(|ui| {
                                             ui.spinner();
                                             ui.label(if job.clipboard {
-                                                "Bild wird erstellt …".to_string()
+                                                crate::i18n::t("Bild wird erstellt …").to_string()
                                             } else {
-                                                format!(
+                                                crate::i18n::trs(format!(
                                                     "PDF wird erstellt … Seite {} von {total}",
                                                     (done + 1).min(total)
-                                                )
+                                                ))
                                             });
                                             cancel =
                                                 ui.button(crate::i18n::t("Abbrechen")).clicked();
@@ -2456,6 +2507,15 @@ impl eframe::App for App {
                 .ui(ui, &th, &mut self.icons, self.cfg.settings.one_note_layout)
             {
                 Some(Action::Open(p)) => self.open(&p),
+                Some(Action::SelectLocation(id)) => {
+                    self.lib.close_subjects();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.cfg.locations.active != id {
+                        self.select_location(&ctx, id);
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = id;
+                }
                 Some(Action::NewNote(endless)) => {
                     // Tablet: the dialog first, like in the legacy Android app; endless notebook and desktop create
                     // immediately.
@@ -2507,6 +2567,7 @@ impl eframe::App for App {
                         self.onedrive.sync_now(&ctx, data, pdf);
                     }
                     self.refresh_library_location();
+                    self.lib.refresh_subject_counts();
                 }
                 Some(Action::Locations) => {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -2585,6 +2646,11 @@ impl eframe::App for App {
         if title_bar::shown(&ctx, &self.cfg.settings) {
             title_bar::resize_edges(&ctx, pen.near);
         }
+        let allow_caption = title_bar::shown(&ctx, &self.cfg.settings)
+            && !self.settings_open
+            && !self.location_dialog_open()
+            && !egui::Popup::is_any_open(&ctx);
+        title_bar::commit_caption_rects(allow_caption);
         // "Systemrahmen verwenden" (use system frame) applies immediately.
         let decorated = !title_bar::custom_frame(&self.cfg.settings);
         if cfg!(any(windows, target_os = "linux")) && self.frame_decorated != decorated {

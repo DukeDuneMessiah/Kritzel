@@ -427,6 +427,10 @@ pub fn listen(path: PathBuf, ctx: eframe::egui::Context) {
             }
         }
     };
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
     let _ = std::thread::Builder::new()
         .name("kritzel-ausschnitt-anfrage".into())
         .spawn(move || {

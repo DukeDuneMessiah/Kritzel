@@ -186,12 +186,29 @@ pub enum Expr {
     Unsupported,
 }
 
+/// Maximum recursion depth while parsing nested parentheses, unary ops, or function calls.
+const MAX_PARSE_DEPTH: usize = 64;
+/// Maximum call-chain depth while evaluating dependent formula cells.
+const MAX_EVAL_DEPTH: usize = 256;
+/// Maximum total cell reads across one recalculation pass (prevents CPU freezes on huge ranges).
+const MAX_EVAL_STEPS: usize = 200_000;
+
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
+    fn enter<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if self.depth >= MAX_PARSE_DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let out = f(self);
+        self.depth -= 1;
+        out
+    }
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
     }
@@ -238,11 +255,11 @@ impl Parser {
         match self.op(&['-', '+']) {
             Some('-') => {
                 self.pos += 1;
-                Some(Expr::Neg(Box::new(self.unary()?)))
+                Some(Expr::Neg(Box::new(self.enter(Self::unary)?)))
             }
             Some(_) => {
                 self.pos += 1;
-                self.unary()
+                self.enter(Self::unary)
             }
             None => {
                 let mut e = self.primary()?;
@@ -261,7 +278,7 @@ impl Parser {
             return Some(args);
         }
         loop {
-            args.push(self.additive()?);
+            args.push(self.enter(Self::additive)?);
             match self.next()? {
                 Tok::Comma => continue,
                 Tok::Close => return Some(args),
@@ -273,7 +290,7 @@ impl Parser {
         match self.next()? {
             Tok::Num(v) => Some(Expr::Num(v)),
             Tok::Open => {
-                let e = self.additive()?;
+                let e = self.enter(Self::additive)?;
                 (self.next()? == Tok::Close).then_some(e)
             }
             Tok::Ident(name) => {
@@ -304,7 +321,11 @@ impl Parser {
 pub fn parse(formula: &str) -> Option<Expr> {
     let body = formula.trim();
     let toks = tokens(body.strip_prefix('=').unwrap_or(body))?;
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+    };
     let e = p.additive()?;
     (p.pos == p.toks.len()).then_some(e)
 }
@@ -493,6 +514,8 @@ pub fn evaluate_all<C: Cells>(
         cells,
         memo: HashMap::new(),
         visiting: HashSet::new(),
+        depth: 0,
+        steps: 0,
     };
     for &(r, c) in formula_cells {
         eval.cell(r, c);
@@ -504,6 +527,8 @@ struct Eval<'a, C: Cells> {
     cells: &'a C,
     memo: HashMap<(usize, usize), Option<Value>>,
     visiting: HashSet<(usize, usize)>,
+    depth: usize,
+    steps: usize,
 }
 
 /// `Err(None)`: cannot be computed; `Err(Some(error))`: pass on the Excel error.
@@ -539,16 +564,22 @@ impl<C: Cells> Eval<'_, C> {
         if let Some(v) = self.memo.get(&(r, c)) {
             return v.clone();
         }
+        if self.depth >= MAX_EVAL_DEPTH || self.steps >= MAX_EVAL_STEPS {
+            return None;
+        }
+        self.steps += 1;
         let Some(expr) = self.cells.formula(r, c) else {
             return Some(self.cells.raw(r, c));
         };
         if !self.visiting.insert((r, c)) {
             return Some(Value::Error(CYCLE));
         }
+        self.depth += 1;
         let result = match self.value(expr) {
             Ok(v) => Some(v),
             Err(e) => e,
         };
+        self.depth -= 1;
         self.visiting.remove(&(r, c));
         self.memo.insert((r, c), result.clone());
         result
@@ -612,6 +643,9 @@ impl<C: Cells> Eval<'_, C> {
             );
             for r in r0..=r1 {
                 for c in c0..=c1 {
+                    if self.steps >= MAX_EVAL_STEPS {
+                        return Err(None);
+                    }
                     match self.cell_value(r, c) {
                         Value::Number(n) => out.push(n),
                         Value::Error(code) => return Err(Some(Value::Error(code))),
@@ -793,5 +827,27 @@ mod tests {
         assert_eq!(to_local("SQRT(B2)*1.5"), "=WURZEL(B2)*1,5");
         assert_eq!(error_label(VALUE), "#WERT!");
         assert_eq!(general(0.1 + 0.2), 0.3);
+    }
+
+    #[test]
+    fn adversarial_formulas_do_not_overflow_stack_or_freeze() {
+        // Deeply nested parentheses and unary operators must fail cleanly instead of overflowing the stack.
+        let deep_parens = format!("{}1{}", "(".repeat(2000), ")".repeat(2000));
+        assert!(parse(&deep_parens).is_none());
+        let deep_unary = format!("{}1", "-".repeat(2000));
+        assert!(parse(&deep_unary).is_none());
+
+        // Deep formula dependency chain must stop cleanly instead of overflowing the stack.
+        let mut formulas = HashMap::new();
+        for r in 0..400 {
+            let next_ref = format!("A{}", r + 2);
+            formulas.insert((r, 0), parse(&next_ref).unwrap());
+        }
+        let sheet = Sheet {
+            values: [((400, 0), Value::Number(1.0))].into(),
+            formulas,
+        };
+        let out = evaluate_all(&sheet, &[(0, 0)]);
+        assert!(out.contains_key(&(0, 0)));
     }
 }

@@ -14,6 +14,51 @@ use crate::theme::{Theme, W, font};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, ViewportCommand, pos2, vec2,
 };
+use std::cell::RefCell;
+
+thread_local! {
+    static CAPTION_RECTS: RefCell<Vec<[f32; 4]>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Clears the empty title bar rectangles collected for the current frame.
+pub fn begin_frame() {
+    CAPTION_RECTS.with(|rects| rects.borrow_mut().clear());
+}
+
+/// Records an empty, non-interactive title bar area that moves the window natively on Windows
+/// (`WM_NCHITTEST` -> `HTCAPTION`, which works for pen, touch and mouse alike).
+pub fn add_caption_rect(rect: Rect) {
+    if rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0 {
+        CAPTION_RECTS.with(|rects| {
+            rects
+                .borrow_mut()
+                .push([rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
+        });
+    }
+}
+
+/// Publishes the frame's empty title bar rectangles to the native Windows hit-test hook.
+/// Clears them whenever a dialog, settings page or popup is open so clicks there are never stolen.
+pub fn commit_caption_rects(allow: bool) {
+    CAPTION_RECTS.with(|rects| {
+        if !allow {
+            rects.borrow_mut().clear();
+        }
+        let rects = rects.borrow();
+        #[cfg(windows)]
+        {
+            let slice: &[[f32; 4]] = if allow { &rects } else { &[] };
+            winit::platform::windows::set_caption_rects(slice);
+        }
+        #[cfg(not(windows))]
+        let _ = (allow, rects);
+    });
+}
+
+#[cfg(test)]
+fn take_caption_rects() -> Vec<[f32; 4]> {
+    CAPTION_RECTS.with(|rects| rects.borrow().clone())
+}
 
 /// Width of one window button (as in Windows 11).
 pub const CAPTION_W: f32 = 46.0;
@@ -286,6 +331,9 @@ pub fn resize_edges(ctx: &egui::Context, pen_near: bool) {
 /// Edge or corner under the pointer; the corners are a little larger to hit.
 fn edge_at(screen: Rect, pos: Pos2) -> Option<egui::ResizeDirection> {
     use egui::ResizeDirection as D;
+    if !pos.is_finite() || !screen.contains(pos) {
+        return None;
+    }
     let corner = EDGE * 3.0;
     let left = pos.x - screen.left() < EDGE;
     let right = screen.right() - pos.x < EDGE;
@@ -341,5 +389,183 @@ mod tests {
         // Inside nothing happens.
         assert_eq!(edge_at(screen, pos2(500.0, 300.0)), None);
         assert_eq!(edge_at(screen, pos2(6.0, 300.0)), None);
+    }
+
+    /// Pen test: dragging the empty area of the custom title bar with the exact event sequence
+    /// `pen.rs::tablet_widgets` generates (Touch + PointerMoved + PointerButton) starts a window drag,
+    /// even when a click-only background layer (like `classic_tab_bg`) sits above it.
+    #[test]
+    fn pen_drag_on_empty_title_bar_starts_window_drag_and_buttons_do_not() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        let run = |events: Vec<egui::Event>, with_click_bg: bool| -> Vec<ViewportCommand> {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    begin_frame();
+                    let _ = plain_bar(ui, &Theme::LIGHT, 40.0, true, |row, inner| {
+                        if with_click_bg {
+                            let _ = row.interact(
+                                inner,
+                                row.scope_id().with("classic_tab_bg"),
+                                Sense::click(),
+                            );
+                        }
+                        add_caption_rect(inner);
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+        // Warm up layout.
+        run(vec![], true);
+        // Stylus touches down on the empty middle area of the title bar and drags 6 px.
+        let p0 = pos2(500.0, 20.0);
+        let p1 = pos2(506.0, 22.0);
+        let mut cmds = run(
+            vec![
+                egui::Event::Touch {
+                    device_id: egui::TouchDeviceId(u64::MAX),
+                    id: egui::TouchId(1),
+                    phase: egui::TouchPhase::Start,
+                    pos: p0,
+                    force: Some(0.5),
+                },
+                egui::Event::PointerMoved(p0),
+                egui::Event::PointerButton {
+                    pos: p0,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+        );
+        cmds.extend(run(
+            vec![
+                egui::Event::Touch {
+                    device_id: egui::TouchDeviceId(u64::MAX),
+                    id: egui::TouchId(1),
+                    phase: egui::TouchPhase::Move,
+                    pos: p1,
+                    force: Some(0.5),
+                },
+                egui::Event::PointerMoved(p1),
+            ],
+            true,
+        ));
+        assert!(
+            cmds.iter().any(|c| matches!(c, ViewportCommand::StartDrag)),
+            "pen drag on empty title bar must emit StartDrag: {cmds:?}"
+        );
+        // Release stylus.
+        run(
+            vec![
+                egui::Event::Touch {
+                    device_id: egui::TouchDeviceId(u64::MAX),
+                    id: egui::TouchId(1),
+                    phase: egui::TouchPhase::End,
+                    pos: p1,
+                    force: Some(0.0),
+                },
+                egui::Event::PointerButton {
+                    pos: p1,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+        );
+        // Caption rect covers the empty middle area, NOT the logo on the left or caption buttons on the right.
+        let rects = CAPTION_RECTS.with(|r| r.borrow().clone());
+        assert_eq!(rects.len(), 1);
+        let r = rects[0];
+        assert!(500.0 >= r[0] && 500.0 <= r[2], "middle is draggable: {r:?}");
+        assert!(15.0 < r[0], "logo stays outside caption rect: {r:?}");
+        assert!(
+            980.0 > r[2],
+            "close button stays outside caption rect: {r:?}"
+        );
+        // Pen tapping the close button emits Close, not StartDrag.
+        let close_pos = pos2(980.0, 20.0);
+        let mut close_cmds = run(
+            vec![
+                egui::Event::PointerMoved(close_pos),
+                egui::Event::PointerButton {
+                    pos: close_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+        );
+        close_cmds.extend(run(
+            vec![egui::Event::PointerButton {
+                pos: close_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            true,
+        ));
+        assert!(
+            !close_cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::StartDrag)),
+            "caption buttons must not start window drag"
+        );
+        assert!(
+            close_cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::Close)),
+            "close button must still close the window"
+        );
+    }
+
+    /// Pen pentest: modal/popup state clears caption rects so native dragging never hijacks dialogs;
+    /// adversarial non-finite coordinates and rapid cancel sequences never panic.
+    #[test]
+    fn pen_pentest_modal_clears_caption_rects_and_bad_coords_do_not_panic() {
+        begin_frame();
+        add_caption_rect(Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 40.0)));
+        assert_eq!(take_caption_rects().len(), 1);
+        begin_frame();
+        add_caption_rect(Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 40.0)));
+        commit_caption_rects(false);
+        assert!(
+            take_caption_rects().is_empty(),
+            "disallowing native caption (e.g. open modal) must clear rects"
+        );
+        // Degenerate/inverted/non-finite rects are ignored safely.
+        begin_frame();
+        add_caption_rect(Rect::from_min_max(pos2(10.0, 10.0), pos2(10.0, 10.0)));
+        add_caption_rect(Rect::from_min_max(
+            pos2(f32::NAN, 0.0),
+            pos2(100.0, f32::INFINITY),
+        ));
+        let rects = take_caption_rects();
+        assert!(
+            rects
+                .iter()
+                .all(|r| r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1])
+        );
+        // Non-finite pointer position in edge_at never panics.
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        assert_eq!(edge_at(screen, pos2(f32::NAN, f32::NAN)), None);
+        assert_eq!(
+            edge_at(screen, pos2(f32::INFINITY, f32::NEG_INFINITY)),
+            None
+        );
     }
 }

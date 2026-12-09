@@ -175,6 +175,11 @@ mod reader {
                             while !stopping.load(Ordering::Acquire) {
                                 batch.clear();
                                 let events = manager.pump().map_err(|e| e.to_string())?;
+                                // Keep winit's Wayland drag serial in sync with the active stylus grab so
+                                // dragging the custom title bar works with a pen on KWin/Mutter/etc.
+                                winit::platform::wayland::set_tablet_down_serial(
+                                    octotablet::wayland_down_serial(),
+                                );
                                 let received_at = Instant::now();
                                 for event in events {
                                     use octotablet::events::ToolEvent;
@@ -327,6 +332,7 @@ mod reader {
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
             }
+            winit::platform::wayland::set_tablet_down_serial(None);
         }
     }
 }

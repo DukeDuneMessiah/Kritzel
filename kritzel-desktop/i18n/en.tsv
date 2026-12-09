@@ -2278,3 +2278,44 @@ Aus: Stift ruhig halten tut nichts, ein Punkt entsteht	Off: resting the pen does
 Stift ruhig halten …	Hold the pen still …
 Ein Ring mit den Lieblingsstiften öffnet sich	A ring with the favorite pens opens
 … zum Stift gleiten und abheben: er ist gewählt	… slide to a pen and lift: it is chosen
+PDF-Ausschnitt	PDF clip
+PDF-Ausschnitt …	PDF clip …
+Strich	Stroke
+ganzer Strich	whole stroke
+durchgezogen	solid
+gestrichelt	dashed
+lang gestrichelt	long dashed
+Unterstrichen	Underline
+FARBE	COLOR
+IN GRUPPE VERSCHIEBEN	MOVE TO GROUP
+FÄCHER	SUBJECTS
+EINFÜGEN	INSERT
+bis 	to 
+OneDrive-Konto	OneDrive account
+{} · {} pt · ziehen: umordnen	{} · {} pt · drag: reorder
+{}° · ziehen: verschieben	{}° · drag: move
+PDF gespeichert (Vektor): {}	PDF saved (vector): {}
+PDF gespeichert: {}{}	PDF saved: {}{}
+gemessen, direkt	measured, direct
+_library.json nicht lesbar	_library.json unreadable
+Strg+Alt+K ist schon belegt; Bildschirmausschnitt nur über Menü und Stifttaste.	Ctrl+Alt+K is already in use; screen clip is only available via menu and pen button.
+Bildschirm nicht gefunden.	Screen not found.
+Die PDF enthält keine gültigen Seiten.	The PDF contains no valid pages.
+Die Datei ist kein gültiges Kritzel-Archiv: {}	The file is not a valid Kritzel archive: {}
+JSON konnte nicht geschrieben werden: {}	JSON could not be written: {}
+Ungültiges Kritzel-Archiv: {}	Invalid Kritzel archive: {}
+TIFF-Bild	TIFF image
+{} übersprungen (schon vorhanden oder das Set ist voll).	{} skipped (already present or the set is full).
+{} doppelte oder überzählige Farben weggelassen (höchstens {}).	{} duplicate or excess colors omitted (at most {}).
+{} Zeilen nicht lesbar.	{} lines unreadable.
+Ungültiger Link.	Invalid link.
+Ungültiger Pfad.	Invalid path.
+Ungültiger Pfad aus der Cloud	Invalid path from the cloud
+Ungültige Adresse in der Serverantwort	Invalid address in the server response
+Die Excel-Datei ist zu gross.	The Excel file is too large.
+Die Sicherung ist zu gross.	The backup is too large.
+Das Archiv ist zu gross.	The archive is too large.
+Dieses Ziel lässt sich im Browser nicht öffnen.	This target cannot be opened in the browser.
+Fächer	Subjects
+Zurück zu allen Fächern	Back to all subjects
+Fach verknüpfen	Link subject

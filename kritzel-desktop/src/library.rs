@@ -103,6 +103,20 @@ struct ClientView {
     watched: u64,
 }
 
+/// One subject/storage location shown as a folder on the library start page when multiple locations exist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubjectItem {
+    /// `None` = default Kritzel folder (`cfg.root`), `Some(id)` = linked subject location.
+    pub id: Option<String>,
+    pub name: String,
+    /// Subtitle in compact view or tooltip (e.g. Nextcloud folder or local parent folder).
+    pub detail: String,
+    /// Data directory counted in the background for the folder badge (`None` if unreachable).
+    pub data_dir: Option<PathBuf>,
+    /// Synced Nextcloud storage location.
+    pub nextcloud: bool,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Chip {
     All,
@@ -112,6 +126,8 @@ enum Chip {
 
 pub enum Action {
     Open(PathBuf),
+    /// Switch to a subject/storage location from the start-page subject folder overview.
+    SelectLocation(Option<String>),
     /// The cloud icon: open the OneDrive window.
     OneDrive,
     /// Rename a notebook, move it into a folder, move it to the trash or restore it.
@@ -193,6 +209,15 @@ struct Thumb {
 pub struct Library {
     directory: Option<PathBuf>,
     location: Option<String>,
+    /// All linked subjects/locations (plus default folder if set). Empty or len <= 1 keeps the single-folder view.
+    subjects: Vec<SubjectItem>,
+    active_subject: Option<String>,
+    /// Start-page overview listing all subjects as folders (only active when `subjects.len() > 1`).
+    in_subjects: bool,
+    /// Background-counted `.kritzel` files per subject ID (never blocks the UI thread).
+    subject_counts: HashMap<Option<String>, usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    subject_counts_rx: Option<std::sync::mpsc::Receiver<HashMap<Option<String>, usize>>>,
     entries: Vec<Entry>,
     trashed: Vec<Entry>,
     info: LibraryInfo,
@@ -428,6 +453,12 @@ impl Library {
         Library {
             directory: None,
             location: None,
+            subjects: Vec::new(),
+            active_subject: None,
+            in_subjects: false,
+            subject_counts: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            subject_counts_rx: None,
             entries: vec![],
             trashed: vec![],
             info: LibraryInfo::default(),
@@ -781,6 +812,122 @@ impl Library {
         });
     }
 
+    /// Whether multiple subjects/storage locations exist and the start-page subject folder overview is available.
+    pub fn has_subjects(&self) -> bool {
+        self.subjects.len() > 1
+    }
+
+    /// Whether the library is currently showing the top-level subjects overview.
+    pub fn in_subjects(&self) -> bool {
+        self.in_subjects && self.has_subjects()
+    }
+
+    /// Show the top-level subjects folder overview (when more than one subject exists).
+    pub fn open_subjects(&mut self) {
+        if self.has_subjects() {
+            self.in_subjects = true;
+            self.folder.clear();
+            self.in_trash = false;
+            self.in_archive = false;
+            self.search_open = false;
+            self.query.clear();
+            self.chip = Chip::All;
+            self.clear_selection();
+        }
+    }
+
+    /// Leave the subjects overview into the active subject's library.
+    pub fn close_subjects(&mut self) {
+        self.in_subjects = false;
+    }
+
+    /// Updates the list of available subjects/locations and refreshes notebook counts in the background.
+    pub fn set_subjects(&mut self, subjects: Vec<SubjectItem>, active: Option<String>) {
+        let changed = self.subjects != subjects;
+        self.subjects = subjects;
+        self.active_subject = active;
+        if !self.has_subjects() {
+            self.in_subjects = false;
+            self.subject_counts.clear();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.subject_counts_rx = None;
+            }
+            return;
+        }
+        if changed {
+            self.refresh_subject_counts();
+        }
+    }
+
+    /// Counts `.kritzel` notebooks per subject on a background thread (zero blocking I/O on the UI thread).
+    pub fn refresh_subject_counts(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.has_subjects() {
+                return;
+            }
+            let jobs: Vec<(Option<String>, Option<PathBuf>)> = self
+                .subjects
+                .iter()
+                .map(|s| (s.id.clone(), s.data_dir.clone()))
+                .collect();
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::host::spawn_job(move || {
+                let mut counts = HashMap::new();
+                for (id, dir) in jobs {
+                    let Some(dir) = dir else {
+                        continue;
+                    };
+                    if let Ok(rd) = std::fs::read_dir(&dir) {
+                        let trashed: BTreeSet<String> =
+                            std::fs::read_to_string(dir.join("_library.json"))
+                                .ok()
+                                .and_then(|text| parse_library(&text))
+                                .map(|info| info.trashed)
+                                .unwrap_or_default();
+                        let count = rd
+                            .flatten()
+                            .filter(|entry| {
+                                let name = entry.file_name();
+                                let Some(name) = name.to_str() else {
+                                    return false;
+                                };
+                                if let Some(stem) = name.strip_suffix(".kritzel") {
+                                    !name.starts_with('.') && !trashed.contains(stem)
+                                } else {
+                                    name.ends_with(".kritzel.nextcloud")
+                                }
+                            })
+                            .count();
+                        counts.insert(id, count);
+                    }
+                }
+                let _ = tx.send(counts);
+            });
+            self.subject_counts_rx = Some(rx);
+        }
+    }
+
+    fn poll_subject_counts(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(rx) = &self.subject_counts_rx {
+            match rx.try_recv() {
+                Ok(counts) => {
+                    self.subject_counts = counts;
+                    self.subject_counts_rx = None;
+                    ctx.request_repaint();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.subject_counts_rx = None;
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+    }
+
     pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
         if self.directory != directory || self.location != name {
             self.directory = directory;
@@ -1102,6 +1249,8 @@ impl Library {
         let mut act = None;
         #[cfg(not(target_arch = "wasm32"))]
         self.client_tick(ui.ctx());
+        self.poll_subject_counts(ui.ctx());
+        let subjects_overview = self.in_subjects();
         let full = ui.max_rect();
         let p = ui.painter().clone();
         p.rect_filled(full, CornerRadius::ZERO, th.bg);
@@ -1110,13 +1259,20 @@ impl Library {
         let bar = Rect::from_min_size(full.min, vec2(full.width(), 64.0));
         let cy = bar.center().y;
         let mut tx = full.left() + 16.0;
-        if !self.folder.is_empty() || self.in_trash {
+        let show_back =
+            !subjects_overview && (!self.folder.is_empty() || self.in_trash || self.has_subjects());
+        if show_back {
+            let tip = if self.folder.is_empty() && !self.in_trash && self.has_subjects() {
+                "Zurück zu allen Fächern"
+            } else {
+                "Eine Ebene höher"
+            };
             if icon_button(
                 ui,
                 &p,
                 pos2(tx + 20.0, cy),
                 "m_back",
-                "Eine Ebene höher",
+                tip,
                 th,
                 icons,
                 th.ink,
@@ -1125,23 +1281,27 @@ impl Library {
             {
                 if self.in_trash {
                     self.in_trash = false;
-                } else {
+                } else if !self.folder.is_empty() {
                     self.folder = self
                         .folder
                         .rsplit_once('/')
                         .map_or(String::new(), |(a, _)| a.to_string());
+                } else if self.has_subjects() {
+                    self.open_subjects();
                 }
             }
             tx += 56.0;
         }
-        let title = if self.in_trash {
-            "Papierkorb".to_string()
+        let title = if subjects_overview {
+            crate::i18n::t("Fächer").to_string()
+        } else if self.in_trash {
+            crate::i18n::t("Papierkorb").to_string()
         } else if self.folder.is_empty() {
             self.location.clone().unwrap_or_else(|| "Kritzel".into())
         } else {
             self.folder.rsplit('/').next().unwrap_or("").to_string()
         };
-        let location_picker = self.folder.is_empty() && !self.in_trash;
+        let location_picker = !subjects_overview && self.folder.is_empty() && !self.in_trash;
         #[cfg(not(target_arch = "wasm32"))]
         let pending = self.pending_docs();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1212,6 +1372,9 @@ impl Library {
         let mut x = full.right() - 16.0 - 24.0;
         for (icon, tip) in actions {
             if icon == "m_folderOpen" && cfg!(target_arch = "wasm32") {
+                continue;
+            }
+            if subjects_overview && matches!(icon, "a_deleteSweep" | "m_search") {
                 continue;
             }
             let col = if icon == cloud_icon {
@@ -1345,17 +1508,72 @@ impl Library {
         }
         let mut y = bar.bottom();
 
+        if subjects_overview {
+            let body = Rect::from_min_max(pos2(full.left(), y), full.max);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(&mut child, |ui| {
+                    if let Some(a) = self.subjects_body(ui, th, icons, compact) {
+                        act = Some(a);
+                    }
+                    ui.add_space(112.0);
+                });
+            let fab_label = crate::i18n::t("Fach verknüpfen");
+            let label_w = p
+                .layout_no_wrap(fab_label.into(), font(15.0, W::Semi), th.onacc)
+                .size()
+                .x;
+            let fab_w = 16.0 + 24.0 + 12.0 + label_w + 20.0;
+            let bottom_margin = if cfg!(target_os = "android") {
+                31.0
+            } else {
+                24.0
+            };
+            let fr = Rect::from_min_size(
+                full.right_bottom() - vec2(16.0 + fab_w, bottom_margin + 56.0),
+                vec2(fab_w, 56.0),
+            );
+            p.rect_filled(
+                fr.translate(vec2(0.0, 3.0)).expand(1.0),
+                CornerRadius::same(24),
+                Color32::from_black_alpha(40),
+            );
+            p.rect_filled(fr, CornerRadius::same(24), th.acc);
+            icons.paint(
+                &p,
+                fr.left_center() + vec2(28.0, 0.0),
+                24.0,
+                "m_add",
+                th.onacc,
+            );
+            p.text(
+                fr.left_center() + vec2(52.0, 0.0),
+                Align2::LEFT_CENTER,
+                fab_label,
+                font(15.0, W::Semi),
+                th.onacc,
+            );
+            if ui
+                .interact(fr, ui.scope_id().with("fab-subject-link"), Sense::click())
+                .clicked()
+            {
+                act = Some(Action::Locations);
+            }
+            return act;
+        }
+
         if self.directory.is_none() {
             let c = full.center();
             let linked = self.location.is_some();
             p.text(
                 c - vec2(0.0, 24.0),
                 Align2::CENTER_CENTER,
-                if linked {
+                crate::i18n::t(if linked {
                     "Die gewählte Ablage ist gerade nicht erreichbar."
                 } else {
                     "Wähle den Kritzel-Ordner oder verknüpfe einen Fachordner."
-                },
+                }),
                 font(15.0, W::Regular),
                 th.muted,
             );
@@ -1435,24 +1653,34 @@ impl Library {
             }
             y += 48.0;
 
-            // Breadcrumbs (TextButton): "Alle Hefte" › folder › subfolder
+            // Breadcrumbs (TextButton): (optional "Fächer" ›) "Alle Hefte"/subject › folder › subfolder
             if self.chip == Chip::All
-                && (!self.folder.is_empty() || !self.subfolders().is_empty() || self.in_archive)
+                && (self.has_subjects()
+                    || !self.folder.is_empty()
+                    || !self.subfolders().is_empty()
+                    || self.in_archive)
             {
                 let mut bx = full.left() + 8.0;
-                let mut trail = vec![(
-                    if self.in_archive {
-                        "Archiv".to_string()
-                    } else {
-                        "Alle Hefte".to_string()
-                    },
-                    String::new(),
-                )];
+                // `None` = return to subjects overview; `Some(path)` = folder inside current subject.
+                let mut trail: Vec<(String, Option<String>)> = Vec::new();
+                if self.has_subjects() {
+                    trail.push(("Fächer".to_string(), None));
+                }
+                let root_label = if self.in_archive {
+                    "Archiv".to_string()
+                } else if self.has_subjects() {
+                    self.location
+                        .clone()
+                        .unwrap_or_else(|| "Kritzel-Ordner".to_string())
+                } else {
+                    "Alle Hefte".to_string()
+                };
+                trail.push((root_label, Some(String::new())));
                 let fp: Vec<String> = parts(&self.folder).iter().map(|s| s.to_string()).collect();
                 for i in 0..fp.len() {
-                    trail.push((fp[i].clone(), fp[..=i].join("/")));
+                    trail.push((fp[i].clone(), Some(fp[..=i].join("/"))));
                 }
-                for (i, (label, key)) in trail.iter().enumerate() {
+                for (i, (label, target)) in trail.iter().enumerate() {
                     if i > 0 {
                         p.text(
                             pos2(bx + 4.0, y + 22.0),
@@ -1469,7 +1697,15 @@ impl Library {
                         .interact(r, ui.scope_id().with(("crumb", i)), Sense::click())
                         .clicked()
                     {
-                        self.folder = key.clone();
+                        match target {
+                            None => self.open_subjects(),
+                            Some(key) => {
+                                self.folder = key.clone();
+                                if key.is_empty() && !self.in_archive {
+                                    self.in_archive = false;
+                                }
+                            }
+                        }
                     }
                     p.galley(
                         pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0),
@@ -1804,7 +2040,7 @@ impl Library {
                     );
                     let name = k.rsplit('/').next().unwrap_or(k).to_string();
                     let fav = self.info.fav_folders.contains(k);
-                    let tile = folder_tile(ui, tr, &name, *n, self.folder_rgb(k), fav, th, k);
+                    let tile = folder_tile(ui, tr, &name, Some(*n), self.folder_rgb(k), fav, th, k);
                     let chosen = self.selected_folders.contains(k);
                     if chosen || self.selecting() {
                         selection_mark(ui, tr, chosen, th);
@@ -1978,10 +2214,147 @@ impl Library {
                 .map_or(String::new(), |(parent, _)| parent.to_string());
         } else if self.chip != Chip::All {
             self.chip = Chip::All;
+        } else if self.in_archive {
+            self.in_archive = false;
+        } else if !self.in_subjects && self.has_subjects() {
+            self.open_subjects();
         } else {
             return false;
         }
         true
+    }
+
+    /// Start-page overview showing every subject/storage location like a folder (grid of folder tiles in classic
+    /// view, compact folder rows in OneNote view).
+    fn subjects_body(
+        &mut self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        compact: bool,
+    ) -> Option<Action> {
+        let mut act = None;
+        let left = ui.max_rect().left() + PAD;
+        let width = ui.available_width() - 2.0 * PAD;
+        let cols = ((width + GAP) / (CELL_MIN + GAP)).floor().max(1.0) as usize;
+        let cell = (width - GAP * (cols as f32 - 1.0)) / cols as f32;
+        let subjects = self.subjects.clone();
+        ui.add_space(8.0);
+        if compact {
+            for (index, subject) in subjects.iter().enumerate() {
+                let key = subject.id.as_deref().unwrap_or("__default__");
+                let (row, hit) = compact_row(ui, ("subject", key), true, th);
+                let col = subject_rgb(index);
+                icons.paint(
+                    ui.painter(),
+                    row.left_center() + vec2(24.0, 0.0),
+                    22.0,
+                    if subject.nextcloud {
+                        "a_cloud"
+                    } else {
+                        "m_folderOpen"
+                    },
+                    col,
+                );
+                let display_name = if subject.id.is_none() {
+                    crate::i18n::tx(&subject.name)
+                } else {
+                    subject.name.clone()
+                };
+                let count_text = self
+                    .subject_counts
+                    .get(&subject.id)
+                    .map(|&n| crate::i18n::plural(n as u64, "{} Heft", "{} Hefte"));
+                let detail = match (count_text, subject.detail.is_empty()) {
+                    (Some(c), false) => format!("{c} · {}", crate::i18n::tx(&subject.detail)),
+                    (Some(c), true) => c,
+                    (None, false) => crate::i18n::tx(&subject.detail),
+                    (None, true) => crate::i18n::t("Fach").to_string(),
+                };
+                compact_text(ui, th, row, &display_name, &detail);
+                if self.active_subject == subject.id {
+                    ui.painter()
+                        .circle_filled(row.right_center() - vec2(18.0, 0.0), 4.5, th.acc);
+                }
+                if hit.clicked() {
+                    act = Some(Action::SelectLocation(subject.id.clone()));
+                }
+                egui::Popup::context_menu(&hit).app_menu().show(|ui| {
+                    if ui.button(crate::i18n::t("Öffnen")).clicked() {
+                        act = Some(Action::SelectLocation(subject.id.clone()));
+                        ui.close();
+                    }
+                    if ui.button(crate::i18n::t("Fächer verwalten …")).clicked() {
+                        act = Some(Action::Locations);
+                        ui.close();
+                    }
+                });
+            }
+            return act;
+        }
+        for (row_idx, row) in subjects.chunks(cols).enumerate() {
+            let (r, _) = ui
+                .allocate_exact_size(vec2(ui.available_width(), cell / 1.2 + GAP), Sense::hover());
+            for (i, subject) in row.iter().enumerate() {
+                let idx = row_idx * cols + i;
+                let tr = Rect::from_min_size(
+                    pos2(left + i as f32 * (cell + GAP), r.top()),
+                    vec2(cell, cell / 1.2),
+                );
+                let key = format!("subject:{}", subject.id.as_deref().unwrap_or("__default__"));
+                let display_name = if subject.id.is_none() {
+                    crate::i18n::tx(&subject.name)
+                } else {
+                    subject.name.clone()
+                };
+                let count = self.subject_counts.get(&subject.id).copied();
+                let tile = folder_tile(
+                    ui,
+                    tr,
+                    &display_name,
+                    count,
+                    subject_rgb(idx),
+                    false,
+                    th,
+                    &key,
+                );
+                if subject.nextcloud {
+                    icons.paint(
+                        ui.painter(),
+                        pos2(tr.left() + 0.12 * tr.width(), tr.top() + 0.11 * tr.height()),
+                        (0.095 * tr.height()).clamp(13.0, 18.0),
+                        "a_cloud",
+                        Color32::WHITE.gamma_multiply(0.92),
+                    );
+                }
+                if self.active_subject == subject.id {
+                    ui.painter().circle_filled(
+                        pos2(tr.right() - 18.0, tr.top() + 0.42 * tr.height()),
+                        5.0,
+                        Color32::WHITE.gamma_multiply(0.92),
+                    );
+                }
+                let tile = if subject.detail.is_empty() {
+                    tile
+                } else {
+                    tile.on_hover_text(crate::i18n::tx(&subject.detail))
+                };
+                if tile.clicked() {
+                    act = Some(Action::SelectLocation(subject.id.clone()));
+                }
+                egui::Popup::context_menu(&tile).app_menu().show(|ui| {
+                    if ui.button(crate::i18n::t("Öffnen")).clicked() {
+                        act = Some(Action::SelectLocation(subject.id.clone()));
+                        ui.close();
+                    }
+                    if ui.button(crate::i18n::t("Fächer verwalten …")).clicked() {
+                        act = Some(Action::Locations);
+                        ui.close();
+                    }
+                });
+            }
+        }
+        act
     }
 
     /// Selection mode active (at least one notebook or folder selected).
@@ -3276,11 +3649,11 @@ impl Library {
                 }
             } else {
                 ui.label(
-                    egui::RichText::new(if cfg!(target_os = "android") {
+                    egui::RichText::new(crate::i18n::t(if cfg!(target_os = "android") {
                         "Heft lange drücken: Wiederherstellen oder endgültig löschen."
                     } else {
                         "Rechtsklick auf ein Heft: Wiederherstellen oder endgültig löschen."
-                    })
+                    }))
                     .color(th.muted),
                 );
                 if ui.button(crate::i18n::t("Papierkorb leeren")).clicked() {
@@ -3916,11 +4289,16 @@ fn compact_text(ui: &Ui, th: &Theme, row: Rect, title: &str, detail: &str) {
     }
 }
 
+fn subject_rgb(index: usize) -> Color32 {
+    let rgb = folders::BASE_RGB[index % folders::BASE_RGB.len()];
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
 fn folder_tile(
     ui: &mut Ui,
     r: Rect,
     name: &str,
-    n: usize,
+    n: Option<usize>,
     col: Color32,
     fav: bool,
     th: &Theme,
@@ -4024,23 +4402,25 @@ fn folder_tile(
         g,
         on,
     );
-    let ns = n.to_string();
-    let nw = p
-        .layout_no_wrap(ns.clone(), font(15.0, W::Semi), on)
-        .size()
-        .x;
-    let br = Rect::from_min_size(
-        pos2(inner.right() - nw - 20.0, inner.top() + ih * 0.9 - 12.0),
-        vec2(nw + 20.0, 24.0),
-    );
-    p.rect_filled(br, CornerRadius::same(12), on.gamma_multiply(0.18));
-    p.text(
-        br.center(),
-        Align2::CENTER_CENTER,
-        ns,
-        font(15.0, W::Semi),
-        on,
-    );
+    if let Some(n) = n {
+        let ns = n.to_string();
+        let nw = p
+            .layout_no_wrap(ns.clone(), font(15.0, W::Semi), on)
+            .size()
+            .x;
+        let br = Rect::from_min_size(
+            pos2(inner.right() - nw - 20.0, inner.top() + ih * 0.9 - 12.0),
+            vec2(nw + 20.0, 24.0),
+        );
+        p.rect_filled(br, CornerRadius::same(12), on.gamma_multiply(0.18));
+        p.text(
+            br.center(),
+            Align2::CENTER_CENTER,
+            ns,
+            font(15.0, W::Semi),
+            on,
+        );
+    }
     let _ = th;
     resp
 }
@@ -4525,5 +4905,122 @@ mod unreadable_tests {
         lib.scan();
         assert!(lib.status.is_empty(), "{}", lib.status);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod subjects_overview_tests {
+    use super::*;
+
+    fn subject(id: Option<&str>, name: &str) -> SubjectItem {
+        SubjectItem {
+            id: id.map(str::to_owned),
+            name: name.into(),
+            detail: String::new(),
+            data_dir: None,
+            nextcloud: false,
+        }
+    }
+
+    fn find_text(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<Pos2> {
+        fn walk(shape: &egui::Shape, label: &str, found: &mut Option<Pos2>) {
+            match shape {
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, label, found)),
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    *found = Some(t.pos + t.galley.size() / 2.0);
+                }
+                _ => {}
+            }
+        }
+        let mut found = None;
+        for c in shapes {
+            walk(&c.shape, label, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn single_folder_stays_unchanged_and_multiple_subjects_show_folder_overview_in_both_views() {
+        let mut lib = Library::new();
+        // Single folder only: no subjects overview.
+        lib.set_subjects(vec![subject(None, "Kritzel-Ordner")], None);
+        assert!(!lib.has_subjects());
+        lib.open_subjects();
+        assert!(!lib.in_subjects());
+
+        // Multiple subjects: overview is available and renders every subject as a folder in both views.
+        lib.set_subjects(
+            vec![
+                subject(None, "Kritzel-Ordner"),
+                subject(Some("mathe"), "Mathe"),
+                subject(Some("physik"), "Physik"),
+            ],
+            Some("mathe".into()),
+        );
+        assert!(lib.has_subjects());
+        lib.open_subjects();
+        assert!(lib.in_subjects());
+
+        for compact in [false, true] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut icons = Icons::default();
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+            let mut run =
+                |events: Vec<egui::Event>| -> (Option<Action>, Vec<egui::epaint::ClippedShape>) {
+                    let mut action = None;
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            action = lib.ui(ui, &Theme::LIGHT, &mut icons, compact);
+                        },
+                    );
+                    out.textures_delta.clear();
+                    (action, out.shapes)
+                };
+            let (_, shapes) = run(vec![]);
+            assert!(
+                find_text(&shapes, "Mathe").is_some(),
+                "Mathe must be shown (compact={compact})"
+            );
+            let physik_pos = find_text(&shapes, "Physik")
+                .expect("Physik must be shown as a folder on the start page");
+            let click = vec![
+                egui::Event::PointerMoved(physik_pos),
+                egui::Event::PointerButton {
+                    pos: physik_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let _ = run(click);
+            let (act, _) = run(vec![egui::Event::PointerButton {
+                pos: physik_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            assert!(
+                matches!(act, Some(Action::SelectLocation(Some(ref id))) if id == "physik"),
+                "clicking Physik folder must select it (compact={compact})"
+            );
+        }
+
+        // Stepping back from inside a subject returns to the subjects overview; back again returns false.
+        lib.close_subjects();
+        assert!(!lib.in_subjects());
+        assert!(lib.back());
+        assert!(lib.in_subjects());
+        assert!(!lib.back());
+
+        // Dropping back to a single location exits the subjects overview automatically.
+        lib.set_subjects(vec![], None);
+        assert!(!lib.has_subjects());
+        assert!(!lib.in_subjects());
     }
 }

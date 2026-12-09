@@ -10,6 +10,13 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+/// Maximum uncompressed size of `doc.json` or a single page JSON (16 MiB).
+const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum uncompressed size of a single archive attachment (256 MiB, defeats ZIP bombs).
+const MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum total uncompressed size across a `.kritzel` archive (1 GiB).
+const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
     #[error("Die Datei ist kein gültiges Kritzel-Archiv: {0}")]
@@ -18,6 +25,8 @@ pub enum ArchiveError {
     MissingMeta,
     #[error("doc.json defekt: {0}")]
     BadMeta(serde_json::Error),
+    #[error("Das Archiv ist zu gross.")]
+    TooLarge,
     #[error("Dateizugriff fehlgeschlagen: {0}")]
     Io(#[from] std::io::Error),
     #[error("JSON konnte nicht geschrieben werden: {0}")]
@@ -53,14 +62,14 @@ pub fn read_meta_from(reader: impl Read + Seek) -> Result<DocMeta, ArchiveError>
 }
 
 fn load_meta<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<DocMeta, ArchiveError> {
-    let main = match read_entry(zip, "doc.json")? {
+    let main = match read_entry(zip, "doc.json", MAX_JSON_BYTES)? {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(ArchiveError::BadMeta),
         None => Err(ArchiveError::MissingMeta),
     };
     if main.is_ok() {
         return main;
     }
-    match read_entry(zip, "doc.json.bak")? {
+    match read_entry(zip, "doc.json.bak", MAX_JSON_BYTES)? {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(ArchiveError::BadMeta),
         None => main,
     }
@@ -69,11 +78,15 @@ fn load_meta<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<DocMeta, Archive
 fn read_entry<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     name: &str,
+    limit: u64,
 ) -> Result<Option<Vec<u8>>, ArchiveError> {
     match zip.by_name(name) {
-        Ok(mut entry) if !entry.is_dir() => {
+        Ok(entry) if !entry.is_dir() => {
             let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes)?;
+            entry.take(limit + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > limit {
+                return Err(ArchiveError::TooLarge);
+            }
             Ok(Some(bytes))
         }
         Ok(_) | Err(zip::result::ZipError::FileNotFound) => Ok(None),
@@ -100,7 +113,7 @@ pub fn read_preview_from(
     let name = page_name(&page.id);
     let mut read_page = |name: &str| {
         Ok::<_, ArchiveError>(
-            read_entry(&mut zip, name)?
+            read_entry(&mut zip, name, MAX_JSON_BYTES)?
                 .and_then(|bytes| serde_json::from_slice::<Page>(&bytes).ok()),
         )
     };
@@ -110,6 +123,7 @@ pub fn read_preview_from(
     }
     .elements;
     let mut images = BTreeMap::new();
+    let mut total: u64 = 0;
     for element in &elements {
         let Element::Image(image) = element else {
             continue;
@@ -117,15 +131,20 @@ pub fn read_preview_from(
         if images.contains_key(&image.file) {
             continue;
         }
-        if let Some(bytes) = read_entry(&mut zip, &format!("images/{}", image.file))? {
+        let budget = MAX_ENTRY_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(total));
+        if let Some(bytes) = read_entry(&mut zip, &format!("images/{}", image.file), budget)? {
+            total += bytes.len() as u64;
             images.insert(image.file.clone(), bytes);
         }
     }
     let pdf = match page.extra.get("src").and_then(|v| v.as_str()) {
-        Some(source) => read_entry(&mut zip, &format!("sources/{source}.pdf"))?.map(|bytes| {
-            let index = page.extra.get("idx").and_then(|v| v.as_u64()).unwrap_or(0);
-            (bytes, index as usize)
-        }),
+        Some(source) => {
+            let budget = MAX_ENTRY_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(total));
+            read_entry(&mut zip, &format!("sources/{source}.pdf"), budget)?.map(|bytes| {
+                let index = page.extra.get("idx").and_then(|v| v.as_u64()).unwrap_or(0);
+                (bytes, index as usize)
+            })
+        }
         None => None,
     };
     Ok(Some(NotebookPreview {
@@ -357,8 +376,9 @@ impl KritzelFile {
         let mut pages = BTreeMap::new();
         let mut other = Vec::new();
         let mut json = Vec::new();
+        let mut total: u64 = 0;
         for i in 0..zip.len() {
-            let mut f = zip.by_index(i)?;
+            let f = zip.by_index(i)?;
             if f.is_dir() {
                 continue;
             }
@@ -367,23 +387,36 @@ impl KritzelFile {
                 continue;
             }
             if let Some(&id) = expected.get(name.as_ref()) {
+                let budget = MAX_JSON_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(total));
                 json.clear();
-                f.read_to_end(&mut json)?;
+                f.take(budget + 1).read_to_end(&mut json)?;
+                if json.len() as u64 > budget {
+                    return Err(ArchiveError::TooLarge);
+                }
+                total += json.len() as u64;
                 if let Ok(page) = serde_json::from_slice::<Page>(&json) {
                     pages.insert(id.clone(), page);
                 }
             } else {
                 let name = name.into_owned();
+                let budget = MAX_ENTRY_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(total));
                 // Stored attachments cannot exceed the archive itself. Use
                 // the real file length as a ceiling for the ZIP size hint.
                 let mut bytes = if f.compression() == CompressionMethod::Stored {
                     Vec::with_capacity(
-                        f.compressed_size().min(archive_size).min(isize::MAX as u64) as usize
+                        f.compressed_size()
+                            .min(archive_size)
+                            .min(budget)
+                            .min(isize::MAX as u64) as usize,
                     )
                 } else {
                     Vec::new()
                 };
-                f.read_to_end(&mut bytes)?;
+                f.take(budget + 1).read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > budget {
+                    return Err(ArchiveError::TooLarge);
+                }
+                total += bytes.len() as u64;
                 other.push((name, bytes));
             }
         }
@@ -498,5 +531,35 @@ impl KritzelFile {
             Some(slot) => slot.1 = data,
             None => self.other.push((name.to_string(), data)),
         }
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn zip_bomb_doc_json_is_rejected_without_oom() {
+        // 17 MiB of spaces compresses to ~17 KiB with DEFLATE, exceeding MAX_JSON_BYTES (16 MiB).
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cursor);
+            let opt = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .compression_level(Some(9));
+            zip.start_file("doc.json", opt).unwrap();
+            let chunk = vec![b' '; 64 * 1024];
+            for _ in 0..272 {
+                zip.write_all(&chunk).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let bomb = cursor.into_inner();
+        assert!(bomb.len() < 128 * 1024, "compressed bomb should be tiny");
+        assert!(matches!(read_meta(&bomb), Err(ArchiveError::TooLarge)));
+        assert!(matches!(
+            KritzelFile::read(&bomb),
+            Err(ArchiveError::TooLarge)
+        ));
     }
 }

@@ -167,18 +167,26 @@ fn remove_elements(xml: &str, hit: impl Fn(roxmltree::Node) -> bool) -> String {
     out
 }
 
+/// Maximum uncompressed bytes read from a single XML entry in an XLSX archive (defeats ZIP bombs).
+const MAX_XML_BYTES: u64 = 32 * 1024 * 1024;
+
 fn read_entry(
     zip: &mut zip::ZipArchive<Cursor<&[u8]>>,
     name: &str,
 ) -> Result<Option<String>, String> {
-    let mut file = match zip.by_name(name) {
+    let file = match zip.by_name(name) {
         Ok(file) => file,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    let mut text = String::new();
-    file.read_to_string(&mut text)
+    let mut bytes = Vec::new();
+    file.take(MAX_XML_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| format!("{name} ist kein gültiger Text."))?;
+    if bytes.len() as u64 > MAX_XML_BYTES {
+        return Err("Die Excel-Datei ist zu gross.".into());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| format!("{name} ist kein gültiger Text."))?;
     Ok(Some(text))
 }
 
@@ -560,14 +568,14 @@ impl Xlsx {
                 .attribute("r")
                 .and_then(|v| v.parse::<usize>().ok())
                 .map_or(next_row, |v| v.saturating_sub(1));
-            next_row = r + 1;
+            next_row = r.saturating_add(1);
             let mut next_col = 0;
             for cell in row.children().filter(|n| n.has_tag_name("c")) {
                 let (r, c) = cell
                     .attribute("r")
                     .and_then(cell_ref)
                     .unwrap_or((r, next_col));
-                next_col = c + 1;
+                next_col = c.saturating_add(1);
                 if r >= MAX_ROWS || c >= MAX_COLS {
                     continue;
                 }

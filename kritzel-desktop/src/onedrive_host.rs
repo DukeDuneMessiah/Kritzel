@@ -326,9 +326,17 @@ pub fn start_device_login(client_id: &str) -> Result<DeviceCode, String> {
         return Err(format!("{message} (HTTP {code})"));
     }
     let text = |k: &str| body[k].as_str().unwrap_or_default().to_owned();
+    let verification_uri = text("verification_uri");
+    if !verification_uri
+        .to_ascii_lowercase()
+        .starts_with("https://")
+        || !kritzel_core::text::command::is_web_link(&verification_uri)
+    {
+        return Err("Ungültige Adresse in der Serverantwort".into());
+    }
     Ok(DeviceCode {
         user_code: text("user_code"),
-        verification_uri: text("verification_uri"),
+        verification_uri,
         device_code: text("device_code"),
         interval: body["interval"].as_u64().unwrap_or(5).max(2),
         expires_in: body["expires_in"].as_u64().unwrap_or(900),
@@ -336,7 +344,7 @@ pub fn start_device_login(client_id: &str) -> Result<DeviceCode, String> {
 }
 
 /// Stored sign-in (lives next to the configuration, readable only by this app).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Tokens {
     pub client_id: String,
     pub access: String,
@@ -344,6 +352,16 @@ pub struct Tokens {
     /// Expiry of the access token (seconds since 1970).
     pub expires_at: u64,
     pub account: String,
+}
+
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tokens")
+            .field("client_id", &self.client_id)
+            .field("account", &self.account)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
 }
 
 fn now_s() -> u64 {
@@ -451,7 +469,7 @@ pub fn save_tokens(tokens: &Tokens) -> Result<(), String> {
         "clientId": tokens.client_id, "access": tokens.access, "refresh": tokens.refresh,
         "expiresAt": tokens.expires_at, "account": tokens.account,
     });
-    let result = std::fs::write(&path, body.to_string()).map_err(|e| e.to_string());
+    let result = write_secret_file(&path, body.to_string().as_bytes());
     debug_log(&format!(
         "Anmeldung speichern: {}",
         result
@@ -459,6 +477,29 @@ pub fn save_tokens(tokens: &Tokens) -> Result<(), String> {
             .map_or_else(|e| e.clone(), |()| path.display().to_string())
     ));
     result
+}
+
+/// Atomically writes a credential file with owner-only (`0600`) permissions on Unix.
+pub(crate) fn write_secret_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut file, bytes).map_err(|e| e.to_string())?;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
 pub fn forget_tokens() {
@@ -866,15 +907,18 @@ fn fetch_doc(
 ) -> Result<std::collections::BTreeSet<String>, String> {
     let sources = list(&format!("{ROOT}/_data/{id}.src"), token)?;
     let mut fetched = std::collections::BTreeSet::new();
-    for pdf in sources
-        .iter()
-        .filter(|i| !i.is_folder && i.name.ends_with(".pdf"))
-    {
+    for pdf in sources.iter().filter(|i| !i.is_folder) {
+        let Some(stem) = pdf.name.strip_suffix(".pdf") else {
+            continue;
+        };
+        if !kritzel_core::model::valid_archive_id(stem) {
+            continue;
+        }
         let dest = data.join(format!("{id}.src")).join(&pdf.name);
         if !dest.exists() {
             download(&format!("{ROOT}/_data/{id}.src/{}", pdf.name), token, &dest)?;
         }
-        fetched.insert(pdf.name.trim_end_matches(".pdf").to_owned());
+        fetched.insert(stem.to_owned());
     }
     download(
         &format!("{ROOT}/_data/{id}.kritzel"),
@@ -906,7 +950,12 @@ fn sync_sources(token: &Conn, data: &Path, id: &str, remote_folder: bool) -> Res
         list(&folder, token)?
             .iter()
             .filter(|i| !i.is_folder)
-            .filter_map(|i| i.name.strip_suffix(".pdf").map(str::to_owned))
+            .filter_map(|i| {
+                i.name
+                    .strip_suffix(".pdf")
+                    .filter(|stem| kritzel_core::model::valid_archive_id(stem))
+                    .map(str::to_owned)
+            })
             .collect()
     } else {
         Ids::new()
@@ -3725,6 +3774,20 @@ mod gap_tests {
     fn folder_paths_are_cleaned_like_pdf_names() {
         assert_eq!(remote_folder_path("Schule/Mathe: 1?"), "Schule/Mathe_ 1_");
         assert_eq!(remote_folder_path(""), "");
+    }
+
+    #[test]
+    fn tokens_debug_redacts_secrets() {
+        let tokens = Tokens {
+            client_id: "cid".into(),
+            access: "SUPER_SECRET_ACCESS_TOKEN".into(),
+            refresh: "SUPER_SECRET_REFRESH_TOKEN".into(),
+            expires_at: 123,
+            account: "user@example.org".into(),
+        };
+        let dbg = format!("{tokens:?}");
+        assert!(!dbg.contains("SUPER_SECRET_ACCESS_TOKEN"));
+        assert!(!dbg.contains("SUPER_SECRET_REFRESH_TOKEN"));
     }
 
     #[test]

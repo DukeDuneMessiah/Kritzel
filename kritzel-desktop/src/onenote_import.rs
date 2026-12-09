@@ -1036,7 +1036,7 @@ impl App {
                 }
             }
             Some(UiAction::Reveal(dir)) => {
-                if let Err(error) = host::open_url(ctx, &dir.to_string_lossy()) {
+                if let Err(error) = host::open_path(ctx, &dir) {
                     self.toast(error);
                 }
             }
@@ -1773,11 +1773,11 @@ fn running_ui(ui: &mut egui::Ui, th: &Theme, run: &Running, action: &mut Option<
 
 fn done_ui(ui: &mut egui::Ui, th: &Theme, done: &Finished, action: &mut Option<UiAction>) {
     ui.label(
-        egui::RichText::new(if done.cancelled {
+        egui::RichText::new(crate::i18n::t(if done.cancelled {
             "Import angehalten"
         } else {
             "Import fertig"
-        })
+        }))
         .font(font(21.0, W::Semi))
         .color(th.ink),
     );
@@ -1805,12 +1805,12 @@ fn done_ui(ui: &mut egui::Ui, th: &Theme, done: &Finished, action: &mut Option<U
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .link(egui::RichText::new(title).font(font(13.5, W::Semi)))
-                            .on_hover_text(match &done.root_dir {
+                            .on_hover_text(crate::i18n::trs(match &done.root_dir {
                                 Some(_) => format!("{} · öffnen", path.display()),
                                 None => {
                                     format!("{} · öffnen", folder_label(&done.place.name, folder))
                                 }
-                            })
+                            }))
                             .clicked()
                         {
                             *action = Some(UiAction::Open(path.clone()));
@@ -1819,7 +1819,7 @@ fn done_ui(ui: &mut egui::Ui, th: &Theme, done: &Finished, action: &mut Option<U
                     });
                 }
                 for (name, error) in &done.failed {
-                    ui.colored_label(th.err, format!("{name}: {error}"));
+                    ui.colored_label(th.err, format!("{name}: {}", crate::i18n::tr(error)));
                 }
             });
     });

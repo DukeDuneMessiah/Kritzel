@@ -693,11 +693,11 @@ impl Editor {
         let id = ui.scope_id().with("diagram_dialog");
         let modal = crate::material::modal(ui.ctx(), id, |ui| {
             ui.set_width(340.0);
-            ui.heading(if dialog.id.is_some() {
+            ui.heading(crate::i18n::t(if dialog.id.is_some() {
                 "Achsen ändern"
             } else {
                 "Diagramm einfügen"
-            });
+            }));
             let spec = &mut dialog.spec;
             if dialog.id.is_none() {
                 ui.horizontal(|ui| {
@@ -759,18 +759,18 @@ impl Editor {
                     ui.add(
                         egui::DragValue::new(&mut axis.min)
                             .speed(0.1)
-                            .prefix("von "),
+                            .prefix(crate::i18n::t("von ")),
                     );
                     ui.add(
                         egui::DragValue::new(&mut axis.max)
                             .speed(0.1)
-                            .prefix("bis "),
+                            .prefix(crate::i18n::t("bis ")),
                     );
                     ui.add(
                         egui::DragValue::new(&mut axis.step)
                             .speed(0.05)
                             .range(0.0001..=1.0e9)
-                            .prefix("Schritt "),
+                            .prefix(crate::i18n::t("Schritt ")),
                     );
                     if let Some(log) = log {
                         ui.checkbox(log, crate::i18n::t("log"));
@@ -803,11 +803,11 @@ impl Editor {
                 if ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new(if dialog.id.is_some() {
+                            egui::RichText::new(crate::i18n::t(if dialog.id.is_some() {
                                 "Übernehmen"
                             } else {
                                 "Einfügen"
-                            })
+                            }))
                             .color(th.onacc),
                         )
                         .fill(th.acc),
@@ -933,7 +933,7 @@ impl Editor {
                                     col,
                                 );
                                 if !hint.is_empty() {
-                                    resp.clone().on_hover_text(*hint);
+                                    resp.clone().on_hover_text(crate::i18n::tx(hint));
                                 }
                                 if *enabled && resp.clicked() {
                                     pressed = Some(label);

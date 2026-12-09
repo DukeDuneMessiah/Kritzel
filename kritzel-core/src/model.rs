@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 pub type Extra = Map<String, Value>;
 
-pub(crate) fn valid_archive_id(id: &str) -> bool {
+pub fn valid_archive_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id

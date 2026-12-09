@@ -1258,6 +1258,13 @@ impl App {
                 x += w;
             }
         }
+        // Empty space between tabs/groups and the right-hand section buttons moves the window natively on Windows.
+        if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) && x < right {
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(x, bar.top()),
+                pos2(right, bar.bottom()),
+            ));
+        }
         act
     }
 }
