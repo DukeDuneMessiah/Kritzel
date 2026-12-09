@@ -787,14 +787,14 @@ impl Editor {
 
     fn shape_items(&mut self, ui: &mut Ui) {
         for (choice, label) in ShapeChoice::ALL {
-            let name = ShapeChoice::name(label);
             if ui
                 .selectable_label(
                     self.tool == Tool::Shape && self.shape_choice == choice,
-                    crate::i18n::tx(name),
+                    choice.shown(label, self.sine_periods),
                 )
                 .clicked()
             {
+                self.cycle_sine_again(choice);
                 self.select_tool(Tool::Shape);
                 self.shape_choice = choice;
                 ui.close();

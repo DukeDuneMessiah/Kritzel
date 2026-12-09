@@ -83,6 +83,8 @@ pub enum MoreItem {
     SaveBlock,
     /// Comment on the selection (as in Word): the selection is highlighted in the comment's color.
     Comment,
+    /// Cycles the number of repetitions of a selected sine (1 to 8).
+    SineWaves,
     /// Turns drawings a quarter clockwise (circuit symbols).
     Turn,
     /// Mirrors drawings left to right.
@@ -154,6 +156,8 @@ pub struct Summary {
     pub locked: usize,
     /// Elements that belong to a component.
     pub parts: usize,
+    /// Sine shapes whose number of periods can be changed (`shapes::sine_periods`).
+    pub sines: usize,
 }
 
 impl Summary {
@@ -175,6 +179,9 @@ impl Summary {
                 Element::Stroke(_) => s.strokes += 1,
                 Element::Shape(shape) => {
                     s.shapes += 1;
+                    if crate::shapes::sine_periods(shape).is_some() {
+                        s.sines += 1;
+                    }
                     if crate::selection::fillable(shape) {
                         s.fillable_shapes += 1;
                     }
@@ -352,6 +359,9 @@ fn objects(s: Summary) -> Layout {
     // More from the legacy Android bar.
     if unlocked && s.all(s.strokes + s.shapes) {
         more.push(Entry::on(MoreItem::LineStyle));
+        if s.sines == 1 && s.count == 1 {
+            more.push(Entry::on(MoreItem::SineWaves));
+        }
         more.push(Entry::on(MoreItem::Turn));
         more.push(Entry::on(MoreItem::Mirror));
     }

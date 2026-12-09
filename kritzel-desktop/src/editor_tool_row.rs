@@ -1212,7 +1212,7 @@ impl Editor {
             let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
             let resp = ui
                 .interact(r, egui::Id::unique(("row_shape", label)), Sense::click())
-                .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)));
+                .on_hover_text(choice.shown(label, self.sine_periods));
             let on = self.tool == Tool::Shape && self.shape_choice == choice;
             let r = self.tile_gap(r);
             if on {
@@ -1233,6 +1233,7 @@ impl Editor {
                 ));
             }
             if resp.clicked() {
+                self.cycle_sine_again(choice);
                 self.shape_choice = choice;
             }
             self.row_label(

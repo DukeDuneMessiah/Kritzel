@@ -241,6 +241,7 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::LineStyle => ("mi_Gesture", "Strichart wechseln"),
         MoreItem::SaveBlock => ("mi_Bookmarks", "Als Baustein speichern …"),
         MoreItem::Comment => ("a_addComment", "Kommentieren"),
+        MoreItem::SineWaves => ("mi_Gesture", "Sinus: Wiederholungen ändern"),
         MoreItem::Turn => ("mi_RotateRight", "Um 90° drehen"),
         MoreItem::Mirror => ("mi_Flip", "Spiegeln"),
         MoreItem::Ungroup => ("mi_LinkOff", "Bauteil auflösen"),
@@ -325,6 +326,26 @@ impl Editor {
     }
 
     /// Line style of the first selected ink (0 solid … 3).
+    /// Gives the selected sine one more repetition (back to 1 after the most), as one undo step.
+    pub(super) fn next_sine_periods(&mut self) {
+        let before = self.elements().to_vec();
+        let mut after = before.clone();
+        let mut changed = false;
+        for e in &mut after {
+            if let Element::Shape(s) = e
+                && self.sel.contains(&s.id)
+                && let Some(n) = kritzel_core::shapes::sine_periods(s)
+            {
+                let next = n % kritzel_core::shapes::SINE_MAX_PERIODS + 1;
+                changed |= kritzel_core::shapes::set_sine_periods(s, next);
+            }
+        }
+        if changed {
+            self.replace_after_command(after);
+            self.dirty = true;
+        }
+    }
+
     fn sel_dash(&self) -> i64 {
         self.elements()
             .iter()
@@ -531,6 +552,7 @@ impl Editor {
                 self.apply_touch_command(Command::Dash { kind: next });
                 self.dirty = true;
             }
+            Some(Err(MoreItem::SineWaves)) => self.next_sine_periods(),
             Some(Err(MoreItem::SaveBlock)) => self.pending_action = Some(EdAction::BlockGallery),
             Some(Err(MoreItem::Comment)) => self.comment_selection(),
             Some(Err(item @ (MoreItem::Turn | MoreItem::Mirror))) => {

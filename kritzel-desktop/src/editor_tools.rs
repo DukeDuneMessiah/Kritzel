@@ -86,6 +86,16 @@ impl ShapeChoice {
         }
     }
 
+    /// Name for menus; a sine also tells its number of repetitions (choosing it again changes it).
+    pub(super) fn shown(self, label: &str, periods: u32) -> String {
+        let name = crate::i18n::tx(Self::name(label));
+        if self == Self::Sine {
+            format!("{name} · {periods}×")
+        } else {
+            name
+        }
+    }
+
     /// Small preview of the shape in a 32×32 box (menus and the tool row).
     pub(super) fn preview(self, ink: i64) -> Option<Element> {
         ShapeDraft {
@@ -97,6 +107,7 @@ impl ShapeChoice {
             pen: "BALLPOINT",
             color: ink,
             width: 1.8,
+            periods: kritzel_core::shapes::SINE_PERIODS,
         }
         .element(String::new())
     }
@@ -127,6 +138,8 @@ pub(super) struct ShapeDraft {
     pen: &'static str,
     color: i64,
     width: f64,
+    /// Repetitions of a sine.
+    periods: u32,
 }
 
 impl ShapeDraft {
@@ -162,7 +175,7 @@ impl ShapeDraft {
             Some(c) => ((c[0], c[1]), (c[2], c[3])),
             None => (self.start, self.end),
         };
-        shape_from_drag(
+        let mut element = shape_from_drag(
             self.choice.kind(),
             start,
             end,
@@ -170,11 +183,28 @@ impl ShapeDraft {
             self.pen,
             self.color,
             self.width,
-        )
+        );
+        if self.choice == ShapeChoice::Sine
+            && let Some(Element::Shape(shape)) = &mut element
+        {
+            kritzel_core::shapes::set_sine_periods(shape, self.periods);
+        }
+        element
     }
 }
 
 impl Editor {
+    /// Choosing the sine again while it is already the shape tool gives the next sine one more repetition (back to 1
+    /// after the most). Call before the choice is stored.
+    pub(super) fn cycle_sine_again(&mut self, choice: ShapeChoice) {
+        if choice == ShapeChoice::Sine
+            && self.shape_choice == ShapeChoice::Sine
+            && self.tool == Tool::Shape
+        {
+            self.sine_periods = self.sine_periods % kritzel_core::shapes::SINE_MAX_PERIODS + 1;
+        }
+    }
+
     pub(super) fn select_tool(&mut self, tool: Tool) {
         self.cancel_object_touch();
         self.finish_pending_dot();
@@ -272,6 +302,7 @@ impl Editor {
             pen: self.pen_name(),
             color: self.color() as i32 as i64,
             width: self.width() * self.page_scale(),
+            periods: self.sine_periods,
         });
     }
 
@@ -396,6 +427,7 @@ impl Editor {
                                 th.ink.b(),
                             ]) as i64,
                             width: 1.8,
+                            periods: kritzel_core::shapes::SINE_PERIODS,
                             snapped: None,
                             path: vec![],
                         };
@@ -412,12 +444,12 @@ impl Editor {
                         ui.painter().text(
                             rect.left_center() + vec2(40.0, 0.0),
                             egui::Align2::LEFT_CENTER,
-                            crate::i18n::tx(ShapeChoice::name(label)),
+                            choice.shown(label, self.sine_periods),
                             crate::theme::font(15.0, crate::theme::W::Medium),
                             th.ink,
                         );
                         if resp
-                            .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)))
+                            .on_hover_text(choice.shown(label, self.sine_periods))
                             .clicked()
                         {
                             chosen = Some(choice);
@@ -455,6 +487,7 @@ impl Editor {
                                     th.ink.b(),
                                 ]) as i64,
                                 width: 1.8,
+                                periods: kritzel_core::shapes::SINE_PERIODS,
                                 snapped: None,
                                 path: vec![],
                             };
@@ -477,6 +510,7 @@ impl Editor {
                 }
             });
         if let Some(choice) = chosen {
+            self.cycle_sine_again(choice);
             self.shape_choice = choice;
         }
     }
@@ -595,17 +629,18 @@ mod tests {
         };
         ed.elements_mut().push(note(
             "t1",
-            "Sinus: Formen › Sinus, einen Rahmen aufziehen (zwei Perioden). Griffpunkte, Drehen und Strichart wie bei jeder Linie.",
+            "Sinus: Formen › Sinus, einen Rahmen aufziehen. Sinus nochmal antippen: Wiederholungen der nächsten Kurve; markiert: Mehr › Sinus-Wiederholungen. Griffpunkte, Drehen und Strichart wie bei jeder Linie.",
             40.0,
         ));
         ed.select_tool(Tool::Shape);
         ed.shape_choice = ShapeChoice::Sine;
-        // A wide and flat one, a tall one and a small one.
-        for (a, b) in [
-            ((60.0, 120.0), (520.0, 220.0)),
-            ((60.0, 300.0), (260.0, 520.0)),
-            ((340.0, 380.0), (540.0, 440.0)),
+        // A wide and flat one, a tall one and a small one, with different numbers of repetitions.
+        for ((a, b), periods) in [
+            (((60.0, 120.0), (520.0, 220.0)), 2),
+            (((60.0, 300.0), (260.0, 520.0)), 1),
+            (((340.0, 380.0), (540.0, 440.0)), 5),
         ] {
+            ed.sine_periods = periods;
             ed.begin_shape(a.0, a.1);
             ed.update_shape(b.0, b.1);
             ed.finish_shape(b.0, b.1);
@@ -620,6 +655,96 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/sinus");
         std::fs::create_dir_all(&dir).unwrap();
         crate::host::save_notebook(&ed.file, &dir.join("Beispiel Sinus.kritzel")).unwrap();
+    }
+
+    /// Example notebook for the pixel eraser on shapes: gaps in a rectangle, a filled triangle and a turned rectangle,
+    /// all still shapes.
+    #[test]
+    #[ignore]
+    fn example_notebook_shape_gaps() {
+        use kritzel_core::eraser::{EraserMode, EraserSession};
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-luecken", "title": "Beispiel Luecken in Formen", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let shape = |kind: &str, id: &str, p: &[f64], f: Option<i64>| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t":"f","id":id,"k":kind,"pen":"BALLPOINT","c":-16777216,"w":2.5,"p":p,"f":f
+            }))
+            .unwrap()
+        };
+        ed.elements_mut().push(
+            serde_json::from_value(serde_json::json!({
+                "t":"x","id":"t1","x":40,"y":40,"size":13,"c":-9079435,
+                "text":"Pixelradierer auf Formen: die Kontur bekommt eine Lücke, die Form bleibt eine Form (Griffpunkte, Füllung, Drehen)."
+            }))
+            .unwrap(),
+        );
+        ed.elements_mut()
+            .push(shape("RECT", "r", &[60.0, 100.0, 260.0, 220.0], None));
+        ed.elements_mut().push(shape(
+            "POLY",
+            "tri",
+            &[400.0, 100.0, 500.0, 220.0, 300.0, 220.0],
+            Some(-5192482),
+        ));
+        ed.elements_mut().push(shape(
+            "ELLIPSE",
+            "e",
+            &[160.0, 360.0, 260.0, 360.0, 160.0, 420.0],
+            Some(-2039584),
+        ));
+        let page = kritzel_core::model::Page {
+            elements: ed.elements().to_vec(),
+            extra: Default::default(),
+        };
+        let mut session = EraserSession::new(page, EraserMode::Pixel, 7.0, "e".into()).unwrap();
+        for (x, y) in [(160.0, 100.0), (260.0, 160.0), (400.0, 220.0), (160.0, 300.0), (260.0, 360.0)] {
+            session.sample(x, y).unwrap();
+            session.sample(x, y).unwrap();
+        }
+        *ed.elements_mut() = session.into_page().elements;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/formen-luecken");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Luecken in Formen.kritzel")).unwrap();
+    }
+
+    /// User request 2026-12-09: the repetitions of a sine are adjustable, for the next one and for a selected one.
+    #[test]
+    fn the_repetitions_of_a_sine_can_be_chosen_and_changed_afterwards() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        // The first choice selects the sine, choosing it again counts up (8 is followed by 1).
+        ed.cycle_sine_again(ShapeChoice::Sine);
+        assert_eq!(ed.sine_periods, 2);
+        ed.shape_choice = ShapeChoice::Sine;
+        ed.cycle_sine_again(ShapeChoice::Sine);
+        assert_eq!(ed.sine_periods, 3);
+        ed.sine_periods = 8;
+        ed.cycle_sine_again(ShapeChoice::Sine);
+        assert_eq!(ed.sine_periods, 1);
+        ed.sine_periods = 4;
+        ed.begin_shape(50.0, 50.0);
+        ed.update_shape(450.0, 150.0);
+        ed.finish_shape(450.0, 150.0);
+        let sine = |ed: &Editor| match ed.elements().last() {
+            Some(Element::Shape(s)) => s.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(kritzel_core::shapes::sine_periods(&sine(&ed)), Some(4));
+        // Selected: one more repetition per press, one undo step each.
+        ed.sel = vec![sine(&ed).id];
+        ed.next_sine_periods();
+        assert_eq!(kritzel_core::shapes::sine_periods(&sine(&ed)), Some(5));
+        let frame = |s: &kritzel_core::model::Shape| (s.p[0], s.p[s.p.len() - 2]);
+        assert_eq!(frame(&sine(&ed)), (50.0, 450.0));
+        ed.do_undo();
+        assert_eq!(kritzel_core::shapes::sine_periods(&sine(&ed)), Some(4));
     }
 
     #[test]

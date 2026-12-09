@@ -517,6 +517,8 @@ pub struct Editor {
     text_edit: Option<TextEdit>,
     text_tap: Option<TextTap>,
     shape_choice: ShapeChoice,
+    /// Repetitions of the next sine shape (1 to `shapes::SINE_MAX_PERIODS`).
+    sine_periods: u32,
     shape_pen: &'static str,
     shape_menu: bool,
     shape_draft: Option<ShapeDraft>,
@@ -1065,6 +1067,7 @@ impl Editor {
             text_edit: None,
             text_tap: None,
             shape_choice: ShapeChoice::Rect,
+            sine_periods: kritzel_core::shapes::SINE_PERIODS,
             shape_pen: "BALLPOINT",
             shape_menu: false,
             shape_draft: None,
