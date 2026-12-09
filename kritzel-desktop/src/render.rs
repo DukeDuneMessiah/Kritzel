@@ -1341,7 +1341,9 @@ pub fn element(
                 }
             }
             v.push(match &cut {
-                Some(paths) => Shape::mesh(ink::marker_paths_mesh(paths, s.c, s.w, zoom, to_screen)),
+                Some(paths) => {
+                    Shape::mesh(ink::marker_paths_mesh(paths, s.c, s.w, zoom, to_screen))
+                }
                 None => marker(&outline),
             });
             Shape::Vec(v)
@@ -1985,18 +1987,25 @@ mod fill_tests {
                 match s {
                     Shape::Vec(v) => stack.extend(v),
                     Shape::Path(p) => {
-                        total += p.points.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>();
+                        total += p
+                            .points
+                            .windows(2)
+                            .map(|w| (w[1] - w[0]).length())
+                            .sum::<f32>();
                     }
                     _ => {}
                 }
             }
             total
         };
-        let (full, gapped) = (outline(&{
-            let mut r = rect.clone();
-            r.extra.clear();
-            r
-        }), outline(&rect));
+        let (full, gapped) = (
+            outline(&{
+                let mut r = rect.clone();
+                r.extra.clear();
+                r
+            }),
+            outline(&rect),
+        );
         assert!(gapped < full * 0.95, "{gapped} of {full}");
         assert!(whole.len() <= cut.len() + 1);
     }

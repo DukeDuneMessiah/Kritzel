@@ -1382,6 +1382,58 @@ pub(super) fn paper_fill(color: Option<u32>) -> Color32 {
     })
 }
 
+/// A handle of the selected shape, drawn by what it does so they cannot be mixed up:
+/// a filled disc moves the start or the end of a line or arrow (the end has a ring around it),
+/// an orange diamond with a thin line to the arrow's point sets the head size,
+/// a small hollow square on the frame scales the whole shape.
+fn paint_grip(
+    painter: &egui::Painter,
+    th: &Theme,
+    center: Pos2,
+    role: kritzel_core::object_touch::GripRole,
+    tip: Option<Pos2>,
+) {
+    use kritzel_core::object_touch::GripRole;
+    let head = Color32::from_rgb(255, 143, 0);
+    match role {
+        GripRole::Start => {
+            painter.circle_filled(center, 6.0, th.acc);
+            painter.circle_stroke(center, 6.0, Stroke::new(1.5, th.surface));
+        }
+        GripRole::End => {
+            painter.circle_filled(center, 6.0, th.acc);
+            painter.circle_stroke(center, 8.5, Stroke::new(1.5, th.acc));
+        }
+        GripRole::Head { .. } => {
+            if let Some(tip) = tip {
+                painter.line_segment([tip, center], Stroke::new(1.0, head));
+            }
+            let r = 6.0;
+            let diamond = vec![
+                center + vec2(0.0, -r),
+                center + vec2(r, 0.0),
+                center + vec2(0.0, r),
+                center + vec2(-r, 0.0),
+            ];
+            painter.add(Shape::convex_polygon(
+                diamond,
+                head,
+                Stroke::new(1.5, th.surface),
+            ));
+        }
+        GripRole::Frame => {
+            let square = Rect::from_center_size(center, vec2(8.0, 8.0));
+            painter.rect_filled(square, 1.5, th.surface);
+            painter.rect_stroke(
+                square,
+                1.5,
+                Stroke::new(1.5, th.acc),
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1509,57 +1561,5 @@ mod tests {
             elapsed[0].as_secs_f64() * 1e4,
             elapsed[1].as_secs_f64() * 1e4,
         );
-    }
-}
-
-/// A handle of the selected shape, drawn by what it does so they cannot be mixed up:
-/// a filled disc moves the start or the end of a line or arrow (the end has a ring around it),
-/// an orange diamond with a thin line to the arrow's point sets the head size,
-/// a small hollow square on the frame scales the whole shape.
-fn paint_grip(
-    painter: &egui::Painter,
-    th: &Theme,
-    center: Pos2,
-    role: kritzel_core::object_touch::GripRole,
-    tip: Option<Pos2>,
-) {
-    use kritzel_core::object_touch::GripRole;
-    let head = Color32::from_rgb(255, 143, 0);
-    match role {
-        GripRole::Start => {
-            painter.circle_filled(center, 6.0, th.acc);
-            painter.circle_stroke(center, 6.0, Stroke::new(1.5, th.surface));
-        }
-        GripRole::End => {
-            painter.circle_filled(center, 6.0, th.acc);
-            painter.circle_stroke(center, 8.5, Stroke::new(1.5, th.acc));
-        }
-        GripRole::Head { .. } => {
-            if let Some(tip) = tip {
-                painter.line_segment([tip, center], Stroke::new(1.0, head));
-            }
-            let r = 6.0;
-            let diamond = vec![
-                center + vec2(0.0, -r),
-                center + vec2(r, 0.0),
-                center + vec2(0.0, r),
-                center + vec2(-r, 0.0),
-            ];
-            painter.add(Shape::convex_polygon(
-                diamond,
-                head,
-                Stroke::new(1.5, th.surface),
-            ));
-        }
-        GripRole::Frame => {
-            let square = Rect::from_center_size(center, vec2(8.0, 8.0));
-            painter.rect_filled(square, 1.5, th.surface);
-            painter.rect_stroke(
-                square,
-                1.5,
-                Stroke::new(1.5, th.acc),
-                egui::StrokeKind::Middle,
-            );
-        }
     }
 }

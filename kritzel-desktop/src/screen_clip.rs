@@ -69,6 +69,7 @@ pub enum Outcome {
     /// PNG of the chosen region; `scale` = its pixels per screen point (keeps the size on screen in the notebook).
     Image { png: Vec<u8>, scale: f32 },
     /// The system tool puts the clip on the clipboard (Windows); the user pastes it with Strg+V.
+    #[allow(dead_code)]
     OnClipboard,
 }
 

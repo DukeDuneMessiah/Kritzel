@@ -702,7 +702,13 @@ mod tests {
             extra: Default::default(),
         };
         let mut session = EraserSession::new(page, EraserMode::Pixel, 7.0, "e".into()).unwrap();
-        for (x, y) in [(160.0, 100.0), (260.0, 160.0), (400.0, 220.0), (160.0, 300.0), (260.0, 360.0)] {
+        for (x, y) in [
+            (160.0, 100.0),
+            (260.0, 160.0),
+            (400.0, 220.0),
+            (160.0, 300.0),
+            (260.0, 360.0),
+        ] {
             session.sample(x, y).unwrap();
             session.sample(x, y).unwrap();
         }
@@ -710,7 +716,8 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../claude/beispiele/formen-luecken");
         std::fs::create_dir_all(&dir).unwrap();
-        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Luecken in Formen.kritzel")).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Luecken in Formen.kritzel"))
+            .unwrap();
     }
 
     /// User request 2026-12-09: the repetitions of a sine are adjustable, for the next one and for a selected one.
