@@ -472,3 +472,11 @@ Open: labels that move with their component (not wanted for now, user 2026-11-30
 
 Arrow heads can be resized by dragging their tips (user request, 2026-11-30; replaces the short-lived voltage and
 current arrow actions).
+
+## 2026-12-09: Sync settings and configuration via OneDrive or Nextcloud
+
+Wish: synchronize all portable Kritzel settings and configuration (appearance/theme, ribbon vs. classic view, pen presets, color palette, handwriting/text defaults, study options, shortcuts, subject/location metadata where portable) across devices via the existing OneDrive or Nextcloud connection.
+
+Constraints to keep in mind when designing this later:
+- Keep credentials/tokens (`onedrive.json`, `nextcloud.json`) and strictly device-local settings (local file-system paths, OS-specific window/frame/GPU/pen-driver calibration, local sync snapshots) out of the synced file, or split `config.json` into a synced portable profile (`settings-sync.json`) and local machine state.
+- Reuse the existing OneDrive Graph / Nextcloud WebDAV provider abstraction (`onedrive_host::Conn`) and a field-wise or timestamped merge so two devices do not silently clobber each other's changes.

@@ -89,15 +89,34 @@ pub enum BarAction {
 /// Registers the whole bar as the area that moves the window. Call first: widgets drawn afterwards lie on top and
 /// win the click, only the empty parts move the window.
 pub fn drag_area(ui: &egui::Ui, bar: Rect) {
-    let response = ui.interact(
-        bar,
-        ui.scope_id().with("title_bar_drag"),
-        Sense::click_and_drag(),
-    );
+    let id = ui.scope_id().with("title_bar_drag");
+    let response = ui.interact(bar, id, Sense::click_and_drag());
+    let sent_id = id.with("start_drag_sent");
+    let (primary_pressed, decidedly_dragging, focused) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.is_decidedly_dragging(),
+            i.focused,
+        )
+    });
+    if !response.dragged_by(egui::PointerButton::Primary) || primary_pressed {
+        ui.ctx().data_mut(|d| d.insert_temp(sent_id, false));
+    }
     if response.double_clicked() {
         toggle_maximized(ui.ctx());
-    } else if response.drag_started_by(egui::PointerButton::Primary) {
+    } else if response.drag_started_by(egui::PointerButton::Primary)
+        || (response.dragged_by(egui::PointerButton::Primary)
+            && decidedly_dragging
+            && !ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(sent_id).unwrap_or(false)))
+    {
+        // Only mark `sent` once the window has focus: `egui-winit` ignores `StartDrag` while
+        // `!window.has_focus()`, so an unfocused click-and-drag retries as soon as focus arrives.
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        if focused {
+            ui.ctx().data_mut(|d| d.insert_temp(sent_id, true));
+        }
     }
 }
 
@@ -566,6 +585,110 @@ mod tests {
         assert_eq!(
             edge_at(screen, pos2(f32::INFINITY, f32::NEG_INFINITY)),
             None
+        );
+    }
+
+    /// Regression test: after a compositor-driven drag leaves the window (`PointerGone`) without
+    /// delivering a `PointerButton` release, subsequent drag attempts must still emit `StartDrag`.
+    #[test]
+    fn consecutive_drags_succeed_even_when_compositor_swallows_release() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        let bar = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 36.0));
+        let run = |events: Vec<egui::Event>, focused: bool| -> Vec<ViewportCommand> {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    focused,
+                    ..Default::default()
+                },
+                |ui| {
+                    drag_area(ui, bar);
+                },
+            );
+            out.textures_delta.clear();
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+        run(vec![], true);
+        let p0 = pos2(400.0, 18.0);
+        let p1 = pos2(420.0, 18.0);
+        for attempt in 1..=3 {
+            let mut cmds = run(
+                vec![
+                    egui::Event::PointerMoved(p0),
+                    egui::Event::PointerButton {
+                        pos: p0,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                true,
+            );
+            cmds.extend(run(vec![egui::Event::PointerMoved(p1)], true));
+            assert!(
+                cmds.iter().any(|c| matches!(c, ViewportCommand::StartDrag)),
+                "drag attempt #{attempt} must emit StartDrag, got {cmds:?}"
+            );
+            // Simulate Wayland compositor taking the pointer grab without sending button release.
+            run(vec![egui::Event::PointerGone], true);
+            run(vec![egui::Event::PointerMoved(p0)], true);
+        }
+    }
+
+    /// Regression test: clicking and dragging an unfocused window retries `StartDrag` as soon as
+    /// window focus arrives on a subsequent frame (since `egui-winit` ignores `StartDrag` while unfocused).
+    #[test]
+    fn unfocused_window_drag_retries_once_focus_arrives() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        let bar = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 36.0));
+        let run = |events: Vec<egui::Event>, focused: bool| -> Vec<ViewportCommand> {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    focused,
+                    ..Default::default()
+                },
+                |ui| {
+                    drag_area(ui, bar);
+                },
+            );
+            out.textures_delta.clear();
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+        run(vec![], false);
+        let p0 = pos2(400.0, 18.0);
+        let p1 = pos2(420.0, 18.0);
+        run(
+            vec![
+                egui::Event::PointerMoved(p0),
+                egui::Event::PointerButton {
+                    pos: p0,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            false,
+        );
+        // Drag starts while still unfocused (egui-winit would drop this StartDrag).
+        let _ = run(vec![egui::Event::PointerMoved(p1)], false);
+        // Focus arrives on the next frame while pointer is still dragging: must retry StartDrag.
+        let retry_cmds = run(vec![egui::Event::PointerMoved(pos2(425.0, 18.0))], true);
+        assert!(
+            retry_cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::StartDrag)),
+            "focused retry frame must emit StartDrag, got {retry_cmds:?}"
         );
     }
 }
