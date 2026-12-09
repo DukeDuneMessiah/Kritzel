@@ -2646,7 +2646,6 @@ impl eframe::App for App {
             title_bar::resize_edges(&ctx, pen.near);
         }
         let allow_caption = title_bar::shown(&ctx, &self.cfg.settings)
-            && !self.settings_open
             && !self.location_dialog_open()
             && !egui::Popup::is_any_open(&ctx);
         title_bar::commit_caption_rects(allow_caption);
