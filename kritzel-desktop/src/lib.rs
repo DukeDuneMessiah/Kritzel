@@ -1968,6 +1968,7 @@ impl eframe::App for App {
             ed.snap_line_grid = self.cfg.settings.snap_line_grid;
             ed.snap_angle = self.cfg.settings.snap_angle;
             ed.snap_objects = self.cfg.settings.snap_objects;
+            ed.snap_guides = self.cfg.settings.snap_guides;
             ed.hold_delay = self.cfg.settings.hold_delay;
             ed.pen_wheel = self.cfg.settings.pen_wheel;
             ed.pen_wheel_delay = self.cfg.settings.pen_wheel_delay;
@@ -2220,6 +2221,13 @@ impl eframe::App for App {
                 Some(EdAction::SnapObjects(on)) => {
                     self.cfg.settings.snap_objects = on;
                     ed.snap_objects = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::Guides(mode)) => {
+                    self.cfg.settings.snap_guides = mode;
+                    ed.snap_guides = mode;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

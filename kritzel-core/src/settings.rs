@@ -241,6 +241,10 @@ pub struct Settings {
     /// guide lines and equal spacing. The grid stays its own setting (`snapGrid`).
     #[serde(rename = "snapObjects")]
     pub snap_objects: bool,
+    /// Alignment guide lines (dashed, pink) when moving a selection: 0 = edges and centers, 1 = only centers (easy
+    /// to hit), 2 = none.
+    #[serde(rename = "snapGuides")]
+    pub snap_guides: u8,
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
     #[serde(rename = "holdDelay")]
     pub hold_delay: u64,
@@ -533,6 +537,7 @@ impl Default for Settings {
             snap_line_grid: true,
             snap_angle: true,
             snap_objects: true,
+            snap_guides: 0,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
             pen_wheel: false,
             pen_wheel_delay: 800,

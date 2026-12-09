@@ -1869,6 +1869,12 @@ fn render_section(
                     "Einrasten: Objekte und Führungslinien",
                     Some("Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist."),
                 );
+                c.choice(
+                    &mut s.snap_guides,
+                    &[(0u8, "Alle"), (1, "Mitten"), (2, "Aus")],
+                    "Führungslinien beim Ausrichten",
+                    Some("Die gestrichelten Linien, wenn eine Auswahl beim Verschieben an anderen Objekten einrastet. Alle: Kanten und Mitten (3 × 3 Kombinationen). Mitten: nur Mitte auf Mitte, dann ist es leicht zu treffen. Aus: keine Ausrichtung an Kanten und Mitten. Nur wirksam, wenn der Magnet an ist."),
+                );
                 c.switch(
                     &mut s.snap_line_grid,
                     "Raster auf Linien",

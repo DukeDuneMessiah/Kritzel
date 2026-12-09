@@ -115,6 +115,17 @@ impl Editor {
                 {
                     act = Some(EdAction::SnapObjects(!self.snap_objects));
                 }
+                // Guide lines when moving a selection: "Mitten" is the easy one, two centers are hard to hit by eye.
+                if let Some(choice) = pointer::menu_segments(
+                    ui,
+                    th,
+                    "Führungslinien",
+                    &["Alle", "Mitten", "Aus"],
+                    usize::from(self.snap_guides.min(2)),
+                    off,
+                ) {
+                    act = Some(EdAction::Guides(choice as u8));
+                }
                 let grid = if self.snap_grid == 0.0 {
                     0
                 } else if self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER {

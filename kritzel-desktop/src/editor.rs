@@ -331,6 +331,8 @@ pub enum EdAction {
     SnapAngle(bool),
     /// Part of the magnet: "Objekte" (points, edges, guide lines) from the modes or the ribbon.
     SnapObjects(bool),
+    /// Guide lines when moving a selection: 0 all, 1 only centers, 2 none.
+    Guides(u8),
     /// Grid from the modes or the ribbon: 0 = off, `snap::GRID_LIKE_PAPER` or a step in page points.
     Grid(f64),
     /// Import (`true`) or export the pen looks of the active set via the file dialog.
@@ -580,6 +582,8 @@ pub struct Editor {
     /// Parts of the magnet (settings `snapAngle`, `snapObjects`); both only count while `snap_enabled`.
     pub snap_angle: bool,
     pub snap_objects: bool,
+    /// Guide lines when moving a selection (settings `snapGuides`): 0 all, 1 only centers, 2 none.
+    pub snap_guides: u8,
     math: math::MathState,
     zoom: f32,
     offset: Vec2,
@@ -1121,6 +1125,7 @@ impl Editor {
             snap_line_grid: true,
             snap_angle: true,
             snap_objects: true,
+            snap_guides: 0,
             math: Default::default(),
             zoom: 1.0,
             offset: Vec2::ZERO,

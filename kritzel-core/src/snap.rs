@@ -318,6 +318,28 @@ pub struct Scene {
     gaps_y: Vec<f64>,
     /// Lines do not lock to 0°/45°/90° (setting "Winkel").
     angles_off: bool,
+    /// Which alignment guide lines appear while moving a selection.
+    guides: Guides,
+}
+
+/// Alignment guide lines when moving a selection: edges and centers, only centers, or none (setting `snapGuides`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guides {
+    #[default]
+    All,
+    Centers,
+    Off,
+}
+
+impl Guides {
+    /// From the setting: 0 = all, 1 = only centers, 2 = off (anything else: all).
+    pub fn from_setting(value: u8) -> Self {
+        match value {
+            1 => Self::Centers,
+            2 => Self::Off,
+            _ => Self::All,
+        }
+    }
 }
 /// Points with which a group attaches: the pins of its components if it has any, otherwise all anchors.
 fn own_points<'a>(group: impl Iterator<Item = &'a Element> + Clone) -> (Vec<f64>, bool) {
@@ -382,13 +404,13 @@ fn gaps(boxes: &[crate::geom::Bounds], axis: usize) -> Vec<f64> {
 
 /// Smallest deviation between one of the `moving` values and a target value within `near`: (correction, target value).
 fn nearest_value(
-    moving: [f64; 3],
+    moving: impl AsRef<[f64]>,
     targets: impl Iterator<Item = f64>,
     near: f64,
 ) -> Option<(f64, f64)> {
     let mut best: Option<(f64, f64)> = None;
     for t in targets.filter(|t| t.is_finite()) {
-        for m in moving {
+        for m in moving.as_ref() {
             let d = t - m;
             if d.abs() <= near && best.is_none_or(|(b, _)| d.abs() < b.abs()) {
                 best = Some((d, t));
@@ -464,7 +486,14 @@ impl Scene {
             gaps_x: Vec::new(),
             gaps_y: Vec::new(),
             angles_off: false,
+            guides: Guides::All,
         }
+    }
+
+    /// Which guide lines the alignment of a moved selection uses (all, only centers, none).
+    pub fn with_guides(mut self, guides: Guides) -> Self {
+        self.guides = guides;
+        self
     }
 
     /// Whether lines lock to 0°/45°/90° while they are drawn or adjusted (on by default).
@@ -880,26 +909,55 @@ impl Scene {
         let near = if info.pins { -1. } else { radius * 0.6 };
         let b = info.bounds;
         let (cx, cy) = b.center();
+        let centers = self.guides == Guides::Centers;
         let x_targets = self
             .boxes
             .iter()
-            .flat_map(|o| [o.l, o.center().0, o.r])
+            .flat_map(|o| {
+                if centers {
+                    vec![o.center().0]
+                } else {
+                    vec![o.l, o.center().0, o.r]
+                }
+            })
             .chain(
                 self.sets
                     .iter()
+                    .filter(|_| !centers)
                     .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| p[0])),
             );
         let y_targets = self
             .boxes
             .iter()
-            .flat_map(|o| [o.t, o.center().1, o.b])
+            .flat_map(|o| {
+                if centers {
+                    vec![o.center().1]
+                } else {
+                    vec![o.t, o.center().1, o.b]
+                }
+            })
             .chain(
                 self.sets
                     .iter()
+                    .filter(|_| !centers)
                     .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| p[1])),
             );
-        let sx = nearest_value([b.l + dx, cx + dx, b.r + dx], x_targets, near);
-        let sy = nearest_value([b.t + dy, cy + dy, b.b + dy], y_targets, near);
+        // Guide lines: all edges and centers, only the centers (easy to hit), or none.
+        let (mine_x, mine_y) = if centers {
+            (vec![cx + dx], vec![cy + dy])
+        } else {
+            (
+                vec![b.l + dx, cx + dx, b.r + dx],
+                vec![b.t + dy, cy + dy, b.b + dy],
+            )
+        };
+        let off = self.guides == Guides::Off;
+        let sx = (!off)
+            .then(|| nearest_value(mine_x, x_targets, near))
+            .flatten();
+        let sy = (!off)
+            .then(|| nearest_value(mine_y, y_targets, near))
+            .flatten();
         // Where no edge snaps: the same gap as between other objects, otherwise the grid. On the grid lies the
         // leftmost (then topmost) connection point, so that wires stay on the lines; without connection points the
         // left/top edge of the frame (which includes half the stroke width).
@@ -1558,9 +1616,11 @@ mod tests {
         assert_eq!(end, (300., 90.));
         assert_eq!(hint.guide_x, Some(300.));
         // Almost square stays unchanged (no square lock).
-        assert!(scene
-            .refine_drag_box((20., 20.), (200., 210.), 16.)
-            .is_none());
+        assert!(
+            scene
+                .refine_drag_box((20., 20.), (200., 210.), 16.)
+                .is_none()
+        );
     }
 
     fn image(id: &str, x: f64, y: f64, w: f64, h: f64) -> Element {
@@ -1590,6 +1650,27 @@ mod tests {
         assert_eq!((hint.guide_x, hint.guide_y), (Some(150.), None));
         // Far away: nothing.
         assert!(scene.snap_move((600., 600.), 16.).is_none());
+    }
+
+    #[test]
+    fn guide_lines_can_be_limited_to_the_centers_or_switched_off() {
+        let elements = [
+            image("m", 20., 20., 40., 40.),
+            image("o", 100., 100., 100., 60.),
+        ];
+        let scene = Scene::for_move(&elements, &["m".to_string()]);
+        let centers = scene.clone().with_guides(Guides::Centers);
+        let off = scene.with_guides(Guides::Off);
+        // Edge on edge (left edge 98 next to 100): only the "all" mode snaps, the other two leave it alone.
+        assert!(centers.snap_move((78., 40.), 16.).is_none());
+        assert!(off.snap_move((78., 40.), 16.).is_none());
+        // Center on center still snaps with "only centers" (x center 152 next to 150), not with "off".
+        let (delta, hint) = centers.snap_move((112., 300.), 16.).expect("Mitte");
+        assert_eq!(delta, (110., 300.));
+        assert_eq!(hint.guide_x, Some(150.));
+        assert!(off.snap_move((112., 300.), 16.).is_none());
+        assert_eq!(Guides::from_setting(1), Guides::Centers);
+        assert_eq!(Guides::from_setting(9), Guides::All);
     }
 
     #[test]

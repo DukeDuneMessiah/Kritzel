@@ -513,6 +513,7 @@ impl Editor {
             .with_line_grid(self.snap_line_grid)
             .with_angles(self.snap_angle_on())
             .with_targets(self.snap_objects_on(), self.schematic_mode)
+            .with_guides(kritzel_core::snap::Guides::from_setting(self.snap_guides))
     }
 
     /// The angle lock (0°/45°/90°, 15° for the ruler) is in effect: magnet and "Winkel" on.

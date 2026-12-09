@@ -80,6 +80,7 @@ pub(super) enum Cmd {
     Snap,
     SnapAngle,
     SnapObjects,
+    Guides,
     Grid,
     Stylus,
     Image,
@@ -151,6 +152,12 @@ impl Cmd {
             Self::Snap => ("r_snap", "Einrasten (Magnet)", false, false),
             Self::SnapAngle => ("r_snapangle", "Einrasten: Winkel (45°)", false, false),
             Self::SnapObjects => ("r_snapobj", "Einrasten: Objekte", false, false),
+            Self::Guides => (
+                "r_guides",
+                "Einrasten: Führungslinien (Alle, Mitten, Aus)",
+                false,
+                false,
+            ),
             Self::Grid => ("r_linegrid", "Einrasten: Raster", false, false),
             Self::Stylus => ("r_touch", "Nur der Stift zeichnet", false, false),
             Self::Image => ("r_image", "Bild", true, false),
@@ -374,7 +381,16 @@ impl Editor {
         match self.ribbon {
             Ribbon::Draw => vec![
                 vec![Item::Pens],
-                cmds(&[Shapes, Ruler, Snap, SnapAngle, SnapObjects, Grid, Laser]),
+                cmds(&[
+                    Shapes,
+                    Ruler,
+                    Snap,
+                    SnapAngle,
+                    SnapObjects,
+                    Guides,
+                    Grid,
+                    Laser,
+                ]),
                 cmds(&[Hold, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
@@ -503,6 +519,7 @@ impl Editor {
             Cmd::Snap => self.snap_enabled,
             Cmd::SnapAngle => self.snap_angle_on(),
             Cmd::SnapObjects => self.snap_objects_on(),
+            Cmd::Guides => self.snap_enabled && self.snap_guides < 2,
             Cmd::Grid => self.snap_grid_on(),
             Cmd::Stylus => self.stylus_only,
             Cmd::Sidebar => self.show_pages,
@@ -568,11 +585,12 @@ impl Editor {
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
             Cmd::Schematic => Ok(Some(EdAction::SchematicMode(!self.schematic_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
-            Cmd::SnapAngle | Cmd::SnapObjects | Cmd::Grid if !self.snap_enabled => {
+            Cmd::SnapAngle | Cmd::SnapObjects | Cmd::Guides | Cmd::Grid if !self.snap_enabled => {
                 Err("Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.".into())
             }
             Cmd::SnapAngle => Ok(Some(EdAction::SnapAngle(!self.snap_angle))),
             Cmd::SnapObjects => Ok(Some(EdAction::SnapObjects(!self.snap_objects))),
+            Cmd::Guides => Ok(Some(EdAction::Guides((self.snap_guides + 1) % 3))),
             Cmd::Grid => Ok(Some(EdAction::Grid(if self.snap_grid == 0.0 {
                 kritzel_core::snap::GRID_LIKE_PAPER
             } else {
@@ -3615,6 +3633,7 @@ mod tests {
             Snap,
             SnapAngle,
             SnapObjects,
+            Guides,
             Grid,
             Stylus,
             Image,

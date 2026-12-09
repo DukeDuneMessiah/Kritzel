@@ -37,7 +37,7 @@ macro_rules! sv20 {
 
 /// Names of the icons in the OneNote ribbon.
 #[cfg(test)]
-pub const RIBBON: [&str; 71] = [
+pub const RIBBON: [&str; 72] = [
     "r_undo",
     "r_redo",
     "r_hand",
@@ -64,6 +64,7 @@ pub const RIBBON: [&str; 71] = [
     "r_snap",
     "r_snapangle",
     "r_snapobj",
+    "r_guides",
     "r_linegrid",
     "r_touch",
     "r_image",
@@ -343,6 +344,10 @@ pub fn svg(name: &str) -> Option<&'static str> {
         // A frame with the point of another object at its corner: snapping to objects.
         "r_snapobj" => sv20!(
             r#"<path d="M3 3.500h9v9H3zM14.500 14.500a2 2 0 1 0 .01 0M13.600 13.600l-1.600-1.100"/>"#
+        ),
+        // Two boxes and the dashed line through their centers: guide lines.
+        "r_guides" => sv20!(
+            r#"<path d="M3 3.500h5v5H3zM12 11.500h5v5h-5zM10 2v2M10 6.500v2M10 11v2M10 15.500v2"/>"#
         ),
         // A line with grid ticks and a point on one of them.
         "r_linegrid" => {

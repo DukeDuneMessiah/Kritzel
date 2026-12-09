@@ -2081,6 +2081,11 @@ Objekte und Führungslinien	Objects and guide lines
 Papier	Paper
 Fest	Fixed
 Fachmodi	Special modes
+Mitten	Centers
+Führungslinien	Guide lines
+Führungslinien beim Ausrichten	Guide lines when aligning
+Einrasten: Führungslinien	Snapping: guide lines
+Die gestrichelten Linien, wenn eine Auswahl beim Verschieben an anderen Objekten einrastet. Alle: Kanten und Mitten (3 × 3 Kombinationen). Mitten: nur Mitte auf Mitte, dann ist es leicht zu treffen. Aus: keine Ausrichtung an Kanten und Mitten. Nur wirksam, wenn der Magnet an ist.	The dashed lines shown when a selection snaps to other objects while moving. All: edges and centers (3 × 3 combinations). Centers: only center to center, which is easy to hit. Off: no alignment to edges and centers. Only in effect while the magnet is on.
 Zuerst den Magnet einschalten	Switch the magnet on first
 Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.	Snapping (magnet) is off. Switch the magnet on first.
 Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten	Off while math mode is on: holding only creates math signs there
