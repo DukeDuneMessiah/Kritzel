@@ -57,6 +57,10 @@ fn safe_name(name: &str) -> Result<(), StorageError> {
     Ok(())
 }
 const META_LIMIT: u64 = 16 * 1024 * 1024;
+/// Maximum uncompressed size per extracted file (256 MiB, defeats ZIP bombs).
+const EXTRACT_ENTRY_LIMIT: u64 = 256 * 1024 * 1024;
+/// Maximum total uncompressed size per extracted archive (1 GiB).
+const EXTRACT_TOTAL_LIMIT: u64 = 1024 * 1024 * 1024;
 fn read_limited(reader: impl Read) -> Result<Vec<u8>, StorageError> {
     let mut b = Vec::new();
     reader.take(META_LIMIT + 1).read_to_end(&mut b)?;
@@ -384,8 +388,9 @@ pub fn extract_archive(archive: &Path, staging: &Path) -> Result<DocMeta, Storag
             }
         }
     }
+    let mut total: u64 = 0;
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i)?;
+        let f = zip.by_index(i)?;
         let name = f.name()?.to_string();
         let out = staging.join(&name);
         if f.is_dir() {
@@ -396,8 +401,13 @@ pub fn extract_archive(archive: &Path, staging: &Path) -> Result<DocMeta, Storag
             out.parent()
                 .ok_or_else(|| invalid("Ungültiger Archivpfad"))?,
         )?;
+        let budget = EXTRACT_ENTRY_LIMIT.min(EXTRACT_TOTAL_LIMIT.saturating_sub(total));
         let mut output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(out)?);
-        io::copy(&mut f, &mut output)?;
+        let copied = io::copy(&mut f.take(budget + 1), &mut output)?;
+        if copied > budget {
+            return Err(invalid("Das Archiv ist zu gross."));
+        }
+        total += copied;
         output.flush()?;
     }
     fs::write(staging.join("doc.json"), raw)?;

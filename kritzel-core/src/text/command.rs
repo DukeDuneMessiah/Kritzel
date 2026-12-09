@@ -265,17 +265,32 @@ pub fn apply_to_field(text: &crate::model::Text, cmd: TextCommand) -> crate::mod
     out
 }
 
+/// Strict check for an external web/mail link that may be handed to the OS browser or mail client:
+/// only `http://`, `https://`, or `mailto:`, with no whitespace or control characters (e.g. NUL, CR, LF).
+pub fn is_web_link(url: &str) -> bool {
+    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+}
+
 pub fn normalize_link(href: &str) -> Option<String> {
     let h = href.trim();
-    if h.is_empty() || h.chars().any(char::is_whitespace) {
+    if h.is_empty() || h.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
-    let lower = h.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
-    {
+    if is_web_link(h) {
         return Some(h.to_string());
     }
-    if lower.contains("://") || lower.starts_with("javascript:") || lower.starts_with("data:") {
+    let lower = h.to_ascii_lowercase();
+    if lower.contains("://")
+        || lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("file:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("\\\\")
+    {
         return None;
     }
     Some(format!("https://{h}"))
@@ -445,5 +460,16 @@ mod tests {
             Some("mailto:a@b.ch")
         );
         assert_eq!(normalize_link("ftp://x"), None);
+        assert_eq!(normalize_link("file:///etc/passwd"), None);
+        assert_eq!(normalize_link("file:C:/Windows/win.ini"), None);
+        assert_eq!(normalize_link("\\\\attacker\\share\\evil.exe"), None);
+        assert_eq!(normalize_link("https://example.com/\0evil"), None);
+        assert_eq!(normalize_link("https://example.com/\r\nX-Inject: 1"), None);
+        assert!(is_web_link("https://example.com/a?b=1"));
+        assert!(is_web_link("mailto:a@b.ch"));
+        assert!(!is_web_link("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_web_link("ms-msdt:/id"));
+        assert!(!is_web_link("https://example.com\0"));
+        assert!(!is_web_link("--evil-flag"));
     }
 }
