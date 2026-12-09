@@ -1901,6 +1901,8 @@ impl eframe::App for App {
             ed.snap_grid = self.cfg.settings.snap_grid;
             ed.snap_line_grid = self.cfg.settings.snap_line_grid;
             ed.hold_delay = self.cfg.settings.hold_delay;
+            ed.pen_wheel = self.cfg.settings.pen_wheel;
+            ed.pen_wheel_delay = self.cfg.settings.pen_wheel_delay;
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;

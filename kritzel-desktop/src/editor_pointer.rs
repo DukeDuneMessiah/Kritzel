@@ -106,6 +106,9 @@ pub(super) struct Pointer {
     pub pinch: Option<SelPinch>,
     /// Time of the last pen sample: if the hand rests while writing, that is not a hold.
     pub pen_at: Option<f64>,
+    /// Pen wheel: waiting for the dwell time, and the open wheel (`editor_pen_wheel.rs`).
+    pub wheel_arm: Option<super::pen_wheel::WheelArm>,
+    pub wheel: Option<super::pen_wheel::PenWheel>,
 }
 
 /// A side handle of the selection frame: (axis, handle, point on the opposite side).
@@ -729,7 +732,7 @@ impl Editor {
     }
 
     /// May a pen held still open the menu? Only while nothing else is running and the stroke is a dot.
-    fn pen_hold_allowed(&self) -> bool {
+    pub(super) fn pen_hold_allowed(&self) -> bool {
         let slop = (TAP_SLOP * 1.5 / self.zoom.max(0.01)) as f64;
         let still = self.live.as_ref().is_none_or(|p| {
             let (x0, y0) = (

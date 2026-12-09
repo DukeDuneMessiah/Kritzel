@@ -791,6 +791,8 @@ impl Split {
             ed.snap_grid = primary.snap_grid;
             ed.snap_line_grid = primary.snap_line_grid;
             ed.hold_delay = primary.hold_delay;
+            ed.pen_wheel = primary.pen_wheel;
+            ed.pen_wheel_delay = primary.pen_wheel_delay;
             ed.double_tip = primary.double_tip;
             ed.text_font = primary.text_font;
             ed.triple_tip = primary.triple_tip;

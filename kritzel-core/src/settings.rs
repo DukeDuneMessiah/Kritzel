@@ -225,6 +225,12 @@ pub struct Settings {
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
     #[serde(rename = "holdDelay")]
     pub hold_delay: u64,
+    /// Pen wheel: holding the pen still on one spot opens a ring of the favorite pens (extra field of the shared UI).
+    #[serde(rename = "penWheel")]
+    pub pen_wheel: bool,
+    /// Dwell time in ms before the pen wheel opens (500 to 1500, default 800).
+    #[serde(rename = "penWheelDelay")]
+    pub pen_wheel_delay: u64,
     /// Classic header bar: tools that only sit in the expanded part (keys from [`crate::toolbar::TOOLS`]).
     /// Everything else always sits in the bar as far as space allows. Extra field of the shared UI.
     #[serde(rename = "toolbarMore", skip_serializing_if = "Vec::is_empty")]
@@ -501,6 +507,8 @@ impl Default for Settings {
             snap_grid: 0.0,
             snap_line_grid: true,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
+            pen_wheel: false,
+            pen_wheel_delay: 800,
             toolbar_more: vec![],
             toolbar_order: vec![],
             custom_header_bar: None,

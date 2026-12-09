@@ -55,6 +55,9 @@ pub fn width_factor(pen: &str, pressure: f32) -> f32 {
         "BRUSH" => 0.05 + 1.9 * p.powf(1.1),
         "CALLIGRAPHY" => 1.4 + 0.4 * p,
         "CRAYON" => 1.0 + 0.8 * p,
+        // True ballpoint feel: fine crisp tip at light touch, subtle ballpoint pressure depth at firm press.
+        // Separate from "BALLPOINT" so existing notebooks stay completely unchanged.
+        "REAL_BALLPOINT" => 0.30 + 0.92 * p.powf(0.85),
         _ => 1.,
     }
 }

@@ -99,6 +99,7 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 | Topic | PC | New Android app | Code |
 |---|---|---|---|
 | Holding the pen still for a long time | With a writing pen it is a thick dot, no menu; right-click remains | Same: with a writing pen no hold menu (with lasso, text, hand a long hold opens the menu) | `editor_input.rs` (`begin_press_hold`) |
+| Pen wheel (setting "Stiftrad", off by default) | Resting the writing pen on one spot opens a ring of the favorite pens around the tip; slide and lift to choose, lift in the middle cancels | Same; segments are 48 dp and the ring is larger; the pen must report its position while hovering/dragging (tool type from the patched winit) | `editor_pen_wheel.rs` |
 | Favorites column | Dragging scrolls the list (mouse wheel too); reorder: first hold still for about 0.4 s, then drag away; holding longer opens the menu (edit …) | Same | `editor.rs` (`favorites`, `FAV_LIFT_S`) |
 | Image from the system clipboard | egui delivers images (`PasteImage`) | Via JNI: `ClipboardManager` → URI → `ContentResolver.openInputStream` (only entries with an image type, at most 40 MB) | `dialoge.rs` (`clipboard_image`), `editor_clipboard.rs` |
 | Icons of the pen bar, plus/arrow of the page sidebar | Larger (34 px or 26 px) | Same | `editor.rs` |

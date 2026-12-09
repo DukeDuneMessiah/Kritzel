@@ -1713,6 +1713,24 @@ fn render_section(
                     ),
                 );
             });
+            card(ui, "Stiftrad", th, result, |c| {
+                c.switch(
+                    &mut s.pen_wheel,
+                    "Stiftrad beim Halten",
+                    Some(
+                        "Den Stift auf einer Stelle ruhig halten: ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich um die Spitze. Zum gewünschten Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring. Der Haltepunkt bleibt dabei nicht auf der Seite.",
+                    ),
+                );
+                c.preview(Anim::PenWheel(s.pen_wheel));
+                if s.pen_wheel {
+                    c.choice(
+                        &mut s.pen_wheel_delay,
+                        &[(600, "Kurz"), (800, "Normal"), (1100, "Lang")],
+                        "Haltezeit des Stiftrads",
+                        Some("Wie lange der Stift ruhen muss. Mindestens etwas länger als die Haltezeit bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
+                    );
+                }
+            });
             // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
             card(ui, "Modi", th, result, |c| {
                 c.switch(

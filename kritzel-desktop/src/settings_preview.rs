@@ -49,6 +49,8 @@ pub(crate) enum Anim {
     /// Prediction in ms, `None` off.
     Prediction(Option<u32>),
     DrawHold(bool),
+    /// Pen wheel: rest the pen, a ring of pens opens, one is chosen.
+    PenWheel(bool),
     Math(bool),
     /// Lasso: 0 whole, 1 half, 2 touched.
     Lasso(u8),
@@ -910,6 +912,49 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
             } else {
                 line(rough, 2.6, ink);
                 "Aus: der Strich bleibt Handschrift"
+            }
+        }
+        Anim::PenWheel(on) => {
+            let c = area.center();
+            let ring = area.height() * 0.36;
+            pen_tip(p, c, th);
+            if !on {
+                "Aus: Stift ruhig halten tut nichts, ein Punkt entsteht"
+            } else if t < 0.35 {
+                let arc: Vec<Pos2> = (0..=24)
+                    .map(|i| {
+                        let s = -TAU / 4.0 + i as f32 / 24.0 * TAU * (t / 0.35);
+                        c + vec2(s.cos(), s.sin()) * 13.0
+                    })
+                    .collect();
+                line(arc, 2.5, th.acc);
+                "Stift ruhig halten …"
+            } else {
+                let k = smoothstep((t - 0.35) / 0.2);
+                let colors = [
+                    Color32::from_rgb(0x1e, 0x88, 0xe5),
+                    Color32::from_rgb(0xe5, 0x39, 0x35),
+                    Color32::from_rgb(0x43, 0xa0, 0x47),
+                    Color32::from_rgb(0xfb, 0x8c, 0x00),
+                    Color32::from_rgb(0x8e, 0x24, 0xaa),
+                    Color32::from_rgb(0x30, 0x30, 0x30),
+                ];
+                // The pen slides to the third pen at the end.
+                let chosen = if t > 0.7 { Some(2) } else { None };
+                for (i, color) in colors.iter().enumerate() {
+                    let a = TAU * i as f32 / colors.len() as f32 - TAU / 4.0;
+                    let at = c + vec2(a.cos(), a.sin()) * ring * k;
+                    let r = if chosen == Some(i) { 11.0 } else { 8.0 } * k;
+                    p.circle_filled(at, r, *color);
+                    if chosen == Some(i) {
+                        p.circle_stroke(at, r, Stroke::new(2.0, th.acc));
+                    }
+                }
+                if chosen.is_some() {
+                    "… zum Stift gleiten und abheben: er ist gewählt"
+                } else {
+                    "Ein Ring mit den Lieblingsstiften öffnet sich"
+                }
             }
         }
         Anim::Math(on) => {

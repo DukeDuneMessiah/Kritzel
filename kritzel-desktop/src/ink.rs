@@ -383,8 +383,9 @@ fn stroke_mesh_end(
             level,
             kritzel_core::ink_style::seed_of(p[0], p[1]),
         )?;
-        // Only the finished stroke knows the end (setting "Tintenpunkt am Ende", ink dot at the end).
-        Some(if end_dot && kritzel_core::ink_style::end_dot() {
+        // Only the finished stroke knows the end (fountain pen end dot checks `ink_style::end_dot()` itself;
+        // brush and true ballpoint always apply their lift-off taper on finished strokes).
+        Some(if end_dot {
             style.with_total(raw.len())
         } else {
             style

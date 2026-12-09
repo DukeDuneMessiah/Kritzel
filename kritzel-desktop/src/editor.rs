@@ -165,6 +165,8 @@ mod laser;
 mod math;
 #[path = "editor_page_templates.rs"]
 mod page_templates;
+#[path = "editor_pen_wheel.rs"]
+mod pen_wheel;
 #[path = "editor_presentation.rs"]
 mod presentation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -517,6 +519,8 @@ pub struct Editor {
     text_edit: Option<TextEdit>,
     text_tap: Option<TextTap>,
     shape_choice: ShapeChoice,
+    /// Repetitions of the next sine shape (1 to `shapes::SINE_MAX_PERIODS`).
+    sine_periods: u32,
     shape_pen: &'static str,
     shape_menu: bool,
     shape_draft: Option<ShapeDraft>,
@@ -533,6 +537,9 @@ pub struct Editor {
     hold_point: Option<(f64, f64)>,
     /// Hold time in ms before a resting stroke becomes a shape (setting "Haltezeit").
     pub hold_delay: u64,
+    /// Pen wheel on/off and its dwell time in ms (settings "Stiftrad", `editor_pen_wheel.rs`).
+    pub pen_wheel: bool,
+    pub pen_wheel_delay: u64,
     /// Progress ring while waiting for the hold: page position and progress 0..1.
     hold_ring: Option<(f64, f64, f32)>,
     /// Offer to turn the last held shape back into handwriting.
@@ -1065,6 +1072,7 @@ impl Editor {
             text_edit: None,
             text_tap: None,
             shape_choice: ShapeChoice::Rect,
+            sine_periods: kritzel_core::shapes::SINE_PERIODS,
             shape_pen: "BALLPOINT",
             shape_menu: false,
             shape_draft: None,
@@ -1076,6 +1084,8 @@ impl Editor {
             hold_scene: None,
             hold_point: None,
             hold_delay: kritzel_core::shape_hold::DEFAULT_HOLD_MS,
+            pen_wheel: false,
+            pen_wheel_delay: 800,
             hold_ring: None,
             keep_ink: None,
             hold_adjustment: None,
@@ -2264,7 +2274,7 @@ impl Editor {
         }
         if !matches!(
             self.extra_pen,
-            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON"
+            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON" | "REAL_BALLPOINT"
         ) {
             self.extra_pen = "PENCIL";
         }
@@ -2299,7 +2309,7 @@ impl Editor {
                 )
                 .on_hover_text(if menu {
                     crate::i18n::trs(format!(
-                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)"
+                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift, Kugelschreiber (echt))"
                     ))
                 } else {
                     label
@@ -2351,7 +2361,7 @@ impl Editor {
                             std::iter::once("PENCIL").chain(kritzel_core::pen_presets::EXTRA_KINDS)
                         {
                             let (row, hit) =
-                                ui.allocate_exact_size(vec2(210.0, 44.0), Sense::click());
+                                ui.allocate_exact_size(vec2(236.0, 44.0), Sense::click());
                             if kind == current {
                                 ui.painter()
                                     .rect_filled(row, CornerRadius::same(10), th.accc);
@@ -5154,6 +5164,8 @@ impl Editor {
 
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some());
         self.tick_press_hold(ui);
+        self.tick_pen_wheel(ui);
+        self.paint_pen_wheel(ui);
         // Only a real right-click: egui also counts every still hold on the touchscreen as a right-click, and thus
         // the resting hand while writing. Long holds are handled by `tick_press_hold` (pen only on a dot).
         if allow_start

@@ -68,6 +68,11 @@ impl Editor {
         for s in &pen.samples {
             if s.src == Source::Stift {
                 self.note_pen_sample(ui);
+                // An open pen wheel owns the pen until it is lifted.
+                if self.pen_wheel_sample(s) {
+                    newest = Some(Instant::now());
+                    continue;
+                }
             }
             if (pinching && s.src == Source::Touch)
                 || self
@@ -262,6 +267,9 @@ impl Editor {
             // (bug list 2026-11-12); the menu is then available via right-click/pen button or with another tool.
             if !eraser && !matches!(self.tool, Tool::Pen(_)) {
                 self.begin_press_hold(ui, Source::Stift, s.pos, x, y);
+            } else if !eraser {
+                // The writing pen rests: after the dwell time the pen wheel opens (setting "Stiftrad", off by default).
+                self.arm_pen_wheel(ui, s.pos);
             }
         } else if self.grip_source().is_some() {
             return false;
@@ -483,6 +491,7 @@ impl Editor {
 
     fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
         self.move_press_hold(s.pos);
+        self.move_pen_wheel_arm(s.pos);
         if self.move_comment_tool(x, y)
             || self.move_comment_drag(s, x, y)
             || self.frame_edit_move(x, y)
@@ -636,6 +645,7 @@ impl Editor {
     ) -> bool {
         use kritzel_core::tip_gestures::TapResult;
         self.pointer.hold = None;
+        self.pointer.wheel_arm = None;
         if self.finish_comment_drag(x, y) || self.frame_edit_up() {
             return false;
         }

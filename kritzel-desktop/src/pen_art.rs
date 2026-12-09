@@ -18,10 +18,11 @@ pub enum PenKind {
     Ballpoint,
     Pencil,
     Highlighter,
-    /// Additional pens (2026-11-16): brush, calligraphy nib, colored pencil.
+    /// Additional pens (2026-11-16): brush, calligraphy nib, colored pencil, true ballpoint.
     Brush,
     Calligraphy,
     Crayon,
+    RealBallpoint,
     /// Eraser; `strokes` shows the "whole stroke" mode as a wave on the pad.
     Eraser {
         strokes: bool,
@@ -37,6 +38,7 @@ impl PenKind {
             "BRUSH" => Self::Brush,
             "CALLIGRAPHY" => Self::Calligraphy,
             "CRAYON" => Self::Crayon,
+            "REAL_BALLPOINT" => Self::RealBallpoint,
             _ => Self::Fountain,
         }
     }
@@ -312,6 +314,17 @@ pub fn svg(kind: PenKind, color: &str, alpha: f32, width: f64, dark: bool) -> St
 <path d="M6-1H22V9H6Z" fill="{body}" stroke="{line}" stroke-width=".8"/>
 <path d="M7.3 16H20.7L17.6 27Q14 31 10.4 27Z" fill="{color}" fill-opacity="{op}" stroke="{line}" stroke-width=".9" stroke-linejoin="round"/>"##
         ),
+        // True ballpoint: slimmer barrel with twin grip lines, stepped metal cone, fine crisp ballpoint nib.
+        PenKind::RealBallpoint => {
+            let r = 0.95 + (w / 8.0).min(1.0) * 0.7;
+            format!(
+                r#"<path d="M7.2-12 7.4 10C7.6 12.6 8.3 15.2 9.4 18l2.7 6.8.7 3.6c.5 1.3 1.9 1.3 2.4 0l.7-3.6 2.7-6.8c1.1-2.8 1.8-5.4 2-8L20.8-12Z" fill="{body}" {stroke}/>
+<path d="M7.2-12 7.35 6.4H20.65L20.8-12Z" fill="{color}" fill-opacity="{op}" stroke="{line}" stroke-width="{sw}" stroke-linejoin="round"/>
+<path d="M7.5 10.5H20.5M7.9 13.5H20.1" fill="none" stroke="{line}" stroke-width=".75" stroke-opacity=".7"/>
+<path d="M9.4 18Q14 19.8 18.6 18" fill="none" stroke="{line}" stroke-width=".85"/>
+<circle cx="14" cy="29.0" r="{r}" fill="{color}" fill-opacity="{op}" stroke="{line}" stroke-width=".8"/>"#
+            )
+        }
         PenKind::Eraser { strokes } => {
             let wave = if strokes {
                 r##"<path d="M9.5 21.5c1.5-2 2.8-2 4 0s2.8 2 5 0" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round"/>"##
@@ -345,6 +358,7 @@ mod tests {
             PenKind::Brush,
             PenKind::Calligraphy,
             PenKind::Crayon,
+            PenKind::RealBallpoint,
             PenKind::Eraser { strokes: false },
             PenKind::Eraser { strokes: true },
         ] {

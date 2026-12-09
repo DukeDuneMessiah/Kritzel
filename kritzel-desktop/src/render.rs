@@ -1268,7 +1268,7 @@ pub fn opaque_marker(
             ink::marker_mesh_opaque(&s.p, s.c, s.w, zoom, to_screen, &[]).0,
         )),
         Element::Shape(s) => {
-            let mut mesh = match geom::paths_of(s) {
+            let mut mesh = match geom::visible_paths(s).or_else(|| geom::paths_of(s)) {
                 Some(paths) => ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen),
                 None => ink::marker_mesh(&geom::shape_outline(s), s.c, s.w, zoom, to_screen, &[]),
             };
@@ -1321,8 +1321,12 @@ pub fn element(
             let marker =
                 |pts: &[f64]| Shape::mesh(ink::marker_mesh(pts, s.c, s.w, zoom, to_screen, &[]));
             let mut v = Vec::new();
-            if let Some(paths) = geom::paths_of(s) {
-                return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
+            // Stretches taken away by the pixel eraser: the fill stays, the outline has gaps.
+            let cut = geom::visible_paths(s);
+            if cut.is_none() {
+                if let Some(paths) = geom::paths_of(s) {
+                    return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
+                }
             }
             let outline = geom::shape_outline(s);
             if let Some(f) = s.f {
@@ -1332,11 +1336,16 @@ pub fn element(
                     .iter()
                     .map(|q| to_screen(q[0] as f32, q[1] as f32))
                     .collect();
-                if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
+                if fills(&s.k) && pts.len() > 2 {
                     v.push(fill_star_shaped(&pts, ink::color(f, "")));
                 }
             }
-            v.push(marker(&outline));
+            v.push(match &cut {
+                Some(paths) => {
+                    Shape::mesh(ink::marker_paths_mesh(paths, s.c, s.w, zoom, to_screen))
+                }
+                None => marker(&outline),
+            });
             Shape::Vec(v)
         }
         // Fraction bar set by math mode: like a stroke of the chosen pen (pressure profile, pen shape).
@@ -1357,8 +1366,9 @@ pub fn element(
                 return math_glyph(&glyph, ink::color(s.c, &s.pen), to_screen);
             }
             let kind = ink::dash_kind(s.d);
-            if let Some(paths) = geom::paths_of(s) {
-                return Shape::Vec(
+            let cut = geom::visible_paths(s);
+            let drawn = |paths: Vec<Vec<[f64; 2]>>| {
+                Shape::Vec(
                     paths
                         .into_iter()
                         .flat_map(|path| {
@@ -1373,7 +1383,12 @@ pub fn element(
                             )
                         })
                         .collect(),
-                );
+                )
+            };
+            if cut.is_none() {
+                if let Some(paths) = geom::paths_of(s) {
+                    return drawn(paths);
+                }
             }
             let pts: Vec<Pos2> = geom::shape_outline(s)
                 .as_chunks::<3>()
@@ -1383,11 +1398,14 @@ pub fn element(
                 .collect();
             let mut v = Vec::new();
             if let Some(f) = s.f {
-                if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
+                if fills(&s.k) && pts.len() > 2 {
                     v.push(fill_star_shaped(&pts, ink::color(f, "")));
                 }
             }
-            v.extend(stroke_lines(pts, stroke, kind, s.w as f32, zoom));
+            match cut {
+                Some(paths) => v.push(drawn(paths)),
+                None => v.extend(stroke_lines(pts, stroke, kind, s.w as f32, zoom)),
+            }
             Shape::Vec(v)
         }
         Element::Text(t) if kritzel_core::text::TextFormat::read(t).is_formatted() => {
@@ -1844,6 +1862,11 @@ fn diagram_strokes(d: &kritzel_core::model::Diagram) -> Vec<kritzel_core::model:
     })
 }
 
+/// Shape kinds that take a fill color (convex or star-shaped outlines, drawn as a triangle fan).
+fn fills(kind: &str) -> bool {
+    matches!(kind, "RECT" | "ELLIPSE" | "DIAMOND" | "STAR" | "POLY")
+}
+
 /// Fill of a closed shape outline that every point sees from its center (rectangle, ellipse, diamond, star): a
 /// triangle fan from the center. A convex polygon fill would also cover the dents of a star (user report 2026-11-30).
 fn fill_star_shaped(pts: &[Pos2], color: Color32) -> Shape {
@@ -1866,6 +1889,126 @@ fn fill_star_shaped(pts: &[Pos2], color: Color32) -> Shape {
 mod fill_tests {
     use super::*;
     use egui::pos2;
+
+    /// All meshes (recursively) of a drawn element.
+    fn meshes(shape: &Shape, out: &mut Vec<egui::Mesh>) {
+        match shape {
+            Shape::Mesh(m) => out.push((**m).clone()),
+            Shape::Vec(v) => v.iter().for_each(|s| meshes(s, out)),
+            _ => {}
+        }
+    }
+
+    fn drawn(shape: &kritzel_core::model::Shape) -> Vec<egui::Mesh> {
+        let ctx = egui::Context::default();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let e = Element::Shape(shape.clone());
+        let to_screen = |x: f32, y: f32| pos2(x, y);
+        let mut out = Vec::new();
+        meshes(
+            &element(&e, 1.0, &to_screen, &painter, &Textures::default()),
+            &mut out,
+        );
+        out
+    }
+
+    fn filled(kind: &str, p: &[f64]) -> kritzel_core::model::Shape {
+        kritzel_core::model::Shape {
+            id: "s".into(),
+            k: kind.into(),
+            pen: "BALLPOINT".into(),
+            c: -16777216,
+            w: 2.0,
+            p: p.to_vec(),
+            d: None,
+            f: Some(-65536),
+            extra: Default::default(),
+        }
+    }
+
+    /// Whether a red fill triangle covers `q`.
+    fn fill_covers(meshes: &[egui::Mesh], q: Pos2) -> bool {
+        meshes.iter().any(|mesh| {
+            mesh.indices.chunks(3).any(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+                if a.color.r() < 200 || a.color.g() > 60 || a.color.a() == 0 {
+                    return false;
+                }
+                let s = |p: Pos2, q: Pos2, r: Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
+                let (d1, d2, d3) = (s(a.pos, b.pos, q), s(b.pos, c.pos, q), s(c.pos, a.pos, q));
+                !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+            })
+        })
+    }
+
+    /// User report 2026-12-09: a filled rectangle lost its fill when turned, and filled triangles (also the diode and
+    /// op-amp symbols) never showed theirs: only a few shape kinds were filled, not polygons.
+    #[test]
+    fn a_filled_triangle_and_a_turned_filled_rectangle_show_their_fill() {
+        let triangle = filled("POLY", &[50.0, 0.0, 100.0, 100.0, 0.0, 100.0]);
+        assert!(fill_covers(&drawn(&triangle), pos2(50.0, 70.0)));
+        assert!(!fill_covers(&drawn(&triangle), pos2(5.0, 10.0)));
+
+        let rect = Element::Shape(filled("RECT", &[0.0, 0.0, 100.0, 60.0]));
+        // Quarter turn around the center (50, 30).
+        let turned = kritzel_core::geom::map_element(
+            &rect,
+            |x, y| (50.0 - (y - 30.0), 30.0 + (x - 50.0)),
+            1.0,
+            true,
+        );
+        let Element::Shape(turned) = turned else {
+            panic!("shape")
+        };
+        assert_eq!(turned.k, "POLY");
+        assert!(fill_covers(&drawn(&turned), pos2(50.0, 30.0)));
+        assert!(fill_covers(&drawn(&turned), pos2(50.0, 70.0)));
+    }
+
+    #[test]
+    fn a_gap_in_the_outline_leaves_the_fill_alone() {
+        let mut rect = filled("RECT", &[0.0, 0.0, 100.0, 60.0]);
+        let whole = drawn(&rect);
+        rect.extra.insert(
+            kritzel_core::geom::CUT_KEY.into(),
+            serde_json::json!([[0.3, 0.4]]),
+        );
+        let cut = drawn(&rect);
+        assert!(fill_covers(&cut, pos2(50.0, 30.0)));
+        // Length of the drawn outline: the gap (10 % of it) is missing.
+        let outline = |shape: &kritzel_core::model::Shape| {
+            let ctx = egui::Context::default();
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            let e = Element::Shape(shape.clone());
+            let drawn = element(&e, 1.0, &|x, y| pos2(x, y), &painter, &Textures::default());
+            let mut total = 0.0;
+            let mut stack = vec![drawn];
+            while let Some(s) = stack.pop() {
+                match s {
+                    Shape::Vec(v) => stack.extend(v),
+                    Shape::Path(p) => {
+                        total += p
+                            .points
+                            .windows(2)
+                            .map(|w| (w[1] - w[0]).length())
+                            .sum::<f32>();
+                    }
+                    _ => {}
+                }
+            }
+            total
+        };
+        let (full, gapped) = (
+            outline(&{
+                let mut r = rect.clone();
+                r.extra.clear();
+                r
+            }),
+            outline(&rect),
+        );
+        assert!(gapped < full * 0.95, "{gapped} of {full}");
+        assert!(whole.len() <= cut.len() + 1);
+    }
 
     #[test]
     fn a_star_fill_leaves_the_dents_between_its_points_empty() {

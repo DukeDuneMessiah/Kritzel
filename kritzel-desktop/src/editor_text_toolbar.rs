@@ -587,8 +587,8 @@ pub(super) fn text_item(
             );
             menu(&resp, |ui| frame_menu(ui, d, th, palette, act));
         }
-        Item::TextComment => {
-            // Like "Kommentieren" on PDF text: the highlighted words, without a highlight the whole box.
+        // Like "Kommentieren" on PDF text: the highlighted words, without a highlight the whole box.
+        Item::TextComment
             if icon_button(
                 ui,
                 icons,
@@ -597,10 +597,9 @@ pub(super) fn text_item(
                 lk,
                 "Kommentieren: markierte Wörter, ohne Markierung das ganze Textfeld",
             )
-            .clicked()
-            {
-                act.comment = true;
-            }
+            .clicked() =>
+        {
+            act.comment = true;
         }
         _ => {}
     }
