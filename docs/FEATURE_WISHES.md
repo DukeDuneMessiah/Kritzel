@@ -480,3 +480,12 @@ Wish: synchronize all portable Kritzel settings and configuration (appearance/th
 Constraints to keep in mind when designing this later:
 - Keep credentials/tokens (`onedrive.json`, `nextcloud.json`) and strictly device-local settings (local file-system paths, OS-specific window/frame/GPU/pen-driver calibration, local sync snapshots) out of the synced file, or split `config.json` into a synced portable profile (`settings-sync.json`) and local machine state.
 - Reuse the existing OneDrive Graph / Nextcloud WebDAV provider abstraction (`onedrive_host::Conn`) and a field-wise or timestamped merge so two devices do not silently clobber each other's changes.
+
+## 2026-12-09: Interactive stroke-by-stroke merge UI for Nextcloud and OneDrive conflicts
+
+Wish: when a sync conflict occurs (Nextcloud direct sync, Nextcloud desktop client conflict copies, or OneDrive), let the user open a visual merge view directly inside the notebook instead of only choosing whole-file copies in the library.
+
+Planned design on top of the existing `.kritzel` v1 format (no v2 format migration needed):
+- Reuse stable per-element IDs and the existing element-level 3-way merge in `kritzel-core/src/merge.rs` (`base`, `ours`, `theirs`), plus a 2-way ID diff fallback when no local `base` snapshot is available (e.g. external Nextcloud Desktop client conflict files).
+- Highlight elements on the page by provenance: unchanged (normal), only in my version, only in the other version, or modified on both sides.
+- Let the user decide per stroke/element—and in bulk via lasso selection or a one-click "keep all additions from both"—whether to keep mine, keep theirs, keep both, or discard, then save the merged notebook and clean up the conflict copy.
