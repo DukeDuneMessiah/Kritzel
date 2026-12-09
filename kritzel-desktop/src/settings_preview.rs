@@ -1232,7 +1232,7 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
                 }
             }
             if one_note {
-                "OneNote-Blatt: oben links fest, wächst nach rechts und unten"
+                "Oben links fest: startet oben links, wächst nach rechts und unten"
             } else {
                 "Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte"
             }
@@ -1667,7 +1667,7 @@ mod tests {
                         &Theme::DARK,
                         &mut layout,
                         &[
-                            (true, "OneNote-Ansicht", Mock::OneNote),
+                            (true, "Ribbon-Ansicht", Mock::OneNote),
                             (false, "Klassisch", Mock::Classic),
                         ],
                     );

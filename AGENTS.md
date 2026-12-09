@@ -73,9 +73,9 @@ predictor, in the shared Rust core.
 **Device comparison:** Linux and Windows recordings go under `trainingsdaten/vergleich/{linux,windows}/` (local-only), workflow
 in the README there. They are not part of the training corpus.
 
-**Two views; a new installation starts in the classic view** (existing settings keep their view). The OneNote view: header bar with pill tabs and a ribbon with the sections Draw, Insert, Page,
+**Two views; a new installation starts in the Ribbon view** (existing settings keep their view). The Ribbon view: header bar with pill tabs and a ribbon with the sections Draw, Insert, Page,
 Learn (`notebook_tabs.rs`, `editor_ribbon.rs`), and the classic view with floating bars. Wire every feature into **both**
-views, in the OneNote view logically in the matching ribbon section. Show what is still missing there greyed out.
+views, in the Ribbon view logically in the matching ribbon section. Show what is still missing there greyed out.
 
 **Example notebooks:** new visible features get an example notebook under `claude/beispiele/` (with an entry in the README
 there and, where possible, a generator test), committed together with the feature.

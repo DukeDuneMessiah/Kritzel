@@ -1058,7 +1058,9 @@ noch keines	none yet
 Keine erreichbare Ablage gewählt.	No reachable storage chosen.
 Palette importieren	Import palette
 Zurück (Esc)	Back (Esc)
-OneNote: oben und links begrenzt, rechts und unten offen.	OneNote: bounded at the top and left, open to the right and bottom.
+Oben links fest	Pinned top-left
+Oben links fest: oben und links begrenzt, rechts und unten offen.	Pinned top-left: bounded at the top and left, open to the right and bottom.
+Endlosheft (oben links fest)	Endless notebook (pinned top-left)
 Neue Hefte als Endlosheft anlegen	Create new notebooks as endless notebooks
 Gilt für „Neues Heft“ in der Bibliothek.	Applies to “New notebook” in the library.
 Standard für Endlosflächen	Default for endless canvases
@@ -1070,8 +1072,8 @@ Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ we
 Wie das System	Like the system
 Hell	Light
 Dunkel	Dark
-OneNote-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	OneNote view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
-OneNote-Ansicht	OneNote view
+Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+Ribbon-Ansicht	Ribbon view
 Gleiche Grösse	Same size
 Vorschau der Hefte	Notebook previews
 Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch.	Same size: all cards equal, tall pages are cut off. Document format: the whole first page in its format, cards of different heights.
@@ -1958,7 +1960,7 @@ So schnell muss der zweite Druck folgen. Die Einzelaktion derselben Taste wartet
 Zum Ausprobieren eine Stifttaste zweimal drücken.	Press a pen button twice to try it.
 Scrollen: alle Seiten fortlaufend untereinander	Scroll: all pages one below the other
 Blättern: Seite für Seite wie in einem Heft	Flip: page by page like a notebook
-OneNote-Blatt: oben links fest, wächst nach rechts und unten	OneNote page: fixed at the top left, grows to the right and down
+Oben links fest: startet oben links, wächst nach rechts und unten	Pinned top-left: starts at the top left, grows to the right and down
 Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte	All directions: room on every side, zooming out around the middle
 Wächst: wer schnell radiert, nimmt mehr mit	Grows: erasing fast takes more along
 Aus: der Radierer bleibt immer gleich gross	Off: the eraser always stays the same size
