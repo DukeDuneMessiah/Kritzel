@@ -70,14 +70,15 @@ pub enum SymbolKind {
     Ballpoint,
     Pencil,
     Highlighter,
-    /// Further pens (2026-11-16), drawn in the style of the design: hair tuft, flat nib, thick lead.
+    /// Further pens (2026-11-16), drawn in the style of the design: hair tuft, flat nib, thick lead, fine ballpoint.
     Brush,
     Calligraphy,
     Crayon,
+    RealBallpoint,
 }
 
 impl SymbolKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Fountain,
         Self::Ballpoint,
         Self::Pencil,
@@ -85,6 +86,7 @@ impl SymbolKind {
         Self::Brush,
         Self::Calligraphy,
         Self::Crayon,
+        Self::RealBallpoint,
     ];
     pub fn from_pen(pen: &str) -> Self {
         match pen {
@@ -94,6 +96,7 @@ impl SymbolKind {
             "BRUSH" => Self::Brush,
             "CALLIGRAPHY" => Self::Calligraphy,
             "CRAYON" => Self::Crayon,
+            "REAL_BALLPOINT" => Self::RealBallpoint,
             _ => Self::Fountain,
         }
     }
@@ -106,6 +109,7 @@ impl SymbolKind {
             Self::Brush => "Pinsel",
             Self::Calligraphy => "Kalligrafiefeder",
             Self::Crayon => "Buntstift",
+            Self::RealBallpoint => "Kugelschreiber (echt)",
         }
     }
 }
@@ -179,6 +183,16 @@ pub fn symbol_svg(kind: SymbolKind, tip: [u8; 3], dark_ui: bool, small: bool) ->
              <path d=\"M26 17 L28 9 Q32 4 36 9 L38 17 Z\" fill=\"{tip}\" stroke=\"none\"/>\
              <path d=\"M21 30 L26 17 L38 17 L43 30 Z\" fill=\"none\"/>\
              <path d=\"M26 17 L28 9 Q32 4 36 9 L38 17 Z\" fill=\"none\"/></g>"
+        ),
+        // True ballpoint: slim barrel with grip rings, stepped metal cone, fine needle-like ball tip in pen color.
+        SymbolKind::RealBallpoint => format!(
+            "<g transform=\"rotate(-135 32 32)\">\
+             <rect x=\"24\" y=\"34\" width=\"16\" height=\"24\" rx=\"2\" fill=\"{body}\"/>\
+             <line x1=\"24\" y1=\"40\" x2=\"40\" y2=\"40\"/><line x1=\"24\" y1=\"45\" x2=\"40\" y2=\"45\"/>\
+             <path d=\"M24 34 L28.5 18 L35.5 18 L40 34 Z\" fill=\"{body}\"/>\
+             <path d=\"M28.5 18 L30.8 7.5 Q32 5 33.2 7.5 L35.5 18 Z\" fill=\"{tip}\" stroke=\"none\"/>\
+             <path d=\"M24 34 L28.5 18 L35.5 18 L40 34 Z\" fill=\"none\"/>\
+             <path d=\"M28.5 18 L30.8 7.5 Q32 5 33.2 7.5 L35.5 18 Z\" fill=\"none\"/></g>"
         ),
         // Highlighter (second zip): body with a shoulder and an obliquely cut chisel tip in the pen color.
         SymbolKind::Highlighter => format!(

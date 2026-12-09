@@ -26,7 +26,7 @@ const PEN_MORE: f32 = 22.0;
 const COLLAPSE_RIGHT: f32 = 900.0;
 const DUPLICATE_PEN: &str = "Diesen Stift gibt es schon im Set. Ändere Art, Farbe oder Dicke.";
 const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
-const KINDS: [(&str, &str); 7] = [
+const KINDS: [(&str, &str); 8] = [
     ("FOUNTAIN", "Füller"),
     ("BALLPOINT", "Kugelschreiber"),
     ("PENCIL", "Bleistift"),
@@ -34,6 +34,7 @@ const KINDS: [(&str, &str); 7] = [
     ("BRUSH", "Pinsel"),
     ("CALLIGRAPHY", "Kalligrafie"),
     ("CRAYON", "Buntstift"),
+    ("REAL_BALLPOINT", "Kuli (echt)"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -2178,11 +2179,22 @@ impl Editor {
                                 0.3 + 0.9 * ((t * 8.4).cos() * 0.6 + 0.64).abs().min(1.0)
                             }
                             "CRAYON" => 1.5,
+                            // Subtle pressure depth, crisp tapered ends, and occasional light micro-skips.
+                            "REAL_BALLPOINT" => {
+                                let taper = ((t * 7.0).min(1.0) * ((1.0 - t) * 7.0).min(1.0))
+                                    .max(0.3);
+                                (0.45 + 0.65 * (t * 4.5).sin().abs()) * taper
+                            }
                             _ => 1.0,
+                        };
+                        let seg_color = if d.kind == "REAL_BALLPOINT" && (i == 19 || i == 37) {
+                            color.gamma_multiply(0.2)
+                        } else {
+                            color
                         };
                         let w = (d.width as f32 * pressure).clamp(0.6, 22.0);
                         ui.painter()
-                            .line_segment([seg[0], seg[1]], Stroke::new(w, color));
+                            .line_segment([seg[0], seg[1]], Stroke::new(w, seg_color));
                     }
                     if let Some(message) = &props.message {
                         ui.label(

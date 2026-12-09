@@ -27,7 +27,7 @@ Speichern im Hintergrund abgebrochen.	Saving in the background was cancelled.
 Zurück	Back
 Endlosfläche	Endless canvas
 Seite {} von {}	Page {} of {}
-{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)	{} (tap again: brush, calligraphy nib, colored pencil)
+{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift, Kugelschreiber (echt))	{} (tap again: brush, calligraphy nib, colored pencil, true ballpoint)
 Farbe und Dicke	Color and width
 Endlosblatt – Ansicht und Inhalt	Endless page – view and content
 Seiten: Scrollen (zu Blättern wechseln)	Pages: scrolling (switch to flipping)
@@ -320,6 +320,8 @@ Die PDF ist schreibgeschützt. Oben in der PDF auf „Bearbeiten“ tippen, um d
 Pinsel	Brush
 Kalligrafie	Calligraphy
 Buntstift	Colored pencil
+Kuli (echt)	True ballpen
+Kugelschreiber (echt)	True ballpoint
 Zeichnen	Draw
 Seite	Page
 Lernen	Study
@@ -2215,6 +2217,7 @@ Dick	Thick
 Klein	Small
 Gross	Large
 Kuli	Ballpoint
+Echt-Kuli	Ballpen
 Feder	Nib
 Fensterrahmen	Window frame
 Eigene Leiste	Own bar

@@ -8,8 +8,9 @@ use super::*;
 use kritzel_core::tool_bar::{self, PenSlot};
 
 /// Pen kinds in the pen row (the marker has its own header button).
-const ROW_PENS: [&str; 6] = [
+const ROW_PENS: [&str; 7] = [
     "BALLPOINT",
+    "REAL_BALLPOINT",
     "FOUNTAIN",
     "PENCIL",
     "BRUSH",
@@ -2054,6 +2055,7 @@ fn advanced_icon(p: &egui::Painter, th: &Theme, r: Rect, open: bool, hovered: bo
 fn short_pen_name(kind: &str) -> &'static str {
     match kind {
         "BALLPOINT" => "Kuli",
+        "REAL_BALLPOINT" => "Echt-Kuli",
         "FOUNTAIN" => "Füller",
         "PENCIL" => "Bleistift",
         "BRUSH" => "Pinsel",

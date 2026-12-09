@@ -2274,7 +2274,7 @@ impl Editor {
         }
         if !matches!(
             self.extra_pen,
-            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON"
+            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON" | "REAL_BALLPOINT"
         ) {
             self.extra_pen = "PENCIL";
         }
@@ -2309,7 +2309,7 @@ impl Editor {
                 )
                 .on_hover_text(if menu {
                     crate::i18n::trs(format!(
-                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)"
+                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift, Kugelschreiber (echt))"
                     ))
                 } else {
                     label
@@ -2361,7 +2361,7 @@ impl Editor {
                             std::iter::once("PENCIL").chain(kritzel_core::pen_presets::EXTRA_KINDS)
                         {
                             let (row, hit) =
-                                ui.allocate_exact_size(vec2(210.0, 44.0), Sense::click());
+                                ui.allocate_exact_size(vec2(236.0, 44.0), Sense::click());
                             if kind == current {
                                 ui.painter()
                                     .rect_filled(row, CornerRadius::same(10), th.accc);
