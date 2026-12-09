@@ -129,3 +129,10 @@ impl MonitorHandleExtWayland for MonitorHandle {
         self.inner.native_identifier()
     }
 }
+
+/// KRITZEL_PATCH: registers the active `zwp_tablet_tool_v2::down` serial so `Window::drag_window`
+/// and `Window::drag_resize_window` work with a stylus on Wayland compositors (e.g. KWin).
+#[cfg(wayland_platform)]
+pub fn set_tablet_down_serial(serial: Option<u32>) {
+    crate::platform_impl::wayland::set_tablet_down_serial(serial);
+}

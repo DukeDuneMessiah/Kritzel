@@ -3149,11 +3149,11 @@ impl Editor {
         let tablet = cfg!(target_os = "android");
         let star = ui
             .interact(set, ui.scope_id().with("preset_set"), Sense::click())
-            .on_hover_text(if tablet {
+            .on_hover_text(crate::i18n::t(if tablet {
                 "Nächstes Stift-Set (lange drücken: alle Sets)"
             } else {
                 "Stift-Sets (Rechtsklick: nächstes Set)"
-            });
+            }));
         let (primary, secondary) = (star.clicked(), star.secondary_clicked());
         if (tablet && primary) || (!tablet && secondary) {
             self.switch_preset_set(self.preset_set + 1);
@@ -3311,9 +3311,14 @@ impl Editor {
                 if response.clicked() {
                     selected = Some(preset.clone());
                 }
+                let kind = ribbon::KINDS
+                    .iter()
+                    .find(|(k, _)| *k == preset.kind)
+                    .map_or(preset.kind.as_str(), |(_, l)| l);
                 let response = response.on_hover_text(crate::i18n::trs(format!(
                     "{} · {} pt · ziehen: umordnen",
-                    preset.kind, preset.width
+                    kind,
+                    fmt_w(preset.width)
                 )));
                 egui::Popup::context_menu(&response).app_menu().show(|ui| {
                     if ui.button(crate::i18n::t("Bearbeiten …")).clicked() {
@@ -3337,11 +3342,11 @@ impl Editor {
                     if ui
                         .add_enabled(
                             index > 0,
-                            egui::Button::new(if horizontal {
+                            egui::Button::new(crate::i18n::t(if horizontal {
                                 "Nach links"
                             } else {
                                 "Nach oben"
-                            }),
+                            })),
                         )
                         .clicked()
                     {
@@ -3351,11 +3356,11 @@ impl Editor {
                     if ui
                         .add_enabled(
                             index + 1 < self.presets.len(),
-                            egui::Button::new(if horizontal {
+                            egui::Button::new(crate::i18n::t(if horizontal {
                                 "Nach rechts"
                             } else {
                                 "Nach unten"
-                            }),
+                            })),
                         )
                         .clicked()
                     {
@@ -4438,7 +4443,10 @@ impl Editor {
                     );
                     ui.selectable_value(&mut self.eraser_pixel, true, crate::i18n::t("Pixel"));
                 });
-                ui.add(egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0).text("Grösse"));
+                ui.add(
+                    egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
+                        .text(crate::i18n::t("Grösse")),
+                );
             });
             self.width_menu = open;
             return;

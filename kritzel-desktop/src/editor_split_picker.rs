@@ -312,11 +312,11 @@ impl Picker {
                 if shown.is_empty() {
                     ui.add_space(24.0);
                     ui.label(
-                        egui::RichText::new(if docs.is_empty() {
+                        egui::RichText::new(crate::i18n::t(if docs.is_empty() {
                             "In dieser Ablage gibt es kein weiteres Heft."
                         } else {
                             "Kein Heft passt zur Suche."
-                        })
+                        }))
                         .color(th.muted),
                     );
                 }
@@ -500,11 +500,11 @@ impl Picker {
                 if items.is_empty() {
                     ui.add_space(24.0);
                     ui.label(
-                        egui::RichText::new(if self.items.is_empty() {
+                        egui::RichText::new(crate::i18n::t(if self.items.is_empty() {
                             "Hier liegen keine PDFs, Hefte oder Ordner."
                         } else {
                             "Nichts passt zur Suche."
-                        })
+                        }))
                         .color(th.muted),
                     );
                 }

@@ -366,7 +366,7 @@ impl Editor {
         let mut size = self.width().clamp(8.0, 64.0);
         ui.spacing_mut().slider_width = 180.0;
         let changed = ui
-            .add(egui::Slider::new(&mut size, 8.0..=64.0).text("Grösse"))
+            .add(egui::Slider::new(&mut size, 8.0..=64.0).text(crate::i18n::t("Grösse")))
             .changed();
         if color != old_color {
             self.text_color = color;

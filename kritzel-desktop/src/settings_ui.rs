@@ -2472,8 +2472,12 @@ fn palette_section(
             |ui| {
                 choose = ui
                     .add(
-                        egui::Button::new(if selected { "Gewählt" } else { "Verwenden" })
-                            .selected(selected),
+                        egui::Button::new(crate::i18n::t(if selected {
+                            "Gewählt"
+                        } else {
+                            "Verwenden"
+                        }))
+                        .selected(selected),
                     )
                     .clicked();
             },
@@ -2602,12 +2606,14 @@ impl App {
                     let text = String::from_utf8_lossy(&file.bytes);
                     match self.cfg.settings.import_looks(&text) {
                         Ok(report) => {
-                            let mut message = format!("{} Stifte übernommen.", report.added);
+                            let mut message =
+                                crate::i18n::trs(format!("{} Stifte übernommen.", report.added));
                             if report.skipped > 0 {
-                                message.push_str(&format!(
-                                    " {} übersprungen (schon vorhanden oder das Set ist voll).",
+                                message.push(' ');
+                                message.push_str(&crate::i18n::trs(format!(
+                                    "{} übersprungen (schon vorhanden oder das Set ist voll).",
                                     report.skipped
-                                ));
+                                )));
                             }
                             if let Err(error) = self.cfg.save() {
                                 message = error;
@@ -2676,20 +2682,24 @@ impl App {
                         Ok(report) => {
                             self.settings_palette.slot = report.slot;
                             self.settings_palette.name = None;
-                            let mut message = format!(
+                            let mut message = crate::i18n::trs(format!(
                                 "Palette „{}“ mit {} Farben übernommen.",
                                 report.name, report.colors
-                            );
+                            ));
                             if report.dropped > 0 {
-                                message.push_str(&format!(
-                                    " {} doppelte oder überzählige Farben weggelassen (höchstens {}).",
+                                message.push(' ');
+                                message.push_str(&crate::i18n::trs(format!(
+                                    "{} doppelte oder überzählige Farben weggelassen (höchstens {}).",
                                     report.dropped,
                                     kritzel_core::palette::MAX_COLORS
-                                ));
+                                )));
                             }
                             if report.skipped > 0 {
-                                message
-                                    .push_str(&format!(" {} Zeilen nicht lesbar.", report.skipped));
+                                message.push(' ');
+                                message.push_str(&crate::i18n::trs(format!(
+                                    "{} Zeilen nicht lesbar.",
+                                    report.skipped
+                                )));
                             }
                             if let Err(error) = self.cfg.save() {
                                 message = error;

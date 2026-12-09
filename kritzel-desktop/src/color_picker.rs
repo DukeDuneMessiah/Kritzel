@@ -142,9 +142,13 @@ impl ColorPicker {
                 self.hex = hex(self.color());
             }
             ui.label(
-                egui::RichText::new(if valid { "" } else { "ungültig" })
-                    .font(font(12.0, W::Medium))
-                    .color(Color32::from_rgb(0xE5, 0x38, 0x4D)),
+                egui::RichText::new(if valid {
+                    ""
+                } else {
+                    crate::i18n::t("ungültig")
+                })
+                .font(font(12.0, W::Medium))
+                .color(Color32::from_rgb(0xE5, 0x38, 0x4D)),
             );
         });
         self.color() != before

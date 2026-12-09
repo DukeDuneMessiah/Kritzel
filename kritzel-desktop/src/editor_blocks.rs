@@ -584,11 +584,11 @@ impl Editor {
             }
             if gallery.shown().is_empty() {
                 ui.label(
-                    egui::RichText::new(if gallery.filter == BlockFilter::NoCategory {
+                    egui::RichText::new(crate::i18n::t(if gallery.filter == BlockFilter::NoCategory {
                         "Alle Bausteine haben eine Kategorie."
                     } else {
                         "Diese Kategorie ist leer. Weise Bausteine zu: lange auf einen Baustein drücken, dann „Kategorie …“."
-                    })
+                    }))
                     .color(th.muted),
                 );
             }

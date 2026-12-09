@@ -849,6 +849,13 @@ impl App {
         if response.clicked() {
             act = Some(ClassicTabAction::Library);
         }
+        let empty_left = x + PLUS_W;
+        if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) && empty_left < rect.right() {
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(empty_left, rect.top()),
+                rect.max,
+            ));
+        }
         egui::Popup::context_menu(&background)
             .app_menu()
             .show(|ui| {

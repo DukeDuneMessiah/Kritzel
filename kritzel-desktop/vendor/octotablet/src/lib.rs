@@ -58,6 +58,22 @@ pub fn set_cursor_surface(surface: usize, hotspot: (i32, i32)) {
 }
 
 pub(crate) static CURSOR_SURFACE: std::sync::Mutex<(usize, (i32, i32))> = std::sync::Mutex::new((0, (0, 0)));
+
+/// Kritzel: latest active Wayland `zwp_tablet_tool_v2::down` serial (`0` = not down).
+/// Used by `winit::Window::drag_window` so dragging the custom title bar works with a stylus on Wayland/KWin.
+pub(crate) static WAYLAND_DOWN_SERIAL: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Returns the active Wayland tablet-tool down serial while the pen is touching the surface.
+pub fn wayland_down_serial() -> Option<u32> {
+    let raw = WAYLAND_DOWN_SERIAL.load(std::sync::atomic::Ordering::Acquire);
+    (raw & 1 != 0).then_some((raw >> 1) as u32)
+}
+
+pub(crate) fn set_wayland_down_serial(serial: Option<u32>) {
+    let raw = serial.map_or(0, |s| (u64::from(s) << 1) | 1);
+    WAYLAND_DOWN_SERIAL.store(raw, std::sync::atomic::Ordering::Release);
+}
 use events::Events;
 
 /// A trait that every object is.

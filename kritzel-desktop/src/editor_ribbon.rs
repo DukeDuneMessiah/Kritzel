@@ -26,7 +26,7 @@ const PEN_MORE: f32 = 22.0;
 const COLLAPSE_RIGHT: f32 = 900.0;
 const DUPLICATE_PEN: &str = "Diesen Stift gibt es schon im Set. Ändere Art, Farbe oder Dicke.";
 const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
-const KINDS: [(&str, &str); 8] = [
+pub(super) const KINDS: [(&str, &str); 8] = [
     ("FOUNTAIN", "Füller"),
     ("BALLPOINT", "Kugelschreiber"),
     ("PENCIL", "Bleistift"),
@@ -1441,15 +1441,15 @@ impl Editor {
         let kind = KINDS
             .iter()
             .find(|(k, _)| *k == preset.kind)
-            .map_or(preset.kind.as_str(), |(_, l)| l);
+            .map_or(preset.kind.as_str(), |(_, l)| crate::i18n::t(l));
         let name = kritzel_core::pen_presets::preset_name(preset)
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map_or(String::new(), |n| format!("{n}: "));
-        format!(
+        crate::i18n::trs(format!(
             "{name}{kind} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
             fmt_w(preset.width)
-        )
+        ))
     }
 
     fn active_preset(&self) -> Option<usize> {
@@ -1674,11 +1674,11 @@ impl Editor {
                 ui.scope_id().with("ribbon_pen_add"),
                 if full { Sense::hover() } else { Sense::click() },
             )
-            .on_hover_text(if full {
+            .on_hover_text(crate::i18n::t(if full {
                 "Dieses Set ist voll (16 Stifte)."
             } else {
                 "Neuer Stift"
-            });
+            }));
         if resp.hovered() && !full {
             ui.painter().rect_filled(
                 plus,
@@ -1741,11 +1741,11 @@ impl Editor {
         let pill = Rect::from_min_size(pos2(x, cy - 15.0), vec2(self.pill_width(ui), 30.0));
         let resp = ui
             .interact(pill, ui.scope_id().with("ribbon_pill"), Sense::click())
-            .on_hover_text(match self.tool {
+            .on_hover_text(crate::i18n::t(match self.tool {
                 Tool::Eraser => "Radierer: Modus und Grösse",
                 Tool::Text => "Schrift und Grösse",
                 _ => "Farbe und Dicke des aktiven Stifts",
-            });
+            }));
         ui.painter().rect_filled(
             pill,
             CornerRadius::same(9),

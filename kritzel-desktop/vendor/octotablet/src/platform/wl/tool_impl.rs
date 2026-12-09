@@ -130,6 +130,7 @@ impl Dispatch<wl_tablet::zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for TabletStat
                 }
             }
             Event::Removed => {
+                crate::set_wayland_down_serial(None);
                 this.destroy_tool(tool.id());
                 this.events.push(raw_events::Event::Tool {
                     tool: tool.id(),
@@ -142,12 +143,15 @@ impl Dispatch<wl_tablet::zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for TabletStat
                     Some(FrameState::In(tablet.id()));
             }
             Event::ProximityOut { .. } => {
+                crate::set_wayland_down_serial(None);
                 this.frame_in_progress(tool.id()).state_transition = Some(FrameState::Out);
             }
-            Event::Down { .. } => {
+            Event::Down { serial } => {
+                crate::set_wayland_down_serial(Some(serial));
                 this.frame_in_progress(tool.id()).state_transition = Some(FrameState::Down);
             }
             Event::Up { .. } => {
+                crate::set_wayland_down_serial(None);
                 this.frame_in_progress(tool.id()).state_transition = Some(FrameState::Up);
             }
             #[allow(clippy::cast_possible_truncation)]

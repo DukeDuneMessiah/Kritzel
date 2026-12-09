@@ -41,6 +41,8 @@ winit = { version = "0.30", default-features = false, features = ["android-nativ
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 octotablet = "0.1"
 raw-window-handle = "0.6"
+# Patched fork (kritzel-desktop/vendor/winit): Wayland stylus drag serial and Windows caption hit-test.
+winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
 kritzel-core = { version = "0.1.0", path = "../kritzel-core", features = ["pdf", "onenote", "test-data"] }

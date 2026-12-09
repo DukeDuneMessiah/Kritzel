@@ -135,9 +135,13 @@ fn wait_while_editing(hooks: &Hooks) {
     }
 }
 
-fn local_path(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/')
-        .fold(root.to_path_buf(), |p, part| p.join(part))
+fn local_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    if !kritzel_core::backup::safe_path(rel) {
+        return Err("Ungültiger Pfad aus der Cloud".into());
+    }
+    Ok(rel
+        .split('/')
+        .fold(root.to_path_buf(), |p, part| p.join(part)))
 }
 
 fn dav_path(remote: &RemoteFolder, rel: &str) -> String {
@@ -252,7 +256,10 @@ fn scan_remote(
         };
         for child in children {
             let name = child.item.name.clone();
-            if plan_rules::ignored(&name) {
+            if plan_rules::ignored(&name)
+                || !kritzel_core::backup::safe_path(&name)
+                || name.contains('/')
+            {
                 continue;
             }
             let path = if rel.is_empty() {
@@ -395,7 +402,12 @@ pub fn sync(
             continue;
         }
         (hooks.progress)(index, total, &rel);
-        let local = local_path(&root, &rel);
+        let Ok(local) = local_path(&root, &rel) else {
+            report
+                .failed
+                .push(format!("{rel}: Ungültiger Pfad aus der Cloud"));
+            continue;
+        };
         let dav = dav_path(remote, &rel);
         let r = remote_files.get(&rel);
         let result: Result<(), String> = (|| {
@@ -510,7 +522,7 @@ pub fn sync(
                 }
                 Step::DeleteLocal(_) => {
                     // Do not delete permanently: put it in `.geloescht/` (never synced).
-                    let target = local_path(&root.join(DELETED_DIR), &rel);
+                    let target = local_path(&root.join(DELETED_DIR), &rel)?;
                     if let Some(dir) = target.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                     }
@@ -742,5 +754,30 @@ mod tests {
         let text = report.summary("E2").unwrap();
         assert!(text.contains("2 geladen") && text.contains("Konflikt"));
         assert!(report.changed_local());
+    }
+
+    #[test]
+    fn local_path_blocks_traversal_and_unsafe_cloud_paths() {
+        let root = Path::new("/tmp/kritzel-root");
+        assert_eq!(
+            local_path(root, "00_Kritzel/a.kritzel").unwrap(),
+            root.join("00_Kritzel").join("a.kritzel")
+        );
+        for bad in [
+            "",
+            "..",
+            "../secret.txt",
+            "a/../../etc/passwd",
+            "/etc/passwd",
+            "C:\\Windows\\win.ini",
+            "a\\b",
+            "a:b",
+            "a/./b",
+        ] {
+            assert!(
+                local_path(root, bad).is_err(),
+                "local_path must reject {bad:?}"
+            );
+        }
     }
 }

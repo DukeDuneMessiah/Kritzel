@@ -205,12 +205,13 @@ fn parse(source: &'static str) -> Catalog {
             continue;
         };
         let (de, to) = (unescape(de), unescape(to));
-        if to.is_empty() || de == to {
+        let is_template = de.contains("{}");
+        if to.is_empty() || (de == to && !is_template) {
             continue;
         }
         if let Some(key) = de.strip_prefix(PLURAL) {
             plurals.insert(key, to.split('|').collect());
-        } else if de.contains("{}") {
+        } else if is_template {
             let (de_parts, _) = split(de);
             let (parts, order) = split(to);
             templates.push(Template {
@@ -287,6 +288,9 @@ fn fill(t: &Template, text: &str, lang: Lang) -> Option<String> {
             let value = values.get(n).copied().unwrap_or("");
             out.push_str(exact(lang, value).unwrap_or(value));
         }
+    }
+    if out == text && t.de == t.parts {
+        return None;
     }
     Some(out)
 }
@@ -427,6 +431,15 @@ mod tests {
         assert!(!has("Unbekannter Text bleibt"));
         assert_eq!(from_setting("de"), Lang::DE);
         assert_eq!(from_setting("en"), Lang::EN);
+        assert_eq!(
+            translate(Lang::EN, "Seitentaste 1 · Doppelklick").as_deref(),
+            Some("Side button 1 · Double click")
+        );
+        assert_eq!(
+            translate(Lang::EN, "Foo · Bar"),
+            None,
+            "identity template must not match untranslatable text"
+        );
         assert_eq!(Lang::by_code("en_GB.UTF-8"), Some(Lang::EN));
         assert_eq!(Lang::by_code("de-CH"), Some(Lang::DE));
         assert_eq!(Lang::by_code("xx"), None);

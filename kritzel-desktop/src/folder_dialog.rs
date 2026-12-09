@@ -186,7 +186,7 @@ impl App {
                             10.0,
                             rgb(folders::shade(base, step)),
                         );
-                        if resp.on_hover_text(*name).clicked() {
+                        if resp.on_hover_text(crate::i18n::tx(name)).clicked() {
                             dialog.accent = Some(step as i64);
                         }
                     }

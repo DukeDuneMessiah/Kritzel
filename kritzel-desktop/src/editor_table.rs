@@ -402,7 +402,7 @@ impl Editor {
                 ui.add_enabled_ui(
                     !edit.changed || edit.table.sheet() != Some(&current),
                     |ui| {
-                        egui::ComboBox::from_label("Tabellenblatt")
+                        egui::ComboBox::from_label(crate::i18n::t("Tabellenblatt"))
                             .selected_text(&current)
                             .show_ui(ui, |ui| {
                                 for name in edit.table.sheets() {
@@ -531,7 +531,10 @@ impl Editor {
                         if ui.button(crate::i18n::t("Neu laden")).clicked() {
                             choice = Some(Choice::Reload);
                         }
-                        ui.colored_label(th.err, "Die Datei wurde inzwischen geändert.");
+                        ui.colored_label(
+                            th.err,
+                            crate::i18n::t("Die Datei wurde inzwischen geändert."),
+                        );
                     } else {
                         let save = egui::Button::new(
                             egui::RichText::new(crate::i18n::t("Speichern")).color(th.onacc),

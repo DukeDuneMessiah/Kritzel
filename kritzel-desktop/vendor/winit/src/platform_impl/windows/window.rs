@@ -510,12 +510,12 @@ impl Window {
             };
             let points = POINTS { x: points.x as i16, y: points.y as i16 };
 
+            let lparam = ((points.y as u16 as isize) << 16) | (points.x as u16 as isize);
+
             // ReleaseCapture needs to execute on the main thread
             unsafe { ReleaseCapture() };
 
-            unsafe {
-                PostMessageW(window, WM_NCLBUTTONDOWN, wparam, &points as *const _ as LPARAM)
-            };
+            unsafe { PostMessageW(window, WM_NCLBUTTONDOWN, wparam, lparam) };
         });
     }
 

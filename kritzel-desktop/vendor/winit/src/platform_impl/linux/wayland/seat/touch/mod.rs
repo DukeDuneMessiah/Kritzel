@@ -21,12 +21,13 @@ impl TouchHandler for WinitState {
         _: &Connection,
         _: &QueueHandle<Self>,
         touch: &WlTouch,
-        _: u32,
+        serial: u32,
         _: u32,
         surface: WlSurface,
         id: i32,
         position: (f64, f64),
     ) {
+        crate::platform_impl::wayland::window::state::set_touch_down_serial(Some(serial));
         let window_id = wayland::make_wid(&surface);
         let scale_factor = match self.windows.get_mut().get(&window_id) {
             Some(window) => window.lock().unwrap().scale_factor(),
@@ -81,6 +82,9 @@ impl TouchHandler for WinitState {
             Some(touch_point) => touch_point,
             None => return,
         };
+        if seat_state.touch_map.is_empty() {
+            crate::platform_impl::wayland::window::state::set_touch_down_serial(None);
+        }
 
         let window_id = wayland::make_wid(&touch_point.surface);
         let scale_factor = match self.windows.get_mut().get(&window_id) {
@@ -156,6 +160,7 @@ impl TouchHandler for WinitState {
             },
         };
 
+        crate::platform_impl::wayland::window::state::set_touch_down_serial(None);
         for (id, touch_point) in seat_state.touch_map.drain() {
             let window_id = wayland::make_wid(&touch_point.surface);
             let scale_factor = match self.windows.get_mut().get(&window_id) {
