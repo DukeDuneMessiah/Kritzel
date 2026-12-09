@@ -137,11 +137,13 @@ impl App {
             palette: std::mem::take(&mut self.settings_palette),
         };
         let mut actions = PageResult::default();
+        let custom_frame = crate::title_bar::shown(ctx, &self.cfg.settings);
+        let full_rect = ctx.content_rect();
         egui::Window::new(crate::i18n::t("Einstellungen"))
             .id(egui::Id::unique("settings_page"))
             .title_bar(false)
             .resizable(false)
-            .fixed_rect(ctx.content_rect())
+            .fixed_rect(full_rect)
             .frame(
                 egui::Frame::NONE
                     .fill(th.bg)
@@ -150,8 +152,12 @@ impl App {
             .show(ctx, |ui| {
                 // The page fills the whole screen (otherwise the window adapted to the narrower content and let
                 // the library show through on the right).
-                let full = ctx.content_rect().size();
+                let full = full_rect.size();
                 ui.set_min_size(vec2(full.x - 48.0, full.y - 36.0));
+                if custom_frame {
+                    // Replace the underlying app title bar's caption rects with the settings header's drag area.
+                    crate::title_bar::begin_frame();
+                }
                 actions = render_page(
                     ui,
                     &mut self.cfg.settings,
@@ -159,6 +165,7 @@ impl App {
                     &info,
                     th,
                     &mut self.icons,
+                    custom_frame.then_some(full_rect),
                 );
             });
         self.settings_section = state.section;
@@ -240,15 +247,18 @@ fn render_page(
     info: &Info,
     th: &Theme,
     icons: &mut Icons,
+    custom_frame: Option<Rect>,
 ) -> PageResult {
     let mut result = PageResult::default();
     // The caller may be horizontal: the page and every card set their direction themselves.
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = vec2(10., 10.);
         ui.spacing_mut().interact_size.y = 32.;
-        // Header: back and title
-        ui.horizontal(|ui| {
+        // Header: back, title, and (with Kritzel's own window frame) drag strip + window buttons.
+        let mut back_rect = Rect::NOTHING;
+        let header = ui.horizontal(|ui| {
             let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
+            back_rect = rect;
             if back.hovered() {
                 ui.painter().rect_filled(rect, 10., th.hover());
             }
@@ -258,6 +268,26 @@ fn render_page(
             }
             ui.label(egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)));
         });
+        if let Some(full) = custom_frame {
+            // Paint the native-style window buttons flush at the top right and turn the empty top strip into a
+            // draggable title bar for mouse, touch, and stylus.
+            let bar_h =
+                crate::notebook_tabs::HEAD_HEIGHT.max(header.response.rect.bottom() - full.top());
+            let top_bar = Rect::from_min_size(
+                full.min,
+                vec2(full.width(), crate::notebook_tabs::HEAD_HEIGHT),
+            );
+            let cap_left = crate::title_bar::caption_buttons(ui, top_bar, th);
+            // Strip to the right of the back button down to the header bottom, plus the top margin above it.
+            let drag_right = Rect::from_min_max(
+                pos2(back_rect.right() + 4.0, full.top()),
+                pos2(cap_left, full.top() + bar_h),
+            );
+            if drag_right.width() > 0.0 && drag_right.height() > 0.0 {
+                crate::title_bar::drag_area(ui, drag_right);
+                crate::title_bar::add_caption_rect(drag_right);
+            }
+        }
         ui.add_space(6.);
         let wide = ui.available_width() >= 860.;
         if !wide {
@@ -2950,7 +2980,15 @@ mod tests {
                             .fill(th.bg)
                             .inner_margin(egui::Margin::symmetric(24, 18))
                             .show(ui, |ui| {
-                                render_page(ui, &mut settings, &mut state, &info, &th, &mut icons);
+                                render_page(
+                                    ui,
+                                    &mut settings,
+                                    &mut state,
+                                    &info,
+                                    &th,
+                                    &mut icons,
+                                    None,
+                                );
                             });
                     }));
                 }
@@ -3035,7 +3073,15 @@ mod tests {
                         .fill(th.bg)
                         .inner_margin(egui::Margin::symmetric(24, 18))
                         .show(ui, |ui| {
-                            render_page(ui, &mut settings, &mut state, &info, &th, &mut icons);
+                            render_page(
+                                ui,
+                                &mut settings,
+                                &mut state,
+                                &info,
+                                &th,
+                                &mut icons,
+                                None,
+                            );
                         });
                 }));
             }
@@ -3116,7 +3162,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    render_page(ui, settings, state, &info, &th, &mut icons);
+                    render_page(ui, settings, state, &info, &th, &mut icons, None);
                 },
             );
             output.textures_delta.clear();
@@ -3229,6 +3275,7 @@ mod tests {
                                 &info,
                                 &Theme::LIGHT,
                                 &mut crate::icons::Icons::default(),
+                                None,
                             );
                         });
                     },
@@ -3250,5 +3297,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dragging_settings_header_moves_window_with_custom_frame() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        let mut settings = Settings::default();
+        let mut state = PageState {
+            section: 0,
+            learn: false,
+            palette: PaletteUi::default(),
+        };
+        let info = Info {
+            root: String::new(),
+            crash_log: None,
+            backend: String::new(),
+            last_signal: String::new(),
+            press_gap: None,
+            browser: false,
+            error: None,
+            view: None,
+        };
+        let mut icons = crate::icons::Icons::default();
+        let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::title_bar::begin_frame();
+                    let _ = render_page(
+                        ui,
+                        &mut settings,
+                        &mut state,
+                        &info,
+                        &Theme::LIGHT,
+                        &mut icons,
+                        Some(screen),
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+        // Warm up layout.
+        run(vec![]);
+        // Dragging the empty top strip of Settings starts moving the window.
+        let p0 = pos2(450.0, 22.0);
+        let p1 = pos2(462.0, 22.0);
+        let mut cmds = run(vec![
+            egui::Event::PointerMoved(p0),
+            egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        cmds.extend(run(vec![egui::Event::PointerMoved(p1)]));
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, egui::ViewportCommand::StartDrag)),
+            "dragging settings header must emit StartDrag, got {cmds:?}"
+        );
     }
 }
