@@ -82,7 +82,6 @@ pub(super) enum Cmd {
     Stylus,
     Image,
     PdfPages,
-    PdfClip,
     Snip,
     ScreenClip,
     PdfSelect,
@@ -91,8 +90,6 @@ pub(super) enum Cmd {
     Blocks,
     Table,
     Diagram,
-    Link,
-    Clipboard,
     Format,
     Paper,
     AddPage,
@@ -117,14 +114,11 @@ pub(super) enum Cmd {
     RevealAll,
     HideAll,
     TaskSolution,
-    StudyPdf,
 }
 
 pub(super) struct Info {
     pub icon: &'static str,
     pub label: &'static str,
-    /// What is still missing; `Some` shows the command grayed out.
-    pub planned: Option<&'static str>,
     /// With a label in a wide window.
     pub labeled: bool,
     /// Opens a menu instead of acting immediately.
@@ -133,106 +127,70 @@ pub(super) struct Info {
 
 impl Cmd {
     pub(super) fn info(self) -> Info {
-        let (icon, label, planned, labeled, menu) = match self {
-            Self::Undo => ("r_undo", "Rückgängig", None, false, false),
-            Self::Redo => ("r_redo", "Wiederholen", None, false, false),
-            Self::Hand => ("r_hand", "Handwerkzeug", None, false, false),
-            Self::Lasso => ("r_lasso", "Lasso", None, false, false),
-            Self::Laser => ("r_laser", "Laserpointer", None, true, false),
-            Self::Text => ("r_text", "Text", None, false, false),
-            Self::Search => ("r_search", "Im Heft suchen", None, false, false),
-            Self::Split => ("r_split", "Zweites Heft daneben", None, false, true),
-            Self::Full => ("r_full", "Vollansicht", None, false, false),
-            Self::Share => ("r_share", "Teilen und exportieren", None, false, false),
-            Self::Settings => ("r_gear", "Einstellungen", None, false, false),
-            Self::Shapes => ("r_shapes", "Formen", None, true, true),
-            Self::Ruler => ("r_ruler", "Lineal", None, false, false),
-            Self::Hold => ("r_hold", "Form beim Halten", None, false, false),
-            Self::Math => ("r_math", "Mathe-Modus", None, false, false),
-            Self::Schematic => ("r_circuit", "Schaltplan-Modus", None, false, false),
-            Self::Snap => ("r_snap", "Einrasten (Magnet)", None, false, false),
-            Self::LineGrid => ("r_linegrid", "Raster auf Linien", None, false, false),
-            Self::Stylus => ("r_touch", "Nur der Stift zeichnet", None, false, false),
-            Self::Image => ("r_image", "Bild", None, true, false),
-            Self::PdfPages => ("r_pdf", "PDF-Seiten", None, true, false),
-            Self::PdfClip => ("r_pdfclip", "PDF-Ausschnitt", None, true, false),
-            Self::Snip => ("r_snip", "Rahmen kopieren", None, true, false),
+        let (icon, label, labeled, menu) = match self {
+            Self::Undo => ("r_undo", "Rückgängig", false, false),
+            Self::Redo => ("r_redo", "Wiederholen", false, false),
+            Self::Hand => ("r_hand", "Handwerkzeug", false, false),
+            Self::Lasso => ("r_lasso", "Lasso", false, false),
+            Self::Laser => ("r_laser", "Laserpointer", true, false),
+            Self::Text => ("r_text", "Text", false, false),
+            Self::Search => ("r_search", "Im Heft suchen", false, false),
+            Self::Split => ("r_split", "Zweites Heft daneben", false, true),
+            Self::Full => ("r_full", "Vollansicht", false, false),
+            Self::Share => ("r_share", "Teilen und exportieren", false, false),
+            Self::Settings => ("r_gear", "Einstellungen", false, false),
+            Self::Shapes => ("r_shapes", "Formen", true, true),
+            Self::Ruler => ("r_ruler", "Lineal", false, false),
+            Self::Hold => ("r_hold", "Form beim Halten", false, false),
+            Self::Math => ("r_math", "Mathe-Modus", false, false),
+            Self::Schematic => ("r_circuit", "Schaltplan-Modus", false, false),
+            Self::Snap => ("r_snap", "Einrasten (Magnet)", false, false),
+            Self::LineGrid => ("r_linegrid", "Raster auf Linien", false, false),
+            Self::Stylus => ("r_touch", "Nur der Stift zeichnet", false, false),
+            Self::Image => ("r_image", "Bild", true, false),
+            Self::PdfPages => ("r_pdf", "PDF-Seiten", true, false),
+            Self::Snip => ("r_snip", "Ausschnitt", true, false),
             // Icon only (the label is long), the name in the tooltip.
             Self::ScreenClip => (
                 "r_screenclip",
                 "Bildschirmausschnitt aus anderem Programm",
-                None,
                 false,
                 false,
             ),
-            Self::PdfSelect => ("m_ibeam", "Text markieren", None, true, false),
-            Self::Comment => (
-                "r_comment",
-                "Kommentar",
-                Some("Eine Stelle antippen oder über PDF-Text oder einen Bereich ziehen"),
-                true,
-                false,
-            ),
-            Self::CommentList => (
-                "r_comment",
-                "Alle Kommentare",
-                Some("Übersicht aller Kommentare des Hefts, nach offen, erledigt und Farbe"),
-                true,
-                false,
-            ),
-            Self::Blocks => ("r_block", "Baustein", None, true, false),
-            Self::Table => ("r_table", "Tabelle", None, true, true),
-            Self::Diagram => ("r_diagram", "Diagramm", None, true, false),
-            Self::Link => (
-                "r_link",
-                "Link",
-                Some("Link als eigenes Objekt, im Textfeld gibt es Links schon"),
-                true,
-                false,
-            ),
-            Self::Clipboard => (
-                "r_paste",
-                "Zwischenablage",
-                Some("Bilder und Text aus anderen Programmen einfügen (F13)"),
-                true,
-                false,
-            ),
-            Self::Format => ("r_format", "Format", None, true, true),
-            Self::Paper => ("r_palette", "Papierfarbe", None, true, true),
-            Self::AddPage => ("r_addpage", "Neue Seite", None, true, false),
-            Self::CommentPage => ("r_comment", "Kommentarseite", None, true, true),
-            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", None, false, false),
-            Self::DupPage => ("r_dup", "Seite duplizieren", None, false, false),
-            Self::DelPage => ("r_del", "Seite löschen", None, false, false),
-            Self::PageUp => ("r_up", "Seite nach oben", None, false, false),
-            Self::PageDown => ("r_down", "Seite nach unten", None, false, false),
-            Self::Overview => ("r_grid", "Seitenübersicht", None, false, false),
-            Self::Sidebar => ("r_side", "Seitenleiste", None, false, false),
-            Self::ViewMode => ("r_flip", "Blättern oder Scrollen", None, false, false),
-            Self::Fit => ("r_fit", "Seite einpassen", None, false, false),
-            Self::Comments => ("r_eye", "Kommentare anzeigen", None, false, false),
-            Self::Origin => ("r_home", "Zum Ursprung", None, true, false),
-            Self::ShowAll => ("r_content", "Inhalt anzeigen", None, true, false),
-            Self::EndlessMode => ("r_endless", "Endlos-Modus", None, true, true),
-            Self::OutFrame => ("r_print", "Ausgaberahmen", None, true, false),
-            Self::Cover => ("r_tape", "Abdecken", None, true, false),
-            Self::StudyMode => ("r_study", "Lernmodus", None, true, false),
-            Self::RevealPage => ("r_eye", "Seite aufdecken", None, true, false),
-            Self::RevealAll => ("r_eye", "Heft aufdecken", None, true, false),
-            Self::HideAll => ("r_tape", "Alles zudecken", None, true, false),
-            Self::TaskSolution => ("r_task", "Aufgabe einfügen", None, true, false),
-            Self::StudyPdf => (
-                "r_pdf",
-                "PDF mit Abdeckungen",
-                Some("PDF-Ausgabe mit Abdeckungen"),
-                true,
-                false,
-            ),
+            Self::PdfSelect => ("m_ibeam", "Text markieren", true, false),
+            Self::Comment => ("r_comment", "Kommentar", true, false),
+            Self::CommentList => ("r_comment", "Alle Kommentare", true, false),
+            Self::Blocks => ("r_block", "Baustein", true, false),
+            Self::Table => ("r_table", "Tabelle", true, true),
+            Self::Diagram => ("r_diagram", "Diagramm", true, false),
+            Self::Format => ("r_format", "Endlosblatt", true, true),
+            Self::Paper => ("r_palette", "Papierfarbe", true, true),
+            Self::AddPage => ("r_addpage", "Neue Seite", true, false),
+            Self::CommentPage => ("r_comment", "Kommentarseite", true, true),
+            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", false, false),
+            Self::DupPage => ("r_dup", "Seite duplizieren", false, false),
+            Self::DelPage => ("r_del", "Seite löschen", false, false),
+            Self::PageUp => ("r_up", "Seite nach oben", false, false),
+            Self::PageDown => ("r_down", "Seite nach unten", false, false),
+            Self::Overview => ("r_grid", "Seitenübersicht", false, false),
+            Self::Sidebar => ("r_side", "Seitenleiste", false, false),
+            Self::ViewMode => ("r_flip", "Blättern oder Scrollen", false, false),
+            Self::Fit => ("r_fit", "Seite einpassen", false, false),
+            Self::Comments => ("r_eye", "Kommentare anzeigen", false, false),
+            Self::Origin => ("r_home", "Zum Ursprung", true, false),
+            Self::ShowAll => ("r_content", "Inhalt anzeigen", true, false),
+            Self::EndlessMode => ("r_endless", "Endlos-Modus", true, true),
+            Self::OutFrame => ("r_print", "Ausgaberahmen", true, false),
+            Self::Cover => ("r_tape", "Abdecken", true, false),
+            Self::StudyMode => ("r_study", "Lernmodus", true, false),
+            Self::RevealPage => ("r_eye", "Seite aufdecken", true, false),
+            Self::RevealAll => ("r_eye", "Heft aufdecken", true, false),
+            Self::HideAll => ("r_tape", "Alles zudecken", true, false),
+            Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
         };
         Info {
             icon,
             label,
-            planned,
             labeled,
             menu,
         }
@@ -375,9 +333,9 @@ impl Editor {
                 cmds(&[Hold, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
-                cmds(&[Image, PdfPages, PdfClip, Snip, ScreenClip, PdfSelect]),
+                cmds(&[Image, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
-                cmds(&[Table, Diagram, Link, Clipboard]),
+                cmds(&[Table, Diagram]),
             ],
             Ribbon::Page if a.is_endless_page() => vec![
                 vec![Item::Background, Item::Cmd(Paper)],
@@ -385,31 +343,39 @@ impl Editor {
                 cmds(&[Comments]),
             ],
             Ribbon::Page => {
+                let mut paper = vec![Item::Background, Item::Cmd(Paper)];
+                if a.can_convert_to_endless() {
+                    paper.push(Item::Cmd(Format));
+                }
+                let mut pages = vec![AddPage, PageFromTemplate];
+                if a.can_add_comment_page() {
+                    pages.push(CommentPage);
+                }
+                pages.extend([DupPage, DelPage, PageUp, PageDown]);
                 let mut view = Vec::new();
                 if a.scroll_possible() {
                     view.push(ViewMode);
                 }
                 view.extend([Fit, Comments]);
-                vec![
-                    vec![Item::Background, Item::Cmd(Paper), Item::Cmd(Format)],
-                    cmds(&[
-                        AddPage,
-                        PageFromTemplate,
-                        CommentPage,
-                        DupPage,
-                        DelPage,
-                        PageUp,
-                        PageDown,
-                    ]),
-                    cmds(&[Overview, Sidebar]),
-                    cmds(&view),
-                ]
+                let mut groups = vec![paper, cmds(&pages)];
+                if a.has_page_navigation() {
+                    groups.push(cmds(&[Overview, Sidebar]));
+                }
+                groups.push(cmds(&view));
+                groups
             }
-            Ribbon::Study => vec![
-                cmds(&[Cover, StudyMode]),
-                cmds(&[RevealPage, RevealAll, HideAll]),
-                cmds(&[TaskSolution, StudyPdf]),
-            ],
+            Ribbon::Study => {
+                let mut groups = vec![cmds(&[Cover, StudyMode])];
+                if a.study.state.active {
+                    if a.is_endless_page() || a.file.meta.pages.len() <= 1 {
+                        groups.push(cmds(&[RevealAll, HideAll]));
+                    } else {
+                        groups.push(cmds(&[RevealPage, RevealAll, HideAll]));
+                    }
+                }
+                groups.push(cmds(&[TaskSolution]));
+                groups
+            }
         }
     }
 
@@ -418,7 +384,6 @@ impl Editor {
         match cmd {
             Cmd::Undo => a.can_undo(),
             Cmd::Redo => a.can_redo(),
-            Cmd::PdfClip => a.has_pdf_text_source(),
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
             Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
@@ -430,6 +395,31 @@ impl Editor {
             Cmd::RevealPage | Cmd::RevealAll | Cmd::HideAll => a.study.state.active,
             _ => true,
         }
+    }
+
+    /// Clear explanation shown in the hover tooltip whenever a command is currently disabled.
+    fn cmd_disabled_reason(&self, cmd: Cmd) -> Option<&'static str> {
+        if self.cmd_enabled(cmd) {
+            return None;
+        }
+        Some(match cmd {
+            Cmd::Undo => "Nichts zum Rückgängig machen.",
+            Cmd::Redo => "Nichts zum Wiederholen.",
+            Cmd::PdfSelect => "Nur verfügbar, wenn auf dieser Seite eine PDF liegt.",
+            Cmd::PdfPages => "In diesem Heft können keine PDF-Seiten eingefügt werden.",
+            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => {
+                "Nur auf Papierseiten verfügbar, nicht im Endlosheft."
+            }
+            Cmd::CommentPage => {
+                "Kommentarseiten sind nur neben einer Papier- oder PDF-Seite möglich."
+            }
+            Cmd::DelPage => "Die letzte Seite eines Hefts bleibt bestehen.",
+            Cmd::PageUp => "Dies ist bereits die erste Seite.",
+            Cmd::PageDown => "Dies ist bereits die letzte Seite.",
+            Cmd::Overview | Cmd::Sidebar => "Nur in Heften mit mehreren Papierseiten verfügbar.",
+            Cmd::RevealPage | Cmd::RevealAll | Cmd::HideAll => "Zuerst den Lernmodus einschalten.",
+            _ => return None,
+        })
     }
 
     /// Table: create a new one as Excel or CSV, or link an existing file.
@@ -485,13 +475,6 @@ impl Editor {
 
     /// Executes a command. Menu commands open their menu separately.
     fn run_cmd(&mut self, cmd: Cmd, ctx: &egui::Context) -> Option<EdAction> {
-        let info = cmd.info();
-        if let Some(note) = info.planned {
-            return Some(EdAction::Toast(format!(
-                "{}: kommt noch. {note}.",
-                info.label
-            )));
-        }
         let result: Result<Option<EdAction>, String> = match cmd {
             Cmd::Undo => {
                 self.active_mut().do_undo();
@@ -546,7 +529,6 @@ impl Editor {
             Cmd::Image => self.active_mut().pick_image(ctx).map(|()| None),
             Cmd::Table => self.active_mut().pick_table(ctx).map(|()| None),
             Cmd::PdfPages => self.active_mut().pick_pdf(ctx).map(|()| None),
-            Cmd::PdfClip => self.begin_pdf_clip().map(|()| None),
             Cmd::Snip => {
                 use super::quick_clip::ClipMode;
                 let next = if self.clip_mode == ClipMode::Off {
@@ -708,11 +690,11 @@ impl Editor {
         let mut act = None;
         let open = self.split.editor.is_some();
         if ui
-            .button(if open {
+            .button(crate::i18n::t(if open {
                 "Zweites Heft wechseln oder schliessen"
             } else {
                 "Zweites Heft daneben öffnen"
-            })
+            }))
             .clicked()
         {
             act = Some(EdAction::Split);
@@ -725,21 +707,8 @@ impl Editor {
         act
     }
 
-    fn format_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
+    fn format_items(&mut self, ui: &mut Ui, _th: &Theme) -> Option<EdAction> {
         let mut act = None;
-        for name in ["A4 hoch", "A4 quer", "A5 hoch", "A5 quer"] {
-            ui.add_enabled(
-                false,
-                egui::Button::new(
-                    egui::RichText::new(crate::i18n::trs(format!("{name} · kommt")))
-                        .color(th.muted),
-                ),
-            )
-            .on_disabled_hover_text(crate::i18n::t(
-                "Seitenformat je Seite umstellen kommt noch (F14).",
-            ));
-        }
-        ui.separator();
         let can = self.active().can_convert_to_endless();
         if ui
             .add_enabled(
@@ -842,7 +811,10 @@ impl Editor {
         let mut act = None;
         for tpl in kritzel_core::page_template::TEMPLATES {
             if ui
-                .selectable_label(current == tpl, kritzel_core::page_template::label(tpl))
+                .selectable_label(
+                    current == tpl,
+                    crate::i18n::tx(kritzel_core::page_template::label(tpl)),
+                )
                 .clicked()
             {
                 if let Err(error) = self.switch_template(tpl) {
@@ -853,7 +825,10 @@ impl Editor {
         }
         ui.separator();
         let other = !kritzel_core::page_template::TEMPLATES.contains(&current.as_str());
-        if ui.selectable_label(other, MORE_BACKGROUNDS).clicked() {
+        if ui
+            .selectable_label(other, crate::i18n::t(MORE_BACKGROUNDS))
+            .clicked()
+        {
             act = self.open_more_backgrounds().or(act);
             ui.close();
         }
@@ -995,13 +970,33 @@ impl Editor {
         let info = cmd.info();
         let enabled = self.cmd_enabled(cmd);
         let pressed = self.cmd_pressed(cmd);
-        let tip = match info.planned {
-            Some(note) => format!("{}: kommt noch. {note}.", info.label),
-            None if cmd == Cmd::Full && self.full_view => "Vollansicht beenden (Esc)".into(),
-            None if cmd == Cmd::Full => {
-                "Vollansicht: nur die Seite, die Stifte schweben oben".into()
+        let tip = if let Some(reason) = self.cmd_disabled_reason(cmd) {
+            format!(
+                "{} — {}",
+                crate::i18n::tx(info.label),
+                crate::i18n::t(reason)
+            )
+        } else if cmd == Cmd::Full && self.full_view {
+            crate::i18n::t("Vollansicht beenden (Esc)").into()
+        } else if cmd == Cmd::Full {
+            crate::i18n::t("Vollansicht: nur die Seite, die Stifte schweben oben").into()
+        } else if cmd == Cmd::Snip {
+            if self.active().has_pdf_text_source() {
+                crate::i18n::t(
+                    "Ausschnitt: Rahmen über PDF oder Notizen ziehen (Rechtsklick: PDF-Vorschau)",
+                )
+                .into()
+            } else {
+                crate::i18n::t("Ausschnitt: Rahmen über PDF oder Notizen ziehen — kopiert automatisch den passenden Inhalt").into()
             }
-            None => info.label.to_string(),
+        } else if cmd == Cmd::Comment {
+            crate::i18n::t("Kommentar: Stelle antippen oder über Text bzw. Bereich ziehen").into()
+        } else if cmd == Cmd::CommentList {
+            crate::i18n::t("Alle Kommentare des Hefts anzeigen").into()
+        } else if cmd == Cmd::PdfSelect {
+            crate::i18n::t("Text markieren: PDF-Text mit Stift oder Maus auswählen").into()
+        } else {
+            crate::i18n::tx(info.label)
         };
         let sense = if enabled {
             Sense::click()
@@ -1010,7 +1005,7 @@ impl Editor {
         };
         let resp = ui
             .interact(rect, ui.scope_id().with(("ribbon", cmd)), sense)
-            .on_hover_text(crate::i18n::tx(&tip));
+            .on_hover_text(tip);
         let p = ui.painter();
         if enabled && pressed {
             p.rect(
@@ -1025,8 +1020,6 @@ impl Editor {
         }
         let fg = if !enabled {
             th.ink.gamma_multiply(0.38)
-        } else if info.planned.is_some() {
-            th.muted.gamma_multiply(0.7)
         } else {
             th.ink
         };
@@ -1066,9 +1059,6 @@ impl Editor {
                 "r_chev",
                 fg.gamma_multiply(0.8),
             );
-        }
-        if info.planned.is_some() {
-            p.circle_filled(rect.right_top() + vec2(-6.0, 6.0), 2.5, th.acc);
         }
         resp
     }
@@ -1167,6 +1157,25 @@ impl Editor {
                 egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| self.table_items(ui));
+            }
+            // Unified smart clip: click starts frame clip (auto-detects PDF vs notes); right-click offers PDF preview dialog when a PDF is present.
+            Cmd::Snip => {
+                if resp.clicked() {
+                    act = self.run_cmd(cmd, ui.ctx());
+                }
+                if self.active().has_pdf_text_source() {
+                    egui::Popup::context_menu(&resp).app_menu().show(|ui| {
+                        if ui
+                            .button(crate::i18n::t("PDF-Ausschnitt (Vorschau) …"))
+                            .clicked()
+                        {
+                            if let Err(error) = self.begin_pdf_clip() {
+                                act = Some(EdAction::Toast(error));
+                            }
+                            ui.close();
+                        }
+                    });
+                }
             }
             // Math: tapping switches it on, a long press (right-click) opens the choice of functions.
             Cmd::Math => {
@@ -1354,7 +1363,7 @@ impl Editor {
             p.text(
                 pos2(sheet.right() + 6.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                MORE_BACKGROUNDS,
+                crate::i18n::t(MORE_BACKGROUNDS),
                 font(12.0, W::Medium),
                 fg,
             );
@@ -2719,20 +2728,16 @@ impl Editor {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| self.table_items(ui));
             }
             _ => {
-                let text = match info.planned {
-                    Some(_) => {
-                        egui::RichText::new(crate::i18n::trs(format!("{} · kommt", info.label)))
-                            .color(th.muted)
-                    }
-                    None if self.cmd_pressed(cmd) => {
-                        egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
-                    }
-                    None => egui::RichText::new(crate::i18n::tx(info.label)),
+                let text = if self.cmd_pressed(cmd) {
+                    egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
+                } else {
+                    egui::RichText::new(crate::i18n::tx(info.label))
                 };
-                if ui
-                    .add_enabled(self.cmd_enabled(cmd), egui::Button::new(text))
-                    .clicked()
-                {
+                let mut btn = ui.add_enabled(self.cmd_enabled(cmd), egui::Button::new(text));
+                if let Some(reason) = self.cmd_disabled_reason(cmd) {
+                    btn = btn.on_disabled_hover_text(crate::i18n::t(reason));
+                }
+                if btn.clicked() {
                     act = self.run_cmd(cmd, ui.ctx());
                     ui.close();
                 }
@@ -3014,18 +3019,48 @@ mod tests {
     }
 
     #[test]
-    fn planned_commands_only_explain_what_is_missing() {
+    fn ribbon_hides_coming_soon_stubs_unlocks_comments_and_explains_disabled_commands() {
         let (mut ed, _) = onenote_editor();
         let ctx = egui::Context::default();
-        let before = ed.file.clone();
-        for cmd in [Cmd::Link, Cmd::Clipboard, Cmd::StudyPdf] {
-            match ed.run_cmd(cmd, &ctx) {
-                Some(EdAction::Toast(text)) => assert!(text.contains("kommt noch"), "{text}"),
-                _ => panic!("{cmd:?} ohne Hinweis"),
-            }
-        }
-        assert_eq!(ed.file, before);
-        assert!(!ed.dirty && ed.undo.is_empty());
+
+        // Comments and comment list are real working commands (no "coming soon" toast).
+        assert!(!ed.comment_tool);
+        assert!(ed.run_cmd(Cmd::Comment, &ctx).is_none());
+        assert!(ed.comment_tool);
+        assert!(ed.comment_list.is_none());
+        assert!(ed.run_cmd(Cmd::CommentList, &ctx).is_none());
+        assert!(ed.comment_list.is_some());
+
+        // Study ribbon hides reveal/hide buttons while study mode is off, and shows them once active.
+        ed.ribbon = Ribbon::Study;
+        let study_off: Vec<Cmd> = ed
+            .ribbon_groups()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| match i {
+                Item::Cmd(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert!(study_off.contains(&Cmd::Cover) && study_off.contains(&Cmd::StudyMode));
+        assert!(!study_off.contains(&Cmd::RevealPage) && !study_off.contains(&Cmd::HideAll));
+        ed.set_study_mode(true);
+        let study_on: Vec<Cmd> = ed
+            .ribbon_groups()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| match i {
+                Item::Cmd(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert!(study_on.contains(&Cmd::RevealAll) && study_on.contains(&Cmd::HideAll));
+
+        // Disabled commands always explain why they are currently unavailable.
+        assert!(!ed.cmd_enabled(Cmd::PdfSelect));
+        assert!(ed.cmd_disabled_reason(Cmd::PdfSelect).is_some());
+        assert!(!ed.cmd_enabled(Cmd::Undo));
+        assert!(ed.cmd_disabled_reason(Cmd::Undo).is_some());
     }
 
     #[test]
@@ -3459,15 +3494,14 @@ mod tests {
             Stylus,
             Image,
             PdfPages,
-            PdfClip,
             Snip,
             ScreenClip,
+            PdfSelect,
             Comment,
+            CommentList,
             Blocks,
             Table,
             Diagram,
-            Link,
-            Clipboard,
             Format,
             Paper,
             AddPage,
@@ -3492,11 +3526,12 @@ mod tests {
             RevealAll,
             HideAll,
             TaskSolution,
-            StudyPdf,
         ] {
             let info = cmd.info();
-            assert!(crate::icons_local::svg(info.icon).is_some(), "{cmd:?}");
-            assert!(info.planned.is_none_or(|n| n.len() > 10), "{cmd:?}");
+            assert!(
+                crate::icons_local::svg(info.icon).is_some() || info.icon == "m_ibeam",
+                "{cmd:?}"
+            );
         }
     }
 }
