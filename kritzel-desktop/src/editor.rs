@@ -327,8 +327,12 @@ pub enum EdAction {
     SchematicMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
     Snap(bool),
-    /// "Raster auf Linien" (line ends on other lines keep to the grid) from the modes or the ribbon.
-    LineGrid(bool),
+    /// Part of the magnet: "Winkel (45°)" from the modes or the ribbon.
+    SnapAngle(bool),
+    /// Part of the magnet: "Objekte" (points, edges, guide lines) from the modes or the ribbon.
+    SnapObjects(bool),
+    /// Grid from the modes or the ribbon: 0 = off, `snap::GRID_LIKE_PAPER` or a step in page points.
+    Grid(f64),
     /// Import (`true`) or export the pen looks of the active set via the file dialog.
     PenLooks(bool),
     /// Classic header bar: new list of tools that only appear in the expanded part (`toolbarMore`).
@@ -573,6 +577,9 @@ pub struct Editor {
     pub snap_radius: f64,
     pub snap_grid: f64,
     pub snap_line_grid: bool,
+    /// Parts of the magnet (settings `snapAngle`, `snapObjects`); both only count while `snap_enabled`.
+    pub snap_angle: bool,
+    pub snap_objects: bool,
     math: math::MathState,
     zoom: f32,
     offset: Vec2,
@@ -1112,6 +1119,8 @@ impl Editor {
             snap_radius: 16.0,
             snap_grid: 0.0,
             snap_line_grid: true,
+            snap_angle: true,
+            snap_objects: true,
             math: Default::default(),
             zoom: 1.0,
             offset: Vec2::ZERO,

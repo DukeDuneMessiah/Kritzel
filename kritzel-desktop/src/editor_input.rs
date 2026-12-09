@@ -527,11 +527,12 @@ impl Editor {
         }
         self.tip_move(s.pos);
         if let Some((rotate, px, py)) = self.ruler_drag {
+            let angle_lock = self.snap_angle_on();
             if let Some(ruler) = &mut self.ruler {
                 if rotate {
                     let raw = (y as f64 - ruler.y).atan2(x as f64 - ruler.x);
-                    // 15° steps only with the magnet on; the edge lock itself always stays.
-                    ruler.angle = if self.snap_enabled {
+                    // 15° steps only with the angle lock on; the edge lock itself always stays.
+                    ruler.angle = if angle_lock {
                         kritzel_core::ruler::Ruler::snap(raw)
                     } else {
                         raw

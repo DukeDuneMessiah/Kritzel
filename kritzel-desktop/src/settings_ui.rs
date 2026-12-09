@@ -1852,7 +1852,7 @@ fn render_section(
                 c.switch(
                     &mut s.schematic_mode,
                     "Schaltplan-Modus",
-                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
+                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift. Der Modus funktioniert auch ohne Magnet und ohne Raster und ändert diese Einstellungen nicht."),
                 );
                 c.switch(
                     &mut s.snap_enabled,
@@ -1860,9 +1860,19 @@ fn render_section(
                     Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
                 );
                 c.switch(
+                    &mut s.snap_angle,
+                    "Einrasten: Winkel (45°)",
+                    Some("Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist."),
+                );
+                c.switch(
+                    &mut s.snap_objects,
+                    "Einrasten: Objekte und Führungslinien",
+                    Some("Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist."),
+                );
+                c.switch(
                     &mut s.snap_line_grid,
                     "Raster auf Linien",
-                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
+                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (im Menü „Modi“ oder unten bei „Einrasten“)."),
                 );
                 c.switch(
                     &mut s.stylus_only,

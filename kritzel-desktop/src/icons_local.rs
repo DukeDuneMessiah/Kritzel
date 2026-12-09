@@ -37,7 +37,7 @@ macro_rules! sv20 {
 
 /// Names of the icons in the OneNote ribbon.
 #[cfg(test)]
-pub const RIBBON: [&str; 69] = [
+pub const RIBBON: [&str; 71] = [
     "r_undo",
     "r_redo",
     "r_hand",
@@ -62,6 +62,8 @@ pub const RIBBON: [&str; 69] = [
     "r_math",
     "r_circuit",
     "r_snap",
+    "r_snapangle",
+    "r_snapobj",
     "r_linegrid",
     "r_touch",
     "r_image",
@@ -333,6 +335,14 @@ pub fn svg(name: &str) -> Option<&'static str> {
         // Horseshoe magnet: snapping.
         "r_snap" => sv20!(
             r#"<path d="M4.500 3v6.500a5.500 5.500 0 0 0 11 0V3M4.500 6.500h3.500M12 6.500h3.500M4.500 17h3.500M12 17h3.500"/>"#
+        ),
+        // A corner with its angle arc: the angle lock.
+        "r_snapangle" => sv20!(
+            r#"<path d="M3 16.500h14M3 16.500 13.500 4.500M9 16.500a6 6 0 0 0-1.800-4.200"/>"#
+        ),
+        // A frame with the point of another object at its corner: snapping to objects.
+        "r_snapobj" => sv20!(
+            r#"<path d="M3 3.500h9v9H3zM14.500 14.500a2 2 0 1 0 .01 0M13.600 13.600l-1.600-1.100"/>"#
         ),
         // A line with grid ticks and a point on one of them.
         "r_linegrid" => {

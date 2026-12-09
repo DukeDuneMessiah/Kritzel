@@ -792,6 +792,8 @@ impl Split {
             ed.snap_radius = primary.snap_radius;
             ed.snap_grid = primary.snap_grid;
             ed.snap_line_grid = primary.snap_line_grid;
+            ed.snap_angle = primary.snap_angle;
+            ed.snap_objects = primary.snap_objects;
             ed.hold_delay = primary.hold_delay;
             ed.pen_wheel = primary.pen_wheel;
             ed.pen_wheel_delay = primary.pen_wheel_delay;

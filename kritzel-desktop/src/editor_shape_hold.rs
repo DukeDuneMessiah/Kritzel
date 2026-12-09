@@ -89,7 +89,7 @@ impl Editor {
                 .collect();
             // Straight lines, also with corners, connect to components and wires; ordinary drawings attract them
             // no more than before.
-            self.hold_scene = (self.snap_enabled
+            self.hold_scene = ((self.snap_enabled || self.schematic_mode)
                 && result.shapes().iter().all(|shape| shape.kind == "LINE"))
             .then(|| {
                 let circuit = kritzel_core::schematic::circuit(self.elements());
@@ -107,7 +107,7 @@ impl Editor {
                 })
                 .map(|adjustment| {
                     (
-                        adjustment.with_magnet(self.snap_enabled),
+                        adjustment.with_magnet(self.snap_angle_on()),
                         self.held_shapes.clone(),
                     )
                 });

@@ -2069,7 +2069,21 @@ Modi	Modes
 Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet	Modes: shape on hold, math, magnet, only the pen draws
 Magnet (Einrasten)	Magnet (snap)
 Raster auf Linien	Grid on lines
-Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft.	A line end attached to another line snaps where that line meets the grid.
+Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (im Menü „Modi“ oder unten bei „Einrasten“).	A line end attached to another line snaps where that line meets the grid. Needs the magnet and a grid (in the "Modes" menu or below under "Snapping").
+Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: lines snap in 45° steps, held lines too, the ruler in 15° steps. Only in effect while the magnet is on.
+Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: shapes and lines snap to connection points, corners and edges of other objects, with guide lines and equal spacing. Only in effect while the magnet is on.
+Einrasten: Winkel (45°)	Snapping: angle (45°)
+Einrasten: Objekte	Snapping: objects
+Einrasten: Raster	Snapping: grid
+Einrasten: Objekte und Führungslinien	Snapping: objects and guide lines
+Winkel (45°)	Angle (45°)
+Objekte und Führungslinien	Objects and guide lines
+Papier	Paper
+Fest	Fixed
+Fachmodi	Special modes
+Zuerst den Magnet einschalten	Switch the magnet on first
+Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.	Snapping (magnet) is off. Switch the magnet on first.
+Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten	Off while math mode is on: holding only creates math signs there
 Mathe-Funktionen …	Math functions …
 Ansicht	View
 Seiten-Menü	Page menu
@@ -2122,7 +2136,7 @@ Bode-Diagramm	Bode plot
 Betrag (dB)	Magnitude (dB)
 Phase (°)	Phase (°)
 Schaltplan-Modus	Circuit mode
-Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift.	Strokes that start at a connection or a wire become right-angled wires when the pen lifts. Moved components take their wires along; everything else stays handwriting.
+Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift. Der Modus funktioniert auch ohne Magnet und ohne Raster und ändert diese Einstellungen nicht.	Strokes that start at a connection or a wire become right-angled wires when the pen lifts. Moved components take their wires along; everything else stays handwriting. The mode also works without the magnet and without a grid and does not change those settings.
 Anschlüsse …	Connection points …
 Anschlüsse des Bausteins	Connection points of the snippet
 Antippen schaltet um: Ausgefüllte Kreise sind Anschlüsse.	Tap to switch: filled circles are connection points.

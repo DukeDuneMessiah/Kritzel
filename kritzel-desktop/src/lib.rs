@@ -1966,6 +1966,8 @@ impl eframe::App for App {
             ed.snap_radius = self.cfg.settings.snap_radius;
             ed.snap_grid = self.cfg.settings.snap_grid;
             ed.snap_line_grid = self.cfg.settings.snap_line_grid;
+            ed.snap_angle = self.cfg.settings.snap_angle;
+            ed.snap_objects = self.cfg.settings.snap_objects;
             ed.hold_delay = self.cfg.settings.hold_delay;
             ed.pen_wheel = self.cfg.settings.pen_wheel;
             ed.pen_wheel_delay = self.cfg.settings.pen_wheel_delay;
@@ -2208,36 +2210,33 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
-                Some(EdAction::LineGrid(on)) => {
-                    let s = &mut self.cfg.settings;
-                    s.snap_line_grid = on;
-                    // Switching it on has to show an effect: magnet on, and the paper's grid if none is chosen.
-                    if on {
-                        s.snap_enabled = true;
-                        if s.snap_grid == 0.0 {
-                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
-                        }
+                Some(EdAction::SnapAngle(on)) => {
+                    self.cfg.settings.snap_angle = on;
+                    ed.snap_angle = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
                     }
-                    ed.snap_line_grid = s.snap_line_grid;
-                    ed.snap_enabled = s.snap_enabled;
-                    ed.snap_grid = s.snap_grid;
+                }
+                Some(EdAction::SnapObjects(on)) => {
+                    self.cfg.settings.snap_objects = on;
+                    ed.snap_objects = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::Grid(grid)) => {
+                    // Only the grid changes; the menu shows it greyed while the magnet is off.
+                    self.cfg.settings.snap_grid = grid;
+                    ed.snap_grid = grid;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
                 }
                 Some(EdAction::SchematicMode(on)) => {
-                    let s = &mut self.cfg.settings;
-                    s.schematic_mode = on;
-                    // Wires need the magnet, and a raster to run on.
-                    if on {
-                        s.snap_enabled = true;
-                        if s.snap_grid == 0.0 {
-                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
-                        }
-                    }
-                    ed.schematic_mode = s.schematic_mode;
-                    ed.snap_enabled = s.snap_enabled;
-                    ed.snap_grid = s.snap_grid;
+                    // The mode stands on its own: wires connect without the magnet and without a grid, and
+                    // switching it never rewrites other settings.
+                    self.cfg.settings.schematic_mode = on;
+                    ed.schematic_mode = on;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

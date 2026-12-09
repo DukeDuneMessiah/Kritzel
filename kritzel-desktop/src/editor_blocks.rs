@@ -245,7 +245,7 @@ impl Editor {
     /// the same undo step as the insertion.
     pub(super) fn snap_inserted_block(&mut self) {
         let ids = self.sel.clone();
-        if ids.is_empty() || !self.snap_enabled {
+        if ids.is_empty() || !(self.snap_enabled || self.schematic_mode) {
             return;
         }
         let radius = self.snap_radius_at(12.0);

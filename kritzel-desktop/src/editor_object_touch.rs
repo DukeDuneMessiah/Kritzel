@@ -123,7 +123,7 @@ impl Editor {
         } else {
             Default::default()
         };
-        self.move_scene = self.snap_enabled.then(|| {
+        self.move_scene = (self.snap_enabled || self.schematic_mode).then(|| {
             let scene = if attached.is_empty() {
                 kritzel_core::snap::Scene::for_move(self.elements(), &ids)
             } else {

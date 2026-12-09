@@ -490,28 +490,44 @@ impl Editor {
 
     /// Snap radius in page points for `base` screen points (per setting `snapRadius`); 0 if snapping is off.
     pub(super) fn snap_radius_at(&self, base: f64) -> f64 {
-        if !self.snap_enabled {
+        // Schematic mode connects wires on its own: it needs the radius, but not the magnet.
+        if !self.snap_enabled && !self.schematic_mode {
             return 0.0;
         }
         base * self.snap_radius.clamp(4.0, 40.0) / 16.0 / self.zoom.max(0.01) as f64
     }
 
-    /// Snapping scene with the grid from the settings, matched to the paper of the current page if chosen so.
+    /// Snapping scene with the grid from the settings, matched to the paper of the current page if chosen so. The
+    /// parts of the magnet decide what is in it: with the magnet off only the connections of schematic mode remain,
+    /// without a grid and without the angle lock.
     pub(super) fn with_snap_grid(
         &self,
         scene: kritzel_core::snap::Scene,
     ) -> kritzel_core::snap::Scene {
-        let paper = (self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER)
+        let magnet = self.snap_enabled;
+        let paper = (magnet && self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER)
             .then(|| self.paper_lattice())
             .flatten();
         scene
-            .with_setting(self.snap_grid, paper)
+            .with_setting(if magnet { self.snap_grid } else { 0.0 }, paper)
             .with_line_grid(self.snap_line_grid)
+            .with_angles(self.snap_angle_on())
+            .with_targets(self.snap_objects_on(), self.schematic_mode)
     }
 
-    /// Is "Raster auf Linien" in effect (needs the magnet and a grid)?
-    pub(super) fn line_grid_on(&self) -> bool {
-        self.snap_enabled && self.snap_line_grid && self.snap_grid != 0.0
+    /// The angle lock (0°/45°/90°, 15° for the ruler) is in effect: magnet and "Winkel" on.
+    pub(super) fn snap_angle_on(&self) -> bool {
+        self.snap_enabled && self.snap_angle
+    }
+
+    /// Snapping to other objects (points, edges, guide lines) is in effect: magnet and "Objekte" on.
+    pub(super) fn snap_objects_on(&self) -> bool {
+        self.snap_enabled && self.snap_objects
+    }
+
+    /// Snapping to a grid is in effect: magnet on and a grid chosen.
+    pub(super) fn snap_grid_on(&self) -> bool {
+        self.snap_enabled && self.snap_grid != 0.0
     }
 
     fn paper_lattice(&self) -> Option<(f64, [f64; 2])> {
@@ -1285,6 +1301,62 @@ mod tests {
         ed.update_shape(81.0, 118.0);
         let snapped = ed.shape_draft.as_ref().unwrap().snapped.expect("Raster");
         assert_eq!(snapped, [20.0, 20.0, 80.0, 120.0]);
+    }
+
+    #[test]
+    fn the_parts_of_the_magnet_only_count_while_the_magnet_is_on() {
+        let mut ed = editor();
+        (ed.snap_enabled, ed.snap_angle, ed.snap_objects) = (true, true, true);
+        ed.snap_grid = 0.0;
+        assert!(ed.snap_angle_on() && ed.snap_objects_on() && !ed.snap_grid_on());
+        ed.snap_angle = false;
+        assert!(!ed.snap_angle_on() && ed.snap_objects_on());
+        ed.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
+        assert!(ed.snap_grid_on());
+        // Magnet off: nothing is in effect, whatever the parts are set to.
+        ed.snap_enabled = false;
+        ed.snap_angle = true;
+        assert!(!ed.snap_angle_on() && !ed.snap_objects_on() && !ed.snap_grid_on());
+    }
+
+    #[test]
+    fn objects_off_keeps_the_grid_but_drops_the_guide_lines() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.zoom = 1.0;
+        ed.begin_shape(100.0, 100.0);
+        ed.finish_shape(200.0, 160.0);
+        ed.snap_objects = false;
+        ed.snap_grid = 10.0;
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        // Near the edge x = 200 (13 points away from the grid value 210): the grid wins, no guide line.
+        ed.update_shape(213.0, 64.0);
+        let snapped = ed.shape_draft.as_ref().unwrap().snapped.expect("Raster");
+        assert_eq!((snapped[2], snapped[3]), (210.0, 60.0));
+        assert!(ed.snap_hint.is_none());
+        ed.select_tool(Tool::Shape);
+        // Objects back on: the edge attracts again.
+        ed.snap_objects = true;
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        ed.update_shape(204.0, 64.0);
+        assert_eq!(ed.snap_hint.unwrap().guide_x, Some(200.0));
+    }
+
+    #[test]
+    fn schematic_mode_needs_neither_the_magnet_nor_a_grid() {
+        let mut ed = editor();
+        ed.snap_enabled = false;
+        ed.schematic_mode = false;
+        assert_eq!(ed.snap_radius_at(16.0), 0.0);
+        // Schematic mode alone brings the radius back (wires connect), without touching anything else.
+        ed.schematic_mode = true;
+        assert!(ed.snap_radius_at(16.0) > 0.0);
+        assert!(!ed.snap_enabled);
+        assert_eq!(ed.snap_grid, 0.0);
     }
 
     #[test]

@@ -234,6 +234,13 @@ pub struct Settings {
     /// A line end attaching to another line also keeps to the grid (user request, 2026-11-26).
     #[serde(rename = "snapLineGrid")]
     pub snap_line_grid: bool,
+    /// Part of the magnet: lines lock to 0°/45°/90°, held lines to 45°, the ruler to 15° steps.
+    #[serde(rename = "snapAngle")]
+    pub snap_angle: bool,
+    /// Part of the magnet: snapping to connection points, corners, edges and line bodies of other objects, with
+    /// guide lines and equal spacing. The grid stays its own setting (`snapGrid`).
+    #[serde(rename = "snapObjects")]
+    pub snap_objects: bool,
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
     #[serde(rename = "holdDelay")]
     pub hold_delay: u64,
@@ -524,6 +531,8 @@ impl Default for Settings {
             snap_radius: 16.0,
             snap_grid: 0.0,
             snap_line_grid: true,
+            snap_angle: true,
+            snap_objects: true,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
             pen_wheel: false,
             pen_wheel_delay: 800,

@@ -210,6 +210,12 @@ fn polar(fx: f64, fy: f64, len: f64, angle: f64) -> (f64, f64) {
     )
 }
 pub fn lock(k: &str, c: &[f64], moving: usize) -> Result<Vec<f64>, String> {
+    lock_with(k, c, moving, true)
+}
+
+/// [`lock`], where `angles` says whether a nearly 0°/45°/90° line becomes exactly so (the ratio lock of squares and
+/// circles is not part of it).
+pub fn lock_with(k: &str, c: &[f64], moving: usize, angles: bool) -> Result<Vec<f64>, String> {
     anchors(k, c).ok_or("Ungültige Form-Kontrollpunkte.")?;
     let mut out = c.to_vec();
     if line(k) {
@@ -224,7 +230,7 @@ pub fn lock(k: &str, c: &[f64], moving: usize) -> Result<Vec<f64>, String> {
             out[moving * 2 + 1],
         );
         let len = (mx - fx).hypot(my - fy);
-        if len >= 6. {
+        if angles && len >= 6. {
             let angle = (my - fy).atan2(mx - fx);
             let step = std::f64::consts::FRAC_PI_4;
             let snapped = (angle / step + 0.5).floor() * step;
@@ -310,6 +316,8 @@ pub struct Scene {
     /// Gaps between the other objects in x and y direction (for equal spacing when moving).
     gaps_x: Vec<f64>,
     gaps_y: Vec<f64>,
+    /// Lines do not lock to 0°/45°/90° (setting "Winkel").
+    angles_off: bool,
 }
 /// Points with which a group attaches: the pins of its components if it has any, otherwise all anchors.
 fn own_points<'a>(group: impl Iterator<Item = &'a Element> + Clone) -> (Vec<f64>, bool) {
@@ -455,7 +463,32 @@ impl Scene {
             lines_to_grid: false,
             gaps_x: Vec::new(),
             gaps_y: Vec::new(),
+            angles_off: false,
         }
+    }
+
+    /// Whether lines lock to 0°/45°/90° while they are drawn or adjusted (on by default).
+    pub fn with_angles(mut self, on: bool) -> Self {
+        self.angles_off = !on;
+        self
+    }
+
+    /// Chooses which targets count: with `objects` off the anchors, frames, sizes and gaps of other objects attract
+    /// nothing (no guide lines, no equal spacing); with `circuit` also off, connection points and line bodies are
+    /// gone too. Grid and angle lock are not touched.
+    pub fn with_targets(mut self, objects: bool, circuit: bool) -> Self {
+        if !objects {
+            self.sets.clear();
+            self.boxes.clear();
+            self.sizes.clear();
+            self.gaps_x.clear();
+            self.gaps_y.clear();
+            if !circuit {
+                self.pins.clear();
+                self.segments.clear();
+            }
+        }
+        self
     }
 
     /// Grid in page points (0 or less: off). Shapes, line ends and moved objects snap to it where
@@ -1252,7 +1285,7 @@ impl Scene {
         if !radius.is_finite() || radius < 0. {
             return Err("Ungültiger Fangradius.".into());
         }
-        let mut out = lock(k, ctrl, moving)?;
+        let mut out = lock_with(k, ctrl, moving, !self.angles_off)?;
         let mut hint = SnapHint::default();
         let sets: Vec<_> = self
             .sets
@@ -1622,6 +1655,54 @@ mod tests {
                 .unwrap();
             assert_eq!(out[2], 10., "exakt senkrecht bei {angle}°");
         }
+    }
+
+    #[test]
+    fn the_angle_lock_can_be_switched_off_on_its_own() {
+        let others = [shape("a", "RECT", &[100., 100., 200., 160.])];
+        let drawn = [10., 100., 310., 100. + 300. * 1.3_f64.to_radians().tan()];
+        // Off: the slightly slanted line stays as drawn.
+        let (out, _) = Scene::new(&[])
+            .with_angles(false)
+            .refine_hint("LINE", &drawn, 16., None, 1, false)
+            .unwrap();
+        assert_eq!(out, drawn.to_vec());
+        // The objects still attract without the angle lock: the corner snaps to the rectangle's edge.
+        let (out, hint) = Scene::new(&others)
+            .with_angles(false)
+            .refine_hint("RECT", &[20., 20., 204., 60.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (200., 60.));
+        assert_eq!(hint.guide_x, Some(200.));
+    }
+
+    #[test]
+    fn the_objects_can_be_switched_off_while_angles_and_grid_stay() {
+        let others = [shape("a", "RECT", &[100., 100., 200., 160.])];
+        let scene = Scene::new(&others)
+            .with_grid(10.)
+            .with_targets(false, false);
+        // No guide line at x = 200: the corner goes onto the grid (210, 60) instead.
+        let (out, hint) = scene
+            .refine_hint("RECT", &[20., 20., 213., 64.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (210., 60.));
+        assert_eq!(hint, SnapHint::default());
+        // The angle lock is a separate part and keeps working.
+        let (out, _) = scene
+            .refine_hint("LINE", &[10., 100., 310., 105.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!(out[3], 100.);
+    }
+
+    #[test]
+    fn connections_survive_when_only_objects_are_off() {
+        let wire = shape("w", "LINE", &[0., 0., 100., 0.]);
+        let with = Scene::new(std::slice::from_ref(&wire)).with_targets(false, true);
+        let without = Scene::new(std::slice::from_ref(&wire)).with_targets(false, false);
+        // Line bodies are connection targets for wires in schematic mode, not for plain drawing.
+        assert!(with.connects(50., 4., 16.));
+        assert!(!without.connects(50., 4., 16.));
     }
 
     #[test]

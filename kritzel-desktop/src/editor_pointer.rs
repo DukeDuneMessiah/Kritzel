@@ -1279,46 +1279,147 @@ pub(super) fn menu_toggle(
     label: &str,
     on: bool,
 ) -> egui::Response {
+    menu_toggle_ex(ui, icons, th, icon, label, on, None, 0.0)
+}
+
+/// [`menu_toggle`] for a switch that depends on another: `indent` moves it right, and `blocked` (the reason) greys it
+/// out so that it does not react and shows the reason as its tooltip.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn menu_toggle_ex(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    on: bool,
+    blocked: Option<&str>,
+    indent: f32,
+) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(
         vec2(
-            ui.available_width().max(row_width(ui, label, "") + 40.0),
+            ui.available_width()
+                .max(row_width(ui, label, "") + 40.0 + indent),
             34.0,
         ),
-        Sense::click(),
+        if blocked.is_some() {
+            Sense::hover()
+        } else {
+            Sense::click()
+        },
     );
-    if resp.hovered() {
+    if blocked.is_none() && resp.hovered() {
         ui.painter()
             .rect_filled(r, CornerRadius::same(8), th.hover());
     }
+    let fade = if blocked.is_some() { 0.4 } else { 1.0 };
     icons.paint(
         ui.painter(),
-        pos2(r.left() + 20.0, r.center().y),
+        pos2(r.left() + 20.0 + indent, r.center().y),
         18.0,
         icon,
-        th.ink,
+        th.ink.gamma_multiply(fade),
     );
     ui.painter().text(
-        pos2(r.left() + 40.0, r.center().y),
+        pos2(r.left() + 40.0 + indent, r.center().y),
         Align2::LEFT_CENTER,
         crate::i18n::tx(label),
         font(13.0, W::Medium),
-        th.ink,
+        th.ink.gamma_multiply(fade),
     );
     // Switch: track and knob, accent color when on.
     let track = Rect::from_center_size(pos2(r.right() - 26.0, r.center().y), vec2(30.0, 18.0));
     ui.painter().rect_filled(
         track,
         CornerRadius::same(9),
-        if on { th.acc } else { th.line2 },
+        if on { th.acc } else { th.line2 }.gamma_multiply(fade),
     );
     let knob = if on {
         track.right() - 9.0
     } else {
         track.left() + 9.0
     };
-    ui.painter()
-        .circle_filled(pos2(knob, track.center().y), 7.0, Color32::WHITE);
-    resp.on_hover_text(crate::i18n::tx(label))
+    ui.painter().circle_filled(
+        pos2(knob, track.center().y),
+        7.0,
+        Color32::WHITE.gamma_multiply(fade),
+    );
+    match blocked {
+        Some(why) => resp.on_hover_text(crate::i18n::tx(why)),
+        None => resp.on_hover_text(crate::i18n::tx(label)),
+    }
+}
+
+/// One row with a label and a few choices side by side (one of them is chosen). Returns the index clicked; with
+/// `blocked` (the reason) the row is greyed out and does not react.
+pub(super) fn menu_segments(
+    ui: &mut Ui,
+    th: &Theme,
+    label: &str,
+    options: &[&str],
+    chosen: usize,
+    blocked: Option<&str>,
+) -> Option<usize> {
+    let width = ui.available_width();
+    // Touch targets of 48 points on the tablet.
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        34.0
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let fade = if blocked.is_some() { 0.4 } else { 1.0 };
+    ui.painter().text(
+        pos2(r.left() + 10.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, W::Medium),
+        th.ink.gamma_multiply(fade),
+    );
+    let n = options.len().max(1) as f32;
+    let seg_w = 54.0;
+    let left = r.right() - 6.0 - seg_w * n;
+    let mut clicked = None;
+    for (i, option) in options.iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(left + seg_w * i as f32, r.top() + 4.0),
+            vec2(seg_w, height - 8.0),
+        );
+        let hit = ui.interact(
+            cell,
+            ui.scope_id().with(("segments", label, i)),
+            if blocked.is_some() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        let on = i == chosen;
+        if on {
+            ui.painter()
+                .rect_filled(cell, CornerRadius::same(7), th.acc.gamma_multiply(fade));
+        } else if blocked.is_none() && hit.hovered() {
+            ui.painter()
+                .rect_filled(cell, CornerRadius::same(7), th.hover());
+        }
+        ui.painter().text(
+            cell.center(),
+            Align2::CENTER_CENTER,
+            crate::i18n::tx(option),
+            font(12.0, if on { W::Semi } else { W::Medium }),
+            if on {
+                Color32::WHITE.gamma_multiply(fade)
+            } else {
+                th.ink.gamma_multiply(fade)
+            },
+        );
+        if hit.clicked() {
+            clicked = Some(i);
+        }
+    }
+    if let Some(why) = blocked {
+        resp.on_hover_text(crate::i18n::tx(why));
+    }
+    clicked
 }
 
 /// Row of one choice in a group (mode, option): a check mark in the icon column when chosen, the label in the
