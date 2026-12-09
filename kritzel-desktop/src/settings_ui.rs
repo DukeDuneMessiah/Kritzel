@@ -847,7 +847,7 @@ fn canvas_settings(
     th: &Theme,
     result: &mut PageResult,
 ) {
-    const MODE_HELP: &str = "OneNote: oben und links begrenzt, rechts und unten offen.";
+    const MODE_HELP: &str = "Oben links fest: oben und links begrenzt, rechts und unten offen.";
     let mut chosen_mode = None;
     let mut convert = None;
     card(ui, "Endlosblatt", th, result, |c| {
@@ -864,7 +864,7 @@ fn canvas_settings(
                 &mut s.endless_canvas_mode,
                 &[
                     (CanvasMode::Free, "Alle Richtungen", Mock::Free),
-                    (CanvasMode::OneNote, "OneNote", Mock::Bounded),
+                    (CanvasMode::OneNote, "Oben links fest", Mock::Bounded),
                 ],
             );
         });
@@ -879,7 +879,7 @@ fn canvas_settings(
                     &[
                         (None, "App-Standard"),
                         (Some(CanvasMode::Free), "Alle Richtungen"),
-                        (Some(CanvasMode::OneNote), "OneNote"),
+                        (Some(CanvasMode::OneNote), "Oben links fest"),
                     ],
                     "Dieses Heft",
                     Some("Weicht nur für das geöffnete Heft vom Standard ab."),
@@ -892,7 +892,10 @@ fn canvas_settings(
                     "Papierseite als Endlosblatt weiterführen",
                     Some("Dieses Heft hat genau eine Papierseite ohne PDF."),
                     |ui| {
-                        if ui.button(crate::i18n::t("OneNote-Endlosheft")).clicked() {
+                        if ui
+                            .button(crate::i18n::t("Endlosheft (oben links fest)"))
+                            .clicked()
+                        {
                             convert = Some(CanvasMode::OneNote);
                         }
                         if ui.button(crate::i18n::t("Freies Endlosheft")).clicked() {
@@ -1214,14 +1217,14 @@ fn render_section(
                 );
                 c.stacked(
                     "Anordnung",
-                    Some("OneNote-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
+                    Some("Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
                     |ui| {
                         tiles(
                             ui,
                             th,
                             &mut s.one_note_layout,
                             &[
-                                (true, "OneNote-Ansicht", Mock::OneNote),
+                                (true, "Ribbon-Ansicht", Mock::OneNote),
                                 (false, "Klassisch", Mock::Classic),
                             ],
                         );
@@ -2773,11 +2776,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_installation_starts_classic_but_existing_users_keep_their_view() {
-        // Never opened on this machine: the plain classic view (not OneNote, not Goodnotes).
+    fn a_new_installation_starts_in_ribbon_view_and_existing_users_keep_their_view() {
+        // Never opened on this machine: starts in the Ribbon view by default.
         let fresh = Config::from_json(serde_json::Value::Null).settings;
-        assert!(!fresh.one_note_layout && !fresh.goodnotes_style && !fresh.tool_row_modern);
-        // Saved settings without the entry had the OneNote view by default and keep it.
+        assert!(fresh.one_note_layout && !fresh.goodnotes_style && !fresh.tool_row_modern);
+        // Saved settings without the entry also keep the Ribbon view.
         let old = Config::from_json(serde_json::json!({"settings":{"smoothing":2}})).settings;
         assert!(old.one_note_layout);
         // A saved choice stays as it is, also after a round trip.

@@ -1334,7 +1334,7 @@ mod tests {
         rec.ed().show_pages = false;
         rec.settle(12);
         rec.caption =
-            Some("OneNote view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
+            Some("Ribbon view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
         rec.hold(2.2);
         let onenote = rec.last_name();
         rec.app.cfg.settings.one_note_layout = false;
@@ -1346,7 +1346,7 @@ mod tests {
         let classic = rec.last_name();
         rec.app.cfg.settings.one_note_layout = true;
         rec.caption =
-            Some("OneNote view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
+            Some("Ribbon view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
         rec.settle(4);
         rec.hold(0.8);
         rec.crossfade(&classic, 8);

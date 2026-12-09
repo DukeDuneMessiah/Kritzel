@@ -34,10 +34,10 @@ folder you choose, synced with your own Nextcloud or OneDrive if you like.
 
 ## Two views — pick yours
 
-The **OneNote view** keeps every notebook one click away as a tab, with a ribbon on top. The **classic view** gives the
+The **Ribbon view** keeps every notebook one click away as a tab, with a ribbon on top. The **classic view** gives the
 page more room with floating bars, like GoodNotes. Switch any time in the settings.
 
-<img src="docs/media/views.gif" width="860" alt="The same notebook in the OneNote view with tabs and ribbon, then in the classic view with floating bars">
+<img src="docs/media/views.gif" width="860" alt="The same notebook in the Ribbon view with tabs and ribbon, then in the classic view with floating bars">
 
 Everything sits where you would look for it — pens and shapes under *Draw*, PDFs, images, tables, charts, screen clips and
 the OneNote import under *Insert*, paper and templates under *Page*, the tape under *Study*:

@@ -127,7 +127,7 @@ impl Editor {
         const MODES: [(Option<CanvasMode>, &str); 3] = [
             (None, "App-Standard"),
             (Some(CanvasMode::Free), "Alle Richtungen"),
-            (Some(CanvasMode::OneNote), "OneNote"),
+            (Some(CanvasMode::OneNote), "Oben links fest"),
         ];
         let current = self.active().canvas_override();
         let mut mode = None;
