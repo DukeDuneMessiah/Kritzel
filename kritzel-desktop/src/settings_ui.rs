@@ -143,30 +143,48 @@ impl App {
             .id(egui::Id::unique("settings_page"))
             .title_bar(false)
             .resizable(false)
+            .movable(false)
             .fixed_rect(full_rect)
-            .frame(
-                egui::Frame::NONE
-                    .fill(th.bg)
-                    .inner_margin(egui::Margin::symmetric(24, 18)),
-            )
+            .frame(egui::Frame::NONE.fill(th.bg))
             .show(ctx, |ui| {
-                // The page fills the whole screen (otherwise the window adapted to the narrower content and let
-                // the library show through on the right).
+                // Full-bleed unclipped title bar at the very top when Kritzel draws its own window frame, so the
+                // drag area and window buttons sit flush at the window edges (mouse, touch, and stylus).
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let full = full_rect.size();
-                ui.set_min_size(vec2(full.x - 48.0, full.y - 36.0));
                 if custom_frame {
-                    // Replace the underlying app title bar's caption rects with the settings header's drag area.
                     crate::title_bar::begin_frame();
+                    let (bar, _) = ui.allocate_exact_size(
+                        vec2(full.x, crate::notebook_tabs::HEAD_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(bar, 0.0, th.head);
+                    crate::title_bar::drag_area(ui, bar);
+                    let cap_left = crate::title_bar::caption_buttons(ui, bar, th);
+                    let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
+                    crate::title_bar::add_caption_rect(drag);
+                    ui.painter()
+                        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
                 }
-                actions = render_page(
-                    ui,
-                    &mut self.cfg.settings,
-                    &mut state,
-                    &info,
-                    th,
-                    &mut self.icons,
-                    custom_frame.then_some(full_rect),
-                );
+                let pad_y = if custom_frame { 14 } else { 18 };
+                let body_h = if custom_frame {
+                    (full.y - crate::notebook_tabs::HEAD_HEIGHT - 2.0 * pad_y as f32).max(0.0)
+                } else {
+                    (full.y - 36.0).max(0.0)
+                };
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(24, pad_y))
+                    .show(ui, |ui| {
+                        ui.set_min_size(vec2((full.x - 48.0).max(0.0), body_h));
+                        actions = render_page(
+                            ui,
+                            &mut self.cfg.settings,
+                            &mut state,
+                            &info,
+                            th,
+                            &mut self.icons,
+                            custom_frame.then_some(full_rect),
+                        );
+                    });
             });
         self.settings_section = state.section;
         self.learn_pen = state.learn;
@@ -269,22 +287,15 @@ fn render_page(
             ui.label(egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)));
         });
         if let Some(full) = custom_frame {
-            // Paint the native-style window buttons flush at the top right and turn the empty top strip into a
-            // draggable title bar for mouse, touch, and stylus.
-            let bar_h =
-                crate::notebook_tabs::HEAD_HEIGHT.max(header.response.rect.bottom() - full.top());
-            let top_bar = Rect::from_min_size(
-                full.min,
-                vec2(full.width(), crate::notebook_tabs::HEAD_HEIGHT),
-            );
-            let cap_left = crate::title_bar::caption_buttons(ui, top_bar, th);
-            // Strip to the right of the back button down to the header bottom, plus the top margin above it.
+            // Also make the empty space to the right of the "Einstellungen" title draggable for convenience.
             let drag_right = Rect::from_min_max(
-                pos2(back_rect.right() + 4.0, full.top()),
-                pos2(cap_left, full.top() + bar_h),
+                pos2(back_rect.right() + 4.0, header.response.rect.top()),
+                pos2(full.right() - 24.0, header.response.rect.bottom()),
             );
             if drag_right.width() > 0.0 && drag_right.height() > 0.0 {
-                crate::title_bar::drag_area(ui, drag_right);
+                ui.push_id("settings_header_drag", |ui| {
+                    crate::title_bar::drag_area(ui, drag_right);
+                });
                 crate::title_bar::add_caption_rect(drag_right);
             }
         }
@@ -1265,7 +1276,7 @@ fn render_section(
                 if !s.one_note_layout {
                     c.switch(
                         &mut s.goodnotes_style,
-                        "Goodnotes-Stil",
+                        "Werkzeugzeile oben",
                         Some("Stift, Textmarker und Radierer bekommen eine zweite Zeile: Stiftarten, drei Dicken und die Farben. Stift, Farbe und Dicke wählst du einzeln; die Farb- und Dickenauswahl neben dem Stift fällt weg."),
                     );
                     c.preview(crate::settings_preview::Anim::Goodnotes(s.goodnotes_style));
@@ -3329,16 +3340,39 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::title_bar::begin_frame();
-                    let _ = render_page(
-                        ui,
-                        &mut settings,
-                        &mut state,
-                        &info,
-                        &Theme::LIGHT,
-                        &mut icons,
-                        Some(screen),
-                    );
+                    egui::Window::new("Einstellungen")
+                        .id(egui::Id::unique("settings_drag_test"))
+                        .title_bar(false)
+                        .resizable(false)
+                        .movable(false)
+                        .fixed_rect(screen)
+                        .frame(egui::Frame::NONE.fill(Theme::LIGHT.bg))
+                        .show(ui.ctx(), |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            crate::title_bar::begin_frame();
+                            let (bar, _) = ui.allocate_exact_size(
+                                vec2(screen.width(), crate::notebook_tabs::HEAD_HEIGHT),
+                                egui::Sense::hover(),
+                            );
+                            crate::title_bar::drag_area(ui, bar);
+                            let cap_left =
+                                crate::title_bar::caption_buttons(ui, bar, &Theme::LIGHT);
+                            let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
+                            crate::title_bar::add_caption_rect(drag);
+                            egui::Frame::NONE
+                                .inner_margin(egui::Margin::symmetric(24, 14))
+                                .show(ui, |ui| {
+                                    let _ = render_page(
+                                        ui,
+                                        &mut settings,
+                                        &mut state,
+                                        &info,
+                                        &Theme::LIGHT,
+                                        &mut icons,
+                                        Some(screen),
+                                    );
+                                });
+                        });
                 },
             );
             out.textures_delta.clear();
@@ -3347,11 +3381,12 @@ mod tests {
                 .map(|v| v.commands.clone())
                 .unwrap_or_default()
         };
-        // Warm up layout.
+        // Warm up layout (a new egui::Window takes one sizing pass before entering hit-test layers).
         run(vec![]);
-        // Dragging the empty top strip of Settings starts moving the window.
-        let p0 = pos2(450.0, 22.0);
-        let p1 = pos2(462.0, 22.0);
+        run(vec![]);
+        // Dragging the very top edge (y = 8, previously clipped by inner_margin) starts moving the window.
+        let p0 = pos2(450.0, 8.0);
+        let p1 = pos2(464.0, 8.0);
         let mut cmds = run(vec![
             egui::Event::PointerMoved(p0),
             egui::Event::PointerButton {
@@ -3362,10 +3397,39 @@ mod tests {
             },
         ]);
         cmds.extend(run(vec![egui::Event::PointerMoved(p1)]));
+        cmds.extend(run(vec![egui::Event::PointerButton {
+            pos: p1,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]));
         assert!(
             cmds.iter()
                 .any(|c| matches!(c, egui::ViewportCommand::StartDrag)),
-            "dragging settings header must emit StartDrag, got {cmds:?}"
+            "dragging settings top bar must emit StartDrag, got {cmds:?}"
+        );
+        // Clicking the flush top-right close button (previously clipped by right margin) closes the window.
+        let close = pos2(985.0, 16.0);
+        let _ = run(vec![
+            egui::Event::PointerMoved(close),
+            egui::Event::PointerButton {
+                pos: close,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let close_cmds = run(vec![egui::Event::PointerButton {
+            pos: close,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(
+            close_cmds
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::Close)),
+            "close button at top-right of settings must emit Close, got {close_cmds:?}"
         );
     }
 }
