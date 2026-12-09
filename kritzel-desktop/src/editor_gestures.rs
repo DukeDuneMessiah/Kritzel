@@ -225,6 +225,7 @@ pub(super) fn finger_tap(
 impl Editor {
     pub(super) fn cancel_canvas_input(&mut self) {
         self.pointer.hold = None;
+        self.pointer.wheel_arm = None;
         self.pointer.scale = None;
         self.pointer.rotate = None;
         self.pointer.part_button = None;

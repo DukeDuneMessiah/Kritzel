@@ -2266,3 +2266,12 @@ gleich	merge
 Überlappende Marker sehen wie eine Fläche aus	Overlapping markers look like one area
 Überlappende Marker werden dunkler	Overlapping markers get darker
 Sinus: Wiederholungen ändern	Sine: change repetitions
+Stiftrad	Pen wheel
+Stiftrad beim Halten	Pen wheel on hold
+Den Stift auf einer Stelle ruhig halten: ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich um die Spitze. Zum gewünschten Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring. Der Haltepunkt bleibt dabei nicht auf der Seite.	Hold the pen still on one spot: a ring with the pens of the active favorites set opens around the tip. Slide to the pen you want and lift to choose it; lifting in the middle closes the ring. The resting dot is not left on the page.
+Haltezeit des Stiftrads	Hold time of the pen wheel
+Wie lange der Stift ruhen muss. Mindestens etwas länger als die Haltezeit bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht.	How long the pen has to rest. Always a little longer than the hold time of "Shape on hold". Long helps if the ring opens by accident.
+Aus: Stift ruhig halten tut nichts, ein Punkt entsteht	Off: resting the pen does nothing, a dot is drawn
+Stift ruhig halten …	Hold the pen still …
+Ein Ring mit den Lieblingsstiften öffnet sich	A ring with the favorite pens opens
+… zum Stift gleiten und abheben: er ist gewählt	… slide to a pen and lift: it is chosen

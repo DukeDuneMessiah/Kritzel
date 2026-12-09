@@ -165,6 +165,8 @@ mod laser;
 mod math;
 #[path = "editor_page_templates.rs"]
 mod page_templates;
+#[path = "editor_pen_wheel.rs"]
+mod pen_wheel;
 #[path = "editor_presentation.rs"]
 mod presentation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -535,6 +537,9 @@ pub struct Editor {
     hold_point: Option<(f64, f64)>,
     /// Hold time in ms before a resting stroke becomes a shape (setting "Haltezeit").
     pub hold_delay: u64,
+    /// Pen wheel on/off and its dwell time in ms (settings "Stiftrad", `editor_pen_wheel.rs`).
+    pub pen_wheel: bool,
+    pub pen_wheel_delay: u64,
     /// Progress ring while waiting for the hold: page position and progress 0..1.
     hold_ring: Option<(f64, f64, f32)>,
     /// Offer to turn the last held shape back into handwriting.
@@ -1079,6 +1084,8 @@ impl Editor {
             hold_scene: None,
             hold_point: None,
             hold_delay: kritzel_core::shape_hold::DEFAULT_HOLD_MS,
+            pen_wheel: false,
+            pen_wheel_delay: 800,
             hold_ring: None,
             keep_ink: None,
             hold_adjustment: None,
@@ -5157,6 +5164,8 @@ impl Editor {
 
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some());
         self.tick_press_hold(ui);
+        self.tick_pen_wheel(ui);
+        self.paint_pen_wheel(ui);
         // Only a real right-click: egui also counts every still hold on the touchscreen as a right-click, and thus
         // the resting hand while writing. Long holds are handled by `tick_press_hold` (pen only on a dot).
         if allow_start
