@@ -141,8 +141,26 @@ impl PointerHandler for WinitState {
                 PointerEventKind::Leave { .. } => {
                     window.pointer_left(Arc::downgrade(themed_pointer));
 
-                    // Remove the active surface.
-                    pointer.winit_data().inner.lock().unwrap().surface = None;
+                    // KRITZEL_PATCH: on Wayland a surface holds an implicit pointer grab while any
+                    // button is pressed, so `Leave` with buttons still down means the compositor
+                    // stole the grab (e.g. `xdg_toplevel::move`, `resize`, Alt+Tab) and will never
+                    // send a matching `Release`. Synthesize the releases before `CursorLeft` so
+                    // egui does not stay stuck in a drag state that breaks the next drag attempt.
+                    let stuck_buttons: Vec<MouseButton> = {
+                        let mut inner = pointer.winit_data().inner.lock().unwrap();
+                        inner.surface = None;
+                        inner.pressed_buttons.drain(..).collect()
+                    };
+                    for button in stuck_buttons {
+                        self.events_sink.push_window_event(
+                            WindowEvent::MouseInput {
+                                device_id,
+                                state: ElementState::Released,
+                                button,
+                            },
+                            window_id,
+                        );
+                    }
 
                     self.events_sink
                         .push_window_event(WindowEvent::CursorLeft { device_id }, window_id);
@@ -155,14 +173,20 @@ impl PointerHandler for WinitState {
                 },
                 ref kind @ PointerEventKind::Press { button, serial, .. }
                 | ref kind @ PointerEventKind::Release { button, serial, .. } => {
-                    // Update the last button serial.
-                    pointer.winit_data().inner.lock().unwrap().latest_button_serial = serial;
-
                     let button = wayland_button_to_winit(button);
-                    let state = if matches!(kind, PointerEventKind::Press { .. }) {
-                        ElementState::Pressed
-                    } else {
-                        ElementState::Released
+                    let state = {
+                        let mut inner = pointer.winit_data().inner.lock().unwrap();
+                        // Update the last button serial.
+                        inner.latest_button_serial = serial;
+                        if matches!(kind, PointerEventKind::Press { .. }) {
+                            if !inner.pressed_buttons.contains(&button) {
+                                inner.pressed_buttons.push(button);
+                            }
+                            ElementState::Pressed
+                        } else {
+                            inner.pressed_buttons.retain(|b| *b != button);
+                            ElementState::Released
+                        }
                     };
                     self.events_sink.push_window_event(
                         WindowEvent::MouseInput { device_id, state, button },
@@ -353,6 +377,9 @@ pub struct WinitPointerDataInner {
 
     /// Current axis phase.
     phase: TouchPhase,
+
+    /// KRITZEL_PATCH: buttons currently pressed on this surface, released synthetically on `Leave`.
+    pressed_buttons: Vec<MouseButton>,
 }
 
 impl Drop for WinitPointerDataInner {
@@ -375,6 +402,7 @@ impl Default for WinitPointerDataInner {
             confined_pointer: None,
             latest_button_serial: 0,
             phase: TouchPhase::Ended,
+            pressed_buttons: Vec::new(),
         }
     }
 }
