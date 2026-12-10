@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="595pt" height="842pt" viewBox="0 0 595 842">
+<title>Mathe &amp; Co – 1</title>
+<rect width="595" height="842" fill="#fbf6e9"/>
+<g fill="none" stroke-linecap="butt">
+<line x1="0" y1="64" x2="595" y2="64" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="92" x2="595" y2="92" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="120" x2="595" y2="120" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="148" x2="595" y2="148" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="176" x2="595" y2="176" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="204" x2="595" y2="204" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="232" x2="595" y2="232" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="260" x2="595" y2="260" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="288" x2="595" y2="288" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="316" x2="595" y2="316" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="344" x2="595" y2="344" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="372" x2="595" y2="372" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="400" x2="595" y2="400" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="428" x2="595" y2="428" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="456" x2="595" y2="456" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="484" x2="595" y2="484" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="512" x2="595" y2="512" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="540" x2="595" y2="540" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="568" x2="595" y2="568" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="596" x2="595" y2="596" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="624" x2="595" y2="624" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="652" x2="595" y2="652" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="680" x2="595" y2="680" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="708" x2="595" y2="708" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="736" x2="595" y2="736" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="764" x2="595" y2="764" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="792" x2="595" y2="792" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="0" y1="820" x2="595" y2="820" stroke="#cecbc3" stroke-width="0.6"/>
+<line x1="64" y1="0" x2="64" y2="842" stroke="#e8998c" stroke-width="0.6"/>
+</g>
+<g fill="none" stroke="#0000ff" stroke-linecap="round" stroke-linejoin="round">
+<path d="M10 10 L19.375 15" stroke-width="1.15"/>
+<path d="M19.375 15 L27.5 20" stroke-width="1.6"/>
+<path d="M27.5 20 L34.375 25" stroke-width="1.95"/>
+<path d="M34.375 25 L40 30" stroke-width="2.25"/>
+<path d="M40 30 L45 34.5312" stroke-width="2.45"/>
+<path d="M45 34.5312 L50 38.125" stroke-width="2.55"/>
+<path d="M50 38.125 L55 40.7812" stroke-width="2.6"/>
+<path d="M55 40.7812 L60 42.5" stroke-width="2.55"/>
+<path d="M60 42.5 L70 45" stroke-width="2.3"/>
+</g>
+<path d="M10 100 L200 100" fill="none" stroke="#ffff00" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.35"/>
+<path d="M100 201.5 L100.0417 201.0417 L100.1667 200.6667 L100.375 200.375 L100.6667 200.1667 L101.0417 200.0417 L101.5 200 L198.5 200 L198.9583 200.0417 L199.3333 200.1667 L199.625 200.375 L199.8333 200.6667 L199.9583 201.0417 L200 201.5 L200 258.5 L199.9583 258.9583 L199.8333 259.3333 L199.625 259.625 L199.3333 259.8333 L198.9583 259.9583 L198.5 260 L101.5 260 L101.0417 259.9583 L100.6667 259.8333 L100.375 259.625 L100.1667 259.3333 L100.0417 258.9583 L100 258.5 L100 201.5 Z" fill="#aaaaaa"/>
+<path d="M100 201.5 L100.0417 201.0417 L100.1667 200.6667 L100.375 200.375 L100.6667 200.1667 L101.0417 200.0417 L101.5 200 L198.5 200 L198.9583 200.0417 L199.3333 200.1667 L199.625 200.375 L199.8333 200.6667 L199.9583 201.0417 L200 201.5 L200 258.5 L199.9583 258.9583 L199.8333 259.3333 L199.625 259.625 L199.3333 259.8333 L198.9583 259.9583 L198.5 260 L101.5 260 L101.0417 259.9583 L100.6667 259.8333 L100.375 259.625 L100.1667 259.3333 L100.0417 258.9583 L100 258.5 L100 201.5" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4"/>
+<text x="50" y="314" font-family="Inter, Helvetica, Arial, sans-serif" font-size="14" fill="#000000" xml:space="preserve">Hallo &lt;Welt&gt; &amp; </text>
+<text x="159.2" y="314" font-family="Inter, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" xml:space="preserve">fett</text>
+<text x="300" y="310" font-family="Inter, Helvetica, Arial, sans-serif" font-size="10" fill="#e08a00" xml:space="preserve">[1] Frage</text>
+</svg>

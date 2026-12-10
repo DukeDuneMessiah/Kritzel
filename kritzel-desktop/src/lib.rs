@@ -2434,6 +2434,20 @@ impl eframe::App for App {
                     request.options.glyphs = Some(kritzel_core::diagram::Glyphs::from_json(
                         &self.cfg.settings.glyph_json,
                     ));
+                    // PNG: drawn by the app's renderer after the save location is chosen (below).
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if request.format == export_as_dialog::PNG {
+                        self.export_as_target = Some((
+                            crate::host::pick_save_path(
+                                &ctx,
+                                "Exportieren als",
+                                format!("{}.png", request.name),
+                                ("PNG", &["png"]),
+                                ed.path.as_ref().and_then(|p| p.parent()).map(Into::into),
+                            ),
+                            request.clone(),
+                        ));
+                    }
                     if let Some(exporter) = kritzel_core::interchange::exporter(request.format) {
                         let info = exporter.info();
                         let name = format!("{}.{}", request.name, info.extensions[0]);
@@ -2459,10 +2473,9 @@ impl eframe::App for App {
                                         info.name
                                     ));
                                     for part in &exported.files {
-                                        if let Err(e) = web::download(
-                                            &part.bytes,
-                                            &format!("{name}{}", part.suffix),
-                                        ) {
+                                        if let Err(e) =
+                                            web::download(&part.bytes, &part.name_for(&name))
+                                        {
                                             text = format!("Download fehlgeschlagen: {e:?}");
                                         }
                                     }
@@ -2477,7 +2490,41 @@ impl eframe::App for App {
                 None => {}
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some((dialog, _)) = &self.export_as_target
+            if let Some((dialog, pending)) = &self.export_as_target
+                && pending.format == export_as_dialog::PNG
+                && let Ok(path) = dialog.try_recv()
+                && let Some((_, request)) = self.export_as_target.take()
+                && let Some(mut path) = path
+            {
+                // One picture per page, exactly as on screen (the PDF raster job in PNG mode).
+                if self.pdf_export.is_some() {
+                    msg = Some("Es läuft bereits ein Export.".into());
+                } else {
+                    if path.extension().is_none() {
+                        path.set_extension("png");
+                    }
+                    let options = kritzel_core::pdf_export::ExportOptions {
+                        vector: false,
+                        dpi: request.dpi,
+                        ..self.cfg.settings.pdf_export.clone()
+                    };
+                    let pages: Vec<usize> = if request.options.pages.is_empty() {
+                        (0..ed.file.meta.pages.len()).collect()
+                    } else {
+                        request.options.pages.clone()
+                    };
+                    let file = kritzel_core::pdf_export::prepare(&ed.file, &pages, &options);
+                    let mut job = pdf_export::PdfExport::new(
+                        path,
+                        ed.file.meta.title.clone(),
+                        file,
+                        &options,
+                        ed.cover_style(),
+                    );
+                    job.png = true;
+                    self.pdf_export = Some(job);
+                }
+            } else if let Some((dialog, _)) = &self.export_as_target
                 && let Ok(path) = dialog.try_recv()
                 && let Some((_, request)) = self.export_as_target.take()
                 && let Some(path) = path
@@ -2593,6 +2640,11 @@ impl eframe::App for App {
                                             ui.spinner();
                                             ui.label(if job.clipboard {
                                                 crate::i18n::t("Bild wird erstellt …").to_string()
+                                            } else if job.png {
+                                                crate::i18n::trs(format!(
+                                                    "Bilder werden erstellt … Seite {} von {total}",
+                                                    (done + 1).min(total)
+                                                ))
                                             } else {
                                                 crate::i18n::trs(format!(
                                                     "PDF wird erstellt … Seite {} von {total}",
@@ -2609,8 +2661,13 @@ impl eframe::App for App {
                             }
                         }
                         pdf_export::Step::Done(result) => {
-                            let (open_after, share_after, note, clipboard) =
-                                (job.open_after, job.share_after, job.note, job.clipboard);
+                            let (open_after, share_after, note, clipboard, png) = (
+                                job.open_after,
+                                job.share_after,
+                                job.note,
+                                job.clipboard,
+                                job.png,
+                            );
                             self.pdf_export = None;
                             msg = Some(match result {
                                 Ok(_) if clipboard => {
@@ -2620,6 +2677,11 @@ impl eframe::App for App {
                                         "Seite als Bild in der Zwischenablage.".to_string()
                                     }
                                 }
+                                Ok(path) if png => format!(
+                                    "PNG gespeichert: {}{}",
+                                    path.file_name().unwrap_or_default().to_string_lossy(),
+                                    note.map(|n| format!(" ({n})")).unwrap_or_default()
+                                ),
                                 Ok(path) => {
                                     after_export(&ctx, &path, open_after, share_after);
                                     format!(
@@ -3454,20 +3516,23 @@ fn export_to_disk(
         Err(error) => return error,
     };
     let mut notes = exported.report.notes.clone();
+    let main = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     for part in &exported.files {
+        let name = part.name_for(&main);
         let target = if part.suffix.is_empty() {
             path.clone()
         } else if cfg!(target_os = "android") {
-            // Tablet: the system's save dialog grants exactly one file; companions cannot go beside it.
+            // Tablet: the system's save dialog grants exactly one file; companions and further pages cannot go
+            // beside it.
             notes.push(format!(
-                "Die Zusatzdatei „{}“ konnte auf dem Tablet nicht mitgespeichert werden.",
-                part.suffix.trim_start_matches('.')
+                "Die Zusatzdatei „{name}“ konnte auf dem Tablet nicht mitgespeichert werden."
             ));
             continue;
         } else {
-            let mut name = path.clone().into_os_string();
-            name.push(&part.suffix);
-            PathBuf::from(name)
+            path.with_file_name(name)
         };
         if let Err(error) = crate::host::write_linked(&target, &part.bytes) {
             return error;

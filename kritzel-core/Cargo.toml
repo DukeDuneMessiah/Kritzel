@@ -15,6 +15,10 @@ onenote = ["dep:onenote_parser", "dep:typed-path"]
 xournal = ["dep:flate2"]
 # Excalidraw `.excalidraw` and Obsidian `.excalidraw.md` (JSON, LZ-String): import and export.
 excalidraw = []
+# SVG export, one vector file per page.
+svg = []
+# InkML (W3C handwriting format): import and export.
+inkml = []
 # Example files for tests of dependent crates.
 test-data = []
 

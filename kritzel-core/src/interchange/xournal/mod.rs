@@ -76,7 +76,7 @@ impl Exporter for Xournal {
 
     fn support(&self, content: Content) -> Support {
         match content {
-            Content::PdfBackgrounds => Support::Native,
+            Content::Texts | Content::Images | Content::PdfBackgrounds => Support::Native,
             Content::Shapes => Support::Convert("als Striche"),
             Content::TextFormatting => Support::Convert("als einfacher Text"),
             Content::Comments => Support::Convert("als Textfeld mit Nummer"),

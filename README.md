@@ -128,6 +128,8 @@ prediction play a short preview of what they change. Kritzel speaks **English an
   charts, comments and other things Xournal++ cannot hold are converted or left out, as you choose in the dialog.
 - **Excalidraw importer and exporter:** opens `.excalidraw` scenes and Obsidian `.excalidraw.md` notes as an endless
   canvas (free-hand with pressure, shapes, arrows, text, images, frames as print frames) and exports notebooks back.
+- **More exports:** SVG (one vector file per page), PNG (one picture per page, exactly as on screen) and InkML
+  (the W3C handwriting format, also importable).
   More formats are planned; how to add one is in [docs/FORMATS.md](docs/FORMATS.md).
 
 <img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">

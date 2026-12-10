@@ -11,6 +11,9 @@ the "Exportieren als …" (export as) dialog.
 |---|---|---|---|---|---|
 | Xournal++ / Xournal | `.xopp`, `.xoj` | yes | yes (`.xopp`) | `interchange/xournal/` | `xournal` |
 | Excalidraw, Obsidian Excalidraw | `.excalidraw`, `.excalidraw.md`, `.excalidraw.json` | yes | yes (`.excalidraw`) | `interchange/excalidraw/` | `excalidraw` |
+| SVG | `.svg` | no | yes, one file per page | `interchange/svg/` | `svg` |
+| InkML (W3C) | `.inkml` | yes | yes | `interchange/inkml/` | `inkml` |
+| PNG | `.png` | no | yes, one picture per page, drawn by the app as on screen (not in the browser) | `kritzel-desktop`: `pdf_export.rs` (`png`), listed by `export_as_dialog.rs` | – |
 | PDF, incl. editable Goodnotes PDF export | `.pdf` | yes (handwriting from `/Ink` annotations, notes as comments) | own dialog "Als PDF exportieren" (`pdf_export`) | `interchange/pdf.rs` (adapter around `assets::pdf_notebook`) | `pdf` |
 | OneNote | `.one`, `.onetoc2`, folders | yes, own dialog (`onenote_import.rs`) | no | `onenote/` | `onenote` |
 
@@ -21,8 +24,6 @@ are never committed; tests use small files we make ourselves.
 
 | Format | Extension | Direction | Notes |
 |---|---|---|---|
-| SVG, PNG | `.svg`, `.png` | export | per page, vector or image |
-| InkML (W3C) | `.inkml` | import and export | neutral handwriting format |
 | Rnote | `.rnote` | import | gzip JSON whose schema changes between versions; check the version |
 | Saber | `.sbn2`, `.sbn` | import | open-source notes app (Android, Linux); BSON/JSON, assets in sidecar files |
 | Goodnotes | `.goodnotes` | import | ZIP with protobuf records and LZ4-compressed points, undocumented |
@@ -48,6 +49,8 @@ are never committed; tests use small files we make ourselves.
    - `support(content)` says for each `Content` kind whether the format keeps it (`Native`), can convert it
      (`Convert("als …")`) or cannot hold it (`Unsupported`). The export dialog shows the non-native kinds and the user
      chooses "Umwandeln" (convert) or "Weglassen" (leave out).
+   - Several files (one per page, companions) go into `Exported::files`; `ExportedFile::name_for` names them after
+     the file the user chose (`-2` before the extension for pages, `.bg.pdf` appended for companions).
    - `export` calls `flatten::flatten`, which applies those choices once for all formats (shapes → strokes, charts →
      strokes, endless pages → pages per print frame, …), and writes the `FlatNotebook`. Extra files (e.g. a
      background PDF) go into `Exported::files` with a suffix; the UI writes them next to the main file.
@@ -103,3 +106,39 @@ in a "```compressed-json" block (LZ-String, `excalidraw/lz.rs`) or a plain "```j
 | `frame`, `magicframe` | print frames of the endless page | print frames of an endless page |
 | `embeddable`, `iframe` | skipped (noted) | – |
 | – | – | stars, arcs and math shapes as lines; comments as text; charts as strokes; PDF pages and linked tables as pictures; lines of paper templates dropped — each converted or left out, as chosen |
+
+## SVG (`.svg`)
+
+One file per page: the first under the chosen name, the others `<name>-2.svg`, … Sizes in `pt`, so the page prints at
+its real size.
+
+| Kritzel | SVG |
+|---|---|
+| paper page | page size, the paper color as a rectangle, the template's lines and dots (`paper::pattern`, also the older lined, grid and dot paper) |
+| endless page | one file per print frame, or one around the content (36 pt margin) |
+| stroke | `path`s with round caps; pressure as sections of equal width along the smoothed center line, like the vector PDF |
+| highlighter, shapes | translucent paths; shape outlines with fill and dashes; math symbols as filled areas |
+| text box | one `text` per laid-out fragment (`text::layout_text`): font, size, bold, italic, color, highlight, underline, strike-through, background, border. Fonts by name (Inter, Noto Serif, Caveat) with generic fallbacks |
+| picture, linked table | `image` with a data URL, turned |
+| PDF page, comment, chart | picture of the page; numbered text box; strokes — or left out, as chosen |
+
+## InkML (`.inkml`)
+
+The W3C handwriting format: traces with channels, brushes, groups; no pages, text or pictures.
+
+| InkML | Kritzel import | Kritzel export |
+|---|---|---|
+| `trace` with X, Y and force F | stroke; force scales the brush width per point | X, Y in mm and F = width / brush width |
+| values `!`, `'`, `"` (explicit, first and second differences, per channel until changed), numbers separated by signs | decoded | explicit values |
+| channel units mm, cm, in, pt, pc, px, himetric | converted; without units: points | mm |
+| `brush`: width, color, `transparency` (0–1 or Windows 0–255), `rasterOp` maskPen or `tip` rectangle | width, color, alpha, highlighter | the same |
+| `traceGroup` with the annotation `kritzel:page` (`w h`) | paper page of that size | one group per page |
+| other traces | one endless page | endless pages as groups without size |
+| – | – | shapes and charts as strokes; text boxes, pictures, PDF pages, templates and comments cannot be stored (shown in the dialog and noted) |
+
+## PNG (`.png`)
+
+Not a core exporter: the app draws each page with its own renderer (`pdf_export::PdfExport` with `png`), exactly as
+on screen, at 100, 200 or 300 dpi, and writes `<name>.png`, `<name>-2.png`, … The browser has no off-screen rendering
+yet and does not offer PNG; the tablet saves only the first page (the system grants one file).
+
