@@ -75,6 +75,7 @@ pub(super) enum Cmd {
     Shapes,
     Ruler,
     Hold,
+    ScribbleErase,
     Math,
     Schematic,
     Snap,
@@ -148,6 +149,7 @@ impl Cmd {
             Self::Shapes => ("r_shapes", "Formen", true, true),
             Self::Ruler => ("r_ruler", "Lineal", false, false),
             Self::Hold => ("r_hold", "Form beim Halten", false, false),
+            Self::ScribbleErase => ("mi_DeleteOutline", "Kritzeln zum Radieren", false, false),
             Self::Math => ("r_math", "Mathe-Modus", false, false),
             Self::Schematic => ("r_circuit", "Schaltplan-Modus", false, false),
             Self::Snap => ("r_snap", "Einrasten (Magnet)", false, false),
@@ -394,7 +396,7 @@ impl Editor {
                     Grid,
                     Laser,
                 ]),
-                cmds(&[Hold, Math, Schematic, Stylus]),
+                cmds(&[Hold, ScribbleErase, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
                 cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
@@ -517,6 +519,7 @@ impl Editor {
             Cmd::Shapes => self.tool == Tool::Shape,
             Cmd::Ruler => a.ruler.is_some(),
             Cmd::Hold => self.shape_recognition,
+            Cmd::ScribbleErase => self.scribble_erase,
             Cmd::Math => self.math_mode,
             Cmd::Schematic => self.schematic_mode,
             Cmd::Snap => self.snap_enabled,
@@ -586,6 +589,7 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Hold => Ok(Some(EdAction::ShapeRecognition(!self.shape_recognition))),
+            Cmd::ScribbleErase => Ok(Some(EdAction::ScribbleErase(!self.scribble_erase))),
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
             Cmd::Schematic => Ok(Some(EdAction::SchematicMode(!self.schematic_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
@@ -3635,6 +3639,7 @@ mod tests {
             Shapes,
             Ruler,
             Hold,
+            ScribbleErase,
             Math,
             Schematic,
             Snap,

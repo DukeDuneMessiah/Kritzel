@@ -321,6 +321,8 @@ pub enum EdAction {
     StylusOnly(bool),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
     ShapeRecognition(bool),
+    /// Setting "Kritzeln zum Radieren" (scribble to erase) from the modes or the ribbon.
+    ScribbleErase(bool),
     /// Setting "Mathe-Modus" (math mode) from the ribbon.
     MathMode(bool),
     /// Setting "Schaltplan-Modus" (schematic mode) from the modes or the ribbon.
@@ -4503,10 +4505,15 @@ impl Editor {
                     );
                     ui.selectable_value(&mut self.eraser_pixel, true, crate::i18n::t("Pixel"));
                 });
-                ui.add(
-                    egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
-                        .text(crate::i18n::t("Grösse")),
-                );
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
+                            .text(crate::i18n::t("Grösse")),
+                    )
+                    .changed()
+                {
+                    self.remember_eraser_size();
+                }
             });
             self.width_menu = open;
             return;

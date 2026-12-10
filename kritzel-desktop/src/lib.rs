@@ -1919,6 +1919,7 @@ impl eframe::App for App {
             let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
             if goodnotes && !ed.goodnotes {
                 ed.apply_tool_bar();
+                ed.sync_eraser_from_bar();
             }
             ed.goodnotes = goodnotes;
             ed.selection_bar_top = self.cfg.settings.selection_bar_top && !goodnotes;
@@ -2175,6 +2176,13 @@ impl eframe::App for App {
                 Some(EdAction::ShapeRecognition(on)) => {
                     self.cfg.settings.shape_recognition = on;
                     ed.shape_recognition = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::ScribbleErase(on)) => {
+                    self.cfg.settings.scribble_erase = on;
+                    ed.scribble_erase = on;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

@@ -71,6 +71,18 @@ impl Editor {
                         act = Some(EdAction::StylusOnly(!self.stylus_only));
                     }
                 }
+                if pointer::menu_toggle(
+                    ui,
+                    icons,
+                    th,
+                    "mi_DeleteOutline",
+                    "Kritzeln zum Radieren",
+                    self.scribble_erase,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::ScribbleErase(!self.scribble_erase));
+                }
                 // Snapping: the magnet is the master, its parts hang under it and grey out without it.
                 pointer::menu_separator(ui, th);
                 pointer::menu_caption(ui, th, "Einrasten");

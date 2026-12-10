@@ -185,14 +185,29 @@ impl Editor {
         self.pen_w = w;
         self.pen_dash = dash;
         self.hl_w = self.tool_bar.marker();
-        self.eraser_radius = self.tool_bar.eraser();
+        // The eraser size is not taken over here: it is also set elsewhere (width menu, settings, ribbon), and every
+        // pen or marker change would have put it back to the slot value (12). Only the eraser row of the tool row
+        // and loading the settings do that, through `sync_eraser_from_bar`.
         if let Some(right) = &mut self.split.editor {
             right.pen_w = self.pen_w;
             right.pen_dash = self.pen_dash;
             right.hl_w = self.hl_w;
-            right.eraser_radius = self.eraser_radius;
         }
         self.tool_bar_changed = true;
+    }
+
+    /// Takes the eraser size of the chosen eraser preset over into the eraser.
+    pub(crate) fn sync_eraser_from_bar(&mut self) {
+        self.eraser_radius = self.tool_bar.eraser();
+        if let Some(right) = &mut self.split.editor {
+            right.eraser_radius = self.eraser_radius;
+        }
+    }
+
+    /// A direct change of the eraser size (width menu, settings) is also written into the chosen eraser preset, so
+    /// that the tool row shows it and nothing puts the old value back.
+    pub(crate) fn remember_eraser_size(&mut self) {
+        self.tool_bar.set_eraser_size(self.eraser_radius);
     }
 
     /// Room the row takes at the top of the canvas (last frame), so the pen does not start on it.
@@ -486,6 +501,9 @@ impl Editor {
                     }
                     self.row_menu = None;
                     self.apply_tool_bar();
+                    if row == Row::Eraser {
+                        self.sync_eraser_from_bar();
+                    }
                 }
             }
             x += 46.0;
@@ -924,6 +942,9 @@ impl Editor {
                     Row::Eraser => self.tool_bar.set_eraser_size(w),
                 }
                 self.apply_tool_bar();
+                if row == Row::Eraser {
+                    self.sync_eraser_from_bar();
+                }
             }
         }
         if row == Row::Pen {
