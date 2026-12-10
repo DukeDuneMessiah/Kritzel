@@ -101,12 +101,18 @@ pub struct Restore {
     pub extras: BTreeMap<String, Vec<u8>>,
 }
 
+/// Maximum uncompressed size of a single file inside a backup (256 MiB, defeats ZIP bombs).
+const MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum total uncompressed size across an entire backup (1 GiB).
+const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Reads a backup. Entries with an unsafe path make reading fail (legacy Android: `SecurityException`).
 pub fn read(bytes: &[u8]) -> Result<Restore, String> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut out = Restore::default();
+    let mut total: u64 = 0;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry
             .name()
             .map_err(|e| e.to_string())?
@@ -118,8 +124,16 @@ pub fn read(bytes: &[u8]) -> Result<Restore, String> {
         if entry.is_dir() {
             continue;
         }
+        let budget = MAX_ENTRY_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(total));
         let mut data = Vec::new();
-        entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        entry
+            .take(budget + 1)
+            .read_to_end(&mut data)
+            .map_err(|e| e.to_string())?;
+        if data.len() as u64 > budget {
+            return Err("Die Sicherung ist zu gross.".into());
+        }
+        total += data.len() as u64;
         match name.split_once('/') {
             None if EXTRA_FILES.contains(&name.as_str()) => {
                 out.extras.insert(name, data);

@@ -59,6 +59,8 @@ pub(super) enum ClassicTabAction {
     UngroupAll,
     /// The library at the notebook's folder.
     ShowInFolder(PathBuf),
+    /// Pin or unpin a tab (pinned tabs stay first and resist accidental closing).
+    TogglePin(PathBuf),
 }
 
 /// Which tabs fit into `room` points: all, or as many as fit with the active one always among them. Returns the
@@ -127,16 +129,24 @@ impl App {
             && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
     }
 
-    /// Open tabs of the current storage location (notebooks in its folder).
+    fn is_classic_tab_pinned(&self, path: &Path) -> bool {
+        let text = path.to_string_lossy();
+        self.cfg.settings.pinned_tabs.iter().any(|p| p == &text)
+    }
+
+    /// Open tabs of the current storage location (notebooks in its folder), with pinned tabs first.
     fn classic_tab_paths(&self) -> Vec<PathBuf> {
         let dir = self.lib.data_dir();
-        self.cfg
+        let mut paths: Vec<PathBuf> = self
+            .cfg
             .settings
             .open_tabs
             .iter()
             .map(PathBuf::from)
             .filter(|path| dir.is_none() || path.parent() == dir)
-            .collect()
+            .collect();
+        tab_groups::sort_pinned(&mut paths, |p| self.is_classic_tab_pinned(p));
+        paths
     }
 
     /// A notebook was opened in the classic view: it gets a tab (at the end) if it has none yet.
@@ -156,6 +166,7 @@ impl App {
         for tab in settings
             .open_tabs
             .iter_mut()
+            .chain(settings.pinned_tabs.iter_mut())
             .chain(
                 settings
                     .tab_groups
@@ -175,9 +186,10 @@ impl App {
     /// The notebook is gone (trash): its tab too.
     pub(super) fn classic_tab_forget(&mut self, path: &Path) {
         let text = path.to_string_lossy();
-        let before = self.cfg.settings.open_tabs.len();
+        let before = self.cfg.settings.open_tabs.len() + self.cfg.settings.pinned_tabs.len();
         self.cfg.settings.open_tabs.retain(|t| *t != text);
-        if self.cfg.settings.open_tabs.len() != before {
+        self.cfg.settings.pinned_tabs.retain(|t| *t != text);
+        if self.cfg.settings.open_tabs.len() + self.cfg.settings.pinned_tabs.len() != before {
             self.save_classic_tabs();
         }
     }
@@ -414,6 +426,14 @@ impl App {
                 self.close_editor();
                 self.lib.show_folder(&folder);
             }
+            ClassicTabAction::TogglePin(path) => {
+                let key = path.to_string_lossy().into_owned();
+                let settings = &mut self.cfg.settings;
+                tab_groups::toggle_pinned(&mut settings.pinned_tabs, &key);
+                let pinned = settings.pinned_tabs.clone();
+                tab_groups::sort_pinned(&mut settings.open_tabs, |t| pinned.iter().any(|p| p == t));
+                self.save_classic_tabs();
+            }
         }
     }
 
@@ -437,7 +457,11 @@ impl App {
             (back, forward, close)
         });
         if close {
-            Some(ClassicTabAction::Close(tabs[active].clone()))
+            if self.is_classic_tab_pinned(&tabs[active]) {
+                None
+            } else {
+                Some(ClassicTabAction::Close(tabs[active].clone()))
+            }
         } else if (back || forward) && n > 1 {
             let next = if forward {
                 (active + 1) % n
@@ -615,12 +639,17 @@ impl App {
                     let response = ui
                         .interact(r, id, egui::Sense::click_and_drag())
                         .on_hover_text(title.clone());
+                    let pinned = self.is_classic_tab_pinned(path);
                     let close_r = Rect::from_center_size(
                         pos2(r.right() - CLOSE_W / 2.0 - 2.0, r.center().y),
                         vec2(22.0, 22.0),
                     );
-                    let close = ui.interact(close_r, id.with("close"), egui::Sense::click());
-                    let hot = response.hovered() || close.hovered();
+                    let close = if pinned {
+                        None
+                    } else {
+                        Some(ui.interact(close_r, id.with("close"), egui::Sense::click()))
+                    };
+                    let hot = response.hovered() || close.as_ref().is_some_and(|c| c.hovered());
                     let dragged = response.dragged();
                     if dragged {
                         dragging = Some((index, title.clone(), color));
@@ -670,9 +699,26 @@ impl App {
                             rgb(groups[g].color),
                         );
                     }
-                    // The cross on the active tab and under the pointer, like in a browser.
-                    if (on || hot) && !dragged {
-                        if close.hovered() {
+                    // The cross on unpinned tabs, or a subtle pin indicator on pinned tabs.
+                    if pinned {
+                        if !dragged {
+                            let c = close_r.center();
+                            ui.painter().circle_stroke(
+                                c,
+                                3.8,
+                                Stroke::new(
+                                    1.4,
+                                    (if on { th.acc } else { th.muted }).gamma_multiply(fade),
+                                ),
+                            );
+                            ui.painter().circle_filled(
+                                c,
+                                1.6,
+                                (if on { th.acc } else { th.muted }).gamma_multiply(fade),
+                            );
+                        }
+                    } else if (on || hot) && !dragged {
+                        if close.as_ref().is_some_and(|c| c.hovered()) {
                             ui.painter()
                                 .rect_filled(close_r, CornerRadius::same(5), th.hover());
                         }
@@ -698,7 +744,10 @@ impl App {
                                 onto,
                             },
                         });
-                    } else if close.clicked() || response.middle_clicked() {
+                    } else if !pinned
+                        && (close.as_ref().is_some_and(|c| c.clicked())
+                            || response.middle_clicked())
+                    {
                         act = Some(ClassicTabAction::Close(path.clone()));
                     } else if response.clicked() && !on {
                         act = Some(ClassicTabAction::Open(path.clone()));
@@ -849,6 +898,13 @@ impl App {
         if response.clicked() {
             act = Some(ClassicTabAction::Library);
         }
+        let empty_left = x + PLUS_W;
+        if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) && empty_left < rect.right() {
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(empty_left, rect.top()),
+                rect.max,
+            ));
+        }
         egui::Popup::context_menu(&background)
             .app_menu()
             .show(|ui| {
@@ -881,20 +937,36 @@ impl App {
                         ui.close();
                     }
                 };
+            let pinned = self.is_classic_tab_pinned(path);
+            item(
+                ui,
+                if pinned { "Tab lösen" } else { "Tab anheften" },
+                true,
+                ClassicTabAction::TogglePin(path.clone()),
+            );
+            ui.separator();
             item(
                 ui,
                 "Tab schliessen",
-                true,
+                !pinned,
                 ClassicTabAction::Close(path.clone()),
             );
-            let others: Vec<PathBuf> = tabs.iter().filter(|t| *t != path).cloned().collect();
+            let others: Vec<PathBuf> = tabs
+                .iter()
+                .filter(|t| *t != path && !self.is_classic_tab_pinned(t))
+                .cloned()
+                .collect();
             item(
                 ui,
                 "Andere Tabs schliessen",
                 !others.is_empty(),
                 ClassicTabAction::CloseMany(others),
             );
-            let right: Vec<PathBuf> = tabs[index + 1..].to_vec();
+            let right: Vec<PathBuf> = tabs[index + 1..]
+                .iter()
+                .filter(|t| !self.is_classic_tab_pinned(t))
+                .cloned()
+                .collect();
             item(
                 ui,
                 "Tabs rechts schliessen",

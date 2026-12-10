@@ -150,10 +150,19 @@ pub fn parse_login_start(code: u16, body: &str) -> Result<LoginStart, String> {
     }
     let v: Value = serde_json::from_str(body)
         .map_err(|_| "Unter dieser Adresse antwortet keine Nextcloud.".to_string())?;
+    let http_url = |v: &Value, err: &str| -> Result<String, String> {
+        let s = v.as_str().filter(|s| !s.is_empty()).ok_or(err)?;
+        let lower = s.to_ascii_lowercase();
+        let ok_scheme = lower.starts_with("https://") || lower.starts_with("http://");
+        if !ok_scheme || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err("Ungültige Adresse in der Serverantwort".into());
+        }
+        Ok(s.to_owned())
+    };
     let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     Ok(LoginStart {
-        login_url: text(&v["login"]).ok_or("Antwort ohne Anmeldeadresse")?,
-        poll_endpoint: text(&v["poll"]["endpoint"]).ok_or("Antwort ohne Nachfrage-Adresse")?,
+        login_url: http_url(&v["login"], "Antwort ohne Anmeldeadresse")?,
+        poll_endpoint: http_url(&v["poll"]["endpoint"], "Antwort ohne Nachfrage-Adresse")?,
         poll_token: text(&v["poll"]["token"]).ok_or("Antwort ohne Nachfrage-Zeichen")?,
     })
 }
@@ -738,5 +747,33 @@ mod tests {
             explain_connection_error("invalid peer certificate: UnknownIssuer")
                 .contains("Zertifikat")
         );
+    }
+
+    #[test]
+    fn login_start_rejects_non_http_and_control_char_urls() {
+        for bad_login in [
+            "file:///C:/Windows/System32/calc.exe",
+            "\\\\attacker\\share\\evil.exe",
+            "javascript:alert(1)",
+            "ms-msdt:/id",
+            "https://cloud.example.org/login\0evil",
+            "https://cloud.example.org/login\r\nfoo",
+        ] {
+            let body = serde_json::json!({
+                "login": bad_login,
+                "poll": { "endpoint": "https://cloud.example.org/poll", "token": "abc" }
+            })
+            .to_string();
+            assert!(
+                parse_login_start(200, &body).is_err(),
+                "must reject login url {bad_login:?}"
+            );
+        }
+        let bad_poll = serde_json::json!({
+            "login": "https://cloud.example.org/login",
+            "poll": { "endpoint": "file:///etc/passwd", "token": "abc" }
+        })
+        .to_string();
+        assert!(parse_login_start(200, &bad_poll).is_err());
     }
 }

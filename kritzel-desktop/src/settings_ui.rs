@@ -137,29 +137,54 @@ impl App {
             palette: std::mem::take(&mut self.settings_palette),
         };
         let mut actions = PageResult::default();
+        let custom_frame = crate::title_bar::shown(ctx, &self.cfg.settings);
+        let full_rect = ctx.content_rect();
         egui::Window::new(crate::i18n::t("Einstellungen"))
             .id(egui::Id::unique("settings_page"))
             .title_bar(false)
             .resizable(false)
-            .fixed_rect(ctx.content_rect())
-            .frame(
-                egui::Frame::NONE
-                    .fill(th.bg)
-                    .inner_margin(egui::Margin::symmetric(24, 18)),
-            )
+            .movable(false)
+            .fixed_rect(full_rect)
+            .frame(egui::Frame::NONE.fill(th.bg))
             .show(ctx, |ui| {
-                // The page fills the whole screen (otherwise the window adapted to the narrower content and let
-                // the library show through on the right).
-                let full = ctx.content_rect().size();
-                ui.set_min_size(vec2(full.x - 48.0, full.y - 36.0));
-                actions = render_page(
-                    ui,
-                    &mut self.cfg.settings,
-                    &mut state,
-                    &info,
-                    th,
-                    &mut self.icons,
-                );
+                // Full-bleed unclipped title bar at the very top when Kritzel draws its own window frame, so the
+                // drag area and window buttons sit flush at the window edges (mouse, touch, and stylus).
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let full = full_rect.size();
+                if custom_frame {
+                    crate::title_bar::begin_frame();
+                    let (bar, _) = ui.allocate_exact_size(
+                        vec2(full.x, crate::notebook_tabs::HEAD_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(bar, 0.0, th.head);
+                    crate::title_bar::drag_area(ui, bar);
+                    let cap_left = crate::title_bar::caption_buttons(ui, bar, th);
+                    let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
+                    crate::title_bar::add_caption_rect(drag);
+                    ui.painter()
+                        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
+                }
+                let pad_y = if custom_frame { 14 } else { 18 };
+                let body_h = if custom_frame {
+                    (full.y - crate::notebook_tabs::HEAD_HEIGHT - 2.0 * pad_y as f32).max(0.0)
+                } else {
+                    (full.y - 36.0).max(0.0)
+                };
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(24, pad_y))
+                    .show(ui, |ui| {
+                        ui.set_min_size(vec2((full.x - 48.0).max(0.0), body_h));
+                        actions = render_page(
+                            ui,
+                            &mut self.cfg.settings,
+                            &mut state,
+                            &info,
+                            th,
+                            &mut self.icons,
+                            custom_frame.then_some(full_rect),
+                        );
+                    });
             });
         self.settings_section = state.section;
         self.learn_pen = state.learn;
@@ -240,15 +265,18 @@ fn render_page(
     info: &Info,
     th: &Theme,
     icons: &mut Icons,
+    custom_frame: Option<Rect>,
 ) -> PageResult {
     let mut result = PageResult::default();
     // The caller may be horizontal: the page and every card set their direction themselves.
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = vec2(10., 10.);
         ui.spacing_mut().interact_size.y = 32.;
-        // Header: back and title
-        ui.horizontal(|ui| {
+        // Header: back, title, and (with Kritzel's own window frame) drag strip + window buttons.
+        let mut back_rect = Rect::NOTHING;
+        let header = ui.horizontal(|ui| {
             let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
+            back_rect = rect;
             if back.hovered() {
                 ui.painter().rect_filled(rect, 10., th.hover());
             }
@@ -258,6 +286,19 @@ fn render_page(
             }
             ui.label(egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)));
         });
+        if let Some(full) = custom_frame {
+            // Also make the empty space to the right of the "Einstellungen" title draggable for convenience.
+            let drag_right = Rect::from_min_max(
+                pos2(back_rect.right() + 4.0, header.response.rect.top()),
+                pos2(full.right() - 24.0, header.response.rect.bottom()),
+            );
+            if drag_right.width() > 0.0 && drag_right.height() > 0.0 {
+                ui.push_id("settings_header_drag", |ui| {
+                    crate::title_bar::drag_area(ui, drag_right);
+                });
+                crate::title_bar::add_caption_rect(drag_right);
+            }
+        }
         ui.add_space(6.);
         let wide = ui.available_width() >= 860.;
         if !wide {
@@ -446,7 +487,8 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
         })
         .collect();
     let total = widths.iter().sum::<f32>() + 2. * (options.len() as f32 + 1.);
-    let (outer, base) = ui.allocate_exact_size(vec2(total, 32.), egui::Sense::hover());
+    let height = ui.spacing().interact_size.y.max(32.);
+    let (outer, base) = ui.allocate_exact_size(vec2(total, height), egui::Sense::hover());
     ui.painter().rect_filled(outer, 9., th.hover());
     let mut x = outer.left() + 2.;
     let mut changed = false;
@@ -847,7 +889,7 @@ fn canvas_settings(
     th: &Theme,
     result: &mut PageResult,
 ) {
-    const MODE_HELP: &str = "OneNote: oben und links begrenzt, rechts und unten offen.";
+    const MODE_HELP: &str = "Oben links fest: oben und links begrenzt, rechts und unten offen.";
     let mut chosen_mode = None;
     let mut convert = None;
     card(ui, "Endlosblatt", th, result, |c| {
@@ -864,7 +906,7 @@ fn canvas_settings(
                 &mut s.endless_canvas_mode,
                 &[
                     (CanvasMode::Free, "Alle Richtungen", Mock::Free),
-                    (CanvasMode::OneNote, "OneNote", Mock::Bounded),
+                    (CanvasMode::OneNote, "Oben links fest", Mock::Bounded),
                 ],
             );
         });
@@ -879,7 +921,7 @@ fn canvas_settings(
                     &[
                         (None, "App-Standard"),
                         (Some(CanvasMode::Free), "Alle Richtungen"),
-                        (Some(CanvasMode::OneNote), "OneNote"),
+                        (Some(CanvasMode::OneNote), "Oben links fest"),
                     ],
                     "Dieses Heft",
                     Some("Weicht nur für das geöffnete Heft vom Standard ab."),
@@ -892,7 +934,10 @@ fn canvas_settings(
                     "Papierseite als Endlosblatt weiterführen",
                     Some("Dieses Heft hat genau eine Papierseite ohne PDF."),
                     |ui| {
-                        if ui.button(crate::i18n::t("OneNote-Endlosheft")).clicked() {
+                        if ui
+                            .button(crate::i18n::t("Endlosheft (oben links fest)"))
+                            .clicked()
+                        {
                             convert = Some(CanvasMode::OneNote);
                         }
                         if ui.button(crate::i18n::t("Freies Endlosheft")).clicked() {
@@ -1214,14 +1259,14 @@ fn render_section(
                 );
                 c.stacked(
                     "Anordnung",
-                    Some("OneNote-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
+                    Some("Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
                     |ui| {
                         tiles(
                             ui,
                             th,
                             &mut s.one_note_layout,
                             &[
-                                (true, "OneNote-Ansicht", Mock::OneNote),
+                                (true, "Ribbon-Ansicht", Mock::OneNote),
                                 (false, "Klassisch", Mock::Classic),
                             ],
                         );
@@ -1232,7 +1277,7 @@ fn render_section(
                 if !s.one_note_layout {
                     c.switch(
                         &mut s.goodnotes_style,
-                        "Goodnotes-Stil",
+                        "Werkzeugzeile oben",
                         Some("Stift, Textmarker und Radierer bekommen eine zweite Zeile: Stiftarten, drei Dicken und die Farben. Stift, Farbe und Dicke wählst du einzeln; die Farb- und Dickenauswahl neben dem Stift fällt weg."),
                     );
                     c.preview(crate::settings_preview::Anim::Goodnotes(s.goodnotes_style));
@@ -1265,6 +1310,15 @@ fn render_section(
                                 ],
                             );
                         },
+                    );
+                }
+                if s.one_note_layout {
+                    c.switch(
+                        &mut s.show_icon_labels,
+                        "Beschriftungen unter Symbolen",
+                        Some(
+                            "Zeigt kurze Namen unter den Werkzeug-Symbolen in der Ribbon-Leiste (hilfreich zum Kennenlernen).",
+                        ),
                     );
                 }
                 // Android and the browser have no window frame.
@@ -1712,6 +1766,41 @@ fn render_section(
                         "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
                     ),
                 );
+                if s.hover_marker || s.hover_dot {
+                    let mut pct = s.hover_opacity.clamp(15, 100);
+                    c.row(
+                        "Deckkraft",
+                        Some("Wie deutlich Symbol und Tintenpunkt beim Schweben sichtbar sind."),
+                        |ui| {
+                            ui.add(
+                                egui::Slider::new(&mut pct, 15..=100)
+                                    .step_by(5.0)
+                                    .suffix(" %"),
+                            );
+                        },
+                    );
+                    if pct != s.hover_opacity.clamp(15, 100) {
+                        s.hover_opacity = pct;
+                    }
+                }
+            });
+            card(ui, "Stiftrad", th, result, |c| {
+                c.switch(
+                    &mut s.pen_wheel,
+                    "Stiftrad beim Halten",
+                    Some(
+                        "Den Stift auf einer Stelle ruhig halten: ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich um die Spitze. Zum gewünschten Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring. Der Haltepunkt bleibt dabei nicht auf der Seite.",
+                    ),
+                );
+                c.preview(Anim::PenWheel(s.pen_wheel));
+                if s.pen_wheel {
+                    c.choice(
+                        &mut s.pen_wheel_delay,
+                        &[(600, "Kurz"), (800, "Normal"), (1100, "Lang")],
+                        "Haltezeit des Stiftrads",
+                        Some("Wie lange der Stift ruhen muss. Mindestens etwas länger als die Haltezeit bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
+                    );
+                }
             });
             // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
             card(ui, "Modi", th, result, |c| {
@@ -1728,6 +1817,33 @@ fn render_section(
                     Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
                 );
                 c.switch(
+                    &mut s.scribble_erase,
+                    "Kritzeln zum Radieren",
+                    Some(
+                        "Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).",
+                    ),
+                );
+                if s.scribble_erase {
+                    c.row(
+                        "Auslösen beim Kritzeln",
+                        Some(
+                            "Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.",
+                        ),
+                        |ui| {
+                            if cfg!(target_os = "android") {
+                                // Keep each option tall enough to tap on the tablet.
+                                ui.spacing_mut().interact_size.y = 52.;
+                            }
+                            segmented(
+                                ui,
+                                th,
+                                &mut s.scribble_erase_turns,
+                                &[(2, "Sehr früh"), (3, "Früh"), (4, "Normal"), (5, "Streng")],
+                            );
+                        },
+                    );
+                }
+                c.switch(
                     &mut s.math_mode,
                     "Mathe-Modus",
                     Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
@@ -1736,7 +1852,7 @@ fn render_section(
                 c.switch(
                     &mut s.schematic_mode,
                     "Schaltplan-Modus",
-                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift."),
+                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift. Der Modus funktioniert auch ohne Magnet und ohne Raster und ändert diese Einstellungen nicht."),
                 );
                 c.switch(
                     &mut s.snap_enabled,
@@ -1744,9 +1860,30 @@ fn render_section(
                     Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
                 );
                 c.switch(
+                    &mut s.snap_angle,
+                    "Einrasten: Winkel (45°)",
+                    Some("Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist."),
+                );
+                c.switch(
+                    &mut s.snap_objects,
+                    "Einrasten: Objekte und Führungslinien",
+                    Some("Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist."),
+                );
+                c.switch(
+                    &mut s.snap_resize,
+                    "Beim Vergrössern einrasten",
+                    Some("Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist."),
+                );
+                c.choice(
+                    &mut s.snap_guides,
+                    &[(0u8, "Alle"), (1, "Mitten"), (2, "Aus")],
+                    "Führungslinien beim Ausrichten",
+                    Some("Die gestrichelten Linien, wenn eine Auswahl beim Verschieben an anderen Objekten einrastet. Alle: Kanten und Mitten (3 × 3 Kombinationen). Mitten: nur Mitte auf Mitte, dann ist es leicht zu treffen. Aus: keine Ausrichtung an Kanten und Mitten. Nur wirksam, wenn der Magnet an ist."),
+                );
+                c.switch(
                     &mut s.snap_line_grid,
                     "Raster auf Linien",
-                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft."),
+                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (im Menü „Modi“ oder unten bei „Einrasten“)."),
                 );
                 c.switch(
                     &mut s.stylus_only,
@@ -2454,8 +2591,12 @@ fn palette_section(
             |ui| {
                 choose = ui
                     .add(
-                        egui::Button::new(if selected { "Gewählt" } else { "Verwenden" })
-                            .selected(selected),
+                        egui::Button::new(crate::i18n::t(if selected {
+                            "Gewählt"
+                        } else {
+                            "Verwenden"
+                        }))
+                        .selected(selected),
                     )
                     .clicked();
             },
@@ -2584,12 +2725,14 @@ impl App {
                     let text = String::from_utf8_lossy(&file.bytes);
                     match self.cfg.settings.import_looks(&text) {
                         Ok(report) => {
-                            let mut message = format!("{} Stifte übernommen.", report.added);
+                            let mut message =
+                                crate::i18n::trs(format!("{} Stifte übernommen.", report.added));
                             if report.skipped > 0 {
-                                message.push_str(&format!(
-                                    " {} übersprungen (schon vorhanden oder das Set ist voll).",
+                                message.push(' ');
+                                message.push_str(&crate::i18n::trs(format!(
+                                    "{} übersprungen (schon vorhanden oder das Set ist voll).",
                                     report.skipped
-                                ));
+                                )));
                             }
                             if let Err(error) = self.cfg.save() {
                                 message = error;
@@ -2658,20 +2801,24 @@ impl App {
                         Ok(report) => {
                             self.settings_palette.slot = report.slot;
                             self.settings_palette.name = None;
-                            let mut message = format!(
+                            let mut message = crate::i18n::trs(format!(
                                 "Palette „{}“ mit {} Farben übernommen.",
                                 report.name, report.colors
-                            );
+                            ));
                             if report.dropped > 0 {
-                                message.push_str(&format!(
-                                    " {} doppelte oder überzählige Farben weggelassen (höchstens {}).",
+                                message.push(' ');
+                                message.push_str(&crate::i18n::trs(format!(
+                                    "{} doppelte oder überzählige Farben weggelassen (höchstens {}).",
                                     report.dropped,
                                     kritzel_core::palette::MAX_COLORS
-                                ));
+                                )));
                             }
                             if report.skipped > 0 {
-                                message
-                                    .push_str(&format!(" {} Zeilen nicht lesbar.", report.skipped));
+                                message.push(' ');
+                                message.push_str(&crate::i18n::trs(format!(
+                                    "{} Zeilen nicht lesbar.",
+                                    report.skipped
+                                )));
                             }
                             if let Err(error) = self.cfg.save() {
                                 message = error;
@@ -2745,11 +2892,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_installation_starts_classic_but_existing_users_keep_their_view() {
-        // Never opened on this machine: the plain classic view (not OneNote, not Goodnotes).
+    fn a_new_installation_starts_in_ribbon_view_and_existing_users_keep_their_view() {
+        // Never opened on this machine: starts in the Ribbon view by default.
         let fresh = Config::from_json(serde_json::Value::Null).settings;
-        assert!(!fresh.one_note_layout && !fresh.goodnotes_style && !fresh.tool_row_modern);
-        // Saved settings without the entry had the OneNote view by default and keep it.
+        assert!(fresh.one_note_layout && !fresh.goodnotes_style && !fresh.tool_row_modern);
+        // Saved settings without the entry also keep the Ribbon view.
         let old = Config::from_json(serde_json::json!({"settings":{"smoothing":2}})).settings;
         assert!(old.one_note_layout);
         // A saved choice stays as it is, also after a round trip.
@@ -2919,7 +3066,15 @@ mod tests {
                             .fill(th.bg)
                             .inner_margin(egui::Margin::symmetric(24, 18))
                             .show(ui, |ui| {
-                                render_page(ui, &mut settings, &mut state, &info, &th, &mut icons);
+                                render_page(
+                                    ui,
+                                    &mut settings,
+                                    &mut state,
+                                    &info,
+                                    &th,
+                                    &mut icons,
+                                    None,
+                                );
                             });
                     }));
                 }
@@ -3004,7 +3159,15 @@ mod tests {
                         .fill(th.bg)
                         .inner_margin(egui::Margin::symmetric(24, 18))
                         .show(ui, |ui| {
-                            render_page(ui, &mut settings, &mut state, &info, &th, &mut icons);
+                            render_page(
+                                ui,
+                                &mut settings,
+                                &mut state,
+                                &info,
+                                &th,
+                                &mut icons,
+                                None,
+                            );
                         });
                 }));
             }
@@ -3085,7 +3248,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    render_page(ui, settings, state, &info, &th, &mut icons);
+                    render_page(ui, settings, state, &info, &th, &mut icons, None);
                 },
             );
             output.textures_delta.clear();
@@ -3198,6 +3361,7 @@ mod tests {
                                 &info,
                                 &Theme::LIGHT,
                                 &mut crate::icons::Icons::default(),
+                                None,
                             );
                         });
                     },
@@ -3219,5 +3383,128 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dragging_settings_header_moves_window_with_custom_frame() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        let mut settings = Settings::default();
+        let mut state = PageState {
+            section: 0,
+            learn: false,
+            palette: PaletteUi::default(),
+        };
+        let info = Info {
+            root: String::new(),
+            crash_log: None,
+            backend: String::new(),
+            last_signal: String::new(),
+            press_gap: None,
+            browser: false,
+            error: None,
+            view: None,
+        };
+        let mut icons = crate::icons::Icons::default();
+        let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Window::new("Einstellungen")
+                        .id(egui::Id::unique("settings_drag_test"))
+                        .title_bar(false)
+                        .resizable(false)
+                        .movable(false)
+                        .fixed_rect(screen)
+                        .frame(egui::Frame::NONE.fill(Theme::LIGHT.bg))
+                        .show(ui.ctx(), |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            crate::title_bar::begin_frame();
+                            let (bar, _) = ui.allocate_exact_size(
+                                vec2(screen.width(), crate::notebook_tabs::HEAD_HEIGHT),
+                                egui::Sense::hover(),
+                            );
+                            crate::title_bar::drag_area(ui, bar);
+                            let cap_left =
+                                crate::title_bar::caption_buttons(ui, bar, &Theme::LIGHT);
+                            let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
+                            crate::title_bar::add_caption_rect(drag);
+                            egui::Frame::NONE
+                                .inner_margin(egui::Margin::symmetric(24, 14))
+                                .show(ui, |ui| {
+                                    let _ = render_page(
+                                        ui,
+                                        &mut settings,
+                                        &mut state,
+                                        &info,
+                                        &Theme::LIGHT,
+                                        &mut icons,
+                                        Some(screen),
+                                    );
+                                });
+                        });
+                },
+            );
+            out.textures_delta.clear();
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+        // Warm up layout (a new egui::Window takes one sizing pass before entering hit-test layers).
+        run(vec![]);
+        run(vec![]);
+        // Dragging the very top edge (y = 8, previously clipped by inner_margin) starts moving the window.
+        let p0 = pos2(450.0, 8.0);
+        let p1 = pos2(464.0, 8.0);
+        let mut cmds = run(vec![
+            egui::Event::PointerMoved(p0),
+            egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        cmds.extend(run(vec![egui::Event::PointerMoved(p1)]));
+        cmds.extend(run(vec![egui::Event::PointerButton {
+            pos: p1,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]));
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, egui::ViewportCommand::StartDrag)),
+            "dragging settings top bar must emit StartDrag, got {cmds:?}"
+        );
+        // Clicking the flush top-right close button (previously clipped by right margin) closes the window.
+        let close = pos2(985.0, 16.0);
+        let _ = run(vec![
+            egui::Event::PointerMoved(close),
+            egui::Event::PointerButton {
+                pos: close,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let close_cmds = run(vec![egui::Event::PointerButton {
+            pos: close,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(
+            close_cmds
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::Close)),
+            "close button at top-right of settings must emit Close, got {close_cmds:?}"
+        );
     }
 }

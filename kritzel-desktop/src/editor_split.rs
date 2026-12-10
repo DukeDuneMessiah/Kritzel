@@ -82,6 +82,7 @@ struct Tools {
     eraser_pixel: bool,
     eraser_radius: f64,
     marker_pdf_text: bool,
+    marker_merge: bool,
 }
 impl Tools {
     fn read(ed: &Editor) -> Self {
@@ -98,6 +99,7 @@ impl Tools {
             eraser_pixel: ed.eraser_pixel,
             eraser_radius: ed.eraser_radius,
             marker_pdf_text: ed.marker_pdf_text,
+            marker_merge: ed.marker_merge,
         }
     }
     fn apply(self, ed: &mut Editor) {
@@ -116,6 +118,7 @@ impl Tools {
         ed.eraser_pixel = self.eraser_pixel;
         ed.eraser_radius = self.eraser_radius;
         ed.marker_pdf_text = self.marker_pdf_text;
+        ed.marker_merge = self.marker_merge;
         if text_changed {
             let size = self.text_size * ed.page_scale();
             if let Some(draft) = &mut ed.text_edit {
@@ -776,19 +779,34 @@ impl Split {
             ed.scroll_pages = primary.scroll_pages;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
+            ed.scribble_erase = primary.scribble_erase;
+            ed.scribble_erase_turns = primary.scribble_erase_turns;
             ed.math_mode = primary.math_mode;
             ed.schematic_mode = primary.schematic_mode;
             ed.study_preferences(primary.study.color, primary.study.style);
             ed.comment_preferences(primary.show_comments, primary.comment_color);
-            ed.input_blocked = primary.input_blocked;
+            ed.input_blocked = primary.input_blocked
+                || primary
+                    .block_gallery
+                    .as_ref()
+                    .is_some_and(super::blocks_ui::BlockGallery::has_dialog);
             ed.eraser_speed_grow = primary.eraser_speed_grow;
             ed.eraser_erases_text = primary.eraser_erases_text;
             ed.snap_enabled = primary.snap_enabled;
             ed.snap_radius = primary.snap_radius;
             ed.snap_grid = primary.snap_grid;
             ed.snap_line_grid = primary.snap_line_grid;
+            ed.snap_angle = primary.snap_angle;
+            ed.snap_objects = primary.snap_objects;
+            ed.snap_resize = primary.snap_resize;
+            ed.snap_guides = primary.snap_guides;
             ed.hold_delay = primary.hold_delay;
+            ed.pen_wheel = primary.pen_wheel;
+            ed.pen_wheel_delay = primary.pen_wheel_delay;
             ed.double_tip = primary.double_tip;
+            ed.hover_marker = primary.hover_marker;
+            ed.hover_dot = primary.hover_dot;
+            ed.hover_opacity = primary.hover_opacity;
             ed.text_font = primary.text_font;
             ed.triple_tip = primary.triple_tip;
             ed.tap_action.clone_from(&primary.tap_action);

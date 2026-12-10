@@ -67,6 +67,32 @@ pub(crate) fn primary_shape_axis(shape: &Shape) -> [f64; 2] {
     [1.0, 0.0]
 }
 
+/// Axis of the frame handles of a shape. Like [`primary_shape_axis`], except for an ellipse that is a circle or lies
+/// almost level: its frame stays horizontal. Recognized circles carry an arbitrary turn from the fit, which put the
+/// handles at odd places around the circle and made resizing look tilted.
+pub(crate) fn frame_axis(shape: &Shape) -> [f64; 2] {
+    if let ("ELLIPSE", [cx, cy, ux, uy, ..]) = (shape.k.as_str(), shape.p.as_slice()) {
+        let (u, lu) = ([ux - cx, uy - cy], (ux - cx).hypot(uy - cy));
+        // Within 10 degrees of horizontal or vertical.
+        let level = lu > 0.0 && u[0].abs().min(u[1].abs()) < 0.1736 * lu;
+        if circle_radius(shape).is_some() || level {
+            return [1.0, 0.0];
+        }
+    }
+    primary_shape_axis(shape)
+}
+
+/// Radius of an ellipse whose two radius vectors are equally long and square to each other.
+pub(crate) fn circle_radius(shape: &Shape) -> Option<f64> {
+    let ("ELLIPSE", [cx, cy, ux, uy, vx, vy, ..]) = (shape.k.as_str(), shape.p.as_slice()) else {
+        return None;
+    };
+    let (u, v) = ([ux - cx, uy - cy], [vx - cx, vy - cy]);
+    let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+    let square = (u[0] * v[0] + u[1] * v[1]).abs() < 0.05 * lu * lv;
+    (lu > 0.0 && lv > 0.0 && square && (lu - lv).abs() < 0.02 * lu.max(lv)).then_some(lu)
+}
+
 /// Extra field of an arrow: length of the head's sides in page points, set by dragging a tip of the head.
 pub const HEAD: &str = "head";
 
@@ -160,6 +186,9 @@ fn sized_arrow_paths(
 /// Math shapes in the shapes menu, see [`crate::math_shapes`] (frame from three points, typeset rendering).
 pub const MATH_KINDS: [(&str, &str); 9] = crate::math_shapes::MENU;
 
+/// Quick note-taking symbols in the shapes menu (check, cross, bullet, important, question, arrow bullet).
+pub const SYMBOL_KINDS: [(&str, &str); 6] = crate::math_shapes::SYMBOLS;
+
 /// Math shape (menu or a single bracket)?
 pub fn is_math_shape(k: &str) -> bool {
     crate::math_shapes::is_math(k)
@@ -188,6 +217,184 @@ pub fn paths_of(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
     sized_arrow_paths(&s.k, &s.p, s.w, chosen)
         .or_else(|| curve_arrow_paths(&s.k, &s.p, s.w, chosen))
         .or_else(|| math_paths(&s.k, &s.p))
+}
+
+/// Key under which a shape stores the stretches of its outline the pixel eraser has taken away.
+pub const CUT_KEY: &str = "cut";
+
+/// The outline of a shape as drawn: the paths of [`paths_of`], or the closed outline as one polyline.
+pub fn base_paths(s: &Shape) -> Vec<Vec<[f64; 2]>> {
+    paths_of(s).unwrap_or_else(|| {
+        vec![shape_outline(s)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| [p[0], p[1]])
+            .collect()]
+    })
+}
+
+/// Stretches of the outline taken away by the pixel eraser, as fractions (0..1) of the outline length, sorted and
+/// disjoint. Fractions follow the shape when it is moved, turned or resized (like the deleted junction marks).
+pub fn cuts_of(s: &Shape) -> Vec<(f64, f64)> {
+    let Some(list) = s.extra.get(CUT_KEY).and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|v| {
+            let pair = v.as_array()?;
+            Some((pair.first()?.as_f64()?, pair.get(1)?.as_f64()?))
+        })
+        .filter(|(a, b)| a < b)
+        .collect()
+}
+
+/// The paths of a shape with the erased stretches left out; `None` when nothing was erased (the common case: one
+/// lookup, nothing else).
+pub fn visible_paths(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
+    if !s.extra.contains_key(CUT_KEY) {
+        return None;
+    }
+    let cuts = cuts_of(s);
+    (!cuts.is_empty()).then(|| cut_paths(&base_paths(s), &cuts))
+}
+
+fn paths_length(paths: &[Vec<[f64; 2]>]) -> f64 {
+    paths
+        .iter()
+        .flat_map(|p| p.windows(2))
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+/// Keeps the parts of `paths` outside the `cuts` (fractions of the total length). A closed outline whose seam is not
+/// cut stays joined across the seam.
+pub fn cut_paths(paths: &[Vec<[f64; 2]>], cuts: &[(f64, f64)]) -> Vec<Vec<[f64; 2]>> {
+    let total = paths_length(paths);
+    if total <= 0.0 {
+        return paths.to_vec();
+    }
+    let cut_at = |d: f64| cuts.iter().any(|&(a, b)| d > a * total && d < b * total);
+    let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut walked = 0.0;
+    for path in paths {
+        let mut current: Vec<[f64; 2]> = Vec::new();
+        for (i, p) in path.iter().enumerate() {
+            if i == 0 {
+                if !cut_at(walked) {
+                    current.push(*p);
+                }
+                continue;
+            }
+            let q = path[i - 1];
+            let len = (p[0] - q[0]).hypot(p[1] - q[1]);
+            let (start, end) = (walked, walked + len);
+            // Points on this segment where the visibility changes.
+            let mut edges: Vec<f64> = cuts
+                .iter()
+                .flat_map(|&(a, b)| [a * total, b * total])
+                .filter(|d| *d > start && *d < end)
+                .collect();
+            edges.sort_by(f64::total_cmp);
+            let at = |d: f64| {
+                let t = if len > 0.0 { (d - start) / len } else { 0.0 };
+                [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t]
+            };
+            let mut from = start;
+            for edge in edges.into_iter().chain([end]) {
+                let visible = !cut_at((from + edge) / 2.0);
+                if visible {
+                    if current.is_empty() {
+                        current.push(at(from));
+                    }
+                    current.push(at(edge));
+                } else {
+                    if current.len() > 1 {
+                        out.push(std::mem::take(&mut current));
+                    }
+                    current.clear();
+                }
+                from = edge;
+            }
+            walked = end;
+        }
+        if current.len() > 1 {
+            out.push(current);
+        }
+    }
+    // Closed outline: join the last piece to the first across the seam.
+    if paths.len() == 1 && out.len() > 1 {
+        let path = &paths[0];
+        let closed = path
+            .first()
+            .zip(path.last())
+            .is_some_and(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+        let seam_open = !cut_at(1e-9) && !cut_at(total - 1e-9);
+        if closed && seam_open {
+            let last = out.pop().unwrap_or_default();
+            let first = std::mem::take(&mut out[0]);
+            out[0] = last.into_iter().chain(first.into_iter().skip(1)).collect();
+        }
+    }
+    out
+}
+
+/// Fractions of the outline length of `paths` that lie within `reach` of (x, y).
+pub fn cuts_near(paths: &[Vec<[f64; 2]>], x: f64, y: f64, reach: f64) -> Vec<(f64, f64)> {
+    let total = paths_length(paths);
+    let mut out = Vec::new();
+    if total <= 0.0 {
+        return out;
+    }
+    let mut walked = 0.0;
+    for w in paths.iter().flat_map(|p| p.windows(2)) {
+        let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let len = dx.hypot(dy);
+        if len > 0.0 {
+            let (fx, fy) = (w[0][0] - x, w[0][1] - y);
+            let a = len * len;
+            let b = 2.0 * (fx * dx + fy * dy);
+            let c = fx * fx + fy * fy - reach * reach;
+            let disc = b * b - 4.0 * a * c;
+            if disc > 0.0 {
+                let root = disc.sqrt();
+                let t0 = ((-b - root) / (2.0 * a)).max(0.0);
+                let t1 = ((-b + root) / (2.0 * a)).min(1.0);
+                if t0 < t1 {
+                    out.push(((walked + t0 * len) / total, (walked + t1 * len) / total));
+                }
+            }
+        }
+        walked += len;
+    }
+    out
+}
+
+/// Adds `new` to the sorted, disjoint `cuts`; returns whether anything was uncovered that was visible before.
+pub fn merge_cuts(cuts: &mut Vec<(f64, f64)>, new: &[(f64, f64)]) -> bool {
+    // Hairline gaps between neighbouring pieces count as covered.
+    const EPS: f64 = 1e-6;
+    let covered = |cuts: &[(f64, f64)], a: f64, b: f64| {
+        cuts.iter().any(|&(c, d)| c <= a + EPS && d >= b - EPS)
+    };
+    let mut changed = false;
+    for &(a, b) in new {
+        if b - a <= EPS || covered(cuts, a, b) {
+            continue;
+        }
+        changed = true;
+        cuts.push((a, b));
+        cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
+        let mut merged: Vec<(f64, f64)> = Vec::with_capacity(cuts.len());
+        for &(c, d) in cuts.iter() {
+            match merged.last_mut() {
+                Some(last) if c <= last.1 + EPS => last.1 = last.1.max(d),
+                _ => merged.push((c, d)),
+            }
+        }
+        *cuts = merged;
+    }
+    changed
 }
 
 /// The legacy continuous outline of a straight arrow (x/y pairs), used for hit testing and erasing.

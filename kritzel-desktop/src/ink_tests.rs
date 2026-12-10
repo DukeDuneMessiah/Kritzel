@@ -173,6 +173,7 @@ fn growing_stroke_keeps_prefix_meshes_and_has_no_extra_seam_triangles() {
         "BRUSH",
         "CALLIGRAPHY",
         "CRAYON",
+        "REAL_BALLPOINT",
     ] {
         growing_stroke_matches_the_finished_mesh(pen);
     }
@@ -566,10 +567,225 @@ fn hand_writing_snapshot() {
     }
     kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::Subtle);
     // Additional pens: the shape belongs to the pen, one version is enough.
-    for pen in ["BRUSH", "CALLIGRAPHY", "CRAYON"] {
+    for pen in ["BRUSH", "CALLIGRAPHY", "CRAYON", "REAL_BALLPOINT"] {
         let mesh = stroke_mesh(&pts, pen, -16777216, 3., 3., |x, y| pos2(x * 3., y * 3.));
         picture(&mesh, &pen.to_lowercase(), pos2(0., 0.), (700, 240));
     }
+}
+
+/// Example notebook `claude/beispiele/echter-kugelschreiber/Beispiel Echter Kugelschreiber.kritzel`:
+/// direct comparison of classic smooth ballpoint vs. true ballpoint (`REAL_BALLPOINT`) with light/firm pressure,
+/// fast underlines, sharp corners, and cursive loops.
+/// Generate: `cargo test -p kritzel-desktop --lib example_notebook_real_ballpoint -- --ignored`.
+#[test]
+#[ignore = "writes the example notebook into the repository"]
+fn example_notebook_real_ballpoint() {
+    use kritzel_core::archive::KritzelFile;
+    use kritzel_core::model::{Element, Stroke};
+    let label = |id: &str, text: &str, x: f64, y: f64, size: f64| -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "x", "id": id, "text": text, "x": x, "y": y, "size": size, "c": -14935012
+        }))
+        .unwrap()
+    };
+    let stroke = |id: String, pen: &str, c: i64, w: f64, p: Vec<f64>| {
+        Element::Stroke(Stroke {
+            id,
+            pen: pen.into(),
+            c,
+            w,
+            p,
+            d: None,
+            extra: Default::default(),
+        })
+    };
+    let red = i64::from(0xffd3_2f2fu32 as i32);
+    let blue = i64::from(0xff15_65c0u32 as i32);
+    let mut elements = vec![
+        label(
+            "t",
+            "Echter Kugelschreiber: Vergleich mit glattem Kugelschreiber",
+            40.0,
+            40.0,
+            14.0,
+        ),
+        label(
+            "h",
+            "Oben: Kugelschreiber (unverändert glatt). Unten: Kugelschreiber (echt) mit Druckgefühl, feinem Ansatz/Auslauf und Mikro-Aussetzern.",
+            40.0,
+            62.0,
+            10.0,
+        ),
+    ];
+    for (row, (pen, name, color)) in [
+        ("BALLPOINT", "Kugelschreiber (bisher, bleibt glatt)", red),
+        (
+            "REAL_BALLPOINT",
+            "Kugelschreiber (echt): fein, Druckdynamik, Ansatz/Auslauf, Mikro-Aussetzer",
+            red,
+        ),
+        (
+            "REAL_BALLPOINT",
+            "Kugelschreiber (echt) in Blau: schnelle Striche und scharfe Ecken",
+            blue,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y0 = 135.0 + row as f64 * 225.0;
+        elements.push(label(&format!("n{row}"), name, 40.0, y0 - 38.0, 11.0));
+        // 1) Cursive-like loops with natural pressure swells and light upstrokes.
+        let mut p = Vec::new();
+        for i in 0..240 {
+            let t = f64::from(i) * 0.14;
+            let end_ramp = (f64::from(i) / 14.0).min(1.0) * (f64::from(239 - i) / 14.0).min(1.0);
+            let pressure =
+                (0.18 + 0.72 * ((t * 0.85).sin() * 0.5 + 0.5) * end_ramp).clamp(0.05, 1.0);
+            p.extend([
+                44.0 + t * 14.0 + (t * 1.9).cos() * 7.0,
+                y0 + 18.0 + (t * 1.9).sin() * 14.0,
+                pressure,
+            ]);
+        }
+        elements.push(stroke(format!("c{row}"), pen, color, 1.5, p));
+        // 2) Fast underline flick with light pressure (shows micro-skips & exit taper).
+        let mut u = Vec::new();
+        for i in 0..90 {
+            let t = f64::from(i) / 89.0;
+            let pressure = (0.55 * (1.0 - 0.65 * t) + 0.1 * (t * 10.0).sin()).clamp(0.08, 0.8);
+            u.extend([
+                44.0 + t * 390.0,
+                y0 + 58.0 - t * 10.0 + (t * 5.0).sin() * 1.8,
+                pressure,
+            ]);
+        }
+        elements.push(stroke(format!("u{row}"), pen, color, 1.5, u));
+        // 3) Sharp zigzag / checkmark corners with deliberate downstrokes and quick lifts.
+        let mut z = Vec::new();
+        let corners = [
+            (44.0, y0 + 100.0),
+            (92.0, y0 + 132.0),
+            (156.0, y0 + 86.0),
+            (215.0, y0 + 132.0),
+            (295.0, y0 + 88.0),
+            (370.0, y0 + 122.0),
+            (455.0, y0 + 84.0),
+        ];
+        for seg in corners.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let steps = 22;
+            for k in 0..steps {
+                let t = f64::from(k) / f64::from(steps);
+                let pressure = if b.1 > a.1 { 0.78 } else { 0.28 };
+                z.extend([a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, pressure]);
+            }
+        }
+        let last = *corners.last().unwrap();
+        z.extend([last.0, last.1, 0.08]);
+        elements.push(stroke(format!("z{row}"), pen, color, 1.5, z));
+    }
+    let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+        "id": "beispielevkuli", "title": "Beispiel Echter Kugelschreiber", "created": 1, "modified": 1,
+        "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+    }))
+    .unwrap();
+    let mut file = KritzelFile::new(meta);
+    file.pages.get_mut("p1").unwrap().elements = elements;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../claude/beispiele/echter-kugelschreiber");
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::host::save_notebook(&file, &dir.join("Beispiel Echter Kugelschreiber.kritzel")).unwrap();
+}
+
+/// Visual comparison PNG (`real-ballpoint-compare.png` in `KRITZEL_MARKER_QA_DIR`):
+/// top = classic smooth BALLPOINT, middle = REAL_BALLPOINT (Subtle), bottom = REAL_BALLPOINT (Strong).
+#[test]
+#[ignore = "writes comparison PNG into KRITZEL_MARKER_QA_DIR"]
+fn real_ballpoint_visual_check() {
+    let red = i64::from(0xffd3_2f2fu32 as i32);
+    let mut combined = Mesh::default();
+    let push_mesh = |dst: &mut Mesh, m: Mesh| {
+        let offset = dst.vertices.len() as u32;
+        dst.vertices.extend(m.vertices);
+        dst.indices.extend(m.indices.iter().map(|i| i + offset));
+    };
+    let zoom = 2.0f32;
+    for (row, (pen, level)) in [
+        ("BALLPOINT", kritzel_core::ink_style::StyleLevel::Subtle),
+        (
+            "REAL_BALLPOINT",
+            kritzel_core::ink_style::StyleLevel::Subtle,
+        ),
+        (
+            "REAL_BALLPOINT",
+            kritzel_core::ink_style::StyleLevel::Strong,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        kritzel_core::ink_style::set_level(level);
+        let y0 = 28.0 + row as f64 * 82.0;
+        let mut p = Vec::new();
+        for i in 0..180 {
+            let t = f64::from(i) * 0.14;
+            let ramp = (f64::from(i) / 10.0).min(1.0) * (f64::from(179 - i) / 10.0).min(1.0);
+            let pressure = (0.14 + 0.78 * ((t * 0.9).sin() * 0.5 + 0.5) * ramp).clamp(0.04, 1.0);
+            p.extend([
+                18.0 + t * 11.5 + (t * 2.0).cos() * 5.0,
+                y0 + (t * 2.0).sin() * 10.0,
+                pressure,
+            ]);
+        }
+        push_mesh(
+            &mut combined,
+            stroke_mesh(&p, pen, red, 1.4, zoom, |x, y| pos2(x * zoom, y * zoom)),
+        );
+        let mut u = Vec::new();
+        for i in 0..65 {
+            let t = f64::from(i) / 64.0;
+            let pressure = (0.52 * (1.0 - 0.72 * t)).clamp(0.06, 0.7);
+            u.extend([18.0 + t * 290.0, y0 + 24.0 - t * 7.0, pressure]);
+        }
+        push_mesh(
+            &mut combined,
+            stroke_mesh(&u, pen, red, 1.4, zoom, |x, y| pos2(x * zoom, y * zoom)),
+        );
+        let mut z = Vec::new();
+        let pts_c = [
+            (18.0, y0 + 42.0),
+            (60.0, y0 + 56.0),
+            (115.0, y0 + 36.0),
+            (170.0, y0 + 58.0),
+            (245.0, y0 + 35.0),
+            (310.0, y0 + 50.0),
+        ];
+        for w in pts_c.windows(2) {
+            for k in 0..16 {
+                let t = f64::from(k) / 16.0;
+                let pressure = if w[1].1 > w[0].1 { 0.80 } else { 0.24 };
+                z.extend([
+                    w[0].0 + (w[1].0 - w[0].0) * t,
+                    w[0].1 + (w[1].1 - w[0].1) * t,
+                    pressure,
+                ]);
+            }
+        }
+        let last = *pts_c.last().unwrap();
+        z.extend([last.0, last.1, 0.05]);
+        push_mesh(
+            &mut combined,
+            stroke_mesh(&z, pen, red, 1.4, zoom, |x, y| pos2(x * zoom, y * zoom)),
+        );
+    }
+    kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::Subtle);
+    picture(
+        &combined,
+        "real-ballpoint-compare",
+        pos2(0.0, 0.0),
+        (680, 560),
+    );
 }
 
 /// Real strokes of a notebook (`KRITZEL_QA_FILE`) with metrics and an image per level in `KRITZEL_MARKER_QA_DIR`.

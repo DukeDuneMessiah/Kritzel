@@ -68,6 +68,11 @@ impl Editor {
         for s in &pen.samples {
             if s.src == Source::Stift {
                 self.note_pen_sample(ui);
+                // An open pen wheel owns the pen until it is lifted.
+                if self.pen_wheel_sample(s) {
+                    newest = Some(Instant::now());
+                    continue;
+                }
             }
             if (pinching && s.src == Source::Touch)
                 || self
@@ -262,6 +267,9 @@ impl Editor {
             // (bug list 2026-11-12); the menu is then available via right-click/pen button or with another tool.
             if !eraser && !matches!(self.tool, Tool::Pen(_)) {
                 self.begin_press_hold(ui, Source::Stift, s.pos, x, y);
+            } else if !eraser {
+                // The writing pen rests: after the dwell time the pen wheel opens (setting "Stiftrad", off by default).
+                self.arm_pen_wheel(ui, s.pos);
             }
         } else if self.grip_source().is_some() {
             return false;
@@ -271,6 +279,7 @@ impl Editor {
         if selection_grips
             && !eraser
             && (self.start_sel_rotate(x, y)
+                || self.start_part_button(x, y)
                 || self.start_image_grip(s.src, x, y, zoom)
                 || self.start_sel_scale(s.src, x, y))
         {
@@ -482,6 +491,7 @@ impl Editor {
 
     fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
         self.move_press_hold(s.pos);
+        self.move_pen_wheel_arm(s.pos);
         if self.move_comment_tool(x, y)
             || self.move_comment_drag(s, x, y)
             || self.frame_edit_move(x, y)
@@ -496,6 +506,7 @@ impl Editor {
             return false;
         }
         if self.move_sel_rotate(x, y)
+            || self.move_part_button()
             || self.move_image_grip(s.src, x, y)
             || self.move_sel_scale(x, y)
             || self.move_rect_select(x, y)
@@ -516,11 +527,12 @@ impl Editor {
         }
         self.tip_move(s.pos);
         if let Some((rotate, px, py)) = self.ruler_drag {
+            let angle_lock = self.snap_angle_on();
             if let Some(ruler) = &mut self.ruler {
                 if rotate {
                     let raw = (y as f64 - ruler.y).atan2(x as f64 - ruler.x);
-                    // 15° steps only with the magnet on; the edge lock itself always stays.
-                    ruler.angle = if self.snap_enabled {
+                    // 15° steps only with the angle lock on; the edge lock itself always stays.
+                    ruler.angle = if angle_lock {
                         kritzel_core::ruler::Ruler::snap(raw)
                     } else {
                         raw
@@ -634,6 +646,7 @@ impl Editor {
     ) -> bool {
         use kritzel_core::tip_gestures::TapResult;
         self.pointer.hold = None;
+        self.pointer.wheel_arm = None;
         if self.finish_comment_drag(x, y) || self.frame_edit_up() {
             return false;
         }
@@ -676,6 +689,7 @@ impl Editor {
             return false;
         }
         if self.finish_sel_rotate(x, y)
+            || self.finish_part_button(x, y)
             || self.finish_image_grip(s.src, x, y)
             || self.finish_sel_scale(x, y)
             || self.finish_rect_select(s.pos, x, y)
@@ -831,6 +845,7 @@ impl Editor {
                         shape_tolerance: tol + 2.0,
                         text_tolerance: tol,
                         lasso,
+                        min_target: (if finger { 40.0 } else { 24.0 }) / zoom as f64,
                     },
                 )
                 .map(str::to_owned);
@@ -877,8 +892,35 @@ impl Editor {
         if l.len() == 3 {
             l.extend_from_within(0..3);
         }
+        // Scribble-to-erase (GitHub #2(3)): a tight zigzag over existing ink/shapes erases them in one undo step
+        // and offers the "Handschrift behalten" chip to restore the stroke if triggered unintentionally.
+        if self.scribble_erase
+            && !self.no_wire
+            && !self.hl()
+            && !matches!(
+                tip_result,
+                kritzel_core::tip_gestures::TapResult::Pending { .. }
+            )
+        {
+            let hit = kritzel_core::scribble_erase::targets_with(
+                &l,
+                self.elements(),
+                self.erase_filter,
+                self.scribble_erase_turns,
+            );
+            if !hit.is_empty() {
+                self.snapshot();
+                let els = self.elements_mut();
+                for idx in hit.into_iter().rev() {
+                    els.remove(idx);
+                }
+                self.invalidate_shapes();
+                self.offer_ink(l);
+                return;
+            }
+        }
         self.next_id += 1;
-        let el = Element::Stroke(kritzel_core::model::Stroke {
+        let mut el = Element::Stroke(kritzel_core::model::Stroke {
             id: format!("s{}-{}", now_ms(), self.next_id),
             pen: self.pen_name().into(),
             c: self.color() as i32 as i64,
@@ -887,6 +929,12 @@ impl Editor {
             d: (self.pen_dash != 0 && !self.hl()).then_some(self.pen_dash),
             extra: Default::default(),
         });
+        if let Element::Stroke(stroke) = &mut el
+            && self.hl()
+            && self.marker_merge
+        {
+            kritzel_core::marker::set_merge(&mut stroke.extra, true);
+        }
         if self.schematic_mode
             && !self.no_wire
             && !self.hl()

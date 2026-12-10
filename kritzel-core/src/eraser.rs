@@ -166,6 +166,14 @@ impl EraserSession {
                 self.erase_math_shape(index, x, y)?;
                 continue;
             }
+            // A plain shape keeps being a shape: the eraser only notes which stretches of its outline are gone.
+            if matches!(self.mode, EraserMode::Pixel)
+                && matches!(&self.page.elements[index], Element::Shape(s)
+                    if self.filter.allows_pen(&s.pen) && crate::schematic::plain(&s.extra) == s.extra)
+            {
+                self.cut_shape(index, x, y);
+                continue;
+            }
             let element = &self.page.elements[index];
             let stroke = match element {
                 Element::Stroke(s) if !self.filter.allows_pen(&s.pen) => continue,
@@ -221,6 +229,36 @@ impl EraserSession {
             }
         }
         Ok(())
+    }
+
+    /// Takes the stretch of a shape's outline under the eraser away (stored as fractions of the outline length), so
+    /// the shape stays editable; a shape whose whole outline is gone is deleted like a stroke.
+    fn cut_shape(&mut self, index: usize, x: f64, y: f64) {
+        let Element::Shape(s) = &self.page.elements[index] else {
+            return;
+        };
+        let paths = geom::base_paths(s);
+        let hit = geom::cuts_near(&paths, x, y, self.radius + s.w / 2.0);
+        if hit.is_empty() {
+            return;
+        }
+        let mut cuts = geom::cuts_of(s);
+        if !geom::merge_cuts(&mut cuts, &hit) {
+            return;
+        }
+        let gone = cuts.len() == 1 && cuts[0].0 <= 1e-6 && cuts[0].1 >= 1.0 - 1e-6;
+        if gone {
+            self.page.elements.remove(index);
+        } else if let Element::Shape(s) = &mut self.page.elements[index] {
+            s.extra.insert(
+                geom::CUT_KEY.to_owned(),
+                cuts.iter()
+                    .map(|&(a, b)| serde_json::json!([a, b]))
+                    .collect(),
+            );
+        }
+        self.changed = true;
+        self.revision += 1;
     }
 
     /// Math shapes are typeset symbols: if the eraser touches one, it disappears completely (like a text box) instead
@@ -372,5 +410,109 @@ mod math_tests {
             .map(|p| p[1].abs())
             .fold(0.0, f64::max);
         assert!(tall > 10.0, "the chosen head: {tall}");
+    }
+}
+
+#[cfg(test)]
+mod shape_cut_tests {
+    use super::*;
+
+    fn rect_page() -> Page {
+        let shape = crate::shapes::shape_from_drag(
+            "RECT",
+            (0.0, 0.0),
+            (100.0, 60.0),
+            "r",
+            "BALLPOINT",
+            -16777216,
+            2.0,
+        )
+        .unwrap();
+        Page {
+            elements: vec![shape],
+            extra: Default::default(),
+        }
+    }
+
+    fn length(paths: &[Vec<[f64; 2]>]) -> f64 {
+        paths
+            .iter()
+            .flat_map(|p| p.windows(2))
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum()
+    }
+
+    /// User request 2026-12-09: the pixel eraser takes ink away but the object stays the same shape.
+    #[test]
+    fn the_pixel_eraser_leaves_a_gap_in_a_shape_and_keeps_it_a_shape() {
+        let mut session =
+            EraserSession::new(rect_page(), EraserMode::Pixel, 4.0, "e".into()).unwrap();
+        assert!(session.sample(50.0, 0.0).unwrap());
+        let [Element::Shape(s)] = session.page().elements.as_slice() else {
+            panic!("the rectangle is still one shape");
+        };
+        assert_eq!(s.k, "RECT");
+        assert_eq!(s.p, [0.0, 0.0, 100.0, 60.0]);
+        let full = length(&geom::base_paths(s));
+        let drawn = length(&geom::visible_paths(s).expect("a gap"));
+        assert!(
+            drawn < full - 6.0 && drawn > full - 14.0,
+            "{drawn} of {full}"
+        );
+        // Erasing the same spot again changes nothing.
+        session.last = None;
+        assert!(!session.sample(50.0, 0.0).unwrap());
+    }
+
+    #[test]
+    fn a_gap_stays_at_the_same_place_of_the_outline_when_the_shape_is_scaled() {
+        let mut session =
+            EraserSession::new(rect_page(), EraserMode::Pixel, 4.0, "e".into()).unwrap();
+        session.sample(50.0, 0.0).unwrap();
+        let mut page = session.page().clone();
+        let Element::Shape(s) = &mut page.elements[0] else {
+            panic!("shape");
+        };
+        s.p = vec![0.0, 0.0, 200.0, 120.0];
+        // Twice as big: the gap is twice as wide and sits in the middle of the top edge.
+        let pieces = geom::visible_paths(s).unwrap();
+        let tops: Vec<f64> = pieces
+            .iter()
+            .flatten()
+            .filter(|p| p[1].abs() < 1e-6)
+            .map(|p| p[0])
+            .collect();
+        assert!(tops
+            .iter()
+            .all(|x| !(95.0..105.0).contains(x) || *x < 93.0 || *x > 107.0));
+        assert!(tops.iter().any(|x| *x < 93.0) && tops.iter().any(|x| *x > 107.0));
+    }
+
+    #[test]
+    fn a_shape_with_nothing_left_is_deleted_and_stroke_mode_still_deletes_whole_shapes() {
+        let mut session =
+            EraserSession::new(rect_page(), EraserMode::Pixel, 80.0, "e".into()).unwrap();
+        assert!(session.sample(50.0, 30.0).unwrap());
+        assert!(session.page().elements.is_empty());
+        let mut session =
+            EraserSession::new(rect_page(), EraserMode::Stroke, 4.0, "e".into()).unwrap();
+        assert!(session.sample(50.0, 0.0).unwrap());
+        assert!(session.page().elements.is_empty());
+    }
+
+    #[test]
+    fn a_closed_outline_stays_joined_across_its_seam_unless_the_seam_is_cut() {
+        let square = vec![vec![
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [0.0, 0.0],
+        ]];
+        let one = geom::cut_paths(&square, &[(0.3, 0.4)]);
+        assert_eq!(one.len(), 1, "joined at the seam");
+        let two = geom::cut_paths(&square, &[(0.0, 0.1)]);
+        assert_eq!(two.len(), 1);
+        assert_eq!(two[0][0], [4.0, 0.0]);
     }
 }

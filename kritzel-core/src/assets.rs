@@ -14,7 +14,7 @@ pub fn insert_image(
     pixels: (u32, u32),
 ) -> Result<String, String> {
     if !valid_archive_id(id)
-        || !matches!(extension, "png" | "jpg" | "webp")
+        || !matches!(extension, "png" | "jpg" | "webp" | "gif")
         || pixels.0 == 0
         || pixels.1 == 0
         || bytes.is_empty()

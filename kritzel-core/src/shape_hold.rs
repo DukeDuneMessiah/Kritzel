@@ -1,5 +1,5 @@
 //! Timing rules from the legacy Android InkPageView.kt. The host schedules repaints and ends every contact.
-use crate::shape_recognition::{recognize_polyline, recognize_shape, Recognition, RecognizedShape};
+use crate::shape_recognition::{recognize_shape, Recognition, RecognizedShape};
 use crate::{
     geom::{primary_shape_axis, Bounds},
     model::Element,
@@ -7,9 +7,8 @@ use crate::{
     snap::{AngleSnap, CardinalSnap},
 };
 
-/// Default hold time in ms (Android parity). The second (polyline) stage follows `POLYLINE_EXTRA_MS` later.
+/// Default hold time in ms (Android parity).
 pub const DEFAULT_HOLD_MS: u64 = 380;
-const POLYLINE_EXTRA_MS: u64 = 180;
 
 /// Allowed hold times; anything else falls back to the default.
 pub fn clamp_hold_ms(ms: u64) -> u64 {
@@ -159,15 +158,9 @@ impl Adjustment {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Stage {
-    Shape,
-    Polyline,
-}
-
 pub struct ShapeHold {
     anchor: Option<[f64; 2]>,
-    pending: Option<(u64, Stage)>,
+    pending: Option<u64>,
     snapped: bool,
     delay_ms: u64,
 }
@@ -191,8 +184,8 @@ impl ShapeHold {
 
     /// Start and length of the running wait, for the progress ring: (start_ms, deadline_ms).
     pub fn wait(&self) -> Option<(u64, u64)> {
-        let (deadline, stage) = self.pending?;
-        matches!(stage, Stage::Shape).then(|| (deadline.saturating_sub(self.delay_ms), deadline))
+        let deadline = self.pending?;
+        Some((deadline.saturating_sub(self.delay_ms), deadline))
     }
 
     pub fn moved(&mut self, now_ms: u64, x: f64, y: f64) {
@@ -202,12 +195,12 @@ impl ShapeHold {
         // Input in logical screen points, independent of the page zoom.
         if self.anchor.is_none_or(|[a, b]| (x - a).hypot(y - b) > 8.0) {
             self.anchor = Some([x, y]);
-            self.pending = Some((now_ms.saturating_add(self.delay_ms), Stage::Shape));
+            self.pending = Some(now_ms.saturating_add(self.delay_ms));
         }
     }
 
     pub fn deadline(&self) -> Option<u64> {
-        self.pending.map(|(deadline, _)| deadline)
+        self.pending
     }
 
     pub fn tick(&mut self, now_ms: u64, points: &[f64]) -> Option<Recognition> {
@@ -241,26 +234,20 @@ impl ShapeHold {
     }
 
     fn tick_page(&mut self, now_ms: u64, points: &[f64]) -> Option<Recognition> {
-        let (deadline, stage) = self.pending?;
+        let deadline = self.pending?;
         if now_ms < deadline {
             return None;
         }
         self.pending = None;
-        if points.len() < 18 {
+        // 4 points (12 floats) suffice for fast straight strokes on 60 Hz tablets while rejecting taps.
+        if points.len() < 12 {
             return None;
         }
-        let recognized = match stage {
-            // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
-            Stage::Shape => crate::math_symbols::recognize_math(points)
-                .or_else(|| recognize_shape(points))
-                .map(Recognition::Shape)
-                .or_else(|| {
-                    let wait = self.delay_ms + POLYLINE_EXTRA_MS;
-                    self.pending = Some((now_ms.saturating_add(wait), Stage::Polyline));
-                    None
-                }),
-            Stage::Polyline => recognize_polyline(points).map(Recognition::Polyline),
-        };
+        // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
+        // Only known shapes are recognized; arbitrary open angles and polylines stay ink.
+        let recognized = crate::math_symbols::recognize_math(points)
+            .or_else(|| recognize_shape(points))
+            .map(Recognition::Shape);
         self.snapped = recognized.is_some();
         recognized
     }
@@ -339,31 +326,27 @@ mod tests {
     }
 
     #[test]
-    fn open_polyline_waits_for_the_second_stage_and_handwriting_stays_ink() {
-        let points = ink(&[[0., 0.], [60., 1.], [59., 61.], [0., 62.]]);
-        let mut hold = ShapeHold::default();
-        hold.moved(0, 0.0, 0.0);
-        assert!(hold.tick(380, &points).is_none());
-        assert_eq!(hold.deadline(), Some(940));
-        assert!(hold.tick(939, &points).is_none());
-        let Some(Recognition::Polyline(lines)) = hold.tick(940, &points) else {
-            panic!("Linienzug fehlt")
-        };
-        assert_eq!(lines.len(), 3);
-        assert_eq!(lines[0].points, [0.0, 0.5, 59.5, 0.5]);
-        let scribble = ink(&[
-            [0., 0.],
-            [5., -8.],
-            [7., 6.],
-            [10., -9.],
-            [13., 6.],
-            [16., -8.],
-            [19., 5.],
-        ]);
-        hold.cancel();
-        hold.moved(0, 19.0, 5.0);
-        assert!(hold.tick(380, &scribble).is_none());
-        assert!(hold.tick(940, &scribble).is_none());
+    fn open_angles_polylines_and_handwriting_stay_ink() {
+        // An open acute angle (∠) or open U-polyline is not a known shape and must stay ink.
+        for unknown in [
+            ink(&[[60., 0.], [0., 80.], [110., 80.]]),
+            ink(&[[0., 0.], [60., 1.], [59., 61.], [0., 62.]]),
+            ink(&[
+                [0., 0.],
+                [5., -8.],
+                [7., 6.],
+                [10., -9.],
+                [13., 6.],
+                [16., -8.],
+                [19., 5.],
+            ]),
+        ] {
+            let mut hold = ShapeHold::default();
+            hold.moved(0, 0.0, 0.0);
+            assert!(hold.tick(380, &unknown).is_none());
+            assert_eq!(hold.deadline(), None);
+            assert!(hold.tick(1000, &unknown).is_none());
+        }
     }
 
     #[test]

@@ -34,10 +34,10 @@ folder you choose, synced with your own Nextcloud or OneDrive if you like.
 
 ## Two views — pick yours
 
-The **OneNote view** keeps every notebook one click away as a tab, with a ribbon on top. The **classic view** gives the
+The **Ribbon view** keeps every notebook one click away as a tab, with a ribbon on top. The **classic view** gives the
 page more room with floating bars, like GoodNotes. Switch any time in the settings.
 
-<img src="docs/media/views.gif" width="860" alt="The same notebook in the OneNote view with tabs and ribbon, then in the classic view with floating bars">
+<img src="docs/media/views.gif" width="860" alt="The same notebook in the Ribbon view with tabs and ribbon, then in the classic view with floating bars">
 
 Everything sits where you would look for it — pens and shapes under *Draw*, PDFs, images, tables, charts, screen clips and
 the OneNote import under *Insert*, paper and templates under *Page*, the tape under *Study*:
@@ -115,17 +115,20 @@ prediction play a short preview of what they change. Kritzel speaks **English an
 
 <img src="docs/media/settings.gif" width="860" alt="Settings: switching dark and light from picture tiles, animated previews of the writing aids">
 
-## Coming from OneNote?
+## Coming from OneNote or Goodnotes?
 
-The **OneNote importer** takes single sections (`.one`) or whole notebook folders: handwriting stays editable ink, printouts
-become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
-groups become folders. Your OneNote files stay untouched.
+- **OneNote importer:** takes single sections (`.one`) or whole notebook folders — handwriting stays editable ink, printouts
+  become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
+  groups become folders. Your OneNote files stay untouched.
+- **Goodnotes importer:** imports editable Goodnotes PDF exports (and other PDFs with `/Ink` annotations) so your handwriting
+  turns back into editable Kritzel strokes on top of the clean background PDF. Goodnotes *Infinite Space* exports are detected
+  automatically and open as an endless canvas with your handwriting editable on top.
 
 <img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">
 
-Start it from the library's *New* menu, next to notebooks, endless notebooks, templates and PDFs:
+Start either importer from the library's *New → Import other file types* menu, next to notebooks, endless notebooks, templates and PDFs:
 
-<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote import">
+<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote and Goodnotes import">
 
 ## Your files, your cloud
 
@@ -178,8 +181,8 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 
 ## Get Kritzel
 
-**Ready-made programs:** the workflow *Native Rust-App* (`.github/workflows/desktop.yml`) builds Windows and Linux programs;
-download the artifact of the latest successful run.
+**Ready-made programs:** download the Windows executable, Linux archive, or Android ARM64 APK from
+[GitHub Releases](https://github.com/DukeDuneMessiah/Kritzel/releases). Open the APK on your tablet to install it.
 
 **Build it yourself** (Rust stable):
 
@@ -230,5 +233,5 @@ empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/R
 
 ## License
 
-The repository does not contain a project license file yet. Vendored third-party code keeps its own license:
+Kritzel is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). Vendored third-party code keeps its own license:
 `kritzel-desktop/vendor/` (`winit`, `egui-wgpu`, `octotablet`) and `kritzel-core/vendor/hayro`, see the license files there.

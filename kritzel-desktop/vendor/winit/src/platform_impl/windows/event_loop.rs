@@ -11,6 +11,23 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+// KRITZEL_PATCH: logical client rectangles (`[min_x, min_y, max_x, max_y]`) of empty custom title
+// bar areas answered with `HTCAPTION` in `WM_NCHITTEST` so pen, touch and mouse drag work natively.
+static CAPTION_RECTS: Mutex<Vec<[f32; 4]>> = Mutex::new(Vec::new());
+
+pub(crate) fn set_caption_rects(rects: &[[f32; 4]]) {
+    let mut guard = CAPTION_RECTS.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_slice() != rects {
+        guard.clear();
+        guard.extend_from_slice(rects);
+    }
+}
+
+fn in_caption_rects(x: f32, y: f32) -> bool {
+    let guard = CAPTION_RECTS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+}
 use std::time::{Duration, Instant};
 use std::{mem, panic, ptr};
 
@@ -1199,9 +1216,11 @@ unsafe fn public_window_callback_inner(
             result = ProcResult::Value(0);
         },
 
-        // Frameless window (no `MARKER_DECORATIONS`): the invisible resize band along the edges is answered here, so the
-        // system resizes natively (cursor, live size, snapping) although the client area covers the whole window.
-        // Pen and touch input keeps the client area, so that writing at the edge never resizes.
+        // Frameless window (no `MARKER_DECORATIONS`):
+        // - Empty areas of Kritzel's custom title bar return `HTCAPTION` for mouse, pen and touch (even when
+        //   maximized), so Windows handles pen/touch/mouse window dragging, snapping and double-tap natively.
+        // - The invisible resize band along the edges is answered for mouse input when not maximized; pen and
+        //   touch keep the client area at the edges so writing near the edge never resizes.
         WM_NCHITTEST => {
             let (flags, scale, fullscreen) = {
                 let state = userdata.window_state_lock();
@@ -1209,49 +1228,63 @@ unsafe fn public_window_callback_inner(
             };
             let frameless = !flags.contains(WindowFlags::MARKER_DECORATIONS)
                 && flags.contains(WindowFlags::RESIZABLE);
-            // Signature of mouse messages that come from a pen or a finger.
-            let from_pen = (unsafe { GetMessageExtraInfo() } as usize & 0xFFFF_FF00) == 0xFF51_5700;
-            if !frameless || fullscreen || from_pen || util::is_maximized(window) {
-                result = ProcResult::DefWindowProc(wparam);
-                return;
-            }
-            let mut rect = unsafe { mem::zeroed() };
-            if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+            if !frameless || fullscreen {
                 result = ProcResult::DefWindowProc(wparam);
                 return;
             }
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-            let edge = (6.0 * scale).ceil() as i32;
-            let corner = (16.0 * scale).ceil() as i32;
-            let left = x - rect.left < edge;
-            let right = rect.right - x <= edge;
-            let top = y - rect.top < edge;
-            let bottom = rect.bottom - y <= edge;
-            let near_left = x - rect.left < corner;
-            let near_right = rect.right - x <= corner;
-            let near_top = y - rect.top < corner;
-            let near_bottom = rect.bottom - y <= corner;
-            let hit = if (top && near_left) || (left && near_top) {
-                HTTOPLEFT
-            } else if (top && near_right) || (right && near_top) {
-                HTTOPRIGHT
-            } else if (bottom && near_left) || (left && near_bottom) {
-                HTBOTTOMLEFT
-            } else if (bottom && near_right) || (right && near_bottom) {
-                HTBOTTOMRIGHT
-            } else if top {
-                HTTOP
-            } else if bottom {
-                HTBOTTOM
-            } else if left {
-                HTLEFT
-            } else if right {
-                HTRIGHT
-            } else {
-                HTCLIENT
-            };
-            result = ProcResult::Value(hit as isize);
+            // Signature of mouse messages that come from a pen or a finger.
+            let from_pen = (unsafe { GetMessageExtraInfo() } as usize & 0xFFFF_FF00) == 0xFF51_5700;
+            let maximized = util::is_maximized(window);
+            if !from_pen && !maximized {
+                let mut rect = unsafe { mem::zeroed() };
+                if unsafe { GetWindowRect(window, &mut rect) } != 0 {
+                    let edge = (6.0 * scale).ceil() as i32;
+                    let corner = (16.0 * scale).ceil() as i32;
+                    let left = x - rect.left < edge;
+                    let right = rect.right - x <= edge;
+                    let top = y - rect.top < edge;
+                    let bottom = rect.bottom - y <= edge;
+                    let near_left = x - rect.left < corner;
+                    let near_right = rect.right - x <= corner;
+                    let near_top = y - rect.top < corner;
+                    let near_bottom = rect.bottom - y <= corner;
+                    let border = if (top && near_left) || (left && near_top) {
+                        Some(HTTOPLEFT)
+                    } else if (top && near_right) || (right && near_top) {
+                        Some(HTTOPRIGHT)
+                    } else if (bottom && near_left) || (left && near_bottom) {
+                        Some(HTBOTTOMLEFT)
+                    } else if (bottom && near_right) || (right && near_bottom) {
+                        Some(HTBOTTOMRIGHT)
+                    } else if top {
+                        Some(HTTOP)
+                    } else if bottom {
+                        Some(HTBOTTOM)
+                    } else if left {
+                        Some(HTLEFT)
+                    } else if right {
+                        Some(HTRIGHT)
+                    } else {
+                        None
+                    };
+                    if let Some(hit) = border {
+                        result = ProcResult::Value(hit as isize);
+                        return;
+                    }
+                }
+            }
+            let mut client_pt = POINT { x, y };
+            if scale > 0.0 && unsafe { ScreenToClient(window, &mut client_pt) } != 0 {
+                let lx = client_pt.x as f32 / scale as f32;
+                let ly = client_pt.y as f32 / scale as f32;
+                if in_caption_rects(lx, ly) {
+                    result = ProcResult::Value(HTCAPTION as isize);
+                    return;
+                }
+            }
+            result = ProcResult::Value(HTCLIENT as isize);
         },
 
         WM_ENTERSIZEMOVE => {

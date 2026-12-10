@@ -55,6 +55,9 @@ pub fn width_factor(pen: &str, pressure: f32) -> f32 {
         "BRUSH" => 0.05 + 1.9 * p.powf(1.1),
         "CALLIGRAPHY" => 1.4 + 0.4 * p,
         "CRAYON" => 1.0 + 0.8 * p,
+        // True ballpoint feel: fine crisp tip at light touch, subtle ballpoint pressure depth at firm press.
+        // Separate from "BALLPOINT" so existing notebooks stay completely unchanged.
+        "REAL_BALLPOINT" => 0.30 + 0.92 * p.powf(0.85),
         _ => 1.,
     }
 }
@@ -327,6 +330,33 @@ impl Geometry {
         self.positions.push([x, y]);
         self.coverage.push(coverage);
     }
+    fn arc_fan(
+        &mut self,
+        center: [f32; 2],
+        radius: f32,
+        feather: f32,
+        start_angle: f32,
+        sweep: f32,
+        steps: usize,
+    ) {
+        let base = self.positions.len() as u32;
+        self.vertex(center[0], center[1], 1.0);
+        for i in 0..=steps {
+            let angle = start_angle + sweep * (i as f32 / steps as f32);
+            let (s, c) = angle.sin_cos();
+            self.vertex(center[0] + c * radius, center[1] + s * radius, 1.0);
+            self.vertex(
+                center[0] + c * (radius + feather),
+                center[1] + s * (radius + feather),
+                0.0,
+            );
+        }
+        for i in 0..steps as u32 {
+            let (a, b) = (base + 1 + i * 2, base + 3 + i * 2);
+            self.indices
+                .extend_from_slice(&[base, a, b, a, a + 1, b + 1, a, b + 1, b]);
+        }
+    }
     fn cap(&mut self, point: Point, feather: f32) {
         let segments = ((point.radius * 1.5).ceil() as usize).clamp(8, 32);
         let center = self.positions.len() as u32;
@@ -493,6 +523,114 @@ pub fn tessellate_span_feather(
         } else {
             geometry.cap(a, feather);
         }
+    }
+    geometry
+}
+
+/// Constant-width stroked polyline with smooth round end caps and round corner joins (matching PDF `1 J 1 j`
+/// and freehand pen strokes). Closed polylines (`first == last`) join seamlessly at vertex 0 with no end caps.
+pub fn stroke_polyline(points: &[[f32; 2]], half_width: f32, feather: f32) -> Geometry {
+    let mut geometry = Geometry::default();
+    if !half_width.is_finite()
+        || half_width <= 0.0
+        || !feather.is_finite()
+        || feather < 0.0
+        || points
+            .iter()
+            .any(|p| !p[0].is_finite() || !p[1].is_finite())
+    {
+        return geometry;
+    }
+    let dist = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let mut pts: Vec<[f32; 2]> = Vec::with_capacity(points.len());
+    for &p in points {
+        if pts.last().is_none_or(|&q| dist(q, p) > 1e-4) {
+            pts.push(p);
+        }
+    }
+    if pts.is_empty() {
+        return geometry;
+    }
+    if pts.len() == 1 {
+        geometry.cap(Point::new(pts[0][0], pts[0][1], half_width), feather);
+        return geometry;
+    }
+    let closed = pts.len() >= 4 && dist(pts[0], pts[pts.len() - 1]) < 1e-3;
+    if closed {
+        pts.pop();
+    }
+    let n = pts.len();
+    let seg_count = if closed { n } else { n - 1 };
+    let mut dirs: Vec<[f32; 2]> = Vec::with_capacity(seg_count);
+    let r = half_width;
+    let rf = r + feather;
+    for k in 0..seg_count {
+        let a = pts[k];
+        let b = pts[(k + 1) % n];
+        let len = dist(a, b);
+        let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        dirs.push(dir);
+        let nrm = [-dir[1], dir[0]];
+        let base = geometry.positions.len() as u32;
+        for p in [a, b] {
+            geometry.vertex(p[0] + nrm[0] * rf, p[1] + nrm[1] * rf, 0.0);
+            geometry.vertex(p[0] + nrm[0] * r, p[1] + nrm[1] * r, 1.0);
+            geometry.vertex(p[0] - nrm[0] * r, p[1] - nrm[1] * r, 1.0);
+            geometry.vertex(p[0] - nrm[0] * rf, p[1] - nrm[1] * rf, 0.0);
+        }
+        for band in 0..3u32 {
+            let u = base + band;
+            let v = base + 4 + band;
+            geometry
+                .indices
+                .extend_from_slice(&[u, v, v + 1, u, v + 1, u + 1]);
+        }
+    }
+    // Round joins on the outside of every bend (no sharp miter spikes on acute corners).
+    let join_indices = if closed { 0..n } else { 1..n - 1 };
+    for i in join_indices {
+        let d1 = dirs[(i + seg_count - 1) % seg_count];
+        let d2 = dirs[i % seg_count];
+        let n1 = [-d1[1], d1[0]];
+        let cross = d1[0] * d2[1] - d1[1] * d2[0];
+        let dot = d1[0] * d2[0] + d1[1] * d2[1];
+        let turn = cross.abs().atan2(dot);
+        if turn <= 1e-3 {
+            continue;
+        }
+        let steps = ((turn * (r * 0.5).max(3.8)).ceil() as usize).clamp(1, 24);
+        let (start, sweep) = if cross.abs() < 1e-6 && dot < 0.0 {
+            ((-n1[1]).atan2(-n1[0]), std::f32::consts::PI)
+        } else if cross > 0.0 {
+            ((-n1[1]).atan2(-n1[0]), turn)
+        } else {
+            (n1[1].atan2(n1[0]), -turn)
+        };
+        geometry.arc_fan(pts[i], r, feather, start, sweep, steps);
+    }
+    // Smooth semicircular end caps on open polylines (lines, arrows, curves, dashes).
+    if !closed {
+        let cap_steps = ((r * 1.2).ceil() as usize).clamp(8, 24);
+        let d0 = dirs[0];
+        let n0 = [-d0[1], d0[0]];
+        geometry.arc_fan(
+            pts[0],
+            r,
+            feather,
+            n0[1].atan2(n0[0]),
+            std::f32::consts::PI,
+            cap_steps,
+        );
+        let dl = dirs[seg_count - 1];
+        let nl = [-dl[1], dl[0]];
+        geometry.arc_fan(
+            pts[n - 1],
+            r,
+            feather,
+            (-nl[1]).atan2(-nl[0]),
+            std::f32::consts::PI,
+            cap_steps,
+        );
     }
     geometry
 }
@@ -664,5 +802,55 @@ mod tests {
             .collect();
         let mesh = tessellate_span(&line, 0, line.len() - 1, true, true);
         assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn stroke_polyline_adds_round_caps_and_round_joins_without_miter_spikes() {
+        // Horizontal line: round end caps extend outward by radius (2.0) beyond both endpoints.
+        let line = stroke_polyline(&[[10.0, 20.0], [110.0, 20.0]], 2.0, 0.8);
+        assert!(line.positions.iter().flatten().all(|v| v.is_finite()));
+        assert!(line
+            .indices
+            .iter()
+            .all(|&i| (i as usize) < line.positions.len()));
+        let solid_xs: Vec<f32> = line
+            .positions
+            .iter()
+            .zip(&line.coverage)
+            .filter(|(_, c)| **c > 0.99)
+            .map(|(p, _)| p[0])
+            .collect();
+        let min_x = solid_xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_x = solid_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!((min_x - 8.0).abs() < 0.05, "left round cap: {min_x}");
+        assert!((max_x - 112.0).abs() < 0.05, "right round cap: {max_x}");
+
+        // Closed acute triangle (apex at (50, 0), base at y = 100): round join stays within radius + feather,
+        // never extruding a sharp miter spike far past y = 0.
+        let tri = stroke_polyline(
+            &[[0.0, 100.0], [50.0, 0.0], [100.0, 100.0], [0.0, 100.0]],
+            3.0,
+            0.8,
+        );
+        assert!(tri.positions.iter().flatten().all(|v| v.is_finite()));
+        let solid_top = tri
+            .positions
+            .iter()
+            .zip(&tri.coverage)
+            .filter(|(_, c)| **c > 0.99)
+            .map(|(p, _)| p[1])
+            .fold(f32::INFINITY, f32::min);
+        // Miter join at this ~53° apex would spike past y = -6.7; round join stays right at y = -3.0.
+        assert!(
+            (solid_top - (-3.0)).abs() < 0.1,
+            "round join at acute apex without miter spike: {solid_top}"
+        );
+        // Invalid input returns empty geometry.
+        assert!(stroke_polyline(&[[f32::NAN, 0.0], [10.0, 0.0]], 2.0, 0.8)
+            .positions
+            .is_empty());
+        assert!(stroke_polyline(&[[0.0, 0.0], [10.0, 0.0]], 0.0, 0.8)
+            .positions
+            .is_empty());
     }
 }

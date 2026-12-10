@@ -14,6 +14,24 @@ pub struct Mesh {
     pub indices: Vec<u32>,
 }
 pub const ALPHA: f32 = 0.35;
+/// Per-stroke flag (in `extra`, ignored by older apps): overlapping markers with this flag look like one merged area
+/// instead of intensifying each other (like one area instead of intensifying). Absent = intensify, as before.
+pub const MERGE_KEY: &str = "merge";
+/// Does this marker merge with overlapping markers of the same kind?
+pub fn merges(extra: &crate::model::Extra) -> bool {
+    extra
+        .get(MERGE_KEY)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+/// Set or clear the merge flag of a marker.
+pub fn set_merge(extra: &mut crate::model::Extra, on: bool) {
+    if on {
+        extra.insert(MERGE_KEY.to_owned(), true.into());
+    } else {
+        extra.remove(MERGE_KEY);
+    }
+}
 fn unit(a: Point, b: Point) -> [f32; 2] {
     let (x, y) = (b.x as f64 - a.x as f64, b.y as f64 - a.y as f64);
     let n = x.hypot(y);

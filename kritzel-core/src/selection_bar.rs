@@ -83,12 +83,16 @@ pub enum MoreItem {
     SaveBlock,
     /// Comment on the selection (as in Word): the selection is highlighted in the comment's color.
     Comment,
+    /// Cycles the number of repetitions of a selected sine (1 to 8).
+    SineWaves,
     /// Turns drawings a quarter clockwise (circuit symbols).
     Turn,
     /// Mirrors drawings left to right.
     Mirror,
     /// Dissolves components so their elements can be selected one by one.
     Ungroup,
+    /// Scales the selection by an exact factor (opens a dialog).
+    Size,
 }
 
 /// Button with state: `enabled = false` means grayed out in its place.
@@ -154,6 +158,8 @@ pub struct Summary {
     pub locked: usize,
     /// Elements that belong to a component.
     pub parts: usize,
+    /// Sine shapes whose number of periods can be changed (`shapes::sine_periods`).
+    pub sines: usize,
 }
 
 impl Summary {
@@ -175,6 +181,9 @@ impl Summary {
                 Element::Stroke(_) => s.strokes += 1,
                 Element::Shape(shape) => {
                     s.shapes += 1;
+                    if crate::shapes::sine_periods(shape).is_some() {
+                        s.sines += 1;
+                    }
                     if crate::selection::fillable(shape) {
                         s.fillable_shapes += 1;
                     }
@@ -268,7 +277,10 @@ fn objects(s: Summary) -> Layout {
     if unlocked && s.all(s.strokes + s.shapes + s.texts) {
         ink.push(Entry::on(Item::Color));
     }
-    if unlocked && s.all(s.fillable_shapes) {
+    // A whole component (circuit symbol) can be filled although its leads and bars are lines: the command only
+    // touches its closed shapes (`selection::apply` skips the rest).
+    let component_fill = s.fillable_shapes > 0 && s.parts == s.count && s.all(s.strokes + s.shapes);
+    if unlocked && (s.all(s.fillable_shapes) || component_fill) {
         ink.push(Entry::on(Item::ShapeFill));
     }
     let mut specific = if text_only {
@@ -349,11 +361,17 @@ fn objects(s: Summary) -> Layout {
     // More from the legacy Android bar.
     if unlocked && s.all(s.strokes + s.shapes) {
         more.push(Entry::on(MoreItem::LineStyle));
+        if s.sines == 1 && s.count == 1 {
+            more.push(Entry::on(MoreItem::SineWaves));
+        }
         more.push(Entry::on(MoreItem::Turn));
         more.push(Entry::on(MoreItem::Mirror));
     }
     if unlocked && s.parts > 0 {
         more.push(Entry::on(MoreItem::Ungroup));
+    }
+    if unlocked {
+        more.push(Entry::on(MoreItem::Size));
     }
     more.push(Entry {
         item: MoreItem::Cover,
@@ -379,6 +397,28 @@ fn objects(s: Summary) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_solid_fill_is_fully_opaque_and_the_tint_stays_translucent() {
+        use crate::selection::{apply, Command};
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"p":[0,0,50,40]}
+        ]))
+        .unwrap();
+        let ids = vec!["r".to_string()];
+        let alpha = |els: &[Element]| match &els[0] {
+            Element::Shape(s) => (s.f.unwrap() as u32) >> 24,
+            _ => panic!(),
+        };
+        let tint = apply(&elements, &ids, &Command::FillColor { color: 0xFF12_3456 }).unwrap();
+        assert_eq!(alpha(&tint), 0x59);
+        let solid = apply(&elements, &ids, &Command::FillSolid { color: 0xFF12_3456 }).unwrap();
+        assert_eq!(alpha(&solid), 0xFF);
+        match &solid[0] {
+            Element::Shape(s) => assert_eq!(s.f.unwrap() as u32 & 0x00ff_ffff, 0x12_3456),
+            _ => panic!(),
+        }
+    }
 
     fn els(json: &str) -> Vec<Element> {
         let els: Vec<Element> = serde_json::from_str(json).unwrap();
@@ -464,6 +504,42 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_circuit_symbol_can_be_filled_and_only_its_closed_shapes_take_the_color() {
+        use crate::selection::{apply, Command};
+        for name in ["Widerstand", "Diode", "Operationsverstärker"] {
+            let elements = crate::schematic::symbols()
+                .into_iter()
+                .find(|b| b.name == name)
+                .unwrap()
+                .elements;
+            let ids: Vec<String> = elements
+                .iter()
+                .filter_map(|e| e.id().map(str::to_owned))
+                .collect();
+            let l = layout(Subject::Objects(Summary::of(&elements, &ids)));
+            let items: Vec<Item> = l.specific.iter().flatten().map(|e| e.item).collect();
+            assert!(items.contains(&Item::ShapeFill), "{name}");
+            let filled =
+                apply(&elements, &ids, &Command::FillColor { color: 0xFFFF_0000 }).unwrap();
+            let fills: Vec<bool> = filled
+                .iter()
+                .filter_map(|e| match e {
+                    Element::Shape(s) => Some((s.k.as_str(), s.f.is_some())),
+                    _ => None,
+                })
+                .map(|(k, f)| f == matches!(k, "RECT" | "POLY"))
+                .collect();
+            assert!(fills.iter().all(|ok| *ok), "{name}");
+            assert!(
+                filled
+                    .iter()
+                    .any(|e| matches!(e, Element::Shape(s) if s.f.is_some())),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn more_offers_paste_lock_and_order() {
         let more = |l: Layout| l.more.iter().map(|e| e.item).collect::<Vec<_>>();
         // An image is locked right in the bar (`Item::LockObject`); there is nothing for it in the menu.
@@ -473,6 +549,7 @@ mod tests {
                 MoreItem::Paste,
                 MoreItem::ToFront,
                 MoreItem::ToBack,
+                MoreItem::Size,
                 MoreItem::Cover,
                 MoreItem::SaveBlock,
                 MoreItem::Comment

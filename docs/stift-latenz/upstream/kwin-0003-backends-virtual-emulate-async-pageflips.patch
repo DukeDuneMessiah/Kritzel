@@ -1,0 +1,77 @@
+Subject: [PATCH 1/2] backends/virtual: emulate async pageflips for outputs with the tearing capability
+
+So that tearing can be tested in the integration tests. Test::OutputInfo
+can now set the capabilities of virtual outputs.
+---
+base-commit: e99068b40ad042441b830b72d7968d98f505e26b
+
+diff --git a/autotests/integration/kwin_wayland_test.cpp b/autotests/integration/kwin_wayland_test.cpp
+index ff92ae2ae6..686182be97 100644
+--- a/autotests/integration/kwin_wayland_test.cpp
++++ b/autotests/integration/kwin_wayland_test.cpp
+@@ -313,6 +313,7 @@ void Test::setOutputConfig(const QList<OutputInfo> &infos)
+             .scale = info.scale,
+             .internal = info.internal,
+             .physicalSizeInMM = info.physicalSizeInMM,
++            .capabilities = info.capabilities,
+             .modes = info.modes,
+             .panelOrientation = info.panelOrientation,
+             .edid = info.edid,
+diff --git a/autotests/integration/kwin_wayland_test.h b/autotests/integration/kwin_wayland_test.h
+index 11afedf0aa..8cf5b0fa79 100644
+--- a/autotests/integration/kwin_wayland_test.h
++++ b/autotests/integration/kwin_wayland_test.h
+@@ -9,6 +9,7 @@
+ #ifndef KWIN_WAYLAND_TEST_H
+ #define KWIN_WAYLAND_TEST_H
+ 
++#include "core/backendoutput.h"
+ #include "core/inputdevice.h"
+ #include "main.h"
+ #include "window.h"
+@@ -1674,6 +1675,7 @@ struct OutputInfo
+     std::optional<QByteArray> edidIdentifierOverride;
+     std::optional<QString> connectorName;
+     std::optional<QByteArray> mstPath;
++    BackendOutput::Capabilities capabilities = BackendOutput::Capability::CustomModes | BackendOutput::Capability::Disable;
+ };
+ void setOutputConfig(const QList<Rect> &geometries);
+ void setOutputConfig(const QList<OutputInfo> &infos);
+diff --git a/src/backends/virtual/virtual_output.cpp b/src/backends/virtual/virtual_output.cpp
+index 7e8e66bb37..99cb2a1561 100644
+--- a/src/backends/virtual/virtual_output.cpp
++++ b/src/backends/virtual/virtual_output.cpp
+@@ -16,6 +16,8 @@
+ #include "core/renderloop.h"
+ #include "utils/vsyncsource.h"
+ 
++#include <QTimer>
++
+ namespace KWin
+ {
+ 
+@@ -51,7 +53,23 @@ std::expected<void, OutputError> VirtualOutput::testPresentation(const std::shar
+ std::expected<void, OutputError> VirtualOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
+ {
+     m_frame = frame;
+-    if (m_frame) {
++    if (!m_frame) {
++        return {};
++    }
++    const PresentationMode mode = m_frame->presentationMode();
++    const bool tearing = mode == PresentationMode::Async || mode == PresentationMode::AdaptiveAsync;
++    if (tearing && (capabilities() & Capability::Tearing)) {
++        // emulate an async pageflip, which happens right away instead of at the next vblank
++        m_renderLoop->setPresentationMode(mode);
++        QTimer::singleShot(0, this, [this, weakFrame = std::weak_ptr(m_frame)]() {
++            const auto frame = weakFrame.lock();
++            if (frame && frame == m_frame) {
++                m_frame.reset();
++                frame->presented(std::chrono::steady_clock::now().time_since_epoch(), frame->presentationMode());
++            }
++        });
++    } else {
++        m_renderLoop->setPresentationMode(PresentationMode::VSync);
+         m_vsyncMonitor->arm(m_frame->targetPageflipTime().time_since_epoch());
+     }
+     return {};

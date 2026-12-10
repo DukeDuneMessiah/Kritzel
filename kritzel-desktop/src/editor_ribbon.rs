@@ -26,7 +26,7 @@ const PEN_MORE: f32 = 22.0;
 const COLLAPSE_RIGHT: f32 = 900.0;
 const DUPLICATE_PEN: &str = "Diesen Stift gibt es schon im Set. Ändere Art, Farbe oder Dicke.";
 const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
-const KINDS: [(&str, &str); 7] = [
+pub(super) const KINDS: [(&str, &str); 8] = [
     ("FOUNTAIN", "Füller"),
     ("BALLPOINT", "Kugelschreiber"),
     ("PENCIL", "Bleistift"),
@@ -34,6 +34,7 @@ const KINDS: [(&str, &str); 7] = [
     ("BRUSH", "Pinsel"),
     ("CALLIGRAPHY", "Kalligrafie"),
     ("CRAYON", "Buntstift"),
+    ("REAL_BALLPOINT", "Kuli (echt)"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -74,14 +75,19 @@ pub(super) enum Cmd {
     Shapes,
     Ruler,
     Hold,
+    ScribbleErase,
     Math,
     Schematic,
     Snap,
-    LineGrid,
+    SnapAngle,
+    SnapObjects,
+    SnapResize,
+    Guides,
+    Grid,
     Stylus,
     Image,
+    MediaClip,
     PdfPages,
-    PdfClip,
     Snip,
     ScreenClip,
     PdfSelect,
@@ -90,8 +96,6 @@ pub(super) enum Cmd {
     Blocks,
     Table,
     Diagram,
-    Link,
-    Clipboard,
     Format,
     Paper,
     AddPage,
@@ -116,14 +120,12 @@ pub(super) enum Cmd {
     RevealAll,
     HideAll,
     TaskSolution,
-    StudyPdf,
+    FocusTimer,
 }
 
 pub(super) struct Info {
     pub icon: &'static str,
     pub label: &'static str,
-    /// What is still missing; `Some` shows the command grayed out.
-    pub planned: Option<&'static str>,
     /// With a label in a wide window.
     pub labeled: bool,
     /// Opens a menu instead of acting immediately.
@@ -132,106 +134,82 @@ pub(super) struct Info {
 
 impl Cmd {
     pub(super) fn info(self) -> Info {
-        let (icon, label, planned, labeled, menu) = match self {
-            Self::Undo => ("r_undo", "Rückgängig", None, false, false),
-            Self::Redo => ("r_redo", "Wiederholen", None, false, false),
-            Self::Hand => ("r_hand", "Handwerkzeug", None, false, false),
-            Self::Lasso => ("r_lasso", "Lasso", None, false, false),
-            Self::Laser => ("r_laser", "Laserpointer", None, true, false),
-            Self::Text => ("r_text", "Text", None, false, false),
-            Self::Search => ("r_search", "Im Heft suchen", None, false, false),
-            Self::Split => ("r_split", "Zweites Heft daneben", None, false, true),
-            Self::Full => ("r_full", "Vollansicht", None, false, false),
-            Self::Share => ("r_share", "Teilen und exportieren", None, false, false),
-            Self::Settings => ("r_gear", "Einstellungen", None, false, false),
-            Self::Shapes => ("r_shapes", "Formen", None, true, true),
-            Self::Ruler => ("r_ruler", "Lineal", None, false, false),
-            Self::Hold => ("r_hold", "Form beim Halten", None, false, false),
-            Self::Math => ("r_math", "Mathe-Modus", None, false, false),
-            Self::Schematic => ("r_circuit", "Schaltplan-Modus", None, false, false),
-            Self::Snap => ("r_snap", "Einrasten (Magnet)", None, false, false),
-            Self::LineGrid => ("r_linegrid", "Raster auf Linien", None, false, false),
-            Self::Stylus => ("r_touch", "Nur der Stift zeichnet", None, false, false),
-            Self::Image => ("r_image", "Bild", None, true, false),
-            Self::PdfPages => ("r_pdf", "PDF-Seiten", None, true, false),
-            Self::PdfClip => ("r_pdfclip", "PDF-Ausschnitt", None, true, false),
-            Self::Snip => ("r_snip", "Rahmen kopieren", None, true, false),
+        let (icon, label, labeled, menu) = match self {
+            Self::Undo => ("r_undo", "Rückgängig", false, false),
+            Self::Redo => ("r_redo", "Wiederholen", false, false),
+            Self::Hand => ("r_hand", "Handwerkzeug", false, false),
+            Self::Lasso => ("r_lasso", "Lasso", false, false),
+            Self::Laser => ("r_laser", "Laserpointer", true, false),
+            Self::Text => ("r_text", "Text", false, false),
+            Self::Search => ("r_search", "Im Heft suchen", false, false),
+            Self::Split => ("r_split", "Zweites Heft daneben", false, true),
+            Self::Full => ("r_full", "Vollansicht", false, false),
+            Self::Share => ("r_share", "Teilen und exportieren", false, false),
+            Self::Settings => ("r_gear", "Einstellungen", false, false),
+            Self::Shapes => ("r_shapes", "Formen", true, true),
+            Self::Ruler => ("r_ruler", "Lineal", false, false),
+            Self::Hold => ("r_hold", "Form beim Halten", false, false),
+            Self::ScribbleErase => ("mi_DeleteOutline", "Kritzeln zum Radieren", false, false),
+            Self::Math => ("r_math", "Mathe-Modus", false, false),
+            Self::Schematic => ("r_circuit", "Schaltplan-Modus", false, false),
+            Self::Snap => ("r_snap", "Einrasten (Magnet)", false, false),
+            Self::SnapAngle => ("r_snapangle", "Einrasten: Winkel (45°)", false, false),
+            Self::SnapObjects => ("r_snapobj", "Einrasten: Objekte", false, false),
+            Self::SnapResize => ("r_snapobj", "Beim Vergrössern einrasten", false, false),
+            Self::Guides => (
+                "r_guides",
+                "Einrasten: Führungslinien (Alle, Mitten, Aus)",
+                false,
+                false,
+            ),
+            Self::Grid => ("r_linegrid", "Einrasten: Raster", false, false),
+            Self::Stylus => ("r_touch", "Nur der Stift zeichnet", false, false),
+            Self::Image => ("r_image", "Bild", true, false),
+            Self::MediaClip => ("mi_AttachFile", "Audio / Video", true, false),
+            Self::PdfPages => ("r_pdf", "PDF-Seiten", true, false),
+            Self::Snip => ("r_snip", "Ausschnitt", true, false),
             // Icon only (the label is long), the name in the tooltip.
             Self::ScreenClip => (
                 "r_screenclip",
                 "Bildschirmausschnitt aus anderem Programm",
-                None,
                 false,
                 false,
             ),
-            Self::PdfSelect => ("m_ibeam", "Text markieren", None, true, false),
-            Self::Comment => (
-                "r_comment",
-                "Kommentar",
-                Some("Eine Stelle antippen oder über PDF-Text oder einen Bereich ziehen"),
-                true,
-                false,
-            ),
-            Self::CommentList => (
-                "r_comment",
-                "Alle Kommentare",
-                Some("Übersicht aller Kommentare des Hefts, nach offen, erledigt und Farbe"),
-                true,
-                false,
-            ),
-            Self::Blocks => ("r_block", "Baustein", None, true, false),
-            Self::Table => ("r_table", "Tabelle", None, true, true),
-            Self::Diagram => ("r_diagram", "Diagramm", None, true, false),
-            Self::Link => (
-                "r_link",
-                "Link",
-                Some("Link als eigenes Objekt, im Textfeld gibt es Links schon"),
-                true,
-                false,
-            ),
-            Self::Clipboard => (
-                "r_paste",
-                "Zwischenablage",
-                Some("Bilder und Text aus anderen Programmen einfügen (F13)"),
-                true,
-                false,
-            ),
-            Self::Format => ("r_format", "Format", None, true, true),
-            Self::Paper => ("r_palette", "Papierfarbe", None, true, true),
-            Self::AddPage => ("r_addpage", "Neue Seite", None, true, false),
-            Self::CommentPage => ("r_comment", "Kommentarseite", None, true, true),
-            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", None, false, false),
-            Self::DupPage => ("r_dup", "Seite duplizieren", None, false, false),
-            Self::DelPage => ("r_del", "Seite löschen", None, false, false),
-            Self::PageUp => ("r_up", "Seite nach oben", None, false, false),
-            Self::PageDown => ("r_down", "Seite nach unten", None, false, false),
-            Self::Overview => ("r_grid", "Seitenübersicht", None, false, false),
-            Self::Sidebar => ("r_side", "Seitenleiste", None, false, false),
-            Self::ViewMode => ("r_flip", "Blättern oder Scrollen", None, false, false),
-            Self::Fit => ("r_fit", "Seite einpassen", None, false, false),
-            Self::Comments => ("r_eye", "Kommentare anzeigen", None, false, false),
-            Self::Origin => ("r_home", "Zum Ursprung", None, true, false),
-            Self::ShowAll => ("r_content", "Inhalt anzeigen", None, true, false),
-            Self::EndlessMode => ("r_endless", "Endlos-Modus", None, true, true),
-            Self::OutFrame => ("r_print", "Ausgaberahmen", None, true, false),
-            Self::Cover => ("r_tape", "Abdecken", None, true, false),
-            Self::StudyMode => ("r_study", "Lernmodus", None, true, false),
-            Self::RevealPage => ("r_eye", "Seite aufdecken", None, true, false),
-            Self::RevealAll => ("r_eye", "Heft aufdecken", None, true, false),
-            Self::HideAll => ("r_tape", "Alles zudecken", None, true, false),
-            Self::TaskSolution => ("r_task", "Aufgabe einfügen", None, true, false),
-            Self::StudyPdf => (
-                "r_pdf",
-                "PDF mit Abdeckungen",
-                Some("PDF-Ausgabe mit Abdeckungen"),
-                true,
-                false,
-            ),
+            Self::PdfSelect => ("m_ibeam", "Text markieren", true, false),
+            Self::Comment => ("r_comment", "Kommentar", true, false),
+            Self::CommentList => ("r_comment", "Alle Kommentare", true, false),
+            Self::Blocks => ("r_block", "Baustein", true, false),
+            Self::Table => ("r_table", "Tabelle", true, true),
+            Self::Diagram => ("r_diagram", "Diagramm", true, false),
+            Self::Format => ("r_format", "Endlosblatt", true, true),
+            Self::Paper => ("r_palette", "Papierfarbe", true, true),
+            Self::AddPage => ("r_addpage", "Neue Seite", true, false),
+            Self::CommentPage => ("r_comment", "Kommentarseite", true, true),
+            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", false, false),
+            Self::DupPage => ("r_dup", "Seite duplizieren", false, false),
+            Self::DelPage => ("r_del", "Seite löschen", false, false),
+            Self::PageUp => ("r_up", "Seite nach oben", false, false),
+            Self::PageDown => ("r_down", "Seite nach unten", false, false),
+            Self::Overview => ("r_grid", "Seitenübersicht", false, false),
+            Self::Sidebar => ("r_side", "Seitenleiste", false, false),
+            Self::ViewMode => ("r_flip", "Blättern oder Scrollen", false, false),
+            Self::Fit => ("r_fit", "Seite einpassen", false, false),
+            Self::Comments => ("r_eye", "Kommentare anzeigen", false, false),
+            Self::Origin => ("r_home", "Zum Ursprung", true, false),
+            Self::ShowAll => ("r_content", "Inhalt anzeigen", true, false),
+            Self::EndlessMode => ("r_endless", "Endlos-Modus", true, true),
+            Self::OutFrame => ("r_print", "Ausgaberahmen", true, false),
+            Self::Cover => ("r_tape", "Abdecken", true, false),
+            Self::StudyMode => ("r_study", "Lernmodus", true, false),
+            Self::RevealPage => ("r_eye", "Seite aufdecken", true, false),
+            Self::RevealAll => ("r_eye", "Heft aufdecken", true, false),
+            Self::HideAll => ("r_tape", "Alles zudecken", true, false),
+            Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
+            Self::FocusTimer => ("r_study", "Fokus-Timer", true, true),
         };
         Info {
             icon,
             label,
-            planned,
             labeled,
             menu,
         }
@@ -269,6 +247,43 @@ pub(super) struct RibbonState {
     props_seq: u64,
     /// Dragged pen (index in the set).
     drag: Option<usize>,
+}
+
+impl RibbonState {
+    pub(super) fn props_open(&self) -> bool {
+        self.props.is_some()
+    }
+}
+
+/// Compact label for icon-only ribbon buttons when `show_icon_labels` is on.
+fn short_icon_label(label: &'static str) -> &'static str {
+    match label {
+        "Rückgängig" => "Zurück",
+        "Wiederholen" => "Vor",
+        "Handwerkzeug" => "Hand",
+        "Im Heft suchen" => "Suchen",
+        "Zweites Heft daneben" => "Teilen",
+        "Teilen und exportieren" => "Export",
+        "Einstellungen" => "Optionen",
+        "Form beim Halten" => "Halten",
+        "Mathe-Modus" => "Mathe",
+        "Schaltplan-Modus" => "Schalt.",
+        "Einrasten (Magnet)" => "Magnet",
+        "Raster auf Linien" => "Raster",
+        "Nur der Stift zeichnet" => "Nur Stift",
+        "Bildschirmausschnitt aus anderem Programm" => "Screen",
+        "Seitenübersicht" => "Seiten",
+        "Seitenleiste" => "Leiste",
+        "Blättern oder Scrollen" => "Blättern",
+        "Seite einpassen" => "Einpass.",
+        "Kommentare anzeigen" => "Komm.",
+        "Seite duplizieren" => "Dupl.",
+        "Seite löschen" => "Löschen",
+        "Seite nach oben" => "Hoch",
+        "Seite nach unten" => "Runter",
+        "Seite aus Vorlage …" => "Vorlage",
+        _ => label,
+    }
 }
 
 /// Widths of a group for fitting.
@@ -370,13 +385,23 @@ impl Editor {
         match self.ribbon {
             Ribbon::Draw => vec![
                 vec![Item::Pens],
-                cmds(&[Shapes, Ruler, Snap, LineGrid, Laser]),
-                cmds(&[Hold, Math, Schematic, Stylus]),
+                cmds(&[
+                    Shapes,
+                    Ruler,
+                    Snap,
+                    SnapAngle,
+                    SnapObjects,
+                    SnapResize,
+                    Guides,
+                    Grid,
+                    Laser,
+                ]),
+                cmds(&[Hold, ScribbleErase, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
-                cmds(&[Image, PdfPages, PdfClip, Snip, ScreenClip, PdfSelect]),
+                cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
-                cmds(&[Table, Diagram, Link, Clipboard]),
+                cmds(&[Table, Diagram]),
             ],
             Ribbon::Page if a.is_endless_page() => vec![
                 vec![Item::Background, Item::Cmd(Paper)],
@@ -384,31 +409,39 @@ impl Editor {
                 cmds(&[Comments]),
             ],
             Ribbon::Page => {
+                let mut paper = vec![Item::Background, Item::Cmd(Paper)];
+                if a.can_convert_to_endless() {
+                    paper.push(Item::Cmd(Format));
+                }
+                let mut pages = vec![AddPage, PageFromTemplate];
+                if a.can_add_comment_page() {
+                    pages.push(CommentPage);
+                }
+                pages.extend([DupPage, DelPage, PageUp, PageDown]);
                 let mut view = Vec::new();
                 if a.scroll_possible() {
                     view.push(ViewMode);
                 }
                 view.extend([Fit, Comments]);
-                vec![
-                    vec![Item::Background, Item::Cmd(Paper), Item::Cmd(Format)],
-                    cmds(&[
-                        AddPage,
-                        PageFromTemplate,
-                        CommentPage,
-                        DupPage,
-                        DelPage,
-                        PageUp,
-                        PageDown,
-                    ]),
-                    cmds(&[Overview, Sidebar]),
-                    cmds(&view),
-                ]
+                let mut groups = vec![paper, cmds(&pages)];
+                if a.has_page_navigation() {
+                    groups.push(cmds(&[Overview, Sidebar]));
+                }
+                groups.push(cmds(&view));
+                groups
             }
-            Ribbon::Study => vec![
-                cmds(&[Cover, StudyMode]),
-                cmds(&[RevealPage, RevealAll, HideAll]),
-                cmds(&[TaskSolution, StudyPdf]),
-            ],
+            Ribbon::Study => {
+                let mut groups = vec![cmds(&[Cover, StudyMode])];
+                if a.study.state.active {
+                    if a.is_endless_page() || a.file.meta.pages.len() <= 1 {
+                        groups.push(cmds(&[RevealAll, HideAll]));
+                    } else {
+                        groups.push(cmds(&[RevealPage, RevealAll, HideAll]));
+                    }
+                }
+                groups.push(cmds(&[TaskSolution, FocusTimer]));
+                groups
+            }
         }
     }
 
@@ -417,7 +450,6 @@ impl Editor {
         match cmd {
             Cmd::Undo => a.can_undo(),
             Cmd::Redo => a.can_redo(),
-            Cmd::PdfClip => a.has_pdf_text_source(),
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
             Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
@@ -429,6 +461,31 @@ impl Editor {
             Cmd::RevealPage | Cmd::RevealAll | Cmd::HideAll => a.study.state.active,
             _ => true,
         }
+    }
+
+    /// Clear explanation shown in the hover tooltip whenever a command is currently disabled.
+    fn cmd_disabled_reason(&self, cmd: Cmd) -> Option<&'static str> {
+        if self.cmd_enabled(cmd) {
+            return None;
+        }
+        Some(match cmd {
+            Cmd::Undo => "Nichts zum Rückgängig machen.",
+            Cmd::Redo => "Nichts zum Wiederholen.",
+            Cmd::PdfSelect => "Nur verfügbar, wenn auf dieser Seite eine PDF liegt.",
+            Cmd::PdfPages => "In diesem Heft können keine PDF-Seiten eingefügt werden.",
+            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => {
+                "Nur auf Papierseiten verfügbar, nicht im Endlosheft."
+            }
+            Cmd::CommentPage => {
+                "Kommentarseiten sind nur neben einer Papier- oder PDF-Seite möglich."
+            }
+            Cmd::DelPage => "Die letzte Seite eines Hefts bleibt bestehen.",
+            Cmd::PageUp => "Dies ist bereits die erste Seite.",
+            Cmd::PageDown => "Dies ist bereits die letzte Seite.",
+            Cmd::Overview | Cmd::Sidebar => "Nur in Heften mit mehreren Papierseiten verfügbar.",
+            Cmd::RevealPage | Cmd::RevealAll | Cmd::HideAll => "Zuerst den Lernmodus einschalten.",
+            _ => return None,
+        })
     }
 
     /// Table: create a new one as Excel or CSV, or link an existing file.
@@ -462,15 +519,21 @@ impl Editor {
             Cmd::Shapes => self.tool == Tool::Shape,
             Cmd::Ruler => a.ruler.is_some(),
             Cmd::Hold => self.shape_recognition,
+            Cmd::ScribbleErase => self.scribble_erase,
             Cmd::Math => self.math_mode,
             Cmd::Schematic => self.schematic_mode,
             Cmd::Snap => self.snap_enabled,
-            Cmd::LineGrid => self.line_grid_on(),
+            Cmd::SnapAngle => self.snap_angle_on(),
+            Cmd::SnapObjects => self.snap_objects_on(),
+            Cmd::SnapResize => self.snap_enabled && self.snap_resize,
+            Cmd::Guides => self.snap_enabled && self.snap_guides < 2,
+            Cmd::Grid => self.snap_grid_on(),
             Cmd::Stylus => self.stylus_only,
             Cmd::Sidebar => self.show_pages,
             Cmd::Comments => a.show_comments,
             Cmd::Cover => a.study.covering,
             Cmd::StudyMode => a.study.state.active,
+            Cmd::FocusTimer => a.focus_timer.is_some(),
             Cmd::Split => self.split.editor.is_some(),
             Cmd::Snip => self.clip_mode != super::quick_clip::ClipMode::Off,
             Cmd::PdfSelect => a.pdf_text_mode,
@@ -484,13 +547,6 @@ impl Editor {
 
     /// Executes a command. Menu commands open their menu separately.
     fn run_cmd(&mut self, cmd: Cmd, ctx: &egui::Context) -> Option<EdAction> {
-        let info = cmd.info();
-        if let Some(note) = info.planned {
-            return Some(EdAction::Toast(format!(
-                "{}: kommt noch. {note}.",
-                info.label
-            )));
-        }
         let result: Result<Option<EdAction>, String> = match cmd {
             Cmd::Undo => {
                 self.active_mut().do_undo();
@@ -509,7 +565,7 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Laser => {
-                self.select_tool(Tool::Laser);
+                self.toggle_tool(Tool::Laser);
                 Ok(None)
             }
             Cmd::Text => {
@@ -533,19 +589,33 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Hold => Ok(Some(EdAction::ShapeRecognition(!self.shape_recognition))),
+            Cmd::ScribbleErase => Ok(Some(EdAction::ScribbleErase(!self.scribble_erase))),
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
             Cmd::Schematic => Ok(Some(EdAction::SchematicMode(!self.schematic_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
-            Cmd::LineGrid => Ok(Some(EdAction::LineGrid(!self.line_grid_on()))),
+            Cmd::SnapAngle | Cmd::SnapObjects | Cmd::SnapResize | Cmd::Guides | Cmd::Grid
+                if !self.snap_enabled =>
+            {
+                Err("Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.".into())
+            }
+            Cmd::SnapAngle => Ok(Some(EdAction::SnapAngle(!self.snap_angle))),
+            Cmd::SnapObjects => Ok(Some(EdAction::SnapObjects(!self.snap_objects))),
+            Cmd::SnapResize => Ok(Some(EdAction::SnapResize(!self.snap_resize))),
+            Cmd::Guides => Ok(Some(EdAction::Guides((self.snap_guides + 1) % 3))),
+            Cmd::Grid => Ok(Some(EdAction::Grid(if self.snap_grid == 0.0 {
+                kritzel_core::snap::GRID_LIKE_PAPER
+            } else {
+                0.0
+            }))),
             Cmd::Stylus => Ok(Some(EdAction::StylusOnly(!self.stylus_only))),
             Cmd::Diagram => {
                 self.active_mut().begin_diagram();
                 Ok(None)
             }
             Cmd::Image => self.active_mut().pick_image(ctx).map(|()| None),
+            Cmd::MediaClip => self.active_mut().pick_media_clip(ctx).map(|()| None),
             Cmd::Table => self.active_mut().pick_table(ctx).map(|()| None),
             Cmd::PdfPages => self.active_mut().pick_pdf(ctx).map(|()| None),
-            Cmd::PdfClip => self.begin_pdf_clip().map(|()| None),
             Cmd::Snip => {
                 use super::quick_clip::ClipMode;
                 let next = if self.clip_mode == ClipMode::Off {
@@ -707,11 +777,11 @@ impl Editor {
         let mut act = None;
         let open = self.split.editor.is_some();
         if ui
-            .button(if open {
+            .button(crate::i18n::t(if open {
                 "Zweites Heft wechseln oder schliessen"
             } else {
                 "Zweites Heft daneben öffnen"
-            })
+            }))
             .clicked()
         {
             act = Some(EdAction::Split);
@@ -724,21 +794,8 @@ impl Editor {
         act
     }
 
-    fn format_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
+    fn format_items(&mut self, ui: &mut Ui, _th: &Theme) -> Option<EdAction> {
         let mut act = None;
-        for name in ["A4 hoch", "A4 quer", "A5 hoch", "A5 quer"] {
-            ui.add_enabled(
-                false,
-                egui::Button::new(
-                    egui::RichText::new(crate::i18n::trs(format!("{name} · kommt")))
-                        .color(th.muted),
-                ),
-            )
-            .on_disabled_hover_text(crate::i18n::t(
-                "Seitenformat je Seite umstellen kommt noch (F14).",
-            ));
-        }
-        ui.separator();
         let can = self.active().can_convert_to_endless();
         if ui
             .add_enabled(
@@ -766,7 +823,7 @@ impl Editor {
         const MODES: [(Option<CanvasMode>, &str); 3] = [
             (None, "App-Standard"),
             (Some(CanvasMode::Free), "Alle Richtungen"),
-            (Some(CanvasMode::OneNote), "OneNote"),
+            (Some(CanvasMode::OneNote), "Oben links fest"),
         ];
         let current = self.active().canvas_override();
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -787,7 +844,22 @@ impl Editor {
 
     fn shape_items(&mut self, ui: &mut Ui) {
         for (choice, label) in ShapeChoice::ALL {
-            let name = ShapeChoice::name(label);
+            if ui
+                .selectable_label(
+                    self.tool == Tool::Shape && self.shape_choice == choice,
+                    choice.shown(label, self.sine_periods),
+                )
+                .clicked()
+            {
+                self.cycle_sine_again(choice);
+                self.select_tool(Tool::Shape);
+                self.shape_choice = choice;
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.label(egui::RichText::new(crate::i18n::t("Symbole")).weak());
+        for (choice, name) in ShapeChoice::symbols() {
             if ui
                 .selectable_label(
                     self.tool == Tool::Shape && self.shape_choice == choice,
@@ -841,7 +913,10 @@ impl Editor {
         let mut act = None;
         for tpl in kritzel_core::page_template::TEMPLATES {
             if ui
-                .selectable_label(current == tpl, kritzel_core::page_template::label(tpl))
+                .selectable_label(
+                    current == tpl,
+                    crate::i18n::tx(kritzel_core::page_template::label(tpl)),
+                )
                 .clicked()
             {
                 if let Err(error) = self.switch_template(tpl) {
@@ -852,7 +927,10 @@ impl Editor {
         }
         ui.separator();
         let other = !kritzel_core::page_template::TEMPLATES.contains(&current.as_str());
-        if ui.selectable_label(other, MORE_BACKGROUNDS).clicked() {
+        if ui
+            .selectable_label(other, crate::i18n::t(MORE_BACKGROUNDS))
+            .clicked()
+        {
             act = self.open_more_backgrounds().or(act);
             ui.close();
         }
@@ -994,13 +1072,33 @@ impl Editor {
         let info = cmd.info();
         let enabled = self.cmd_enabled(cmd);
         let pressed = self.cmd_pressed(cmd);
-        let tip = match info.planned {
-            Some(note) => format!("{}: kommt noch. {note}.", info.label),
-            None if cmd == Cmd::Full && self.full_view => "Vollansicht beenden (Esc)".into(),
-            None if cmd == Cmd::Full => {
-                "Vollansicht: nur die Seite, die Stifte schweben oben".into()
+        let tip = if let Some(reason) = self.cmd_disabled_reason(cmd) {
+            format!(
+                "{} — {}",
+                crate::i18n::tx(info.label),
+                crate::i18n::t(reason)
+            )
+        } else if cmd == Cmd::Full && self.full_view {
+            crate::i18n::t("Vollansicht beenden (Esc)").into()
+        } else if cmd == Cmd::Full {
+            crate::i18n::t("Vollansicht: nur die Seite, die Stifte schweben oben").into()
+        } else if cmd == Cmd::Snip {
+            if self.active().has_pdf_text_source() {
+                crate::i18n::t(
+                    "Ausschnitt: Rahmen über PDF oder Notizen ziehen (Rechtsklick: PDF-Vorschau)",
+                )
+                .into()
+            } else {
+                crate::i18n::t("Ausschnitt: Rahmen über PDF oder Notizen ziehen — kopiert automatisch den passenden Inhalt").into()
             }
-            None => info.label.to_string(),
+        } else if cmd == Cmd::Comment {
+            crate::i18n::t("Kommentar: Stelle antippen oder über Text bzw. Bereich ziehen").into()
+        } else if cmd == Cmd::CommentList {
+            crate::i18n::t("Alle Kommentare des Hefts anzeigen").into()
+        } else if cmd == Cmd::PdfSelect {
+            crate::i18n::t("Text markieren: PDF-Text mit Stift oder Maus auswählen").into()
+        } else {
+            crate::i18n::tx(info.label)
         };
         let sense = if enabled {
             Sense::click()
@@ -1009,7 +1107,7 @@ impl Editor {
         };
         let resp = ui
             .interact(rect, ui.scope_id().with(("ribbon", cmd)), sense)
-            .on_hover_text(crate::i18n::tx(&tip));
+            .on_hover_text(tip);
         let p = ui.painter();
         if enabled && pressed {
             p.rect(
@@ -1024,8 +1122,6 @@ impl Editor {
         }
         let fg = if !enabled {
             th.ink.gamma_multiply(0.38)
-        } else if info.planned.is_some() {
-            th.muted.gamma_multiply(0.7)
         } else {
             th.ink
         };
@@ -1042,12 +1138,25 @@ impl Editor {
         };
         let cy = rect.center().y;
         let show_label = labeled && info.labeled;
+        let micro_label = !show_label && self.show_icon_labels;
         let ix = if show_label || info.menu {
             rect.left() + 18.0
         } else {
             rect.center().x
         };
-        icons.paint(p, pos2(ix, cy), 20.0, icon, fg);
+        if micro_label {
+            icons.paint(p, pos2(ix, cy - 5.5), 17.0, icon, fg);
+            let short = short_icon_label(info.label);
+            p.text(
+                pos2(rect.center().x, rect.bottom() - 4.5),
+                Align2::CENTER_CENTER,
+                crate::i18n::tx(short),
+                font(8.5, W::Medium),
+                fg.gamma_multiply(0.85),
+            );
+        } else {
+            icons.paint(p, pos2(ix, cy), 20.0, icon, fg);
+        }
         if show_label {
             p.text(
                 pos2(rect.left() + 35.0, cy),
@@ -1066,9 +1175,6 @@ impl Editor {
                 fg.gamma_multiply(0.8),
             );
         }
-        if info.planned.is_some() {
-            p.circle_filled(rect.right_top() + vec2(-6.0, 6.0), 2.5, th.acc);
-        }
         resp
     }
 
@@ -1084,7 +1190,12 @@ impl Editor {
         icons: &mut Icons,
     ) -> (f32, Option<EdAction>) {
         let w = Self::cmd_width(ui, cmd, labeled);
-        let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(w, BTN));
+        let h = if self.show_icon_labels && !(labeled && cmd.info().labeled) {
+            42.0
+        } else {
+            BTN
+        };
+        let rect = Rect::from_min_size(pos2(x, cy - h / 2.0), vec2(w, h));
         let resp = self.cmd_button(ui, rect, cmd, labeled, th, icons);
         let mut act = None;
         match cmd {
@@ -1157,6 +1268,11 @@ impl Editor {
                     .app_menu()
                     .show(|ui| self.endless_items(ui, th, icons));
             }
+            Cmd::FocusTimer => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.active_mut().focus_timer_menu(ui));
+            }
             Cmd::Paper => {
                 egui::Popup::menu(&resp)
                     .app_menu()
@@ -1166,6 +1282,25 @@ impl Editor {
                 egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| self.table_items(ui));
+            }
+            // Unified smart clip: click starts frame clip (auto-detects PDF vs notes); right-click offers PDF preview dialog when a PDF is present.
+            Cmd::Snip => {
+                if resp.clicked() {
+                    act = self.run_cmd(cmd, ui.ctx());
+                }
+                if self.active().has_pdf_text_source() {
+                    egui::Popup::context_menu(&resp).app_menu().show(|ui| {
+                        if ui
+                            .button(crate::i18n::t("PDF-Ausschnitt (Vorschau) …"))
+                            .clicked()
+                        {
+                            if let Err(error) = self.begin_pdf_clip() {
+                                act = Some(EdAction::Toast(error));
+                            }
+                            ui.close();
+                        }
+                    });
+                }
             }
             // Math: tapping switches it on, a long press (right-click) opens the choice of functions.
             Cmd::Math => {
@@ -1353,7 +1488,7 @@ impl Editor {
             p.text(
                 pos2(sheet.right() + 6.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                MORE_BACKGROUNDS,
+                crate::i18n::t(MORE_BACKGROUNDS),
                 font(12.0, W::Medium),
                 fg,
             );
@@ -1440,15 +1575,15 @@ impl Editor {
         let kind = KINDS
             .iter()
             .find(|(k, _)| *k == preset.kind)
-            .map_or(preset.kind.as_str(), |(_, l)| l);
+            .map_or(preset.kind.as_str(), |(_, l)| crate::i18n::t(l));
         let name = kritzel_core::pen_presets::preset_name(preset)
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map_or(String::new(), |n| format!("{n}: "));
-        format!(
+        crate::i18n::trs(format!(
             "{name}{kind} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
             fmt_w(preset.width)
-        )
+        ))
     }
 
     fn active_preset(&self) -> Option<usize> {
@@ -1673,11 +1808,11 @@ impl Editor {
                 ui.scope_id().with("ribbon_pen_add"),
                 if full { Sense::hover() } else { Sense::click() },
             )
-            .on_hover_text(if full {
+            .on_hover_text(crate::i18n::t(if full {
                 "Dieses Set ist voll (16 Stifte)."
             } else {
                 "Neuer Stift"
-            });
+            }));
         if resp.hovered() && !full {
             ui.painter().rect_filled(
                 plus,
@@ -1740,11 +1875,11 @@ impl Editor {
         let pill = Rect::from_min_size(pos2(x, cy - 15.0), vec2(self.pill_width(ui), 30.0));
         let resp = ui
             .interact(pill, ui.scope_id().with("ribbon_pill"), Sense::click())
-            .on_hover_text(match self.tool {
+            .on_hover_text(crate::i18n::t(match self.tool {
                 Tool::Eraser => "Radierer: Modus und Grösse",
                 Tool::Text => "Schrift und Grösse",
                 _ => "Farbe und Dicke des aktiven Stifts",
-            });
+            }));
         ui.painter().rect_filled(
             pill,
             CornerRadius::same(9),
@@ -1838,10 +1973,27 @@ impl Editor {
         let count = self.presets.len();
         let mut dash = self.pen_dash;
         let mut marker_pdf_text = self.marker_pdf_text;
+        let mut marker_merge = self.marker_merge;
+        // New Android app: while the on-screen keyboard is active for a text field inside the pen
+        // popup (name or hex color), anchor the popup at the top above the keyboard so no input box
+        // is ever covered (`docs/PLATFORM_DIFFERENCES.md`).
+        let content = ui.ctx().content_rect();
+        let android_kbd = cfg!(target_os = "android") && ui.ctx().egui_wants_keyboard_input();
+        let anchor = if android_kbd {
+            Rect::from_min_size(
+                pos2(
+                    (content.center().x - 156.0).max(content.left() + 8.0),
+                    content.top() + 8.0,
+                ),
+                vec2(312.0, 1.0),
+            )
+        } else {
+            props.anchor
+        };
         egui::Popup::new(
             egui::Id::unique(("kritzel_pen_props", props.id)),
             ui.ctx().clone(),
-            props.anchor,
+            anchor,
             ui.layer_id(),
         )
         .open_bool(&mut open)
@@ -1850,7 +2002,12 @@ impl Editor {
         .show(|ui| {
             ui.set_width(312.0);
             // On low screens (tablet, small window) the window scrolls, so the buttons stay reachable.
-            let max_height = (ui.ctx().content_rect().height() - 24.0).max(120.0);
+            // With the Android on-screen keyboard open, keep the scroll box in the upper half of the screen.
+            let max_height = if android_kbd {
+                (content.height() * 0.45).max(160.0)
+            } else {
+                (content.height() - 24.0).max(120.0)
+            };
             egui::ScrollArea::vertical()
                 .max_height(max_height)
                 .show(ui, |ui| {
@@ -1886,15 +2043,16 @@ impl Editor {
                             let mut name = kritzel_core::pen_presets::preset_name(d)
                                 .unwrap_or_default()
                                 .to_string();
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut name)
-                                        .hint_text(crate::i18n::t("Name (optional)"))
-                                        .char_limit(40)
-                                        .desired_width(230.0),
-                                )
-                                .changed()
-                            {
+                            let name_resp = ui.add(
+                                egui::TextEdit::singleline(&mut name)
+                                    .hint_text(crate::i18n::t("Name (optional)"))
+                                    .char_limit(40)
+                                    .desired_width(230.0),
+                            );
+                            if cfg!(target_os = "android") && name_resp.has_focus() {
+                                name_resp.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if name_resp.changed() {
                                 kritzel_core::pen_presets::set_preset_name(d, &name);
                                 changed = true;
                             }
@@ -2114,6 +2272,23 @@ impl Editor {
                         .on_hover_text(crate::i18n::t(
                             "Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile",
                         ));
+                        // Where two markers overlap: intensify or look like one area (stored per stroke).
+                        ui.horizontal(|ui| {
+                            ui.label(crate::i18n::t("Überlagern"));
+                            for (merge, name) in [(false, "verstärken"), (true, "gleich")] {
+                                if ui
+                                    .selectable_label(marker_merge == merge, crate::i18n::t(name))
+                                    .on_hover_text(crate::i18n::t(if merge {
+                                        "Überlappende Marker sehen wie eine Fläche aus"
+                                    } else {
+                                        "Überlappende Marker werden dunkler"
+                                    }))
+                                    .clicked()
+                                {
+                                    marker_merge = merge;
+                                }
+                            }
+                        });
                     }
                     ui.add_enabled(
                         false,
@@ -2160,11 +2335,22 @@ impl Editor {
                                 0.3 + 0.9 * ((t * 8.4).cos() * 0.6 + 0.64).abs().min(1.0)
                             }
                             "CRAYON" => 1.5,
+                            // Subtle pressure depth, crisp tapered ends, and occasional light micro-skips.
+                            "REAL_BALLPOINT" => {
+                                let taper = ((t * 7.0).min(1.0) * ((1.0 - t) * 7.0).min(1.0))
+                                    .max(0.3);
+                                (0.45 + 0.65 * (t * 4.5).sin().abs()) * taper
+                            }
                             _ => 1.0,
+                        };
+                        let seg_color = if d.kind == "REAL_BALLPOINT" && (i == 19 || i == 37) {
+                            color.gamma_multiply(0.2)
+                        } else {
+                            color
                         };
                         let w = (d.width as f32 * pressure).clamp(0.6, 22.0);
                         ui.painter()
-                            .line_segment([seg[0], seg[1]], Stroke::new(w, color));
+                            .line_segment([seg[0], seg[1]], Stroke::new(w, seg_color));
                     }
                     if let Some(message) = &props.message {
                         ui.label(
@@ -2243,6 +2429,9 @@ impl Editor {
         self.pen_dash = dash;
         if marker_pdf_text != self.marker_pdf_text {
             self.set_marker_pdf_text(marker_pdf_text);
+        }
+        if marker_merge != self.marker_merge {
+            self.set_marker_merge(marker_merge);
         }
         if let Some(index) = palette_pick {
             self.choose_palette(index);
@@ -2677,6 +2866,11 @@ impl Editor {
                     self.text_icons = icons;
                 });
             }
+            Cmd::FocusTimer => {
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    self.active_mut().focus_timer_menu(ui);
+                });
+            }
             Cmd::Paper => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
                     act = self.paper_items(ui, th)
@@ -2686,20 +2880,16 @@ impl Editor {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| self.table_items(ui));
             }
             _ => {
-                let text = match info.planned {
-                    Some(_) => {
-                        egui::RichText::new(crate::i18n::trs(format!("{} · kommt", info.label)))
-                            .color(th.muted)
-                    }
-                    None if self.cmd_pressed(cmd) => {
-                        egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
-                    }
-                    None => egui::RichText::new(crate::i18n::tx(info.label)),
+                let text = if self.cmd_pressed(cmd) {
+                    egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
+                } else {
+                    egui::RichText::new(crate::i18n::tx(info.label))
                 };
-                if ui
-                    .add_enabled(self.cmd_enabled(cmd), egui::Button::new(text))
-                    .clicked()
-                {
+                let mut btn = ui.add_enabled(self.cmd_enabled(cmd), egui::Button::new(text));
+                if let Some(reason) = self.cmd_disabled_reason(cmd) {
+                    btn = btn.on_disabled_hover_text(crate::i18n::t(reason));
+                }
+                if btn.clicked() {
                     act = self.run_cmd(cmd, ui.ctx());
                     ui.close();
                 }
@@ -2981,18 +3171,48 @@ mod tests {
     }
 
     #[test]
-    fn planned_commands_only_explain_what_is_missing() {
+    fn ribbon_hides_coming_soon_stubs_unlocks_comments_and_explains_disabled_commands() {
         let (mut ed, _) = onenote_editor();
         let ctx = egui::Context::default();
-        let before = ed.file.clone();
-        for cmd in [Cmd::Link, Cmd::Clipboard, Cmd::StudyPdf] {
-            match ed.run_cmd(cmd, &ctx) {
-                Some(EdAction::Toast(text)) => assert!(text.contains("kommt noch"), "{text}"),
-                _ => panic!("{cmd:?} ohne Hinweis"),
-            }
-        }
-        assert_eq!(ed.file, before);
-        assert!(!ed.dirty && ed.undo.is_empty());
+
+        // Comments and comment list are real working commands (no "coming soon" toast).
+        assert!(!ed.comment_tool);
+        assert!(ed.run_cmd(Cmd::Comment, &ctx).is_none());
+        assert!(ed.comment_tool);
+        assert!(ed.comment_list.is_none());
+        assert!(ed.run_cmd(Cmd::CommentList, &ctx).is_none());
+        assert!(ed.comment_list.is_some());
+
+        // Study ribbon hides reveal/hide buttons while study mode is off, and shows them once active.
+        ed.ribbon = Ribbon::Study;
+        let study_off: Vec<Cmd> = ed
+            .ribbon_groups()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| match i {
+                Item::Cmd(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert!(study_off.contains(&Cmd::Cover) && study_off.contains(&Cmd::StudyMode));
+        assert!(!study_off.contains(&Cmd::RevealPage) && !study_off.contains(&Cmd::HideAll));
+        ed.set_study_mode(true);
+        let study_on: Vec<Cmd> = ed
+            .ribbon_groups()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| match i {
+                Item::Cmd(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert!(study_on.contains(&Cmd::RevealAll) && study_on.contains(&Cmd::HideAll));
+
+        // Disabled commands always explain why they are currently unavailable.
+        assert!(!ed.cmd_enabled(Cmd::PdfSelect));
+        assert!(ed.cmd_disabled_reason(Cmd::PdfSelect).is_some());
+        assert!(!ed.cmd_enabled(Cmd::Undo));
+        assert!(ed.cmd_disabled_reason(Cmd::Undo).is_some());
     }
 
     #[test]
@@ -3419,22 +3639,27 @@ mod tests {
             Shapes,
             Ruler,
             Hold,
+            ScribbleErase,
             Math,
             Schematic,
             Snap,
-            LineGrid,
+            SnapAngle,
+            SnapObjects,
+            SnapResize,
+            Guides,
+            Grid,
             Stylus,
             Image,
+            MediaClip,
             PdfPages,
-            PdfClip,
             Snip,
             ScreenClip,
+            PdfSelect,
             Comment,
+            CommentList,
             Blocks,
             Table,
             Diagram,
-            Link,
-            Clipboard,
             Format,
             Paper,
             AddPage,
@@ -3459,11 +3684,13 @@ mod tests {
             RevealAll,
             HideAll,
             TaskSolution,
-            StudyPdf,
+            FocusTimer,
         ] {
             let info = cmd.info();
-            assert!(crate::icons_local::svg(info.icon).is_some(), "{cmd:?}");
-            assert!(info.planned.is_none_or(|n| n.len() > 10), "{cmd:?}");
+            assert!(
+                crate::icons_local::svg(info.icon).is_some() || info.icon == "m_ibeam",
+                "{cmd:?}"
+            );
         }
     }
 }

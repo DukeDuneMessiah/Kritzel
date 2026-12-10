@@ -860,6 +860,52 @@ fn is_corner(a: Pos2, b: Pos2, c: Pos2) -> bool {
     u.dot(v) < 0.82
 }
 
+/// Which inner vertices are corners. A sharp vertex turns by more than about 35° at once; a rounded corner (rectangles
+/// with `roundCorners`) turns just as much, but spread over several close vertices, and counts once, at its middle.
+fn corner_flags(pts: &[Pos2], zoom: f32) -> Vec<bool> {
+    let n = pts.len();
+    let mut flags = vec![false; n];
+    // Vertices closer together than this belong to the same rounded corner; the whole bend must stay this short.
+    let reach = 8.0 * zoom.max(0.05);
+    let turn = |i: usize| {
+        let (u, v) = (pts[i] - pts[i - 1], pts[i + 1] - pts[i]);
+        (u.x * v.y - u.y * v.x).atan2(u.dot(v))
+    };
+    let small = 3_f32.to_radians();
+    let mut i = 1;
+    while i + 1 < n {
+        if turn(i).abs() < small {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut total = turn(i);
+        i += 1;
+        while i + 1 < n && turn(i).abs() >= small && pts[i].distance(pts[i - 1]) <= reach / 3.0 {
+            total += turn(i);
+            i += 1;
+        }
+        let end = i - 1;
+        let length: f32 = (start..end).map(|k| pts[k].distance(pts[k + 1])).sum();
+        let bend = if start == end {
+            total.abs() >= 35_f32.to_radians()
+        } else {
+            total.abs() >= 40_f32.to_radians() && length <= reach
+        };
+        if bend {
+            let mut walked = 0.0;
+            let middle = (start..=end)
+                .find(|k| {
+                    walked += turn(*k).abs();
+                    walked >= total.abs() / 2.0
+                })
+                .unwrap_or(start);
+            flags[middle] = true;
+        }
+    }
+    flags
+}
+
 /// Lay marks of the lengths `marks` (cycled) with the gap `gap` between them as `gap mark gap … mark gap` into `room`:
 /// as many as fit best, the whole pattern stretched to end exactly at both ends. Returns (start, end) pairs.
 fn fit_between(room: f32, marks: &[f32], gap: f32) -> Vec<(f32, f32)> {
@@ -885,13 +931,10 @@ fn fit_between(room: f32, marks: &[f32], gap: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
-///
-/// The pattern is fitted to the outline: every straight side starts and ends with a mark that wraps around the corner
-/// (a rectangle gets a closed L at each corner, not a gap), and the gaps are stretched evenly so no side ends in a stub.
-fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
+/// Split a shape polyline into its solid/dashed/dotted marks (each mark is a polyline; zero-length marks are dots).
+fn dash_marks(points: Vec<Pos2>, kind: i64, width: f32, zoom: f32) -> Vec<Vec<Pos2>> {
     if kind == 0 || points.len() < 2 {
-        return vec![Shape::line(points, stroke)];
+        return vec![points];
     }
     let pattern: Vec<f32> = ink::dash_pattern(kind, width)
         .iter()
@@ -910,29 +953,21 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         }
     }
     if pts.len() < 2 {
-        return vec![Shape::line(points, stroke)];
+        return vec![points];
     }
-    let radius = (stroke.width / 2.0).max(0.5);
-    let line = |v: Vec<Pos2>| {
-        let length: f32 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-        if length < 1e-3 {
-            Shape::circle_filled(v[0], radius, stroke.color)
-        } else {
-            Shape::line(v, stroke)
-        }
-    };
     let mut n = pts.len();
     let closed = n > 2 && pts[0].distance(pts[n - 1]) < 1e-3;
-    let corner = |pts: &[Pos2], i: usize| is_corner(pts[i - 1], pts[i], pts[i + 1]);
+    let mut flags = corner_flags(&pts, zoom);
     let mut start_is_corner = false;
     if closed {
         start_is_corner = is_corner(pts[n - 2], pts[0], pts[1]);
-        if !start_is_corner && let Some(c) = (1..n - 1).find(|i| corner(&pts, *i)) {
+        if !start_is_corner && let Some(c) = (1..n - 1).find(|i| flags[*i]) {
             // Begin at a corner, so the wrap-around is a corner like the others.
             let mut rotated: Vec<Pos2> = pts[c..n - 1].to_vec();
             rotated.extend_from_slice(&pts[..=c]);
             pts = rotated;
             n = pts.len();
+            flags = corner_flags(&pts, zoom);
             start_is_corner = true;
         }
     }
@@ -960,13 +995,13 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         let mut at = 0.0;
         for i in 0..best.0 {
             let len = marks[i % marks.len()] * scale;
-            out.push(line(piece.sub(at, at + len)));
+            out.push(piece.sub(at, at + len));
             at += (marks[i % marks.len()] + gap) * scale;
         }
         return out;
     }
     let mut cuts = vec![0usize];
-    cuts.extend((1..n - 1).filter(|i| corner(&pts, *i)));
+    cuts.extend((1..n - 1).filter(|i| flags[*i]));
     cuts.push(n - 1);
     let pieces: Vec<Piece> = cuts
         .windows(2)
@@ -995,11 +1030,12 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         })
         .collect();
     // A short side must still show a gap: the end marks give way instead of closing it up to a solid line.
+    let stroke_w = (width * zoom).max(0.5);
     let min_gap = gap * 0.6;
     for (j, piece) in pieces.iter().enumerate() {
         if piece.len - head[j] - tail[j] < min_gap {
             let room = (piece.len - min_gap) / 2.0;
-            if room >= stroke.width * 0.75 {
+            if room >= stroke_w * 0.75 {
                 head[j] = head[j].min(room);
                 tail[j] = tail[j].min(room);
             }
@@ -1008,7 +1044,7 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
     for (j, piece) in pieces.iter().enumerate() {
         let (a, b) = (head[j], piece.len - tail[j]);
         for (from, to) in fit_between(b - a, &marks, gap) {
-            out.push(line(piece.sub(a + from, a + to)));
+            out.push(piece.sub(a + from, a + to));
         }
         // The mark at the end of this piece: around the corner with the next one, or alone at a free end.
         let next = (j + 1 < pieces.len())
@@ -1018,25 +1054,42 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         if let Some(q) = next {
             cap.extend(pieces[q].sub(0.0, head[q]).into_iter().skip(1));
         }
-        out.push(line(cap));
+        out.push(cap);
         if j == 0 && !closed {
-            out.push(line(piece.sub(0.0, head[0])));
+            out.push(piece.sub(0.0, head[0]));
         }
     }
     out
+}
+
+/// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
+///
+/// Rendered with round end caps and round corner joins (`ink::polyline_mesh`), matching freehand pen strokes and PDF
+/// export (`1 J 1 j`), so open lines do not end flat and acute polygon vertices do not spike.
+fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
+    let radius = (stroke.width / 2.0).max(0.5);
+    dash_marks(points, kind, width, zoom)
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let length: f32 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+            if length < 1e-3 {
+                Shape::circle_filled(v[0], radius, stroke.color)
+            } else {
+                Shape::mesh(ink::polyline_mesh(&v, stroke.width, stroke.color))
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod dash_fit_tests {
     use super::*;
 
-    fn points_of(shapes: &[Shape]) -> Vec<Vec<Pos2>> {
-        shapes
-            .iter()
-            .filter_map(|s| match s {
-                Shape::Path(p) => Some(p.points.clone()),
-                _ => None,
-            })
+    fn line_marks(points: Vec<Pos2>, kind: i64, width: f32, zoom: f32) -> Vec<Vec<Pos2>> {
+        dash_marks(points, kind, width, zoom)
+            .into_iter()
+            .filter(|v| v.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>() >= 1e-3)
             .collect()
     }
 
@@ -1048,14 +1101,7 @@ mod dash_fit_tests {
             Pos2::new(200.0, 120.0),
             Pos2::new(0.0, 120.0),
         );
-        let shapes = stroke_lines(
-            vec![a, b, c, d, a],
-            Stroke::new(2.0, Color32::BLACK),
-            1,
-            2.0,
-            1.0,
-        );
-        let lines = points_of(&shapes);
+        let lines = line_marks(vec![a, b, c, d, a], 1, 2.0, 1.0);
         for corner in [a, b, c, d] {
             assert!(
                 lines
@@ -1071,6 +1117,47 @@ mod dash_fit_tests {
                 || p.y.abs() < 1e-3
                 || (p.y - 120.0).abs() < 1e-3;
             assert!(on_edge, "{p:?} is off the outline");
+        }
+    }
+
+    /// User report 2026-12-02: a dashed rectangle with rounded corners (what shape hold makes) had a mark around some
+    /// corners and a gap at others, because the bend is spread over several close vertices.
+    #[test]
+    fn a_dashed_rounded_rectangle_has_a_bent_mark_at_every_corner() {
+        let rect = kritzel_core::shapes::shape_from_drag(
+            "RECT",
+            (10.0, 10.0),
+            (420.0, 300.0),
+            "r",
+            "BALLPOINT",
+            -1,
+            2.0,
+        )
+        .unwrap();
+        let Element::Shape(mut rect) = rect else {
+            panic!("shape expected")
+        };
+        rect.extra.insert("roundCorners".into(), true.into());
+        let pts: Vec<Pos2> = geom::shape_outline(&rect)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| Pos2::new(q[0] as f32, q[1] as f32))
+            .collect();
+        assert!(pts.len() > 20, "rounded: {}", pts.len());
+        let lines = line_marks(pts, 1, 2.0, 1.0);
+        for corner in [(10.0, 10.0), (420.0, 10.0), (420.0, 300.0), (10.0, 300.0)] {
+            let near = |p: &Pos2| (p.x - corner.0).abs() < 5.0 && (p.y - corner.1).abs() < 5.0;
+            assert!(
+                lines.iter().any(|l| {
+                    l.iter().any(near)
+                        && l.iter()
+                            .any(|p| (p.x - corner.0).abs() > 3.0 && (p.y - corner.1).abs() < 1.0)
+                        && l.iter()
+                            .any(|p| (p.y - corner.1).abs() > 3.0 && (p.x - corner.0).abs() < 1.0)
+                }),
+                "no mark bends around the corner {corner:?}"
+            );
         }
     }
 
@@ -1103,16 +1190,8 @@ mod dash_fit_tests {
 
     #[test]
     fn a_short_dashed_line_still_shows_its_gap_and_a_small_ring_has_several_arcs() {
-        let width = Stroke::new(2.0, Color32::BLACK);
         // Dash 12, gap 6.2 at width 2: the whole line is hardly longer than two dashes.
-        let short = stroke_lines(
-            vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)],
-            width,
-            1,
-            2.0,
-            1.0,
-        );
-        let lines = points_of(&short);
+        let lines = line_marks(vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)], 1, 2.0, 1.0);
         assert!(lines.len() >= 2, "a gap must remain: {lines:?}");
         let ring: Vec<Pos2> = (0..=48)
             .map(|i| {
@@ -1120,7 +1199,7 @@ mod dash_fit_tests {
                 Pos2::new(20.0 * t.cos(), 20.0 * t.sin())
             })
             .collect();
-        assert!(points_of(&stroke_lines(ring, width, 1, 2.0, 1.0)).len() >= 4);
+        assert!(line_marks(ring, 1, 2.0, 1.0).len() >= 4);
     }
 
     #[test]
@@ -1131,16 +1210,13 @@ mod dash_fit_tests {
                 Pos2::new(100.0 + 80.0 * t.cos(), 100.0 + 50.0 * t.sin())
             })
             .collect();
-        let shapes = stroke_lines(ring, Stroke::new(2.0, Color32::BLACK), 1, 2.0, 1.0);
-        assert!(points_of(&shapes).len() > 10);
-        let open = stroke_lines(
+        assert!(line_marks(ring, 1, 2.0, 1.0).len() > 10);
+        let lines = line_marks(
             vec![Pos2::new(0.0, 0.0), Pos2::new(150.0, 0.0)],
-            Stroke::new(2.0, Color32::BLACK),
             3,
             2.0,
             1.0,
         );
-        let lines = points_of(&open);
         assert!(lines.len() > 3);
         let first = lines.iter().flatten().map(|p| p.x).fold(f32::MAX, f32::min);
         let last = lines.iter().flatten().map(|p| p.x).fold(f32::MIN, f32::max);
@@ -1151,7 +1227,110 @@ mod dash_fit_tests {
     }
 }
 
+/// A highlighter that merges with overlapping ones ("gleich"): strokes and unfilled shapes with the merge flag.
+pub fn is_merge_marker(e: &Element) -> bool {
+    match e {
+        Element::Stroke(s) => s.pen == "HIGHLIGHTER" && kritzel_core::marker::merges(&s.extra),
+        Element::Shape(s) => {
+            s.pen == "HIGHLIGHTER" && s.f.is_none() && kritzel_core::marker::merges(&s.extra)
+        }
+        _ => false,
+    }
+}
+
+/// The same marker as [`element`], but opaque: it is drawn into its own layer and laid over the page with the marker
+/// opacity, so where several overlap the area is as strong as a single one.
+pub fn opaque_marker(
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+) -> Option<Shape> {
+    match e {
+        Element::Stroke(s) => Some(Shape::mesh(
+            ink::marker_mesh_opaque(&s.p, s.c, s.w, zoom, to_screen, &[]).0,
+        )),
+        Element::Shape(s) => {
+            let mut mesh = match geom::visible_paths(s).or_else(|| geom::paths_of(s)) {
+                Some(paths) => ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen),
+                None => ink::marker_mesh(&geom::shape_outline(s), s.c, s.w, zoom, to_screen, &[]),
+            };
+            // Vertex colors carry the marker opacity times the soft edge: scale back to opaque times the soft edge.
+            let full = ink::color(s.c, "HIGHLIGHTER");
+            let [r, g, b, a] = full.to_srgba_unmultiplied();
+            let opaque = Color32::from_rgb(r, g, b);
+            for v in &mut mesh.vertices {
+                let edge = if a == 0 {
+                    0.0
+                } else {
+                    (v.color.a() as f32 / a as f32).min(1.0)
+                };
+                v.color = opaque.gamma_multiply(edge);
+            }
+            Some(Shape::mesh(mesh))
+        }
+        _ => None,
+    }
+}
+
+/// Terminal symbols and direction arrows of a wire (schematic mode), drawn in the wire's color.
+fn wire_marks(
+    s: &kritzel_core::model::Shape,
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+) -> Shape {
+    use kritzel_core::schematic::MarkShape;
+    let color = ink::color(s.c, &s.pen);
+    let point = |p: [f64; 2]| to_screen(p[0] as f32, p[1] as f32);
+    Shape::Vec(
+        kritzel_core::schematic::mark_shapes(e)
+            .into_iter()
+            .map(|mark| match mark {
+                MarkShape::Circle {
+                    center,
+                    r,
+                    filled: true,
+                } => Shape::circle_filled(point(center), r as f32 * zoom, color),
+                MarkShape::Circle {
+                    center,
+                    r,
+                    filled: false,
+                } => Shape::circle_stroke(
+                    point(center),
+                    r as f32 * zoom,
+                    Stroke::new((s.w as f32 * zoom).max(0.5), color),
+                ),
+                MarkShape::Triangle(corners) => Shape::convex_polygon(
+                    corners.iter().map(|&c| point(c)).collect(),
+                    color,
+                    Stroke::NONE,
+                ),
+            })
+            .collect(),
+    )
+}
+
 pub fn element(
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    painter: &egui::Painter,
+    textures: &Textures,
+) -> Shape {
+    let base = element_base(e, zoom, to_screen, painter, textures);
+    match e {
+        Element::Shape(s) if kritzel_core::schematic::has_marks(e) => {
+            // An empty ring hides the wire inside it: draw the wire only up to the ring.
+            let line = kritzel_core::schematic::trimmed_for_marks(e)
+                .map(|t| element_base(&t, zoom, to_screen, painter, textures))
+                .unwrap_or(base);
+            Shape::Vec(vec![line, wire_marks(s, e, zoom, to_screen)])
+        }
+        _ => base,
+    }
+}
+
+fn element_base(
     e: &Element,
     zoom: f32,
     to_screen: &impl Fn(f32, f32) -> Pos2,
@@ -1182,8 +1361,12 @@ pub fn element(
             let marker =
                 |pts: &[f64]| Shape::mesh(ink::marker_mesh(pts, s.c, s.w, zoom, to_screen, &[]));
             let mut v = Vec::new();
-            if let Some(paths) = geom::paths_of(s) {
-                return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
+            // Stretches taken away by the pixel eraser: the fill stays, the outline has gaps.
+            let cut = geom::visible_paths(s);
+            if cut.is_none() {
+                if let Some(paths) = geom::paths_of(s) {
+                    return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
+                }
             }
             let outline = geom::shape_outline(s);
             if let Some(f) = s.f {
@@ -1193,11 +1376,16 @@ pub fn element(
                     .iter()
                     .map(|q| to_screen(q[0] as f32, q[1] as f32))
                     .collect();
-                if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
+                if fills(&s.k) && pts.len() > 2 {
                     v.push(fill_star_shaped(&pts, ink::color(f, "")));
                 }
             }
-            v.push(marker(&outline));
+            v.push(match &cut {
+                Some(paths) => {
+                    Shape::mesh(ink::marker_paths_mesh(paths, s.c, s.w, zoom, to_screen))
+                }
+                None => marker(&outline),
+            });
             Shape::Vec(v)
         }
         // Fraction bar set by math mode: like a stroke of the chosen pen (pressure profile, pen shape).
@@ -1218,8 +1406,9 @@ pub fn element(
                 return math_glyph(&glyph, ink::color(s.c, &s.pen), to_screen);
             }
             let kind = ink::dash_kind(s.d);
-            if let Some(paths) = geom::paths_of(s) {
-                return Shape::Vec(
+            let cut = geom::visible_paths(s);
+            let drawn = |paths: Vec<Vec<[f64; 2]>>| {
+                Shape::Vec(
                     paths
                         .into_iter()
                         .flat_map(|path| {
@@ -1234,7 +1423,12 @@ pub fn element(
                             )
                         })
                         .collect(),
-                );
+                )
+            };
+            if cut.is_none() {
+                if let Some(paths) = geom::paths_of(s) {
+                    return drawn(paths);
+                }
             }
             let pts: Vec<Pos2> = geom::shape_outline(s)
                 .as_chunks::<3>()
@@ -1244,11 +1438,14 @@ pub fn element(
                 .collect();
             let mut v = Vec::new();
             if let Some(f) = s.f {
-                if ["RECT", "ELLIPSE", "DIAMOND", "STAR"].contains(&s.k.as_str()) && pts.len() > 2 {
+                if fills(&s.k) && pts.len() > 2 {
                     v.push(fill_star_shaped(&pts, ink::color(f, "")));
                 }
             }
-            v.extend(stroke_lines(pts, stroke, kind, s.w as f32, zoom));
+            match cut {
+                Some(paths) => v.push(drawn(paths)),
+                None => v.extend(stroke_lines(pts, stroke, kind, s.w as f32, zoom)),
+            }
             Shape::Vec(v)
         }
         Element::Text(t) if kritzel_core::text::TextFormat::read(t).is_formatted() => {
@@ -1480,14 +1677,71 @@ fn math_glyph(
     Shape::Vec(shapes)
 }
 
-/// Image decoded in the background (`None` if the file is not a readable image).
-type Decoded = (String, Option<egui::ColorImage>);
+/// Decoded image or animated GIF frames produced on a background thread.
+enum DecodedPayload {
+    None,
+    Static(egui::ColorImage),
+    Animated(Vec<(egui::ColorImage, std::time::Duration)>),
+}
+
+/// Image decoded in the background.
+type Decoded = (String, DecodedPayload);
 /// Queue: file name and content.
 type ImageQueue = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(String, Vec<u8>)>>>;
 
-fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied(
+/// Maximum frames and total RGBA memory kept for a single animated GIF so huge GIFs never OOM.
+const MAX_GIF_FRAMES: usize = 120;
+const MAX_GIF_RGBA_BYTES: usize = 48 * 1024 * 1024;
+const MIN_GIF_DELAY: std::time::Duration = std::time::Duration::from_millis(33);
+
+struct AnimatedGif {
+    frames: Vec<(egui::TextureHandle, std::time::Duration)>,
+    total: std::time::Duration,
+    current: usize,
+    started: web_time::Instant,
+}
+
+fn decode_image(bytes: &[u8]) -> DecodedPayload {
+    if bytes.starts_with(b"GIF8") {
+        use image::AnimationDecoder;
+        if let Ok(decoder) = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)) {
+            let mut frames = Vec::new();
+            let mut used_bytes = 0usize;
+            for frame in decoder.into_frames().flatten() {
+                if frames.len() >= MAX_GIF_FRAMES {
+                    break;
+                }
+                let (num, den) = frame.delay().numer_denom_ms();
+                let ms = if den == 0 {
+                    100
+                } else {
+                    (num as u64 / den as u64).max(33)
+                };
+                let delay = std::time::Duration::from_millis(ms);
+                let rgba = frame.into_buffer();
+                let raw_len = rgba.as_raw().len();
+                if used_bytes.saturating_add(raw_len) > MAX_GIF_RGBA_BYTES && !frames.is_empty() {
+                    break;
+                }
+                used_bytes = used_bytes.saturating_add(raw_len);
+                let ci = egui::ColorImage::from_rgba_unmultiplied(
+                    [rgba.width() as usize, rgba.height() as usize],
+                    rgba.as_raw(),
+                );
+                frames.push((ci, delay));
+            }
+            if frames.len() >= 2 {
+                return DecodedPayload::Animated(frames);
+            }
+            if let Some((first, _)) = frames.into_iter().next() {
+                return DecodedPayload::Static(first);
+            }
+        }
+    }
+    let Some(rgba) = image::load_from_memory(bytes).ok().map(|i| i.to_rgba8()) else {
+        return DecodedPayload::None;
+    };
+    DecodedPayload::Static(egui::ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     ))
@@ -1497,12 +1751,13 @@ fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
 /// the UI thread: a notebook with 63 PDF pages at 2000 px stalled the tab switch for 3 s. Now the page shows light
 /// placeholders immediately, visible images go first (`urgent`), and only a few textures are uploaded per frame
 /// ([`Self::poll`]), so no frame takes long. Natively up to four threads (one core stays free), in the
-/// browser one image per pass.
+/// browser one image per pass. Animated GIFs decode all frames off-thread and cycle textures cheaply without blocking ink.
 pub struct ImageLoader {
     pending: std::collections::HashSet<String>,
     queue: ImageQueue,
     tx: std::sync::mpsc::Sender<Decoded>,
     rx: std::sync::mpsc::Receiver<Decoded>,
+    gifs: HashMap<String, AnimatedGif>,
     /// Running threads (native only; in the browser [`Self::poll`] decodes).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     workers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1516,6 +1771,7 @@ impl Default for ImageLoader {
             queue: Default::default(),
             tx,
             rx,
+            gifs: Default::default(),
             workers: Default::default(),
         }
     }
@@ -1594,17 +1850,105 @@ impl ImageLoader {
         }
         let mut arrived = Vec::new();
         while arrived.len() < budget {
-            let Ok((name, image)) = self.rx.try_recv() else {
+            let Ok((name, payload)) = self.rx.try_recv() else {
                 break;
             };
             if !self.pending.remove(&name) {
                 continue;
             }
-            let texture = image.map(|ci| ctx.load_texture(&name, ci, egui::TextureOptions::LINEAR));
-            tex.insert(name.clone(), texture);
+            match payload {
+                DecodedPayload::None => {
+                    tex.insert(name.clone(), None);
+                }
+                DecodedPayload::Static(ci) => {
+                    let texture = ctx.load_texture(&name, ci, egui::TextureOptions::LINEAR);
+                    tex.insert(name.clone(), Some(texture));
+                }
+                DecodedPayload::Animated(raw_frames) => {
+                    let mut frames = Vec::with_capacity(raw_frames.len());
+                    let mut total = std::time::Duration::ZERO;
+                    for (idx, (ci, delay)) in raw_frames.into_iter().enumerate() {
+                        let handle = ctx.load_texture(
+                            format!("{name}#f{idx}"),
+                            ci,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        total += delay;
+                        frames.push((handle, delay));
+                    }
+                    if let Some((first, _)) = frames.first() {
+                        tex.insert(name.clone(), Some(first.clone()));
+                    }
+                    if frames.len() >= 2 && !total.is_zero() {
+                        self.gifs.insert(
+                            name.clone(),
+                            AnimatedGif {
+                                frames,
+                                total,
+                                current: 0,
+                                started: web_time::Instant::now(),
+                            },
+                        );
+                    }
+                }
+            }
             arrived.push(name);
         }
         arrived
+    }
+
+    /// Advances animated GIFs present on the current page. Zero cost when no animated GIFs are loaded,
+    /// and paused while writing (`writing == true`) to preserve pen latency. Returns filenames whose active
+    /// frame changed so the caller can invalidate their cached shapes.
+    pub fn advance_gifs(
+        &mut self,
+        ctx: &egui::Context,
+        tex: &mut Textures,
+        elements: &[Element],
+        writing: bool,
+    ) -> Vec<String> {
+        if self.gifs.is_empty() || writing {
+            return Vec::new();
+        }
+        let now = web_time::Instant::now();
+        let mut changed = Vec::new();
+        let mut soonest: Option<std::time::Duration> = None;
+        for el in elements {
+            let Element::Image(img) = el else { continue };
+            let Some(gif) = self.gifs.get_mut(&img.file) else {
+                continue;
+            };
+            let elapsed_ms = now.saturating_duration_since(gif.started).as_millis();
+            let total_ms = gif.total.as_millis().max(1);
+            let mut pos_ms = elapsed_ms % total_ms;
+            let mut target = 0usize;
+            let mut rem_ms = 33u128;
+            for (idx, (_, delay)) in gif.frames.iter().enumerate() {
+                let d = delay.as_millis().max(1);
+                if pos_ms < d {
+                    target = idx;
+                    rem_ms = d - pos_ms;
+                    break;
+                }
+                pos_ms -= d;
+            }
+            if target != gif.current {
+                gif.current = target;
+                tex.insert(img.file.clone(), Some(gif.frames[target].0.clone()));
+                if !changed.contains(&img.file) {
+                    changed.push(img.file.clone());
+                }
+            }
+            let wait = std::time::Duration::from_millis(rem_ms as u64).max(MIN_GIF_DELAY);
+            soonest = Some(match soonest {
+                Some(prev) => prev.min(wait),
+                None => wait,
+            });
+        }
+        if let Some(wait) = soonest {
+            ctx.request_repaint_after(wait);
+        }
+        changed
     }
 }
 
@@ -1705,6 +2049,11 @@ fn diagram_strokes(d: &kritzel_core::model::Diagram) -> Vec<kritzel_core::model:
     })
 }
 
+/// Shape kinds that take a fill color (convex or star-shaped outlines, drawn as a triangle fan).
+fn fills(kind: &str) -> bool {
+    matches!(kind, "RECT" | "ELLIPSE" | "DIAMOND" | "STAR" | "POLY")
+}
+
 /// Fill of a closed shape outline that every point sees from its center (rectangle, ellipse, diamond, star): a
 /// triangle fan from the center. A convex polygon fill would also cover the dents of a star (user report 2026-11-30).
 fn fill_star_shaped(pts: &[Pos2], color: Color32) -> Shape {
@@ -1727,6 +2076,121 @@ fn fill_star_shaped(pts: &[Pos2], color: Color32) -> Shape {
 mod fill_tests {
     use super::*;
     use egui::pos2;
+
+    /// All meshes (recursively) of a drawn element.
+    fn meshes(shape: &Shape, out: &mut Vec<egui::Mesh>) {
+        match shape {
+            Shape::Mesh(m) => out.push((**m).clone()),
+            Shape::Vec(v) => v.iter().for_each(|s| meshes(s, out)),
+            _ => {}
+        }
+    }
+
+    fn drawn(shape: &kritzel_core::model::Shape) -> Vec<egui::Mesh> {
+        let ctx = egui::Context::default();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let e = Element::Shape(shape.clone());
+        let to_screen = |x: f32, y: f32| pos2(x, y);
+        let mut out = Vec::new();
+        meshes(
+            &element(&e, 1.0, &to_screen, &painter, &Textures::default()),
+            &mut out,
+        );
+        out
+    }
+
+    fn filled(kind: &str, p: &[f64]) -> kritzel_core::model::Shape {
+        kritzel_core::model::Shape {
+            id: "s".into(),
+            k: kind.into(),
+            pen: "BALLPOINT".into(),
+            c: -16777216,
+            w: 2.0,
+            p: p.to_vec(),
+            d: None,
+            f: Some(-65536),
+            extra: Default::default(),
+        }
+    }
+
+    /// Whether a red fill triangle covers `q`.
+    fn fill_covers(meshes: &[egui::Mesh], q: Pos2) -> bool {
+        meshes.iter().any(|mesh| {
+            mesh.indices.chunks(3).any(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+                if a.color.r() < 200 || a.color.g() > 60 || a.color.a() == 0 {
+                    return false;
+                }
+                let s = |p: Pos2, q: Pos2, r: Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
+                let (d1, d2, d3) = (s(a.pos, b.pos, q), s(b.pos, c.pos, q), s(c.pos, a.pos, q));
+                !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+            })
+        })
+    }
+
+    /// User report 2026-12-09: a filled rectangle lost its fill when turned, and filled triangles (also the diode and
+    /// op-amp symbols) never showed theirs: only a few shape kinds were filled, not polygons.
+    #[test]
+    fn a_filled_triangle_and_a_turned_filled_rectangle_show_their_fill() {
+        let triangle = filled("POLY", &[50.0, 0.0, 100.0, 100.0, 0.0, 100.0]);
+        assert!(fill_covers(&drawn(&triangle), pos2(50.0, 70.0)));
+        assert!(!fill_covers(&drawn(&triangle), pos2(5.0, 10.0)));
+
+        let rect = Element::Shape(filled("RECT", &[0.0, 0.0, 100.0, 60.0]));
+        // Quarter turn around the center (50, 30).
+        let turned = kritzel_core::geom::map_element(
+            &rect,
+            |x, y| (50.0 - (y - 30.0), 30.0 + (x - 50.0)),
+            1.0,
+            true,
+        );
+        let Element::Shape(turned) = turned else {
+            panic!("shape")
+        };
+        assert_eq!(turned.k, "POLY");
+        assert!(fill_covers(&drawn(&turned), pos2(50.0, 30.0)));
+        assert!(fill_covers(&drawn(&turned), pos2(50.0, 70.0)));
+    }
+
+    #[test]
+    fn a_gap_in_the_outline_leaves_the_fill_alone() {
+        let mut rect = filled("RECT", &[0.0, 0.0, 100.0, 60.0]);
+        let whole = drawn(&rect);
+        rect.extra.insert(
+            kritzel_core::geom::CUT_KEY.into(),
+            serde_json::json!([[0.3, 0.4]]),
+        );
+        let cut = drawn(&rect);
+        assert!(fill_covers(&cut, pos2(50.0, 30.0)));
+        // Area of the drawn black outline: the gap (10 % of it) is missing.
+        let outline_area = |shape: &kritzel_core::model::Shape| {
+            let mut total = 0.0f32;
+            for mesh in drawn(shape) {
+                for t in mesh.indices.chunks(3) {
+                    let [a, b, c] = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+                    // Skip the red fill; only count opaque outline triangles.
+                    if a.color.r() > 50 || a.color.a() == 0 || b.color.a() == 0 || c.color.a() == 0
+                    {
+                        continue;
+                    }
+                    let u = b.pos - a.pos;
+                    let v = c.pos - a.pos;
+                    total += (u.x * v.y - u.y * v.x).abs() * 0.5;
+                }
+            }
+            total
+        };
+        let (full, gapped) = (
+            outline_area(&{
+                let mut r = rect.clone();
+                r.extra.clear();
+                r
+            }),
+            outline_area(&rect),
+        );
+        assert!(gapped < full * 0.95, "{gapped} of {full}");
+        assert!(whole.len() <= cut.len() + 1);
+    }
 
     #[test]
     fn a_star_fill_leaves_the_dents_between_its_points_empty() {
@@ -1756,5 +2220,42 @@ mod fill_tests {
             100.0 + 35.0 * a.cos(),
             100.0 + 35.0 * a.sin()
         )));
+    }
+
+    #[test]
+    fn rendered_lines_have_round_caps_and_triangles_have_round_joins() {
+        let mut line = filled("LINE", &[20.0, 50.0, 120.0, 50.0]);
+        line.f = None;
+        line.w = 6.0;
+        let line_meshes = drawn(&line);
+        assert_eq!(line_meshes.len(), 1);
+        let solid_xs: Vec<f32> = line_meshes[0]
+            .vertices
+            .iter()
+            .filter(|v| v.color.a() == 255)
+            .map(|v| v.pos.x)
+            .collect();
+        let min_x = solid_xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_x = solid_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        // Round caps extend by half stroke width (3.0) past both endpoints.
+        assert!((min_x - 17.0).abs() < 0.1, "left round cap: {min_x}");
+        assert!((max_x - 123.0).abs() < 0.1, "right round cap: {max_x}");
+
+        let mut tri = filled("POLY", &[0.0, 100.0, 50.0, 0.0, 100.0, 100.0]);
+        tri.f = None;
+        tri.w = 6.0;
+        let tri_meshes = drawn(&tri);
+        assert_eq!(tri_meshes.len(), 1);
+        let solid_top = tri_meshes[0]
+            .vertices
+            .iter()
+            .filter(|v| v.color.a() == 255)
+            .map(|v| v.pos.y)
+            .fold(f32::INFINITY, f32::min);
+        // Round join stays at y = -3.0 (half width), never spiking past y = -6.7 like a miter join.
+        assert!(
+            (solid_top - (-3.0)).abs() < 0.1,
+            "round join top: {solid_top}"
+        );
     }
 }

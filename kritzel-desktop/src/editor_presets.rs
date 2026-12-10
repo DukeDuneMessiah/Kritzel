@@ -23,6 +23,7 @@ impl Editor {
         }
         self.eraser_pixel = s.last_eraser_pixel;
         self.marker_pdf_text = s.marker_pdf_text;
+        self.marker_merge = s.marker_merge;
         self.text_size = if s.text_size.is_finite() && s.text_size > 0.0 {
             s.text_size
         } else {
@@ -43,10 +44,12 @@ impl Editor {
         self.goodnotes = s.goodnotes_style && !s.one_note_layout;
         if self.goodnotes {
             self.apply_tool_bar();
+            self.sync_eraser_from_bar();
             self.tool_bar_changed = false;
         }
         if s.eraser_radius.is_finite() && s.eraser_radius > 0. {
             self.eraser_radius = s.eraser_radius;
+            self.remember_eraser_size();
         }
         self.sync_favorites(s);
     }
@@ -118,6 +121,7 @@ impl Editor {
         self.tap_action.clone_from(&after.tap_action);
         if before.eraser_radius != after.eraser_radius {
             self.eraser_radius = after.eraser_radius;
+            self.remember_eraser_size();
         }
         if before.last_eraser_pixel != after.last_eraser_pixel {
             self.eraser_pixel = after.last_eraser_pixel;
@@ -189,6 +193,8 @@ impl Editor {
         changed |= s.fav_hint_seen != self.fav_hint_seen;
         changed |= s.marker_pdf_text != self.marker_pdf_text;
         s.marker_pdf_text = self.marker_pdf_text;
+        changed |= s.marker_merge != self.marker_merge;
+        s.marker_merge = self.marker_merge;
         if std::mem::take(&mut self.tool_bar_changed) && s.tool_bar != self.tool_bar {
             s.tool_bar = self.tool_bar.clone();
             changed = true;

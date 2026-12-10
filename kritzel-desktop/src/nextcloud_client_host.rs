@@ -215,18 +215,18 @@ pub fn is_dehydrated(path: &Path, name: &str) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if ncc::placeholder_target(name, meta.len()).is_some() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        ncc::windows_is_dehydrated(meta.file_attributes())
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    ncc::placeholder_target(name, meta.len()).is_some() || windows_meta_is_dehydrated(&meta)
+}
+
+#[cfg(windows)]
+fn windows_meta_is_dehydrated(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    ncc::windows_is_dehydrated(meta.file_attributes())
+}
+
+#[cfg(not(windows))]
+fn windows_meta_is_dehydrated(_meta: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Downloads an on-demand file (call in the background). Windows: reading fetches the content via the system's

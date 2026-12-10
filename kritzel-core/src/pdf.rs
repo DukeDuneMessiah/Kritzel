@@ -195,7 +195,25 @@ pub fn clip_page_choice(
     bounds: [f64; 4],
     remove_bg: bool,
 ) -> Result<crate::clipboard::Clipboard, String> {
-    clip_page(bytes, index, bounds, false)?.png_clipboard_choice(remove_bg)
+    let clip = clip_page(bytes.clone(), index, bounds, false)?;
+    let mut clipboard = clip.png_clipboard_choice(remove_bg)?;
+    // The text of the clipped area stays with the picture, so the text marker works on it without the PDF. A PDF
+    // without text (scan) or text that cannot be read just gives a plain picture.
+    if let Ok((layout, w, h)) = page_text_layout_sized(bytes, index) {
+        let area = [
+            clip.bounds[0] / w,
+            clip.bounds[1] / h,
+            clip.bounds[2] / w,
+            clip.bounds[3] / h,
+        ];
+        if let (Some(text), Some(crate::model::Element::Image(image))) = (
+            crate::clip_text::encode(&layout, area),
+            clipboard.elements.first_mut(),
+        ) {
+            image.extra.insert(crate::clip_text::KEY.into(), text);
+        }
+    }
+    Ok(clipboard)
 }
 
 /// Text in character order with simple line breaks; scanned PDFs will need OCR later.
@@ -260,6 +278,14 @@ pub fn page_text_layout(
     bytes: Arc<Vec<u8>>,
     index: usize,
 ) -> Result<crate::pdf_select::PageText, String> {
+    page_text_layout_sized(bytes, index).map(|(text, _, _)| text)
+}
+
+/// [`page_text_layout`] and the size of the page in points (the frames are fractions of it).
+fn page_text_layout_sized(
+    bytes: Arc<Vec<u8>>,
+    index: usize,
+) -> Result<(crate::pdf_select::PageText, f64, f64), String> {
     let pdf = Pdf::new(bytes).map_err(|e| format!("PDF kann nicht gelesen werden: {e:?}"))?;
     let page = pdf.pages().get(index).ok_or("PDF-Seite nicht gefunden.")?;
     let (w, h) = dimensions(page)?;
@@ -279,10 +305,14 @@ pub fn page_text_layout(
             },
         })
         .collect();
-    Ok(crate::pdf_select::PageText {
-        text: collected.text,
-        glyphs,
-    })
+    Ok((
+        crate::pdf_select::PageText {
+            text: collected.text,
+            glyphs,
+        },
+        w,
+        h,
+    ))
 }
 
 /// Highlight rectangles relative to the visible page width and height.

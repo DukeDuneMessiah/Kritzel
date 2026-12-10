@@ -27,7 +27,7 @@ Speichern im Hintergrund abgebrochen.	Saving in the background was cancelled.
 Zurück	Back
 Endlosfläche	Endless canvas
 Seite {} von {}	Page {} of {}
-{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)	{} (tap again: brush, calligraphy nib, colored pencil)
+{} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift, Kugelschreiber (echt))	{} (tap again: brush, calligraphy nib, colored pencil, true ballpoint)
 Farbe und Dicke	Color and width
 Endlosblatt – Ansicht und Inhalt	Endless page – view and content
 Seiten: Scrollen (zu Blättern wechseln)	Pages: scrolling (switch to flipping)
@@ -320,6 +320,8 @@ Die PDF ist schreibgeschützt. Oben in der PDF auf „Bearbeiten“ tippen, um d
 Pinsel	Brush
 Kalligrafie	Calligraphy
 Buntstift	Colored pencil
+Kuli (echt)	True ballpen
+Kugelschreiber (echt)	True ballpoint
 Zeichnen	Draw
 Seite	Page
 Lernen	Study
@@ -1056,7 +1058,9 @@ noch keines	none yet
 Keine erreichbare Ablage gewählt.	No reachable storage chosen.
 Palette importieren	Import palette
 Zurück (Esc)	Back (Esc)
-OneNote: oben und links begrenzt, rechts und unten offen.	OneNote: bounded at the top and left, open to the right and bottom.
+Oben links fest	Pinned top-left
+Oben links fest: oben und links begrenzt, rechts und unten offen.	Pinned top-left: bounded at the top and left, open to the right and bottom.
+Endlosheft (oben links fest)	Endless notebook (pinned top-left)
 Neue Hefte als Endlosheft anlegen	Create new notebooks as endless notebooks
 Gilt für „Neues Heft“ in der Bibliothek.	Applies to “New notebook” in the library.
 Standard für Endlosflächen	Default for endless canvases
@@ -1068,8 +1072,8 @@ Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ we
 Wie das System	Like the system
 Hell	Light
 Dunkel	Dark
-OneNote-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	OneNote view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
-OneNote-Ansicht	OneNote view
+Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+Ribbon-Ansicht	Ribbon view
 Gleiche Grösse	Same size
 Vorschau der Hefte	Notebook previews
 Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch.	Same size: all cards equal, tall pages are cut off. Document format: the whole first page in its format, cards of different heights.
@@ -1956,7 +1960,7 @@ So schnell muss der zweite Druck folgen. Die Einzelaktion derselben Taste wartet
 Zum Ausprobieren eine Stifttaste zweimal drücken.	Press a pen button twice to try it.
 Scrollen: alle Seiten fortlaufend untereinander	Scroll: all pages one below the other
 Blättern: Seite für Seite wie in einem Heft	Flip: page by page like a notebook
-OneNote-Blatt: oben links fest, wächst nach rechts und unten	OneNote page: fixed at the top left, grows to the right and down
+Oben links fest: startet oben links, wächst nach rechts und unten	Pinned top-left: starts at the top left, grows to the right and down
 Alle Richtungen: Platz auf jeder Seite, Herauszoomen um die Mitte	All directions: room on every side, zooming out around the middle
 Wächst: wer schnell radiert, nimmt mehr mit	Grows: erasing fast takes more along
 Aus: der Radierer bleibt immer gleich gross	Off: the eraser always stays the same size
@@ -2065,7 +2069,26 @@ Modi	Modes
 Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet	Modes: shape on hold, math, magnet, only the pen draws
 Magnet (Einrasten)	Magnet (snap)
 Raster auf Linien	Grid on lines
-Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft.	A line end attached to another line snaps where that line meets the grid.
+Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (im Menü „Modi“ oder unten bei „Einrasten“).	A line end attached to another line snaps where that line meets the grid. Needs the magnet and a grid (in the "Modes" menu or below under "Snapping").
+Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: lines snap in 45° steps, held lines too, the ruler in 15° steps. Only in effect while the magnet is on.
+Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: shapes and lines snap to connection points, corners and edges of other objects, with guide lines and equal spacing. Only in effect while the magnet is on.
+Einrasten: Winkel (45°)	Snapping: angle (45°)
+Einrasten: Objekte	Snapping: objects
+Einrasten: Raster	Snapping: grid
+Einrasten: Objekte und Führungslinien	Snapping: objects and guide lines
+Winkel (45°)	Angle (45°)
+Objekte und Führungslinien	Objects and guide lines
+Papier	Paper
+Fest	Fixed
+Fachmodi	Special modes
+Mitten	Centers
+Führungslinien	Guide lines
+Führungslinien beim Ausrichten	Guide lines when aligning
+Einrasten: Führungslinien	Snapping: guide lines
+Die gestrichelten Linien, wenn eine Auswahl beim Verschieben an anderen Objekten einrastet. Alle: Kanten und Mitten (3 × 3 Kombinationen). Mitten: nur Mitte auf Mitte, dann ist es leicht zu treffen. Aus: keine Ausrichtung an Kanten und Mitten. Nur wirksam, wenn der Magnet an ist.	The dashed lines shown when a selection snaps to other objects while moving. All: edges and centers (3 × 3 combinations). Centers: only center to center, which is easy to hit. Off: no alignment to edges and centers. Only in effect while the magnet is on.
+Zuerst den Magnet einschalten	Switch the magnet on first
+Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.	Snapping (magnet) is off. Switch the magnet on first.
+Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten	Off while math mode is on: holding only creates math signs there
 Mathe-Funktionen …	Math functions …
 Ansicht	View
 Seiten-Menü	Page menu
@@ -2113,11 +2136,12 @@ Operationsverstärker	Operational amplifier
 Masse	Ground
 Klemme	Terminal
 Knotenpunkt	Junction
+Diode	Diode
 Bode-Diagramm	Bode plot
 Betrag (dB)	Magnitude (dB)
 Phase (°)	Phase (°)
 Schaltplan-Modus	Circuit mode
-Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift.	Strokes that start at a connection or a wire become right-angled wires when the pen lifts. Moved components take their wires along; everything else stays handwriting.
+Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift. Der Modus funktioniert auch ohne Magnet und ohne Raster und ändert diese Einstellungen nicht.	Strokes that start at a connection or a wire become right-angled wires when the pen lifts. Moved components take their wires along; everything else stays handwriting. The mode also works without the magnet and without a grid and does not change those settings.
 Anschlüsse …	Connection points …
 Anschlüsse des Bausteins	Connection points of the snippet
 Antippen schaltet um: Ausgefüllte Kreise sind Anschlüsse.	Tap to switch: filled circles are connection points.
@@ -2175,12 +2199,13 @@ Leeren	Clear
 Seite geleert. Rückgängig mit Strg+Z.	Page cleared. Undo with Ctrl+Z.
 Strichart	Stroke type
 nochmal tippen: Dicke und Strichart	tap again: thickness and stroke type
-Goodnotes-Stil	Goodnotes style
+Werkzeugzeile oben	Top tool row
 Stift, Textmarker und Radierer bekommen eine zweite Zeile: Stiftarten, drei Dicken und die Farben. Stift, Farbe und Dicke wählst du einzeln; die Farb- und Dickenauswahl neben dem Stift fällt weg.	Pen, highlighter and eraser get a second row: pen kinds, three thicknesses and the colors. You choose pen, color and thickness separately; the color and thickness menu next to the pen goes away.
 Im Goodnotes-Stil ist oben die Werkzeugzeile: die Auswahlleiste erscheint direkt über dem ausgewählten Element.	In Goodnotes style the tool row is at the top: the selection bar appears right above the selected element.
 Farbe, Dicke, Stift: jede Wahl lässt die anderen	Color, thickness, pen: each choice keeps the others
 Aus: Farbe und Dicke im Menü neben dem Stift	Off: color and thickness in the menu next to the pen
 Winkelpfeil	Elbow arrow
+Sinus	Sine
 Freihandpfeil	Freehand arrow
 Mathe-Zeichen	Math signs
 Dicke, Strichart und Farbe	Thickness, stroke type and color
@@ -2213,6 +2238,7 @@ Dick	Thick
 Klein	Small
 Gross	Large
 Kuli	Ballpoint
+Echt-Kuli	Ballpen
 Feder	Nib
 Fensterrahmen	Window frame
 Eigene Leiste	Own bar
@@ -2256,3 +2282,178 @@ Erster Treffer	First match
 PDF-Vorlage änderte sich in der Cloud	The source PDF changed in the cloud
 {}: PDF-Vorlage: {}	{}: source PDF: {}
 PDF-Vorlage fehlt in {} Heft(en), z. B. {}. Sie liegt vielleicht noch in einer Sicherung unter Kritzel/_backup.	Source PDF missing in {} notebook(s), e.g. {}. A backup under Kritzel/_backup may still have it.
+Überlagern	Overlap
+verstärken	intensify
+gleich	merge
+Überlagern: verstärken	Overlap: intensify
+Überlagern: gleich	Overlap: merge into one area
+Überlappende Marker sehen wie eine Fläche aus	Overlapping markers look like one area
+Überlappende Marker werden dunkler	Overlapping markers get darker
+Sinus: Wiederholungen ändern	Sine: change repetitions
+Stiftrad	Pen wheel
+Stiftrad beim Halten	Pen wheel on hold
+Den Stift auf einer Stelle ruhig halten: ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich um die Spitze. Zum gewünschten Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring. Der Haltepunkt bleibt dabei nicht auf der Seite.	Hold the pen still on one spot: a ring with the pens of the active favorites set opens around the tip. Slide to the pen you want and lift to choose it; lifting in the middle closes the ring. The resting dot is not left on the page.
+Haltezeit des Stiftrads	Hold time of the pen wheel
+Wie lange der Stift ruhen muss. Mindestens etwas länger als die Haltezeit bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht.	How long the pen has to rest. Always a little longer than the hold time of "Shape on hold". Long helps if the ring opens by accident.
+Aus: Stift ruhig halten tut nichts, ein Punkt entsteht	Off: resting the pen does nothing, a dot is drawn
+Stift ruhig halten …	Hold the pen still …
+Ein Ring mit den Lieblingsstiften öffnet sich	A ring with the favorite pens opens
+… zum Stift gleiten und abheben: er ist gewählt	… slide to a pen and lift: it is chosen
+PDF-Ausschnitt	PDF clip
+PDF-Ausschnitt …	PDF clip …
+Strich	Stroke
+ganzer Strich	whole stroke
+durchgezogen	solid
+gestrichelt	dashed
+lang gestrichelt	long dashed
+Unterstrichen	Underline
+FARBE	COLOR
+IN GRUPPE VERSCHIEBEN	MOVE TO GROUP
+FÄCHER	SUBJECTS
+EINFÜGEN	INSERT
+bis 	to 
+OneDrive-Konto	OneDrive account
+{} · {} pt · ziehen: umordnen	{} · {} pt · drag: reorder
+{}° · ziehen: verschieben	{}° · drag: move
+PDF gespeichert (Vektor): {}	PDF saved (vector): {}
+PDF gespeichert: {}{}	PDF saved: {}{}
+gemessen, direkt	measured, direct
+_library.json nicht lesbar	_library.json unreadable
+Strg+Alt+K ist schon belegt; Bildschirmausschnitt nur über Menü und Stifttaste.	Ctrl+Alt+K is already in use; screen clip is only available via menu and pen button.
+Bildschirm nicht gefunden.	Screen not found.
+Die PDF enthält keine gültigen Seiten.	The PDF contains no valid pages.
+Die Datei ist kein gültiges Kritzel-Archiv: {}	The file is not a valid Kritzel archive: {}
+JSON konnte nicht geschrieben werden: {}	JSON could not be written: {}
+Ungültiges Kritzel-Archiv: {}	Invalid Kritzel archive: {}
+TIFF-Bild	TIFF image
+{} übersprungen (schon vorhanden oder das Set ist voll).	{} skipped (already present or the set is full).
+{} doppelte oder überzählige Farben weggelassen (höchstens {}).	{} duplicate or excess colors omitted (at most {}).
+{} Zeilen nicht lesbar.	{} lines unreadable.
+Ungültiger Link.	Invalid link.
+Ungültiger Pfad.	Invalid path.
+Ungültiger Pfad aus der Cloud	Invalid path from the cloud
+Ungültige Adresse in der Serverantwort	Invalid address in the server response
+Die Excel-Datei ist zu gross.	The Excel file is too large.
+Die Sicherung ist zu gross.	The backup is too large.
+Das Archiv ist zu gross.	The archive is too large.
+Dieses Ziel lässt sich im Browser nicht öffnen.	This target cannot be opened in the browser.
+Fächer	Subjects
+Zurück zu allen Fächern	Back to all subjects
+Fach verknüpfen	Link subject
+Ausschnitt	Clip
+PDF-Ausschnitt (Vorschau) …	PDF clip (preview) …
+Ausschnitt: Rahmen über PDF oder Notizen ziehen (Rechtsklick: PDF-Vorschau)	Clip: drag a frame over a PDF or notes (right-click: PDF preview)
+Ausschnitt: Rahmen über PDF oder Notizen ziehen — kopiert automatisch den passenden Inhalt	Clip: drag a frame over a PDF or notes — automatically copies the matching content
+Kommentar: Stelle antippen oder über Text bzw. Bereich ziehen	Comment: tap a spot or drag over text or a region
+Alle Kommentare des Hefts anzeigen	Show all comments in this notebook
+Text markieren: PDF-Text mit Stift oder Maus auswählen	Select text: select PDF text with pen or mouse
+Nichts zum Rückgängig machen.	Nothing to undo.
+Nichts zum Wiederholen.	Nothing to redo.
+Nur verfügbar, wenn auf dieser Seite eine PDF liegt.	Only available when this page contains a PDF.
+In diesem Heft können keine PDF-Seiten eingefügt werden.	PDF pages cannot be inserted in this notebook.
+Nur auf Papierseiten verfügbar, nicht im Endlosheft.	Only available on paper pages, not in an endless notebook.
+Kommentarseiten sind nur neben einer Papier- oder PDF-Seite möglich.	Comment pages can only be added next to a paper or PDF page.
+Dies ist bereits die erste Seite.	This is already the first page.
+Dies ist bereits die letzte Seite.	This is already the last page.
+Nur in Heften mit mehreren Papierseiten verfügbar.	Only available in notebooks with multiple paper pages.
+Zuerst den Lernmodus einschalten.	Turn on study mode first.
+Zurück zum Stift	Back to pen
+Deckkraft	Opacity
+Wie deutlich Symbol und Tintenpunkt beim Schweben sichtbar sind.	How clearly the tool icon and ink dot appear while hovering.
+Kritzeln zum Radieren	Scribble to erase
+Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).	Scribbling tightly back and forth over existing ink or shapes erases them (with “Keep handwriting” to undo).
+Symbole	Symbols
+Häkchen	Check mark
+Kreuz	Cross
+Aufzählungspunkt	Bullet point
+Wichtig (!)	Important (!)
+Fragezeichen	Question mark
+Pfeilpunkt	Arrow bullet
+Beschriftungen unter Symbolen	Labels under icons
+Zeigt kurze Namen unter den Werkzeug-Symbolen in der Ribbon-Leiste (hilfreich zum Kennenlernen).	Shows short names under icon buttons in the ribbon (helpful while learning the icons).
+Vor	Redo
+Hand	Hand
+Suchen	Search
+Teilen	Split
+Export	Export
+Optionen	Settings
+Halten	Hold
+Schalt.	Circuit
+Magnet	Snap
+Raster	Grid
+Nur Stift	Pen only
+Screen	Clip
+Seiten	Pages
+Leiste	Sidebar
+Einpass.	Fit
+Komm.	Notes
+Dupl.	Dup.
+Hoch	Up
+Runter	Down
+Tab anheften	Pin tab
+Tab lösen	Unpin tab
+Fokus-Timer	Focus timer
+Fokus-Timer (25 Min)	Focus timer (25 min)
+Fokus-Timer stoppen	Stop focus timer
+Fokus	Focus
+Fokus (25 Min)	Focus (25 min)
+Kurz-Fokus	Short focus
+Kurz-Fokus (15 Min)	Short focus (15 min)
+Langer Fokus	Long focus
+Langer Fokus (45 Min)	Long focus (45 min)
+Pause	Break
+Pause (5 Min)	Break (5 min)
+Pausieren	Pause
+Weiter	Resume
++5 Minuten	+5 minutes
+Timer stoppen	Stop timer
+Pause vorbei — weiter geht's!	Break is over — back to work!
+Fokus-Timer abgelaufen — Zeit für eine kurze Pause!	Focus timer finished — time for a short break!
+Klicken zum Pausieren	Click to pause
+Pausiert — klicken zum Fortsetzen	Paused — click to resume
+Audio / Video	Audio / Video
+Audio / Video einfügen	Insert audio / video
+Audio / Video einfügen …	Insert audio / video …
+Audio & Video	Audio & Video
+Bilder & GIF	Images & GIF
+Abspielen	Play
+Medien öffnen	Open media
+Medien	Media
+Bitte PNG, JPEG, WebP oder GIF wählen.	Please choose a PNG, JPEG, WebP or GIF image.
+Bitte eine Audio- (MP3, WAV, OGG, M4A, FLAC) oder Videodatei (MP4, WebM, MKV, MOV) wählen.	Please choose an audio (MP3, WAV, OGG, M4A, FLAC) or video (MP4, WebM, MKV, MOV) file.
+Die Datei ist größer als 50 MB.	The file is larger than 50 MB.
+Die eingebettete Mediendatei wurde im Heft nicht gefunden.	The embedded media file was not found in the notebook.
+Nicht unterstütztes Audio- oder Videoformat.	Unsupported audio or video format.
+Ungültige Mediendatei.	Invalid media file.
+Diese Medienkennung ist bereits vorhanden.	This media ID already exists.
+Sehr früh	Very early
+Früh	Early
+Streng	Strict
+Auslösen beim Kritzeln	Scribble sensitivity
+Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.	How many direction reversals over ink trigger erasing. “Very early” or “Early” erases after a shorter scratch-out.
+Nach vorne	Move to front
+Nach hinten	Move to back
+Wähle eine Kategorie, um die Reihenfolge zu ändern.	Choose a category to change the order.
+Markierung	Marker
+Symbole an den Enden und auf der Leitung	Symbols at the ends and along the wire
+Anfang	Start
+Ende	End
+Ohne	None
+Kreis leer	Empty circle
+Kreis voll	Filled circle
+Pfeil nach aussen	Arrow pointing out
+Pfeil nach innen	Arrow pointing in
+Pfeil (nochmal tippen: umdrehen)	Arrow (tap again to turn around)
+Grösse …	Size …
+Grösse ändern	Change size
+Strichstärke mitskalieren	Scale line widths too
+Gib einen Wert zwischen 5 und 2000 ein.	Enter a value between 5 and 2000.
+Der Faktor muss zwischen 5 % und 2000 % liegen.	The factor must be between 5 % and 2000 %.
+Es ist nichts zum Skalieren ausgewählt.	Nothing is selected to scale.
+Beim Vergrössern einrasten	Snap when resizing
+Anschluss hinzufügen	Add connection point
+Auf eine Linie tippen setzt einen Anschluss, auf einen blauen Punkt tippen entfernt ihn. Blaue Punkte lassen sich entlang der Linie ziehen.	Tap a line to add a connection point, tap a blue point to remove it. Blue points can be dragged along the line.
+Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: when dragging the handles of a selection the opposite corner stays put and the dragged corner snaps to the grid. Only active while the magnet is on.
+Schritte:	Steps:
+Frei	Free
+Deckend	Opaque

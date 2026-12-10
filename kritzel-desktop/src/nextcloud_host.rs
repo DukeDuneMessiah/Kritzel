@@ -324,9 +324,7 @@ pub fn save_account(account: &Account) -> Result<(), String> {
         "appPassword": account.app_password, "display": account.display, "root": account.root,
         "dataSync": account.data_sync,
     });
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, body.to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    crate::onedrive_host::write_secret_file(&path, body.to_string().as_bytes())
 }
 
 pub fn forget_account() {

@@ -222,8 +222,7 @@ impl Config {
             .cloned()
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default();
-        // Existing users keep their view: settings from before without the entry had the OneNote view as the default.
-        // Only a machine without settings starts in the classic view (user decision 2026-12-01).
+        // Existing configs without an explicit `oneNoteLayout` key also use the Ribbon view default.
         if v.get("settings")
             .is_some_and(|s| s.get("oneNoteLayout").is_none())
         {
@@ -706,6 +705,9 @@ impl App {
         app.prune_classic_tabs();
         if let Some(f) = open_file {
             app.open(&f);
+        } else if app.lib.has_subjects() {
+            // Start on the subject folder overview whenever multiple subjects/locations are linked.
+            app.lib.open_subjects();
         }
         app
     }
@@ -748,6 +750,51 @@ impl App {
                 self.lib.set_location(None, label);
                 self.toast(error);
             }
+        }
+        self.sync_library_subjects();
+    }
+
+    pub(crate) fn sync_library_subjects(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut items = Vec::new();
+            if !self.cfg.locations.entries.is_empty() {
+                if let Some(root) = &self.cfg.root {
+                    items.push(library::SubjectItem {
+                        id: None,
+                        name: "Kritzel-Ordner".into(),
+                        detail: root.display().to_string(),
+                        data_dir: Some(root.join("_data")),
+                        nextcloud: false,
+                    });
+                }
+                for loc in &self.cfg.locations.entries {
+                    let remote = loc.remote();
+                    let detail = match &remote {
+                        Some(r) => {
+                            let host = r
+                                .server
+                                .split_once("://")
+                                .map_or(r.server.as_str(), |(_, h)| h);
+                            if r.path.trim_matches('/').is_empty() {
+                                host.to_owned()
+                            } else {
+                                format!("{host} › {}", r.path.trim_matches('/'))
+                            }
+                        }
+                        None => loc.parent.display().to_string(),
+                    };
+                    items.push(library::SubjectItem {
+                        id: Some(loc.id.clone()),
+                        name: loc.name.clone(),
+                        detail,
+                        data_dir: loc.data_path().ok(),
+                        nextcloud: remote.is_some(),
+                    });
+                }
+            }
+            self.lib
+                .set_subjects(items, self.cfg.locations.active.clone());
         }
     }
 
@@ -1406,7 +1453,7 @@ fn after_export(ctx: &egui::Context, path: &std::path::Path, open_after: bool, s
     #[cfg(not(target_os = "android"))]
     let _ = share_after;
     if open_after {
-        let _ = crate::host::open_url(ctx, &path.to_string_lossy());
+        let _ = crate::host::open_path(ctx, path);
     }
 }
 
@@ -1466,6 +1513,10 @@ mod android_typed_text {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // New Android app: "Einfügen" (paste) next to a text field stores the text; here it becomes the paste event
         // that the focused field handles like Ctrl+V (the on-screen keyboard does not deliver it).
@@ -1802,6 +1853,17 @@ impl eframe::App for App {
 
         let mut back = false;
         let mut preferences_changed = false;
+        let custom_bar = title_bar::shown(&ctx, &self.cfg.settings);
+        // Only suppress edge resizing while actively mid-stroke on the canvas, so mouse, touch,
+        // AND stylus can all resize the window from its edges/corners on Wayland/Linux.
+        let writing = self.editor.as_ref().is_some_and(Editor::drawing);
+        let resize_edge = if custom_bar {
+            title_bar::begin_resize_edges(&ctx, writing)
+        } else {
+            title_bar::clear_resize_edges();
+            false
+        };
+        title_bar::begin_frame();
         let mut tabbed_body;
         let ui = if self.cfg.settings.one_note_layout
             && self.editor.is_some()
@@ -1819,6 +1881,8 @@ impl eframe::App for App {
                 title_bar::plain_bar(ui, &th, notebook_tabs::HEAD_HEIGHT, frame, |row, rect| {
                     if classic {
                         tab_action = self.classic_tab_strip(row, rect, &th);
+                    } else if frame {
+                        title_bar::add_caption_rect(rect);
                     }
                 });
             tabbed_body = body;
@@ -1847,12 +1911,15 @@ impl eframe::App for App {
             ed.scroll_pages = self.cfg.settings.page_view == "scroll";
             ed.endless_canvas_mode = self.cfg.settings.endless_canvas_mode;
             ed.shape_recognition = self.cfg.settings.shape_recognition;
+            ed.scribble_erase = self.cfg.settings.scribble_erase;
+            ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
             ed.schematic_mode = self.cfg.settings.schematic_mode;
             // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
             let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
             if goodnotes && !ed.goodnotes {
                 ed.apply_tool_bar();
+                ed.sync_eraser_from_bar();
             }
             ed.goodnotes = goodnotes;
             ed.selection_bar_top = self.cfg.settings.selection_bar_top && !goodnotes;
@@ -1900,10 +1967,18 @@ impl eframe::App for App {
             ed.snap_radius = self.cfg.settings.snap_radius;
             ed.snap_grid = self.cfg.settings.snap_grid;
             ed.snap_line_grid = self.cfg.settings.snap_line_grid;
+            ed.snap_angle = self.cfg.settings.snap_angle;
+            ed.snap_objects = self.cfg.settings.snap_objects;
+            ed.snap_resize = self.cfg.settings.snap_resize;
+            ed.snap_guides = self.cfg.settings.snap_guides;
             ed.hold_delay = self.cfg.settings.hold_delay;
+            ed.pen_wheel = self.cfg.settings.pen_wheel;
+            ed.pen_wheel_delay = self.cfg.settings.pen_wheel_delay;
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;
+            ed.hover_opacity = self.cfg.settings.hover_opacity;
+            ed.show_icon_labels = self.cfg.settings.show_icon_labels;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -1936,9 +2011,13 @@ impl eframe::App for App {
             ed.laser_line = self.cfg.settings.laser_line;
             ed.row_modern = self.cfg.settings.tool_row_modern;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
-            // Raw pen input bypasses egui: block it while a dialog is open and while another notebook is loading.
-            ed.input_blocked =
-                self.settings_open || self.opening.is_some() || self.onenote_import.is_some();
+            // Raw pen input bypasses egui: block it while a dialog is open, while another notebook is loading,
+            // or while a mouse/touch press on the custom frame's resize edge is active.
+            ed.input_blocked = self.settings_open
+                || self.opening.is_some()
+                || self.onenote_import.is_some()
+                || (resize_edge
+                    && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_down()));
             if !self.settings_open {
                 back = ed.shortcuts(&ctx);
             }
@@ -2101,6 +2180,13 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::ScribbleErase(on)) => {
+                    self.cfg.settings.scribble_erase = on;
+                    ed.scribble_erase = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
                 Some(EdAction::ToolbarMore(list)) => {
                     ed.toolbar_more.clone_from(&list);
                     self.cfg.settings.toolbar_more = list;
@@ -2134,36 +2220,47 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
-                Some(EdAction::LineGrid(on)) => {
-                    let s = &mut self.cfg.settings;
-                    s.snap_line_grid = on;
-                    // Switching it on has to show an effect: magnet on, and the paper's grid if none is chosen.
-                    if on {
-                        s.snap_enabled = true;
-                        if s.snap_grid == 0.0 {
-                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
-                        }
+                Some(EdAction::SnapAngle(on)) => {
+                    self.cfg.settings.snap_angle = on;
+                    ed.snap_angle = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
                     }
-                    ed.snap_line_grid = s.snap_line_grid;
-                    ed.snap_enabled = s.snap_enabled;
-                    ed.snap_grid = s.snap_grid;
+                }
+                Some(EdAction::SnapObjects(on)) => {
+                    self.cfg.settings.snap_objects = on;
+                    ed.snap_objects = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::SnapResize(on)) => {
+                    self.cfg.settings.snap_resize = on;
+                    ed.snap_resize = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::Guides(mode)) => {
+                    self.cfg.settings.snap_guides = mode;
+                    ed.snap_guides = mode;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::Grid(grid)) => {
+                    // Only the grid changes; the menu shows it greyed while the magnet is off.
+                    self.cfg.settings.snap_grid = grid;
+                    ed.snap_grid = grid;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
                 }
                 Some(EdAction::SchematicMode(on)) => {
-                    let s = &mut self.cfg.settings;
-                    s.schematic_mode = on;
-                    // Wires need the magnet, and a raster to run on.
-                    if on {
-                        s.snap_enabled = true;
-                        if s.snap_grid == 0.0 {
-                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
-                        }
-                    }
-                    ed.schematic_mode = s.schematic_mode;
-                    ed.snap_enabled = s.snap_enabled;
-                    ed.snap_grid = s.snap_grid;
+                    // The mode stands on its own: wires connect without the magnet and without a grid, and
+                    // switching it never rewrites other settings.
+                    self.cfg.settings.schematic_mode = on;
+                    ed.schematic_mode = on;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
@@ -2379,12 +2476,12 @@ impl eframe::App for App {
                                         ui.horizontal(|ui| {
                                             ui.spinner();
                                             ui.label(if job.clipboard {
-                                                "Bild wird erstellt …".to_string()
+                                                crate::i18n::t("Bild wird erstellt …").to_string()
                                             } else {
-                                                format!(
+                                                crate::i18n::trs(format!(
                                                     "PDF wird erstellt … Seite {} von {total}",
                                                     (done + 1).min(total)
-                                                )
+                                                ))
                                             });
                                             cancel =
                                                 ui.button(crate::i18n::t("Abbrechen")).clicked();
@@ -2454,6 +2551,15 @@ impl eframe::App for App {
                 .ui(ui, &th, &mut self.icons, self.cfg.settings.one_note_layout)
             {
                 Some(Action::Open(p)) => self.open(&p),
+                Some(Action::SelectLocation(id)) => {
+                    self.lib.close_subjects();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.cfg.locations.active != id {
+                        self.select_location(&ctx, id);
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = id;
+                }
                 Some(Action::NewNote(endless)) => {
                     // Tablet: the dialog first, like in the legacy Android app; endless notebook and desktop create
                     // immediately.
@@ -2505,6 +2611,7 @@ impl eframe::App for App {
                         self.onedrive.sync_now(&ctx, data, pdf);
                     }
                     self.refresh_library_location();
+                    self.lib.refresh_subject_counts();
                 }
                 Some(Action::Locations) => {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -2580,9 +2687,10 @@ impl eframe::App for App {
         self.locations_ui(&ctx, &th);
         #[cfg(target_arch = "wasm32")]
         crate::web::end_frame(self);
-        if title_bar::shown(&ctx, &self.cfg.settings) {
-            title_bar::resize_edges(&ctx, pen.near);
-        }
+        let allow_caption = title_bar::shown(&ctx, &self.cfg.settings)
+            && !self.location_dialog_open()
+            && !egui::Popup::is_any_open(&ctx);
+        title_bar::commit_caption_rects(allow_caption);
         // "Systemrahmen verwenden" (use system frame) applies immediately.
         let decorated = !title_bar::custom_frame(&self.cfg.settings);
         if cfg!(any(windows, target_os = "linux")) && self.frame_decorated != decorated {
@@ -2643,6 +2751,10 @@ impl eframe::App for App {
                 editor.pen_cursor_color(pos, tip_eraser, th.ink)
             })
         });
+        // Apply resize cursor AFTER `pen.paint_cursor` so stylus hover on a window edge shows the resize arrow.
+        if custom_bar {
+            title_bar::paint_resize_cursor(&ctx, writing);
+        }
 
         // Metrics (F12)
         let now = Instant::now();

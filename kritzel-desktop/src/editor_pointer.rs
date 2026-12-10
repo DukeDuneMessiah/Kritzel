@@ -60,6 +60,8 @@ pub(super) struct SelRotate {
 
 pub(super) struct SelScale {
     anchor: (f64, f64),
+    /// The corner (or side middle) being dragged, on the selection's own outline: it is the one that snaps.
+    corner: (f64, f64),
     start: f64,
     factor: f64,
     targets: HashSet<String>,
@@ -101,9 +103,14 @@ pub(super) struct Pointer {
     pub anchor: Option<String>,
     pub scale: Option<SelScale>,
     pub rotate: Option<SelRotate>,
+    /// A press on one of the buttons above a selected component (0 turn left, 1 mirror, 2 turn right).
+    pub part_button: Option<usize>,
     pub pinch: Option<SelPinch>,
     /// Time of the last pen sample: if the hand rests while writing, that is not a hold.
     pub pen_at: Option<f64>,
+    /// Pen wheel: waiting for the dwell time, and the open wheel (`editor_pen_wheel.rs`).
+    pub wheel_arm: Option<super::pen_wheel::WheelArm>,
+    pub wheel: Option<super::pen_wheel::PenWheel>,
 }
 
 /// A side handle of the selection frame: (axis, handle, point on the opposite side).
@@ -122,6 +129,75 @@ fn side_handles(b: geom::Bounds) -> [SideHandle; 4] {
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// The three small buttons above a selected component: a curved arrow with a triangle head turning left, the mirror
+/// symbol, and the arrow turning right. `hover` highlights the one under the pointer.
+fn paint_part_buttons(
+    painter: &egui::Painter,
+    th: &Theme,
+    centers: [Pos2; 3],
+    hover: Option<Pos2>,
+) {
+    let reach = if cfg!(target_os = "android") {
+        26.0
+    } else {
+        14.0
+    };
+    for (i, center) in centers.into_iter().enumerate() {
+        let color = if hover.is_some_and(|p| p.distance(center) <= reach) {
+            th.acc
+        } else {
+            th.acc.gamma_multiply(0.8)
+        };
+        let stroke = Stroke::new(2.0, color);
+        if i == 1 {
+            // Mirror: dashed axis between a hollow and a filled triangle.
+            for y in [-8.0, -2.0, 4.0] {
+                painter.line_segment(
+                    [center + vec2(0.0, y), center + vec2(0.0, y + 3.5)],
+                    Stroke::new(1.5, color),
+                );
+            }
+            let left = vec![
+                center + vec2(-2.5, -7.0),
+                center + vec2(-2.5, 7.0),
+                center + vec2(-9.5, 7.0),
+            ];
+            let right = vec![
+                center + vec2(2.5, -7.0),
+                center + vec2(2.5, 7.0),
+                center + vec2(9.5, 7.0),
+            ];
+            painter.add(Shape::convex_polygon(left, th.surface, stroke));
+            painter.add(Shape::convex_polygon(right, color, stroke));
+            continue;
+        }
+        // Arrow: a swung line that ends in a triangle pointing down and out; the right one mirrors the left one.
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let at = |x: f32, y: f32| center + vec2(side * x, y);
+        let (p0, p1, p2, p3) = (at(7.0, -6.0), at(-1.0, -6.0), at(-7.0, -2.0), at(-9.0, 4.0));
+        let curve: Vec<Pos2> = (0..=10)
+            .map(|k| {
+                let t = k as f32 / 10.0;
+                let u = 1.0 - t;
+                (p0.to_vec2() * (u * u * u)
+                    + p1.to_vec2() * (3.0 * u * u * t)
+                    + p2.to_vec2() * (3.0 * u * t * t)
+                    + p3.to_vec2() * (t * t * t))
+                    .to_pos2()
+            })
+            .collect();
+        let tangent = (p3 - p2).normalized();
+        let across = vec2(-tangent.y, tangent.x);
+        let head = vec![
+            p3 + tangent * 6.0,
+            p3 + across * 4.0 - tangent * 1.0,
+            p3 - across * 4.0 - tangent * 1.0,
+        ];
+        painter.add(Shape::line(curve, stroke));
+        painter.add(Shape::convex_polygon(head, th.surface, stroke));
+    }
 }
 
 impl Editor {
@@ -337,9 +413,89 @@ impl Editor {
             .find(|(_, handle, _)| dist(*handle, (x, y)) <= reach)
     }
 
+    /// Does the selection contain a component (circuit symbol)?
+    fn selects_part(&self) -> bool {
+        self.elements().iter().any(|e| {
+            e.id().is_some_and(|id| self.sel.iter().any(|s| s == id))
+                && kritzel_core::schematic::part_of(e).is_some()
+        })
+    }
+
+    /// Buttons above a selected component (user request 2026-12-02): turn a quarter left, mirror, turn a quarter right.
+    /// They replace the free rotation handle there. Centers in page coordinates, `None` without a component.
+    pub(super) fn part_buttons(&self) -> Option<[(f64, f64); 3]> {
+        if self.sel.is_empty()
+            || self.lasso.is_some()
+            || self.object_touch.is_some()
+            || !self.selects_part()
+        {
+            return None;
+        }
+        let b = self.sel_frame()?;
+        let zoom = self.zoom.max(0.01) as f64;
+        // Tablet: finger-sized targets (platform difference, see docs/PLATFORM_DIFFERENCES.md).
+        let gap = (if cfg!(target_os = "android") {
+            56.0
+        } else {
+            34.0
+        }) / zoom;
+        let (x, y) = ((b.l + b.r) / 2.0, b.t - 26.0 / zoom);
+        Some([(x - gap, y), (x, y), (x + gap, y)])
+    }
+
+    fn part_button_reach(&self) -> f64 {
+        (if cfg!(target_os = "android") {
+            26.0
+        } else {
+            14.0
+        }) / self.zoom.max(0.01) as f64
+    }
+
+    fn part_button_at(&self, x: f32, y: f32) -> Option<usize> {
+        let reach = self.part_button_reach();
+        self.part_buttons()?
+            .iter()
+            .position(|center| dist(*center, (x as f64, y as f64)) <= reach)
+    }
+
+    pub(super) fn start_part_button(&mut self, x: f32, y: f32) -> bool {
+        if self.drawing() {
+            return false;
+        }
+        let Some(index) = self.part_button_at(x, y) else {
+            return false;
+        };
+        self.pointer.part_button = Some(index);
+        self.sel_bar = None;
+        true
+    }
+
+    pub(super) fn move_part_button(&self) -> bool {
+        self.pointer.part_button.is_some()
+    }
+
+    /// Lifting on the same button does what it shows.
+    pub(super) fn finish_part_button(&mut self, x: f32, y: f32) -> bool {
+        let Some(index) = self.pointer.part_button.take() else {
+            return false;
+        };
+        if self.part_button_at(x, y) == Some(index) {
+            match index {
+                0 => self.turn_selection(false, 3),
+                1 => self.turn_selection(true, 1),
+                _ => self.turn_selection(false, 1),
+            }
+        }
+        true
+    }
+
     /// Rotation handle above the middle of the top edge, if the selection can be rotated.
     pub(super) fn rot_handle(&self) -> Option<(f64, f64)> {
         if self.sel.is_empty() || self.lasso.is_some() || self.object_touch.is_some() {
+            return None;
+        }
+        // Components turn by quarters through their own buttons.
+        if self.selects_part() {
             return None;
         }
         // Only tables selected: tables are not rotated.
@@ -434,15 +590,46 @@ impl Editor {
         }
         let reach = if source == Source::Touch { 17.0 } else { 12.0 };
         let at = (x as f64, y as f64);
-        let (axis, anchor, start) = if let Some((_, anchor)) = self.sel_corner(at.0, at.1, reach) {
-            (None, anchor, dist(anchor, at))
-        } else if let Some((axis, _, anchor)) = self.sel_side(at.0, at.1, reach) {
-            // Signed distance from the opposite side along the axis.
-            let start = [at.0 - anchor.0, at.1 - anchor.1][axis];
-            (Some(axis), anchor, start)
-        } else {
+        let Some(b) = self.sel_bounds() else {
             return false;
         };
+        // Scaling is about the opposite corner (or side) of the selection itself, not of the padded frame drawn
+        // around it, and about the line's center, not its outer edge: that corner stays exactly where it is, so a
+        // component keeps its place on the grid (user report 2026-12-10).
+        let half = self.sel_half_width();
+        let pick = |s: f64, lo: f64, hi: f64| if s > 0.0 { hi } else { lo };
+        let (axis, anchor, corner, start) =
+            if let Some((grab, opposite)) = self.sel_corner(at.0, at.1, reach) {
+                let (sx, sy) = (
+                    (grab.0 - opposite.0).signum(),
+                    (grab.1 - opposite.1).signum(),
+                );
+                let corner = (
+                    pick(sx, b.l, b.r) - sx * half,
+                    pick(sy, b.t, b.b) - sy * half,
+                );
+                let anchor = (
+                    pick(-sx, b.l, b.r) + sx * half,
+                    pick(-sy, b.t, b.b) + sy * half,
+                );
+                (None, anchor, corner, dist(anchor, at))
+            } else if let Some((axis, handle, opposite)) = self.sel_side(at.0, at.1, reach) {
+                let s = [handle.0 - opposite.0, handle.1 - opposite.1][axis].signum();
+                let (cx, cy) = b.center();
+                let (mut anchor, mut corner) = ((cx, cy), (cx, cy));
+                if axis == 0 {
+                    anchor.0 = pick(-s, b.l, b.r) + s * half;
+                    corner.0 = pick(s, b.l, b.r) - s * half;
+                } else {
+                    anchor.1 = pick(-s, b.t, b.b) + s * half;
+                    corner.1 = pick(s, b.t, b.b) - s * half;
+                }
+                // Signed distance from the opposite side along the axis.
+                let start = [at.0 - anchor.0, at.1 - anchor.1][axis];
+                (Some(axis), anchor, corner, start)
+            } else {
+                return false;
+            };
         if start.abs() < 1.0 {
             return false;
         }
@@ -452,6 +639,7 @@ impl Editor {
         }
         self.pointer.scale = Some(SelScale {
             anchor,
+            corner,
             start,
             factor: 1.0,
             targets,
@@ -498,7 +686,7 @@ impl Editor {
     }
 
     pub(super) fn move_sel_scale(&mut self, x: f32, y: f32) -> bool {
-        let Some(scale) = &mut self.pointer.scale else {
+        let Some(scale) = &self.pointer.scale else {
             return false;
         };
         let at = (x as f64, y as f64);
@@ -507,8 +695,62 @@ impl Editor {
             Some(axis) => [at.0 - scale.anchor.0, at.1 - scale.anchor.1][axis],
         };
         // Never mirrored: dragging past the opposite side stops at the smallest size.
-        scale.factor = (now / scale.start).clamp(0.05, 20.0);
+        let mut factor = (now / scale.start).clamp(0.05, 20.0);
+        let (anchor, corner, axis) = (scale.anchor, scale.corner, scale.axis);
+        if self.snap_resize && self.snap_enabled {
+            factor = self.snapped_scale(factor, anchor, corner, axis);
+        }
+        if let Some(scale) = &mut self.pointer.scale {
+            scale.factor = factor;
+        }
         true
+    }
+
+    /// The factor adjusted so that the dragged corner lands on a grid line (the nearer of the two axes; a side handle
+    /// only its own), if one is within the snap radius. The grid is the one of the settings, also "Papier".
+    fn snapped_scale(
+        &self,
+        factor: f64,
+        anchor: (f64, f64),
+        corner: (f64, f64),
+        axis: Option<usize>,
+    ) -> f64 {
+        let radius = self.snap_radius_at(16.0);
+        let scene = self.with_snap_grid(kritzel_core::snap::Scene::new(&[]));
+        let (mut best, mut best_gap) = (factor, radius);
+        for a in (0..2).filter(|a| axis.is_none_or(|only| only == *a)) {
+            let extent = [corner.0 - anchor.0, corner.1 - anchor.1][a];
+            if extent.abs() < 1e-6 {
+                continue;
+            }
+            let from = [anchor.0, anchor.1][a];
+            let at = from + extent * factor;
+            let line = if a == 0 {
+                scene.grid_point(at, 0.0).0
+            } else {
+                scene.grid_point(0.0, at).1
+            };
+            let candidate = (line - from) / extent;
+            let gap = (candidate - factor).abs() * extent.abs();
+            if candidate >= 0.05 && gap < best_gap {
+                (best, best_gap) = (candidate, gap);
+            }
+        }
+        best.min(20.0)
+    }
+
+    /// Half the thickest line of the selection: the selection's outline lies this far outside the line's center.
+    fn sel_half_width(&self) -> f64 {
+        self.elements()
+            .iter()
+            .filter(|e| e.id().is_some_and(|id| self.sel.iter().any(|s| s == id)))
+            .map(|e| match e {
+                Element::Stroke(s) => s.w,
+                Element::Shape(s) => s.w,
+                _ => 0.0,
+            })
+            .fold(0.0, f64::max)
+            / 2.0
     }
 
     pub(super) fn finish_sel_scale(&mut self, x: f32, y: f32) -> bool {
@@ -537,9 +779,10 @@ impl Editor {
 
     // ------------------------------------------------------------ Holding and right-click
 
-    /// A pen sample: holding with the finger (resting hand) no longer counts.
+    /// A pen sample: holding with the finger (resting hand) or an ongoing multi-finger palm contact no longer counts.
     pub(super) fn note_pen_sample(&mut self, ui: &Ui) {
         self.pointer.pen_at = Some(ui.input(|i| i.time));
+        self.finger_track = None;
         if self
             .pointer
             .hold
@@ -550,10 +793,35 @@ impl Editor {
         }
     }
 
+    /// True if a pen sample or stylus hover occurred within `secs` seconds.
+    pub(super) fn palm_likely_within(&self, ui: &Ui, secs: f64) -> bool {
+        let now = ui.input(|i| i.time);
+        self.pointer.pen_at.is_some_and(|t| now - t < secs)
+    }
+
     /// Is the hand resting? Shortly after the pen, a finger touch is not a hold gesture.
     pub(super) fn palm_likely(&self, ui: &Ui) -> bool {
-        let now = ui.input(|i| i.time);
-        self.pointer.pen_at.is_some_and(|t| now - t < PALM_S)
+        self.palm_likely_within(ui, PALM_S)
+    }
+
+    /// True when a stylus contact is present in this frame's pen or Android touch events.
+    pub(super) fn stylus_touch_active(ui: &Ui, pen: &PenFrame) -> bool {
+        if pen.samples.iter().any(|s| s.src == Source::Stift) {
+            return true;
+        }
+        #[cfg(target_os = "android")]
+        {
+            if ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Touch { id, .. } if ((id.0 >> 32) & 3) != 0))
+            }) {
+                return true;
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = ui;
+        false
     }
 
     pub(super) fn begin_press_hold(
@@ -578,7 +846,7 @@ impl Editor {
     }
 
     /// May a pen held still open the menu? Only while nothing else is running and the stroke is a dot.
-    fn pen_hold_allowed(&self) -> bool {
+    pub(super) fn pen_hold_allowed(&self) -> bool {
         let slop = (TAP_SLOP * 1.5 / self.zoom.max(0.01)) as f64;
         let still = self.live.as_ref().is_none_or(|p| {
             let (x0, y0) = (
@@ -672,7 +940,12 @@ impl Editor {
         self.cancel_canvas_input();
         let hit = self
             .query_scene()
-            .touch_object_for_context(x as f64, y as f64, 8.0 / zoom as f64)
+            .touch_object_for_context_min(
+                x as f64,
+                y as f64,
+                8.0 / zoom as f64,
+                super::object_touch::MIN_TARGET / zoom as f64,
+            )
             .map(str::to_owned);
         match hit {
             Some(id) => {
@@ -886,6 +1159,14 @@ impl Editor {
                     Rect::from_center_size(at + vec2(0.0, -6.0), galley.size() + vec2(12.0, 6.0));
                 painter.rect_filled(pill, CornerRadius::same(9), th.acc);
                 painter.galley(pill.min + vec2(6.0, 3.0), galley, th.onacc);
+            } else if !previewing && let Some(centers) = self.part_buttons() {
+                let hover = ui.input(|i| i.pointer.hover_pos());
+                paint_part_buttons(
+                    painter,
+                    th,
+                    centers.map(|(x, y)| view.to_screen(x as f32, y as f32)),
+                    hover,
+                );
             } else if !previewing && let Some((hx, hy)) = self.rot_handle() {
                 let top = view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32);
                 let handle = view.to_screen(hx as f32, hy as f32);
@@ -1091,46 +1372,147 @@ pub(super) fn menu_toggle(
     label: &str,
     on: bool,
 ) -> egui::Response {
+    menu_toggle_ex(ui, icons, th, icon, label, on, None, 0.0)
+}
+
+/// [`menu_toggle`] for a switch that depends on another: `indent` moves it right, and `blocked` (the reason) greys it
+/// out so that it does not react and shows the reason as its tooltip.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn menu_toggle_ex(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    on: bool,
+    blocked: Option<&str>,
+    indent: f32,
+) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(
         vec2(
-            ui.available_width().max(row_width(ui, label, "") + 40.0),
+            ui.available_width()
+                .max(row_width(ui, label, "") + 40.0 + indent),
             34.0,
         ),
-        Sense::click(),
+        if blocked.is_some() {
+            Sense::hover()
+        } else {
+            Sense::click()
+        },
     );
-    if resp.hovered() {
+    if blocked.is_none() && resp.hovered() {
         ui.painter()
             .rect_filled(r, CornerRadius::same(8), th.hover());
     }
+    let fade = if blocked.is_some() { 0.4 } else { 1.0 };
     icons.paint(
         ui.painter(),
-        pos2(r.left() + 20.0, r.center().y),
+        pos2(r.left() + 20.0 + indent, r.center().y),
         18.0,
         icon,
-        th.ink,
+        th.ink.gamma_multiply(fade),
     );
     ui.painter().text(
-        pos2(r.left() + 40.0, r.center().y),
+        pos2(r.left() + 40.0 + indent, r.center().y),
         Align2::LEFT_CENTER,
         crate::i18n::tx(label),
         font(13.0, W::Medium),
-        th.ink,
+        th.ink.gamma_multiply(fade),
     );
     // Switch: track and knob, accent color when on.
     let track = Rect::from_center_size(pos2(r.right() - 26.0, r.center().y), vec2(30.0, 18.0));
     ui.painter().rect_filled(
         track,
         CornerRadius::same(9),
-        if on { th.acc } else { th.line2 },
+        if on { th.acc } else { th.line2 }.gamma_multiply(fade),
     );
     let knob = if on {
         track.right() - 9.0
     } else {
         track.left() + 9.0
     };
-    ui.painter()
-        .circle_filled(pos2(knob, track.center().y), 7.0, Color32::WHITE);
-    resp.on_hover_text(crate::i18n::tx(label))
+    ui.painter().circle_filled(
+        pos2(knob, track.center().y),
+        7.0,
+        Color32::WHITE.gamma_multiply(fade),
+    );
+    match blocked {
+        Some(why) => resp.on_hover_text(crate::i18n::tx(why)),
+        None => resp.on_hover_text(crate::i18n::tx(label)),
+    }
+}
+
+/// One row with a label and a few choices side by side (one of them is chosen). Returns the index clicked; with
+/// `blocked` (the reason) the row is greyed out and does not react.
+pub(super) fn menu_segments(
+    ui: &mut Ui,
+    th: &Theme,
+    label: &str,
+    options: &[&str],
+    chosen: usize,
+    blocked: Option<&str>,
+) -> Option<usize> {
+    let width = ui.available_width();
+    // Touch targets of 48 points on the tablet.
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        34.0
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let fade = if blocked.is_some() { 0.4 } else { 1.0 };
+    ui.painter().text(
+        pos2(r.left() + 10.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, W::Medium),
+        th.ink.gamma_multiply(fade),
+    );
+    let n = options.len().max(1) as f32;
+    let seg_w = 54.0;
+    let left = r.right() - 6.0 - seg_w * n;
+    let mut clicked = None;
+    for (i, option) in options.iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(left + seg_w * i as f32, r.top() + 4.0),
+            vec2(seg_w, height - 8.0),
+        );
+        let hit = ui.interact(
+            cell,
+            ui.scope_id().with(("segments", label, i)),
+            if blocked.is_some() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        let on = i == chosen;
+        if on {
+            ui.painter()
+                .rect_filled(cell, CornerRadius::same(7), th.acc.gamma_multiply(fade));
+        } else if blocked.is_none() && hit.hovered() {
+            ui.painter()
+                .rect_filled(cell, CornerRadius::same(7), th.hover());
+        }
+        ui.painter().text(
+            cell.center(),
+            Align2::CENTER_CENTER,
+            crate::i18n::tx(option),
+            font(12.0, if on { W::Semi } else { W::Medium }),
+            if on {
+                Color32::WHITE.gamma_multiply(fade)
+            } else {
+                th.ink.gamma_multiply(fade)
+            },
+        );
+        if hit.clicked() {
+            clicked = Some(i);
+        }
+    }
+    if let Some(why) = blocked {
+        resp.on_hover_text(crate::i18n::tx(why));
+    }
+    clicked
 }
 
 /// Row of one choice in a group (mode, option): a check mark in the icon column when chosen, the label in the
@@ -1325,20 +1707,21 @@ mod tests {
         let mut ed = images();
         ed.sel = vec!["a".into(), "b".into()];
         let ctx = egui::Context::default();
-        // Drag the bottom right corner of the selection (including the 6 point margin) outward.
+        // Drag the bottom right corner of the selection (including the 6 point margin) outward: the opposite corner
+        // is the selection's own top left corner (100, 100), so doubling the distance from it gives 312, 612.
         let corner = pos2(206.0, 356.0);
         frame_with(&mut ed, &ctx, vec![], vec![mouse(Phase::Down, corner)]);
         frame_with(
             &mut ed,
             &ctx,
             vec![],
-            vec![mouse(Phase::Move, pos2(318.0, 618.0))],
+            vec![mouse(Phase::Move, pos2(312.0, 612.0))],
         );
         frame_with(
             &mut ed,
             &ctx,
             vec![],
-            vec![mouse(Phase::Up, pos2(318.0, 618.0))],
+            vec![mouse(Phase::Up, pos2(312.0, 612.0))],
         );
         let Element::Image(a) = &ed.elements()[0] else {
             panic!()
@@ -1346,11 +1729,71 @@ mod tests {
         assert!((a.w - 200.0).abs() < 2.0, "{}", a.w);
         assert_eq!(
             (a.x, a.y),
-            (94.0 + (100.0 - 94.0) * 2.0, 94.0 + (100.0 - 94.0) * 2.0)
+            (100.0, 100.0),
+            "the opposite corner stays where it is"
         );
         assert!(!ed.undo.is_empty());
     }
 
+    #[test]
+    fn dragging_a_corner_handle_keeps_the_opposite_corner_and_snaps_the_dragged_one_to_the_grid() {
+        // A "component": a rectangle with its top-left corner on the grid (step 20), 2 points thick.
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"p":[100,100,160,180]},
+                {"t":"f","id":"s","k":"LINE","pen":"BALLPOINT","c":0,"w":2,"p":[160,140,180,140]}
+            ]),
+            Tool::Pen("FOUNTAIN"),
+        );
+        ed.stylus_only = true;
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.snap_enabled = true;
+        ed.snap_resize = true;
+        ed.snap_grid = 20.0;
+        ed.sel = vec!["r".into(), "s".into()];
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let b = ed.sel_frame().unwrap();
+        assert!(ed.start_sel_scale(Source::Stift, b.r as f32, b.b as f32));
+        // Drag the bottom-right handle to about twice the size; the snap radius is a few points.
+        assert!(ed.finish_sel_scale(
+            (b.l + (b.r - b.l) * 2.0 + 3.0) as f32,
+            (b.t + (b.b - b.t) * 2.0 + 3.0) as f32
+        ));
+        let Element::Shape(r) = &ed.elements()[0] else {
+            panic!()
+        };
+        let grid = |v: f64| ((v / 20.0).round() * 20.0 - v).abs() < 0.2;
+        // The fixed corner is exactly where it was.
+        assert!(
+            (r.p[0] - 100.0).abs() < 0.01 && (r.p[1] - 100.0).abs() < 0.01,
+            "{:?}",
+            r.p
+        );
+        // The dragged corner lies on a grid line in at least one direction.
+        assert!(grid(r.p[2]) || grid(r.p[3]), "{:?}", r.p);
+        // With the switch off nothing snaps and the corner is still fixed.
+        ed.do_undo();
+        ed.sel = vec!["r".into(), "s".into()];
+        ed.snap_resize = false;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let b = ed.sel_frame().unwrap();
+        assert!(ed.start_sel_scale(Source::Stift, b.r as f32, b.b as f32));
+        assert!(ed.finish_sel_scale(
+            (b.l + (b.r - b.l) * 2.0 + 3.0) as f32,
+            (b.t + (b.b - b.t) * 2.0 + 3.0) as f32
+        ));
+        let Element::Shape(r) = &ed.elements()[0] else {
+            panic!()
+        };
+        assert!(
+            (r.p[0] - 100.0).abs() < 0.01 && (r.p[1] - 100.0).abs() < 0.01,
+            "{:?}",
+            r.p
+        );
+        assert!(!(grid(r.p[2]) && grid(r.p[3])), "{:?}", r.p);
+    }
     #[test]
     fn a_side_handle_stretches_the_selection_in_one_direction() {
         let mut ed = images();
@@ -1363,7 +1806,8 @@ mod tests {
             panic!()
         };
         assert!(ed.start_sel_scale(Source::Stift, b.r as f32, my as f32));
-        assert!(ed.finish_sel_scale((b.l + (b.r - b.l) * 0.5) as f32, my as f32));
+        let left = ed.sel_bounds().unwrap().l;
+        assert!(ed.finish_sel_scale((left + (b.r - left) * 0.5) as f32, my as f32));
         let Element::Image(after) = ed.elements()[0].clone() else {
             panic!()
         };
@@ -1372,7 +1816,8 @@ mod tests {
         // Bottom side: only the height.
         let b = ed.sel_frame().unwrap();
         assert!(ed.start_sel_scale(Source::Stift, b.center().0 as f32, b.b as f32));
-        assert!(ed.finish_sel_scale(mx as f32, (b.t + (b.b - b.t) * 1.5) as f32));
+        let top = ed.sel_bounds().unwrap().t;
+        assert!(ed.finish_sel_scale(mx as f32, (top + (b.b - top) * 1.5) as f32));
         let Element::Image(tall) = &ed.elements()[0] else {
             panic!()
         };
@@ -1415,6 +1860,62 @@ mod tests {
         ed.secondary_click(pos2(150.0, 150.0), 150.0, 150.0, 1.0);
         assert!(ed.object_context.is_some());
         assert_eq!(ed.sel, ["a"]);
+    }
+
+    /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring
+    /// instead of the free rotation handle.
+    #[test]
+    fn a_selected_component_has_turn_and_mirror_buttons_instead_of_the_rotation_handle() {
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[100,200,0.5,300,200,0.5],"part":"c1"},
+                {"t":"s","id":"b","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[200,150,0.5,200,250,0.5],"part":"c1"},
+                {"t":"s","id":"free","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[400,200,0.5,500,200,0.5]}
+            ]),
+            Tool::Lasso,
+        );
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.sel = vec!["free".into()];
+        assert!(ed.part_buttons().is_none() && ed.rot_handle().is_some());
+        ed.sel = vec!["a".into(), "b".into()];
+        assert!(ed.rot_handle().is_none(), "no free rotation for components");
+        let stroke = |ed: &Editor, id: &str| -> Vec<f64> {
+            ed.elements()
+                .iter()
+                .find_map(|e| match e {
+                    Element::Stroke(s) if s.id == id => Some(s.p.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let press = |ed: &mut Editor, index: usize| {
+            let (x, y) = ed.part_buttons().unwrap()[index];
+            assert!(ed.start_part_button(x as f32, y as f32));
+            assert!(ed.move_part_button());
+            assert!(ed.finish_part_button(x as f32, y as f32));
+        };
+        // Right arrow: a quarter turn clockwise about the middle (200, 200).
+        press(&mut ed, 2);
+        let a = stroke(&ed, "a");
+        assert!((a[0] - 200.0).abs() < 1e-6 && (a[1] - 100.0).abs() < 1e-6);
+        assert_eq!(ed.undo.len(), 1, "one undo step");
+        // Left arrow: back again.
+        press(&mut ed, 0);
+        let a = stroke(&ed, "a");
+        assert!((a[0] - 100.0).abs() < 1e-6 && (a[1] - 200.0).abs() < 1e-6);
+        assert_eq!(ed.undo.len(), 2);
+        // Mirror in the middle: left and right swap.
+        press(&mut ed, 1);
+        let a = stroke(&ed, "a");
+        assert!((a[0] - 300.0).abs() < 1e-6 && (a[3] - 100.0).abs() < 1e-6);
+        // Beside the buttons nothing happens.
+        let (x, y) = ed.part_buttons().unwrap()[2];
+        assert!(!ed.start_part_button(x as f32 + 60.0, y as f32));
+        // Lifting somewhere else does nothing.
+        assert!(ed.start_part_button(x as f32, y as f32));
+        assert!(ed.finish_part_button(x as f32 + 60.0, y as f32));
+        assert_eq!(ed.undo.len(), 3);
     }
 
     #[test]

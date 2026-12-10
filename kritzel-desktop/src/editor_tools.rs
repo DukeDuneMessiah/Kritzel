@@ -20,6 +20,8 @@ pub(super) enum ShapeChoice {
     Triangle,
     Diamond,
     Star,
+    /// Sine wave of two periods across the dragged frame (`shapes::shape_from_drag`, stored as a curve).
+    Sine,
     /// Math shape from `kritzel_core::geom::MATH_KINDS` (root, sum, integral …).
     Math(&'static str),
 }
@@ -37,6 +39,7 @@ impl ShapeChoice {
             Self::Triangle => "TRIANGLE",
             Self::Diamond => "DIAMOND",
             Self::Star => "STAR",
+            Self::Sine => "SINE",
             Self::Math(kind) => kind,
         }
     }
@@ -44,6 +47,13 @@ impl ShapeChoice {
     /// Math shapes with German names, in the core's order.
     pub(super) fn math() -> impl Iterator<Item = (Self, &'static str)> {
         kritzel_core::geom::MATH_KINDS
+            .iter()
+            .map(|(kind, name)| (Self::Math(kind), *name))
+    }
+
+    /// Quick note-taking symbols (check, cross, bullet, important, question, arrow bullet).
+    pub(super) fn symbols() -> impl Iterator<Item = (Self, &'static str)> {
+        kritzel_core::geom::SYMBOL_KINDS
             .iter()
             .map(|(kind, name)| (Self::Math(kind), *name))
     }
@@ -78,7 +88,18 @@ impl ShapeChoice {
             "Ellipse" => "Ellipse",
             "Triangle" => "Dreieck",
             "Diamond" => "Raute",
+            "Sine" => "Sinus",
             _ => "Stern",
+        }
+    }
+
+    /// Name for menus; a sine also tells its number of repetitions (choosing it again changes it).
+    pub(super) fn shown(self, label: &str, periods: u32) -> String {
+        let name = crate::i18n::tx(Self::name(label));
+        if self == Self::Sine {
+            format!("{name} · {periods}×")
+        } else {
+            name
         }
     }
 
@@ -93,11 +114,12 @@ impl ShapeChoice {
             pen: "BALLPOINT",
             color: ink,
             width: 1.8,
+            periods: kritzel_core::shapes::SINE_PERIODS,
         }
         .element(String::new())
     }
 
-    pub(super) const ALL: [(Self, &'static str); 10] = [
+    pub(super) const ALL: [(Self, &'static str); 11] = [
         (Self::Line, "Line"),
         (Self::Arrow, "Arrow"),
         (Self::DoubleArrow, "Double_arrow"),
@@ -108,6 +130,7 @@ impl ShapeChoice {
         (Self::Triangle, "Triangle"),
         (Self::Diamond, "Diamond"),
         (Self::Star, "Star"),
+        (Self::Sine, "Sine"),
     ];
 }
 
@@ -122,6 +145,8 @@ pub(super) struct ShapeDraft {
     pen: &'static str,
     color: i64,
     width: f64,
+    /// Repetitions of a sine.
+    periods: u32,
 }
 
 impl ShapeDraft {
@@ -157,7 +182,7 @@ impl ShapeDraft {
             Some(c) => ((c[0], c[1]), (c[2], c[3])),
             None => (self.start, self.end),
         };
-        shape_from_drag(
+        let mut element = shape_from_drag(
             self.choice.kind(),
             start,
             end,
@@ -165,11 +190,244 @@ impl ShapeDraft {
             self.pen,
             self.color,
             self.width,
-        )
+        );
+        if self.choice == ShapeChoice::Sine
+            && let Some(Element::Shape(shape)) = &mut element
+        {
+            kritzel_core::shapes::set_sine_periods(shape, self.periods);
+        }
+        element
+    }
+}
+
+/// Countdown / Pomodoro focus timer shown as an unobtrusive pill on the canvas (GitHub #2(14)).
+/// Repaints at most once per second while running; zero cost when inactive or paused.
+#[derive(Clone, Debug)]
+pub(super) struct FocusTimer {
+    pub(super) label: &'static str,
+    pub(super) remaining_secs: u64,
+    pub(super) running: bool,
+    pub(super) last_tick: web_time::Instant,
+}
+
+impl FocusTimer {
+    pub(super) fn start(label: &'static str, minutes: u64) -> Self {
+        Self {
+            label,
+            remaining_secs: minutes.saturating_mul(60),
+            running: true,
+            last_tick: web_time::Instant::now(),
+        }
+    }
+
+    pub(super) fn formatted(&self) -> String {
+        let mins = self.remaining_secs / 60;
+        let secs = self.remaining_secs % 60;
+        format!("{mins:02}:{secs:02}")
+    }
+
+    /// Advances the timer by whole elapsed seconds. Returns `true` when it reaches 00:00.
+    pub(super) fn tick_at(&mut self, now: web_time::Instant) -> bool {
+        if !self.running {
+            self.last_tick = now;
+            return false;
+        }
+        let elapsed = now.saturating_duration_since(self.last_tick).as_secs();
+        if elapsed > 0 {
+            self.remaining_secs = self.remaining_secs.saturating_sub(elapsed);
+            self.last_tick += std::time::Duration::from_secs(elapsed);
+        }
+        if self.remaining_secs == 0 {
+            self.running = false;
+            return true;
+        }
+        false
     }
 }
 
 impl Editor {
+    pub(super) fn start_focus_timer(&mut self, label: &'static str, minutes: u64) {
+        self.focus_timer = Some(FocusTimer::start(label, minutes));
+    }
+
+    /// Reusable preset & control menu for the focus timer (Ribbon › Lernen and timer pill menu).
+    pub(super) fn focus_timer_menu(&mut self, ui: &mut egui::Ui) {
+        let presets: &[(&'static str, &'static str, u64)] = &[
+            ("Fokus", "Fokus (25 Min)", 25),
+            ("Kurz-Fokus", "Kurz-Fokus (15 Min)", 15),
+            ("Langer Fokus", "Langer Fokus (45 Min)", 45),
+            ("Pause", "Pause (5 Min)", 5),
+        ];
+        for &(short, title, mins) in presets {
+            if ui.button(crate::i18n::tx(title)).clicked() {
+                self.start_focus_timer(short, mins);
+                ui.close();
+            }
+        }
+        if let Some(timer) = &mut self.focus_timer {
+            ui.separator();
+            let toggle_label = if timer.running { "Pausieren" } else { "Weiter" };
+            if ui.button(crate::i18n::t(toggle_label)).clicked() {
+                timer.running = !timer.running;
+                timer.last_tick = web_time::Instant::now();
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("+5 Minuten")).clicked() {
+                timer.remaining_secs = timer.remaining_secs.saturating_add(300);
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("Timer stoppen")).clicked() {
+                self.focus_timer = None;
+                ui.close();
+            }
+        }
+    }
+
+    /// Compact floating timer pill at top-right of canvas while a focus timer is active.
+    pub(super) fn show_focus_timer(&mut self, ui: &mut egui::Ui, rect: egui::Rect, th: &Theme) {
+        let finished_label = if let Some(timer) = &mut self.focus_timer {
+            let now = web_time::Instant::now();
+            if timer.tick_at(now) {
+                Some(timer.label)
+            } else {
+                if timer.running {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                None
+            }
+        } else {
+            return;
+        };
+        if let Some(label) = finished_label {
+            self.focus_timer = None;
+            let msg = if label == "Pause" {
+                crate::i18n::t("Pause vorbei — weiter geht's!").to_owned()
+            } else {
+                crate::i18n::t("Fokus-Timer abgelaufen — Zeit für eine kurze Pause!").to_owned()
+            };
+            self.pending_toast = Some(msg);
+            return;
+        }
+        let Some(timer) = self.focus_timer.as_ref() else {
+            return;
+        };
+        let text = timer.formatted();
+        let running = timer.running;
+        let label = timer.label;
+        let h = if cfg!(target_os = "android") {
+            44.0
+        } else {
+            30.0
+        };
+        let w = if cfg!(target_os = "android") {
+            164.0
+        } else {
+            136.0
+        };
+        let pos = egui::pos2(
+            (rect.right() - w - 14.0).max(rect.left() + 8.0),
+            rect.top() + 12.0,
+        );
+        let mut toggle = false;
+        let mut stop = false;
+        egui::Area::new(ui.scope_id().with("focus_timer_pill"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                let (pill_r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(pill_r, h / 2.0, th.surface.gamma_multiply(0.95));
+                p.rect_stroke(
+                    pill_r,
+                    h / 2.0,
+                    egui::Stroke::new(1.0, if running { th.acc } else { th.line2 }),
+                    egui::StrokeKind::Inside,
+                );
+                let cy = pill_r.center().y;
+                p.circle_filled(
+                    egui::pos2(pill_r.left() + 14.0, cy),
+                    4.0,
+                    if running { th.acc } else { th.muted },
+                );
+                p.text(
+                    egui::pos2(pill_r.left() + 26.0, cy),
+                    egui::Align2::LEFT_CENTER,
+                    &text,
+                    crate::theme::font(14.0, crate::theme::W::Semi),
+                    th.ink,
+                );
+                let stop_r = egui::Rect::from_center_size(
+                    egui::pos2(pill_r.right() - h / 2.0, cy),
+                    vec2(h - 6.0, h - 6.0),
+                );
+                let stop_resp = ui
+                    .interact(
+                        stop_r,
+                        ui.scope_id().with("focus_timer_stop"),
+                        Sense::click(),
+                    )
+                    .on_hover_text(crate::i18n::t("Timer stoppen"));
+                if stop_resp.hovered() {
+                    p.circle_filled(stop_r.center(), (h - 8.0) / 2.0, th.hover());
+                }
+                let sc = stop_r.center();
+                let s = 4.0;
+                let st = egui::Stroke::new(1.4, th.muted);
+                p.line_segment(
+                    [
+                        egui::pos2(sc.x - s, sc.y - s),
+                        egui::pos2(sc.x + s, sc.y + s),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(sc.x - s, sc.y + s),
+                        egui::pos2(sc.x + s, sc.y - s),
+                    ],
+                    st,
+                );
+                let tip = if running {
+                    format!(
+                        "{} · {}",
+                        crate::i18n::tx(label),
+                        crate::i18n::t("Klicken zum Pausieren")
+                    )
+                } else {
+                    format!(
+                        "{} · {}",
+                        crate::i18n::tx(label),
+                        crate::i18n::t("Pausiert — klicken zum Fortsetzen")
+                    )
+                };
+                if stop_resp.clicked() {
+                    stop = true;
+                } else if resp.on_hover_text(tip).clicked() {
+                    toggle = true;
+                }
+            });
+        if stop {
+            self.focus_timer = None;
+        } else if toggle && let Some(timer) = &mut self.focus_timer {
+            timer.running = !timer.running;
+            timer.last_tick = web_time::Instant::now();
+        }
+    }
+}
+
+impl Editor {
+    /// Choosing the sine again while it is already the shape tool gives the next sine one more repetition (back to 1
+    /// after the most). Call before the choice is stored.
+    pub(super) fn cycle_sine_again(&mut self, choice: ShapeChoice) {
+        if choice == ShapeChoice::Sine
+            && self.shape_choice == ShapeChoice::Sine
+            && self.tool == Tool::Shape
+        {
+            self.sine_periods = self.sine_periods % kritzel_core::shapes::SINE_MAX_PERIODS + 1;
+        }
+    }
+
     pub(super) fn select_tool(&mut self, tool: Tool) {
         self.cancel_object_touch();
         self.finish_pending_dot();
@@ -203,30 +461,74 @@ impl Editor {
         self.sel_bar = None;
     }
 
+    /// Toggles a non-pen tool (such as Laser or Shape): tapping it while active returns to the previous tool/pen.
+    pub(super) fn toggle_tool(&mut self, tool: Tool) {
+        if self.tool == tool {
+            let back = if self.previous_tool != tool {
+                self.previous_tool
+            } else {
+                Tool::Pen(self.shape_pen)
+            };
+            self.select_tool(back);
+        } else {
+            self.select_tool(tool);
+        }
+    }
+
+    /// True while any egui popup (including `open_bool` popups that do not register in egui's popup memory) is open.
+    /// Prevents touch-scrolling inside pen customization or shape menus from panning the canvas behind them.
+    pub(super) fn has_open_popup(&self, ctx: &egui::Context) -> bool {
+        egui::Popup::is_any_open(ctx)
+            || self.ribbon_state.props_open()
+            || self.shape_menu
+            || self.extra_pen_menu
+            || self.endless_menu_open
+            || self.media.menu
+            || self.pen_palette_menu
+            || self.pen_mixer.is_some()
+    }
+
     /// Snap radius in page points for `base` screen points (per setting `snapRadius`); 0 if snapping is off.
     pub(super) fn snap_radius_at(&self, base: f64) -> f64 {
-        if !self.snap_enabled {
+        // Schematic mode connects wires on its own: it needs the radius, but not the magnet.
+        if !self.snap_enabled && !self.schematic_mode {
             return 0.0;
         }
         base * self.snap_radius.clamp(4.0, 40.0) / 16.0 / self.zoom.max(0.01) as f64
     }
 
-    /// Snapping scene with the grid from the settings, matched to the paper of the current page if chosen so.
+    /// Snapping scene with the grid from the settings, matched to the paper of the current page if chosen so. The
+    /// parts of the magnet decide what is in it: with the magnet off only the connections of schematic mode remain,
+    /// without a grid and without the angle lock.
     pub(super) fn with_snap_grid(
         &self,
         scene: kritzel_core::snap::Scene,
     ) -> kritzel_core::snap::Scene {
-        let paper = (self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER)
+        let magnet = self.snap_enabled;
+        let paper = (magnet && self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER)
             .then(|| self.paper_lattice())
             .flatten();
         scene
-            .with_setting(self.snap_grid, paper)
+            .with_setting(if magnet { self.snap_grid } else { 0.0 }, paper)
             .with_line_grid(self.snap_line_grid)
+            .with_angles(self.snap_angle_on())
+            .with_targets(self.snap_objects_on(), self.schematic_mode)
+            .with_guides(kritzel_core::snap::Guides::from_setting(self.snap_guides))
     }
 
-    /// Is "Raster auf Linien" in effect (needs the magnet and a grid)?
-    pub(super) fn line_grid_on(&self) -> bool {
-        self.snap_enabled && self.snap_line_grid && self.snap_grid != 0.0
+    /// The angle lock (0°/45°/90°, 15° for the ruler) is in effect: magnet and "Winkel" on.
+    pub(super) fn snap_angle_on(&self) -> bool {
+        self.snap_enabled && self.snap_angle
+    }
+
+    /// Snapping to other objects (points, edges, guide lines) is in effect: magnet and "Objekte" on.
+    pub(super) fn snap_objects_on(&self) -> bool {
+        self.snap_enabled && self.snap_objects
+    }
+
+    /// Snapping to a grid is in effect: magnet on and a grid chosen.
+    pub(super) fn snap_grid_on(&self) -> bool {
+        self.snap_enabled && self.snap_grid != 0.0
     }
 
     fn paper_lattice(&self) -> Option<(f64, [f64; 2])> {
@@ -267,6 +569,7 @@ impl Editor {
             pen: self.pen_name(),
             color: self.color() as i32 as i64,
             width: self.width() * self.page_scale(),
+            periods: self.sine_periods,
         });
     }
 
@@ -316,6 +619,12 @@ impl Editor {
         {
             shape.d = Some(self.pen_dash);
         }
+        if self.hl()
+            && self.marker_merge
+            && let Element::Shape(shape) = element
+        {
+            kritzel_core::marker::set_merge(&mut shape.extra, true);
+        }
     }
 
     pub(super) fn finish_shape(&mut self, x: f64, y: f64) {
@@ -342,6 +651,7 @@ impl Editor {
 
     pub(super) fn shape_popup(&mut self, response: &egui::Response, th: &Theme) {
         let mut chosen = None;
+        let mut return_to_pen = false;
         // Its own id: the header button also has a right-click menu, which would otherwise share the popup id of the
         // button. Only a click outside closes it (user report 2026-11-30: the menu vanished under the mouse).
         egui::Popup::from_response(response)
@@ -364,78 +674,41 @@ impl Editor {
             .show(|ui| {
                 ui.set_min_width(160.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                // Goodnotes style: the basic shapes are in the tool row, its ∑ shows only the math signs.
-                let basic = !self.goodnotes;
-                if basic {
-                    for (choice, label) in ShapeChoice::ALL {
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(160.0, 48.0), Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(rect, 4.0, th.accc);
-                        }
-                        let draft = ShapeDraft {
-                            choice,
-                            start: (4.0, 8.0),
-                            end: (28.0, 28.0),
-                            pen: "BALLPOINT",
-                            color: i32::from_be_bytes([
-                                th.ink.a(),
-                                th.ink.r(),
-                                th.ink.g(),
-                                th.ink.b(),
-                            ]) as i64,
-                            width: 1.8,
-                            snapped: None,
-                            path: vec![],
-                        };
-                        if let Some(element) = draft.element(String::new()) {
-                            let origin = rect.min;
-                            ui.painter().add(render::element(
-                                &element,
-                                1.0,
-                                &|x, y| origin + vec2(x, y),
-                                ui.painter(),
-                                &self.textures,
-                            ));
-                        }
-                        ui.painter().text(
-                            rect.left_center() + vec2(40.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            crate::i18n::tx(ShapeChoice::name(label)),
-                            crate::theme::font(15.0, crate::theme::W::Medium),
-                            th.ink,
-                        );
-                        if resp
-                            .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)))
-                            .clicked()
-                        {
-                            chosen = Some(choice);
-                            ui.close();
-                        }
-                    }
-                }
-                // Math shapes as a tile grid: drag a frame, the sign fills it.
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(crate::i18n::t("Mathe"))
-                        .font(crate::theme::font(12.5, crate::theme::W::Semi))
-                        .color(th.muted),
-                );
-                ui.add_space(2.0);
-                let math: Vec<_> = ShapeChoice::math().collect();
-                for row in math.chunks(3) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for &(choice, label) in row {
+                let max_h = (ui.ctx().content_rect().height() - 100.0).max(220.0);
+                let row_h = if cfg!(target_os = "android") {
+                    48.0
+                } else {
+                    34.0
+                };
+                let tile_h = if cfg!(target_os = "android") {
+                    46.0
+                } else {
+                    36.0
+                };
+                let mut body = |ui: &mut egui::Ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    // Goodnotes style: the basic shapes are in the tool row, its ∑ shows only the math signs.
+                    let basic = !self.goodnotes;
+                    if basic {
+                        for (choice, label) in ShapeChoice::ALL {
                             let (rect, resp) =
-                                ui.allocate_exact_size(vec2(50.0, 46.0), Sense::click());
-                            if resp.hovered() || self.shape_choice == choice {
-                                ui.painter().rect_filled(rect, 6.0, th.accc);
+                                ui.allocate_exact_size(vec2(160.0, row_h), Sense::click());
+                            let selected = self.tool == Tool::Shape && self.shape_choice == choice;
+                            if selected || resp.hovered() {
+                                ui.painter().rect_filled(rect, 4.0, th.accc);
+                            }
+                            if selected {
+                                ui.painter().rect_stroke(
+                                    rect.shrink(0.5),
+                                    4.0,
+                                    egui::Stroke::new(1.5, th.acc),
+                                    egui::StrokeKind::Inside,
+                                );
                             }
                             let draft = ShapeDraft {
                                 choice,
-                                start: (14.0, 9.0),
-                                end: (36.0, 37.0),
+                                start: (4.0, 8.0),
+                                end: (28.0, 28.0),
                                 pen: "BALLPOINT",
                                 color: i32::from_be_bytes([
                                     th.ink.a(),
@@ -444,6 +717,7 @@ impl Editor {
                                     th.ink.b(),
                                 ]) as i64,
                                 width: 1.8,
+                                periods: kritzel_core::shapes::SINE_PERIODS,
                                 snapped: None,
                                 path: vec![],
                             };
@@ -457,15 +731,181 @@ impl Editor {
                                     &self.textures,
                                 ));
                             }
-                            if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                            ui.painter().text(
+                                rect.left_center() + vec2(40.0, 0.0),
+                                egui::Align2::LEFT_CENTER,
+                                choice.shown(label, self.sine_periods),
+                                crate::theme::font(15.0, crate::theme::W::Medium),
+                                th.ink,
+                            );
+                            if resp
+                                .on_hover_text(choice.shown(label, self.sine_periods))
+                                .clicked()
+                            {
                                 chosen = Some(choice);
                                 ui.close();
                             }
                         }
-                    });
+                    }
+                    // Quick note-taking symbols (check, cross, bullet, important, question, arrow).
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Symbole"))
+                            .font(crate::theme::font(12.5, crate::theme::W::Semi))
+                            .color(th.muted),
+                    );
+                    ui.add_space(2.0);
+                    let syms: Vec<_> = ShapeChoice::symbols().collect();
+                    for row in syms.chunks(3) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for &(choice, label) in row {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(vec2(50.0, tile_h), Sense::click());
+                                let selected =
+                                    self.tool == Tool::Shape && self.shape_choice == choice;
+                                if resp.hovered() || selected {
+                                    ui.painter().rect_filled(rect, 6.0, th.accc);
+                                }
+                                if selected {
+                                    ui.painter().rect_stroke(
+                                        rect.shrink(0.5),
+                                        6.0,
+                                        egui::Stroke::new(1.5, th.acc),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let draft = ShapeDraft {
+                                    choice,
+                                    start: (14.0, 10.0),
+                                    end: (36.0, 36.0),
+                                    pen: "BALLPOINT",
+                                    color: i32::from_be_bytes([
+                                        th.ink.a(),
+                                        th.ink.r(),
+                                        th.ink.g(),
+                                        th.ink.b(),
+                                    ]) as i64,
+                                    width: 2.0,
+                                    periods: kritzel_core::shapes::SINE_PERIODS,
+                                    snapped: None,
+                                    path: vec![],
+                                };
+                                if let Some(element) = draft.element(String::new()) {
+                                    let origin = rect.min;
+                                    ui.painter().add(render::element(
+                                        &element,
+                                        1.0,
+                                        &|x, y| origin + vec2(x, y),
+                                        ui.painter(),
+                                        &self.textures,
+                                    ));
+                                }
+                                if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                                    chosen = Some(choice);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                    // Math shapes as a tile grid: drag a frame, the sign fills it.
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Mathe"))
+                            .font(crate::theme::font(12.5, crate::theme::W::Semi))
+                            .color(th.muted),
+                    );
+                    ui.add_space(2.0);
+                    let math: Vec<_> = ShapeChoice::math().collect();
+                    for row in math.chunks(3) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for &(choice, label) in row {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(vec2(50.0, tile_h), Sense::click());
+                                let selected =
+                                    self.tool == Tool::Shape && self.shape_choice == choice;
+                                if resp.hovered() || selected {
+                                    ui.painter().rect_filled(rect, 6.0, th.accc);
+                                }
+                                if selected {
+                                    ui.painter().rect_stroke(
+                                        rect.shrink(0.5),
+                                        6.0,
+                                        egui::Stroke::new(1.5, th.acc),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let draft = ShapeDraft {
+                                    choice,
+                                    start: (14.0, 9.0),
+                                    end: (36.0, 37.0),
+                                    pen: "BALLPOINT",
+                                    color: i32::from_be_bytes([
+                                        th.ink.a(),
+                                        th.ink.r(),
+                                        th.ink.g(),
+                                        th.ink.b(),
+                                    ]) as i64,
+                                    width: 1.8,
+                                    periods: kritzel_core::shapes::SINE_PERIODS,
+                                    snapped: None,
+                                    path: vec![],
+                                };
+                                if let Some(element) = draft.element(String::new()) {
+                                    let origin = rect.min;
+                                    ui.painter().add(render::element(
+                                        &element,
+                                        1.0,
+                                        &|x, y| origin + vec2(x, y),
+                                        ui.painter(),
+                                        &self.textures,
+                                    ));
+                                }
+                                if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                                    chosen = Some(choice);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                };
+                if cfg!(target_os = "android") || max_h < 680.0 {
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .show(ui, body);
+                } else {
+                    body(ui);
+                }
+                if self.tool == Tool::Shape {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    let back_h = if cfg!(target_os = "android") {
+                        48.0
+                    } else {
+                        34.0
+                    };
+                    let (rect, resp) = ui.allocate_exact_size(vec2(160.0, back_h), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, th.hover());
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        crate::i18n::t("Zurück zum Stift"),
+                        crate::theme::font(13.5, crate::theme::W::Medium),
+                        th.acc,
+                    );
+                    if resp.clicked() {
+                        return_to_pen = true;
+                        ui.close();
+                    }
                 }
             });
-        if let Some(choice) = chosen {
+        if return_to_pen {
+            self.toggle_tool(Tool::Shape);
+        } else if let Some(choice) = chosen {
+            self.cycle_sine_again(choice);
             self.shape_choice = choice;
         }
     }
@@ -563,6 +1003,150 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/pfeile");
         std::fs::create_dir_all(&dir).unwrap();
         crate::host::save_notebook(&ed.file, &dir.join("Beispiel Pfeile.kritzel")).unwrap();
+    }
+
+    /// Example `claude/beispiele/sinus/`: `cargo test -p kritzel-desktop --lib example_notebook_sine -- --ignored`.
+    #[test]
+    #[ignore]
+    fn example_notebook_sine() {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-sinus", "title": "Beispiel Sinus", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let note = |id: &str, text: &str, y: f64| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t":"x","id":id,"text":text,"x":40,"y":y,"size":13,"c":-9079435
+            }))
+            .unwrap()
+        };
+        ed.elements_mut().push(note(
+            "t1",
+            "Sinus: Formen › Sinus, einen Rahmen aufziehen. Sinus nochmal antippen: Wiederholungen der nächsten Kurve; markiert: Mehr › Sinus-Wiederholungen. Griffpunkte, Drehen und Strichart wie bei jeder Linie.",
+            40.0,
+        ));
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Sine;
+        // A wide and flat one, a tall one and a small one, with different numbers of repetitions.
+        for ((a, b), periods) in [
+            (((60.0, 120.0), (520.0, 220.0)), 2),
+            (((60.0, 300.0), (260.0, 520.0)), 1),
+            (((340.0, 380.0), (540.0, 440.0)), 5),
+        ] {
+            ed.sine_periods = periods;
+            ed.begin_shape(a.0, a.1);
+            ed.update_shape(b.0, b.1);
+            ed.finish_shape(b.0, b.1);
+        }
+        let waves = ed
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Shape(s) if s.k == "CURVE"))
+            .count();
+        assert_eq!(waves, 3);
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/sinus");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Sinus.kritzel")).unwrap();
+    }
+
+    /// Example notebook for the pixel eraser on shapes: gaps in a rectangle, a filled triangle and a turned rectangle,
+    /// all still shapes.
+    #[test]
+    #[ignore]
+    fn example_notebook_shape_gaps() {
+        use kritzel_core::eraser::{EraserMode, EraserSession};
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-luecken", "title": "Beispiel Luecken in Formen", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let shape = |kind: &str, id: &str, p: &[f64], f: Option<i64>| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t":"f","id":id,"k":kind,"pen":"BALLPOINT","c":-16777216,"w":2.5,"p":p,"f":f
+            }))
+            .unwrap()
+        };
+        ed.elements_mut().push(
+            serde_json::from_value(serde_json::json!({
+                "t":"x","id":"t1","x":40,"y":40,"size":13,"c":-9079435,
+                "text":"Pixelradierer auf Formen: die Kontur bekommt eine Lücke, die Form bleibt eine Form (Griffpunkte, Füllung, Drehen)."
+            }))
+            .unwrap(),
+        );
+        ed.elements_mut()
+            .push(shape("RECT", "r", &[60.0, 100.0, 260.0, 220.0], None));
+        ed.elements_mut().push(shape(
+            "POLY",
+            "tri",
+            &[400.0, 100.0, 500.0, 220.0, 300.0, 220.0],
+            Some(-5192482),
+        ));
+        ed.elements_mut().push(shape(
+            "ELLIPSE",
+            "e",
+            &[160.0, 360.0, 260.0, 360.0, 160.0, 420.0],
+            Some(-2039584),
+        ));
+        let page = kritzel_core::model::Page {
+            elements: ed.elements().to_vec(),
+            extra: Default::default(),
+        };
+        let mut session = EraserSession::new(page, EraserMode::Pixel, 7.0, "e".into()).unwrap();
+        for (x, y) in [
+            (160.0, 100.0),
+            (260.0, 160.0),
+            (400.0, 220.0),
+            (160.0, 300.0),
+            (260.0, 360.0),
+        ] {
+            session.sample(x, y).unwrap();
+            session.sample(x, y).unwrap();
+        }
+        *ed.elements_mut() = session.into_page().elements;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/formen-luecken");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Luecken in Formen.kritzel"))
+            .unwrap();
+    }
+
+    /// User request 2026-12-09: the repetitions of a sine are adjustable, for the next one and for a selected one.
+    #[test]
+    fn the_repetitions_of_a_sine_can_be_chosen_and_changed_afterwards() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        // The first choice selects the sine, choosing it again counts up (8 is followed by 1).
+        ed.cycle_sine_again(ShapeChoice::Sine);
+        assert_eq!(ed.sine_periods, 2);
+        ed.shape_choice = ShapeChoice::Sine;
+        ed.cycle_sine_again(ShapeChoice::Sine);
+        assert_eq!(ed.sine_periods, 3);
+        ed.sine_periods = 8;
+        ed.cycle_sine_again(ShapeChoice::Sine);
+        assert_eq!(ed.sine_periods, 1);
+        ed.sine_periods = 4;
+        ed.begin_shape(50.0, 50.0);
+        ed.update_shape(450.0, 150.0);
+        ed.finish_shape(450.0, 150.0);
+        let sine = |ed: &Editor| match ed.elements().last() {
+            Some(Element::Shape(s)) => s.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(kritzel_core::shapes::sine_periods(&sine(&ed)), Some(4));
+        // Selected: one more repetition per press, one undo step each.
+        ed.sel = vec![sine(&ed).id];
+        ed.next_sine_periods();
+        assert_eq!(kritzel_core::shapes::sine_periods(&sine(&ed)), Some(5));
+        let frame = |s: &kritzel_core::model::Shape| (s.p[0], s.p[s.p.len() - 2]);
+        assert_eq!(frame(&sine(&ed)), (50.0, 450.0));
+        ed.do_undo();
+        assert_eq!(kritzel_core::shapes::sine_periods(&sine(&ed)), Some(4));
     }
 
     #[test]
@@ -721,6 +1305,62 @@ mod tests {
     }
 
     #[test]
+    fn the_parts_of_the_magnet_only_count_while_the_magnet_is_on() {
+        let mut ed = editor();
+        (ed.snap_enabled, ed.snap_angle, ed.snap_objects) = (true, true, true);
+        ed.snap_grid = 0.0;
+        assert!(ed.snap_angle_on() && ed.snap_objects_on() && !ed.snap_grid_on());
+        ed.snap_angle = false;
+        assert!(!ed.snap_angle_on() && ed.snap_objects_on());
+        ed.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
+        assert!(ed.snap_grid_on());
+        // Magnet off: nothing is in effect, whatever the parts are set to.
+        ed.snap_enabled = false;
+        ed.snap_angle = true;
+        assert!(!ed.snap_angle_on() && !ed.snap_objects_on() && !ed.snap_grid_on());
+    }
+
+    #[test]
+    fn objects_off_keeps_the_grid_but_drops_the_guide_lines() {
+        let mut ed = editor();
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.zoom = 1.0;
+        ed.begin_shape(100.0, 100.0);
+        ed.finish_shape(200.0, 160.0);
+        ed.snap_objects = false;
+        ed.snap_grid = 10.0;
+        ed.select_tool(Tool::Shape);
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        // Near the edge x = 200 (13 points away from the grid value 210): the grid wins, no guide line.
+        ed.update_shape(213.0, 64.0);
+        let snapped = ed.shape_draft.as_ref().unwrap().snapped.expect("Raster");
+        assert_eq!((snapped[2], snapped[3]), (210.0, 60.0));
+        assert!(ed.snap_hint.is_none());
+        ed.select_tool(Tool::Shape);
+        // Objects back on: the edge attracts again.
+        ed.snap_objects = true;
+        ed.shape_choice = ShapeChoice::Rect;
+        ed.begin_shape(20.0, 20.0);
+        ed.update_shape(204.0, 64.0);
+        assert_eq!(ed.snap_hint.unwrap().guide_x, Some(200.0));
+    }
+
+    #[test]
+    fn schematic_mode_needs_neither_the_magnet_nor_a_grid() {
+        let mut ed = editor();
+        ed.snap_enabled = false;
+        ed.schematic_mode = false;
+        assert_eq!(ed.snap_radius_at(16.0), 0.0);
+        // Schematic mode alone brings the radius back (wires connect), without touching anything else.
+        ed.schematic_mode = true;
+        assert!(ed.snap_radius_at(16.0) > 0.0);
+        assert!(!ed.snap_enabled);
+        assert_eq!(ed.snap_grid, 0.0);
+    }
+
+    #[test]
     fn shape_preview_commits_once_with_style_and_undo_redo() {
         let mut ed = editor();
         ed.pen_color = 0xFFE5384D;
@@ -837,6 +1477,7 @@ mod tests {
             (ShapeChoice::Triangle, "POLY"),
             (ShapeChoice::Diamond, "DIAMOND"),
             (ShapeChoice::Star, "STAR"),
+            (ShapeChoice::Sine, "CURVE"),
         ] {
             ed.shape_choice = choice;
             ed.begin_shape(10.0, 20.0);
@@ -851,7 +1492,7 @@ mod tests {
         assert_eq!(reopened.pages["p1"].elements, ed.elements());
         let ids: std::collections::HashSet<_> =
             ed.elements().iter().filter_map(Element::id).collect();
-        assert_eq!(ids.len(), 8);
+        assert_eq!(ids.len(), 9);
     }
 
     #[test]
@@ -1231,7 +1872,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 }
                 egui::Shape::Mesh(mesh) => {
                     assert!(mesh.vertices.iter().any(|v| v.color == color));
-                    0
+                    1
                 }
                 _ => 0,
             }
@@ -1264,16 +1905,18 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 );
                 output.textures_delta.clear();
                 if frame == 2 {
-                    let mut paths: Vec<_> = output
+                    let mut meshes: Vec<_> = output
                         .shapes
                         .iter()
                         .map(|shape| check_paths(&shape.shape, theme.ink))
                         .filter(|&count| count != 0)
                         .collect();
-                    paths.sort_unstable();
-                    // Ten basic shapes as lines (arrows with heads, the elbow and freehand arrow as shaft and head);
-                    // the math tiles are filled.
-                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 2, 2, 2, 3]);
+                    meshes.sort_unstable();
+                    // 11 basic shapes (7 single-part + 3 two-part arrows + 1 three-part double arrow)
+                    // plus the 12 strip-based math/symbol tiles (the remaining 3 pure-fill tiles are checked as Path).
+                    let mut expected = vec![1; 7 + 12];
+                    expected.extend([2, 2, 2, 3]);
+                    assert_eq!(meshes, expected);
                 }
             }
         }
@@ -1760,5 +2403,39 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
         assert!(ed.elements().iter().any(|e| e.id() == Some("i")));
         ed.do_undo();
         assert_eq!(ed.elements().len(), 2);
+    }
+
+    #[test]
+    fn open_bool_popups_block_canvas_and_shape_toggles_back_to_pen() {
+        let ctx = egui::Context::default();
+        let mut ed = editor();
+        ed.select_tool(Tool::Pen("BALLPOINT"));
+        assert!(!ed.has_open_popup(&ctx));
+        ed.shape_menu = true;
+        assert!(ed.has_open_popup(&ctx));
+        ed.shape_menu = false;
+        ed.extra_pen_menu = true;
+        assert!(ed.has_open_popup(&ctx));
+        ed.extra_pen_menu = false;
+        ed.toggle_tool(Tool::Shape);
+        assert!(ed.tool == Tool::Shape);
+        ed.toggle_tool(Tool::Shape);
+        assert!(ed.tool == Tool::Pen("BALLPOINT"));
+    }
+
+    #[test]
+    fn focus_timer_counts_down_pauses_and_finishes_cleanly() {
+        let mut t = FocusTimer::start("Fokus", 1);
+        assert_eq!(t.formatted(), "01:00");
+        let t0 = t.last_tick;
+        assert!(!t.tick_at(t0 + std::time::Duration::from_secs(25)));
+        assert_eq!(t.formatted(), "00:35");
+        t.running = false;
+        assert!(!t.tick_at(t0 + std::time::Duration::from_secs(100)));
+        assert_eq!(t.formatted(), "00:35");
+        t.running = true;
+        assert!(t.tick_at(t.last_tick + std::time::Duration::from_secs(40)));
+        assert_eq!(t.formatted(), "00:00");
+        assert!(!t.running);
     }
 }

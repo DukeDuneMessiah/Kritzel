@@ -8,8 +8,9 @@ use super::*;
 use kritzel_core::tool_bar::{self, PenSlot};
 
 /// Pen kinds in the pen row (the marker has its own header button).
-const ROW_PENS: [&str; 6] = [
+const ROW_PENS: [&str; 7] = [
     "BALLPOINT",
+    "REAL_BALLPOINT",
     "FOUNTAIN",
     "PENCIL",
     "BRUSH",
@@ -184,14 +185,29 @@ impl Editor {
         self.pen_w = w;
         self.pen_dash = dash;
         self.hl_w = self.tool_bar.marker();
-        self.eraser_radius = self.tool_bar.eraser();
+        // The eraser size is not taken over here: it is also set elsewhere (width menu, settings, ribbon), and every
+        // pen or marker change would have put it back to the slot value (12). Only the eraser row of the tool row
+        // and loading the settings do that, through `sync_eraser_from_bar`.
         if let Some(right) = &mut self.split.editor {
             right.pen_w = self.pen_w;
             right.pen_dash = self.pen_dash;
             right.hl_w = self.hl_w;
-            right.eraser_radius = self.eraser_radius;
         }
         self.tool_bar_changed = true;
+    }
+
+    /// Takes the eraser size of the chosen eraser preset over into the eraser.
+    pub(crate) fn sync_eraser_from_bar(&mut self) {
+        self.eraser_radius = self.tool_bar.eraser();
+        if let Some(right) = &mut self.split.editor {
+            right.eraser_radius = self.eraser_radius;
+        }
+    }
+
+    /// A direct change of the eraser size (width menu, settings) is also written into the chosen eraser preset, so
+    /// that the tool row shows it and nothing puts the old value back.
+    pub(crate) fn remember_eraser_size(&mut self) {
+        self.tool_bar.set_eraser_size(self.eraser_radius);
     }
 
     /// Room the row takes at the top of the canvas (last frame), so the pen does not start on it.
@@ -485,6 +501,9 @@ impl Editor {
                     }
                     self.row_menu = None;
                     self.apply_tool_bar();
+                    if row == Row::Eraser {
+                        self.sync_eraser_from_bar();
+                    }
                 }
             }
             x += 46.0;
@@ -923,6 +942,9 @@ impl Editor {
                     Row::Eraser => self.tool_bar.set_eraser_size(w),
                 }
                 self.apply_tool_bar();
+                if row == Row::Eraser {
+                    self.sync_eraser_from_bar();
+                }
             }
         }
         if row == Row::Pen {
@@ -1212,7 +1234,7 @@ impl Editor {
             let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
             let resp = ui
                 .interact(r, egui::Id::unique(("row_shape", label)), Sense::click())
-                .on_hover_text(crate::i18n::tx(ShapeChoice::name(label)));
+                .on_hover_text(choice.shown(label, self.sine_periods));
             let on = self.tool == Tool::Shape && self.shape_choice == choice;
             let r = self.tile_gap(r);
             if on {
@@ -1233,6 +1255,7 @@ impl Editor {
                 ));
             }
             if resp.clicked() {
+                self.cycle_sine_again(choice);
                 self.shape_choice = choice;
             }
             self.row_label(
@@ -1606,6 +1629,19 @@ impl Editor {
                 .clicked()
             {
                 self.set_marker_pdf_text(snap);
+                self.row_menu = None;
+            }
+        }
+        ui.add_space(6.0);
+        // Where two markers overlap: intensify, or look like one area. Stored per stroke.
+        for (merge, label) in [
+            (false, "Überlagern: verstärken"),
+            (true, "Überlagern: gleich"),
+        ] {
+            if super::pointer::menu_choice(ui, icons, th, label, self.marker_merge == merge)
+                .clicked()
+            {
+                self.set_marker_merge(merge);
                 self.row_menu = None;
             }
         }
@@ -2040,6 +2076,7 @@ fn advanced_icon(p: &egui::Painter, th: &Theme, r: Rect, open: bool, hovered: bo
 fn short_pen_name(kind: &str) -> &'static str {
     match kind {
         "BALLPOINT" => "Kuli",
+        "REAL_BALLPOINT" => "Echt-Kuli",
         "FOUNTAIN" => "Füller",
         "PENCIL" => "Bleistift",
         "BRUSH" => "Pinsel",

@@ -1329,6 +1329,13 @@ impl PenInput {
         self.tablet_near = near;
     }
 
+    /// Whether a real stylus (not a mouse button or finger touch) is currently hovering or touching.
+    /// Unlike `PenFrame::near`, this stays `false` when pressing the mouse button (e.g. on window resize edges).
+    #[cfg(test)]
+    pub fn stylus_near(&self) -> bool {
+        self.tablet_near || self.tablet_down || self.tablet_stroke
+    }
+
     /// Fetches all inputs of this frame.
     pub fn poll(&mut self, ctx: &egui::Context) -> PenFrame {
         // Android: side buttons (also while hovering) and pen key codes from the patched winit.
@@ -1340,6 +1347,9 @@ impl PenInput {
             let scale = ctx.pixels_per_point().max(0.1);
             let id = egui::Id::unique("kritzel_pen_hover");
             for (x, y, inside) in winit::platform::android::take_stylus_hover() {
+                // Keep `tablet_near` synchronized with Android stylus hover so palm rejection
+                // is already active while the S-Pen hovers between strokes.
+                self.tablet_near = inside;
                 if inside {
                     let pos = pos2(x / scale, y / scale);
                     if self.hover.len() < 64 {

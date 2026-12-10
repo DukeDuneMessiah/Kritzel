@@ -479,6 +479,7 @@ unsafe extern "system" fn callback(
             }
         }
         if msg == WM_KILLFOCUS
+            || msg == WM_ENTERSIZEMOVE
             || (matches!(msg, WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED)
                 && state.pens.contains(&(id as u64)))
         {

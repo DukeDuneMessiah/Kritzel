@@ -27,7 +27,7 @@ Under Windows use a Windows path accordingly. The default everywhere is no frame
 Schreiben und Radieren → "Bildwechsel" (frame presentation) or `--mailbox` (without tearing, e.g. against short black frames in
 full screen) and `--vsync` change this; see `docs/stift-latenz/PERFORMANCE_RULES.md`. The workflow **Native Rust-App**
 (`.github/workflows/desktop.yml`) also produces ready-made programs in GitHub Actions. After a successful run on `main`,
-download and unpack the matching artifact for Windows or Linux. The programs are called `kritzel-desktop.exe` and
+download and unpack the matching artifact for Windows or Linux. On every push to `main`, the **Windows release** workflow also builds the Windows program and publishes `kritzel-desktop.exe` on the GitHub Releases page. Its tag combines the package major/minor version with the unique GitHub Actions run ID. The programs are called `kritzel-desktop.exe` and
 `kritzel-desktop`.
 
 ## Start menu, icon and screen clip (Linux)

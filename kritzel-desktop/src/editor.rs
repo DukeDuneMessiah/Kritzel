@@ -165,6 +165,8 @@ mod laser;
 mod math;
 #[path = "editor_page_templates.rs"]
 mod page_templates;
+#[path = "editor_pen_wheel.rs"]
+mod pen_wheel;
 #[path = "editor_presentation.rs"]
 mod presentation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -244,7 +246,10 @@ struct StripPress {
 const PEN_STEPS: [f64; 10] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
 /// Marker widths of the slider. 14 is the default marker width (`hl_w`, pen presets): without it the slider stood at
 /// the left end for a 14 marker and only reached 12 or 16 again (user report 2026-11-30).
-const MARKER_STEPS: [f64; 9] = [6.0, 8.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0, 36.0];
+/// Very thin markers (1.5 to 4) for underlining and fine marking (user wish 2026-12-02).
+const MARKER_STEPS: [f64; 13] = [
+    1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0, 36.0,
+];
 
 /// Slider position of a width: the step it equals, otherwise the nearest one (preset widths outside the list), never
 /// silently the first step.
@@ -316,14 +321,24 @@ pub enum EdAction {
     StylusOnly(bool),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
     ShapeRecognition(bool),
+    /// Setting "Kritzeln zum Radieren" (scribble to erase) from the modes or the ribbon.
+    ScribbleErase(bool),
     /// Setting "Mathe-Modus" (math mode) from the ribbon.
     MathMode(bool),
     /// Setting "Schaltplan-Modus" (schematic mode) from the modes or the ribbon.
     SchematicMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
     Snap(bool),
-    /// "Raster auf Linien" (line ends on other lines keep to the grid) from the modes or the ribbon.
-    LineGrid(bool),
+    /// Part of the magnet: "Winkel (45°)" from the modes or the ribbon.
+    SnapAngle(bool),
+    /// Part of the magnet: "Objekte" (points, edges, guide lines) from the modes or the ribbon.
+    SnapObjects(bool),
+    /// "Beim Vergrössern einrasten": resizing with the handles snaps to the grid.
+    SnapResize(bool),
+    /// Guide lines when moving a selection: 0 all, 1 only centers, 2 none.
+    Guides(u8),
+    /// Grid from the modes or the ribbon: 0 = off, `snap::GRID_LIKE_PAPER` or a step in page points.
+    Grid(f64),
     /// Import (`true`) or export the pen looks of the active set via the file dialog.
     PenLooks(bool),
     /// Classic header bar: new list of tools that only appear in the expanded part (`toolbarMore`).
@@ -400,6 +415,10 @@ pub struct Editor {
     pub hover_marker: bool,
     /// Ring under the hovering pen tip (setting `hoverDot`).
     pub hover_dot: bool,
+    /// Opacity of the hovering pen indicator in percent (15–100, setting `hoverOpacity`).
+    pub hover_opacity: u8,
+    /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
+    pub show_icon_labels: bool,
     pub triple_tip: bool,
     pub tap_action: String,
     /// Clip mode stays on until it is triggered again (setting `clipStays`).
@@ -412,6 +431,8 @@ pub struct Editor {
     pub pdf_read_only: bool,
     /// The marker highlights PDF text it is drawn over (setting `markerPdfText`, `editor_pdf_select.rs`).
     pub marker_pdf_text: bool,
+    /// New markers merge where they overlap ("gleich") instead of intensifying (setting `markerMerge`, flag per stroke).
+    pub marker_merge: bool,
     /// Mouse on PDF text with a pen selects text (setting `mouseSelectsPdfText`, `editor_pdf_select.rs`).
     pub mouse_selects_pdf_text: bool,
     palette: Vec<u32>,
@@ -512,6 +533,8 @@ pub struct Editor {
     text_edit: Option<TextEdit>,
     text_tap: Option<TextTap>,
     shape_choice: ShapeChoice,
+    /// Repetitions of the next sine shape (1 to `shapes::SINE_MAX_PERIODS`).
+    sine_periods: u32,
     shape_pen: &'static str,
     shape_menu: bool,
     shape_draft: Option<ShapeDraft>,
@@ -528,12 +551,19 @@ pub struct Editor {
     hold_point: Option<(f64, f64)>,
     /// Hold time in ms before a resting stroke becomes a shape (setting "Haltezeit").
     pub hold_delay: u64,
+    /// Pen wheel on/off and its dwell time in ms (settings "Stiftrad", `editor_pen_wheel.rs`).
+    pub pen_wheel: bool,
+    pub pen_wheel_delay: u64,
     /// Progress ring while waiting for the hold: page position and progress 0..1.
     hold_ring: Option<(f64, f64, f32)>,
     /// Offer to turn the last held shape back into handwriting.
     keep_ink: Option<shape_hold::KeepInk>,
+    /// Active Pomodoro / focus countdown timer shown on the canvas.
+    focus_timer: Option<tools::FocusTimer>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub shape_recognition: bool,
+    pub scribble_erase: bool,
+    pub scribble_erase_turns: u8,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
     pub math_mode: bool,
     /// Strokes from a connection become wires; wires follow moved components.
@@ -553,6 +583,13 @@ pub struct Editor {
     pub snap_radius: f64,
     pub snap_grid: f64,
     pub snap_line_grid: bool,
+    /// Parts of the magnet (settings `snapAngle`, `snapObjects`); both only count while `snap_enabled`.
+    pub snap_angle: bool,
+    pub snap_objects: bool,
+    /// Resizing with the selection handles snaps to the grid (settings `snapResize`); counts while `snap_enabled`.
+    pub snap_resize: bool,
+    /// Guide lines when moving a selection (settings `snapGuides`): 0 all, 1 only centers, 2 none.
+    pub snap_guides: u8,
     math: math::MathState,
     zoom: f32,
     offset: Vec2,
@@ -734,6 +771,12 @@ pub struct Editor {
     /// and the slots in this frame's draw list: finished markers, running marker (`paint_page`).
     under_layer: render::ShapeLayer,
     under_layer_count: usize,
+    /// Markers set to "gleich" (merge): drawn opaque into their own layer, laid over with the marker opacity, so
+    /// overlapping ones look like one area. Redrawn completely when something changes (no per-frame work).
+    under_merge_layer: render::ShapeLayer,
+    under_merge_count: usize,
+    /// Opaque shapes of those markers by id, valid for one revision of the normal cache entry.
+    merge_cache: std::collections::HashMap<String, (u64, Shape)>,
     under_slots: Option<(egui::layers::ShapeIdx, egui::layers::ShapeIdx)>,
     /// Assigns new revisions to prepared elements.
     page_layer_gen: u64,
@@ -800,6 +843,10 @@ pub struct Editor {
     /// Marks of the notebook search (page, bounds in page coordinates, chosen); see `paint_search_marks`.
     search_marks: Vec<(String, kritzel_core::geom::Bounds, bool)>,
     block_gallery: Option<blocks_ui::BlockGallery>,
+    /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
+    size_dialog: Option<sel_bar::SizeDialog>,
+    /// Choice "Deckend" of the fill menu (`None` = follow the selection).
+    fill_solid: Option<bool>,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
     ruler_drag: Option<(bool, f64, f64)>,
@@ -822,6 +869,10 @@ pub struct Editor {
     clipboard_image: Option<[usize; 2]>,
     /// The copy still has to go to the system clipboard.
     os_copy_pending: bool,
+    /// Tablet: a copied drawing stays inside the app (no system clipboard, so no "copied" pop-up). Holds the time stamp
+    /// the system clipboard had then; as long as it is unchanged, pasting takes the app's own copy.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    internal_clip_stamp: Option<Option<i64>>,
     /// Requested paste from the system clipboard.
     paste_wait: Option<clipboard::PasteWait>,
     /// Message for the next notice (clipboard, open link).
@@ -982,6 +1033,8 @@ impl Editor {
             double_tip: true,
             hover_marker: true,
             hover_dot: true,
+            hover_opacity: 100,
+            show_icon_labels: false,
             triple_tip: true,
             tap_action: "ERASER".into(),
             clip_stays: true,
@@ -990,6 +1043,7 @@ impl Editor {
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
             marker_pdf_text: false,
+            marker_merge: false,
             palette: PALETTE.to_vec(),
             palette_index: 0,
             custom_palette: Vec::new(),
@@ -1049,6 +1103,7 @@ impl Editor {
             text_edit: None,
             text_tap: None,
             shape_choice: ShapeChoice::Rect,
+            sine_periods: kritzel_core::shapes::SINE_PERIODS,
             shape_pen: "BALLPOINT",
             shape_menu: false,
             shape_draft: None,
@@ -1060,10 +1115,15 @@ impl Editor {
             hold_scene: None,
             hold_point: None,
             hold_delay: kritzel_core::shape_hold::DEFAULT_HOLD_MS,
+            pen_wheel: false,
+            pen_wheel_delay: 800,
             hold_ring: None,
             keep_ink: None,
+            focus_timer: None,
             hold_adjustment: None,
             shape_recognition: true,
+            scribble_erase: true,
+            scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
             schematic_mode: false,
             move_locked_axis: None,
@@ -1073,6 +1133,10 @@ impl Editor {
             snap_radius: 16.0,
             snap_grid: 0.0,
             snap_line_grid: true,
+            snap_angle: true,
+            snap_objects: true,
+            snap_resize: true,
+            snap_guides: 0,
             math: Default::default(),
             zoom: 1.0,
             offset: Vec2::ZERO,
@@ -1191,6 +1255,9 @@ impl Editor {
             page_layer: Default::default(),
             under_layer: Default::default(),
             under_layer_count: 0,
+            under_merge_layer: Default::default(),
+            under_merge_count: 0,
+            merge_cache: Default::default(),
             under_slots: None,
             page_layer_gen: 0,
             page_layer_count: 0,
@@ -1225,6 +1292,8 @@ impl Editor {
             search_window: None,
             search_marks: Vec::new(),
             block_gallery: None,
+            size_dialog: None,
+            fill_solid: None,
             ruler: None,
             ruler_edge: None,
             ruler_drag: None,
@@ -1245,6 +1314,7 @@ impl Editor {
             clipboard_plain: None,
             clipboard_image: None,
             os_copy_pending: false,
+            internal_clip_stamp: None,
             paste_wait: None,
             pending_toast: None,
             pending_action: None,
@@ -1677,10 +1747,18 @@ impl Editor {
             || self.media.menu
             || self.endless_menu_open
             || self.media.has_dialog()
+            || self
+                .block_gallery
+                .as_ref()
+                .is_some_and(blocks_ui::BlockGallery::has_dialog)
+            || self.size_dialog.is_some()
             || self.alignment.is_some()
             || self.comment.is_some()
             || self.split.editor.as_ref().is_some_and(|right| {
-                right.alignment.is_some() || right.comment.is_some() || right.media.has_dialog()
+                right.alignment.is_some()
+                    || right.comment.is_some()
+                    || right.media.has_dialog()
+                    || right.size_dialog.is_some()
             })
             || self.link_prompt.is_some()
             || self.delete_page_prompt
@@ -2018,6 +2096,7 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
+        self.size_dialog_ui(ui);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }
@@ -2244,7 +2323,7 @@ impl Editor {
         }
         if !matches!(
             self.extra_pen,
-            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON"
+            "PENCIL" | "BRUSH" | "CALLIGRAPHY" | "CRAYON" | "REAL_BALLPOINT"
         ) {
             self.extra_pen = "PENCIL";
         }
@@ -2279,7 +2358,7 @@ impl Editor {
                 )
                 .on_hover_text(if menu {
                     crate::i18n::trs(format!(
-                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift)"
+                        "{label} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift, Kugelschreiber (echt))"
                     ))
                 } else {
                     label
@@ -2331,7 +2410,7 @@ impl Editor {
                             std::iter::once("PENCIL").chain(kritzel_core::pen_presets::EXTRA_KINDS)
                         {
                             let (row, hit) =
-                                ui.allocate_exact_size(vec2(210.0, 44.0), Sense::click());
+                                ui.allocate_exact_size(vec2(236.0, 44.0), Sense::click());
                             if kind == current {
                                 ui.painter()
                                     .rect_filled(row, CornerRadius::same(10), th.accc);
@@ -3000,13 +3079,17 @@ impl Editor {
                     }
                     1 => self.select_tool(Tool::Lasso),
                     2 => self.select_tool(Tool::Text),
-                    18 => self.select_tool(Tool::Laser),
+                    18 => self.toggle_tool(Tool::Laser),
                     3 => {
-                        // Goodnotes style: the shapes are in the tool row; only its ∑ opens the menu (user report
-                        // 2026-11-30: header and row each opened it).
-                        let open = !self.shape_menu && !self.goodnotes;
-                        self.select_tool(Tool::Shape);
-                        self.shape_menu = open;
+                        // Goodnotes style: the shapes are in the tool row; tapping the header button again
+                        // returns to the previous pen (user report 2026-12-10).
+                        if self.goodnotes {
+                            self.toggle_tool(Tool::Shape);
+                        } else {
+                            let open = !self.shape_menu;
+                            self.select_tool(Tool::Shape);
+                            self.shape_menu = open;
+                        }
                     }
                     5 => self.active_mut().toggle_ruler(),
                     6 => self.active_mut().toggle_cover_tool(),
@@ -3119,11 +3202,11 @@ impl Editor {
         let tablet = cfg!(target_os = "android");
         let star = ui
             .interact(set, ui.scope_id().with("preset_set"), Sense::click())
-            .on_hover_text(if tablet {
+            .on_hover_text(crate::i18n::t(if tablet {
                 "Nächstes Stift-Set (lange drücken: alle Sets)"
             } else {
                 "Stift-Sets (Rechtsklick: nächstes Set)"
-            });
+            }));
         let (primary, secondary) = (star.clicked(), star.secondary_clicked());
         if (tablet && primary) || (!tablet && secondary) {
             self.switch_preset_set(self.preset_set + 1);
@@ -3281,9 +3364,14 @@ impl Editor {
                 if response.clicked() {
                     selected = Some(preset.clone());
                 }
+                let kind = ribbon::KINDS
+                    .iter()
+                    .find(|(k, _)| *k == preset.kind)
+                    .map_or(preset.kind.as_str(), |(_, l)| l);
                 let response = response.on_hover_text(crate::i18n::trs(format!(
                     "{} · {} pt · ziehen: umordnen",
-                    preset.kind, preset.width
+                    kind,
+                    fmt_w(preset.width)
                 )));
                 egui::Popup::context_menu(&response).app_menu().show(|ui| {
                     if ui.button(crate::i18n::t("Bearbeiten …")).clicked() {
@@ -3307,11 +3395,11 @@ impl Editor {
                     if ui
                         .add_enabled(
                             index > 0,
-                            egui::Button::new(if horizontal {
+                            egui::Button::new(crate::i18n::t(if horizontal {
                                 "Nach links"
                             } else {
                                 "Nach oben"
-                            }),
+                            })),
                         )
                         .clicked()
                     {
@@ -3321,11 +3409,11 @@ impl Editor {
                     if ui
                         .add_enabled(
                             index + 1 < self.presets.len(),
-                            egui::Button::new(if horizontal {
+                            egui::Button::new(crate::i18n::t(if horizontal {
                                 "Nach rechts"
                             } else {
                                 "Nach unten"
-                            }),
+                            })),
                         )
                         .clicked()
                     {
@@ -3539,15 +3627,24 @@ impl Editor {
                 .max(1.5),
             _ => 3.0,
         };
+        let op = (self.hover_opacity.clamp(15, 100) as f32) / 100.0;
         if !erasing && self.hover_dot {
             let outline = if self.tool == Tool::Lasso {
                 dark
             } else {
                 color
             };
-            painter.circle_stroke(pos, ring + 0.5, Stroke::new(2.0, paper.gamma_multiply(0.8)));
-            painter.circle_stroke(pos, ring, Stroke::new(1.2, outline.gamma_multiply(0.9)));
-            painter.circle_filled(pos, 1.0, outline);
+            painter.circle_stroke(
+                pos,
+                ring + 0.5,
+                Stroke::new(2.0, paper.gamma_multiply(0.8 * op)),
+            );
+            painter.circle_stroke(
+                pos,
+                ring,
+                Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
+            );
+            painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
         }
         if !self.hover_marker {
             return;
@@ -3557,7 +3654,7 @@ impl Editor {
             pos + vec2(ring + 14.0, -(ring + 14.0)),
             24.0,
             icon,
-            color.gamma_multiply(0.6),
+            color.gamma_multiply(0.6 * op),
         );
     }
 
@@ -4408,7 +4505,15 @@ impl Editor {
                     );
                     ui.selectable_value(&mut self.eraser_pixel, true, crate::i18n::t("Pixel"));
                 });
-                ui.add(egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0).text("Grösse"));
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
+                            .text(crate::i18n::t("Grösse")),
+                    )
+                    .changed()
+                {
+                    self.remember_eraser_size();
+                }
             });
             self.width_menu = open;
             return;
@@ -4423,7 +4528,11 @@ impl Editor {
         let colors = (self.palette.len() + 1) as f32;
         let r = Rect::from_min_size(
             self.width_anchor + vec2(0.0, 8.0),
-            vec2((24.0 + 44.0 + colors * pitch).max(380.0), 190.0),
+            vec2(
+                (24.0 + 44.0 + colors * pitch).max(380.0),
+                // The marker has one more row: how overlapping markers look.
+                if self.hl() { 236.0 } else { 190.0 },
+            ),
         );
         let p = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -4590,6 +4699,51 @@ impl Editor {
             p.circle_filled(pos2(knob, track.center().y), 8.0, Color32::WHITE);
             if resp.clicked() {
                 self.set_marker_pdf_text(!on);
+            }
+            // Where two markers overlap: intensify (as before) or look like one area. Stored per stroke.
+            let y = r.top() + 158.0 + 46.0;
+            p.text(
+                pos2(r.left() + 22.0, y),
+                Align2::LEFT_CENTER,
+                crate::i18n::t("Überlagern"),
+                font(13.5, W::Medium),
+                th.ink,
+            );
+            for (k, (merge, name)) in [(false, "verstärken"), (true, "gleich")]
+                .into_iter()
+                .enumerate()
+            {
+                let rect = Rect::from_center_size(
+                    pos2(r.right() - 12.0 - 42.0 - (1 - k) as f32 * 92.0, y),
+                    vec2(84.0, 34.0),
+                );
+                let resp = ui
+                    .interact(
+                        rect,
+                        ui.scope_id().with(("marker_merge", k)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(crate::i18n::t(if merge {
+                        "Überlappende Marker sehen wie eine Fläche aus"
+                    } else {
+                        "Überlappende Marker werden dunkler"
+                    }));
+                let on = self.marker_merge == merge;
+                if on {
+                    p.rect_filled(rect, CornerRadius::same(10), th.accc);
+                } else if resp.hovered() {
+                    p.rect_filled(rect, CornerRadius::same(10), th.surface);
+                }
+                p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::t(name),
+                    font(13.5, W::Medium),
+                    if on { th.acc } else { th.ink },
+                );
+                if resp.clicked() {
+                    self.set_marker_merge(merge);
+                }
             }
         }
         let minus = pos2(r.left() + 12.0 + 22.0, cy);
@@ -4998,12 +5152,16 @@ impl Editor {
         self.note_input(input_busy);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         self.study_toolbar(ui, th, rect, ui.is_enabled() && !self.input_blocked);
+        let popup_open = self.has_open_popup(ui.ctx());
         let allow_start = allow_start
             && self.alignment.is_none()
             && self.comment.is_none()
             && self.object_context.is_none()
             && self.pointer.menu.is_none()
-            && !egui::Popup::is_any_open(ui.ctx());
+            && !popup_open;
+        if !allow_start {
+            self.pan_from = None;
+        }
         if !allow_start
             && (self.drawing()
                 || self.erasing
@@ -5028,8 +5186,6 @@ impl Editor {
                 self.offset.y = rect.height() - ph - 8.0;
             }
         }
-        let multi = ui.input(|input| input.multi_touch());
-        self.finger_gestures(ui, rect, allow_start, multi);
         // Read the time first, then the memory: `input` inside `data` would block itself.
         let now = ui.input(|i| i.time);
         self.pen_hover = ui.ctx().data(|d| {
@@ -5041,8 +5197,17 @@ impl Editor {
                 })
                 .map(|(pos, _)| pos)
         });
-        let pinch = self.route_pinch(ui, rect, pen, allow_start, multi);
+        let stylus_active = Self::stylus_touch_active(ui, pen);
+        if self.pen_hover.is_some() || stylus_active {
+            self.note_pen_sample(ui);
+        }
+        let palm_blocked =
+            self.pen_hover.is_some() || stylus_active || self.live.is_some() || self.erasing;
+        let multi = ui.input(|input| input.multi_touch());
+        self.finger_gestures(ui, rect, allow_start, palm_blocked, multi);
+        let pinch = self.route_pinch(ui, rect, pen, allow_start && !palm_blocked, multi);
         if pinch != Some(object_touch::PinchTarget::Selection)
+            && !popup_open
             && (multi.is_none() || allow_start && ui.is_enabled() && !self.input_blocked)
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
@@ -5085,6 +5250,8 @@ impl Editor {
 
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some());
         self.tick_press_hold(ui);
+        self.tick_pen_wheel(ui);
+        self.paint_pen_wheel(ui);
         // Only a real right-click: egui also counts every still hold on the touchscreen as a right-click, and thus
         // the resting hand while writing. Long holds are handled by `tick_press_hold` (pen only on a dot).
         if allow_start
@@ -5113,6 +5280,7 @@ impl Editor {
         painter.extend(shapes);
         self.paint_pinned_task(&painter, rect, view);
         self.show_keep_ink(ui, rect);
+        self.show_focus_timer(ui, rect, th);
         self.paint_study_covers(&painter, &cx, th);
         if endless {
             self.paint_endless_frames(&painter, &cx);
@@ -5185,13 +5353,15 @@ impl Editor {
     }
 
     fn delete_sel(&mut self) {
-        let Ok(next) = kritzel_core::selection::apply(
+        let Ok(mut next) = kritzel_core::selection::apply(
             self.elements(),
             &self.sel,
             &kritzel_core::selection::Command::Delete,
         ) else {
             return;
         };
+        // A deleted automatic junction dot stays away (the wires remember it).
+        kritzel_core::schematic::forbid_dots(self.elements(), &mut next);
         if next == self.elements() {
             self.sel.clear();
             self.sel_bar = None;

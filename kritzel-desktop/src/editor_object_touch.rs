@@ -76,6 +76,10 @@ impl TouchDraft {
     }
 }
 
+/// Smallest size on the screen (points) of the area where a small shape can be grabbed: tiny components stay easy to
+/// select and drag (user request, 2026-12-10).
+pub(super) const MIN_TARGET: f64 = 28.0;
+
 impl Editor {
     pub(super) fn start_selection_drag(
         &mut self,
@@ -123,7 +127,7 @@ impl Editor {
         } else {
             Default::default()
         };
-        self.move_scene = self.snap_enabled.then(|| {
+        self.move_scene = (self.snap_enabled || self.schematic_mode).then(|| {
             let scene = if attached.is_empty() {
                 kritzel_core::snap::Scene::for_move(self.elements(), &ids)
             } else {
@@ -194,6 +198,14 @@ impl Editor {
             let tap = drag.delta.length() * self.zoom < 4.0;
             if tap
                 && let [id] = self.sel.as_slice()
+                && let Some((mid, info)) = self.media_clip_at(x as f64, y as f64)
+                && mid == *id
+            {
+                self.media.pending_media_play = Some(info);
+                return;
+            }
+            if tap
+                && let [id] = self.sel.as_slice()
                 && self.table_at(x as f64, y as f64).as_ref() == Some(id)
             {
                 let id = id.clone();
@@ -249,7 +261,25 @@ impl Editor {
     fn grip_at(shape: &DocShape, point: [f64; 2], radius: f64) -> Option<ShapeGrip> {
         let distance =
             |grip: &ShapeGrip| (grip.point[0] - point[0]).hypot(grip.point[1] - point[1]);
-        shape_grips(shape)
+        let grips = shape_grips(shape);
+        // A small shape: the handles must not cover its body. From inside the frame only the area near a handle
+        // resizes, the rest moves the shape; from outside the full reach stays, so the handles remain easy to hit.
+        let (mut l, mut t, mut r, mut b) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for g in &grips {
+            (l, t, r, b) = (
+                l.min(g.point[0]),
+                t.min(g.point[1]),
+                r.max(g.point[0]),
+                b.max(g.point[1]),
+            );
+        }
+        let inside = point[0] >= l && point[0] <= r && point[1] >= t && point[1] <= b;
+        let radius = if inside {
+            radius.min(0.3 * (r - l).hypot(b - t))
+        } else {
+            radius
+        };
+        grips
             .into_iter()
             .filter(|grip| distance(grip) <= radius)
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))
@@ -419,7 +449,12 @@ impl Editor {
     ) -> bool {
         let id = self
             .query_scene()
-            .touch_object_for_context(x as f64, y as f64, 8.0 / zoom as f64)
+            .touch_object_for_context_min(
+                x as f64,
+                y as f64,
+                8.0 / zoom as f64,
+                MIN_TARGET / zoom as f64,
+            )
             .map(str::to_owned);
         let locked = id.as_deref().is_some_and(|id| {
             self.elements()
@@ -560,6 +595,13 @@ impl Editor {
         {
             self.apply_selection_delta(delta);
         } else if let Some(id) = draft.id.clone().filter(|_| !draft.locked) {
+            if draft.previous == [id.clone()]
+                && let Some((mid, info)) = self.media_clip_at(x as f64, y as f64)
+                && mid == id
+            {
+                self.media.pending_media_play = Some(info);
+                return true;
+            }
             // Tapping an already selected table: write directly into the tapped cell.
             if draft.previous == [id.clone()]
                 && self.table_at(x as f64, y as f64).as_ref() == Some(&id)
@@ -646,7 +688,8 @@ impl Editor {
             && self.text_edit.is_none()
             && !self.study.covering
             && !self.study.state.active
-            && !pen.samples.iter().any(|s| s.src == Source::Stift);
+            && self.pen_hover.is_none()
+            && !Self::stylus_touch_active(ui, pen);
         if let Some(target) = self.pinch_target {
             self.pinch_target = any.then_some(target);
             if target == PinchTarget::Page {
@@ -735,6 +778,7 @@ impl Editor {
         self.pointer.hold = None;
         self.pointer.scale = None;
         self.pointer.rotate = None;
+        self.pointer.part_button = None;
         self.hand_tap = None;
         self.pan_from = None;
         self.fling = None;
@@ -869,6 +913,9 @@ impl Editor {
         if self.object_context_locked.is_some() {
             labels.push(("Entsperren".into(), ""));
         } else {
+            if self.selected_media_clip().is_some() {
+                labels.push(("Abspielen".into(), ""));
+            }
             if self.selected_table().is_some() {
                 labels.extend(
                     [
@@ -921,6 +968,22 @@ impl Editor {
                             action = Some(7);
                         }
                         return;
+                    }
+                    if self.selected_media_clip().is_some() {
+                        if super::pointer::menu_row(
+                            ui,
+                            &mut self.text_icons,
+                            th,
+                            "mi_Slideshow",
+                            "Abspielen",
+                            "",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            action = Some(31);
+                        }
+                        super::pointer::menu_separator(ui, th);
                     }
                     if let Some((_, link)) = self.selected_table() {
                         for (index, icon, label, shown) in [
@@ -1070,6 +1133,11 @@ impl Editor {
                     };
                     if let Err(error) = result {
                         self.pending_toast = Some(error);
+                    }
+                }
+                31 => {
+                    if let Some((_, info)) = self.selected_media_clip() {
+                        self.media.pending_media_play = Some(info);
                     }
                 }
                 30 => {
@@ -1282,6 +1350,61 @@ mod tests {
             [140., 150., 327., 230.]
         );
         assert!(ed.snap_hint.is_none());
+    }
+
+    /// User report 2026-12-02: with a finger on a selected arc only the end under it moves, the other one stays.
+    #[test]
+    fn dragging_one_end_of_a_selected_arc_leaves_the_other_end_in_place() {
+        let arc: Vec<f64> = (0..=48)
+            .flat_map(|i| {
+                let a = (180.0 + 180.0 * i as f64 / 48.0).to_radians();
+                [300.0 + 100.0 * a.cos(), 300.0 + 100.0 * a.sin()]
+            })
+            .collect();
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"f","id":"arc","k":"ARC","pen":"BALLPOINT","c":-16777216,"w":2,"p":arc}
+            ]),
+            Tool::Pen("BALLPOINT"),
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ed.sel = vec!["arc".into()];
+        ed.pinch_selection.clone_from(&ed.sel);
+        let before = ed.elements()[0].clone();
+        let Element::Shape(first) = &before else {
+            panic!("Form erwartet")
+        };
+        let (start, end) = (
+            [first.p[0], first.p[1]],
+            [first.p[first.p.len() - 2], first.p[first.p.len() - 1]],
+        );
+        // Touch the start end, a few points beside it, and drag it away.
+        let at = pos2(start[0] as f32 + 3.0, start[1] as f32 + 2.0);
+        let to = at + vec2(-53.0, 48.0);
+        frame(&mut ed, &ctx, 0, vec![touch(Phase::Down, at, 0.0)]);
+        frame(&mut ed, &ctx, 20, vec![touch(Phase::Move, to, 20.0)]);
+        let preview = &ed.shape_touch.as_ref().unwrap().preview;
+        assert_eq!(preview.p[..2], [start[0] - 53.0, start[1] + 48.0]);
+        assert_eq!(preview.p[preview.p.len() - 2..], end, "the other end stays");
+        frame(&mut ed, &ctx, 40, vec![touch(Phase::Up, to, 40.0)]);
+        let Element::Shape(done) = ed.elements()[0].clone() else {
+            panic!("Form erwartet")
+        };
+        assert_eq!(done.p[done.p.len() - 2..], end);
+        assert!((done.p[0] - (start[0] - 53.0)).abs() < 1e-6);
+        assert_eq!(ed.undo.len(), 1);
+        // And the other way round: the end under the finger moves, the start stays.
+        let at = pos2(end[0] as f32 - 2.0, end[1] as f32 + 3.0);
+        let to = at + vec2(20.0, -40.0);
+        frame(&mut ed, &ctx, 60, vec![touch(Phase::Down, at, 60.0)]);
+        frame(&mut ed, &ctx, 80, vec![touch(Phase::Move, to, 80.0)]);
+        frame(&mut ed, &ctx, 100, vec![touch(Phase::Up, to, 100.0)]);
+        let Element::Shape(done2) = &ed.elements()[0] else {
+            panic!("Form erwartet")
+        };
+        assert_eq!(done2.p[..2], done.p[..2], "the start stays");
+        assert!((done2.p[done2.p.len() - 2] - (end[0] + 20.0)).abs() < 1e-6);
     }
 
     #[test]
@@ -1783,7 +1906,7 @@ mod tests {
             &mut ed,
             &ctx,
             20,
-            vec![pen(crate::pen::Phase::Move, pos2(368.0, 528.0))],
+            vec![pen(crate::pen::Phase::Move, pos2(362.0, 522.0))],
         );
         let tf = ed.selection_preview().expect("Vorschau läuft");
         assert!((tf.scale - 2.0).abs() < 0.01, "{}", tf.scale);
@@ -1791,7 +1914,7 @@ mod tests {
             &mut ed,
             &ctx,
             40,
-            vec![pen(crate::pen::Phase::Up, pos2(368.0, 528.0))],
+            vec![pen(crate::pen::Phase::Up, pos2(362.0, 522.0))],
         );
         assert!((image(&ed).w - 200.0).abs() < 1.0);
     }

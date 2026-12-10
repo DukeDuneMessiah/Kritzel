@@ -93,6 +93,12 @@ pub struct Settings {
     pub present_mode: String,
     #[serde(rename = "shapeRecog")]
     pub shape_recognition: bool,
+    /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
+    #[serde(rename = "scribbleErase")]
+    pub scribble_erase: bool,
+    /// Minimum direction reversals (2..=5, default 4) before scribble-to-erase triggers.
+    #[serde(rename = "scribbleEraseTurns")]
+    pub scribble_erase_turns: u8,
     /// Math mode: adjust fraction bars, roots and underlines after the stroke (extra field of the shared UI;
     /// the legacy Android app does not know it and keeps it as an unknown field).
     #[serde(rename = "mathMode")]
@@ -110,6 +116,12 @@ pub struct Settings {
     /// can be turned off).
     #[serde(rename = "hoverDot")]
     pub hover_dot: bool,
+    /// Hovering pen: opacity of the hover dot and tool icon in percent (15–100, default 100).
+    #[serde(rename = "hoverOpacity")]
+    pub hover_opacity: u8,
+    /// Show compact text labels under ribbon/toolbar icons to help learn what each icon does (GitHub #2(11)).
+    #[serde(rename = "showIconLabels")]
+    pub show_icon_labels: bool,
     /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
     /// UI; the legacy Android app shows the smooth stroke and keeps the field.
     #[serde(rename = "inkStyle")]
@@ -222,9 +234,30 @@ pub struct Settings {
     /// A line end attaching to another line also keeps to the grid (user request, 2026-11-26).
     #[serde(rename = "snapLineGrid")]
     pub snap_line_grid: bool,
+    /// Part of the magnet: lines lock to 0°/45°/90°, held lines to 45°, the ruler to 15° steps.
+    #[serde(rename = "snapAngle")]
+    pub snap_angle: bool,
+    /// Part of the magnet: snapping to connection points, corners, edges and line bodies of other objects, with
+    /// guide lines and equal spacing. The grid stays its own setting (`snapGrid`).
+    #[serde(rename = "snapObjects")]
+    pub snap_objects: bool,
+    /// Resizing with the selection handles keeps the opposite corner and snaps the dragged one to the grid (only counts
+    /// while the magnet is on).
+    #[serde(rename = "snapResize")]
+    pub snap_resize: bool,
+    /// Alignment guide lines (dashed, pink) when moving a selection: 0 = edges and centers, 1 = only centers (easy
+    /// to hit), 2 = none.
+    #[serde(rename = "snapGuides")]
+    pub snap_guides: u8,
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
     #[serde(rename = "holdDelay")]
     pub hold_delay: u64,
+    /// Pen wheel: holding the pen still on one spot opens a ring of the favorite pens (extra field of the shared UI).
+    #[serde(rename = "penWheel")]
+    pub pen_wheel: bool,
+    /// Dwell time in ms before the pen wheel opens (500 to 1500, default 800).
+    #[serde(rename = "penWheelDelay")]
+    pub pen_wheel_delay: u64,
     /// Classic header bar: tools that only sit in the expanded part (keys from [`crate::toolbar::TOOLS`]).
     /// Everything else always sits in the bar as far as space allows. Extra field of the shared UI.
     #[serde(rename = "toolbarMore", skip_serializing_if = "Vec::is_empty")]
@@ -270,6 +303,9 @@ pub struct Settings {
     /// (switch in the marker menu, user request 2026-11-30). Off by default.
     #[serde(rename = "markerPdfText")]
     pub marker_pdf_text: bool,
+    /// New markers merge where they overlap ("gleich") instead of intensifying (intensify); stored per stroke.
+    #[serde(rename = "markerMerge")]
+    pub marker_merge: bool,
     /// Language of the interface: "de", "en" or empty for the language of the system (2026-11-19).
     pub language: String,
     /// Own order of the notebook tabs (notebook IDs, `library::tab_order`).
@@ -277,9 +313,8 @@ pub struct Settings {
     pub tab_order: Vec<String>,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
-    /// OneNote view (header bar with pill tabs and ribbon) instead of the classic view. Off for a new installation, so
-    /// the first look is the plain classic view and every other style is one choice away (user decision 2026-12-01).
-    /// Settings saved before without this entry had the OneNote view as default and keep it (`Config::from_json`).
+    /// Ribbon view (header bar with pill tabs and ribbon) instead of the classic view. On by default for new
+    /// installations; saved configs keep their stored `oneNoteLayout` value.
     #[serde(rename = "oneNoteLayout")]
     pub one_note_layout: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
@@ -292,6 +327,9 @@ pub struct Settings {
     /// Groups of those tabs (`tab_groups`): name, color, collapsed and their tabs.
     #[serde(rename = "tabGroups")]
     pub tab_groups: Vec<crate::tab_groups::TabGroup>,
+    /// Pinned tabs (notebook IDs in Ribbon view, file paths in Classic view); pinned tabs stay first and resist closing.
+    #[serde(rename = "pinnedTabs")]
+    pub pinned_tabs: Vec<String>,
     #[serde(rename = "penSignal")]
     pub pen_signal: String,
     #[serde(rename = "penSwipeUp")]
@@ -449,11 +487,15 @@ impl Default for Settings {
             library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
+            scribble_erase: true,
+            scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
             schematic_mode: false,
             side_button_eraser: true,
             hover_marker: true,
             hover_dot: true,
+            hover_opacity: 100,
+            show_icon_labels: false,
             ink_style: "subtle".into(),
             ink_end_dot: true,
             double_tip_toggle: true,
@@ -497,7 +539,13 @@ impl Default for Settings {
             snap_radius: 16.0,
             snap_grid: 0.0,
             snap_line_grid: true,
+            snap_angle: true,
+            snap_objects: true,
+            snap_resize: true,
+            snap_guides: 0,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
+            pen_wheel: false,
+            pen_wheel_delay: 800,
             toolbar_more: vec![],
             toolbar_order: vec![],
             custom_header_bar: None,
@@ -511,14 +559,16 @@ impl Default for Settings {
             pdf_read_only: false,
             mouse_selects_pdf_text: true,
             marker_pdf_text: false,
+            marker_merge: false,
             language: String::new(),
             tab_order: Vec::new(),
             dark_mode: 0,
-            // The OneNote view is the default on the desktop (project decision, 2026-11-07).
-            one_note_layout: false,
+            // The Ribbon view is the default for new installations.
+            one_note_layout: true,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),
+            pinned_tabs: Vec::new(),
             pen_signal: "".into(),
             pen_swipe_up: "".into(),
             pen_swipe_down: "".into(),

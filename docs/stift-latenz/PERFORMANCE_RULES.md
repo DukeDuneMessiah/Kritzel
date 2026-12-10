@@ -86,6 +86,13 @@ after the resize. Writing is unaffected: this only runs when the surface is reco
 resize edges are now a native hit test (`WM_NCHITTEST` in `vendor/winit/.../event_loop.rs`, a few comparisons per
 mouse move, pen and touch excluded).
 
+2026-12-10: the Linux resize path skips presenting the old swapchain image and draws a new frame immediately
+after reconfiguration. The windowless writing benchmarks on Intel Iris Xe (Vulkan, synthetic strokes, 12 pages of
+600 strokes, median of three runs per revision) measured app writing p50 0.297 → 0.309 ms and lift-off p99
+0.625 → 0.860 ms. Editor writing p50 was 0.541 → 0.519 ms on paper and 0.598 → 0.523 ms on PDF.
+The app logged zero full redraws while writing in every run. Live resize and pen-to-display latency still need
+device verification with the Wayland compositor.
+
 ## 5. Running stroke: cheap per frame
 
 - Pens: `WetMesh` and `WetLayer` transfer finished segments once, per frame only the stroke end.

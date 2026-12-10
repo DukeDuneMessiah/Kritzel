@@ -35,6 +35,22 @@ pub enum FolderDepth {
     Exact,
 }
 
+/// Stable partition placing pinned items first while preserving relative order in both halves.
+pub fn sort_pinned<T>(items: &mut [T], is_pinned: impl Fn(&T) -> bool) {
+    items.sort_by_key(|item| !is_pinned(item));
+}
+
+/// Toggles `key` in the pinned list. Returns `true` if `key` is now pinned, `false` if unpinned.
+pub fn toggle_pinned(pinned: &mut Vec<String>, key: &str) -> bool {
+    if let Some(pos) = pinned.iter().position(|k| k == key) {
+        pinned.remove(pos);
+        false
+    } else {
+        pinned.push(key.to_owned());
+        true
+    }
+}
+
 /// Index of the group that contains `tab`.
 pub fn group_of(groups: &[TabGroup], tab: &str) -> Option<usize> {
     groups.iter().position(|g| g.tabs.iter().any(|t| t == tab))
@@ -407,5 +423,19 @@ mod tests {
         let mut g = vec![group("x", "a")];
         g[0].color = COLORS[0];
         assert_eq!(next_color(&g), COLORS[1]);
+    }
+
+    #[test]
+    fn pinned_tabs_toggle_and_sort_stably_to_front() {
+        let mut pinned = Vec::new();
+        assert!(toggle_pinned(&mut pinned, "c"));
+        assert!(toggle_pinned(&mut pinned, "a"));
+        let mut items = tabs("d a b c e");
+        sort_pinned(&mut items, |t| pinned.iter().any(|p| p == t));
+        assert_eq!(line(&items), "a c d b e");
+        assert!(!toggle_pinned(&mut pinned, "a"));
+        let mut items2 = tabs("d a b c e");
+        sort_pinned(&mut items2, |t| pinned.iter().any(|p| p == t));
+        assert_eq!(line(&items2), "c d a b e");
     }
 }

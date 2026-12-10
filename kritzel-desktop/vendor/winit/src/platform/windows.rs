@@ -765,3 +765,9 @@ impl IconExtWindows for Icon {
         Ok(Icon { inner: win_icon })
     }
 }
+
+/// KRITZEL_PATCH: registers logical client rectangles (`[min_x, min_y, max_x, max_y]`) of empty
+/// custom title bar areas so `WM_NCHITTEST` returns `HTCAPTION` for pen, touch, and mouse dragging.
+pub fn set_caption_rects(rects: &[[f32; 4]]) {
+    crate::platform_impl::set_caption_rects(rects);
+}

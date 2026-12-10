@@ -32,13 +32,14 @@ pub fn pen_kind(kind: &str) -> Option<&'static str> {
         "BRUSH" => Some("BRUSH"),
         "CALLIGRAPHY" => Some("CALLIGRAPHY"),
         "CRAYON" => Some("CRAYON"),
+        "REAL_BALLPOINT" => Some("REAL_BALLPOINT"),
         _ => None,
     }
 }
 
 /// All pen kinds with their label, in picker order. The first four are the pens of the legacy Android app,
-/// the others were added on 2026-11-16 (older apps draw them as a smooth stroke).
-pub const PEN_KINDS: [(&str, &str); 7] = [
+/// the others were added later (older apps draw them as a smooth stroke).
+pub const PEN_KINDS: [(&str, &str); 8] = [
     ("BALLPOINT", "Kugelschreiber"),
     ("FOUNTAIN", "Füller"),
     ("PENCIL", "Bleistift"),
@@ -46,10 +47,11 @@ pub const PEN_KINDS: [(&str, &str); 7] = [
     ("BRUSH", "Pinsel"),
     ("CALLIGRAPHY", "Kalligrafiefeder"),
     ("CRAYON", "Buntstift"),
+    ("REAL_BALLPOINT", "Kugelschreiber (echt)"),
 ];
 
 /// The new pen kinds without their own slot in the classic header bar.
-pub const EXTRA_KINDS: [&str; 3] = ["BRUSH", "CALLIGRAPHY", "CRAYON"];
+pub const EXTRA_KINDS: [&str; 4] = ["BRUSH", "CALLIGRAPHY", "CRAYON", "REAL_BALLPOINT"];
 
 /// Label of a pen kind; unknown ones are named like the fountain pen, as which they are drawn.
 pub fn kind_label(kind: &str) -> &'static str {

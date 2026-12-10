@@ -667,3 +667,49 @@ fn a_comment_page_survives_saving_into_an_opened_pdf_and_is_not_drawn_there() {
     assert_eq!(crate::page_attach::attached_to(p), Some(first.as_str()));
     assert_eq!(reopened.pages["k1"].elements.len(), 1);
 }
+
+fn marker(id: &str, y: f64, merge: bool) -> serde_json::Value {
+    let mut v = serde_json::json!({"t":"s","id":id,"pen":"HIGHLIGHTER","c":-16776961,"w":20,"p":[20.0,y,0.5,100.0,y,0.5,180.0,y,0.5]});
+    if merge {
+        v["merge"] = true.into();
+    }
+    v
+}
+
+/// Red channel of one pixel of the rendered page (a blue marker on white lowers it).
+fn red_at(pdf: &[u8], x: f64, y: f64) -> u8 {
+    let raster = crate::pdf::render_page(Arc::new(pdf.to_vec()), 0, 400).unwrap();
+    let scale = raster.width as f64 / 200.0;
+    raster.rgba[((y * scale) as usize * raster.width + (x * scale) as usize) * 4]
+}
+
+#[test]
+fn an_exported_marker_lies_below_the_ink_even_if_it_was_drawn_later() {
+    let mut file = paper_notebook("BLANK", None);
+    add(&mut file, "a", line("ink", 20.0, 100.0, 180.0, 100.0));
+    add(&mut file, "a", marker("m1", 100.0, false));
+    let pdf = export_vector(&file).unwrap();
+    // Ink over the marker stays black; a marker drawn over it would tint it blue.
+    let raster = crate::pdf::render_page(Arc::new(pdf), 0, 400).unwrap();
+    let scale = raster.width as f64 / 200.0;
+    let i = ((100.0 * scale) as usize * raster.width + (100.0 * scale) as usize) * 4;
+    assert!(
+        raster.rgba[i] < 12 && raster.rgba[i + 1] < 12 && raster.rgba[i + 2] < 12,
+        "{:?}",
+        &raster.rgba[i..i + 3]
+    );
+}
+
+#[test]
+fn markers_set_to_merge_do_not_get_darker_where_they_overlap() {
+    let overlap = |merge: bool| {
+        let mut file = paper_notebook("BLANK", None);
+        add(&mut file, "a", marker("m1", 100.0, merge));
+        add(&mut file, "a", marker("m2", 104.0, merge));
+        red_at(&export_vector(&file).unwrap(), 100.0, 102.0)
+    };
+    let (intensified, merged) = (overlap(false), overlap(true));
+    // One layer of 35 % blue on white leaves red at about 166, two layers at about 108.
+    assert!(intensified < 125, "intensify: {intensified}");
+    assert!(merged > 150, "merge: {merged}");
+}

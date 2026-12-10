@@ -841,7 +841,26 @@ pub fn export_mixed(
         let _ = writeln!(o.content, "q 1 0 0 -1 0 {} cm", fmt(page.h));
         let no_glyphs = crate::diagram::Glyphs::default();
         if let Some(content) = file.pages.get(&page.id) {
-            for element in &content.elements {
+            // Highlighters below the ink and the PDF text, like on screen (unless they lie on an image inserted
+            // before them); markers set to merge are united where they overlap.
+            let under = markers_below(&content.elements);
+            let (merged, plain): (Vec<usize>, Vec<usize>) = under
+                .iter()
+                .copied()
+                .partition(|i| merge_marker(&content.elements[*i]).is_some());
+            marker_groups(
+                &mut o,
+                merged
+                    .iter()
+                    .filter_map(|i| merge_marker(&content.elements[*i])),
+            );
+            for i in plain {
+                draw(&mut o, &content.elements[i], file);
+            }
+            for (i, element) in content.elements.iter().enumerate() {
+                if under.contains(&i) {
+                    continue;
+                }
                 match element {
                     Element::Diagram(d) => diagram(
                         &mut o,
@@ -1599,6 +1618,119 @@ fn color_op(o: &mut Overlay, rgb: [f64; 3], op: &str) {
     );
 }
 
+fn is_marker(e: &Element) -> bool {
+    match e {
+        Element::Stroke(s) => s.pen == "HIGHLIGHTER",
+        Element::Shape(s) => s.pen == "HIGHLIGHTER",
+        _ => false,
+    }
+}
+
+/// Indices of the highlighters that lie below the ink: all, except those that lie on an image inserted before them
+/// (a PDF page of the endless notebook, a photo): there they stay visible above the image, as on screen.
+fn markers_below(elements: &[Element]) -> Vec<usize> {
+    let mut images: Vec<crate::geom::Bounds> = Vec::new();
+    let mut below = Vec::new();
+    for (i, e) in elements.iter().enumerate() {
+        if matches!(e, Element::Image(_)) {
+            images.extend(crate::selection::bounds(e));
+        } else if is_marker(e) {
+            let over_image = crate::selection::bounds(e).is_some_and(|b| {
+                images
+                    .iter()
+                    .any(|m| m.l < b.r && b.l < m.r && m.t < b.b && b.t < m.b)
+            });
+            if !over_image {
+                below.push(i);
+            }
+        }
+    }
+    below
+}
+
+/// A marker with the merge flag, reduced to what the merged drawing needs: color, width and the polylines.
+struct MergeMarker {
+    c: i64,
+    width: f64,
+    paths: Vec<Vec<[f64; 2]>>,
+}
+
+fn merge_marker(e: &Element) -> Option<MergeMarker> {
+    match e {
+        Element::Stroke(s) if s.pen == "HIGHLIGHTER" && crate::marker::merges(&s.extra) => {
+            let chunks = s.p.as_chunks::<3>().0;
+            let line: Vec<[f64; 2]> = chunks
+                .iter()
+                .filter(|p| p[0].is_finite() && p[1].is_finite())
+                .map(|p| [p[0], p[1]])
+                .collect();
+            let widest = chunks
+                .iter()
+                .map(|p| s.w * width_factor(&s.pen, p[2] as f32) as f64)
+                .fold(0.0, f64::max);
+            (!line.is_empty()).then_some(MergeMarker {
+                c: s.c,
+                width: widest.max(0.3),
+                paths: vec![line],
+            })
+        }
+        Element::Shape(s)
+            if s.pen == "HIGHLIGHTER" && s.f.is_none() && crate::marker::merges(&s.extra) =>
+        {
+            let paths = crate::geom::visible_paths(s).unwrap_or_else(|| crate::geom::base_paths(s));
+            Some(MergeMarker {
+                c: s.c,
+                width: (s.w * width_factor(&s.pen, 0.5) as f64).max(0.2),
+                paths,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Merged markers: all of one color and width in ONE stroked path, so where they overlap the area is painted once
+/// and does not get darker. (A different width or color stays its own group and intensifies where it overlaps.)
+fn marker_groups(o: &mut Overlay, markers: impl Iterator<Item = MergeMarker>) {
+    let mut groups: Vec<MergeMarker> = Vec::new();
+    for m in markers {
+        match groups
+            .iter_mut()
+            .find(|g| g.c == m.c && (g.width - m.width).abs() < 0.01)
+        {
+            Some(group) => group.paths.extend(m.paths),
+            None => groups.push(m),
+        }
+    }
+    for MergeMarker { c, width, paths } in groups {
+        let (rgb, alpha) = argb(c);
+        let alpha = alpha * crate::marker::ALPHA as f64;
+        if alpha <= 0.0 {
+            continue;
+        }
+        o.content.push_str(
+            "q 1 J 1 j
+",
+        );
+        set_alpha(o, alpha);
+        color_op(o, rgb, "RG");
+        let _ = write!(o.content, "{} w", fmt(width));
+        for path in paths.iter().filter(|p| !p.is_empty()) {
+            for (i, p) in path.iter().enumerate() {
+                let op = if i == 0 { "m" } else { "l" };
+                let _ = write!(o.content, " {} {} {op}", fmt(p[0]), fmt(p[1]));
+            }
+            if path.len() == 1 {
+                let _ = write!(o.content, " {} {} l", fmt(path[0][0]), fmt(path[0][1]));
+            }
+        }
+        o.content.push_str(
+            " S
+Q
+",
+        );
+    }
+}
+
 fn draw(o: &mut Overlay, element: &Element, file: &KritzelFile) {
     match element {
         Element::Stroke(s) => stroke(o, s),
@@ -1680,14 +1812,9 @@ fn shape(o: &mut Overlay, s: &Shape) {
         alpha *= crate::marker::ALPHA as f64;
     }
     let width = (s.w * width_factor(&s.pen, 0.5) as f64).max(0.2);
-    let paths: Vec<Vec<[f64; 2]>> = crate::geom::paths_of(s).unwrap_or_else(|| {
-        vec![crate::geom::shape_outline(s)
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|p| [p[0], p[1]])
-            .collect()]
-    });
+    let paths: Vec<Vec<[f64; 2]>> = crate::geom::base_paths(s);
+    // Stretches taken away by the pixel eraser: the fill stays, the outline has gaps.
+    let drawn = crate::geom::visible_paths(s).unwrap_or_else(|| paths.clone());
     let path_ops = |path: &[[f64; 2]]| {
         let mut ops = String::new();
         for (i, p) in path.iter().enumerate() {
@@ -1735,7 +1862,7 @@ fn shape(o: &mut Overlay, s: &Shape) {
         set_alpha(o, alpha);
         color_op(o, rgb, "RG");
         let _ = write!(o.content, "{} w", fmt(width));
-        for path in &paths {
+        for path in &drawn {
             if path.len() >= 2 {
                 o.content.push_str(&path_ops(path));
                 o.content.push_str(" S");

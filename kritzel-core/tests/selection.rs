@@ -266,3 +266,54 @@ fn lasso_modes_whole_half_and_partly() {
     let settings: kritzel_core::settings::Settings = serde_json::from_str("{}").unwrap();
     assert_eq!(settings.lasso_mode, "half");
 }
+
+#[test]
+fn a_small_shape_can_be_hit_anywhere_in_a_minimum_box_but_handwriting_cannot() {
+    let els = vec![
+        // 6 x 6 square at (100, 100), a dot of handwriting nearby at (200, 100).
+        el(
+            json!({"t":"f","id":"tiny","k":"RECT","pen":"BALLPOINT","c":0,"w":1,"p":[100,100,106,106]}),
+        ),
+        el(
+            json!({"t":"s","id":"dot","pen":"BALLPOINT","w":1,"c":0,"p":[200,100,0.5,200.5,100,0.5]}),
+        ),
+    ];
+    let scene = Scene::new(els);
+    let narrow = SelectionOptions {
+        shape_tolerance: 1.0,
+        stroke_tolerance: 1.0,
+        ..Default::default()
+    };
+    // 10 points from the square: not hit with the plain tolerance, hit with a 28-point minimum box.
+    assert_eq!(scene.tap(113.0, 103.0, narrow), None);
+    let with_box = SelectionOptions {
+        min_target: 28.0,
+        ..narrow
+    };
+    assert_eq!(scene.tap(113.0, 103.0, with_box), Some("tiny"));
+    // Beyond half the minimum box it is a miss again, and handwriting does not get an enlarged box.
+    assert_eq!(scene.tap(125.0, 103.0, with_box), None);
+    assert_eq!(scene.tap(210.0, 100.0, with_box), None);
+    // Finger and context menu: same rule.
+    assert_eq!(
+        scene.touch_object_for_context_min(113.0, 103.0, 1.0, 28.0),
+        Some("tiny")
+    );
+    assert_eq!(scene.touch_object_for_context(113.0, 103.0, 1.0), None);
+}
+
+#[test]
+fn a_small_shape_above_a_large_one_wins_inside_its_box_and_a_large_one_above_it_does_not() {
+    let small =
+        json!({"t":"f","id":"tiny","k":"RECT","pen":"BALLPOINT","c":0,"w":1,"p":[100,100,106,106]});
+    let large = json!({"t":"f","id":"big","k":"RECT","pen":"BALLPOINT","c":0,"w":1,"f":-1,"p":[110,0,400,300]});
+    let options = SelectionOptions {
+        shape_tolerance: 1.0,
+        min_target: 28.0,
+        ..Default::default()
+    };
+    let above = Scene::new(vec![el(large.clone()), el(small.clone())]);
+    assert_eq!(above.tap(110.5, 103.0, options), Some("tiny"));
+    let below = Scene::new(vec![el(small), el(large)]);
+    assert_eq!(below.tap(110.5, 103.0, options), Some("big"));
+}

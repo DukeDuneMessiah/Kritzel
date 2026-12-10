@@ -15,6 +15,10 @@ pub struct SelectionOptions {
     /// How much of an element must lie inside the lasso (setting `lassoMode`).
     #[serde(default)]
     pub lasso: LassoMode,
+    /// Small shapes (both sides below this) can be hit anywhere within a box of this size around their center, so
+    /// tiny components are still easy to grab. 0 = off. Page units: pass the wanted screen size divided by the zoom.
+    #[serde(default)]
+    pub min_target: f64,
 }
 
 /// Lasso: enclose fully, at least half (default, like the legacy Android app) or just touch.
@@ -95,6 +99,7 @@ impl Default for SelectionOptions {
             shape_tolerance: 8.0,
             text_tolerance: 4.0,
             lasso: LassoMode::Half,
+            min_target: 0.0,
         }
     }
 }
@@ -343,9 +348,16 @@ impl Scene {
         {
             return None;
         }
-        let index = (0..self.elements.len())
+        let exact = (0..self.elements.len())
             .rev()
-            .find(|&i| self.hits(i, x, y, options))?;
+            .find(|&i| self.hits(i, x, y, options));
+        let small = self.small_shape_at(x, y, options.min_target, |i| self.selectable(i, options));
+        // A small shape drawn above what was hit exactly (a tiny component on a large area) wins.
+        let index = match (exact, small) {
+            (Some(e), Some(s)) if s > e => s,
+            (Some(e), _) => e,
+            (None, small) => small?,
+        };
         if matches!(self.elements[index], Element::Diagram(_)) {
             if let Some(inner) = (0..self.elements.len()).rev().find(|&i| {
                 matches!(self.elements[i], Element::Stroke(_) | Element::Shape(_))
@@ -357,17 +369,77 @@ impl Scene {
         self.elements[index].id()
     }
 
+    /// The small shape (both sides of its frame below `min_target`) whose enlarged hit box of `min_target` around its
+    /// center contains the point: the smallest one, the topmost among equals. Handwriting never counts, only shapes,
+    /// so a stray dot of writing does not steal taps.
+    fn small_shape_at(
+        &self,
+        x: f64,
+        y: f64,
+        min_target: f64,
+        allowed: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        if !(min_target.is_finite() && min_target > 0.0) {
+            return None;
+        }
+        let mut best: Option<(usize, f64)> = None;
+        for i in (0..self.elements.len()).rev() {
+            if !matches!(self.elements[i], Element::Shape(_)) || !allowed(i) {
+                continue;
+            }
+            let Some(b) = self.cache[i].bounds else {
+                continue;
+            };
+            let (w, h) = (b.r - b.l, b.b - b.t);
+            if w >= min_target && h >= min_target {
+                continue;
+            }
+            // Short or thin pieces too: the box is at least `min_target` wide and high.
+            if w >= min_target * 4.0 || h >= min_target * 4.0 {
+                continue;
+            }
+            let (cx, cy) = b.center();
+            let (rx, ry) = (w.max(min_target) / 2.0, h.max(min_target) / 2.0);
+            if (x - cx).abs() > rx || (y - cy).abs() > ry {
+                continue;
+            }
+            let area = w * h;
+            if best.is_none_or(|(_, a)| area < a) {
+                best = Some((i, area));
+            }
+        }
+        best.map(|(i, _)| i)
+    }
+
     /// Finger on an embedded shape, image, text or chart. Empty space
     /// and handwriting stay free for one-finger navigation.
     pub fn touch_object(&self, x: f64, y: f64, tolerance: f64) -> Option<&str> {
-        self.touch_hit(x, y, tolerance, false)
+        self.touch_hit(x, y, tolerance, false, 0.0)
     }
 
     pub fn touch_object_for_context(&self, x: f64, y: f64, tolerance: f64) -> Option<&str> {
-        self.touch_hit(x, y, tolerance, true)
+        self.touch_hit(x, y, tolerance, true, 0.0)
     }
 
-    fn touch_hit(&self, x: f64, y: f64, tolerance: f64, include_locked: bool) -> Option<&str> {
+    /// Like [`Self::touch_object_for_context`], and small shapes can be hit anywhere in a box of `min_target`.
+    pub fn touch_object_for_context_min(
+        &self,
+        x: f64,
+        y: f64,
+        tolerance: f64,
+        min_target: f64,
+    ) -> Option<&str> {
+        self.touch_hit(x, y, tolerance, true, min_target)
+    }
+
+    fn touch_hit(
+        &self,
+        x: f64,
+        y: f64,
+        tolerance: f64,
+        include_locked: bool,
+        min_target: f64,
+    ) -> Option<&str> {
         if ![x, y, tolerance].iter().all(|v| v.is_finite()) || tolerance < 0.0 {
             return None;
         }
@@ -377,8 +449,9 @@ impl Scene {
             text_tolerance: tolerance,
             stroke_tolerance: tolerance,
             lasso: LassoMode::Half,
+            min_target: 0.0,
         };
-        (0..self.elements.len()).rev().find_map(|i| {
+        let exact = (0..self.elements.len()).rev().find_map(|i| {
             let object = &self.elements[i];
             if !matches!(
                 object,
@@ -391,7 +464,7 @@ impl Scene {
                 return None;
             }
             if self.hits_geometry(i, x, y, options) {
-                return object.id();
+                return Some(i);
             }
             let Element::Shape(shape) = object else {
                 return None;
@@ -410,10 +483,17 @@ impl Scene {
                 .iter()
                 .flat_map(|p| [p[0], p[1]])
                 .collect();
-            geom::in_poly(x, y, &polygon)
-                .then_some(object.id())
-                .flatten()
-        })
+            geom::in_poly(x, y, &polygon).then_some(i)
+        });
+        let small = self.small_shape_at(x, y, min_target, |i| {
+            include_locked || !self.elements[i].locked()
+        });
+        let index = match (exact, small) {
+            (Some(e), Some(s)) if s > e => s,
+            (Some(e), _) => e,
+            (None, small) => small?,
+        };
+        self.elements[index].id()
     }
     pub fn lasso(&self, poly: &[f64], options: SelectionOptions) -> Vec<&str> {
         if poly.len() < 6 || !poly.len().is_multiple_of(2) || poly.iter().any(|v| !v.is_finite()) {
@@ -614,6 +694,15 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
         Element::Shape(s) => {
             if tf.scale != 1.0 {
                 s.w = s.w.clamp(0.2, 80.0);
+                // The end symbols of a wire shrink and grow with it, although its line width stays.
+                if crate::schematic::has_marks(element) {
+                    let Element::Shape(original) = element else {
+                        unreachable!("a shape stays a shape")
+                    };
+                    let r = (crate::schematic::mark_radius(original) * tf.scale).clamp(0.3, 200.0);
+                    s.extra
+                        .insert(crate::schematic::MARK_SIZE.into(), rounded(r).into());
+                }
                 // A chosen arrow head grows and shrinks with its arrow.
                 if let Some(head) = geom::stored_head(s) {
                     s.extra
@@ -722,6 +811,10 @@ pub enum Command {
     ToggleFill,
     /// Sets the fill color of all fillable shapes to `color` (same opacity as "Form füllen", fill shape).
     FillColor {
+        color: i64,
+    },
+    /// Like `FillColor`, but fully opaque (the shape is filled solid, not tinted).
+    FillSolid {
         color: i64,
     },
     LockImages {
@@ -902,6 +995,13 @@ pub fn apply(
                     }
                 }
             }
+            Command::FillSolid { color } => {
+                if let Element::Shape(s) = &mut e {
+                    if fillable(s) {
+                        s.f = Some((*color & 0x00ff_ffff) | 0xFF00_0000);
+                    }
+                }
+            }
             Command::LockImages { locked } => {
                 if let Element::Image(i) = &mut e {
                     i.lk = Some(*locked);
@@ -1036,5 +1136,94 @@ mod anchored_comment_tests {
             panic!("image stays an image");
         };
         assert_eq!((i.x, i.y, i.w, i.h), (10.0, 20.0, 50.0, 40.0));
+    }
+}
+
+/// Smallest and largest factor of [`scaled_by`], like the two-finger scaling.
+pub const SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.05..=20.0;
+
+/// Scales the selected elements by `factor` about the center of their frame (user request, 2026-12-10: 0.5 and so
+/// on). With `keep_widths` the line widths stay as they are, so a halved circuit keeps its line weight.
+pub fn scaled_by(
+    elements: &[Element],
+    ids: &[String],
+    factor: f64,
+    keep_widths: bool,
+) -> Result<Vec<Element>, String> {
+    if !factor.is_finite() || !SCALE_RANGE.contains(&factor) {
+        return Err("Der Faktor muss zwischen 5 % und 2000 % liegen.".into());
+    }
+    let chosen = |e: &Element| e.id().is_some_and(|id| ids.iter().any(|s| s == id));
+    let frame = elements
+        .iter()
+        .filter(|e| chosen(e))
+        .filter_map(bounds)
+        .reduce(Bounds::union)
+        .ok_or("Es ist nichts zum Skalieren ausgewählt.")?;
+    let (x, y) = frame.center();
+    let mut out = apply(
+        elements,
+        ids,
+        &Command::Transform {
+            transform: Transform {
+                scale: factor,
+                anchor_x: x,
+                anchor_y: y,
+                ..Default::default()
+            },
+        },
+    )?;
+    if keep_widths && out.len() == elements.len() {
+        for (new, old) in out.iter_mut().zip(elements) {
+            if !chosen(old) {
+                continue;
+            }
+            match (new, old) {
+                (Element::Stroke(n), Element::Stroke(o)) => n.w = o.w,
+                (Element::Shape(n), Element::Shape(o)) => n.w = o.w,
+                _ => {}
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    fn rect(id: &str, p: [f64; 4]) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "t": "f", "id": id, "k": "RECT", "pen": "BALLPOINT", "c": 0, "w": 2.0, "p": p
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn scaling_halves_the_frame_about_its_center_and_can_keep_line_widths() {
+        let elements = vec![
+            rect("a", [0.0, 0.0, 100.0, 60.0]),
+            rect("other", [500.0, 0.0, 510.0, 10.0]),
+        ];
+        let ids = vec!["a".to_owned()];
+        let half = scaled_by(&elements, &ids, 0.5, false).unwrap();
+        let b = bounds(&half[0]).unwrap();
+        // The frame is 50 x 30 around the old center (50, 30); the line width halves too.
+        assert!((b.center().0 - 50.0).abs() < 0.6 && (b.center().1 - 30.0).abs() < 0.6);
+        let Element::Shape(s) = &half[0] else {
+            panic!()
+        };
+        assert!((s.w - 1.0).abs() < 1e-9);
+        assert_eq!(half[1], elements[1], "unselected elements stay");
+        let kept = scaled_by(&elements, &ids, 0.5, true).unwrap();
+        let Element::Shape(s) = &kept[0] else {
+            panic!()
+        };
+        assert_eq!(s.w, 2.0);
+        assert!(bounds(&kept[0]).unwrap().r - bounds(&kept[0]).unwrap().l < 60.0);
+        // Out-of-range factors and an empty selection are refused.
+        assert!(scaled_by(&elements, &ids, 0.0, true).is_err());
+        assert!(scaled_by(&elements, &ids, 25.0, true).is_err());
+        assert!(scaled_by(&elements, &[], 0.5, true).is_err());
     }
 }

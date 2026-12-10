@@ -1147,6 +1147,20 @@ mod tests {
             app.settings_section = section;
             shot(&mut app, &format!("Einstellungen {section}"), Vec::new());
         }
+        // Toggle conditional settings so hidden sub-rows (pen wheel, classic row, custom palette, etc.) are checked too.
+        app.cfg.settings.pen_wheel = true;
+        app.cfg.settings.goodnotes_style = true;
+        app.cfg.settings.pen_prediction = Some(true);
+        app.cfg.settings.stylus_only = true;
+        app.cfg.settings.one_note_layout = false;
+        for section in 0..7 {
+            app.settings_section = section;
+            shot(
+                &mut app,
+                &format!("Einstellungen alt {section}"),
+                Vec::new(),
+            );
+        }
         app.settings_open = false;
         let ed = app.editor.as_ref().unwrap();
         let mut dialog = crate::export_dialog::ExportDialog::new(
@@ -1320,7 +1334,7 @@ mod tests {
         rec.ed().show_pages = false;
         rec.settle(12);
         rec.caption =
-            Some("OneNote view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
+            Some("Ribbon view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
         rec.hold(2.2);
         let onenote = rec.last_name();
         rec.app.cfg.settings.one_note_layout = false;
@@ -1332,7 +1346,7 @@ mod tests {
         let classic = rec.last_name();
         rec.app.cfg.settings.one_note_layout = true;
         rec.caption =
-            Some("OneNote view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
+            Some("Ribbon view · notebooks as tabs, ribbon with Draw, Insert, Page, Study".into());
         rec.settle(4);
         rec.hold(0.8);
         rec.crossfade(&classic, 8);

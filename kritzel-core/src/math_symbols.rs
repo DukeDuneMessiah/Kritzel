@@ -72,7 +72,14 @@ pub fn recognize_math(input: &[f64]) -> Option<RecognizedShape> {
     integral(&points, (l, t, r, b))
         .or_else(|| sum(&points, (l, t, r, b)))
         .or_else(|| root(&points, (l, t, r, b)))
-        .or_else(|| bracket(&points, (l, t, r, b)))
+        .or_else(|| {
+            // A tall curved arrow looks like a round bracket with a small jitter at its end: the head decides, an
+            // arrow stays an arrow (user report 2026-12-05).
+            if crate::curve_shapes::recognize_curve_arrow(&points).is_some() {
+                return None;
+            }
+            bracket(&points, (l, t, r, b))
+        })
 }
 
 /// Single bracket: tall, starting at the top and ending at the bottom (or vice versa), both ends on the same side.
@@ -335,6 +342,41 @@ mod tests {
             [20.0, 70.0],
         ]));
         assert_eq!(square.map(|s| s.kind), Some("BRACKET_L"));
+    }
+
+    /// User report 2026-12-05: some round (curved) arrows became round brackets. A tall arc with a head, drawn in one
+    /// stroke, looks like "(" with a jitter at its end.
+    #[test]
+    fn a_tall_curved_arrow_is_not_taken_for_a_round_bracket() {
+        for sign in [1.0_f64, -1.0] {
+            let r = 160.0;
+            let mut points: Vec<[f64; 2]> = (0..=40)
+                .map(|i| {
+                    let a = (-50.0 + 100.0 * i as f64 / 40.0).to_radians();
+                    [500.0 - sign * r * a.cos(), 300.0 + r * a.sin()]
+                })
+                .collect();
+            let tip = *points.last().unwrap();
+            let before = points[points.len() - 4];
+            let (dx, dy) = (tip[0] - before[0], tip[1] - before[1]);
+            let len = dx.hypot(dy);
+            let (dx, dy) = (dx / len, dy / len);
+            let barb = |turn: f64| {
+                let (s, c) = turn.to_radians().sin_cos();
+                [
+                    tip[0] - 16.0 * (dx * c - dy * s),
+                    tip[1] - 16.0 * (dx * s + dy * c),
+                ]
+            };
+            points.extend([barb(28.0), tip, barb(-28.0)]);
+            let stroke = polyline(&points);
+            assert!(recognize_math(&stroke).is_none(), "sign {sign}");
+            assert_eq!(
+                crate::shape_recognition::recognize_shape(&stroke).map(|s| s.kind),
+                Some("CURVE_ARROW"),
+                "sign {sign}"
+            );
+        }
     }
 
     #[test]

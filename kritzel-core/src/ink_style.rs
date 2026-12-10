@@ -1,7 +1,8 @@
 //! Pen effects (user request, 2026-11-11, numbers after `stift-prototyp.html`): ink flow for the fountain pen, grain
 //! for the pencil. Plus the shape of the further pens (2026-11-16): brush with attack and taper, calligraphy nib
-//! with width by writing direction, colored pencil with strong grain. For them this is not an add-on but the
-//! pen itself: they also apply with the setting "Stifteffekte: Aus" (pen effects: off).
+//! with width by writing direction, colored pencil with strong grain, and true ballpoint (`REAL_BALLPOINT`) with
+//! crisp pressure feel, tapered entry/exit and light-pressure/high-speed micro-skips. For them this is not an add-on
+//! but the pen itself: they also apply with the setting "Stifteffekte: Aus" (pen effects: off).
 //!
 //! Pure functions without egui and GPU. An effect may only arise from position, pressure, point spacing (≈ speed) and
 //! the stroke seed, because the format only stores x, y and pressure. The computation is causal (point `i`
@@ -96,6 +97,7 @@ enum Kind {
     Brush,
     Calligraphy,
     Crayon,
+    RealBallpoint,
 }
 
 impl Kind {
@@ -106,6 +108,7 @@ impl Kind {
             "BRUSH" => Self::Brush,
             "CALLIGRAPHY" => Self::Calligraphy,
             "CRAYON" => Self::Crayon,
+            "REAL_BALLPOINT" => Self::RealBallpoint,
             _ => Self::Plain,
         }
     }
@@ -117,11 +120,15 @@ impl Kind {
             Self::Brush => "BRUSH",
             Self::Calligraphy => "CALLIGRAPHY",
             Self::Crayon => "CRAYON",
+            Self::RealBallpoint => "REAL_BALLPOINT",
         }
     }
     /// Pens whose shape belongs to the pen and cannot be switched off.
     fn always(self) -> bool {
-        matches!(self, Self::Brush | Self::Calligraphy | Self::Crayon)
+        matches!(
+            self,
+            Self::Brush | Self::Calligraphy | Self::Crayon | Self::RealBallpoint
+        )
     }
 }
 
@@ -192,6 +199,14 @@ const NIB_ANGLE: f32 = 40.0;
 /// Colored pencil: shorter stripes than the pencil (coarser grain) and the highest opacity.
 const CRAYON_STRIPE: f32 = 5.0;
 const CRAYON_ALPHA: f32 = 0.9;
+/// True ballpoint: short pressure smoothing for crisp nib feel, entry/exit tapers, and organic multi-scale grain.
+const REAL_BALLPOINT_PRESSURE_LENGTH: f32 = 1.6;
+const REAL_BALLPOINT_START: f32 = 3.2;
+const REAL_BALLPOINT_TAIL: u32 = 5;
+const REAL_BALLPOINT_SKIP_FAST_SCALE: f32 = 2.4;
+const REAL_BALLPOINT_SKIP_MID_SCALE: f32 = 6.7;
+const REAL_BALLPOINT_ENV_SCALE: f32 = 15.5;
+const REAL_BALLPOINT_EDGE_SCALE: f32 = 4.5;
 
 impl StrokeStyle {
     /// `None` if there is nothing to do for this pen kind or level (then the stroke stays unchanged).
@@ -246,10 +261,15 @@ impl StrokeStyle {
         self.last = Some((x, y));
         let p = pressure.clamp(0.0, 1.0);
         let g = self.gain;
+        let pressure_length = if self.kind == Kind::RealBallpoint {
+            REAL_BALLPOINT_PRESSURE_LENGTH
+        } else {
+            PRESSURE_LENGTH
+        };
         self.pressure = if self.pressure < 0.0 {
             p
         } else {
-            self.pressure + (1.0 - (-step / PRESSURE_LENGTH).exp()) * (p - self.pressure)
+            self.pressure + (1.0 - (-step / pressure_length).exp()) * (p - self.pressure)
         };
         let pen = self.kind.pen();
         // Width from the smoothed instead of the raw pressure (ratio to the width the host already computes).
@@ -362,6 +382,97 @@ impl StrokeStyle {
                     alpha_right: side(0x7777_7777),
                 }
             }
+            Kind::RealBallpoint => {
+                // Crisp entry taper (causal: identical while writing and after lift-off).
+                let start = (self.arc / REAL_BALLPOINT_START).clamp(0.0, 1.0);
+                let mut radius = 0.56 + 0.44 * start * start * (3.0 - 2.0 * start);
+                // Subtle oil-paste speed response: fast strokes run slightly finer, slow ones fuller.
+                if i >= 3 && self.sum > 1e-6 {
+                    let v = (self.steps.iter().sum::<f32>() / 3.0) / (self.sum / i as f32);
+                    radius *= 1.0 + 0.08 * (1.0 - v).clamp(-1.0, 1.0);
+                }
+                let fast = ((step - 2.2) / 4.0).clamp(0.0, 1.0);
+                radius *= 1.0 - 0.10 * fast;
+                // Crisp exit taper on lift-off (only for real strokes, leaving short dots intact).
+                let mut lift_fade = 1.0f32;
+                let mut exit_dryness = 0.0f32;
+                if let Some(n) = self.total {
+                    if n >= 6 {
+                        let end = (n - 1).saturating_sub(i);
+                        if end < REAL_BALLPOINT_TAIL {
+                            let t = end as f32 / REAL_BALLPOINT_TAIL as f32;
+                            radius *= 0.30 + 0.70 * t.powf(0.85);
+                            // Ballpoint ink naturally feathers and thins slightly near stroke exits.
+                            exit_dryness = 0.14 * (1.0 - t);
+                            if end < 2 {
+                                lift_fade = 0.72 + 0.28 * (end as f32 / 2.0);
+                            }
+                        }
+                    }
+                }
+                // Pressure-sensitive paper bite and occasional organic micro-skips on very light / fast flicks
+                // and stroke exits, while firm/normal writing remains crisp and legible.
+                let light = (1.0 - self.pressure).clamp(0.0, 1.0);
+                let very_light = ((0.55 - self.pressure) / 0.55).clamp(0.0, 1.0);
+                let fast_skip = ((step - 2.6) / 4.2).clamp(0.0, 1.0);
+                let skip_fast = value_noise(
+                    self.arc,
+                    self.seed ^ 0x4242_1337,
+                    REAL_BALLPOINT_SKIP_FAST_SCALE,
+                );
+                let skip_mid = value_noise(
+                    self.arc,
+                    self.seed ^ 0x7331_CAFE,
+                    REAL_BALLPOINT_SKIP_MID_SCALE,
+                );
+                let skip_env =
+                    value_noise(self.arc, self.seed ^ 0x9191_7777, REAL_BALLPOINT_ENV_SCALE);
+                // Multi-frequency modulation avoids periodic/artificial skip patterns while preserving tail reach.
+                let skip_signal = (0.72 * skip_fast + 0.28 * skip_mid) * (0.74 + 0.26 * skip_env);
+                // Fast firm strokes stay solid; dryness concentrates on light pressure, fast light flicks,
+                // and stroke exits.
+                let dryness = (0.30 * very_light * very_light
+                    + 0.28 * fast_skip * (0.15 + 0.85 * light)
+                    + 0.05 * (1.0 - start) * light
+                    + exit_dryness)
+                    * g.min(1.4);
+                let threshold = (1.0 - dryness).clamp(0.50, 0.985);
+                // Subtle pressure-dependent ink saturation & asymmetric edge tooth on paper.
+                let ink_density = 0.86 + 0.132 * self.pressure.powf(0.65);
+                let edge = |salt: u32| {
+                    let n = value_noise(self.arc, self.seed ^ salt, REAL_BALLPOINT_EDGE_SCALE);
+                    (ink_density - (0.025 + 0.08 * light * light) * n * g.min(1.4))
+                        .clamp(0.72, 0.992)
+                };
+                let (mut alpha_left, mut alpha_right) = (edge(0x2121_4545), edge(0x6363_8787));
+                if skip_signal > threshold {
+                    let depth = ((skip_signal - threshold) / 0.14).clamp(0.0, 1.0);
+                    if depth > 0.78 && light > 0.45 {
+                        // Rare hairline micro-skip on genuinely light/fast strokes (softened, not stark black/white).
+                        radius *= 0.74;
+                        alpha_left *= 0.10;
+                        alpha_right *= 0.14;
+                    } else {
+                        // Gentle dry-nib fade keeps handwriting natural and legible.
+                        let keep = (1.0 - 0.85 * depth).clamp(0.32, 1.0);
+                        radius *= 1.0 - 0.18 * depth;
+                        alpha_left *= keep;
+                        alpha_right *= keep;
+                    }
+                }
+                alpha_left = (alpha_left * lift_fade).clamp(0.0, 0.992);
+                alpha_right = (alpha_right * lift_fade).clamp(0.0, 0.995);
+                // Keep `alpha_left != alpha_right` and `< 0.999` so `StrokeTessellator` chunks and the
+                // finished stroke always choose the exact same vertex layout and outward half-caps.
+                if (alpha_left - alpha_right).abs() < 1e-4 {
+                    alpha_right = (alpha_left + 0.002).min(0.995);
+                }
+                Shade {
+                    radius: (radius * smooth).clamp(0.18, 2.0),
+                    alpha_left,
+                    alpha_right,
+                }
+            }
         }
     }
 }
@@ -381,12 +492,69 @@ mod tests {
     /// off).
     #[test]
     fn the_new_pens_keep_their_shape_when_effects_are_off() {
-        for pen in ["BRUSH", "CALLIGRAPHY", "CRAYON"] {
+        for pen in ["BRUSH", "CALLIGRAPHY", "CRAYON", "REAL_BALLPOINT"] {
             assert!(StrokeStyle::new(pen, StyleLevel::Off, 1).is_some(), "{pen}");
             let off = run(pen, StyleLevel::Off, 2.0);
             let subtle = run(pen, StyleLevel::Subtle, 2.0);
             assert_eq!(off, subtle, "{pen}: Aus zeichnet wie Dezent");
         }
+    }
+
+    #[test]
+    fn real_ballpoint_tapers_skips_on_light_fast_strokes_and_stays_solid_when_firm() {
+        let mut live_style = StrokeStyle::new("REAL_BALLPOINT", StyleLevel::Subtle, 11).unwrap();
+        let live: Vec<Shade> = (0..60)
+            .map(|i| live_style.next(i as f32 * 1.0, 0.0, 0.75))
+            .collect();
+        // Entry taper: first point is finer than the middle, opens over the first ~3.5 page points.
+        assert!(live[0].radius < 0.65, "fine entry: {}", live[0].radius);
+        assert!(live[8].radius > 0.9, "open after entry: {}", live[8].radius);
+        // Finished stroke: identical prefix up to the last 5 points, then crisp exit taper.
+        let mut done_style = StrokeStyle::new("REAL_BALLPOINT", StyleLevel::Subtle, 11)
+            .unwrap()
+            .with_total(60);
+        let done: Vec<Shade> = (0..60)
+            .map(|i| done_style.next(i as f32 * 1.0, 0.0, 0.75))
+            .collect();
+        assert_eq!(done[..55], live[..55]);
+        assert!(done[59].radius < 0.4 * live[59].radius);
+        assert!(done[56].radius > done[58].radius);
+        // Short dot (<= 5 points) stays visible on lift-off.
+        let mut dot_style = StrokeStyle::new("REAL_BALLPOINT", StyleLevel::Subtle, 11)
+            .unwrap()
+            .with_total(1);
+        let dot = dot_style.next(0.0, 0.0, 0.6);
+        assert!(dot.radius >= 0.5, "dot stays visible: {}", dot.radius);
+        // Firm steady stroke stays solid; normal medium writing stays legible; fast light stroke shows subtle skips.
+        let dry_count = |step: f32, pressure: f32| {
+            let mut s = StrokeStyle::new("REAL_BALLPOINT", StyleLevel::Subtle, 23).unwrap();
+            (0..500)
+                .map(|i| s.next(i as f32 * step, 0.0, pressure))
+                .filter(|sh| sh.alpha_left < 0.7)
+                .count()
+        };
+        let firm_dry = dry_count(1.0, 0.85);
+        let normal_dry = dry_count(2.0, 0.55);
+        let fast_light_dry = dry_count(5.0, 0.15);
+        assert_eq!(
+            firm_dry, 0,
+            "firm stroke stays completely solid: {firm_dry}"
+        );
+        assert!(
+            normal_dry <= 10,
+            "normal steady writing stays legible without excessive fading: {normal_dry}"
+        );
+        assert!(
+            fast_light_dry > 15 && fast_light_dry < 250,
+            "fast light stroke shows organic skips without becoming illegible: {fast_light_dry}"
+        );
+        // Distinct halves & translucent invariant for live/chunked tessellation parity.
+        for s in &live {
+            assert_ne!(s.alpha_left, s.alpha_right);
+            assert!(s.alpha_left < 0.999 && s.alpha_right < 0.999);
+        }
+        // Standard BALLPOINT stays completely untouched (old files remain identical).
+        assert!(StrokeStyle::new("BALLPOINT", StyleLevel::Strong, 1).is_none());
     }
 
     #[test]
