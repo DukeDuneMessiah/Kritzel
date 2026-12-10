@@ -181,8 +181,8 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 
 ## Get Kritzel
 
-**Ready-made programs:** the workflow *Native Rust-App* (`.github/workflows/desktop.yml`) builds Windows and Linux programs;
-download the artifact of the latest successful run.
+**Ready-made programs:** download the Windows executable, Linux archive, or Android ARM64 APK from
+[GitHub Releases](https://github.com/DukeDuneMessiah/Kritzel/releases). Open the APK on your tablet to install it.
 
 **Build it yourself** (Rust stable):
 
