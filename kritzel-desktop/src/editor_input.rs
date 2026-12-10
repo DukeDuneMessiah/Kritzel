@@ -900,7 +900,12 @@ impl Editor {
                 kritzel_core::tip_gestures::TapResult::Pending { .. }
             )
         {
-            let hit = kritzel_core::scribble_erase::targets(&l, self.elements(), self.erase_filter);
+            let hit = kritzel_core::scribble_erase::targets_with(
+                &l,
+                self.elements(),
+                self.erase_filter,
+                self.scribble_erase_turns,
+            );
             if !hit.is_empty() {
                 self.snapshot();
                 let els = self.elements_mut();

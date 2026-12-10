@@ -1513,6 +1513,10 @@ mod android_typed_text {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // New Android app: "Einfügen" (paste) next to a text field stores the text; here it becomes the paste event
         // that the focused field handles like Ctrl+V (the on-screen keyboard does not deliver it).
@@ -1850,9 +1854,11 @@ impl eframe::App for App {
         let mut back = false;
         let mut preferences_changed = false;
         let custom_bar = title_bar::shown(&ctx, &self.cfg.settings);
-        let stylus_near = self.pen.stylus_near();
+        // Only suppress edge resizing while actively mid-stroke on the canvas, so mouse, touch,
+        // AND stylus can all resize the window from its edges/corners on Wayland/Linux.
+        let writing = self.editor.as_ref().is_some_and(Editor::drawing);
         let resize_edge = if custom_bar {
-            title_bar::begin_resize_edges(&ctx, stylus_near)
+            title_bar::begin_resize_edges(&ctx, writing)
         } else {
             title_bar::clear_resize_edges();
             false
@@ -1906,6 +1912,7 @@ impl eframe::App for App {
             ed.endless_canvas_mode = self.cfg.settings.endless_canvas_mode;
             ed.shape_recognition = self.cfg.settings.shape_recognition;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
+            ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
             ed.schematic_mode = self.cfg.settings.schematic_mode;
             // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
@@ -2657,9 +2664,6 @@ impl eframe::App for App {
         self.locations_ui(&ctx, &th);
         #[cfg(target_arch = "wasm32")]
         crate::web::end_frame(self);
-        if custom_bar {
-            title_bar::paint_resize_cursor(&ctx, stylus_near);
-        }
         let allow_caption = title_bar::shown(&ctx, &self.cfg.settings)
             && !self.location_dialog_open()
             && !egui::Popup::is_any_open(&ctx);
@@ -2724,6 +2728,10 @@ impl eframe::App for App {
                 editor.pen_cursor_color(pos, tip_eraser, th.ink)
             })
         });
+        // Apply resize cursor AFTER `pen.paint_cursor` so stylus hover on a window edge shows the resize arrow.
+        if custom_bar {
+            title_bar::paint_resize_cursor(&ctx, writing);
+        }
 
         // Metrics (F12)
         let now = Instant::now();

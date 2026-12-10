@@ -1331,6 +1331,7 @@ impl PenInput {
 
     /// Whether a real stylus (not a mouse button or finger touch) is currently hovering or touching.
     /// Unlike `PenFrame::near`, this stays `false` when pressing the mouse button (e.g. on window resize edges).
+    #[cfg(test)]
     pub fn stylus_near(&self) -> bool {
         self.tablet_near || self.tablet_down || self.tablet_stroke
     }

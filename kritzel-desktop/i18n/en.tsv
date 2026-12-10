@@ -2407,3 +2407,8 @@ Die eingebettete Mediendatei wurde im Heft nicht gefunden.	The embedded media fi
 Nicht unterstütztes Audio- oder Videoformat.	Unsupported audio or video format.
 Ungültige Mediendatei.	Invalid media file.
 Diese Medienkennung ist bereits vorhanden.	This media ID already exists.
+Sehr früh	Very early
+Früh	Early
+Streng	Strict
+Auslösen beim Kritzeln	Scribble sensitivity
+Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.	How many direction reversals over ink trigger erasing. “Very early” or “Early” erases after a shorter scratch-out.
