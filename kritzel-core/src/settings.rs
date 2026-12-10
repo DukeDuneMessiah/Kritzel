@@ -448,10 +448,14 @@ pub struct Settings {
     /// colors.
     #[serde(rename = "customColors", deserialize_with = "custom_colors")]
     pub custom_colors: Vec<i64>,
-    /// Own pen colors of the Goodnotes tool row, apart from the palette (right of it, after a line; user wish
-    /// 2026-12-01). Signed ARGB like `customColors`. See [`crate::palette::add_extra_color`].
+    /// Former own pen colors of the Goodnotes tool row, apart from the palette (2026-12-01 to 2026-12-10). Only read:
+    /// [`Settings::migrate_extra_colors`] moves them into a custom palette and empties the list. Signed ARGB.
     #[serde(rename = "extraColors")]
     pub extra_colors: Vec<i64>,
+    /// Palette of the marker (user wish 2026-12-10: other colors for markers than for pens), numbered like
+    /// `palette_index`. `None` = the pens' palette. Extra field of the shared UI. See [`crate::palette`].
+    #[serde(rename = "markerPalette", skip_serializing_if = "Option::is_none")]
+    pub marker_palette_index: Option<i32>,
     /// All custom palettes with names (extra field of the shared UI). Empty = only `custom_colors` as "Eigene".
     /// Selection via `palette_index` = `palette::CUSTOM_INDEX` + number. See [`crate::palette`].
     #[serde(rename = "customPalettes", skip_serializing_if = "Vec::is_empty")]
@@ -625,6 +629,7 @@ impl Default for Settings {
             presets2: String::new(),
             custom_colors: vec![],
             extra_colors: vec![],
+            marker_palette_index: None,
             custom_palettes: vec![],
             pen_bindings: None,
             pen_double_click_ms: crate::pen_shortcuts::DOUBLE_CLICK_MS as u32,

@@ -55,24 +55,16 @@ impl Editor {
     }
     pub fn sync_favorites(&mut self, s: &Settings) {
         self.fav_hint_seen |= s.fav_hint_seen;
-        // Own colors of the tool row (a few numbers, compared every frame).
-        if !self.extra_colors_changed
-            && (self.extra_colors.len() != s.extra_colors.len()
-                || self
-                    .extra_colors
-                    .iter()
-                    .zip(&s.extra_colors)
-                    .any(|(a, b)| *a != *b as u32))
-        {
-            self.extra_colors = s.extra_colors.iter().map(|c| *c as u32).collect();
-        }
         // Rebuild only on changes (runs every frame).
         if self.palette_index != s.palette_index
+            || self.hl_palette_index != s.marker_palette_index
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
             self.palette = s.palette_colors();
             self.palette_index = s.palette_index;
+            self.hl_palette = s.marker_palette_colors();
+            self.hl_palette_index = s.marker_palette_index;
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);
@@ -158,20 +150,64 @@ impl Editor {
             right.apply_settings_options(before, after);
         }
     }
-    /// Choose a palette in the pen menu or the ribbon: show immediately, into the settings on the next save.
+    /// Choose the pens' palette in the pen menu, the ribbon or the tool row: show immediately, into the settings on the
+    /// next save. A marker without its own palette follows.
     pub(super) fn choose_palette(&mut self, index: i32) {
         if let Some((_, _, colors)) = self.palette_choices.iter().find(|(i, ..)| *i == index) {
             self.palette.clone_from(colors);
         }
         self.palette_index = index;
         self.pending_palette = Some(index);
+        if self.hl_palette_index.is_none() {
+            self.hl_palette.clone_from(&self.palette);
+        }
+    }
+
+    /// Choose the marker's palette (user wish 2026-12-10); `None`: the pens' palette.
+    pub(super) fn choose_marker_palette(&mut self, index: Option<i32>) {
+        let colors = index.and_then(|index| {
+            self.palette_choices
+                .iter()
+                .find(|(i, ..)| *i == index)
+                .map(|(.., colors)| colors.clone())
+        });
+        self.hl_palette = colors.unwrap_or_else(|| self.palette.clone());
+        self.hl_palette_index = index;
+        self.pending_hl_palette = Some(index);
+    }
+
+    /// Palette of the pens or of the marker, for the tool row, the pen menu and the ribbon.
+    pub(super) fn tool_palette(&self, marker: bool) -> &[u32] {
+        if marker {
+            &self.hl_palette
+        } else {
+            &self.palette
+        }
+    }
+
+    /// Chosen palette number of the pens or of the marker (`None`: the marker follows the pens).
+    pub(super) fn tool_palette_index(&self, marker: bool) -> Option<i32> {
+        if marker {
+            self.hl_palette_index
+        } else {
+            Some(self.palette_index)
+        }
+    }
+
+    /// Palette choice for the pens (`Some`) or the marker (`None` = like the pens).
+    pub(super) fn choose_tool_palette(&mut self, marker: bool, index: Option<i32>) {
+        match (marker, index) {
+            (true, index) => self.choose_marker_palette(index),
+            (false, Some(index)) => self.choose_palette(index),
+            (false, None) => {}
+        }
     }
 
     /// Mixed color like the legacy Android app ("+" next to the colors): into the chosen custom palette (otherwise the
-    /// first) and directly as the pen's color.
+    /// first; for the marker its own palette) and directly as the pen's color.
     pub(super) fn add_mixed_color(&mut self, color: u32) {
         let color = color | 0xFF00_0000;
-        self.pending_custom_color = Some(color);
+        self.pending_custom_color = Some((color, self.hl()));
         if self.hl() {
             self.hl_color = color;
         } else {
@@ -186,10 +222,20 @@ impl Editor {
             changed |= s.palette_index != index;
             s.palette_index = index;
         }
-        if let Some(color) = self.pending_custom_color.take() {
-            s.add_custom_color(color);
+        if let Some(index) = self.pending_hl_palette.take() {
+            changed |= s.marker_palette_index != index;
+            s.marker_palette_index = index;
+        }
+        if let Some((color, marker)) = self.pending_custom_color.take() {
+            if marker {
+                s.add_marker_custom_color(color);
+            } else {
+                s.add_custom_color(color);
+            }
             changed = true;
         }
+        // Former own colors of the tool row become a custom palette (once; nothing to do afterwards).
+        changed |= s.migrate_extra_colors();
         changed |= s.fav_hint_seen != self.fav_hint_seen;
         changed |= s.marker_pdf_text != self.marker_pdf_text;
         s.marker_pdf_text = self.marker_pdf_text;
@@ -220,10 +266,6 @@ impl Editor {
             s.text_font = self
                 .text_font
                 .map_or_else(|| s.text_font.clone(), |f| f.key().to_owned());
-            changed = true;
-        }
-        if std::mem::take(&mut self.extra_colors_changed) {
-            s.extra_colors = self.extra_colors.iter().map(|c| *c as i32 as i64).collect();
             changed = true;
         }
         // Page sidebar: whichever button toggled it, the choice is kept for all tabs.
@@ -401,26 +443,67 @@ mod tests {
     }
 
     #[test]
-    fn own_pen_colors_are_saved_apart_from_the_palette() {
-        let mut settings = Settings::default();
+    fn the_marker_palette_is_saved_apart_from_the_pens_palette() {
+        let mut settings = Settings {
+            palette_index: 2,
+            ..Default::default()
+        };
         let mut ed = editor();
         ed.restore_preferences(&settings);
-        let palette_before = (settings.palette_index, settings.custom_palettes.clone());
-        ed.extra_colors = vec![0xFF12_3456];
-        ed.extra_colors_changed = true;
-        // The frame's sync runs before the write-back and must not take the old (empty) list.
-        ed.sync_favorites(&settings);
-        assert_eq!(ed.extra_colors, vec![0xFF12_3456]);
-        assert!(ed.store_preferences(&mut settings).unwrap());
-        assert_eq!(settings.extra_colors, vec![0xFF12_3456_u32 as i32 as i64]);
         assert_eq!(
-            (settings.palette_index, settings.custom_palettes.clone()),
-            palette_before
+            ed.tool_palette(true),
+            ed.tool_palette(false),
+            "follows the pens"
         );
-        // A new tab gets them from the settings.
+        ed.choose_marker_palette(Some(5));
+        assert_eq!(ed.tool_palette(true), kritzel_core::palette::ALL[5].colors);
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert_eq!(
+            (settings.palette_index, settings.marker_palette_index),
+            (2, Some(5))
+        );
+        // Another pens' palette leaves the marker's own one alone.
+        ed.choose_palette(3);
+        assert_eq!(ed.tool_palette(true), kritzel_core::palette::ALL[5].colors);
+        ed.store_preferences(&mut settings).unwrap();
+        // A new tab gets both from the settings.
         let mut next = editor();
         next.restore_preferences(&settings);
-        assert_eq!(next.extra_colors, vec![0xFF12_3456]);
+        assert_eq!(
+            next.tool_palette(false),
+            kritzel_core::palette::ALL[3].colors
+        );
+        assert_eq!(
+            next.tool_palette(true),
+            kritzel_core::palette::ALL[5].colors
+        );
+        // Back to "like the pens": it follows them again.
+        next.choose_marker_palette(None);
+        next.choose_palette(4);
+        assert_eq!(
+            next.tool_palette(true),
+            kritzel_core::palette::ALL[4].colors
+        );
+        next.store_preferences(&mut settings).unwrap();
+        assert_eq!(settings.marker_palette_index, None);
+    }
+
+    #[test]
+    fn former_own_tool_row_colors_move_into_a_palette_on_the_first_save() {
+        let mut settings = Settings {
+            extra_colors: vec![0xFF12_3456_u32 as i32 as i64],
+            ..Default::default()
+        };
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert!(settings.extra_colors.is_empty());
+        assert_eq!(settings.palette_index, 0, "the chosen palette stays");
+        ed.sync_favorites(&settings);
+        assert!(ed.palette_choices.iter().any(|(_, name, colors)| {
+            name == kritzel_core::palette::EXTRA_COLORS_NAME && colors == &[0xFF12_3456]
+        }));
+        assert!(!ed.store_preferences(&mut settings).unwrap(), "only once");
     }
 
     #[test]

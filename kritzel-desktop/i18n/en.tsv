@@ -2269,10 +2269,16 @@ Stift, Tasten und Gesten	Pen, buttons and gestures
 Schrift	Font
 4 bis 144 pt	4 to 144 pt
 Stil und Ausrichtung	Style and alignment
-Eigene Farbe hinzufügen (mit Hex-Wert)	Add your own color (with hex value)
-Diese eigene Farbe entfernen	Remove this color of your own
 Farbe der Palette	Color of the palette
-Eigene Farben fügst du mit + rechts hinzu. Die Farben der Palette änderst du in den Einstellungen.	Add your own colors with + on the right. The palette's colors are changed in the settings.
+Neue Farben fügst du in der Palette hinzu. Eine andere Palette wählst du mit dem Palettenknopf rechts.	New colors are added in the palette. Choose another palette with the palette button on the right.
+Palette für Stifte	Palette for pens
+Palette für Marker	Palette for the marker
+Palette für Stifte wählen	Choose the palette for pens
+Palette für Marker wählen	Choose the palette for the marker
+PALETTE FÜR MARKER	MARKER PALETTE
+Wie Stift	Same as pens
+Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben.	The marker can have a palette of its own, for example with lighter colors.
+Eigene Farben	Own colors
 Farbpalette bearbeiten	Edit color palette
 nicht auf dieser Seite	not on this page
 Letzter Treffer	Last match

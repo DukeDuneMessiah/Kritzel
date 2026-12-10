@@ -1965,9 +1965,11 @@ impl Editor {
             PropsTarget::Preset(_) => "Stift bearbeiten",
             PropsTarget::Current => "Aktueller Stift",
         };
-        let palette = self.palette.clone();
+        // A marker shows and chooses the marker's palette (it can have its own, user wish 2026-12-10).
+        let marker = props.draft.kind == "HIGHLIGHTER";
+        let palette = self.tool_palette(marker).to_vec();
         let choices = self.palette_choices.clone();
-        let current_palette = self.palette_index;
+        let current_palette = self.tool_palette_index(marker);
         let mut palette_pick = None;
         let mut mixed = None;
         let count = self.presets.len();
@@ -2107,23 +2109,36 @@ impl Editor {
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             // Switch palette like the legacy Android app (palette icon in the pen menu).
-                            let name = choices
-                                .iter()
-                                .find(|(i, ..)| *i == current_palette)
-                                .map_or("Palette", |(_, name, _)| name.as_str());
+                            let name = match current_palette {
+                                None => "Wie Stift",
+                                Some(current) => choices
+                                    .iter()
+                                    .find(|(i, ..)| *i == current)
+                                    .map_or("Palette", |(_, name, _)| name.as_str()),
+                            };
                             egui::ComboBox::from_id_salt(("pen_props_palette", props.id))
                                 .width(170.0)
                                 .selected_text(crate::i18n::tx(name))
                                 .show_ui(ui, |ui| {
+                                    if marker
+                                        && ui
+                                            .selectable_label(
+                                                current_palette.is_none(),
+                                                crate::i18n::t("Wie Stift"),
+                                            )
+                                            .clicked()
+                                    {
+                                        palette_pick = Some(None);
+                                    }
                                     for (index, name, _) in &choices {
                                         if ui
                                             .selectable_label(
-                                                *index == current_palette,
+                                                current_palette == Some(*index),
                                                 crate::i18n::tx(name),
                                             )
                                             .clicked()
                                         {
-                                            palette_pick = Some(*index);
+                                            palette_pick = Some(Some(*index));
                                         }
                                     }
                                 });
@@ -2434,13 +2449,13 @@ impl Editor {
             self.set_marker_merge(marker_merge);
         }
         if let Some(index) = palette_pick {
-            self.choose_palette(index);
+            self.choose_tool_palette(marker, index);
         }
         if let Some(color) = mixed {
             let color = color | 0xFF00_0000;
             props.draft.color = color as i32;
             props.mixer = None;
-            self.pending_custom_color = Some(color);
+            self.pending_custom_color = Some((color, marker));
             changed = true;
         }
         if changed {

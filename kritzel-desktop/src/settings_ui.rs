@@ -2387,6 +2387,39 @@ fn palette_section(
                 });
             }
         });
+        // Other colors for markers than for pens (user wish 2026-12-10): a palette of their own or the pens' one.
+        c.row(
+            "Palette für Marker",
+            Some("Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben."),
+            |ui| {
+                let name = match s.marker_palette_index {
+                    None => crate::i18n::t("Wie Stift").to_string(),
+                    Some(index) => choices
+                        .iter()
+                        .find(|(i, ..)| *i == index)
+                        .map_or_else(String::new, |(_, name, _)| {
+                            crate::i18n::tx(name).to_string()
+                        }),
+                };
+                egui::ComboBox::from_id_salt("settings_marker_palette")
+                    .width(200.)
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut s.marker_palette_index,
+                            None,
+                            crate::i18n::t("Wie Stift"),
+                        );
+                        for (index, name, _) in &choices {
+                            ui.selectable_value(
+                                &mut s.marker_palette_index,
+                                Some(*index),
+                                crate::i18n::tx(name),
+                            );
+                        }
+                    });
+            },
+        );
     });
     let slot = state.slot;
     let palette = customs[slot].clone();

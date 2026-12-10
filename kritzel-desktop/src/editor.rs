@@ -442,9 +442,15 @@ pub struct Editor {
     palette_choices: Vec<(i32, String, Vec<u32>)>,
     /// Custom palettes from which `palette_choices` derives (to detect changes in the settings).
     palette_source: Vec<kritzel_core::palette::CustomPalette>,
+    /// Palette of the marker (setting `markerPalette`, user wish 2026-12-10): its own number or `None` for the pens'
+    /// palette; `hl_palette` holds its colors (the pens' when it follows them).
+    hl_palette_index: Option<i32>,
+    hl_palette: Vec<u32>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
-    pending_custom_color: Option<u32>,
+    pending_hl_palette: Option<Option<i32>>,
+    /// Mixed color and whether it was mixed for the marker (then into the marker's palette).
+    pending_custom_color: Option<(u32, bool)>,
     /// Pen menu (classic): palette choice open, color picker open, area of these submenus in the last frame.
     pen_palette_menu: bool,
     pen_mixer: Option<crate::color_picker::ColorPicker>,
@@ -655,12 +661,6 @@ pub struct Editor {
     row_menu: Option<tool_row::RowMenu>,
     row_menu_anchor: Pos2,
     row_menu_rect: Option<Rect>,
-    row_mixer: Option<crate::color_picker::ColorPicker>,
-    /// The mixer changes this own color (`None`: adds a new one with "+").
-    row_color_edit: Option<usize>,
-    /// Own pen colors beside the palette (setting `extraColors`); `extra_colors_changed` writes them back.
-    pub(super) extra_colors: Vec<u32>,
-    extra_colors_changed: bool,
     tool_row_rect: Option<Rect>,
     /// Right edge of the side columns (favorites, page bar): the tool row stays right of it.
     row_left: f32,
@@ -1051,7 +1051,10 @@ impl Editor {
                 &kritzel_core::settings::Settings::default(),
             ),
             palette_source: Vec::new(),
+            hl_palette_index: None,
+            hl_palette: PALETTE.to_vec(),
             pending_palette: None,
+            pending_hl_palette: None,
             pending_custom_color: None,
             pen_palette_menu: false,
             pen_mixer: None,
@@ -1183,10 +1186,6 @@ impl Editor {
             row_menu: None,
             row_menu_anchor: Pos2::ZERO,
             row_menu_rect: None,
-            row_mixer: None,
-            row_color_edit: None,
-            extra_colors: Vec::new(),
-            extra_colors_changed: false,
             tool_row_rect: None,
             row_left: 0.0,
             row_fold: 0,
@@ -4525,7 +4524,9 @@ impl Editor {
         // Layout like Android `StackedOptions`: palette and colors, below them −, step slider, +, number.
         // After the colors, "+" for a custom color (color picker with hex value), like the legacy Android app.
         let pitch = 40.0;
-        let colors = (self.palette.len() + 1) as f32;
+        // Pens and marker each have their palette (the marker can have its own, user wish 2026-12-10).
+        let palette = self.tool_palette(self.hl()).to_vec();
+        let colors = (palette.len() + 1) as f32;
         let r = Rect::from_min_size(
             self.width_anchor + vec2(0.0, 8.0),
             vec2(
@@ -4559,8 +4560,7 @@ impl Editor {
             self.pen_palette_menu = !self.pen_palette_menu;
             self.pen_mixer = None;
         }
-        for index in 0..self.palette.len() {
-            let c = self.palette[index];
+        for (index, &c) in palette.iter().enumerate() {
             let ctr = pos2(r.left() + 12.0 + 44.0 + 20.0 + index as f32 * pitch, row1);
             let resp = ui.interact(
                 Rect::from_center_size(ctr, vec2(pitch - 2.0, 40.0)),
@@ -4582,7 +4582,7 @@ impl Editor {
             }
         }
         let plus_at = pos2(
-            r.left() + 12.0 + 44.0 + 20.0 + self.palette.len() as f32 * pitch,
+            r.left() + 12.0 + 44.0 + 20.0 + palette.len() as f32 * pitch,
             row1,
         );
         let plus = ui
@@ -4865,8 +4865,10 @@ impl Editor {
         let mut chosen = None;
         let mut add = None;
         let mut close = false;
+        let marker = self.hl();
         let choices = &self.palette_choices;
-        let current = self.palette_index;
+        let pens = &self.palette;
+        let current = self.tool_palette_index(marker);
         let mixer = &mut self.pen_mixer;
         let area = egui::Area::new(egui::Id::unique("pen_palette_sub"))
             .order(egui::Order::Foreground)
@@ -4909,25 +4911,42 @@ impl Editor {
                             });
                         } else {
                             ui.label(
-                                egui::RichText::new(crate::i18n::t("PALETTE"))
-                                    .font(font(10.5, W::Semi))
-                                    .color(th.muted),
+                                egui::RichText::new(crate::i18n::t(if marker {
+                                    "PALETTE FÜR MARKER"
+                                } else {
+                                    "PALETTE"
+                                }))
+                                .font(font(10.5, W::Semi))
+                                .color(th.muted),
                             );
                             ui.add_space(4.0);
                             egui::ScrollArea::vertical()
                                 .max_height(360.0)
                                 .show(ui, |ui| {
+                                    // The marker can also follow the pens' palette.
+                                    if marker
+                                        && crate::color_picker::palette_row(
+                                            ui,
+                                            th,
+                                            "Wie Stift",
+                                            pens,
+                                            current.is_none(),
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen = Some(None);
+                                    }
                                     for (index, name, colors) in choices {
                                         if crate::color_picker::palette_row(
                                             ui,
                                             th,
                                             name,
                                             colors,
-                                            *index == current,
+                                            current == Some(*index),
                                         )
                                         .clicked()
                                         {
-                                            chosen = Some(*index);
+                                            chosen = Some(Some(*index));
                                         }
                                     }
                                 });
@@ -4943,7 +4962,7 @@ impl Editor {
             });
         self.pen_sub_rect = Some(area.response.rect);
         if let Some(index) = chosen {
-            self.choose_palette(index);
+            self.choose_tool_palette(marker, index);
             self.pen_palette_menu = false;
         }
         if let Some(color) = add {
