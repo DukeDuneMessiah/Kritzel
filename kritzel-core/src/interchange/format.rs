@@ -1,0 +1,252 @@
+//! The contracts every foreign file format implements: [`Importer`] and [`Exporter`], plus the small types they
+//! exchange with the registry ([`super::importers`], [`super::exporters`]).
+//!
+//! A format never touches the `.kritzel` archive directly: importers write through
+//! [`super::builder::NotebookBuilder`], exporters read a [`super::flatten::FlatNotebook`]. That keeps the archive
+//! rules (ids, `doc.json`, sources, endless data) in one place and lets a new format live in its own folder.
+
+use crate::KritzelFile;
+use std::collections::BTreeMap;
+
+/// Static description of a format, shown in menus and file pickers.
+#[derive(Debug)]
+pub struct FormatInfo {
+    /// Stable, lowercase id (`"xournalpp"`). Never changes once released: settings may remember it.
+    pub id: &'static str,
+    /// Proper name of the format or app (`"Xournal++"`). Not translated.
+    pub name: &'static str,
+    /// File extensions in lowercase without the dot. The first one is written on export.
+    pub extensions: &'static [&'static str],
+    /// One-line explanation beside the menu entry: a German UI string, translated through
+    /// `kritzel-desktop/i18n/*.tsv`. Menus show "<name> importieren …" and "<name> (.<extension>)".
+    pub hint: &'static str,
+}
+
+impl FormatInfo {
+    /// The file name without this format's extension, e.g. `Serie 3.1.xopp` → `Serie 3.1`. Names with another
+    /// extension lose only their last one.
+    pub fn stem<'a>(&self, name: &'a str) -> &'a str {
+        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let lower = base.to_ascii_lowercase();
+        for ext in self.extensions {
+            if let Some(stem) = lower.strip_suffix(ext).and_then(|s| s.strip_suffix('.')) {
+                return &base[..stem.len()];
+            }
+        }
+        base.rsplit_once('.').map_or(base, |(stem, _)| stem)
+    }
+
+    /// Does the file name end in one of the format's extensions (case ignored)?
+    pub fn matches_name(&self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        self.extensions.iter().any(|ext| {
+            lower
+                .strip_suffix(ext)
+                .is_some_and(|stem| stem.ends_with('.'))
+        })
+    }
+}
+
+/// How sure an importer is that it can read a file ([`Importer::sniff`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Confidence {
+    /// Not this format.
+    No,
+    /// Only the extension fits (the content could not be checked cheaply).
+    Extension,
+    /// The content fits a family this importer reads, but another importer may be more specific.
+    Generic,
+    /// Magic bytes or structure identify the format.
+    Content,
+}
+
+/// Other files an import may need, e.g. the PDF a Xournal++ file references for its background.
+///
+/// The host resolves a reference from the imported file (an absolute path or a name relative to the imported file);
+/// the browser and Android, which have no paths, answer `None`, and the importer reports what is missing.
+pub trait Companions: Sync {
+    fn read(&self, reference: &str) -> Option<Vec<u8>>;
+}
+
+/// No companion files available.
+pub struct NoCompanions;
+
+impl Companions for NoCompanions {
+    fn read(&self, _reference: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// A file handed to an importer.
+pub struct ImportInput<'a> {
+    /// File name with extension (no path), e.g. `Vorlesung 3.xopp`.
+    pub name: &'a str,
+    pub bytes: Vec<u8>,
+    pub companions: &'a dyn Companions,
+}
+
+/// Identity of the notebook an import creates.
+#[derive(Clone, Debug)]
+pub struct ImportContext {
+    /// Notebook id (`model::valid_archive_id`), reserved by the library.
+    pub id: String,
+    /// Title, usually the file name without extension.
+    pub title: String,
+    /// Creation time in milliseconds since the epoch.
+    pub now: i64,
+}
+
+/// A finished import.
+pub struct Imported {
+    pub file: KritzelFile,
+    pub report: Report,
+}
+
+/// What happened during an import or export: counts per kind and notices about anything converted or left out.
+/// Shown to the user as one short summary.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    /// Counts by kind, e.g. `"Striche"` → 1200. German UI words, translated by the UI.
+    pub counts: BTreeMap<&'static str, usize>,
+    /// Notices, German UI text (already complete sentences).
+    pub notes: Vec<String>,
+}
+
+impl Report {
+    pub fn count(&mut self, kind: &'static str) {
+        *self.counts.entry(kind).or_default() += 1;
+    }
+
+    /// Adds a notice once (repeated notices from many pages would only be noise).
+    pub fn note(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if !self.notes.contains(&text) {
+            self.notes.push(text);
+        }
+    }
+}
+
+/// Import rules of one format.
+pub trait Importer: Sync {
+    fn info(&self) -> &'static FormatInfo;
+
+    /// Can this importer read the file? `bytes` is the whole file. Must be cheap: no full parse.
+    fn sniff(&self, name: &str, bytes: &[u8]) -> Confidence;
+
+    /// Reads the file into a new notebook. Runs in a background job, never on the UI thread.
+    fn import(&self, input: ImportInput<'_>, context: ImportContext) -> Result<Imported, String>;
+}
+
+/// Kinds of content a target format may not be able to hold. The export dialog lists those the chosen format does
+/// not support natively and lets the user decide per kind ([`Handling`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Content {
+    /// Geometric shapes (lines, rectangles, ellipses, arrows, math symbols).
+    Shapes,
+    /// Bold, italic, colors and lists inside text boxes.
+    TextFormatting,
+    /// Comment pins with their text and handwriting.
+    Comments,
+    /// Charts (snippets with axes and digits).
+    Charts,
+    /// Tables and charts linked to a spreadsheet (they stay visible as a picture).
+    LinkedTables,
+    /// PDF pages behind the notes.
+    PdfBackgrounds,
+    /// Paper templates (lines, grid, dots, …) and paper colors.
+    PaperTemplates,
+    /// Endless pages (unbounded canvas).
+    EndlessPages,
+}
+
+impl Content {
+    pub const ALL: [Content; 8] = [
+        Content::Shapes,
+        Content::TextFormatting,
+        Content::Comments,
+        Content::Charts,
+        Content::LinkedTables,
+        Content::PdfBackgrounds,
+        Content::PaperTemplates,
+        Content::EndlessPages,
+    ];
+
+    /// German UI label, translated by the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Content::Shapes => "Formen",
+            Content::TextFormatting => "Textformatierung",
+            Content::Comments => "Kommentare",
+            Content::Charts => "Diagramme",
+            Content::LinkedTables => "Verknüpfte Tabellen",
+            Content::PdfBackgrounds => "PDF-Hintergründe",
+            Content::PaperTemplates => "Papiervorlagen",
+            Content::EndlessPages => "Endlosseiten",
+        }
+    }
+}
+
+/// What a format can do with a kind of content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Support {
+    /// Kept as it is.
+    Native,
+    /// Can be converted with a loss; the text says into what (German UI text, e.g. `"als Striche"`).
+    Convert(&'static str),
+    /// Cannot be represented at all: always left out.
+    Unsupported,
+}
+
+/// The user's choice for content the format cannot hold natively.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Handling {
+    /// Convert it as the format's [`Support::Convert`] says.
+    #[default]
+    Convert,
+    /// Leave it out.
+    Drop,
+}
+
+/// Choices of the "Exportieren als" (export as) dialog.
+#[derive(Clone, Debug, Default)]
+pub struct ExportOptions {
+    /// Page indices from 0 in notebook order; empty means all pages.
+    pub pages: Vec<usize>,
+    /// Per content kind; kinds missing here are converted ([`Handling::Convert`]).
+    pub handling: BTreeMap<Content, Handling>,
+    /// Digits and letters for charts (`diagram::Glyphs`); without them charts lose their labels.
+    pub glyphs: Option<crate::diagram::Glyphs>,
+}
+
+impl ExportOptions {
+    pub fn handling(&self, content: Content) -> Handling {
+        self.handling.get(&content).copied().unwrap_or_default()
+    }
+}
+
+/// One written file. The main file has an empty suffix; companion files (e.g. a background PDF) are written next to
+/// it under the main file's name plus the suffix (`Heft.xopp` + `.bg.pdf`), so renaming in the save dialog keeps
+/// them together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportedFile {
+    pub suffix: String,
+    pub bytes: Vec<u8>,
+}
+
+/// A finished export: the main file first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exported {
+    pub files: Vec<ExportedFile>,
+    pub report: Report,
+}
+
+/// Export rules of one format.
+pub trait Exporter: Sync {
+    fn info(&self) -> &'static FormatInfo;
+
+    /// What the format can do with each kind of content. Drives both the dialog and [`super::flatten`].
+    fn support(&self, content: Content) -> Support;
+
+    /// Writes the notebook. Runs in a background job, never on the UI thread.
+    fn export(&self, file: &KritzelFile, options: &ExportOptions) -> Result<Exported, String>;
+}

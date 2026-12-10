@@ -321,6 +321,7 @@ impl App {
             ctx,
             "PDF oder Heft (.kritzel) öffnen",
             ("PDF oder Kritzel-Heft", &["pdf", "kritzel"]),
+            None,
         );
     }
 
@@ -328,13 +329,18 @@ impl App {
     pub(super) fn start_other_import(&mut self, kind: library::OtherImport, ctx: &egui::Context) {
         match kind {
             library::OtherImport::OneNote => self.open_onenote_import(),
-            // Goodnotes exports its notebooks as PDF ("Exportieren › PDF", with editable annotations); the PDF import
-            // turns their handwriting into strokes (`kritzel_core::pdf_ink`). `.goodnotes` files will follow.
-            library::OtherImport::Goodnotes => self.pick_for_import(
-                ctx,
-                "Goodnotes importieren",
-                ("Goodnotes-Export (PDF)", &["pdf"]),
-            ),
+            // Formats of the core registry (`kritzel_core::interchange`), e.g. Xournal++ or the editable PDF export
+            // of Goodnotes. The chosen format is tried first; a file of another known format is still recognized.
+            library::OtherImport::Format(id) => {
+                if let Some(info) = kritzel_core::interchange::importer(id).map(|i| i.info()) {
+                    self.pick_for_import(
+                        ctx,
+                        "Datei importieren",
+                        (info.name, info.extensions),
+                        Some(id),
+                    );
+                }
+            }
         }
     }
 
@@ -344,10 +350,12 @@ impl App {
         ctx: &egui::Context,
         title: &'static str,
         filter: (&'static str, &'static [&'static str]),
+        format: Option<&'static str>,
     ) {
         if self.pdf_import.is_some() || self.pdf_import_job.is_some() {
             return;
         }
+        self.import_format = format;
         let directory = self.cfg.last_import_dir.clone().filter(|dir| dir.is_dir());
         self.pdf_import = Some(host::pick_files(ctx, title, filter, directory));
     }
@@ -402,11 +410,12 @@ impl App {
         let ids = self.fresh_notebook_ids(picked.len());
         let folder = self.lib.current_folder().to_string();
         let now = now_ms();
+        let format = self.import_format.take();
         let (tx, rx) = std::sync::mpsc::channel();
         self.pdf_import_job = Some(rx);
         let repaint = ctx.clone();
         host::spawn_job(move || {
-            let _ = tx.send((prepare_picked(picked, ids, now), folder));
+            let _ = tx.send((prepare_picked(picked, ids, now, format), folder));
             repaint.request_repaint();
         });
     }
@@ -427,7 +436,7 @@ impl App {
         let picked = sorted_picks(picked);
         let ids = self.fresh_notebook_ids(picked.len());
         let folder = self.lib.current_folder().to_string();
-        let prepared = prepare_picked(picked, ids, now_ms());
+        let prepared = prepare_picked(picked, ids, now_ms(), None);
         self.finish_picked(prepared, &folder)
     }
 
@@ -441,21 +450,35 @@ impl App {
         let total = prepared.len();
         let mut imported = Vec::with_capacity(total);
         let mut failed = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
         for file in prepared {
             let result = match file.what {
                 Prepared::Archive(bytes) => self.store_archive_notebook(&bytes, folder),
-                Prepared::Pdf(notebook) => {
-                    notebook.and_then(|notebook| self.store_pdf_notebook(*notebook, folder))
-                }
+                Prepared::Imported(notebook) => notebook.and_then(|(notebook, report)| {
+                    for note in report {
+                        if !notes.contains(&note) {
+                            notes.push(note);
+                        }
+                    }
+                    self.store_pdf_notebook(*notebook, folder)
+                }),
             };
             match result {
                 Ok(path) => imported.push(path),
                 Err(error) => failed.push(format!("{}: {error}", file.name)),
             }
         }
+        // What the importers converted or could not take over (e.g. a missing background PDF).
+        let notes = (!notes.is_empty()).then(|| {
+            notes
+                .iter()
+                .map(|n| crate::translate_note(n))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
         if single {
             return match (imported.pop(), failed.pop()) {
-                (Some(path), _) => (Some(path), None),
+                (Some(path), _) => (Some(path), notes),
                 (None, Some(error)) => (None, Some(format!("Nicht geöffnet: {error}"))),
                 (None, None) => (None, None),
             };
@@ -471,6 +494,10 @@ impl App {
         );
         if !failed.is_empty() {
             message.push_str(&format!(" Nicht übernommen: {}", failed.join("; ")));
+        }
+        if let Some(notes) = notes {
+            message.push(' ');
+            message.push_str(&notes);
         }
         (None, Some(message))
     }
@@ -508,7 +535,7 @@ impl App {
         picked: host::PickedFile,
     ) -> Result<PathBuf, String> {
         let id = self.fresh_notebook_id();
-        let file = pdf_notebook_of(picked, id, now_ms())?;
+        let (file, _) = import_file(picked, id, now_ms(), Some("pdf"))?;
         let folder = self.lib.current_folder().to_string();
         self.store_pdf_notebook(file, &folder)
     }
@@ -535,8 +562,9 @@ enum Prepared {
     /// A Kritzel notebook (archive from the legacy Android app, PC or tablet): read when saving, because whether it
     /// needs a new ID depends on the library.
     Archive(Vec<u8>),
-    /// Everything else is a PDF, already converted into a notebook (or the reason why not).
-    Pdf(Result<Box<KritzelFile>, String>),
+    /// Everything else, already converted by an importer of the core registry (`kritzel_core::interchange`) into a
+    /// notebook with the importer's notices, or the reason why not.
+    Imported(Result<(Box<KritzelFile>, Vec<String>), String>),
 }
 
 fn sorted_picks(mut picked: Vec<host::PickedFile>) -> Vec<host::PickedFile> {
@@ -545,7 +573,13 @@ fn sorted_picks(mut picked: Vec<host::PickedFile>) -> Vec<host::PickedFile> {
 }
 
 /// Background part of the import: no access to the app, only computation. `ids` has one ID per file.
-fn prepare_picked(picked: Vec<host::PickedFile>, ids: Vec<String>, now: i64) -> Vec<PreparedFile> {
+/// `format`: the importer chosen in the menu (`FormatInfo::id`), tried before detection.
+fn prepare_picked(
+    picked: Vec<host::PickedFile>,
+    ids: Vec<String>,
+    now: i64,
+    format: Option<&'static str>,
+) -> Vec<PreparedFile> {
     picked
         .into_iter()
         .zip(ids)
@@ -556,22 +590,80 @@ fn prepare_picked(picked: Vec<host::PickedFile>, ids: Vec<String>, now: i64) -> 
                 Prepared::Archive(file.bytes)
             } else {
                 // One millisecond apart, so the creation order follows the file names.
-                Prepared::Pdf(pdf_notebook_of(file, id, now + index as i64).map(Box::new))
+                Prepared::Imported(
+                    import_file(file, id, now + index as i64, format)
+                        .map(|(file, notes)| (Box::new(file), notes)),
+                )
             };
             PreparedFile { name, what }
         })
         .collect()
 }
 
-/// Notebook from a PDF, titled after the file name.
-fn pdf_notebook_of(picked: host::PickedFile, id: String, now: i64) -> Result<KritzelFile, String> {
-    let title = std::path::Path::new(&picked.name)
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or("PDF")
-        .to_string();
-    kritzel_core::assets::pdf_notebook(id, title, now, picked.bytes)
+/// Notebook from a file of another app, titled after the file name: the importer chosen in the menu if it can read
+/// the file, otherwise the one the core detects (`kritzel_core::interchange::detect`). Runs in the background job.
+fn import_file(
+    picked: host::PickedFile,
+    id: String,
+    now: i64,
+    format: Option<&'static str>,
+) -> Result<(KritzelFile, Vec<String>), String> {
+    use kritzel_core::interchange::{self as formats, Confidence};
+    let importer = format
+        .and_then(formats::importer)
+        .filter(|i| i.sniff(&picked.name, &picked.bytes) > Confidence::No)
+        .or_else(|| formats::detect(&picked.name, &picked.bytes))
+        .ok_or_else(|| "Dieses Dateiformat kann Kritzel nicht lesen.".to_string())?;
+    let title = formats::title_from_name(&picked.name, importer);
+    let companions = DiskCompanions(
+        picked
+            .path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(Path::to_path_buf),
+    );
+    let imported = importer.import(
+        formats::ImportInput {
+            name: &picked.name,
+            bytes: picked.bytes,
+            companions: &companions,
+        },
+        formats::ImportContext { id, title, now },
+    )?;
+    Ok((imported.file, imported.report.notes))
+}
+
+/// Files an imported file refers to, e.g. the background PDF of a Xournal++ file: an absolute path or a name next to
+/// the imported file. Only PDFs and pictures up to 256 MiB are read; the browser has no paths.
+// The browser reads no companions, so it never looks at the folder.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+struct DiskCompanions(Option<PathBuf>);
+
+impl kritzel_core::interchange::Companions for DiskCompanions {
+    #[cfg(target_arch = "wasm32")]
+    fn read(&self, _reference: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read(&self, reference: &str) -> Option<Vec<u8>> {
+        let lower = reference.to_ascii_lowercase();
+        let allowed = [".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp"];
+        if !allowed.iter().any(|ext| lower.ends_with(ext)) {
+            return None;
+        }
+        let path = Path::new(reference);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.0.as_ref()?.join(path)
+        };
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > 256 << 20 {
+            return None;
+        }
+        std::fs::read(&path).ok()
+    }
 }
 
 /// "Lösungsheft erstellen" (create solution notebook) dialog like the legacy Android app: notebook background and line
@@ -848,10 +940,10 @@ mod tests {
             bytes: kritzel_core::pdf_ink::sample_pdf(),
             path: None,
         };
-        let prepared = prepare_picked(vec![picked], vec!["n1".into()], 1);
+        let prepared = prepare_picked(vec![picked], vec!["n1".into()], 1, None);
         let [
             PreparedFile {
-                what: Prepared::Pdf(Ok(file)),
+                what: Prepared::Imported(Ok((file, _))),
                 ..
             },
         ] = &prepared[..]

@@ -48,6 +48,12 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
   on export and when saving into an opened PDF. A single page far
   larger than A3 without a paper format (Goodnotes "Infinite Space") becomes an endless notebook instead. Opening a PDF directly
   leaves its annotations untouched.
+- **Other apps' formats** (`kritzel_core::interchange`, [docs/FORMATS.md](docs/FORMATS.md)): every foreign format is
+  its own module with an `Importer` and/or `Exporter`, registered with one line behind its own Cargo feature. Importers
+  write only through `NotebookBuilder`, exporters read the `FlatNotebook` from `flatten`, which converts or leaves out
+  what the format cannot hold, as the user chose in "Exportieren als …" (`export_as_dialog.rs`). The import menus,
+  the file picker's detection (`interchange::detect`) and the export dialog list the registry, so a new format needs
+  no change in the archive, the model or the UI. Import and export run in background jobs.
 - **File names.** In linked subject storage locations, notebooks are named after their title (`library::notebook_file_name`,
   e.g. `Serie 3.kritzel`, ` (2)` on a clash), also after renaming. The `_data` folder keeps `<id>.kritzel` names for sync
   compatibility. Can be turned off under Settings › Storage. New subjects get the configurable subfolder `notebookSubfolder`

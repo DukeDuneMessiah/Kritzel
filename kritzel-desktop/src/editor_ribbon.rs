@@ -1217,7 +1217,11 @@ impl Editor {
                 egui::Popup::menu(&resp).app_menu().show(|ui| {
                     ui.set_width(super::pointer::menu_width(
                         ui,
-                        [("Als PDF exportieren …", ""), ("Seite als Bild teilen", "")],
+                        [
+                            ("Als PDF exportieren …", ""),
+                            ("Exportieren als …", ""),
+                            ("Seite als Bild teilen", ""),
+                        ],
                     ));
                     if super::pointer::menu_row(
                         ui,
@@ -1231,6 +1235,24 @@ impl Editor {
                     .clicked()
                     {
                         act = Some(EdAction::ExportPdf);
+                        ui.close();
+                    }
+                    // Other apps' formats (`export_as_dialog`, core `interchange`), e.g. Xournal++.
+                    if super::pointer::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "mi_SaveAlt",
+                        "Exportieren als …",
+                        "",
+                        true,
+                    )
+                    .on_hover_text(crate::i18n::t(
+                        "Im Format einer anderen App speichern, z. B. Xournal++",
+                    ))
+                    .clicked()
+                    {
+                        act = Some(EdAction::ExportAs);
                         ui.close();
                     }
                     if super::pointer::menu_row(
