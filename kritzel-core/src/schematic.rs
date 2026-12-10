@@ -56,17 +56,23 @@ pub fn part_of(e: &Element) -> Option<&str> {
 
 /// Connection points of the element as x/y pairs.
 pub fn pin_points(e: &Element) -> Vec<f64> {
+    let mut out = Vec::new();
+    let segments = outline(e);
+    for t in manual_ts(e) {
+        if let Some(point) = point_at(&segments, t) {
+            out.extend_from_slice(&point);
+        }
+    }
     let Some(pins) = extra(e).and_then(|x| x.get(PINS)).and_then(Value::as_array) else {
-        return Vec::new();
+        return out;
     };
     let Some(anchors) = snap::element_anchors(e) else {
-        return Vec::new();
+        return out;
     };
     let center = match e {
         Element::Shape(s) if s.k == "ELLIPSE" && s.p.len() >= 2 => Some([s.p[0], s.p[1]]),
         _ => None,
     };
-    let mut out = Vec::new();
     for index in pins.iter().filter_map(Value::as_u64) {
         let index = index as usize;
         if let Some(point) = anchors.as_chunks::<2>().0.get(index) {
@@ -76,6 +82,154 @@ pub fn pin_points(e: &Element) -> Vec<f64> {
         }
     }
     out
+}
+
+/// Manually added connection points on a line: positions `t` (0 = start, 1 = end) along the line, so they follow
+/// the line when it is moved, turned, mirrored or scaled. Older versions and the Android app ignore the field.
+pub const XPINS: &str = "xpins";
+
+/// A manual connection point: the line (index in the snippet) and the position along it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManualPin {
+    pub element: usize,
+    pub t: f64,
+}
+
+/// The outline of a shape as segments: a line has one, a rectangle or diamond four, a polygon one per side.
+fn outline(e: &Element) -> Vec<[f64; 4]> {
+    snap::element_segments(e)
+}
+
+/// Point at position `t` of the outline: the integer part is the segment, the rest the way along it (so a line
+/// uses 0 to 1 and the position stays valid when the shape is moved, turned, mirrored or scaled).
+fn point_at(segments: &[[f64; 4]], t: f64) -> Option<[f64; 2]> {
+    let last = segments.len().checked_sub(1)?;
+    let i = (t.max(0.0).floor() as usize).min(last);
+    let f = (t - i as f64).clamp(0.0, 1.0);
+    let [ax, ay, bx, by] = segments[i];
+    Some([ax + (bx - ax) * f, ay + (by - ay) * f])
+}
+
+fn manual_ts(e: &Element) -> Vec<f64> {
+    extra(e)
+        .and_then(|x| x.get(XPINS))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default()
+}
+
+/// The place of a manual point.
+pub fn manual_point(elements: &[Element], pin: ManualPin) -> Option<[f64; 2]> {
+    point_at(&outline(elements.get(pin.element)?), pin.t)
+}
+
+/// All manual connection points of the snippet.
+pub fn manual_pins(elements: &[Element]) -> Vec<ManualPin> {
+    elements
+        .iter()
+        .enumerate()
+        .flat_map(|(element, e)| {
+            manual_ts(e)
+                .into_iter()
+                .map(move |t| ManualPin { element, t })
+        })
+        .collect()
+}
+
+/// Stores the manual points (replacing the old ones) on their shapes.
+pub fn set_manual_pins(elements: &mut [Element], pins: &[ManualPin]) {
+    for (i, e) in elements.iter_mut().enumerate() {
+        let count = outline(e).len();
+        if count == 0 {
+            continue;
+        }
+        let mut ts: Vec<f64> = pins
+            .iter()
+            .filter(|p| p.element == i)
+            .map(|p| (p.t.clamp(0.0, count as f64) * 1e6).round() / 1e6)
+            .collect();
+        ts.sort_by(f64::total_cmp);
+        ts.dedup();
+        if let Some(x) = extra_mut(e) {
+            if ts.is_empty() {
+                x.remove(XPINS);
+            } else {
+                x.insert(XPINS.into(), json!(ts));
+            }
+        }
+    }
+}
+
+/// The spot on the outline of `element` nearest to `at`, snapped to steps of `step` along its segment's longer axis
+/// (0 = free). `None` when the point is farther than `reach` from the outline or the element has none.
+pub fn spot_on_line(
+    elements: &[Element],
+    element: usize,
+    at: [f64; 2],
+    step: f64,
+    reach: f64,
+) -> Option<ManualPin> {
+    let segments = outline(elements.get(element)?);
+    let (i, gap, mut f) = segments
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let (gap, _, f) = snap::on_segment(at[0], at[1], s);
+            (i, gap, f)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    if gap > reach
+        || (segments[i][2] - segments[i][0]).hypot(segments[i][3] - segments[i][1]) < 1e-6
+    {
+        return None;
+    }
+    if step > 0.0 {
+        let [ax, ay, bx, by] = segments[i];
+        let d = if (bx - ax).abs() >= (by - ay).abs() {
+            bx - ax
+        } else {
+            by - ay
+        };
+        let snapped = ((f * d) / step).round() * step;
+        f = (snapped / d).clamp(0.0, 1.0);
+    }
+    Some(ManualPin {
+        element,
+        t: i as f64 + f,
+    })
+}
+
+/// The grid steps along every segment of a shape, from each segment's start (the places a manual point can take).
+pub fn line_grid_points(e: &Element, step: f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    if step <= 0.0 {
+        return out;
+    }
+    for [ax, ay, bx, by] in outline(e) {
+        let (dx, dy) = (bx - ax, by - ay);
+        let along = dx.abs().max(dy.abs());
+        if along < 1e-9 {
+            continue;
+        }
+        let count = (along / step + 1e-9).floor() as usize;
+        out.extend((0..=count).map(|k| {
+            let t = (k as f64 * step / along).min(1.0);
+            [ax + dx * t, ay + dy * t]
+        }));
+    }
+    out
+}
+
+/// The shape whose outline is nearest to `at` (within `reach`), as the index of the element.
+pub fn line_at(elements: &[Element], at: [f64; 2], reach: f64) -> Option<usize> {
+    (0..elements.len())
+        .filter_map(|i| {
+            let p = spot_on_line(elements, i, at, 0.0, reach)?;
+            let q = manual_point(elements, p)?;
+            Some((i, (q[0] - at[0]).hypot(q[1] - at[1])))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// Gives snippets without marked pins their connection points: every end of a line (shape or straight stroke) that
@@ -120,7 +274,7 @@ pub fn auto_pins(elements: &mut [Element]) {
 /// The extra fields of an element without any circuit marks.
 pub fn plain(extra: &Extra) -> Extra {
     let mut out = extra.clone();
-    for key in [PINS, PART, WIRE, AUTO] {
+    for key in [PINS, XPINS, PART, WIRE, AUTO] {
         out.remove(key);
     }
     out
@@ -131,6 +285,7 @@ pub fn clear_pins(elements: &mut [Element]) {
     for e in elements {
         if let Some(x) = extra_mut(e) {
             x.remove(PINS);
+            x.remove(XPINS);
             x.remove(PART);
         }
     }
@@ -682,6 +837,239 @@ fn wire_ends(e: &Element) -> Option<[[f64; 2]; 2]> {
         [x0, y0, x1, y1] if s.k == "LINE" && part_of(e).is_none() => Some([[x0, y0], [x1, y1]]),
         _ => None,
     }
+}
+
+/// Symbols on a wire (user request, 2026-12-10): at a loose end, as terminal symbols, or along the wire (direction of
+/// current). Stored on the wire as `[[t, code], …]`, `t` = position along the wire from 0 (first end) to 1 (second
+/// end), so the marks move, scale and turn with it. Older versions ignore the key.
+pub const MARKS: &str = "wmarks";
+/// Position of the mark at the first end, at the second end and in the middle of a wire.
+pub const START: f64 = 0.0;
+pub const END: f64 = 1.0;
+pub const MIDDLE: f64 = 0.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    /// Empty circle.
+    Ring,
+    /// Filled circle.
+    Dot,
+    /// Arrow in the direction of the wire (first end to second end).
+    Forward,
+    /// Arrow against it.
+    Backward,
+}
+
+impl MarkKind {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Ring => "ring",
+            Self::Dot => "dot",
+            Self::Forward => "fwd",
+            Self::Backward => "back",
+        }
+    }
+    fn of_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "ring" => Self::Ring,
+            "dot" => Self::Dot,
+            "fwd" => Self::Forward,
+            "back" => Self::Backward,
+            _ => return None,
+        })
+    }
+    /// Tapping an arrow turns it around; other symbols stay.
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::Forward => Self::Backward,
+            Self::Backward => Self::Forward,
+            other => other,
+        }
+    }
+    pub fn is_arrow(self) -> bool {
+        matches!(self, Self::Forward | Self::Backward)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WireMark {
+    pub t: f64,
+    pub kind: MarkKind,
+}
+
+/// A wire drawn in schematic mode (a single straight piece).
+pub fn is_wire(e: &Element) -> bool {
+    drawn_wire(e) && wire_ends(e).is_some()
+}
+
+/// Whether the element carries marks (cheap: used on every drawn line).
+/// Radius of the end symbols of a wire, stored so that it grows and shrinks when the wire is scaled (the line width
+/// stays); without it the size follows the line width.
+pub const MARK_SIZE: &str = "msz";
+
+pub fn mark_radius(s: &crate::model::Shape) -> f64 {
+    s.extra
+        .get(MARK_SIZE)
+        .and_then(Value::as_f64)
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or_else(|| (2.2 * s.w).max(0.12 * GRID))
+}
+
+pub fn has_marks(e: &Element) -> bool {
+    matches!(e, Element::Shape(s) if s.k == "LINE" && s.extra.contains_key(MARKS))
+}
+
+pub fn wire_marks(e: &Element) -> Vec<WireMark> {
+    let Some(list) = extra(e)
+        .and_then(|x| x.get(MARKS))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|item| {
+            let item = item.as_array()?;
+            Some(WireMark {
+                t: item
+                    .first()?
+                    .as_f64()
+                    .filter(|t| t.is_finite())?
+                    .clamp(0.0, 1.0),
+                kind: MarkKind::of_code(item.get(1)?.as_str()?)?,
+            })
+        })
+        .collect()
+}
+
+/// The mark at position `t` (marks closer than this belong to the same slot).
+pub fn mark_at(e: &Element, t: f64) -> Option<MarkKind> {
+    wire_marks(e)
+        .into_iter()
+        .find(|m| (m.t - t).abs() < 0.02)
+        .map(|m| m.kind)
+}
+
+/// Sets the mark at `t` (replacing the one in the same slot), or removes it with `None`.
+pub fn put_mark(e: &mut Element, t: f64, kind: Option<MarkKind>) {
+    if !is_wire(e) {
+        return;
+    }
+    let mut marks = wire_marks(e);
+    marks.retain(|m| (m.t - t).abs() >= 0.02);
+    if let Some(kind) = kind {
+        marks.push(WireMark {
+            t: t.clamp(0.0, 1.0),
+            kind,
+        });
+    }
+    marks.sort_by(|a, b| a.t.total_cmp(&b.t));
+    if let Some(x) = extra_mut(e) {
+        if marks.is_empty() {
+            x.remove(MARKS);
+        } else {
+            x.insert(
+                MARKS.into(),
+                Value::Array(marks.iter().map(|m| json!([m.t, m.kind.code()])).collect()),
+            );
+        }
+    }
+}
+
+/// What is drawn for a mark, in page coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MarkShape {
+    Circle {
+        center: [f64; 2],
+        r: f64,
+        filled: bool,
+    },
+    Triangle([[f64; 2]; 3]),
+}
+
+/// The symbols of a wire. At an end they sit outside the wire, which stops at the symbol (a ring) or touches it (an
+/// arrow: its tip or its base lies on the end point); along the wire they are centered on it.
+pub fn mark_shapes(e: &Element) -> Vec<MarkShape> {
+    let (Some(ends), Element::Shape(s)) = (wire_ends(e), e) else {
+        return Vec::new();
+    };
+    let (dx, dy) = (ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]);
+    let length = dx.hypot(dy);
+    if length < 1e-6 {
+        return Vec::new();
+    }
+    let forward = [dx / length, dy / length];
+    let r = mark_radius(s).min(length / 3.0);
+    let (arrow_len, arrow_half) = (2.4 * r, 1.25 * r);
+    let mut out = Vec::new();
+    for m in wire_marks(e) {
+        let at = along(ends, m.t);
+        let end_side = if m.t <= 1e-6 {
+            Some(-1.0)
+        } else if m.t >= 1.0 - 1e-6 {
+            Some(1.0)
+        } else {
+            None
+        };
+        let arrow_dir = match m.kind {
+            MarkKind::Backward => -1.0,
+            _ => 1.0,
+        };
+        match m.kind {
+            MarkKind::Ring | MarkKind::Dot => {
+                let center = match end_side {
+                    Some(side) => [at[0] + forward[0] * side * r, at[1] + forward[1] * side * r],
+                    None => at,
+                };
+                out.push(MarkShape::Circle {
+                    center,
+                    r,
+                    filled: m.kind == MarkKind::Dot,
+                });
+            }
+            MarkKind::Forward | MarkKind::Backward => {
+                let dir = [forward[0] * arrow_dir, forward[1] * arrow_dir];
+                let side = [-dir[1], dir[0]];
+                // Tip and base along the arrow's direction.
+                let (tip, base) = match end_side {
+                    Some(outward) => {
+                        let beyond = [
+                            at[0] + forward[0] * outward * arrow_len,
+                            at[1] + forward[1] * outward * arrow_len,
+                        ];
+                        if dir[0] * forward[0] * outward + dir[1] * forward[1] * outward > 0.0 {
+                            // Points away from the wire: the base sits on the end.
+                            (beyond, at)
+                        } else {
+                            // Points into the wire: the tip touches the end.
+                            (at, beyond)
+                        }
+                    }
+                    None => (
+                        [
+                            at[0] + dir[0] * arrow_len / 2.0,
+                            at[1] + dir[1] * arrow_len / 2.0,
+                        ],
+                        [
+                            at[0] - dir[0] * arrow_len / 2.0,
+                            at[1] - dir[1] * arrow_len / 2.0,
+                        ],
+                    ),
+                };
+                out.push(MarkShape::Triangle([
+                    tip,
+                    [
+                        base[0] + side[0] * arrow_half,
+                        base[1] + side[1] * arrow_half,
+                    ],
+                    [
+                        base[0] - side[0] * arrow_half,
+                        base[1] - side[1] * arrow_half,
+                    ],
+                ]));
+            }
+        }
+    }
+    out
 }
 
 /// How far apart two points of a circuit may be and still be connected. Snapping makes connections exact; the small
@@ -1289,6 +1677,79 @@ mod tests {
             .elements
     }
 
+    #[test]
+    fn manual_pins_also_sit_on_the_edges_of_rectangles_and_follow_a_turn() {
+        let rect: Element = serde_json::from_value(serde_json::json!(
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,60]}
+        ))
+        .unwrap();
+        let mut elements = vec![rect];
+        // On the bottom edge, 40 from the left corner (a quarter between corner and middle at step 20: 20 steps).
+        let spot = spot_on_line(&elements, 0, [43.0, 61.0], 20.0, 8.0).unwrap();
+        let at = manual_point(&elements, spot).unwrap();
+        assert!(
+            (at[1] - 60.0).abs() < 1e-9 && ((at[0] / 20.0).round() * 20.0 - at[0]).abs() < 1e-6,
+            "{at:?}"
+        );
+        set_manual_pins(&mut elements, &[spot]);
+        assert_eq!(pin_points(&elements[0]), at.to_vec());
+        // Inside the rectangle, far from any edge: nothing.
+        assert!(spot_on_line(&elements, 0, [50.0, 30.0], 20.0, 8.0).is_none());
+        assert!(line_grid_points(&elements[0], 20.0).len() >= 12);
+        // The point stays on the outline after a quarter turn.
+        let turned = turned(&elements, &["r".to_string()], false);
+        let after = pin_points(&turned[0]);
+        let moved = outline(&turned[0]);
+        assert_eq!(after.len(), 2);
+        assert!(moved
+            .iter()
+            .any(|s| snap::on_segment(after[0], after[1], s).0 < 1e-6));
+    }
+
+    #[test]
+    fn wire_end_symbols_shrink_and_grow_with_the_wire_while_the_line_width_stays() {
+        let mut wire = vec![serde_json::from_value::<Element>(serde_json::json!(
+            {"t":"f","id":"w","k":"LINE","pen":"BALLPOINT","c":0,"w":1.4,"wire":true,"p":[0,0,400,0],
+             "wmarks":[[0,"ring"]]}
+        ))
+        .unwrap()];
+        let Element::Shape(before) = &wire[0] else {
+            panic!()
+        };
+        let r0 = mark_radius(before);
+        wire = crate::selection::scaled_by(&wire, &["w".to_string()], 0.5, true).unwrap();
+        let Element::Shape(after) = &wire[0] else {
+            panic!()
+        };
+        assert_eq!(after.w, 1.4);
+        assert!(
+            (mark_radius(after) - r0 * 0.5).abs() < 0.01,
+            "{} {}",
+            mark_radius(after),
+            r0
+        );
+    }
+
+    #[test]
+    fn manual_pins_sit_on_the_line_snap_to_steps_and_count_as_connection_points() {
+        let mut elements: Vec<Element> = vec![serde_json::from_value(serde_json::json!(
+            {"t":"f","id":"l","k":"LINE","pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,0]}
+        ))
+        .unwrap()];
+        // Near the line, snapped to steps of 20 along it.
+        let spot = spot_on_line(&elements, 0, [47.0, 3.0], 20.0, 8.0).unwrap();
+        assert!((spot.t - 0.4).abs() < 1e-9, "{spot:?}");
+        assert!(spot_on_line(&elements, 0, [47.0, 30.0], 20.0, 8.0).is_none());
+        assert_eq!(line_at(&elements, [47.0, 3.0], 8.0), Some(0));
+        set_manual_pins(&mut elements, &[spot]);
+        assert_eq!(manual_pins(&elements), vec![spot]);
+        assert_eq!(manual_point(&elements, spot), Some([40.0, 0.0]));
+        assert_eq!(pin_points(&elements[0]), vec![40.0, 0.0]);
+        // Marks from circuits are gone with the other marks; "automatic" removes the manual ones too.
+        assert!(!plain(extra(&elements[0]).unwrap()).contains_key(XPINS));
+        clear_pins(&mut elements);
+        assert!(manual_pins(&elements).is_empty());
+    }
     fn pins(elements: &[Element]) -> Vec<(f64, f64)> {
         elements
             .iter()
@@ -1789,5 +2250,80 @@ mod tests {
             )
             .unwrap();
         assert_ne!((out[2], out[3]), corner);
+    }
+}
+
+#[cfg(test)]
+mod wire_mark_tests {
+    use super::*;
+
+    fn wire() -> Element {
+        serde_json::from_value(json!({
+            "t": "f", "id": "w1", "k": "LINE", "pen": "BALLPOINT", "c": 0, "w": 1.0,
+            "p": [0.0, 0.0, 100.0, 0.0], "wire": true
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn marks_sit_at_both_ends_and_along_the_wire() {
+        let mut e = wire();
+        assert!(is_wire(&e) && !has_marks(&e) && mark_shapes(&e).is_empty());
+        put_mark(&mut e, START, Some(MarkKind::Ring));
+        put_mark(&mut e, END, Some(MarkKind::Forward));
+        put_mark(&mut e, MIDDLE, Some(MarkKind::Backward));
+        assert!(has_marks(&e));
+        assert_eq!(wire_marks(&e).len(), 3);
+        let shapes = mark_shapes(&e);
+        assert_eq!(shapes.len(), 3);
+        // Ring at the start: outside the wire, so its center lies left of the first end.
+        let MarkShape::Circle { center, r, filled } = shapes[0] else {
+            panic!("{shapes:?}");
+        };
+        assert!(center[0] < 0.0 && (center[0] + r).abs() < 1e-9 && !filled);
+        // Arrow at the end pointing away: base on the end, tip beyond it.
+        let MarkShape::Triangle(end_arrow) = &shapes[2] else {
+            panic!("{shapes:?}");
+        };
+        assert!(end_arrow[0][0] > 100.0 && (end_arrow[1][0] - 100.0).abs() < 1e-9);
+        // Arrow in the middle against the wire direction: tip left of the base.
+        let MarkShape::Triangle(mid_arrow) = &shapes[1] else {
+            panic!("{shapes:?}");
+        };
+        assert!(mid_arrow[0][0] < mid_arrow[1][0]);
+        // Tapping an arrow turns it around: now it points into the wire at the end (tip on the end).
+        let flipped = mark_at(&e, END).unwrap().flipped();
+        put_mark(&mut e, END, Some(flipped));
+        let MarkShape::Triangle(end_arrow) = &mark_shapes(&e)[2] else {
+            panic!();
+        };
+        assert!((end_arrow[0][0] - 100.0).abs() < 1e-9 && end_arrow[1][0] > 100.0);
+        // Same slot is replaced, not doubled; `None` removes.
+        put_mark(&mut e, END, Some(MarkKind::Dot));
+        assert_eq!(wire_marks(&e).len(), 3);
+        put_mark(&mut e, START, None);
+        put_mark(&mut e, END, None);
+        put_mark(&mut e, MIDDLE, None);
+        assert!(!has_marks(&e));
+    }
+
+    #[test]
+    fn marks_move_with_the_wire() {
+        let mut e = wire();
+        put_mark(&mut e, MIDDLE, Some(MarkKind::Dot));
+        let moved = selection::transform(
+            &e,
+            Transform {
+                dx: 10.0,
+                dy: 5.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(wire_marks(&moved), wire_marks(&e));
+        let MarkShape::Circle { center, .. } = mark_shapes(&moved)[0] else {
+            panic!();
+        };
+        assert!((center[0] - 60.0).abs() < 1e-9 && (center[1] - 5.0).abs() < 1e-9);
     }
 }

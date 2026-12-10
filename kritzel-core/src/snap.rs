@@ -151,7 +151,7 @@ fn target_points(e: &Element) -> Option<Vec<f64>> {
 }
 
 /// Segments of an element to which lines can align and attach (lines, frames, straight strokes).
-fn element_segments(e: &Element) -> Vec<[f64; 4]> {
+pub(crate) fn element_segments(e: &Element) -> Vec<[f64; 4]> {
     match e {
         Element::Shape(s) => {
             if line(&s.k) {
@@ -189,7 +189,7 @@ fn element_segments(e: &Element) -> Vec<[f64; 4]> {
 }
 
 /// Distance of a point from a segment, position of the nearest point on it and parameter (0 = start, 1 = end).
-fn on_segment(px: f64, py: f64, s: &[f64; 4]) -> (f64, (f64, f64), f64) {
+pub(crate) fn on_segment(px: f64, py: f64, s: &[f64; 4]) -> (f64, (f64, f64), f64) {
     let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
     let l2 = dx * dx + dy * dy;
     let t = if l2 < 1e-9 {

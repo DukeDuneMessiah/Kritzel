@@ -80,6 +80,7 @@ pub(super) enum Cmd {
     Snap,
     SnapAngle,
     SnapObjects,
+    SnapResize,
     Guides,
     Grid,
     Stylus,
@@ -152,6 +153,7 @@ impl Cmd {
             Self::Snap => ("r_snap", "Einrasten (Magnet)", false, false),
             Self::SnapAngle => ("r_snapangle", "Einrasten: Winkel (45°)", false, false),
             Self::SnapObjects => ("r_snapobj", "Einrasten: Objekte", false, false),
+            Self::SnapResize => ("r_snapobj", "Beim Vergrössern einrasten", false, false),
             Self::Guides => (
                 "r_guides",
                 "Einrasten: Führungslinien (Alle, Mitten, Aus)",
@@ -387,6 +389,7 @@ impl Editor {
                     Snap,
                     SnapAngle,
                     SnapObjects,
+                    SnapResize,
                     Guides,
                     Grid,
                     Laser,
@@ -519,6 +522,7 @@ impl Editor {
             Cmd::Snap => self.snap_enabled,
             Cmd::SnapAngle => self.snap_angle_on(),
             Cmd::SnapObjects => self.snap_objects_on(),
+            Cmd::SnapResize => self.snap_enabled && self.snap_resize,
             Cmd::Guides => self.snap_enabled && self.snap_guides < 2,
             Cmd::Grid => self.snap_grid_on(),
             Cmd::Stylus => self.stylus_only,
@@ -585,11 +589,14 @@ impl Editor {
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
             Cmd::Schematic => Ok(Some(EdAction::SchematicMode(!self.schematic_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
-            Cmd::SnapAngle | Cmd::SnapObjects | Cmd::Guides | Cmd::Grid if !self.snap_enabled => {
+            Cmd::SnapAngle | Cmd::SnapObjects | Cmd::SnapResize | Cmd::Guides | Cmd::Grid
+                if !self.snap_enabled =>
+            {
                 Err("Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.".into())
             }
             Cmd::SnapAngle => Ok(Some(EdAction::SnapAngle(!self.snap_angle))),
             Cmd::SnapObjects => Ok(Some(EdAction::SnapObjects(!self.snap_objects))),
+            Cmd::SnapResize => Ok(Some(EdAction::SnapResize(!self.snap_resize))),
             Cmd::Guides => Ok(Some(EdAction::Guides((self.snap_guides + 1) % 3))),
             Cmd::Grid => Ok(Some(EdAction::Grid(if self.snap_grid == 0.0 {
                 kritzel_core::snap::GRID_LIKE_PAPER
@@ -3633,6 +3640,7 @@ mod tests {
             Snap,
             SnapAngle,
             SnapObjects,
+            SnapResize,
             Guides,
             Grid,
             Stylus,

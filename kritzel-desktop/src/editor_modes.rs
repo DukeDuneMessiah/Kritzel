@@ -115,6 +115,20 @@ impl Editor {
                 {
                     act = Some(EdAction::SnapObjects(!self.snap_objects));
                 }
+                if pointer::menu_toggle_ex(
+                    ui,
+                    icons,
+                    th,
+                    "r_snapobj",
+                    "Beim Vergrössern einrasten",
+                    self.snap_resize,
+                    off,
+                    14.0,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::SnapResize(!self.snap_resize));
+                }
                 // Guide lines when moving a selection: "Mitten" is the easy one, two centers are hard to hit by eye.
                 if let Some(choice) = pointer::menu_segments(
                     ui,

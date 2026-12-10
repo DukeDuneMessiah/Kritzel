@@ -1869,6 +1869,11 @@ fn render_section(
                     "Einrasten: Objekte und Führungslinien",
                     Some("Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist."),
                 );
+                c.switch(
+                    &mut s.snap_resize,
+                    "Beim Vergrössern einrasten",
+                    Some("Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist."),
+                );
                 c.choice(
                     &mut s.snap_guides,
                     &[(0u8, "Alle"), (1, "Mitten"), (2, "Aus")],

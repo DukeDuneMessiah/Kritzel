@@ -331,6 +331,8 @@ pub enum EdAction {
     SnapAngle(bool),
     /// Part of the magnet: "Objekte" (points, edges, guide lines) from the modes or the ribbon.
     SnapObjects(bool),
+    /// "Beim Vergrössern einrasten": resizing with the handles snaps to the grid.
+    SnapResize(bool),
     /// Guide lines when moving a selection: 0 all, 1 only centers, 2 none.
     Guides(u8),
     /// Grid from the modes or the ribbon: 0 = off, `snap::GRID_LIKE_PAPER` or a step in page points.
@@ -582,6 +584,8 @@ pub struct Editor {
     /// Parts of the magnet (settings `snapAngle`, `snapObjects`); both only count while `snap_enabled`.
     pub snap_angle: bool,
     pub snap_objects: bool,
+    /// Resizing with the selection handles snaps to the grid (settings `snapResize`); counts while `snap_enabled`.
+    pub snap_resize: bool,
     /// Guide lines when moving a selection (settings `snapGuides`): 0 all, 1 only centers, 2 none.
     pub snap_guides: u8,
     math: math::MathState,
@@ -837,6 +841,8 @@ pub struct Editor {
     /// Marks of the notebook search (page, bounds in page coordinates, chosen); see `paint_search_marks`.
     search_marks: Vec<(String, kritzel_core::geom::Bounds, bool)>,
     block_gallery: Option<blocks_ui::BlockGallery>,
+    /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
+    size_dialog: Option<sel_bar::SizeDialog>,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
     ruler_drag: Option<(bool, f64, f64)>,
@@ -1125,6 +1131,7 @@ impl Editor {
             snap_line_grid: true,
             snap_angle: true,
             snap_objects: true,
+            snap_resize: true,
             snap_guides: 0,
             math: Default::default(),
             zoom: 1.0,
@@ -1281,6 +1288,7 @@ impl Editor {
             search_window: None,
             search_marks: Vec::new(),
             block_gallery: None,
+            size_dialog: None,
             ruler: None,
             ruler_edge: None,
             ruler_drag: None,
@@ -1734,10 +1742,18 @@ impl Editor {
             || self.media.menu
             || self.endless_menu_open
             || self.media.has_dialog()
+            || self
+                .block_gallery
+                .as_ref()
+                .is_some_and(blocks_ui::BlockGallery::has_dialog)
+            || self.size_dialog.is_some()
             || self.alignment.is_some()
             || self.comment.is_some()
             || self.split.editor.as_ref().is_some_and(|right| {
-                right.alignment.is_some() || right.comment.is_some() || right.media.has_dialog()
+                right.alignment.is_some()
+                    || right.comment.is_some()
+                    || right.media.has_dialog()
+                    || right.size_dialog.is_some()
             })
             || self.link_prompt.is_some()
             || self.delete_page_prompt
@@ -2075,6 +2091,7 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
+        self.size_dialog_ui(ui);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }

@@ -60,6 +60,8 @@ pub(super) struct SelRotate {
 
 pub(super) struct SelScale {
     anchor: (f64, f64),
+    /// The corner (or side middle) being dragged, on the selection's own outline: it is the one that snaps.
+    corner: (f64, f64),
     start: f64,
     factor: f64,
     targets: HashSet<String>,
@@ -588,15 +590,46 @@ impl Editor {
         }
         let reach = if source == Source::Touch { 17.0 } else { 12.0 };
         let at = (x as f64, y as f64);
-        let (axis, anchor, start) = if let Some((_, anchor)) = self.sel_corner(at.0, at.1, reach) {
-            (None, anchor, dist(anchor, at))
-        } else if let Some((axis, _, anchor)) = self.sel_side(at.0, at.1, reach) {
-            // Signed distance from the opposite side along the axis.
-            let start = [at.0 - anchor.0, at.1 - anchor.1][axis];
-            (Some(axis), anchor, start)
-        } else {
+        let Some(b) = self.sel_bounds() else {
             return false;
         };
+        // Scaling is about the opposite corner (or side) of the selection itself, not of the padded frame drawn
+        // around it, and about the line's center, not its outer edge: that corner stays exactly where it is, so a
+        // component keeps its place on the grid (user report 2026-12-10).
+        let half = self.sel_half_width();
+        let pick = |s: f64, lo: f64, hi: f64| if s > 0.0 { hi } else { lo };
+        let (axis, anchor, corner, start) =
+            if let Some((grab, opposite)) = self.sel_corner(at.0, at.1, reach) {
+                let (sx, sy) = (
+                    (grab.0 - opposite.0).signum(),
+                    (grab.1 - opposite.1).signum(),
+                );
+                let corner = (
+                    pick(sx, b.l, b.r) - sx * half,
+                    pick(sy, b.t, b.b) - sy * half,
+                );
+                let anchor = (
+                    pick(-sx, b.l, b.r) + sx * half,
+                    pick(-sy, b.t, b.b) + sy * half,
+                );
+                (None, anchor, corner, dist(anchor, at))
+            } else if let Some((axis, handle, opposite)) = self.sel_side(at.0, at.1, reach) {
+                let s = [handle.0 - opposite.0, handle.1 - opposite.1][axis].signum();
+                let (cx, cy) = b.center();
+                let (mut anchor, mut corner) = ((cx, cy), (cx, cy));
+                if axis == 0 {
+                    anchor.0 = pick(-s, b.l, b.r) + s * half;
+                    corner.0 = pick(s, b.l, b.r) - s * half;
+                } else {
+                    anchor.1 = pick(-s, b.t, b.b) + s * half;
+                    corner.1 = pick(s, b.t, b.b) - s * half;
+                }
+                // Signed distance from the opposite side along the axis.
+                let start = [at.0 - anchor.0, at.1 - anchor.1][axis];
+                (Some(axis), anchor, corner, start)
+            } else {
+                return false;
+            };
         if start.abs() < 1.0 {
             return false;
         }
@@ -606,6 +639,7 @@ impl Editor {
         }
         self.pointer.scale = Some(SelScale {
             anchor,
+            corner,
             start,
             factor: 1.0,
             targets,
@@ -652,7 +686,7 @@ impl Editor {
     }
 
     pub(super) fn move_sel_scale(&mut self, x: f32, y: f32) -> bool {
-        let Some(scale) = &mut self.pointer.scale else {
+        let Some(scale) = &self.pointer.scale else {
             return false;
         };
         let at = (x as f64, y as f64);
@@ -661,8 +695,62 @@ impl Editor {
             Some(axis) => [at.0 - scale.anchor.0, at.1 - scale.anchor.1][axis],
         };
         // Never mirrored: dragging past the opposite side stops at the smallest size.
-        scale.factor = (now / scale.start).clamp(0.05, 20.0);
+        let mut factor = (now / scale.start).clamp(0.05, 20.0);
+        let (anchor, corner, axis) = (scale.anchor, scale.corner, scale.axis);
+        if self.snap_resize && self.snap_enabled {
+            factor = self.snapped_scale(factor, anchor, corner, axis);
+        }
+        if let Some(scale) = &mut self.pointer.scale {
+            scale.factor = factor;
+        }
         true
+    }
+
+    /// The factor adjusted so that the dragged corner lands on a grid line (the nearer of the two axes; a side handle
+    /// only its own), if one is within the snap radius. The grid is the one of the settings, also "Papier".
+    fn snapped_scale(
+        &self,
+        factor: f64,
+        anchor: (f64, f64),
+        corner: (f64, f64),
+        axis: Option<usize>,
+    ) -> f64 {
+        let radius = self.snap_radius_at(16.0);
+        let scene = self.with_snap_grid(kritzel_core::snap::Scene::new(&[]));
+        let (mut best, mut best_gap) = (factor, radius);
+        for a in (0..2).filter(|a| axis.is_none_or(|only| only == *a)) {
+            let extent = [corner.0 - anchor.0, corner.1 - anchor.1][a];
+            if extent.abs() < 1e-6 {
+                continue;
+            }
+            let from = [anchor.0, anchor.1][a];
+            let at = from + extent * factor;
+            let line = if a == 0 {
+                scene.grid_point(at, 0.0).0
+            } else {
+                scene.grid_point(0.0, at).1
+            };
+            let candidate = (line - from) / extent;
+            let gap = (candidate - factor).abs() * extent.abs();
+            if candidate >= 0.05 && gap < best_gap {
+                (best, best_gap) = (candidate, gap);
+            }
+        }
+        best.min(20.0)
+    }
+
+    /// Half the thickest line of the selection: the selection's outline lies this far outside the line's center.
+    fn sel_half_width(&self) -> f64 {
+        self.elements()
+            .iter()
+            .filter(|e| e.id().is_some_and(|id| self.sel.iter().any(|s| s == id)))
+            .map(|e| match e {
+                Element::Stroke(s) => s.w,
+                Element::Shape(s) => s.w,
+                _ => 0.0,
+            })
+            .fold(0.0, f64::max)
+            / 2.0
     }
 
     pub(super) fn finish_sel_scale(&mut self, x: f32, y: f32) -> bool {
@@ -852,7 +940,12 @@ impl Editor {
         self.cancel_canvas_input();
         let hit = self
             .query_scene()
-            .touch_object_for_context(x as f64, y as f64, 8.0 / zoom as f64)
+            .touch_object_for_context_min(
+                x as f64,
+                y as f64,
+                8.0 / zoom as f64,
+                super::object_touch::MIN_TARGET / zoom as f64,
+            )
             .map(str::to_owned);
         match hit {
             Some(id) => {
@@ -1614,20 +1707,21 @@ mod tests {
         let mut ed = images();
         ed.sel = vec!["a".into(), "b".into()];
         let ctx = egui::Context::default();
-        // Drag the bottom right corner of the selection (including the 6 point margin) outward.
+        // Drag the bottom right corner of the selection (including the 6 point margin) outward: the opposite corner
+        // is the selection's own top left corner (100, 100), so doubling the distance from it gives 312, 612.
         let corner = pos2(206.0, 356.0);
         frame_with(&mut ed, &ctx, vec![], vec![mouse(Phase::Down, corner)]);
         frame_with(
             &mut ed,
             &ctx,
             vec![],
-            vec![mouse(Phase::Move, pos2(318.0, 618.0))],
+            vec![mouse(Phase::Move, pos2(312.0, 612.0))],
         );
         frame_with(
             &mut ed,
             &ctx,
             vec![],
-            vec![mouse(Phase::Up, pos2(318.0, 618.0))],
+            vec![mouse(Phase::Up, pos2(312.0, 612.0))],
         );
         let Element::Image(a) = &ed.elements()[0] else {
             panic!()
@@ -1635,11 +1729,71 @@ mod tests {
         assert!((a.w - 200.0).abs() < 2.0, "{}", a.w);
         assert_eq!(
             (a.x, a.y),
-            (94.0 + (100.0 - 94.0) * 2.0, 94.0 + (100.0 - 94.0) * 2.0)
+            (100.0, 100.0),
+            "the opposite corner stays where it is"
         );
         assert!(!ed.undo.is_empty());
     }
 
+    #[test]
+    fn dragging_a_corner_handle_keeps_the_opposite_corner_and_snaps_the_dragged_one_to_the_grid() {
+        // A "component": a rectangle with its top-left corner on the grid (step 20), 2 points thick.
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"p":[100,100,160,180]},
+                {"t":"f","id":"s","k":"LINE","pen":"BALLPOINT","c":0,"w":2,"p":[160,140,180,140]}
+            ]),
+            Tool::Pen("FOUNTAIN"),
+        );
+        ed.stylus_only = true;
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        ed.snap_enabled = true;
+        ed.snap_resize = true;
+        ed.snap_grid = 20.0;
+        ed.sel = vec!["r".into(), "s".into()];
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let b = ed.sel_frame().unwrap();
+        assert!(ed.start_sel_scale(Source::Stift, b.r as f32, b.b as f32));
+        // Drag the bottom-right handle to about twice the size; the snap radius is a few points.
+        assert!(ed.finish_sel_scale(
+            (b.l + (b.r - b.l) * 2.0 + 3.0) as f32,
+            (b.t + (b.b - b.t) * 2.0 + 3.0) as f32
+        ));
+        let Element::Shape(r) = &ed.elements()[0] else {
+            panic!()
+        };
+        let grid = |v: f64| ((v / 20.0).round() * 20.0 - v).abs() < 0.2;
+        // The fixed corner is exactly where it was.
+        assert!(
+            (r.p[0] - 100.0).abs() < 0.01 && (r.p[1] - 100.0).abs() < 0.01,
+            "{:?}",
+            r.p
+        );
+        // The dragged corner lies on a grid line in at least one direction.
+        assert!(grid(r.p[2]) || grid(r.p[3]), "{:?}", r.p);
+        // With the switch off nothing snaps and the corner is still fixed.
+        ed.do_undo();
+        ed.sel = vec!["r".into(), "s".into()];
+        ed.snap_resize = false;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let b = ed.sel_frame().unwrap();
+        assert!(ed.start_sel_scale(Source::Stift, b.r as f32, b.b as f32));
+        assert!(ed.finish_sel_scale(
+            (b.l + (b.r - b.l) * 2.0 + 3.0) as f32,
+            (b.t + (b.b - b.t) * 2.0 + 3.0) as f32
+        ));
+        let Element::Shape(r) = &ed.elements()[0] else {
+            panic!()
+        };
+        assert!(
+            (r.p[0] - 100.0).abs() < 0.01 && (r.p[1] - 100.0).abs() < 0.01,
+            "{:?}",
+            r.p
+        );
+        assert!(!(grid(r.p[2]) && grid(r.p[3])), "{:?}", r.p);
+    }
     #[test]
     fn a_side_handle_stretches_the_selection_in_one_direction() {
         let mut ed = images();
@@ -1652,7 +1806,8 @@ mod tests {
             panic!()
         };
         assert!(ed.start_sel_scale(Source::Stift, b.r as f32, my as f32));
-        assert!(ed.finish_sel_scale((b.l + (b.r - b.l) * 0.5) as f32, my as f32));
+        let left = ed.sel_bounds().unwrap().l;
+        assert!(ed.finish_sel_scale((left + (b.r - left) * 0.5) as f32, my as f32));
         let Element::Image(after) = ed.elements()[0].clone() else {
             panic!()
         };
@@ -1661,7 +1816,8 @@ mod tests {
         // Bottom side: only the height.
         let b = ed.sel_frame().unwrap();
         assert!(ed.start_sel_scale(Source::Stift, b.center().0 as f32, b.b as f32));
-        assert!(ed.finish_sel_scale(mx as f32, (b.t + (b.b - b.t) * 1.5) as f32));
+        let top = ed.sel_bounds().unwrap().t;
+        assert!(ed.finish_sel_scale(mx as f32, (top + (b.b - top) * 1.5) as f32));
         let Element::Image(tall) = &ed.elements()[0] else {
             panic!()
         };

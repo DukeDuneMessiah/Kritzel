@@ -91,6 +91,8 @@ pub enum MoreItem {
     Mirror,
     /// Dissolves components so their elements can be selected one by one.
     Ungroup,
+    /// Scales the selection by an exact factor (opens a dialog).
+    Size,
 }
 
 /// Button with state: `enabled = false` means grayed out in its place.
@@ -368,6 +370,9 @@ fn objects(s: Summary) -> Layout {
     if unlocked && s.parts > 0 {
         more.push(Entry::on(MoreItem::Ungroup));
     }
+    if unlocked {
+        more.push(Entry::on(MoreItem::Size));
+    }
     more.push(Entry {
         item: MoreItem::Cover,
         enabled: any,
@@ -522,6 +527,7 @@ mod tests {
                 MoreItem::Paste,
                 MoreItem::ToFront,
                 MoreItem::ToBack,
+                MoreItem::Size,
                 MoreItem::Cover,
                 MoreItem::SaveBlock,
                 MoreItem::Comment

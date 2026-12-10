@@ -76,6 +76,10 @@ impl TouchDraft {
     }
 }
 
+/// Smallest size on the screen (points) of the area where a small shape can be grabbed: tiny components stay easy to
+/// select and drag (user request, 2026-12-10).
+pub(super) const MIN_TARGET: f64 = 28.0;
+
 impl Editor {
     pub(super) fn start_selection_drag(
         &mut self,
@@ -257,7 +261,25 @@ impl Editor {
     fn grip_at(shape: &DocShape, point: [f64; 2], radius: f64) -> Option<ShapeGrip> {
         let distance =
             |grip: &ShapeGrip| (grip.point[0] - point[0]).hypot(grip.point[1] - point[1]);
-        shape_grips(shape)
+        let grips = shape_grips(shape);
+        // A small shape: the handles must not cover its body. From inside the frame only the area near a handle
+        // resizes, the rest moves the shape; from outside the full reach stays, so the handles remain easy to hit.
+        let (mut l, mut t, mut r, mut b) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for g in &grips {
+            (l, t, r, b) = (
+                l.min(g.point[0]),
+                t.min(g.point[1]),
+                r.max(g.point[0]),
+                b.max(g.point[1]),
+            );
+        }
+        let inside = point[0] >= l && point[0] <= r && point[1] >= t && point[1] <= b;
+        let radius = if inside {
+            radius.min(0.3 * (r - l).hypot(b - t))
+        } else {
+            radius
+        };
+        grips
             .into_iter()
             .filter(|grip| distance(grip) <= radius)
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))
@@ -427,7 +449,12 @@ impl Editor {
     ) -> bool {
         let id = self
             .query_scene()
-            .touch_object_for_context(x as f64, y as f64, 8.0 / zoom as f64)
+            .touch_object_for_context_min(
+                x as f64,
+                y as f64,
+                8.0 / zoom as f64,
+                MIN_TARGET / zoom as f64,
+            )
             .map(str::to_owned);
         let locked = id.as_deref().is_some_and(|id| {
             self.elements()
@@ -1879,7 +1906,7 @@ mod tests {
             &mut ed,
             &ctx,
             20,
-            vec![pen(crate::pen::Phase::Move, pos2(368.0, 528.0))],
+            vec![pen(crate::pen::Phase::Move, pos2(362.0, 522.0))],
         );
         let tf = ed.selection_preview().expect("Vorschau läuft");
         assert!((tf.scale - 2.0).abs() < 0.01, "{}", tf.scale);
@@ -1887,7 +1914,7 @@ mod tests {
             &mut ed,
             &ctx,
             40,
-            vec![pen(crate::pen::Phase::Up, pos2(368.0, 528.0))],
+            vec![pen(crate::pen::Phase::Up, pos2(362.0, 522.0))],
         );
         assert!((image(&ed).w - 200.0).abs() < 1.0);
     }

@@ -2431,3 +2431,28 @@ Früh	Early
 Streng	Strict
 Auslösen beim Kritzeln	Scribble sensitivity
 Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.	How many direction reversals over ink trigger erasing. “Very early” or “Early” erases after a shorter scratch-out.
+Nach vorne	Move to front
+Nach hinten	Move to back
+Wähle eine Kategorie, um die Reihenfolge zu ändern.	Choose a category to change the order.
+Markierung	Marker
+Symbole an den Enden und auf der Leitung	Symbols at the ends and along the wire
+Anfang	Start
+Ende	End
+Ohne	None
+Kreis leer	Empty circle
+Kreis voll	Filled circle
+Pfeil nach aussen	Arrow pointing out
+Pfeil nach innen	Arrow pointing in
+Pfeil (nochmal tippen: umdrehen)	Arrow (tap again to turn around)
+Grösse …	Size …
+Grösse ändern	Change size
+Strichstärke mitskalieren	Scale line widths too
+Gib einen Wert zwischen 5 und 2000 ein.	Enter a value between 5 and 2000.
+Der Faktor muss zwischen 5 % und 2000 % liegen.	The factor must be between 5 % and 2000 %.
+Es ist nichts zum Skalieren ausgewählt.	Nothing is selected to scale.
+Beim Vergrössern einrasten	Snap when resizing
+Anschluss hinzufügen	Add connection point
+Auf eine Linie tippen setzt einen Anschluss, auf einen blauen Punkt tippen entfernt ihn. Blaue Punkte lassen sich entlang der Linie ziehen.	Tap a line to add a connection point, tap a blue point to remove it. Blue points can be dragged along the line.
+Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: when dragging the handles of a selection the opposite corner stays put and the dragged corner snaps to the grid. Only active while the magnet is on.
+Schritte:	Steps:
+Frei	Free

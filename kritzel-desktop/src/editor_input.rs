@@ -845,6 +845,7 @@ impl Editor {
                         shape_tolerance: tol + 2.0,
                         text_tolerance: tol,
                         lasso,
+                        min_target: (if finger { 40.0 } else { 24.0 }) / zoom as f64,
                     },
                 )
                 .map(str::to_owned);
