@@ -986,8 +986,8 @@ pub enum MarkShape {
     Triangle([[f64; 2]; 3]),
 }
 
-/// The symbols of a wire. At an end they sit outside the wire, which stops at the symbol (a ring) or touches it (an
-/// arrow: its tip or its base lies on the end point); along the wire they are centered on it.
+/// The symbols of a wire. At an end they lie on the wire, touching its end point (a ring with its edge, an arrow with its tip or its
+/// base); along the wire they are centered on it.
 pub fn mark_shapes(e: &Element) -> Vec<MarkShape> {
     let (Some(ends), Element::Shape(s)) = (wire_ends(e), e) else {
         return Vec::new();
@@ -1017,7 +1017,15 @@ pub fn mark_shapes(e: &Element) -> Vec<MarkShape> {
         match m.kind {
             MarkKind::Ring | MarkKind::Dot => {
                 let center = match end_side {
-                    Some(side) => [at[0] + forward[0] * side * r, at[1] + forward[1] * side * r],
+                    Some(side) => {
+                        // The circle reaches the outermost point of the drawn wire (its end cap, half a line
+                        // width beyond the end point), so no stub sticks out below it.
+                        let reach = r - s.w / 2.0;
+                        [
+                            at[0] - forward[0] * side * reach,
+                            at[1] - forward[1] * side * reach,
+                        ]
+                    }
                     None => at,
                 };
                 out.push(MarkShape::Circle {
@@ -1033,15 +1041,15 @@ pub fn mark_shapes(e: &Element) -> Vec<MarkShape> {
                 let (tip, base) = match end_side {
                     Some(outward) => {
                         let beyond = [
-                            at[0] + forward[0] * outward * arrow_len,
-                            at[1] + forward[1] * outward * arrow_len,
+                            at[0] - forward[0] * outward * arrow_len,
+                            at[1] - forward[1] * outward * arrow_len,
                         ];
                         if dir[0] * forward[0] * outward + dir[1] * forward[1] * outward > 0.0 {
-                            // Points away from the wire: the base sits on the end.
-                            (beyond, at)
-                        } else {
-                            // Points into the wire: the tip touches the end.
+                            // Points away from the wire: the tip sits on the end, the arrow lies on the wire.
                             (at, beyond)
+                        } else {
+                            // Points into the wire: the base sits on the end.
+                            (beyond, at)
                         }
                     }
                     None => (
@@ -2276,28 +2284,28 @@ mod wire_mark_tests {
         assert_eq!(wire_marks(&e).len(), 3);
         let shapes = mark_shapes(&e);
         assert_eq!(shapes.len(), 3);
-        // Ring at the start: outside the wire, so its center lies left of the first end.
+        // Ring at the start: on the wire, touching its first end with its edge.
         let MarkShape::Circle { center, r, filled } = shapes[0] else {
             panic!("{shapes:?}");
         };
-        assert!(center[0] < 0.0 && (center[0] + r).abs() < 1e-9 && !filled);
-        // Arrow at the end pointing away: base on the end, tip beyond it.
+        assert!(center[0] > 0.0 && (center[0] - (r - 0.5)).abs() < 1e-9 && !filled);
+        // Arrow at the end pointing away from the wire: tip on the end, base on the wire.
         let MarkShape::Triangle(end_arrow) = &shapes[2] else {
             panic!("{shapes:?}");
         };
-        assert!(end_arrow[0][0] > 100.0 && (end_arrow[1][0] - 100.0).abs() < 1e-9);
+        assert!((end_arrow[0][0] - 100.0).abs() < 1e-9 && end_arrow[1][0] < 100.0);
         // Arrow in the middle against the wire direction: tip left of the base.
         let MarkShape::Triangle(mid_arrow) = &shapes[1] else {
             panic!("{shapes:?}");
         };
         assert!(mid_arrow[0][0] < mid_arrow[1][0]);
-        // Tapping an arrow turns it around: now it points into the wire at the end (tip on the end).
+        // Tapping an arrow turns it around: now it points into the wire at the end (base on the end).
         let flipped = mark_at(&e, END).unwrap().flipped();
         put_mark(&mut e, END, Some(flipped));
         let MarkShape::Triangle(end_arrow) = &mark_shapes(&e)[2] else {
             panic!();
         };
-        assert!((end_arrow[0][0] - 100.0).abs() < 1e-9 && end_arrow[1][0] > 100.0);
+        assert!(end_arrow[0][0] < 100.0 && (end_arrow[1][0] - 100.0).abs() < 1e-9);
         // Same slot is replaced, not doubled; `None` removes.
         put_mark(&mut e, END, Some(MarkKind::Dot));
         assert_eq!(wire_marks(&e).len(), 3);
