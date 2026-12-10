@@ -78,6 +78,11 @@ pub struct FlatText {
     pub size: f64,
     pub color: [u8; 4],
     pub text: String,
+    /// Font kind, alignment and box width (`None`: grows with the text), kept even when the formatting inside is
+    /// converted to plain text.
+    pub font: crate::text::FontKey,
+    pub align: crate::text::Align,
+    pub width: Option<f64>,
     /// The original text box, when the format keeps formatting natively ([`Content::TextFormatting`]).
     pub rich: Option<Text>,
 }
@@ -114,6 +119,10 @@ pub struct FlatPage<'a> {
     /// An endless page kept as a canvas ([`Content::EndlessPages`] native): coordinates are the canvas', and `w`,
     /// `h` only frame the content.
     pub endless: bool,
+    /// Top left corner of the region in item coordinates: `(0, 0)` unless the page is a kept canvas.
+    pub origin: [f64; 2],
+    /// Print frames of a kept canvas (x, y, w, h in item coordinates), in their order.
+    pub frames: Vec<[f64; 4]>,
     pub background: Background,
     /// Bottom to top.
     pub items: Vec<Item<'a>>,
@@ -305,11 +314,22 @@ pub fn flatten<'a>(
                     report,
                 );
             }
+            let frames = if keep_canvas {
+                endless
+                    .export_frames(&page.id)
+                    .iter()
+                    .map(|f| [f.x, f.y, f.w, f.h])
+                    .collect()
+            } else {
+                Vec::new()
+            };
             pages.push(FlatPage {
                 source_page: index,
                 w,
                 h,
                 endless: keep_canvas,
+                origin: if keep_canvas { [x0, y0] } else { [0.0, 0.0] },
+                frames,
                 background: background.clone(),
                 items,
             });
@@ -447,12 +467,16 @@ fn flatten_element<'a>(
             if mode == Mode::Drop {
                 return;
             }
+            let format = crate::text::TextFormat::read(t);
             items.push(Item::Text(FlatText {
                 x: t.x + dx,
                 y: t.y + dy,
                 size: t.size,
                 color: units::rgba(t.c),
                 text: t.text.clone(),
+                font: format.font(),
+                align: format.align.unwrap_or_default(),
+                width: format.width,
                 rich: (rich && mode == Mode::Native).then(|| {
                     let mut moved = t.clone();
                     moved.x += dx;
@@ -503,6 +527,9 @@ fn flatten_element<'a>(
                     size: 10.0,
                     color: c.col.map_or([0xE0, 0x8A, 0x00, 255], units::rgba),
                     text,
+                    font: Default::default(),
+                    align: Default::default(),
+                    width: None,
                     rich: None,
                 }));
             }

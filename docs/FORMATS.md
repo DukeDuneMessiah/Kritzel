@@ -10,6 +10,7 @@ the "Exportieren als …" (export as) dialog.
 | Format | Extension | Import | Export | Module | Cargo feature |
 |---|---|---|---|---|---|
 | Xournal++ / Xournal | `.xopp`, `.xoj` | yes | yes (`.xopp`) | `interchange/xournal/` | `xournal` |
+| Excalidraw, Obsidian Excalidraw | `.excalidraw`, `.excalidraw.md`, `.excalidraw.json` | yes | yes (`.excalidraw`) | `interchange/excalidraw/` | `excalidraw` |
 | PDF, incl. editable Goodnotes PDF export | `.pdf` | yes (handwriting from `/Ink` annotations, notes as comments) | own dialog "Als PDF exportieren" (`pdf_export`) | `interchange/pdf.rs` (adapter around `assets::pdf_notebook`) | `pdf` |
 | OneNote | `.one`, `.onetoc2`, folders | yes, own dialog (`onenote_import.rs`) | no | `onenote/` | `onenote` |
 
@@ -20,7 +21,6 @@ are never committed; tests use small files we make ourselves.
 
 | Format | Extension | Direction | Notes |
 |---|---|---|---|
-| Excalidraw (+ Obsidian `.excalidraw.md`) | `.excalidraw` | import and export | JSON; free-hand strokes with pressure, shapes, text, images; an endless canvas |
 | SVG, PNG | `.svg`, `.png` | export | per page, vector or image |
 | InkML (W3C) | `.inkml` | import and export | neutral handwriting format |
 | Rnote | `.rnote` | import | gzip JSON whose schema changes between versions; check the version |
@@ -83,3 +83,23 @@ Gzip-compressed XML (sometimes uncompressed, or a ZIP container in recent versio
 | text | text box (size, color; font name dropped) | plain text, `Sans`; formatting dropped or the box left out, as chosen |
 | image, teximage | picture (LaTeX stays a picture) | image; rotation dropped (noted) |
 | – | – | shapes and charts as strokes, comments as a text box `[n] text`, linked tables as their picture — or left out, as chosen |
+
+## Excalidraw (`.excalidraw`, Obsidian `.excalidraw.md`)
+
+JSON scene on one unbounded canvas in CSS pixels; one scene pixel becomes one page point. Obsidian notes keep the scene
+in a "```compressed-json" block (LZ-String, `excalidraw/lz.rs`) or a plain "```json" block.
+
+| Excalidraw | Kritzel import | Kritzel export |
+|---|---|---|
+| scene | one endless page; `viewBackgroundColor` → paper color, grid on → grid paper | paper pages one below the other, each a frame "Seite n" with a locked sheet in its paper color (marked in `customData`, so a re-import skips it); an endless page keeps its coordinates |
+| `freedraw` with `pressures` | stroke; width `strokeWidth · 4.25 · (0.4 + 1.2 · pressure)`, like Excalidraw's outline | `freedraw` with pressures from the widths; highlighter as a translucent stroke |
+| `rectangle`, `diamond` (`roundness`, `angle`) | rectangle / diamond with round corners; turned: polygon | `rectangle` / `diamond` |
+| `ellipse` (`angle`) | ellipse, also turned | `ellipse` with `angle` |
+| `line` (closed or `polygon`, rounded) | line, smooth curve or filled polygon | `line`; polygons closed and filled |
+| `arrow` (heads, rounded, elbowed) | arrow, double arrow or curved arrow; a bent arrow with two heads keeps only the end head (noted) | `arrow` |
+| colors, `opacity`, `strokeWidth`, `strokeStyle`, `backgroundColor` | color with alpha, width, dashed/dotted, fill; hatching becomes a solid fill and the sketchy look is drawn smooth (noted) | the same, `roughness` 0 |
+| `text` (`fontFamily`, `textAlign`, fixed width, bound in a shape) | text box with hand / mono / sans font, alignment and width; rotation dropped (noted) | `text`; formatting inside the box becomes plain text, as chosen |
+| `image` (`files` data URL, `angle`) | picture, turned; mirroring dropped (noted) | `image` + `files` entry |
+| `frame`, `magicframe` | print frames of the endless page | print frames of an endless page |
+| `embeddable`, `iframe` | skipped (noted) | – |
+| – | – | stars, arcs and math shapes as lines; comments as text; charts as strokes; PDF pages and linked tables as pictures; lines of paper templates dropped — each converted or left out, as chosen |

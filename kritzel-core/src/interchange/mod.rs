@@ -13,6 +13,8 @@
 //! How to add a format, the mapping of each format and what is lost: `docs/FORMATS.md`.
 
 pub mod builder;
+#[cfg(feature = "excalidraw")]
+pub mod excalidraw;
 pub mod flatten;
 pub mod format;
 #[cfg(feature = "pdf")]
@@ -34,6 +36,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
     let mut list: Vec<&'static dyn Importer> = Vec::new();
     #[cfg(feature = "xournal")]
     list.push(&xournal::XOURNAL);
+    #[cfg(feature = "excalidraw")]
+    list.push(&excalidraw::EXCALIDRAW);
     #[cfg(feature = "pdf")]
     list.push(&pdf::GOODNOTES_PDF);
     #[cfg(feature = "pdf")]
@@ -49,6 +53,8 @@ pub fn exporters() -> Vec<&'static dyn Exporter> {
     let mut list: Vec<&'static dyn Exporter> = Vec::new();
     #[cfg(feature = "xournal")]
     list.push(&xournal::XOURNAL);
+    #[cfg(feature = "excalidraw")]
+    list.push(&excalidraw::EXCALIDRAW);
     list
 }
 

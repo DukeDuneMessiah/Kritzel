@@ -2486,7 +2486,7 @@ Das Heft im Format einer anderen App speichern. Was das Format nicht kennt, wird
 Ohne Endung; sie kommt dazu.	Without extension; it is added.
 Speicherort wählen und die Datei schreiben	Choose the location and write the file
 Dieses Format kann das nicht speichern; es wird weggelassen.	This format cannot store it; it is left out.
-Im Format einer anderen App speichern, z. B. Xournal++	Save in another app's format, e.g. Xournal++
+Im Format einer anderen App speichern, z. B. Xournal++ oder Excalidraw	Save in another app's format, e.g. Xournal++ or Excalidraw
 Kein Exportformat verfügbar.	No export format available.
 {} gespeichert: {}	{} saved: {}
 {} heruntergeladen: {}	{} downloaded: {}
@@ -2516,3 +2516,19 @@ Das ist keine Xournal++-Datei.	This is not a Xournal++ file.
 Eine Hintergrund-PDF fehlt im Heft; die Seite ist leer.	A background PDF is missing in the notebook; the page is blank.
 Xournal++ kennt nur eine Hintergrund-PDF pro Datei; Seiten aus weiteren PDFs sind ohne Hintergrund.	Xournal++ supports only one background PDF per file; pages from other PDFs have no background.
 Gedrehte Bilder wurden ungedreht exportiert.	Rotated images were exported without rotation.
+Excalidraw-Zeichnungen (.excalidraw, auch aus Obsidian) mit Freihand, Formen, Pfeilen, Text und Bildern	Excalidraw drawings (.excalidraw, also from Obsidian) with free-hand strokes, shapes, arrows, text and images
+als einfacher Text mit Schrift und Ausrichtung	as plain text with font and alignment
+als Blatt in der Papierfarbe, ohne Linien	as a sheet in the paper color, without lines
+Rahmen gibt es nur auf Endlosseiten; sie wurden übersprungen.	Frames exist only on endless pages; they were skipped.
+Die Zeichnung in der Obsidian-Notiz ist beschädigt.	The drawing in the Obsidian note is damaged.
+In der Obsidian-Notiz fehlt die Excalidraw-Zeichnung.	The Obsidian note contains no Excalidraw drawing.
+Die Excalidraw-Datei ist beschädigt: {}	The Excalidraw file is damaged: {}
+Das ist keine Excalidraw-Zeichnung.	This is not an Excalidraw drawing.
+Schraffuren und Muster wurden als flächige Füllung übernommen.	Hatching and patterns were taken over as solid fills.
+Der Skizzenstil von Excalidraw wird glatt dargestellt.	Excalidraw's sketchy style is drawn smooth.
+Bei geknickten Pfeilen mit zwei Spitzen fehlt die Spitze am Anfang.	Bent arrows with two heads lose the head at the start.
+Gedrehter Text wurde gerade übernommen.	Rotated text was taken over upright.
+Ein Bild fehlt in der Excalidraw-Datei und wurde übersprungen.	An image is missing in the Excalidraw file and was skipped.
+Gespiegelte Bilder wurden ungespiegelt übernommen.	Mirrored images were taken over unmirrored.
+Eingebettete Webseiten und Videos wurden übersprungen.	Embedded web pages and videos were skipped.
+Unbekannte Excalidraw-Elemente („{}“) wurden übersprungen.	Unknown Excalidraw elements (“{}”) were skipped.

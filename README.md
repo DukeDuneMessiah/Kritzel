@@ -126,6 +126,8 @@ prediction play a short preview of what they change. Kritzel speaks **English an
 - **Xournal++ importer and exporter:** opens `.xopp` and `.xoj` files with their PDF background, pressure-sensitive
   handwriting, highlighter, text and images, and writes notebooks back as `.xopp` (*Share → Export as …*). Shapes,
   charts, comments and other things Xournal++ cannot hold are converted or left out, as you choose in the dialog.
+- **Excalidraw importer and exporter:** opens `.excalidraw` scenes and Obsidian `.excalidraw.md` notes as an endless
+  canvas (free-hand with pressure, shapes, arrows, text, images, frames as print frames) and exports notebooks back.
   More formats are planned; how to add one is in [docs/FORMATS.md](docs/FORMATS.md).
 
 <img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">

@@ -55,6 +55,15 @@ impl Paper {
     }
 }
 
+/// Formatting of an imported text box beyond size and color.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextStyle {
+    pub font: Option<crate::text::FontKey>,
+    pub align: Option<crate::text::Align>,
+    /// Box width in points (wraps the text); `None` grows with the text.
+    pub width: Option<f64>,
+}
+
 /// Size limits of a page in points (`page_template::paper_page`).
 const MIN_PAGE: f64 = 20.0;
 const MAX_PAGE: f64 = 14_400.0;
@@ -66,7 +75,8 @@ pub struct NotebookBuilder {
     next_page: usize,
     next_element: usize,
     sources: Vec<(String, Vec<u8>)>,
-    endless: Option<crate::endless::EndlessData>,
+    /// Settings of the endless pages (background, paper, print frames), written into `endless.json` at the end.
+    endless: Vec<(String, crate::endless::Config)>,
     report: Report,
 }
 
@@ -88,7 +98,7 @@ impl NotebookBuilder {
             next_page: 1,
             next_element: 1,
             sources: Vec::new(),
-            endless: None,
+            endless: Vec::new(),
             report: Report::default(),
         }
     }
@@ -187,16 +197,46 @@ impl NotebookBuilder {
             "BLANK".into()
         };
         page.tpl = bg.clone();
-        let endless = self.endless.get_or_insert_with(Default::default);
-        let _ = endless.set_config(
-            &id,
+        self.endless.push((
+            id.clone(),
             crate::endless::Config {
                 bg,
                 paper: paper.color.filter(|&c| c < 0xFF_FFFF),
                 ..Default::default()
             },
-        );
+        ));
         self.push_page(page)
+    }
+
+    /// Adds a print frame (a region printed and exported as one page) to the current endless page. On a paper page
+    /// it is reported and skipped.
+    pub fn print_frame(&mut self, rect: [f64; 4]) {
+        let [x, y, w, h] = rect;
+        let current = self.page.clone();
+        let Some((_, config)) = self
+            .endless
+            .iter_mut()
+            .find(|(id, _)| Some(id) == current.as_ref())
+        else {
+            self.report
+                .note("Rahmen gibt es nur auf Endlosseiten; sie wurden übersprungen.");
+            return;
+        };
+        let frame = crate::endless::Frame {
+            id: format!("fr{}", config.frames.len() + 1),
+            x,
+            y,
+            w,
+            h,
+            fmt: None,
+            n: (config.frames.len() + 1) as f64,
+            extra: Extra::new(),
+        };
+        if frame.valid() {
+            config.frames.push(frame);
+            config.show = true;
+            self.report.count("Rahmen");
+        }
     }
 
     /// Stores a PDF once (identical bytes are shared) and returns its source id for [`Self::pdf_page`].
@@ -301,6 +341,19 @@ impl NotebookBuilder {
 
     /// Adds a plain text box; `x`, `y` is its top left corner, `size` the font size in points.
     pub fn text(&mut self, x: f64, y: f64, size: f64, color: [u8; 4], text: &str) {
+        self.text_styled(x, y, size, color, text, TextStyle::default());
+    }
+
+    /// Like [`Self::text`], with a font kind, alignment and box width.
+    pub fn text_styled(
+        &mut self,
+        x: f64,
+        y: f64,
+        size: f64,
+        color: [u8; 4],
+        text: &str,
+        style: TextStyle,
+    ) {
         if text.trim().is_empty() || !x.is_finite() || !y.is_finite() {
             return;
         }
@@ -311,23 +364,33 @@ impl NotebookBuilder {
         };
         let [r, g, b, a] = color;
         let id = self.element_id();
-        self.push(
-            Element::Text(Text {
-                id,
-                text: text.into(),
-                x,
-                y,
-                size,
-                c: units::argb(r, g, b, a),
-                extra: Extra::new(),
-            }),
-            "Textfelder",
-        );
+        let mut element = Text {
+            id,
+            text: text.into(),
+            x,
+            y,
+            size,
+            c: units::argb(r, g, b, a),
+            extra: Extra::new(),
+        };
+        if style != TextStyle::default() {
+            let mut format = crate::text::TextFormat::read(&element);
+            format.font = style.font;
+            format.align = style.align;
+            format.width = style.width.filter(|w| w.is_finite() && *w > 0.0);
+            format.write(&mut element);
+        }
+        self.push(Element::Text(element), "Textfelder");
     }
 
     /// Adds a picture (PNG, JPEG, GIF or WebP) in the rectangle `x`, `y`, `w`, `h`. `locked` pins it in place, for
     /// backgrounds. Other picture types are reported and skipped.
     pub fn image(&mut self, bytes: Vec<u8>, rect: [f64; 4], locked: bool) {
+        self.image_rotated(bytes, rect, locked, 0.0);
+    }
+
+    /// Like [`Self::image`], turned by `rotation` radians around its center.
+    pub fn image_rotated(&mut self, bytes: Vec<u8>, rect: [f64; 4], locked: bool, rotation: f64) {
         let [x, y, w, h] = rect;
         if ![x, y, w, h].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
             return;
@@ -340,19 +403,20 @@ impl NotebookBuilder {
         let id = self.element_id();
         let name = format!("{id}.{ext}");
         self.file.set_entry(&format!("images/{name}"), bytes);
-        self.push(
-            Element::Image(Image {
-                id,
-                file: name,
-                x,
-                y,
-                w,
-                h,
-                lk: locked.then_some(true),
-                extra: Extra::new(),
-            }),
-            "Bilder",
-        );
+        let mut image = Image {
+            id,
+            file: name,
+            x,
+            y,
+            w,
+            h,
+            lk: locked.then_some(true),
+            extra: Extra::new(),
+        };
+        if rotation.is_finite() {
+            image.set_rotation(rotation);
+        }
+        self.push(Element::Image(image), "Bilder");
     }
 
     /// The finished notebook. A file without any page gets one blank page, so it opens.
@@ -361,8 +425,12 @@ impl NotebookBuilder {
             self.paper_page(595.0, 842.0, &Paper::blank());
             self.report.note("Die Datei enthielt keine Seiten.");
         }
-        if let Some(endless) = &self.endless {
-            self.file.set_entry("endless.json", endless.write()?);
+        if !self.endless.is_empty() {
+            let mut data = crate::endless::EndlessData::default();
+            for (page, config) in std::mem::take(&mut self.endless) {
+                data.set_config(&page, config)?;
+            }
+            self.file.set_entry("endless.json", data.write()?);
         }
         Ok(Imported {
             file: self.file,

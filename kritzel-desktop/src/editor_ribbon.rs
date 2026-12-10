@@ -1248,7 +1248,7 @@ impl Editor {
                         true,
                     )
                     .on_hover_text(crate::i18n::t(
-                        "Im Format einer anderen App speichern, z. B. Xournal++",
+                        "Im Format einer anderen App speichern, z. B. Xournal++ oder Excalidraw",
                     ))
                     .clicked()
                     {

@@ -232,7 +232,9 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages, and for everything the format
     cannot hold the user chooses "Umwandeln" (convert) or "Weglassen" (leave out).
   - Import menus and the file picker's detection come from the registry; the Goodnotes PDF import is one of its entries.
-  - Next: Excalidraw (import/export), SVG/PNG/InkML export, Rnote and Saber import, native `.goodnotes` and `.note`
+  - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
+    shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
+  - Next: SVG/PNG/InkML export, Rnote and Saber import, native `.goodnotes` and `.note`
     (Supernote, Notability) once sample files are available; Goodnotes PDF text boxes that do not arrive yet
     (needs sample files).
 
