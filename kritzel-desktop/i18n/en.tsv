@@ -2456,3 +2456,4 @@ Auf eine Linie tippen setzt einen Anschluss, auf einen blauen Punkt tippen entfe
 Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: when dragging the handles of a selection the opposite corner stays put and the dragged corner snaps to the grid. Only active while the magnet is on.
 Schritte:	Steps:
 Frei	Free
+Deckend	Opaque

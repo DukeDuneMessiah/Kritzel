@@ -398,6 +398,28 @@ fn objects(s: Summary) -> Layout {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_solid_fill_is_fully_opaque_and_the_tint_stays_translucent() {
+        use crate::selection::{apply, Command};
+        let elements: Vec<Element> = serde_json::from_value(serde_json::json!([
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"p":[0,0,50,40]}
+        ]))
+        .unwrap();
+        let ids = vec!["r".to_string()];
+        let alpha = |els: &[Element]| match &els[0] {
+            Element::Shape(s) => (s.f.unwrap() as u32) >> 24,
+            _ => panic!(),
+        };
+        let tint = apply(&elements, &ids, &Command::FillColor { color: 0xFF12_3456 }).unwrap();
+        assert_eq!(alpha(&tint), 0x59);
+        let solid = apply(&elements, &ids, &Command::FillSolid { color: 0xFF12_3456 }).unwrap();
+        assert_eq!(alpha(&solid), 0xFF);
+        match &solid[0] {
+            Element::Shape(s) => assert_eq!(s.f.unwrap() as u32 & 0x00ff_ffff, 0x12_3456),
+            _ => panic!(),
+        }
+    }
+
     fn els(json: &str) -> Vec<Element> {
         let els: Vec<Element> = serde_json::from_str(json).unwrap();
         assert!(

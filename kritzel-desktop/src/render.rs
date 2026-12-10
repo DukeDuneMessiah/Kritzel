@@ -1320,7 +1320,11 @@ pub fn element(
     let base = element_base(e, zoom, to_screen, painter, textures);
     match e {
         Element::Shape(s) if kritzel_core::schematic::has_marks(e) => {
-            Shape::Vec(vec![base, wire_marks(s, e, zoom, to_screen)])
+            // An empty ring hides the wire inside it: draw the wire only up to the ring.
+            let line = kritzel_core::schematic::trimmed_for_marks(e)
+                .map(|t| element_base(&t, zoom, to_screen, painter, textures))
+                .unwrap_or(base);
+            Shape::Vec(vec![line, wire_marks(s, e, zoom, to_screen)])
         }
         _ => base,
     }

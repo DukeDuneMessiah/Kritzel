@@ -813,6 +813,10 @@ pub enum Command {
     FillColor {
         color: i64,
     },
+    /// Like `FillColor`, but fully opaque (the shape is filled solid, not tinted).
+    FillSolid {
+        color: i64,
+    },
     LockImages {
         locked: bool,
     },
@@ -988,6 +992,13 @@ pub fn apply(
                 if let Element::Shape(s) = &mut e {
                     if fillable(s) {
                         s.f = Some((*color & 0x00ff_ffff) | 0x5900_0000);
+                    }
+                }
+            }
+            Command::FillSolid { color } => {
+                if let Element::Shape(s) = &mut e {
+                    if fillable(s) {
+                        s.f = Some((*color & 0x00ff_ffff) | 0xFF00_0000);
                     }
                 }
             }

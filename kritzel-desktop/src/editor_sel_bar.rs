@@ -455,6 +455,13 @@ impl Editor {
     }
 
     /// Is a selected shape filled? Then "Füllen" (fill) clears all of them.
+    /// Is a selected shape filled solid (fully opaque)?
+    fn sel_fill_solid(&self) -> bool {
+        self.elements().iter().any(
+            |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && (s.f.unwrap_or(0) as u32) >> 24 == 0xFF),
+        )
+    }
+
     fn sel_filled(&self) -> bool {
         self.elements().iter().any(
             |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && s.f.unwrap_or(0) != 0),
@@ -853,6 +860,7 @@ impl Editor {
                 );
                 let line = self.sel_color();
                 let mut command = None;
+                let solid_now = self.sel_fill_solid();
                 // Fill color freely selectable (palette and custom colors); "Wie Linie" (like line) and "Keine" (none)
                 // as before.
                 let mut colors: Vec<i64> = Vec::new();
@@ -866,45 +874,63 @@ impl Editor {
                         colors.push(c);
                     }
                 }
-                egui::Popup::menu(&resp).app_menu().show(|ui| {
-                    ui.label(RichText::new(crate::i18n::t("Füllfarbe")).color(th.muted));
-                    ui.horizontal(|ui| {
-                        if line.is_some() && ui.button(crate::i18n::t("Wie Linie")).clicked() {
-                            command = line.map(|c| Command::FillColor { color: c });
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(filled, egui::Button::new(crate::i18n::t("Keine")))
-                            .clicked()
-                        {
-                            command = Some(Command::ToggleFill);
-                            ui.close();
-                        }
-                    });
-                    for row in colors.chunks(6) {
+                // "Deckend": the fill covers fully instead of the light tint. The choice is kept while the editor
+                // runs, and the menu stays open when it is toggled.
+                let mut solid = self.fill_solid.unwrap_or(solid_now);
+                let solid_start = solid;
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.label(RichText::new(crate::i18n::t("Füllfarbe")).color(th.muted));
+                        ui.checkbox(&mut solid, crate::i18n::t("Deckend"));
+                        let fill = move |color: i64| {
+                            if solid {
+                                Command::FillSolid { color }
+                            } else {
+                                Command::FillColor { color }
+                            }
+                        };
                         ui.horizontal(|ui| {
-                            for &c in row {
-                                let (rect, dot) =
-                                    ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                                let col = ink::color(c, "");
-                                ui.painter().circle_filled(
-                                    rect.center(),
-                                    11.0,
-                                    Color32::from_rgb(col.r(), col.g(), col.b()),
-                                );
-                                ui.painter().circle_stroke(
-                                    rect.center(),
-                                    11.0,
-                                    Stroke::new(1.0, th.line2),
-                                );
-                                if dot.clicked() {
-                                    command = Some(Command::FillColor { color: c });
-                                    ui.close();
-                                }
+                            if line.is_some() && ui.button(crate::i18n::t("Wie Linie")).clicked() {
+                                command = line.map(fill);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(filled, egui::Button::new(crate::i18n::t("Keine")))
+                                .clicked()
+                            {
+                                command = Some(Command::ToggleFill);
+                                ui.close();
                             }
                         });
-                    }
-                });
+                        for row in colors.chunks(6) {
+                            ui.horizontal(|ui| {
+                                for &c in row {
+                                    let (rect, dot) =
+                                        ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                                    let col = ink::color(c, "");
+                                    ui.painter().circle_filled(
+                                        rect.center(),
+                                        11.0,
+                                        Color32::from_rgb(col.r(), col.g(), col.b()),
+                                    );
+                                    ui.painter().circle_stroke(
+                                        rect.center(),
+                                        11.0,
+                                        Stroke::new(1.0, th.line2),
+                                    );
+                                    if dot.clicked() {
+                                        command = Some(fill(c));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                if solid != solid_start {
+                    self.fill_solid = Some(solid);
+                }
                 command
             }
             Item::AlignHandwriting => {

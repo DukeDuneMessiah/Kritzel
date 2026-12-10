@@ -843,6 +843,8 @@ pub struct Editor {
     block_gallery: Option<blocks_ui::BlockGallery>,
     /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
     size_dialog: Option<sel_bar::SizeDialog>,
+    /// Choice "Deckend" of the fill menu (`None` = follow the selection).
+    fill_solid: Option<bool>,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
     ruler_drag: Option<(bool, f64, f64)>,
@@ -1289,6 +1291,7 @@ impl Editor {
             search_marks: Vec::new(),
             block_gallery: None,
             size_dialog: None,
+            fill_solid: None,
             ruler: None,
             ruler_edge: None,
             ruler_drag: None,

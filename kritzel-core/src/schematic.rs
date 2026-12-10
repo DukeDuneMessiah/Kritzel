@@ -97,7 +97,14 @@ pub struct ManualPin {
 
 /// The outline of a shape as segments: a line has one, a rectangle or diamond four, a polygon one per side.
 fn outline(e: &Element) -> Vec<[f64; 4]> {
-    snap::element_segments(e)
+    let mut segments = snap::element_segments(e);
+    // A polygon is closed: its last side runs from the last corner back to the first (the snapping segments leave
+    // it out).
+    if matches!(e, Element::Shape(s) if s.k == "POLY") && segments.len() >= 2 {
+        let (first, last) = (segments[0], segments[segments.len() - 1]);
+        segments.push([last[2], last[3], first[0], first[1]]);
+    }
+    segments
 }
 
 /// Point at position `t` of the outline: the integer part is the segment, the rest the way along it (so a line
@@ -355,6 +362,73 @@ pub fn split(elements: &[Element], ids: &[String]) -> Vec<Element> {
     out
 }
 
+/// Brings the connection points of an element that was just mapped (turned, mirrored) to the same places: a shape
+/// may list its corners in another order afterwards (a rectangle is stored by its min and max corner), so indices and
+/// positions along the outline are looked up again from the mapped points.
+fn follow_map(old: &Element, new: &mut Element, map: &impl Fn(f64, f64) -> (f64, f64)) {
+    let old_anchors = snap::element_anchors(old);
+    let new_anchors = snap::element_anchors(new);
+    if let (Some(pins), Some(old_anchors), Some(new_anchors)) = (
+        extra(old)
+            .and_then(|x| x.get(PINS))
+            .and_then(Value::as_array),
+        old_anchors,
+        new_anchors,
+    ) {
+        let old_points = old_anchors.as_chunks::<2>().0;
+        let new_points = new_anchors.as_chunks::<2>().0;
+        let moved: Vec<u64> = pins
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|index| {
+                let index = index as usize;
+                let Some(p) = old_points.get(index) else {
+                    // The center of an ellipse stays the last index.
+                    return new_points.len() as u64;
+                };
+                let (x, y) = map(p[0], p[1]);
+                new_points
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| {
+                        (a.1[0] - x)
+                            .hypot(a.1[1] - y)
+                            .total_cmp(&(b.1[0] - x).hypot(b.1[1] - y))
+                    })
+                    .map_or(index as u64, |(i, _)| i as u64)
+            })
+            .collect();
+        if let Some(x) = extra_mut(new) {
+            x.insert(PINS.into(), json!(moved));
+        }
+    }
+    let old_segments = outline(old);
+    let ts = manual_ts(old);
+    if ts.is_empty() || old_segments.is_empty() {
+        return;
+    }
+    let new_segments = outline(new);
+    let moved: Vec<f64> = ts
+        .into_iter()
+        .filter_map(|t| {
+            let p = point_at(&old_segments, t)?;
+            let (x, y) = map(p[0], p[1]);
+            let (i, _, f) = new_segments
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let (gap, _, f) = snap::on_segment(x, y, s);
+                    (i, gap, f)
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))?;
+            Some(i as f64 + f)
+        })
+        .collect();
+    if let Some(x) = extra_mut(new) {
+        x.insert(XPINS.into(), json!(moved));
+    }
+}
+
 /// Turns the selection a quarter clockwise, or mirrors it left to right, around the center of its frame. Unlike a free
 /// rotation, rectangles stay rectangles and points stay exact.
 pub fn turned(elements: &[Element], ids: &[String], mirror: bool) -> Vec<Element> {
@@ -379,7 +453,11 @@ pub fn turned(elements: &[Element], ids: &[String], mirror: bool) -> Vec<Element
                 return e.clone();
             }
             match e {
-                Element::Stroke(_) | Element::Shape(_) => geom::map_element(e, map, 1.0, false),
+                Element::Stroke(_) | Element::Shape(_) => {
+                    let mut mapped = geom::map_element(e, map, 1.0, false);
+                    follow_map(e, &mut mapped, &map);
+                    mapped
+                }
                 Element::Comment(c) => {
                     let mut c = c.clone();
                     (c.x, c.y) = map(c.x, c.y);
@@ -744,6 +822,37 @@ pub fn tidy_junctions(elements: &mut Vec<Element>) {
             branches.push((at, color, width, wired));
         }
     }
+    // Three or more components meeting at their connection points, with no wire between them, branch as well.
+    let owned: Vec<([f64; 2], String, i64, f64)> = elements
+        .iter()
+        .filter(|e| !dot(e))
+        .flat_map(|e| {
+            let owner = part_of(e).or(e.id()).unwrap_or_default().to_owned();
+            let (c, w) = match e {
+                Element::Shape(s) => (s.c, s.w),
+                Element::Stroke(s) => (s.c, s.w),
+                _ => (0, 1.4),
+            };
+            points_of(e)
+                .into_iter()
+                .map(move |p| (p, owner.clone(), c, w))
+        })
+        .collect();
+    for (at, _, color, width) in &owned {
+        if branches.iter().any(|b| near(b.0, *at)) {
+            continue;
+        }
+        let mut owners: Vec<&str> = owned
+            .iter()
+            .filter(|o| near(o.0, *at))
+            .map(|o| o.1.as_str())
+            .collect();
+        owners.sort_unstable();
+        owners.dedup();
+        if owners.len() >= 3 {
+            branches.push((*at, *color, *width, true));
+        }
+    }
     let center = |e: &Element| points_of(e).first().copied();
     // Places where the user took the dot away: they stay without one while the branch exists. Marks of branches that
     // are gone are dropped first.
@@ -984,6 +1093,40 @@ pub enum MarkShape {
         filled: bool,
     },
     Triangle([[f64; 2]; 3]),
+}
+
+/// The wire as it is drawn: at an end with an empty ring the line stops at the ring, so it does not show through
+/// it. `None` when nothing changes.
+pub fn trimmed_for_marks(e: &Element) -> Option<Element> {
+    let (Some(ends), Element::Shape(s)) = (wire_ends(e), e) else {
+        return None;
+    };
+    let (dx, dy) = (ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]);
+    let length = dx.hypot(dy);
+    if length < 1e-6 {
+        return None;
+    }
+    let forward = [dx / length, dy / length];
+    let r = mark_radius(s).min(length / 3.0);
+    // From the end point to the ring's near edge (the ring is centered `r - w/2` inside the end).
+    let cut = (2.0 * r - s.w / 2.0).min(length / 2.0);
+    let mut shape = s.clone();
+    let mut changed = false;
+    for m in wire_marks(e)
+        .into_iter()
+        .filter(|m| m.kind == MarkKind::Ring)
+    {
+        if m.t <= 1e-6 {
+            shape.p[0] += forward[0] * cut;
+            shape.p[1] += forward[1] * cut;
+            changed = true;
+        } else if m.t >= 1.0 - 1e-6 {
+            shape.p[2] -= forward[0] * cut;
+            shape.p[3] -= forward[1] * cut;
+            changed = true;
+        }
+    }
+    changed.then_some(Element::Shape(shape))
 }
 
 /// The symbols of a wire. At an end they lie on the wire, touching its end point (a ring with its edge, an arrow with its tip or its
@@ -1739,6 +1882,115 @@ mod tests {
     }
 
     #[test]
+    fn all_three_sides_of_a_triangle_take_manual_pins() {
+        let tri: Element = serde_json::from_value(serde_json::json!(
+            {"t":"f","id":"t","k":"POLY","pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,50,0,100]}
+        ))
+        .unwrap();
+        let elements = vec![tri];
+        assert_eq!(outline(&elements[0]).len(), 3);
+        // The closing side, from the last corner (0, 100) back to the first (0, 0).
+        let spot = spot_on_line(&elements, 0, [1.0, 50.0], 12.5, 8.0).unwrap();
+        let at = manual_point(&elements, spot).unwrap();
+        assert!(at[0].abs() < 1e-9 && (at[1] - 50.0).abs() < 1e-9, "{at:?}");
+        assert!(spot.t >= 2.0);
+    }
+
+    #[test]
+    fn manual_and_automatic_pins_stay_at_their_places_when_turned_and_mirrored() {
+        let rect: Element = serde_json::from_value(serde_json::json!(
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,60],"pins":[1]}
+        ))
+        .unwrap();
+        let mut elements = vec![rect];
+        // A manual point on the bottom edge, a quarter along it.
+        let spot = spot_on_line(&elements, 0, [25.0, 60.0], 0.0, 5.0).unwrap();
+        set_manual_pins(&mut elements, &[spot]);
+        let ids = vec!["r".to_string()];
+        let place = |e: &Element| {
+            let points = pin_points(e);
+            let mut pairs: Vec<(i64, i64)> = points
+                .chunks(2)
+                .map(|p| ((p[0] * 100.0).round() as i64, (p[1] * 100.0).round() as i64))
+                .collect();
+            pairs.sort();
+            pairs
+        };
+        for mirror in [false, true] {
+            let before = place(&elements[0]);
+            let after = turned(&elements, &ids, mirror);
+            // Every point of the turned shape must be the mapped point of the old one: compare against the frame
+            // center map used by `turned` (the shape is the whole selection).
+            let (cx, cy) = (50.0, 30.0);
+            let mut expected: Vec<(i64, i64)> = before
+                .iter()
+                .map(|&(x, y)| {
+                    let (x, y) = (x as f64 / 100.0, y as f64 / 100.0);
+                    let (nx, ny) = if mirror {
+                        (2.0 * cx - x, y)
+                    } else {
+                        (cx - (y - cy), cy + (x - cx))
+                    };
+                    ((nx * 100.0).round() as i64, (ny * 100.0).round() as i64)
+                })
+                .collect();
+            expected.sort();
+            assert_eq!(place(&after[0]), expected, "mirror = {mirror}");
+        }
+    }
+
+    #[test]
+    fn manual_pins_follow_a_free_rotation_of_a_rectangle() {
+        let rect: Element = serde_json::from_value(serde_json::json!(
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,60]}
+        ))
+        .unwrap();
+        let mut elements = vec![rect];
+        let spot = spot_on_line(&elements, 0, [25.0, 60.0], 0.0, 5.0).unwrap();
+        set_manual_pins(&mut elements, &[spot]);
+        let turn = Transform {
+            degrees: 30.0,
+            anchor_x: 50.0,
+            anchor_y: 30.0,
+            ..Default::default()
+        };
+        let rotated = selection::transform(&elements[0], turn).unwrap();
+        let (ex, ey) = crate::geom::rotation(50.0, 30.0, 30.0)(25.0, 60.0);
+        let got = pin_points(&rotated);
+        assert_eq!(got.len(), 2);
+        assert!(
+            (got[0] - ex).abs() < 0.05 && (got[1] - ey).abs() < 0.05,
+            "{got:?} {ex} {ey}"
+        );
+    }
+
+    #[test]
+    fn three_components_meeting_at_their_pins_get_a_junction_dot() {
+        let part = |id: &str, part: &str, p: [f64; 4], pin: u64| -> Element {
+            serde_json::from_value(serde_json::json!({
+                "t": "f", "id": id, "k": "LINE", "pen": "BALLPOINT", "c": 0, "w": 1.4,
+                "p": p, "pins": [pin], "part": part
+            }))
+            .unwrap()
+        };
+        let mut elements = vec![
+            part("a", "pa", [0.0, 0.0, 50.0, 0.0], 1),
+            part("b", "pb", [50.0, 0.0, 100.0, 0.0], 0),
+            part("c", "pc", [50.0, 0.0, 50.0, 50.0], 0),
+        ];
+        tidy_junctions(&mut elements);
+        assert!(elements.iter().any(auto_dot), "a dot at the T");
+        // Two components alone do not branch.
+        let mut two = elements[..2].to_vec();
+        tidy_junctions(&mut two);
+        assert!(!two.iter().any(auto_dot));
+        // The dot goes away with the third component.
+        elements.remove(2);
+        tidy_junctions(&mut elements);
+        assert!(!elements.iter().any(auto_dot));
+    }
+
+    #[test]
     fn manual_pins_sit_on_the_line_snap_to_steps_and_count_as_connection_points() {
         let mut elements: Vec<Element> = vec![serde_json::from_value(serde_json::json!(
             {"t":"f","id":"l","k":"LINE","pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,0]}
@@ -2313,6 +2565,23 @@ mod wire_mark_tests {
         put_mark(&mut e, END, None);
         put_mark(&mut e, MIDDLE, None);
         assert!(!has_marks(&e));
+    }
+
+    #[test]
+    fn an_empty_ring_at_a_wire_end_hides_the_wire_inside_it() {
+        let mut e = wire();
+        assert!(trimmed_for_marks(&e).is_none());
+        put_mark(&mut e, START, Some(MarkKind::Ring));
+        put_mark(&mut e, END, Some(MarkKind::Dot));
+        let Element::Shape(cut) = trimmed_for_marks(&e).unwrap() else {
+            panic!()
+        };
+        // The start moved in to the ring's near edge; the end (a filled dot) stays.
+        assert!(cut.p[0] > 0.0 && cut.p[2] == 100.0, "{:?}", cut.p);
+        let MarkShape::Circle { center, r, .. } = mark_shapes(&e)[0] else {
+            panic!()
+        };
+        assert!((cut.p[0] - (center[0] + r)).abs() < 1e-9);
     }
 
     #[test]

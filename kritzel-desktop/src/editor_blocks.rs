@@ -701,11 +701,17 @@ impl Editor {
             };
             ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
             if expanded {
-                ui.horizontal_wrapped(|ui| {
-                    for item in &cards {
-                        card(ui, *item);
-                    }
-                });
+                // A grid with a fixed number of columns for the width at hand: a wrapping row does not wrap
+                // cards that are containers of their own and ran out of the screen on the right.
+                let gap = ui.spacing().item_spacing.x;
+                let columns = (((ui.available_width() + gap) / (CARD.x + gap)).floor() as usize).max(1);
+                for row in cards.chunks(columns) {
+                    ui.horizontal_top(|ui| {
+                        for item in row {
+                            card(ui, *item);
+                        }
+                    });
+                }
             } else {
                 ui.horizontal_top(|ui| {
                     for column in cards.chunks(2) {
