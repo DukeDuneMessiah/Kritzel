@@ -1795,10 +1795,10 @@ impl Library {
                     ui.data_mut(|d| d.insert_temp(open_id, !open));
                 }
                 if open {
-                    for kind in OtherImport::ALL {
+                    for kind in OtherImport::all() {
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
-                            if fab_row(ui, icons, th, kind.icon(), kind.label()).clicked() {
+                            if fab_row(ui, icons, th, kind.icon(), &kind.label()).clicked() {
                                 act = Some(Action::ImportOther(kind));
                                 ui.data_mut(|d| d.insert_temp(open_id, false));
                                 ui.close();
@@ -4544,42 +4544,59 @@ mod trash_tests {
 
 /// Row of the "Neu" menu like the legacy Android app's `DropdownMenuItem`: icon (24 dp), text 17 sp, 48 dp high.
 /// Importers for files from other apps, shown together as "Andere Dateitypen importieren" (import other file types)
-/// in the library's "Neu" (new) menu and in the subject menu of the header bar. A new format (e.g. Xournal++) gets a
-/// variant here and then appears in every import menu.
+/// in the library's "Neu" (new) menu and in the subject menu of the header bar. Apart from OneNote, which has its own
+/// dialog, the entries come from the core's format registry (`kritzel_core::interchange::importers`): a new format
+/// registered there appears in every import menu without a change here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OtherImport {
     OneNote,
-    /// For now the editable PDF export of Goodnotes (handwriting as ink annotations, `kritzel_core::pdf_ink`).
-    Goodnotes,
+    /// A format of the core registry, by its id (`FormatInfo::id`).
+    Format(&'static str),
 }
 
 pub const OTHER_IMPORTS: &str = "Andere Dateitypen importieren";
 
 impl OtherImport {
-    pub const ALL: [Self; 2] = [Self::OneNote, Self::Goodnotes];
+    /// All entries in menu order. Plain PDF is left out: "PDF öffnen …" already stands in the menu.
+    pub fn all() -> Vec<Self> {
+        let mut list = vec![Self::OneNote];
+        list.extend(
+            kritzel_core::interchange::importers()
+                .into_iter()
+                .map(|importer| importer.info().id)
+                .filter(|id| *id != "pdf")
+                .map(Self::Format),
+        );
+        list
+    }
 
-    pub fn label(self) -> &'static str {
+    fn info(self) -> Option<&'static kritzel_core::interchange::FormatInfo> {
         match self {
-            Self::OneNote => "OneNote importieren …",
-            Self::Goodnotes => "Goodnotes importieren …",
+            Self::OneNote => None,
+            Self::Format(id) => kritzel_core::interchange::importer(id).map(|i| i.info()),
+        }
+    }
+
+    /// German label (translated where shown).
+    pub fn label(self) -> String {
+        match self.info() {
+            None => "OneNote importieren …".into(),
+            Some(info) => format!("{} importieren …", info.name),
         }
     }
 
     pub fn hint(self) -> &'static str {
-        match self {
-            Self::OneNote => {
-                "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen"
-            }
-            Self::Goodnotes => {
-                "Als PDF exportierte Goodnotes-Notizbücher übernehmen; die Handschrift wird editierbar"
-            }
+        match self.info() {
+            None => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
+            Some(info) => info.hint,
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
             Self::OneNote => "lib_folder",
-            Self::Goodnotes => "a_pictureAsPdf",
+            Self::Format(id) if id.ends_with("pdf") => "a_pictureAsPdf",
+            Self::Format(_) => "lib_folder",
         }
     }
 }
@@ -4588,9 +4605,9 @@ impl OtherImport {
 pub fn other_imports_menu(ui: &mut Ui) -> Option<OtherImport> {
     let mut chosen = None;
     ui.menu_button(crate::i18n::t(OTHER_IMPORTS), |ui| {
-        for kind in OtherImport::ALL {
+        for kind in OtherImport::all() {
             if ui
-                .button(crate::i18n::t(kind.label()))
+                .button(crate::i18n::tx(&kind.label()))
                 .on_hover_text(crate::i18n::t(kind.hint()))
                 .clicked()
             {

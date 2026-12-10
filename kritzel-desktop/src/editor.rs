@@ -345,6 +345,8 @@ pub enum EdAction {
     ToolbarMore(Vec<String>),
     /// Export the notebook as PDF (the app chooses the location).
     ExportPdf,
+    /// "Exportieren als …" (export as): another app's format (`export_as_dialog`).
+    ExportAs,
     /// Setting "Kommentare anzeigen" (show comments) from the ⋮ menu (view).
     ShowComments(bool),
     /// "Aufgabe einfügen" (insert task): the app passes along the library's PDF notebooks and the last used task sheet.
@@ -2607,7 +2609,11 @@ impl Editor {
                 egui::Popup::menu(&response).app_menu().show(|ui| {
                     ui.set_width(pointer::menu_width(
                         ui,
-                        [("Als PDF exportieren …", ""), ("Seite als Bild teilen", "")],
+                        [
+                            ("Als PDF exportieren …", ""),
+                            ("Exportieren als …", ""),
+                            ("Seite als Bild teilen", ""),
+                        ],
                     ));
                     if pointer::menu_row(
                         ui,
@@ -2621,6 +2627,16 @@ impl Editor {
                     .clicked()
                     {
                         act = Some(EdAction::ExportPdf);
+                        ui.close();
+                    }
+                    // Other apps' formats (`export_as_dialog`, core `interchange`), e.g. Xournal++.
+                    if pointer::menu_row(ui, icons, th, "mi_SaveAlt", "Exportieren als …", "", true)
+                        .on_hover_text(crate::i18n::t(
+                            "Im Format einer anderen App speichern, z. B. Xournal++ oder Excalidraw",
+                        ))
+                        .clicked()
+                    {
+                        act = Some(EdAction::ExportAs);
                         ui.close();
                     }
                     if pointer::menu_row(

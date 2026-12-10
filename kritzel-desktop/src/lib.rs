@@ -13,6 +13,7 @@ mod cursor_tip_linux;
 mod dialoge;
 mod drag_order;
 mod editor;
+mod export_as_dialog;
 mod export_dialog;
 mod folder_dialog;
 mod folder_mirror;
@@ -370,6 +371,22 @@ struct App {
     editor: Option<Editor>,
     /// Open export dialog (pages, format, contents).
     export_dialog: Option<export_dialog::ExportDialog>,
+    /// "Exportieren als …" (export as, `export_as_dialog`): the open dialog, the choices made in this session (format,
+    /// what to do with content the format cannot hold), the pending save location and the job writing the files.
+    export_as: Option<export_as_dialog::ExportAsDialog>,
+    export_as_choice: (
+        Option<&'static str>,
+        std::collections::BTreeMap<
+            kritzel_core::interchange::Content,
+            kritzel_core::interchange::Handling,
+        >,
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    export_as_target: Option<(
+        std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
+        export_as_dialog::ExportAsRequest,
+    )>,
+    export_as_job: Option<std::sync::mpsc::Receiver<String>>,
     /// Chosen export settings, until the save location is settled.
     #[cfg(not(target_arch = "wasm32"))]
     export_request: Option<export_dialog::ExportRequest>,
@@ -390,6 +407,8 @@ struct App {
     pending_extract: Option<(PathBuf, Vec<String>)>,
     /// Running file picker for "PDF öffnen …" (open PDF) in the library.
     pdf_import: Option<host::FilesPicker>,
+    /// Importer chosen in "Andere Dateitypen importieren" for the running file picker (`FormatInfo::id`).
+    import_format: Option<&'static str>,
     /// Window currently has the system frame (`title_bar`); a change of the setting is passed to the window.
     frame_decorated: bool,
     /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
@@ -651,6 +670,11 @@ impl App {
             export_request: None,
             #[cfg(not(target_arch = "wasm32"))]
             pdf_dialog: None,
+            export_as: None,
+            export_as_choice: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export_as_target: None,
+            export_as_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             pdf_export: None,
             notebook_tabs: Default::default(),
@@ -659,6 +683,7 @@ impl App {
             quick_leave: None,
             pending_extract: None,
             pdf_import: None,
+            import_format: None,
             frame_decorated,
             pdf_import_job: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2278,6 +2303,19 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::ExportAs) if self.export_as.is_none() => {
+                    let (format, handling) = &self.export_as_choice;
+                    self.export_as = export_as_dialog::ExportAsDialog::new(
+                        &ed.file,
+                        ed.current_page_index(),
+                        handling.clone(),
+                        *format,
+                    );
+                    if self.export_as.is_none() {
+                        msg = Some("Kein Exportformat verfügbar.".into());
+                    }
+                }
+                Some(EdAction::ExportAs) => {}
                 Some(EdAction::ExportPdf) if self.export_dialog.is_none() && !exporting => {
                     // From the page menu: those pages as "Bereich".
                     let chosen = ed.export_pages.take().unwrap_or_default();
@@ -2381,6 +2419,84 @@ impl eframe::App for App {
                 }
                 Some(export_dialog::Outcome::Cancel) => self.export_dialog = None,
                 None => {}
+            }
+            // "Exportieren als …": remember the choices, then the save location (browser: download). The export
+            // itself runs in a background job, never in a frame.
+            let outcome = self
+                .export_as
+                .as_mut()
+                .and_then(|dialog| dialog.ui(&ctx, &th));
+            match outcome {
+                Some(export_as_dialog::Outcome::Export(mut request)) => {
+                    self.export_as = None;
+                    self.export_as_choice =
+                        (Some(request.format), request.options.handling.clone());
+                    request.options.glyphs = Some(kritzel_core::diagram::Glyphs::from_json(
+                        &self.cfg.settings.glyph_json,
+                    ));
+                    if let Some(exporter) = kritzel_core::interchange::exporter(request.format) {
+                        let info = exporter.info();
+                        let name = format!("{}.{}", request.name, info.extensions[0]);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.export_as_target = Some((
+                                crate::host::pick_save_path(
+                                    &ctx,
+                                    "Exportieren als",
+                                    name,
+                                    (info.name, info.extensions),
+                                    ed.path.as_ref().and_then(|p| p.parent()).map(Into::into),
+                                ),
+                                request,
+                            ));
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            msg = Some(match exporter.export(&ed.file, &request.options) {
+                                Ok(exported) => {
+                                    let mut text = crate::i18n::trs(format!(
+                                        "{} heruntergeladen: {name}",
+                                        info.name
+                                    ));
+                                    for part in &exported.files {
+                                        if let Err(e) = web::download(
+                                            &part.bytes,
+                                            &format!("{name}{}", part.suffix),
+                                        ) {
+                                            text = format!("Download fehlgeschlagen: {e:?}");
+                                        }
+                                    }
+                                    with_notes(text, &exported.report.notes)
+                                }
+                                Err(error) => error,
+                            });
+                        }
+                    }
+                }
+                Some(export_as_dialog::Outcome::Cancel) => self.export_as = None,
+                None => {}
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((dialog, _)) = &self.export_as_target
+                && let Ok(path) = dialog.try_recv()
+                && let Some((_, request)) = self.export_as_target.take()
+                && let Some(path) = path
+                && let Some(exporter) = kritzel_core::interchange::exporter(request.format)
+            {
+                let file = ed.file.clone();
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.export_as_job = Some(rx);
+                let repaint = ctx.clone();
+                crate::host::spawn_job(move || {
+                    let _ = tx.send(export_to_disk(exporter, &file, &request.options, path));
+                    repaint.request_repaint();
+                });
+            }
+            if let Some(job) = &self.export_as_job
+                && let Ok(text) = job.try_recv()
+            {
+                self.export_as_job = None;
+                msg = Some(text);
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -3296,6 +3412,72 @@ pub fn run_android(app: android_activity::AndroidApp) -> eframe::Result {
         log_crash(&error.to_string());
     }
     result
+}
+
+/// A notice followed by the exporter's notes (what was converted or left out), each translated.
+fn with_notes(text: String, notes: &[String]) -> String {
+    let mut text = text;
+    for note in notes {
+        text.push_str(if text.ends_with('.') { " " } else { ". " });
+        text.push_str(&translate_note(note));
+    }
+    text
+}
+
+/// An exporter's or importer's note. Notes like "Formen: als Striche" (kind: what happened) are translated part by
+/// part, so the catalog needs no line per combination.
+fn translate_note(note: &str) -> String {
+    let whole = crate::i18n::tx(note);
+    match note.split_once(": ") {
+        Some((kind, what)) if whole == note => {
+            format!("{}: {}", crate::i18n::tr(kind), crate::i18n::tr(what))
+        }
+        _ => whole,
+    }
+}
+
+/// "Exportieren als …": writes the chosen format to `path` and its companion files (e.g. the background PDF of a
+/// Xournal++ file) beside it. Runs in a background job. Returns the notice for the user.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_to_disk(
+    exporter: &dyn kritzel_core::interchange::Exporter,
+    file: &KritzelFile,
+    options: &kritzel_core::interchange::ExportOptions,
+    mut path: PathBuf,
+) -> String {
+    let info = exporter.info();
+    if path.extension().is_none() {
+        path.set_extension(info.extensions[0]);
+    }
+    let exported = match exporter.export(file, options) {
+        Ok(exported) => exported,
+        Err(error) => return error,
+    };
+    let mut notes = exported.report.notes.clone();
+    for part in &exported.files {
+        let target = if part.suffix.is_empty() {
+            path.clone()
+        } else if cfg!(target_os = "android") {
+            // Tablet: the system's save dialog grants exactly one file; companions cannot go beside it.
+            notes.push(format!(
+                "Die Zusatzdatei „{}“ konnte auf dem Tablet nicht mitgespeichert werden.",
+                part.suffix.trim_start_matches('.')
+            ));
+            continue;
+        } else {
+            let mut name = path.clone().into_os_string();
+            name.push(&part.suffix);
+            PathBuf::from(name)
+        };
+        if let Err(error) = crate::host::write_linked(&target, &part.bytes) {
+            return error;
+        }
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    with_notes(
+        crate::i18n::trs(format!("{} gespeichert: {name}", info.name)),
+        &notes,
+    )
 }
 
 /// Vector PDF of the chosen pages and contents (core `pdf_export::prepare`, `pdf_overlay::export_vector_with`).
