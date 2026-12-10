@@ -1,16 +1,17 @@
-name: Windows release
+name: Release (Windows, Linux, Android)
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    if: github.ref == 'refs/heads/main'
+  build-windows:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,13 +19,108 @@ jobs:
       - uses: swatinem/rust-cache@v2
       - name: Build Windows executable
         run: cargo build --locked --release -p kritzel-desktop
-      - name: Publish release
+      - name: Stage Windows release asset
         shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item target/release/kritzel-desktop.exe release/kritzel-windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release/kritzel-windows-x64.exe
+
+  build-linux:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - name: Build Linux binary
+        run: cargo build --locked --release -p kritzel-desktop
+      - name: Stage Linux release assets
+        run: |
+          mkdir -p stage/kritzel-linux-x64 release
+          cp target/release/kritzel-desktop stage/kritzel-linux-x64/kritzel-desktop
+          cp kritzel-desktop/assets/icon.png stage/kritzel-linux-x64/icon.png
+          cp kritzel-desktop/linux/ch.kritzel.desktop.desktop stage/kritzel-linux-x64/
+          cp kritzel-desktop/linux/install-desktop-entry.sh stage/kritzel-linux-x64/
+          tar -czf release/kritzel-linux-x64.tar.gz -C stage kritzel-linux-x64
+          cp target/release/kritzel-desktop release/kritzel-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            release/kritzel-linux-x64.tar.gz
+            release/kritzel-linux-x64
+
+  build-android:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: taiki-e/install-action@cargo-ndk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK components and NDK
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "build-tools;35.0.0" "platforms;android-35" "ndk;27.2.12479018"
+          "$SDKMANAGER" "platforms;android-37.0" || "$SDKMANAGER" "platforms;android-37" || "$SDKMANAGER" "platforms;android-36" || true
+      - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          mkdir -p release
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          fi
+          OUT_APK="release/kritzel-android-arm64.apk" bash kritzel-android/build-apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release/kritzel-android-arm64.apk
+
+  publish:
+    needs: [build-windows, build-linux, build-android]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = (Select-String -Path kritzel-desktop/Cargo.toml -Pattern '^version\s*=\s*"(\d+)\.(\d+)\.\d+"' | Select-Object -First 1).Matches[0]
-          if (-not $version) { throw 'Could not determine desktop package version' }
-          $tag = "v$($version.Groups[1].Value).$($version.Groups[2].Value).$env:GITHUB_RUN_ID"
-          gh release create $tag target/release/kritzel-desktop.exe --target $env:GITHUB_SHA --title "Kritzel Windows $tag" --generate-notes
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            VER=$(grep -m1 '^version' kritzel-desktop/Cargo.toml | sed -E 's/.*"([0-9]+\.[0-9]+)\.[0-9]+".*/\1/')
+            if [ -z "$VER" ]; then
+              echo "Could not determine desktop package version" >&2
+              exit 1
+            fi
+            TAG="v${VER}.${GITHUB_RUN_ID}"
+          fi
+          gh release create "$TAG" release/* \
+            --target "$GITHUB_SHA" \
+            --title "Kritzel $TAG" \
+            --generate-notes
