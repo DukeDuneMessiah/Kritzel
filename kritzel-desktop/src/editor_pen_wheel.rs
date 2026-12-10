@@ -163,7 +163,7 @@ impl Editor {
     }
 
     /// Progress ring while waiting, the wheel once it is open. Drawn on a foreground layer, not into the canvas.
-    pub(super) fn paint_pen_wheel(&self, ui: &Ui) {
+    pub(super) fn paint_pen_wheel(&mut self, ui: &Ui) {
         let accent = Color32::from_rgb(66, 133, 244);
         if let Some(arm) = &self.pointer.wheel_arm {
             let now = ui.input(|i| i.time);
@@ -203,6 +203,7 @@ impl Editor {
         );
         painter.circle_filled(wheel.center, dead, Color32::from_black_alpha(90));
         let current = self.current_preset();
+        let symbol_art = &mut self.symbol_art;
         for (i, preset) in wheel.items.iter().enumerate() {
             let at = segment_center(wheel.center, i, count, radius);
             let hovered = wheel.hover == Some(i);
@@ -217,13 +218,24 @@ impl Editor {
                 Stroke::new(1.5, Color32::from_white_alpha(160))
             };
             painter.circle_stroke(at, r, ring);
-            let initial = kind_label(&preset.kind).chars().next().unwrap_or('?');
+            // The pen symbol in the color circle (monochrome, in the contrast color) and the width below it.
+            let ink = on_color(fill);
+            let pen = preset.pen().unwrap_or("FOUNTAIN");
+            if !symbol_art.paint_symbol(&painter, at, r * 1.5, pen, ink, ink == Color32::WHITE) {
+                painter.text(
+                    at,
+                    egui::Align2::CENTER_CENTER,
+                    kind_label(&preset.kind).chars().next().unwrap_or('?'),
+                    egui::FontId::proportional(r * 0.8),
+                    ink,
+                );
+            }
             painter.text(
-                at,
+                at + vec2(0.0, r + 10.0),
                 egui::Align2::CENTER_CENTER,
-                initial,
-                egui::FontId::proportional(r * 0.8),
-                on_color(fill),
+                format!("{}", (preset.width * 10.0).round() / 10.0),
+                egui::FontId::proportional(item * 0.5),
+                Color32::WHITE,
             );
         }
         // Name and width of the pen under the tip in the middle.
