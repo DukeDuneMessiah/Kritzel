@@ -2355,6 +2355,68 @@ fn palette_section(
             state.slot = slot;
         }
     }
+    // One palette for everything, or own ones for pens, marker and folders (user wish 2026-12-10). Switched off, the
+    // choices stay stored for the next time.
+    card(ui, "Paletten", th, result, |c| {
+        let mut separate = s.separate_palettes();
+        c.switch(
+            &mut separate,
+            "Verschiedene Paletten",
+            Some("Stifte, Marker und Ordner bekommen je eine eigene Palette. Aus: Der Marker nimmt die Palette der Stifte, Ordner behalten ihre Farben."),
+        );
+        if separate != s.separate_palettes() {
+            s.separate_palettes_on = Some(separate);
+        }
+        if !separate {
+            return;
+        }
+        let pens = s.palette_colors();
+        let folder_colors = kritzel_core::folders::BASE_RGB.to_vec();
+        c.row("Stifte", None, |ui| {
+            if let Some(Some(index)) = crate::color_picker::palette_picker(
+                ui,
+                th,
+                "pens",
+                Some(s.palette_index),
+                None,
+                &choices,
+            ) {
+                s.palette_index = index;
+                if index >= CUSTOM_INDEX {
+                    state.slot = (index - CUSTOM_INDEX) as usize;
+                    state.name = None;
+                }
+            }
+        });
+        c.row("Marker", None, |ui| {
+            if let Some(index) = crate::color_picker::palette_picker(
+                ui,
+                th,
+                "marker",
+                s.marker_palette_index,
+                Some(("Wie Stift", &pens)),
+                &choices,
+            ) {
+                s.marker_palette_index = index;
+            }
+        });
+        c.row(
+            "Ordner",
+            Some("Nur die Anzeige: Die Ordnerfarben bleiben gespeichert, andere Geräte zeigen ihre eigene Palette."),
+            |ui| {
+                if let Some(index) = crate::color_picker::palette_picker(
+                    ui,
+                    th,
+                    "folders",
+                    s.folder_palette_index,
+                    Some(("Ordnerfarben (Standard)", &folder_colors)),
+                    &choices,
+                ) {
+                    s.folder_palette_index = index;
+                }
+            },
+        );
+    });
     card(ui, "Farbpalette", th, result, |c| {
         c.block(|ui| {
             ui.label(
@@ -2387,39 +2449,6 @@ fn palette_section(
                 });
             }
         });
-        // Other colors for markers than for pens (user wish 2026-12-10): a palette of their own or the pens' one.
-        c.row(
-            "Palette für Marker",
-            Some("Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben."),
-            |ui| {
-                let name = match s.marker_palette_index {
-                    None => crate::i18n::t("Wie Stift").to_string(),
-                    Some(index) => choices
-                        .iter()
-                        .find(|(i, ..)| *i == index)
-                        .map_or_else(String::new, |(_, name, _)| {
-                            crate::i18n::tx(name).to_string()
-                        }),
-                };
-                egui::ComboBox::from_id_salt("settings_marker_palette")
-                    .width(200.)
-                    .selected_text(name)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut s.marker_palette_index,
-                            None,
-                            crate::i18n::t("Wie Stift"),
-                        );
-                        for (index, name, _) in &choices {
-                            ui.selectable_value(
-                                &mut s.marker_palette_index,
-                                Some(*index),
-                                crate::i18n::tx(name),
-                            );
-                        }
-                    });
-            },
-        );
     });
     let slot = state.slot;
     let palette = customs[slot].clone();
@@ -3144,6 +3173,12 @@ mod tests {
             settings.add_custom_color(0xffe5384d);
             settings.add_custom_color(0xff2f6bff);
             settings.import_gpl(XOURNAL, "palette").unwrap();
+            // Dark and narrow: "Verschiedene Paletten" on, the marker on Pastell, folders on the Xournal palette.
+            if dark || width < 1000. {
+                settings.separate_palettes_on = Some(true);
+                settings.marker_palette_index = Some(5);
+                settings.folder_palette_index = Some(kritzel_core::palette::CUSTOM_INDEX + 1);
+            }
             let mut state = PageState {
                 section: 4,
                 learn: false,

@@ -1638,6 +1638,8 @@ impl eframe::App for App {
                 let pdf = onedrive_host::PdfSync::from_settings(&self.cfg.settings);
                 self.onedrive.sync_now(&ctx, data, pdf);
             }
+            // Folder palette (setting `folderPalette`): only a comparison per frame, rebuilt on a change.
+            self.lib.sync_folder_palette(&self.cfg.settings);
             let state = self.onedrive.state();
             self.lib.set_cloud(state);
             self.lib.set_cloud_name(self.onedrive.provider_name());

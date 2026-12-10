@@ -456,6 +456,15 @@ pub struct Settings {
     /// `palette_index`. `None` = the pens' palette. Extra field of the shared UI. See [`crate::palette`].
     #[serde(rename = "markerPalette", skip_serializing_if = "Option::is_none")]
     pub marker_palette_index: Option<i32>,
+    /// Palette of the folder colors (user wish 2026-12-10), numbered like `palette_index`. `None` = the built-in
+    /// folder colors. Only the display changes, the stored folder colors stay. See [`crate::folders::base_rgb`].
+    #[serde(rename = "folderPalette", skip_serializing_if = "Option::is_none")]
+    pub folder_palette_index: Option<i32>,
+    /// "Verschiedene Paletten": marker and folders use their own palettes. Off: the marker uses the pens' palette and
+    /// folders the built-in colors; the choices stay stored for the next time. `None` (never switched) = on if the
+    /// marker already has its own palette. See [`Settings::separate_palettes`].
+    #[serde(rename = "separatePalettes", skip_serializing_if = "Option::is_none")]
+    pub separate_palettes_on: Option<bool>,
     /// All custom palettes with names (extra field of the shared UI). Empty = only `custom_colors` as "Eigene".
     /// Selection via `palette_index` = `palette::CUSTOM_INDEX` + number. See [`crate::palette`].
     #[serde(rename = "customPalettes", skip_serializing_if = "Vec::is_empty")]
@@ -630,6 +639,8 @@ impl Default for Settings {
             custom_colors: vec![],
             extra_colors: vec![],
             marker_palette_index: None,
+            folder_palette_index: None,
+            separate_palettes_on: None,
             custom_palettes: vec![],
             pen_bindings: None,
             pen_double_click_ms: crate::pen_shortcuts::DOUBLE_CLICK_MS as u32,

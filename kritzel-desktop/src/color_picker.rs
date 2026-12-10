@@ -291,6 +291,95 @@ pub fn palette_row(
     response
 }
 
+/// Small palette choice (settings "Paletten", user wish 2026-12-10): a button with the chosen palette's colors and
+/// name, a click lists all palettes with their colors. `first` is an extra entry before them (e.g. "Wie Stift" =
+/// `None`). Returns the new choice once one is clicked.
+pub fn palette_picker(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    id: &str,
+    current: Option<i32>,
+    first: Option<(&str, &[u32])>,
+    choices: &[(i32, String, Vec<u32>)],
+) -> Option<Option<i32>> {
+    let (name, colors): (&str, &[u32]) = match current {
+        None => first.unwrap_or(("", &[])),
+        Some(index) => choices
+            .iter()
+            .find(|(i, ..)| *i == index)
+            .map_or(("", &[][..]), |(_, name, colors)| (name.as_str(), colors)),
+    };
+    // Tablet: a 48 dp target (touch); PC: as high as the other setting controls.
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        36.0
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(260.0, height), Sense::click());
+    let response = response.on_hover_text(crate::i18n::t("Palette wählen"));
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(10),
+        if response.hovered() {
+            th.hover()
+        } else {
+            th.surface2
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(10),
+        Stroke::new(1.0, th.line2),
+        StrokeKind::Inside,
+    );
+    // Up to eight colors as dots, then the name, a chevron at the end.
+    let shown = colors.len().min(8);
+    for (i, color) in colors.iter().take(shown).enumerate() {
+        let at = pos2(rect.left() + 16.0 + i as f32 * 12.0, rect.center().y);
+        painter.circle_filled(at, 5.5, argb(*color));
+        painter.circle_stroke(at, 5.5, Stroke::new(0.5, th.line2));
+    }
+    let text_left = rect.left() + 16.0 + shown.max(1) as f32 * 12.0 + 4.0;
+    let galley = painter.layout_no_wrap(crate::i18n::tx(name), font(13.0, W::Medium), th.ink);
+    let clip = Rect::from_min_max(
+        pos2(text_left, rect.top()),
+        pos2(rect.right() - 26.0, rect.bottom()),
+    );
+    painter.with_clip_rect(clip).galley(
+        pos2(text_left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        th.ink,
+    );
+    let tip = pos2(rect.right() - 14.0, rect.center().y + 3.0);
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, tip + vec2(-5.0, -6.0), tip + vec2(5.0, -6.0)],
+        th.muted,
+        Stroke::NONE,
+    ));
+    let mut chosen = None;
+    egui::Popup::menu(&response)
+        .id(ui.make_persistent_id(("palette_picker", id)))
+        .show(|ui| {
+            ui.set_width(280.0);
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    if let Some((name, colors)) = first
+                        && palette_row(ui, th, name, colors, current.is_none()).clicked()
+                    {
+                        chosen = Some(None);
+                    }
+                    for (index, name, colors) in choices {
+                        if palette_row(ui, th, name, colors, current == Some(*index)).clicked() {
+                            chosen = Some(Some(*index));
+                        }
+                    }
+                });
+        });
+    chosen
+}
+
 /// All selectable palettes (built-in first, then custom) as (number for `palette_index`, name, colors).
 pub fn palette_choices(s: &kritzel_core::settings::Settings) -> Vec<(i32, String, Vec<u32>)> {
     let builtin = kritzel_core::palette::ALL

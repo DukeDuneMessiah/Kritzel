@@ -2277,6 +2277,11 @@ Palette für Stifte wählen	Choose the palette for pens
 Palette für Marker wählen	Choose the palette for the marker
 PALETTE FÜR MARKER	MARKER PALETTE
 Wie Stift	Same as pens
+Paletten	Palettes
+Verschiedene Paletten	Different palettes
+Stifte, Marker und Ordner bekommen je eine eigene Palette. Aus: Der Marker nimmt die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker and folders each get a palette of their own. Off: the marker uses the pens' palette, folders keep their colors.
+Ordnerfarben (Standard)	Folder colors (standard)
+Nur die Anzeige: Die Ordnerfarben bleiben gespeichert, andere Geräte zeigen ihre eigene Palette.	Display only: the folder colors stay stored, other devices show their own palette.
 Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben.	The marker can have a palette of its own, for example with lighter colors.
 Eigene Farben	Own colors
 Farbpalette bearbeiten	Edit color palette

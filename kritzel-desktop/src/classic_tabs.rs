@@ -394,7 +394,7 @@ impl App {
                         [f.clone(), top]
                     })
                     .map(|f| {
-                        let color = kritzel_core::folders::BASE_RGB[self.lib.folder_base(&f)];
+                        let color = self.lib.folder_base_rgb(&f);
                         (f, color)
                     })
                     .collect();
@@ -408,7 +408,10 @@ impl App {
                         colors
                             .get(f)
                             .copied()
-                            .unwrap_or(kritzel_core::folders::BASE_RGB[0])
+                            .unwrap_or(kritzel_core::folders::base_rgb(
+                                0,
+                                self.lib.folder_palette.as_deref(),
+                            ))
                     },
                 );
                 self.save_classic_tabs();

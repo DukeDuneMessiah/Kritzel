@@ -125,9 +125,30 @@ impl Settings {
             .then(|| ((index - CUSTOM_INDEX) as usize).min(self.custom_palettes().len() - 1))
     }
 
+    /// Different palettes for pens, marker and folders switched on (see `separatePalettes`).
+    pub fn separate_palettes(&self) -> bool {
+        self.separate_palettes_on
+            .unwrap_or(self.marker_palette_index.is_some())
+    }
+
+    /// The marker's own palette as it applies now: `None` while it uses the pens' (also with the switch off).
+    pub fn effective_marker_palette(&self) -> Option<i32> {
+        self.marker_palette_index
+            .filter(|_| self.separate_palettes())
+    }
+
     /// Palette number of the marker: its own one, otherwise the pens'.
     pub fn marker_palette(&self) -> i32 {
-        self.marker_palette_index.unwrap_or(self.palette_index)
+        self.effective_marker_palette()
+            .unwrap_or(self.palette_index)
+    }
+
+    /// Colors of the folder palette as they apply now; `None` = the built-in folder colors (also with the switch off).
+    pub fn folder_palette(&self) -> Option<Vec<u32>> {
+        self.folder_palette_index
+            .filter(|_| self.separate_palettes())
+            .map(|index| self.palette_colors_of(index))
+            .filter(|colors| !colors.is_empty())
     }
 
     /// Colors of the marker's palette (the pens' when it has none of its own).
@@ -139,7 +160,7 @@ impl Settings {
     /// follows it; otherwise into the marker's custom palette (or the first one), which the marker then uses. The
     /// pens' palette stays as it is.
     pub fn add_marker_custom_color(&mut self, color: u32) {
-        let Some(index) = self.marker_palette_index else {
+        let Some(index) = self.effective_marker_palette() else {
             self.add_custom_color(color);
             return;
         };
@@ -365,6 +386,7 @@ impl Settings {
         }
         let selected = self.custom_slot();
         let marker = self.marker_palette_index.and_then(|i| self.slot_of(i));
+        let folders = self.folder_palette_index.and_then(|i| self.slot_of(i));
         if self.custom_palettes.len() == 1 {
             self.custom_palettes[0] = CustomPalette {
                 name: FIRST_CUSTOM_NAME.into(),
@@ -379,10 +401,16 @@ impl Settings {
             _ => {}
         }
         // The marker's own palette moves along; if it was the deleted one, the marker follows the pens again.
-        match marker {
-            Some(s) if s == slot => self.marker_palette_index = None,
-            Some(s) if s > slot => self.marker_palette_index = Some(CUSTOM_INDEX + s as i32 - 1),
-            _ => {}
+        // The same for the folders' palette: deleted, they go back to the built-in colors.
+        for (own, index) in [
+            (marker, &mut self.marker_palette_index),
+            (folders, &mut self.folder_palette_index),
+        ] {
+            match own {
+                Some(s) if s == slot => *index = None,
+                Some(s) if s > slot => *index = Some(CUSTOM_INDEX + s as i32 - 1),
+                _ => {}
+            }
         }
         self.mirror();
         true
@@ -732,6 +760,60 @@ mod tests {
         assert!(json.get("markerPalette").is_none());
         let back: Settings = serde_json::from_value(json).unwrap();
         assert_eq!(back.marker_palette_index, None);
+    }
+
+    #[test]
+    fn the_switch_turns_the_own_palettes_off_and_remembers_them() {
+        let mut s = Settings {
+            palette_index: 2,
+            marker_palette_index: Some(5),
+            folder_palette_index: Some(CUSTOM_INDEX),
+            ..Default::default()
+        };
+        s.add_custom_color(0xFF12_3456);
+        s.palette_index = 2;
+        // Never switched: on, because the marker already has its own palette (settings from before the switch).
+        assert!(s.separate_palettes());
+        assert_eq!(s.marker_palette_colors(), ALL[5].colors);
+        assert_eq!(s.folder_palette(), Some(vec![0xFF12_3456]));
+        // Off: the marker uses the pens' palette, folders the built-in colors; the choices stay stored.
+        s.separate_palettes_on = Some(false);
+        assert_eq!(s.effective_marker_palette(), None);
+        assert_eq!(s.marker_palette_colors(), ALL[2].colors);
+        assert_eq!(s.folder_palette(), None);
+        assert_eq!(
+            (s.marker_palette_index, s.folder_palette_index),
+            (Some(5), Some(CUSTOM_INDEX))
+        );
+        // A mixed marker color then goes into the pens' palette.
+        s.add_marker_custom_color(0xFF00_0007);
+        assert_eq!(s.marker_palette_index, Some(5));
+        // On again: both come back.
+        s.separate_palettes_on = Some(true);
+        assert_eq!(s.marker_palette_colors(), ALL[5].colors);
+        assert!(s.folder_palette().is_some());
+        // Stored only once set; older settings load unchanged.
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert!(json.get("separatePalettes").is_none() && json.get("folderPalette").is_none());
+        assert!(!Settings::default().separate_palettes());
+        // An empty custom palette shows the built-in folder colors.
+        s.new_custom_palette("Leer", &[]).unwrap();
+        s.folder_palette_index = Some(CUSTOM_INDEX + 1);
+        assert_eq!(s.folder_palette(), None);
+    }
+
+    #[test]
+    fn deleting_the_folders_palette_returns_to_the_built_in_colors() {
+        let mut s = Settings::default();
+        for name in ["A", "B"] {
+            s.new_custom_palette(name, &[0xFF00_0001]).unwrap();
+        }
+        s.palette_index = 0;
+        s.folder_palette_index = Some(CUSTOM_INDEX + 2);
+        s.delete_custom_palette(1);
+        assert_eq!(s.folder_palette_index, Some(CUSTOM_INDEX + 1));
+        s.delete_custom_palette(1);
+        assert_eq!(s.folder_palette_index, None);
     }
 
     #[test]

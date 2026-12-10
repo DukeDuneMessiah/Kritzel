@@ -57,14 +57,14 @@ impl Editor {
         self.fav_hint_seen |= s.fav_hint_seen;
         // Rebuild only on changes (runs every frame).
         if self.palette_index != s.palette_index
-            || self.hl_palette_index != s.marker_palette_index
+            || self.hl_palette_index != s.effective_marker_palette()
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
             self.palette = s.palette_colors();
             self.palette_index = s.palette_index;
             self.hl_palette = s.marker_palette_colors();
-            self.hl_palette_index = s.marker_palette_index;
+            self.hl_palette_index = s.effective_marker_palette();
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);
@@ -223,8 +223,12 @@ impl Editor {
             s.palette_index = index;
         }
         if let Some(index) = self.pending_hl_palette.take() {
-            changed |= s.marker_palette_index != index;
+            changed |= s.effective_marker_palette() != index;
             s.marker_palette_index = index;
+            // Choosing an own palette in the marker row switches "Verschiedene Paletten" on.
+            if index.is_some() {
+                s.separate_palettes_on = Some(true);
+            }
         }
         if let Some((color, marker)) = self.pending_custom_color.take() {
             if marker {
@@ -486,6 +490,37 @@ mod tests {
         );
         next.store_preferences(&mut settings).unwrap();
         assert_eq!(settings.marker_palette_index, None);
+    }
+
+    #[test]
+    fn the_palette_switch_off_lets_the_marker_follow_the_pens() {
+        use kritzel_core::palette::ALL;
+        let mut settings = Settings {
+            palette_index: 2,
+            marker_palette_index: Some(5),
+            separate_palettes_on: Some(false),
+            ..Default::default()
+        };
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        assert_eq!(ed.tool_palette(true), ALL[2].colors, "switched off");
+        assert_eq!(ed.tool_palette_index(true), None);
+        assert!(
+            !ed.store_preferences(&mut settings).unwrap(),
+            "nothing to store"
+        );
+        assert_eq!(settings.marker_palette_index, Some(5), "remembered");
+        // Switched on in the settings: the next sync shows the marker's palette.
+        settings.separate_palettes_on = Some(true);
+        ed.sync_favorites(&settings);
+        assert_eq!(ed.tool_palette(true), ALL[5].colors);
+        // Off again, then a palette chosen in the marker row: the switch goes on with it.
+        settings.separate_palettes_on = Some(false);
+        ed.sync_favorites(&settings);
+        ed.choose_marker_palette(Some(6));
+        assert!(ed.store_preferences(&mut settings).unwrap());
+        assert!(settings.separate_palettes());
+        assert_eq!(settings.marker_palette_colors(), ALL[6].colors);
     }
 
     #[test]

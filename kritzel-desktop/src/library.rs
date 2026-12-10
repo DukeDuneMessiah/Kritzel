@@ -268,6 +268,12 @@ pub struct Library {
     /// Setting `stackNotebookFront`: solution notebooks are at the front of the stack (the app sets it before each
     /// frame).
     pub stack_front: bool,
+    /// Folder palette (setting `folderPalette`, user wish 2026-12-10): colors the stored base colors 0–7 are shown
+    /// in; `None` = the built-in ones. Kept current by `sync_folder_palette`.
+    pub(crate) folder_palette: Option<Vec<u32>>,
+    /// What `folder_palette` was built from (choice, custom palettes), to rebuild it only on a change.
+    folder_palette_index: Option<i32>,
+    folder_palette_source: (Vec<kritzel_core::palette::CustomPalette>, Vec<i64>),
     /// Selected notebooks (paths) and folders; non-empty = selection mode as in Android.
     selected: BTreeSet<PathBuf>,
     selected_folders: BTreeSet<String>,
@@ -491,6 +497,9 @@ impl Library {
             sel_dialog: None,
             queued: Vec::new(),
             stack_front: true,
+            folder_palette: None,
+            folder_palette_index: None,
+            folder_palette_source: Default::default(),
             selected: BTreeSet::new(),
             selected_folders: BTreeSet::new(),
             merge_title: None,
@@ -1094,11 +1103,38 @@ impl Library {
         folders::tint(path, &self.colors, Some(&all)).base.max(0) as usize
     }
 
+    /// Base color of a folder as 0xRRGGBB in the folder palette (classic tabs grouped by folder).
+    pub(crate) fn folder_base_rgb(&self, path: &str) -> u32 {
+        folders::base_rgb(self.folder_base(path), self.folder_palette.as_deref())
+    }
+
     fn folder_rgb(&self, path: &str) -> Color32 {
         let all: Vec<&str> = self.colors.keys().map(String::as_str).collect();
         let t = folders::tint(path, &self.colors, Some(&all));
-        let v = folders::rgb_or_null(t).unwrap_or(folders::BASE_RGB[0]);
+        let palette = self.folder_palette.as_deref();
+        let v = folders::rgb_or_null_in(t, palette).unwrap_or(folders::base_rgb(0, palette));
         Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+
+    /// Takes the folder palette from the settings. Runs every frame, so it only compares: the colors are rebuilt
+    /// when the choice changes or, for a custom palette, the custom palettes.
+    pub fn sync_folder_palette(&mut self, s: &kritzel_core::settings::Settings) {
+        let index = s.folder_palette_index.filter(|_| s.separate_palettes());
+        let custom = index.is_some_and(|i| i >= kritzel_core::palette::CUSTOM_INDEX);
+        if index == self.folder_palette_index
+            && (!custom
+                || (self.folder_palette_source.0 == s.custom_palettes
+                    && self.folder_palette_source.1 == s.custom_colors))
+        {
+            return;
+        }
+        self.folder_palette_index = index;
+        self.folder_palette_source = if custom {
+            (s.custom_palettes.clone(), s.custom_colors.clone())
+        } else {
+            Default::default()
+        };
+        self.folder_palette = s.folder_palette();
     }
 
     /// Number of notebooks per folder path (including parent folders), plus empty folders from `_library.json`.
@@ -2244,7 +2280,7 @@ impl Library {
             for (index, subject) in subjects.iter().enumerate() {
                 let key = subject.id.as_deref().unwrap_or("__default__");
                 let (row, hit) = compact_row(ui, ("subject", key), true, th);
-                let col = subject_rgb(index);
+                let col = subject_rgb(index, self.folder_palette.as_deref());
                 icons.paint(
                     ui.painter(),
                     row.left_center() + vec2(24.0, 0.0),
@@ -2313,7 +2349,7 @@ impl Library {
                     tr,
                     &display_name,
                     count,
-                    subject_rgb(idx),
+                    subject_rgb(idx, self.folder_palette.as_deref()),
                     false,
                     th,
                     &key,
@@ -2624,6 +2660,8 @@ impl Library {
                             }
                         });
                 });
+                let palette = self.folder_palette.clone();
+                let palette = palette.as_deref();
                 ui.menu_button(crate::i18n::t("Ordnerfarbe"), |ui| {
                     let accent = own.as_ref().map_or(-1, |e| e.accent);
                     let color = own.as_ref().map_or(-1, |e| e.color);
@@ -2640,9 +2678,9 @@ impl Library {
                         }
                     });
                     ui.horizontal(|ui| {
-                        for (i, base) in folders::BASE_RGB.iter().enumerate() {
-                            if swatch(ui, *base, color == i as i64, th)
-                                .on_hover_text(folders::BASE_NAMES[i])
+                        for i in 0..folders::base_count(palette) {
+                            if swatch(ui, folders::base_rgb(i, palette), color == i as i64, th)
+                                .on_hover_text(crate::i18n::tx(&folders::base_name(i, palette)))
                                 .clicked()
                             {
                                 act = Some(Action::FolderColor(path.to_string(), i as i64, accent));
@@ -2659,9 +2697,14 @@ impl Library {
                         }
                         let base = tint.base.max(0) as usize;
                         for (step, name) in folders::STEP_NAMES.iter().enumerate() {
-                            if swatch(ui, folders::shade(base, step), accent == step as i64, th)
-                                .on_hover_text(*name)
-                                .clicked()
+                            if swatch(
+                                ui,
+                                folders::shade_in(base, step, palette),
+                                accent == step as i64,
+                                th,
+                            )
+                            .on_hover_text(*name)
+                            .clicked()
                             {
                                 act =
                                     Some(Action::FolderColor(path.to_string(), color, step as i64));
@@ -4289,8 +4332,8 @@ fn compact_text(ui: &Ui, th: &Theme, row: Rect, title: &str, detail: &str) {
     }
 }
 
-fn subject_rgb(index: usize) -> Color32 {
-    let rgb = folders::BASE_RGB[index % folders::BASE_RGB.len()];
+fn subject_rgb(index: usize, palette: Option<&[u32]>) -> Color32 {
+    let rgb = folders::base_rgb(index, palette);
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
@@ -4536,6 +4579,30 @@ mod trash_tests {
             lib.folder_base("Mathe/Algebra"),
             2,
             "inherits the base color"
+        );
+        // Folder palette (setting `folderPalette`): the same stored color shows in the chosen palette, only while
+        // "Verschiedene Paletten" is on; the stored number stays.
+        let built_in = lib.folder_rgb("Mathe");
+        let mut settings = kritzel_core::settings::Settings {
+            folder_palette_index: Some(5),
+            separate_palettes_on: Some(true),
+            ..Default::default()
+        };
+        lib.sync_folder_palette(&settings);
+        let pastel = kritzel_core::palette::ALL[5].colors[2];
+        let c = lib.folder_rgb("Mathe");
+        assert_eq!(
+            ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32,
+            pastel & 0xFF_FFFF
+        );
+        assert_eq!(lib.folder_base_rgb("Mathe/Algebra"), pastel & 0xFF_FFFF);
+        assert_eq!(lib.colors["Mathe"].color, 2, "stored color unchanged");
+        settings.separate_palettes_on = Some(false);
+        lib.sync_folder_palette(&settings);
+        assert_eq!(
+            lib.folder_rgb("Mathe"),
+            built_in,
+            "switched off: built-in again"
         );
         assert!(lib.create_folder("", QUICK_FOLDER, None, None).is_err());
         let _ = std::fs::remove_dir_all(&dir);

@@ -55,6 +55,9 @@ impl App {
         let base = dialog
             .color
             .map_or_else(|| self.lib.folder_base(&dialog.parent), |c| c as usize);
+        // Folder palette (setting `folderPalette`): the swatches show the colors the folders will have.
+        let palette = self.lib.folder_palette.clone();
+        let palette = palette.as_deref();
         let title = if dialog.parent.is_empty() {
             "Neuer Ordner".to_string()
         } else {
@@ -94,7 +97,7 @@ impl App {
                 }
                 ui.add_space(8.0);
                 let color_name = match dialog.color {
-                    Some(c) => folders::BASE_NAMES[c as usize].to_string(),
+                    Some(c) => folders::base_name(c as usize, palette),
                     None if dialog.parent.is_empty() => "Standardfarbe".into(),
                     None => "wie Oberordner".into(),
                 };
@@ -124,7 +127,7 @@ impl App {
                     if resp.on_hover_text(crate::i18n::t("Auto")).clicked() {
                         dialog.color = None;
                     }
-                    for (i, base) in folders::BASE_RGB.iter().enumerate() {
+                    for i in 0..folders::base_count(palette) {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
                         if dialog.color == Some(i as i64) {
@@ -134,8 +137,15 @@ impl App {
                                 Stroke::new(2.0, th.acc),
                             );
                         }
-                        ui.painter().circle_filled(rect.center(), 10.0, rgb(*base));
-                        if resp.on_hover_text(folders::BASE_NAMES[i]).clicked() {
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            10.0,
+                            rgb(folders::base_rgb(i, palette)),
+                        );
+                        if resp
+                            .on_hover_text(crate::i18n::tx(&folders::base_name(i, palette)))
+                            .clicked()
+                        {
                             dialog.color = Some(i as i64);
                         }
                     }
@@ -184,7 +194,7 @@ impl App {
                         ui.painter().circle_filled(
                             rect.center(),
                             10.0,
-                            rgb(folders::shade(base, step)),
+                            rgb(folders::shade_in(base, step, palette)),
                         );
                         if resp.on_hover_text(crate::i18n::tx(name)).clicked() {
                             dialog.accent = Some(step as i64);
