@@ -289,8 +289,18 @@ impl Editor {
             && !editing_shape;
         // Take over finished decoded images, but not while writing (every new texture redraws the
         // window, PERFORMANCE_RULES rule 1). Their placeholder shapes are set anew.
-        let budget = if self.media_quiet() { 2 } else { 0 };
-        let arrived = self.images.poll(ui.ctx(), &mut self.textures, budget);
+        let quiet = self.media_quiet();
+        let budget = if quiet { 2 } else { 0 };
+        let mut arrived = self.images.poll(ui.ctx(), &mut self.textures, budget);
+        let page_id = self.page_ref().id.clone();
+        let gif_changed = if let Some(page) = self.file.pages.get(&page_id) {
+            self.images
+                .advance_gifs(ui.ctx(), &mut self.textures, &page.elements, !quiet)
+        } else {
+            Vec::new()
+        };
+        let gifs_advanced = !gif_changed.is_empty();
+        arrived.extend(gif_changed);
         if !arrived.is_empty() {
             for page in self.file.pages.values() {
                 for e in &page.elements {
@@ -300,6 +310,9 @@ impl Editor {
                         self.cache.remove(&i.id);
                     }
                 }
+            }
+            if gifs_advanced {
+                self.finished_page = None;
             }
             finished_view.textures = self.textures.len();
         }

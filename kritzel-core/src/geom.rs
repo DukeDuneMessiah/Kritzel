@@ -186,6 +186,9 @@ fn sized_arrow_paths(
 /// Math shapes in the shapes menu, see [`crate::math_shapes`] (frame from three points, typeset rendering).
 pub const MATH_KINDS: [(&str, &str); 9] = crate::math_shapes::MENU;
 
+/// Quick note-taking symbols in the shapes menu (check, cross, bullet, important, question, arrow bullet).
+pub const SYMBOL_KINDS: [(&str, &str); 6] = crate::math_shapes::SYMBOLS;
+
 /// Math shape (menu or a single bracket)?
 pub fn is_math_shape(k: &str) -> bool {
     crate::math_shapes::is_math(k)

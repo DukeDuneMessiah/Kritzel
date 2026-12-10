@@ -489,3 +489,19 @@ Planned design on top of the existing `.kritzel` v1 format (no v2 format migrati
 - Reuse stable per-element IDs and the existing element-level 3-way merge in `kritzel-core/src/merge.rs` (`base`, `ours`, `theirs`), plus a 2-way ID diff fallback when no local `base` snapshot is available (e.g. external Nextcloud Desktop client conflict files).
 - Highlight elements on the page by provenance: unchanged (normal), only in my version, only in the other version, or modified on both sides.
 - Let the user decide per stroke/element—and in bulk via lasso selection or a one-click "keep all additions from both"—whether to keep mine, keep theirs, keep both, or discard, then save the merged notebook and clean up the conflict copy.
+
+## 2026-12-10: Community feedback (GitHub #1 & #2)
+
+Implemented right away:
+- Refined `REAL_BALLPOINT` ("True Ballpoint") feel in `kritzel-core/src/ink_style.rs` (natural pressure-dependent ink flow & subtler exit dryness instead of harsh gaps).
+- Fixed Wayland custom-frame edge resizing (`title_bar.rs`, `pen.rs`), popup scroll leakage (`has_open_popup`), Android palm rejection & 2-finger tap vs. pan/zoom (`editor_gestures.rs`, `editor_view.rs`), pen customization popup keyboard avoidance on Android (`editor_ribbon.rs`, `color_picker.rs`), hold-to-shape on 60 Hz tablets (`shape_hold.rs`, `editor_shape_hold.rs`), shape active highlight + "Zurück zum Stift" (`editor_tools.rs`), laser toggle + Chaikin smoothing (`editor_laser.rs`), and hover pointer opacity slider (`hoverOpacity`).
+- Added **Scribble-to-Erase** (`kritzel-core/src/scribble_erase.rs`, with "Handschrift behalten" undo chip), **quick note symbols** (✓, ✗, •, !, ?, ▶ in `math_shapes.rs`), **optional text labels under ribbon icons** (`showIconLabels`), **pinned tabs** in both Ribbon and Classic views (`pinnedTabs`), **Focus / Pomodoro countdown timer** (`FocusTimer`), **inline animated GIF playback** (`render.rs::ImageLoader`), and **embedded Audio/Video media cards** inside `.kritzel` v1 ZIPs (`kritzel-core/src/media_clip.rs`).
+
+Tracked for future work (from GitHub #2):
+- **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges).
+- **Rich text formatting bar (Word / Google Docs style)**: dedicated persistent or floating formatting strip for text boxes (headings, alignment, lists, colors, indentation, callouts) beyond the current inline text format bar.
+- **Handwriting OCR & math equation solver**: converting handwritten notes/equations to searchable text or LaTeX and evaluating expressions.
+- **Flood-fill / paint bucket tool** for closed ink shapes and diagrams.
+- **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
+- **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
+- **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity).

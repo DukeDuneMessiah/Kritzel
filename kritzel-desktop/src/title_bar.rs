@@ -14,10 +14,20 @@ use crate::theme::{Theme, W, font};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, ViewportCommand, pos2, vec2,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     static CAPTION_RECTS: RefCell<Vec<[f32; 4]>> = const { RefCell::new(Vec::new()) };
+    static RESIZE_EDGE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn resize_edge_active() -> bool {
+    RESIZE_EDGE_ACTIVE.with(Cell::get)
+}
+
+/// Clears the active resize-edge flag when the custom frame is not shown.
+pub fn clear_resize_edges() {
+    RESIZE_EDGE_ACTIVE.with(|active| active.set(false));
 }
 
 /// Clears the empty title bar rectangles collected for the current frame.
@@ -64,8 +74,10 @@ fn take_caption_rects() -> Vec<[f32; 4]> {
 pub const CAPTION_W: f32 = 46.0;
 /// Width of the three window buttons together.
 pub const CAPTIONS_W: f32 = 3.0 * CAPTION_W;
-/// Width of the resize band at the window edges.
-const EDGE: f32 = 5.0;
+/// Width of the resize band at the window edges (matches the Windows `WM_NCHITTEST` border).
+const EDGE: f32 = 6.0;
+/// Corner reach along each edge (matches the Windows `WM_NCHITTEST` corner).
+const CORNER: f32 = 16.0;
 /// Red of the close button under the pointer (Windows 11).
 const CLOSE_RED: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
@@ -89,6 +101,9 @@ pub enum BarAction {
 /// Registers the whole bar as the area that moves the window. Call first: widgets drawn afterwards lie on top and
 /// win the click, only the empty parts move the window.
 pub fn drag_area(ui: &egui::Ui, bar: Rect) {
+    if resize_edge_active() {
+        return;
+    }
     let id = ui.scope_id().with("title_bar_drag");
     let response = ui.interact(bar, id, Sense::click_and_drag());
     let sent_id = id.with("start_drag_sent");
@@ -136,10 +151,19 @@ fn logo(ui: &egui::Ui, bar: Rect, th: &Theme) -> (f32, Option<BarAction>) {
         + 8.0;
     let w = 12.0 + 18.0 + text_w + 10.0;
     let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
+    let edge_hit = resize_edge_active();
     let response = ui
-        .interact(rect, ui.scope_id().with("title_bar_logo"), Sense::click())
+        .interact(
+            rect,
+            ui.scope_id().with("title_bar_logo"),
+            if edge_hit {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        )
         .on_hover_text(crate::i18n::t("Zur Bibliothek"));
-    if response.hovered() {
+    if response.hovered() && !edge_hit {
         ui.painter()
             .rect_filled(rect, CornerRadius::ZERO, th.hover());
     }
@@ -209,6 +233,7 @@ pub fn caption_buttons(ui: &egui::Ui, bar: Rect, th: &Theme) -> f32 {
         ),
         ("close", "Schliessen"),
     ];
+    let edge_hit = resize_edge_active();
     for (i, (kind, tip)) in buttons.into_iter().enumerate() {
         let rect = Rect::from_min_size(
             pos2(left + i as f32 * CAPTION_W, bar.top()),
@@ -218,10 +243,14 @@ pub fn caption_buttons(ui: &egui::Ui, bar: Rect, th: &Theme) -> f32 {
             .interact(
                 rect,
                 ui.scope_id().with(("title_bar_caption", kind)),
-                Sense::click(),
+                if edge_hit {
+                    Sense::hover()
+                } else {
+                    Sense::click()
+                },
             )
             .on_hover_text(crate::i18n::t(tip));
-        let hot = response.hovered() || response.is_pointer_button_down_on();
+        let hot = !edge_hit && (response.hovered() || response.is_pointer_button_down_on());
         let close = kind == "close";
         if hot {
             let fill = if close { CLOSE_RED } else { th.hover() };
@@ -229,7 +258,7 @@ pub fn caption_buttons(ui: &egui::Ui, bar: Rect, th: &Theme) -> f32 {
         }
         let color = if close && hot { Color32::WHITE } else { glyph };
         paint_glyph(ui.painter(), rect.center(), kind, maximized, color);
-        if response.clicked() {
+        if !edge_hit && response.clicked() {
             match kind {
                 "min" => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
                 "max" => toggle_maximized(ctx),
@@ -316,52 +345,109 @@ pub fn plain_bar(
 }
 
 /// Resize bands at the window edges (without a system frame the window has no other). Only when the window is
-/// neither maximized nor in fullscreen, and not while the pen is near: writing at the edge never resizes.
+/// neither maximized nor in fullscreen, and not while a real stylus is near: writing at the edge never resizes.
 ///
 /// Windows answers the edges natively instead (`WM_NCHITTEST` in `vendor/winit`, 2026-11-24): `BeginResize` from
 /// egui did not resize there, and the native band also gives the system cursor, live resizing and snapping. Pen and
 /// touch keep the client area there as well.
-pub fn resize_edges(ctx: &egui::Context, pen_near: bool) {
+fn pending_resize_id() -> egui::Id {
+    egui::Id::unique("title_bar_resize_pending")
+}
+
+/// Computes the resize edge under the mouse/touch pointer, or `None` when resizing is disabled or inside the window.
+fn edge_direction(ctx: &egui::Context, stylus_near: bool) -> Option<egui::ResizeDirection> {
     if cfg!(windows) {
-        return;
+        return None;
     }
-    let (maximized, fullscreen, screen) = ctx.input(|i| {
+    let (maximized, fullscreen, screen, pos) = ctx.input(|i| {
         (
             i.viewport().maximized.unwrap_or(false),
             i.viewport().fullscreen.unwrap_or(false),
             i.viewport_rect(),
+            i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()),
         )
     });
-    if maximized || fullscreen || pen_near {
+    if maximized || fullscreen || stylus_near {
+        return None;
+    }
+    edge_at(screen, pos?)
+}
+
+/// Checks window resize edges at the start of the frame (before title bar buttons, drag area and editor canvas)
+/// so clicking a window edge or corner starts `BeginResize` instead of triggering Close, `StartDrag`, or drawing.
+/// Returns `true` while the pointer is on a resize edge or a pending resize press is active.
+pub fn begin_resize_edges(ctx: &egui::Context, stylus_near: bool) -> bool {
+    if cfg!(windows) {
+        clear_resize_edges();
+        return false;
+    }
+    let dir = edge_direction(ctx, stylus_near);
+    let (primary_pressed, primary_down, focused) = ctx.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.focused,
+        )
+    });
+    let pending_id = pending_resize_id();
+    let mut pending: Option<(egui::ResizeDirection, bool)> =
+        ctx.data(|d| d.get_temp(pending_id)).unwrap_or(None);
+
+    if stylus_near || !primary_down {
+        pending = None;
+    }
+    if primary_pressed {
+        if let Some(d) = dir {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
+            pending = Some((d, focused));
+        } else {
+            pending = None;
+        }
+    } else if primary_down
+        && let Some((d, sent_focused)) = pending
+        && !sent_focused
+        && focused
+    {
+        // Retry once focus arrives after clicking an edge of an unfocused Wayland window.
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
+        pending = Some((d, true));
+    }
+
+    ctx.data_mut(|d| d.insert_temp(pending_id, pending));
+    let active = dir.is_some() || pending.is_some();
+    RESIZE_EDGE_ACTIVE.with(|flag| flag.set(active));
+    active
+}
+
+/// Applies the resize cursor icon at the end of the frame so widgets below cannot overwrite it.
+pub fn paint_resize_cursor(ctx: &egui::Context, stylus_near: bool) {
+    if cfg!(windows) {
         return;
     }
-    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
-        return;
-    };
-    let Some(direction) = edge_at(screen, pos) else {
-        return;
-    };
-    ctx.set_cursor_icon(cursor(direction));
-    if ctx.input(|i| i.pointer.primary_pressed()) {
-        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
+    let pending_dir = ctx
+        .data(|d| d.get_temp::<Option<(egui::ResizeDirection, bool)>>(pending_resize_id()))
+        .flatten()
+        .map(|(d, _)| d);
+    if let Some(direction) = edge_direction(ctx, stylus_near).or(pending_dir) {
+        ctx.set_cursor_icon(cursor(direction));
     }
 }
 
 /// Edge or corner under the pointer; the corners are a little larger to hit.
 fn edge_at(screen: Rect, pos: Pos2) -> Option<egui::ResizeDirection> {
     use egui::ResizeDirection as D;
-    if !pos.is_finite() || !screen.contains(pos) {
+    // Allow 2 logical points of slack for fractional-scale rounding at the outer surface edge on Wayland.
+    if !pos.is_finite() || !screen.expand(2.0).contains(pos) {
         return None;
     }
-    let corner = EDGE * 3.0;
     let left = pos.x - screen.left() < EDGE;
     let right = screen.right() - pos.x < EDGE;
     let top = pos.y - screen.top() < EDGE;
     let bottom = screen.bottom() - pos.y < EDGE;
-    let near_left = pos.x - screen.left() < corner;
-    let near_right = screen.right() - pos.x < corner;
-    let near_top = pos.y - screen.top() < corner;
-    let near_bottom = screen.bottom() - pos.y < corner;
+    let near_left = pos.x - screen.left() < CORNER;
+    let near_right = screen.right() - pos.x < CORNER;
+    let near_top = pos.y - screen.top() < CORNER;
+    let near_bottom = screen.bottom() - pos.y < CORNER;
     Some(match () {
         _ if (top && near_left) || (left && near_top) => D::NorthWest,
         _ if (top && near_right) || (right && near_top) => D::NorthEast,
@@ -408,6 +494,9 @@ mod tests {
         // Inside nothing happens.
         assert_eq!(edge_at(screen, pos2(500.0, 300.0)), None);
         assert_eq!(edge_at(screen, pos2(6.0, 300.0)), None);
+        // Fractional-scale rounding right outside the surface still hits the edge.
+        assert_eq!(edge_at(screen, pos2(1000.5, 300.0)), Some(D::East));
+        assert_eq!(edge_at(screen, pos2(500.0, 700.5)), Some(D::South));
     }
 
     /// Pen test: dragging the empty area of the custom title bar with the exact event sequence
@@ -426,6 +515,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
+                    clear_resize_edges();
                     begin_frame();
                     let _ = plain_bar(ui, &Theme::LIGHT, 40.0, true, |row, inner| {
                         if with_click_bg {
@@ -604,6 +694,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
+                    clear_resize_edges();
                     drag_area(ui, bar);
                 },
             );
@@ -656,6 +747,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
+                    clear_resize_edges();
                     drag_area(ui, bar);
                 },
             );
@@ -689,6 +781,189 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, ViewportCommand::StartDrag)),
             "focused retry frame must emit StartDrag, got {retry_cmds:?}"
+        );
+    }
+
+    /// Regression test (Wayland custom frame): pressing the left mouse button on a window edge sets
+    /// `PenFrame::near = true` (because `mouse_down = true`), while `PenInput::stylus_near()` stays
+    /// `false`. Edge resizing must still emit `BeginResize` and set the resize cursor, without letting
+    /// the Close button or `drag_area` steal the click.
+    #[cfg(not(windows))]
+    #[test]
+    fn mouse_press_on_resize_edges_starts_resize_without_triggering_caption_or_drag() {
+        use egui::ResizeDirection as D;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        let mut pen_input = crate::pen::PenInput::empty();
+
+        let run = |pen_input: &mut crate::pen::PenInput,
+                   events: Vec<egui::Event>,
+                   focused: bool|
+         -> (Vec<ViewportCommand>, egui::CursorIcon, bool, bool) {
+            let mut pen_near = false;
+            let mut stylus_near = false;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    focused,
+                    ..Default::default()
+                },
+                |ui| {
+                    let frame = pen_input.poll(ui.ctx());
+                    pen_near = frame.near;
+                    stylus_near = pen_input.stylus_near();
+                    let _ = begin_resize_edges(ui.ctx(), stylus_near);
+                    begin_frame();
+                    let _ = plain_bar(ui, &Theme::LIGHT, 40.0, true, |_, inner| {
+                        add_caption_rect(inner);
+                    });
+                    paint_resize_cursor(ui.ctx(), stylus_near);
+                },
+            );
+            out.textures_delta.clear();
+            let cmds = out
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default();
+            (cmds, out.platform_output.cursor_icon, pen_near, stylus_near)
+        };
+
+        run(&mut pen_input, vec![], true);
+
+        // 1. Right edge press: PenFrame::near becomes true on mouse_down, yet BeginResize(East) must fire.
+        let right_edge = pos2(998.0, 350.0);
+        let (cmds, icon, pen_near, stylus_near) = run(
+            &mut pen_input,
+            vec![
+                egui::Event::PointerMoved(right_edge),
+                egui::Event::PointerButton {
+                    pos: right_edge,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+        );
+        assert!(pen_near, "mouse_down marks PenFrame::near as true");
+        assert!(!stylus_near, "mouse_down must not mark stylus_near as true");
+        assert_eq!(icon, egui::CursorIcon::ResizeEast);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, ViewportCommand::BeginResize(D::East))),
+            "pressing right edge must emit BeginResize(East), got {cmds:?}"
+        );
+        run(
+            &mut pen_input,
+            vec![egui::Event::PointerButton {
+                pos: right_edge,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            true,
+        );
+
+        // 2. Top-right corner press & release: must emit BeginResize(NorthEast), NEVER Close or StartDrag.
+        let top_right = pos2(998.0, 2.0);
+        let (mut cmds, icon, _, _) = run(
+            &mut pen_input,
+            vec![
+                egui::Event::PointerMoved(top_right),
+                egui::Event::PointerButton {
+                    pos: top_right,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+        );
+        assert_eq!(icon, egui::CursorIcon::ResizeNorthEast);
+        let (rel_cmds, _, _, _) = run(
+            &mut pen_input,
+            vec![egui::Event::PointerButton {
+                pos: top_right,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            true,
+        );
+        cmds.extend(rel_cmds);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, ViewportCommand::BeginResize(D::NorthEast))),
+            "top-right corner must emit BeginResize(NorthEast), got {cmds:?}"
+        );
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::Close | ViewportCommand::StartDrag)),
+            "top-right resize must never close or start window drag, got {cmds:?}"
+        );
+
+        // 3. Unfocused bottom-edge click retries BeginResize once focus arrives.
+        let bottom = pos2(500.0, 698.0);
+        let _ = run(
+            &mut pen_input,
+            vec![
+                egui::Event::PointerMoved(bottom),
+                egui::Event::PointerButton {
+                    pos: bottom,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            false,
+        );
+        let (retry_cmds, _, _, _) = run(
+            &mut pen_input,
+            vec![egui::Event::PointerMoved(pos2(500.0, 699.0))],
+            true,
+        );
+        assert!(
+            retry_cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::BeginResize(D::South))),
+            "unfocused edge press must retry BeginResize(South) when focus arrives, got {retry_cmds:?}"
+        );
+        run(
+            &mut pen_input,
+            vec![egui::Event::PointerButton {
+                pos: bottom,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            true,
+        );
+
+        // 4. Real stylus near the edge never starts a window resize.
+        pen_input.inject(vec![], true);
+        let (stylus_cmds, _, _, stylus_near) = run(
+            &mut pen_input,
+            vec![
+                egui::Event::PointerMoved(right_edge),
+                egui::Event::PointerButton {
+                    pos: right_edge,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+        );
+        assert!(stylus_near);
+        assert!(
+            !stylus_cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::BeginResize(_))),
+            "real stylus near edge must not emit BeginResize, got {stylus_cmds:?}"
         );
     }
 }

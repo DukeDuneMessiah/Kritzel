@@ -93,6 +93,9 @@ pub struct Settings {
     pub present_mode: String,
     #[serde(rename = "shapeRecog")]
     pub shape_recognition: bool,
+    /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
+    #[serde(rename = "scribbleErase")]
+    pub scribble_erase: bool,
     /// Math mode: adjust fraction bars, roots and underlines after the stroke (extra field of the shared UI;
     /// the legacy Android app does not know it and keeps it as an unknown field).
     #[serde(rename = "mathMode")]
@@ -110,6 +113,12 @@ pub struct Settings {
     /// can be turned off).
     #[serde(rename = "hoverDot")]
     pub hover_dot: bool,
+    /// Hovering pen: opacity of the hover dot and tool icon in percent (15–100, default 100).
+    #[serde(rename = "hoverOpacity")]
+    pub hover_opacity: u8,
+    /// Show compact text labels under ribbon/toolbar icons to help learn what each icon does (GitHub #2(11)).
+    #[serde(rename = "showIconLabels")]
+    pub show_icon_labels: bool,
     /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
     /// UI; the legacy Android app shows the smooth stroke and keeps the field.
     #[serde(rename = "inkStyle")]
@@ -300,6 +309,9 @@ pub struct Settings {
     /// Groups of those tabs (`tab_groups`): name, color, collapsed and their tabs.
     #[serde(rename = "tabGroups")]
     pub tab_groups: Vec<crate::tab_groups::TabGroup>,
+    /// Pinned tabs (notebook IDs in Ribbon view, file paths in Classic view); pinned tabs stay first and resist closing.
+    #[serde(rename = "pinnedTabs")]
+    pub pinned_tabs: Vec<String>,
     #[serde(rename = "penSignal")]
     pub pen_signal: String,
     #[serde(rename = "penSwipeUp")]
@@ -457,11 +469,14 @@ impl Default for Settings {
             library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
+            scribble_erase: true,
             math_mode: false,
             schematic_mode: false,
             side_button_eraser: true,
             hover_marker: true,
             hover_dot: true,
+            hover_opacity: 100,
+            show_icon_labels: false,
             ink_style: "subtle".into(),
             ink_end_dot: true,
             double_tip_toggle: true,
@@ -530,6 +545,7 @@ impl Default for Settings {
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),
+            pinned_tabs: Vec::new(),
             pen_signal: "".into(),
             pen_swipe_up: "".into(),
             pen_swipe_down: "".into(),

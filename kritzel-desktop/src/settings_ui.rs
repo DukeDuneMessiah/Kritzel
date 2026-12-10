@@ -1311,6 +1311,15 @@ fn render_section(
                         },
                     );
                 }
+                if s.one_note_layout {
+                    c.switch(
+                        &mut s.show_icon_labels,
+                        "Beschriftungen unter Symbolen",
+                        Some(
+                            "Zeigt kurze Namen unter den Werkzeug-Symbolen in der Ribbon-Leiste (hilfreich zum Kennenlernen).",
+                        ),
+                    );
+                }
                 // Android and the browser have no window frame.
                 if cfg!(any(windows, target_os = "linux")) {
                     let system_bar = if cfg!(windows) {
@@ -1756,6 +1765,23 @@ fn render_section(
                         "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
                     ),
                 );
+                if s.hover_marker || s.hover_dot {
+                    let mut pct = s.hover_opacity.clamp(15, 100);
+                    c.row(
+                        "Deckkraft",
+                        Some("Wie deutlich Symbol und Tintenpunkt beim Schweben sichtbar sind."),
+                        |ui| {
+                            ui.add(
+                                egui::Slider::new(&mut pct, 15..=100)
+                                    .step_by(5.0)
+                                    .suffix(" %"),
+                            );
+                        },
+                    );
+                    if pct != s.hover_opacity.clamp(15, 100) {
+                        s.hover_opacity = pct;
+                    }
+                }
             });
             card(ui, "Stiftrad", th, result, |c| {
                 c.switch(
@@ -1788,6 +1814,13 @@ fn render_section(
                     &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
                     "Haltezeit",
                     Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
+                );
+                c.switch(
+                    &mut s.scribble_erase,
+                    "Kritzeln zum Radieren",
+                    Some(
+                        "Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).",
+                    ),
                 );
                 c.switch(
                     &mut s.math_mode,

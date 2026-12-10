@@ -779,6 +779,7 @@ impl Split {
             ed.scroll_pages = primary.scroll_pages;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
+            ed.scribble_erase = primary.scribble_erase;
             ed.math_mode = primary.math_mode;
             ed.schematic_mode = primary.schematic_mode;
             ed.study_preferences(primary.study.color, primary.study.style);
@@ -794,6 +795,9 @@ impl Split {
             ed.pen_wheel = primary.pen_wheel;
             ed.pen_wheel_delay = primary.pen_wheel_delay;
             ed.double_tip = primary.double_tip;
+            ed.hover_marker = primary.hover_marker;
+            ed.hover_dot = primary.hover_dot;
+            ed.hover_opacity = primary.hover_opacity;
             ed.text_font = primary.text_font;
             ed.triple_tip = primary.triple_tip;
             ed.tap_action.clone_from(&primary.tap_action);

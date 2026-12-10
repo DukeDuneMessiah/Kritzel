@@ -4,7 +4,23 @@ pub(super) struct PendingDot {
     pub element: Element,
     pub deadline: u64,
 }
+/// Grace period after stylus contact/hover during which multi-touch contacts are treated as resting palm
+/// and never trigger 2-/3-finger undo/redo taps.
+const PALM_TAP_COOLDOWN_S: f64 = 0.45;
+/// Brief tap-vs-pan deadzone so slight finger wobble during a 2-finger undo tap does not nudge the view first.
+pub(super) const TAP_DEADZONE_S: f64 = 0.16;
+pub(super) const TAP_DEADZONE_PX: f32 = 12.0;
+
 impl Editor {
+    /// True while a fresh multi-finger touch is still within the short tap deadzone (so tiny finger wobble
+    /// does not pan/zoom the page and swallow an intentional 2-finger undo tap).
+    pub(super) fn finger_tap_pending(&self, now: f64) -> bool {
+        self.finger_undo
+            && self
+                .finger_track
+                .is_some_and(|t| now - t.start < TAP_DEADZONE_S && t.travel < TAP_DEADZONE_PX)
+    }
+
     /// Finger gestures like the legacy Android app (`InkPageView`): short tap with two fingers = undo, with three =
     /// redo; swipe up with three fingers = copy selection, down = paste.
     pub(super) fn finger_gestures(
@@ -12,8 +28,13 @@ impl Editor {
         ui: &Ui,
         rect: Rect,
         allow: bool,
+        palm_blocked: bool,
         multi: Option<egui::MultiTouchInfo>,
     ) {
+        if palm_blocked || self.palm_likely_within(ui, PALM_TAP_COOLDOWN_S) {
+            self.finger_track = None;
+            return;
+        }
         if multi.is_none() && self.finger_track.is_none() {
             return;
         }
@@ -704,6 +725,142 @@ mod finger_tap_tests {
             None,
             "held too long"
         );
+    }
+
+    /// Regression test (GitHub #2(1)): a palm resting/shifting during or right after a stylus stroke
+    /// must never trigger a 2-finger undo tap; a clean 2-finger tap after the cooldown still undoes.
+    #[test]
+    fn palm_after_stylus_never_triggers_two_finger_undo() {
+        let ctx = egui::Context::default();
+        let mut ed =
+            super::super::test_util::editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let run = |ed: &mut Editor,
+                   time: f64,
+                   events: Vec<egui::Event>,
+                   pen_samples: Vec<crate::pen::Sample>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.canvas(
+                        ui,
+                        &Theme::LIGHT,
+                        &PenFrame {
+                            samples: pen_samples.clone(),
+                            near: false,
+                        },
+                        false,
+                        true,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+        };
+        let touch_ev = |id: u64, phase: egui::TouchPhase, pos: Pos2| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(id),
+            phase,
+            pos,
+            force: None,
+        };
+        let pen_sample = |phase: crate::pen::Phase, pos: Pos2| crate::pen::Sample {
+            time_ms: None,
+            captured_at: None,
+            phase,
+            src: Source::Stift,
+            pos,
+            pressure: 0.6,
+        };
+
+        // Draw a stroke with stylus at t = 0.0..0.1.
+        run(
+            &mut ed,
+            0.0,
+            vec![],
+            vec![pen_sample(crate::pen::Phase::Down, pos2(150.0, 150.0))],
+        );
+        run(
+            &mut ed,
+            0.05,
+            vec![],
+            vec![pen_sample(crate::pen::Phase::Move, pos2(250.0, 150.0))],
+        );
+        run(
+            &mut ed,
+            0.10,
+            vec![],
+            vec![pen_sample(crate::pen::Phase::Up, pos2(300.0, 150.0))],
+        );
+        assert_eq!(ed.elements().len(), 1);
+
+        // Immediately afterwards (t = 0.20, within palm cooldown): two palm contacts tap and lift.
+        run(
+            &mut ed,
+            0.20,
+            vec![
+                egui::Event::PointerMoved(pos2(400.0, 400.0)),
+                touch_ev(1, egui::TouchPhase::Start, pos2(400.0, 400.0)),
+                touch_ev(2, egui::TouchPhase::Start, pos2(460.0, 410.0)),
+            ],
+            vec![],
+        );
+        run(
+            &mut ed,
+            0.28,
+            vec![
+                touch_ev(1, egui::TouchPhase::End, pos2(400.0, 400.0)),
+                touch_ev(2, egui::TouchPhase::End, pos2(460.0, 410.0)),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            ed.elements().len(),
+            1,
+            "palm contacts right after writing must not undo the stroke"
+        );
+
+        // Well after the cooldown (t = 1.0): an intentional 2-finger tap with slight 2px wobble undoes cleanly
+        // without panning the page.
+        let offset_before = ed.offset;
+        run(
+            &mut ed,
+            1.00,
+            vec![
+                egui::Event::PointerMoved(pos2(400.0, 400.0)),
+                touch_ev(3, egui::TouchPhase::Start, pos2(400.0, 400.0)),
+                touch_ev(4, egui::TouchPhase::Start, pos2(480.0, 400.0)),
+            ],
+            vec![],
+        );
+        run(
+            &mut ed,
+            1.05,
+            vec![
+                touch_ev(3, egui::TouchPhase::Move, pos2(402.0, 401.0)),
+                touch_ev(4, egui::TouchPhase::Move, pos2(482.0, 401.0)),
+            ],
+            vec![],
+        );
+        run(
+            &mut ed,
+            1.10,
+            vec![
+                touch_ev(3, egui::TouchPhase::End, pos2(402.0, 401.0)),
+                touch_ev(4, egui::TouchPhase::End, pos2(482.0, 401.0)),
+            ],
+            vec![],
+        );
+        run(&mut ed, 1.12, vec![], vec![]);
+        assert_eq!(
+            ed.offset, offset_before,
+            "2-finger tap wobble must not pan view"
+        );
+        assert_eq!(ed.elements().len(), 0, "intentional 2-finger tap must undo");
     }
 }
 

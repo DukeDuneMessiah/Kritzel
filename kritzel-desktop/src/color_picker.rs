@@ -122,6 +122,9 @@ impl ColorPicker {
             let field = ui
                 .add(edit)
                 .on_hover_text(crate::i18n::t("Hex-Wert, z. B. #2F6BFF oder #F80"));
+            if cfg!(target_os = "android") && field.has_focus() {
+                field.scroll_to_me(Some(egui::Align::Center));
+            }
             if !valid {
                 ui.painter().rect_stroke(
                     field.rect,

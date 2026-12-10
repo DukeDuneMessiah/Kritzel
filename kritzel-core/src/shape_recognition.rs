@@ -81,7 +81,8 @@ fn deviation(p: Point, a: Point, b: Point) -> f64 {
 }
 
 fn stroke(input: &[f64]) -> Option<(Vec<Point>, f64)> {
-    if !input.len().is_multiple_of(3) || input.len() < 18 || input.iter().any(|n| !n.is_finite()) {
+    // 4 points (12 floats) suffice for fast straight lines on 60 Hz tablets while rejecting taps.
+    if !input.len().is_multiple_of(3) || input.len() < 12 || input.iter().any(|n| !n.is_finite()) {
         return None;
     }
     let mut points: Vec<_> = input
@@ -111,7 +112,7 @@ fn stroke(input: &[f64]) -> Option<(Vec<Point>, f64)> {
             far = far.max(from_start);
         }
     }
-    (points.len() >= 6).then_some((points, len))
+    (points.len() >= 4).then_some((points, len))
 }
 
 pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {

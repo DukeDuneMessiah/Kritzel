@@ -484,7 +484,13 @@ impl Editor {
             || self.shape_touch.is_some()
             || self.drag_sel.is_some()
             || pen.samples.iter().any(|s| s.src == Source::Stift)
-            || multi.is_some_and(|touch| touch.num_touches != 2 || !rect.contains(touch.center_pos))
+            || multi.is_some_and(|touch| {
+                touch.num_touches != 2
+                    || !rect.contains(touch.center_pos)
+                    || self.pen_hover.is_some()
+                    || Self::stylus_touch_active(ui, pen)
+                    || self.finger_tap_pending(ui.input(|i| i.time))
+            })
         {
             return;
         }

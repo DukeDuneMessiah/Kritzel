@@ -118,6 +118,15 @@ fn mime_types(extensions: &[&str]) -> Vec<&'static str> {
             "webp" => "image/webp",
             "gif" => "image/gif",
             "svg" => "image/svg+xml",
+            "mp3" => "audio/mpeg",
+            "wav" => "audio/wav",
+            "ogg" | "opus" => "audio/ogg",
+            "m4a" | "aac" => "audio/mp4",
+            "flac" => "audio/flac",
+            "mp4" | "m4v" => "video/mp4",
+            "webm" => "video/webm",
+            "mkv" => "video/x-matroska",
+            "mov" => "video/quicktime",
             "csv" => "text/csv",
             "txt" => "text/plain",
             "json" => "application/json",
@@ -844,7 +853,12 @@ pub fn view_saved(path: &std::path::Path) -> Result<(), String> {
             "(Ljava/lang/String;)V",
             &[JValue::Object(&action)],
         )?;
-        let mime = env.new_string("application/pdf")?;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("pdf");
+        let mime_str = mime_types(&[ext])
+            .into_iter()
+            .next()
+            .unwrap_or("application/pdf");
+        let mime = env.new_string(mime_str)?;
         env.call_method(
             &intent,
             "setDataAndType",
@@ -867,7 +881,12 @@ pub fn share_saved(path: &std::path::Path) -> Result<(), String> {
             "(Ljava/lang/String;)V",
             &[JValue::Object(&action)],
         )?;
-        let mime = env.new_string("application/pdf")?;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("pdf");
+        let mime_str = mime_types(&[ext])
+            .into_iter()
+            .next()
+            .unwrap_or("application/pdf");
+        let mime = env.new_string(mime_str)?;
         env.call_method(
             &intent,
             "setType",

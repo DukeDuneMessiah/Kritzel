@@ -691,9 +691,10 @@ impl Editor {
 
     // ------------------------------------------------------------ Holding and right-click
 
-    /// A pen sample: holding with the finger (resting hand) no longer counts.
+    /// A pen sample: holding with the finger (resting hand) or an ongoing multi-finger palm contact no longer counts.
     pub(super) fn note_pen_sample(&mut self, ui: &Ui) {
         self.pointer.pen_at = Some(ui.input(|i| i.time));
+        self.finger_track = None;
         if self
             .pointer
             .hold
@@ -704,10 +705,35 @@ impl Editor {
         }
     }
 
+    /// True if a pen sample or stylus hover occurred within `secs` seconds.
+    pub(super) fn palm_likely_within(&self, ui: &Ui, secs: f64) -> bool {
+        let now = ui.input(|i| i.time);
+        self.pointer.pen_at.is_some_and(|t| now - t < secs)
+    }
+
     /// Is the hand resting? Shortly after the pen, a finger touch is not a hold gesture.
     pub(super) fn palm_likely(&self, ui: &Ui) -> bool {
-        let now = ui.input(|i| i.time);
-        self.pointer.pen_at.is_some_and(|t| now - t < PALM_S)
+        self.palm_likely_within(ui, PALM_S)
+    }
+
+    /// True when a stylus contact is present in this frame's pen or Android touch events.
+    pub(super) fn stylus_touch_active(ui: &Ui, pen: &PenFrame) -> bool {
+        if pen.samples.iter().any(|s| s.src == Source::Stift) {
+            return true;
+        }
+        #[cfg(target_os = "android")]
+        {
+            if ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Touch { id, .. } if ((id.0 >> 32) & 3) != 0))
+            }) {
+                return true;
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = ui;
+        false
     }
 
     pub(super) fn begin_press_hold(
