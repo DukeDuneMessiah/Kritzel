@@ -204,6 +204,20 @@ pub(crate) fn core_mesh(geometry: kritzel_core::ink_geometry::Geometry, color: C
     mesh
 }
 
+/// Stroked shape polyline mesh with smooth round caps and round joins (matching freehand strokes and PDF `1 J 1 j`).
+pub(crate) fn polyline_mesh(points: &[Pos2], width: f32, color: Color32) -> Mesh {
+    let pts: Vec<[f32; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+    let half_width = (width / 2.0).max(0.35);
+    core_mesh(
+        kritzel_core::ink_geometry::stroke_polyline(
+            &pts,
+            half_width,
+            kritzel_core::ink_geometry::FEATHER,
+        ),
+        color,
+    )
+}
+
 /// Shared pressure curves in the Rust core.
 pub fn width_factor(pen: &str, pressure: f32) -> f32 {
     kritzel_core::ink_geometry::width_factor(pen, pressure)

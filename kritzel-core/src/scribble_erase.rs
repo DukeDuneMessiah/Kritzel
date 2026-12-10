@@ -12,19 +12,30 @@ use crate::{selection, stroke_tools};
 /// Minimum segment step (page points) when extracting heading directions so micro-jitter never
 /// looks like a reversal.
 const STEP_MIN: f64 = 4.0;
-/// Minimum sharp direction reversals (dot < -0.35, i.e. turn > ~110°) for a scratch-out gesture.
-/// Letters such as `z` (2) or `m`/`w` (2–3 soft turns) stay well below this threshold.
-const MIN_REVERSALS: usize = 4;
-/// Minimum ratio of total path length to bounding-box diagonal: a scratch-out doubles back over
-/// the same region, unlike normal cursive writing that progresses forward.
-const MIN_DENSITY_RATIO: f64 = 2.4;
+/// Default minimum sharp direction reversals (dot < -0.35, i.e. turn > ~110°) for a scratch-out gesture.
+/// Letters such as `z` (2) or `m`/`w` (2–3 soft turns) stay below this default threshold.
+pub const DEFAULT_TURNS: u8 = 4;
 /// Minimum bounding box span (page points) so tiny dots/ticks are ignored.
 const MIN_EXTENT: f64 = 12.0;
 
+/// Clamps the user-configured scribble reversal threshold to the supported range (`2..=5`).
+fn clamp_turns(turns: u8) -> u8 {
+    turns.clamp(2, 5)
+}
+
 /// Returns `true` if `points` (`[x, y, p, ...]`) has the tight back-and-forth zigzag geometry of a
-/// scratch-out gesture.
+/// scratch-out gesture at the default threshold ([`DEFAULT_TURNS`]).
 pub fn is_scribble(points: &[f64]) -> bool {
-    if points.len() < 18 {
+    is_scribble_with(points, DEFAULT_TURNS)
+}
+
+/// Returns `true` if `points` (`[x, y, p, ...]`) has the back-and-forth zigzag geometry of a
+/// scratch-out gesture with at least `min_turns` sharp direction reversals (`2..=5`).
+pub fn is_scribble_with(points: &[f64], min_turns: u8) -> bool {
+    let min_reversals = clamp_turns(min_turns) as usize;
+    // Lower turn counts also allow slightly looser density so a quick 2–3 pass scratch-out triggers reliably.
+    let min_density_ratio = 1.65 + (min_reversals - 2) as f64 * 0.375;
+    if points.len() < 3 * (min_reversals + 2) {
         return false;
     }
     let mut min_x = f64::INFINITY;
@@ -65,7 +76,7 @@ pub fn is_scribble(points: &[f64]) -> bool {
         }
     }
 
-    if !min_x.is_finite() || dirs.len() < MIN_REVERSALS + 1 {
+    if !min_x.is_finite() || dirs.len() < min_reversals + 1 {
         return false;
     }
     let w = max_x - min_x;
@@ -74,7 +85,7 @@ pub fn is_scribble(points: &[f64]) -> bool {
     if w.max(h) < MIN_EXTENT || diag < MIN_EXTENT {
         return false;
     }
-    if total_len < diag * MIN_DENSITY_RATIO {
+    if total_len < diag * min_density_ratio {
         return false;
     }
 
@@ -96,14 +107,26 @@ pub fn is_scribble(points: &[f64]) -> bool {
             }
         }
     }
-    reversals >= MIN_REVERSALS
+    reversals >= min_reversals
 }
 
-/// Finds indices of existing elements in `elements` that a scratch-out stroke `points` should erase.
+/// Finds indices of existing elements in `elements` that a scratch-out stroke `points` should erase
+/// at the default threshold ([`DEFAULT_TURNS`]).
+pub fn targets(points: &[f64], elements: &[Element], filter: EraseFilter) -> Vec<usize> {
+    targets_with(points, elements, filter, DEFAULT_TURNS)
+}
+
+/// Finds indices of existing elements in `elements` that a scratch-out stroke `points` should erase
+/// using the user-configured `min_turns` threshold (`2..=5`).
 /// Returns an empty vector if `points` is not a scribble or does not touch any erasable element
 /// (so scribbling on empty paper stays normal ink).
-pub fn targets(points: &[f64], elements: &[Element], filter: EraseFilter) -> Vec<usize> {
-    if !is_scribble(points) || elements.is_empty() {
+pub fn targets_with(
+    points: &[f64],
+    elements: &[Element],
+    filter: EraseFilter,
+    min_turns: u8,
+) -> Vec<usize> {
+    if !is_scribble_with(points, min_turns) || elements.is_empty() {
         return Vec::new();
     }
     let mut sb = Bounds {
@@ -281,5 +304,79 @@ mod tests {
                 .collect(),
         });
         assert!(targets(&scribble, &[locked], EraseFilter::default()).is_empty());
+    }
+
+    #[test]
+    fn configurable_turn_threshold_allows_earlier_or_stricter_triggering() {
+        // 3 passes => 2 sharp reversals: triggers at turns=2 ("Sehr früh"), not at default turns=4.
+        let quick = zigzag(100.0, 100.0, 60.0, 14.0, 3);
+        assert!(is_scribble_with(&quick, 2));
+        assert!(!is_scribble_with(&quick, 4));
+        // 4 passes => 3 sharp reversals: triggers at turns=3 ("Früh"), not at turns=4.
+        let medium = zigzag(100.0, 100.0, 60.0, 16.0, 4);
+        assert!(is_scribble_with(&medium, 3));
+        assert!(!is_scribble_with(&medium, 4));
+        // 5 passes => 4 sharp reversals: triggers at default turns=4, not at strict turns=5.
+        let normal = zigzag(100.0, 100.0, 60.0, 18.0, 5);
+        assert!(is_scribble_with(&normal, 4));
+        assert!(!is_scribble_with(&normal, 5));
+        let elements = vec![stroke_el("hit", 105.0, 108.0, 155.0, 108.0)];
+        assert_eq!(
+            targets_with(&quick, &elements, EraseFilter::default(), 2),
+            vec![0]
+        );
+        assert!(targets_with(&quick, &elements, EraseFilter::default(), 4).is_empty());
+    }
+
+    #[test]
+    fn scribble_sensitivity_defaults_and_round_trips() {
+        use crate::settings::Settings;
+
+        let existing: Settings = serde_json::from_str(r#"{"scribbleErase":true}"#).unwrap();
+        assert_eq!(existing.scribble_erase_turns, DEFAULT_TURNS);
+
+        let early: Settings = serde_json::from_str(r#"{"scribbleEraseTurns":2}"#).unwrap();
+        let saved = serde_json::to_string(&early).unwrap();
+        let reopened: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(reopened.scribble_erase_turns, 2);
+    }
+
+    #[test]
+    #[ignore = "writes the example notebook"]
+    fn example_notebook_scribble_erase() {
+        use crate::archive::KritzelFile;
+        use serde_json::{from_value, json};
+        use std::{fs, path::Path};
+
+        let meta = from_value(json!({
+            "id": "beispiel-kritzeln",
+            "title": "Beispiel: Durch Kritzeln radieren",
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut book = KritzelFile::new(meta);
+        let page = book.pages.get_mut("p1").unwrap();
+        page.elements.extend([
+            from_value(json!({
+                "t": "x", "id": "title", "text": "Durch Kritzeln radieren",
+                "x": 44, "y": 36, "size": 24, "c": -14540254
+            }))
+            .unwrap(),
+            from_value(json!({
+                "t": "x", "id": "instructions",
+                "text": "In den Einstellungen unter Schreiben und Radieren: „Kritzeln zum Radieren“ einschalten.\nMit „Sehr früh“ zweimal die Richtung wechseln und den Stift anheben.\nZum Vergleichen „Normal“ wählen und die zweite Linie durchkritzeln.",
+                "x": 44, "y": 84, "size": 12, "c": -14540254
+            }))
+            .unwrap(),
+            stroke_el("early", 65.0, 208.0, 225.0, 208.0),
+            stroke_el("normal", 65.0, 286.0, 225.0, 286.0),
+        ]);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/kritzeln");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Beispiel Durch Kritzeln radieren.kritzel"),
+            book.write().unwrap(),
+        )
+        .unwrap();
     }
 }

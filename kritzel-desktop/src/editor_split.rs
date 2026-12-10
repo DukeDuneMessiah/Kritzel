@@ -780,6 +780,7 @@ impl Split {
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
             ed.scribble_erase = primary.scribble_erase;
+            ed.scribble_erase_turns = primary.scribble_erase_turns;
             ed.math_mode = primary.math_mode;
             ed.schematic_mode = primary.schematic_mode;
             ed.study_preferences(primary.study.color, primary.study.style);

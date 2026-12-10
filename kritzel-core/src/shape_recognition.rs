@@ -172,7 +172,7 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
     }
     let xy: Vec<_> = points.iter().flatten().copied().collect();
     for factor in [0.07, 0.09, 0.11] {
-        let Some(vertices) = polygon(&points, &xy, factor * extent) else {
+        let Some(vertices) = polygon(&points, &xy, factor * extent, extent) else {
             continue;
         };
         let error: f64 = points
@@ -183,18 +183,15 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
                     .fold(f64::INFINITY, f64::min)
             })
             .sum();
-        if error / points.len() as f64 > 0.03 * extent {
+        if error / points.len() as f64 > 0.035 * extent {
             continue;
         }
-        let corners = [min, [max[0], min[1]], max, [min[0], max[1]]];
-        if vertices.len() == 4
-            && vertices
-                .iter()
-                .all(|&v| corners.iter().any(|&c| distance(v, c) < 0.14 * diag))
-        {
-            return Some(shape("RECT", [min, max]));
+        if !is_strictly_convex(&vertices, extent) {
+            continue;
         }
-        return Some(shape("POLY", vertices));
+        if let Some(found) = regularize_polygon(&vertices) {
+            return Some(found);
+        }
     }
     fit_ellipse(&points)
 }
@@ -318,12 +315,34 @@ fn angle(a: Point, b: Point, c: Point) -> f64 {
         .to_degrees()
 }
 
-fn polygon(points: &[Point], xy: &[f64], epsilon: f64) -> Option<Vec<Point>> {
-    let mut indices = simplify_indices(xy, epsilon).ok()?;
-    indices.pop();
+fn polygon(points: &[Point], xy: &[f64], epsilon: f64, extent: f64) -> Option<Vec<Point>> {
+    let indices = simplify_indices(xy, epsilon).ok()?;
     let mut v: Vec<_> = indices.into_iter().map(|i| points[i]).collect();
+    if v.len() < 3 {
+        return None;
+    }
+    // Only drop/merge the last vertex when the stroke actually closed near its start; on slightly-open
+    // rectangles or triangles, blindly popping the last point deletes a real corner.
+    if distance(v[0], *v.last()?) < 2.2 * epsilon {
+        if v.len() > 3 {
+            let last = v.pop()?;
+            v[0] = midpoint(v[0], last);
+        } else {
+            v.pop();
+        }
+    } else if v.len() >= 4 {
+        let n = v.len();
+        if let Some(corner) = close_missing_corner(v[1], v[0], v[n - 2], v[n - 1], epsilon, extent)
+        {
+            v[0] = corner;
+            v.pop();
+        }
+    }
     while v.len() >= 4 && angle(v[v.len() - 1], v[0], v[1]) > 150.0 {
         v.remove(0);
+    }
+    while v.len() >= 4 && angle(v[v.len() - 2], v[v.len() - 1], v[0]) > 150.0 {
+        v.pop();
     }
     while v.len() > 3 {
         let Some(i) = edges(&v).position(|(a, b)| distance(a, b) < 2.2 * epsilon) else {
@@ -342,6 +361,460 @@ fn polygon(points: &[Point], xy: &[f64], epsilon: f64) -> Option<Vec<Point>> {
         v.remove(i);
     }
     (3..=4).contains(&v.len()).then_some(v)
+}
+
+/// Extends the first edge (`prev_start -> start`) and last edge (`prev_end -> end`) to their intersection when
+/// a slightly-open polygon stopped just before closing its corner.
+fn close_missing_corner(
+    prev_start: Point,
+    start: Point,
+    prev_end: Point,
+    end: Point,
+    epsilon: f64,
+    extent: f64,
+) -> Option<Point> {
+    let l1 = distance(prev_start, start);
+    let l2 = distance(prev_end, end);
+    if l1 < 1e-3 || l2 < 1e-3 {
+        return None;
+    }
+    let d1 = [
+        (start[0] - prev_start[0]) / l1,
+        (start[1] - prev_start[1]) / l1,
+    ];
+    let d2 = [(end[0] - prev_end[0]) / l2, (end[1] - prev_end[1]) / l2];
+    let denom = d1[0] * d2[1] - d1[1] * d2[0];
+    if denom.abs() < 0.35 {
+        return None;
+    }
+    let r = [end[0] - start[0], end[1] - start[1]];
+    let t1 = (r[0] * d2[1] - r[1] * d2[0]) / denom;
+    let t2 = (r[0] * d1[1] - r[1] * d1[0]) / denom;
+    if t1 < -1.5 * epsilon || t2 < -1.5 * epsilon || t1 > 0.45 * extent || t2 > 0.45 * extent {
+        return None;
+    }
+    if t1 <= 0.0 && t2 <= 0.0 {
+        return None;
+    }
+    let corner = [start[0] + t1 * d1[0], start[1] + t1 * d1[1]];
+    let gap = distance(start, end);
+    let reach = gap * 1.15 + epsilon;
+    (distance(corner, start) <= reach && distance(corner, end) <= reach).then_some(corner)
+}
+
+fn vec_angle(u: Point, v: Point) -> f64 {
+    let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+    if lu < 1e-6 || lv < 1e-6 {
+        return 180.0;
+    }
+    ((u[0] * v[0] + u[1] * v[1]) / (lu * lv))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
+}
+
+fn snap_cardinal(v: Point, max_deg: f64) -> Point {
+    let len = v[0].hypot(v[1]);
+    if len < 1e-6 {
+        return v;
+    }
+    let limit = len * max_deg.to_radians().sin();
+    if v[1].abs() <= limit {
+        [v[0].signum() * len, 0.0]
+    } else if v[0].abs() <= limit {
+        [0.0, v[1].signum() * len]
+    } else {
+        v
+    }
+}
+
+fn is_strictly_convex(v: &[Point], extent: f64) -> bool {
+    let n = v.len();
+    if !(3..=4).contains(&n) {
+        return false;
+    }
+    let mut sign = 0.0_f64;
+    for i in 0..n {
+        let prev = v[(i + n - 1) % n];
+        let curr = v[i];
+        let next = v[(i + 1) % n];
+        if distance(curr, next) < 0.12 * extent {
+            return false;
+        }
+        if !(18.0..=158.0).contains(&angle(prev, curr, next)) {
+            return false;
+        }
+        let cross =
+            (curr[0] - prev[0]) * (next[1] - curr[1]) - (curr[1] - prev[1]) * (next[0] - curr[0]);
+        if cross.abs() < 1e-4 {
+            return false;
+        }
+        if sign == 0.0 {
+            sign = cross.signum();
+        } else if cross.signum() != sign {
+            return false;
+        }
+    }
+    true
+}
+
+fn regularize_polygon(v: &[Point]) -> Option<RecognizedShape> {
+    match *v {
+        [a, b, c] => Some(regularize_triangle([a, b, c])),
+        [a, b, c, d] => regularize_quad([a, b, c, d]),
+        _ => None,
+    }
+}
+
+/// Snaps hand-drawn triangles to clean symmetric (isosceles / equilateral) or right triangles,
+/// leveling near-horizontal/near-vertical bases.
+fn regularize_triangle(mut v: [Point; 3]) -> RecognizedShape {
+    let cardinal_limit = 14.0_f64.to_radians().sin();
+    let edge_cardinal = |a: Point, b: Point| -> Option<usize> {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len < 1e-6 {
+            return None;
+        }
+        if dy.abs() <= len * cardinal_limit {
+            Some(0) // horizontal
+        } else if dx.abs() <= len * cardinal_limit {
+            Some(1) // vertical
+        } else {
+            None
+        }
+    };
+    let cardinals = [
+        edge_cardinal(v[0], v[1]),
+        edge_cardinal(v[1], v[2]),
+        edge_cardinal(v[2], v[0]),
+    ];
+    // Two cardinal legs (one horizontal, one vertical): right triangle aligned to the axes.
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        if let (Some(ai), Some(aj)) = (cardinals[i], cardinals[j]) {
+            if ai != aj {
+                let corner = j;
+                let a_idx = i;
+                let b_idx = (j + 1) % 3;
+                let (h_idx, v_idx) = if ai == 0 {
+                    (a_idx, b_idx)
+                } else {
+                    (b_idx, a_idx)
+                };
+                let y = (v[corner][1] + v[h_idx][1]) / 2.0;
+                let x = (v[corner][0] + v[v_idx][0]) / 2.0;
+                v[corner] = [x, y];
+                v[h_idx][1] = y;
+                v[v_idx][0] = x;
+                let lh = (v[h_idx][0] - x).abs();
+                let lv = (v[v_idx][1] - y).abs();
+                if (lh - lv).abs() <= 0.10 * lh.max(lv) {
+                    let side = (lh + lv) / 2.0;
+                    v[h_idx][0] = x + side * (v[h_idx][0] - x).signum();
+                    v[v_idx][1] = y + side * (v[v_idx][1] - y).signum();
+                }
+                return shape("POLY", v);
+            }
+        }
+    }
+    // One cardinal base: level it, then center a nearly-centered apex (isosceles / equilateral)
+    // or snap a right-angle corner.
+    if let Some((base_edge, axis)) = cardinals
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c.map(|axis| (i, axis)))
+        .min_by(|&(i, _), &(j, _)| {
+            let tilt = |idx: usize| {
+                let (a, b) = (v[idx], v[(idx + 1) % 3]);
+                let (dx, dy) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+                dx.min(dy) / dx.hypot(dy).max(1e-6)
+            };
+            tilt(i).total_cmp(&tilt(j))
+        })
+    {
+        let i0 = base_edge;
+        let i1 = (base_edge + 1) % 3;
+        let apex_idx = (base_edge + 2) % 3;
+        if axis == 0 {
+            let y = (v[i0][1] + v[i1][1]) / 2.0;
+            v[i0][1] = y;
+            v[i1][1] = y;
+        } else {
+            let x = (v[i0][0] + v[i1][0]) / 2.0;
+            v[i0][0] = x;
+            v[i1][0] = x;
+        }
+        let (b0, b1, p) = (v[i0], v[i1], v[apex_idx]);
+        let base_len = distance(b0, b1);
+        if base_len > 1e-3 {
+            let mid = midpoint(b0, b1);
+            let u = [(b1[0] - b0[0]) / base_len, (b1[1] - b0[1]) / base_len];
+            let n = [-u[1], u[0]];
+            let rel = [p[0] - mid[0], p[1] - mid[1]];
+            let mut along = rel[0] * u[0] + rel[1] * u[1];
+            let mut height = rel[0] * n[0] + rel[1] * n[1];
+            if along.abs() <= 0.25 * base_len {
+                along = 0.0;
+                let eq_h = base_len * 3.0_f64.sqrt() / 2.0;
+                if (height.abs() - eq_h).abs() <= 0.12 * base_len {
+                    height = eq_h.copysign(height);
+                }
+            } else if (along.abs() - 0.5 * base_len).abs() <= 0.15 * base_len {
+                let corner_ang = if along < 0.0 {
+                    angle(b1, b0, p)
+                } else {
+                    angle(b0, b1, p)
+                };
+                if (corner_ang - 90.0).abs() <= 14.0 {
+                    along = (0.5 * base_len).copysign(along);
+                }
+            }
+            v[apex_idx] = [
+                mid[0] + along * u[0] + height * n[0],
+                mid[1] + along * u[1] + height * n[1],
+            ];
+        }
+        return shape("POLY", v);
+    }
+    // Deliberately rotated triangle: regularize equilateral, isosceles, or right triangles.
+    let sides = [
+        distance(v[1], v[2]),
+        distance(v[2], v[0]),
+        distance(v[0], v[1]),
+    ];
+    let max_s = sides.into_iter().fold(0.0_f64, f64::max);
+    let min_s = sides.into_iter().fold(f64::INFINITY, f64::min);
+    if max_s > 1e-3 && (max_s - min_s) <= 0.18 * max_s {
+        let g = [
+            (v[0][0] + v[1][0] + v[2][0]) / 3.0,
+            (v[0][1] + v[1][1] + v[2][1]) / 3.0,
+        ];
+        let r = (distance(g, v[0]) + distance(g, v[1]) + distance(g, v[2])) / 3.0;
+        let cross =
+            (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[1][1] - v[0][1]) * (v[2][0] - v[0][0]);
+        let step = (std::f64::consts::TAU / 3.0).copysign(cross);
+        let a0 = (v[0][1] - g[1]).atan2(v[0][0] - g[0]);
+        for (k, vertex) in v.iter_mut().enumerate() {
+            let (s, c) = (a0 + step * k as f64).sin_cos();
+            *vertex = [g[0] + r * c, g[1] + r * s];
+        }
+        return shape("POLY", v);
+    }
+    // Best isosceles symmetry axis (two sides within 20% of each other).
+    if let Some((apex_idx, _)) = (0..3)
+        .map(|i| {
+            let l1 = sides[(i + 1) % 3];
+            let l2 = sides[(i + 2) % 3];
+            (i, (l1 - l2).abs() / l1.max(l2).max(1e-6))
+        })
+        .filter(|&(_, diff)| diff <= 0.20)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+    {
+        let b0 = v[(apex_idx + 1) % 3];
+        let b1 = v[(apex_idx + 2) % 3];
+        let base_len = distance(b0, b1);
+        if base_len > 1e-3 {
+            let mid = midpoint(b0, b1);
+            let n = [-(b1[1] - b0[1]) / base_len, (b1[0] - b0[0]) / base_len];
+            let height = (v[apex_idx][0] - mid[0]) * n[0] + (v[apex_idx][1] - mid[1]) * n[1];
+            v[apex_idx] = [mid[0] + height * n[0], mid[1] + height * n[1]];
+        }
+    }
+    shape("POLY", v)
+}
+
+/// Classifies and regularizes a convex 4-gon into a known symmetric shape:
+/// rectangle/square (horizontal `RECT` or rotated `POLY`), symmetric parallelogram/rhombus/diamond,
+/// or symmetric isosceles trapezoid. Arbitrary crooked quadrilaterals return `None`.
+fn regularize_quad(v: [Point; 4]) -> Option<RecognizedShape> {
+    let e = [
+        [v[1][0] - v[0][0], v[1][1] - v[0][1]],
+        [v[2][0] - v[1][0], v[2][1] - v[1][1]],
+        [v[3][0] - v[2][0], v[3][1] - v[2][1]],
+        [v[0][0] - v[3][0], v[0][1] - v[3][1]],
+    ];
+    let l = e.map(|s| s[0].hypot(s[1]));
+    let ang = [
+        angle(v[3], v[0], v[1]),
+        angle(v[0], v[1], v[2]),
+        angle(v[1], v[2], v[3]),
+        angle(v[2], v[3], v[0]),
+    ];
+    let center = [
+        (v[0][0] + v[1][0] + v[2][0] + v[3][0]) / 4.0,
+        (v[0][1] + v[1][1] + v[2][1] + v[3][1]) / 4.0,
+    ];
+    let u = [(e[0][0] - e[2][0]) / 2.0, (e[0][1] - e[2][1]) / 2.0];
+    let w = [(e[1][0] - e[3][0]) / 2.0, (e[1][1] - e[3][1]) / 2.0];
+    let opp_02 = vec_angle(e[0], [-e[2][0], -e[2][1]]);
+    let opp_13 = vec_angle(e[1], [-e[3][0], -e[3][1]]);
+    let ratio_02 = l[0].min(l[2]) / l[0].max(l[2]).max(1e-6);
+    let ratio_13 = l[1].min(l[3]) / l[1].max(l[3]).max(1e-6);
+    let theta = vec_angle(u, w);
+
+    // 1. Rectangle or square (axis-aligned RECT when close to horizontal/vertical, else exact rotated POLY).
+    if (theta - 90.0).abs() <= 16.0
+        && ang.iter().all(|&a| (a - 90.0).abs() <= 24.0)
+        && ratio_02 >= 0.70
+        && ratio_13 >= 0.70
+    {
+        let u_ang = u[1].atan2(u[0]);
+        let cardinal = (u_ang / std::f64::consts::FRAC_PI_2).round() * std::f64::consts::FRAC_PI_2;
+        if (u_ang - cardinal).abs() <= 16.0_f64.to_radians() {
+            let (lu, lw) = (u[0].hypot(u[1]), w[0].hypot(w[1]));
+            let (half_w, half_h) = if u[0].abs() >= u[1].abs() {
+                (lu / 2.0, lw / 2.0)
+            } else {
+                (lw / 2.0, lu / 2.0)
+            };
+            return Some(shape(
+                "RECT",
+                [
+                    [center[0] - half_w, center[1] - half_h],
+                    [center[0] + half_w, center[1] + half_h],
+                ],
+            ));
+        }
+        // Rotated rectangle / 45° diamond: snap near-45° tilts and make sides strictly perpendicular.
+        let diag = (u_ang / std::f64::consts::FRAC_PI_4).round() * std::f64::consts::FRAC_PI_4;
+        let snapped = if (u_ang - diag).abs() <= 10.0_f64.to_radians() {
+            diag
+        } else {
+            u_ang
+        };
+        let (s, c) = snapped.sin_cos();
+        let u_dir = [c, s];
+        let perp_sign = if -s * w[0] + c * w[1] >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let w_dir = [-s * perp_sign, c * perp_sign];
+        let (mut lu, mut lw) = (u[0].hypot(u[1]), w[0].hypot(w[1]));
+        if (lu - lw).abs() <= 0.12 * lu.max(lw) {
+            let avg = (lu + lw) / 2.0;
+            lu = avg;
+            lw = avg;
+        }
+        let uh = [u_dir[0] * lu / 2.0, u_dir[1] * lu / 2.0];
+        let wh = [w_dir[0] * lw / 2.0, w_dir[1] * lw / 2.0];
+        return Some(shape(
+            "POLY",
+            [
+                [center[0] - uh[0] - wh[0], center[1] - uh[1] - wh[1]],
+                [center[0] + uh[0] - wh[0], center[1] + uh[1] - wh[1]],
+                [center[0] + uh[0] + wh[0], center[1] + uh[1] + wh[1]],
+                [center[0] - uh[0] + wh[0], center[1] - uh[1] + wh[1]],
+            ],
+        ));
+    }
+
+    // 2. Symmetric parallelogram, rhombus, or axis-aligned diamond.
+    if opp_02 <= 25.0 && opp_13 <= 25.0 && ratio_02 >= 0.65 && ratio_13 >= 0.65 {
+        let (lu, lw) = (u[0].hypot(u[1]), w[0].hypot(w[1]));
+        let d1 = [u[0] + w[0], u[1] + w[1]];
+        let d2 = [u[0] - w[0], u[1] - w[1]];
+        let d1_s = snap_cardinal(d1, 14.0);
+        let d2_s = snap_cardinal(d2, 14.0);
+        let d1_cardinal = d1_s[0] == 0.0 || d1_s[1] == 0.0;
+        let d2_cardinal = d2_s[0] == 0.0 || d2_s[1] == 0.0;
+        let diag_perp = (d1_s[0] == 0.0) != (d2_s[0] == 0.0);
+        if (lu - lw).abs() <= 0.16 * lu.max(lw) && d1_cardinal && d2_cardinal && diag_perp {
+            let u_d = [(d1_s[0] + d2_s[0]) / 2.0, (d1_s[1] + d2_s[1]) / 2.0];
+            let w_d = [(d1_s[0] - d2_s[0]) / 2.0, (d1_s[1] - d2_s[1]) / 2.0];
+            return Some(shape(
+                "POLY",
+                [
+                    [
+                        center[0] - u_d[0] / 2.0 - w_d[0] / 2.0,
+                        center[1] - u_d[1] / 2.0 - w_d[1] / 2.0,
+                    ],
+                    [
+                        center[0] + u_d[0] / 2.0 - w_d[0] / 2.0,
+                        center[1] + u_d[1] / 2.0 - w_d[1] / 2.0,
+                    ],
+                    [
+                        center[0] + u_d[0] / 2.0 + w_d[0] / 2.0,
+                        center[1] + u_d[1] / 2.0 + w_d[1] / 2.0,
+                    ],
+                    [
+                        center[0] - u_d[0] / 2.0 + w_d[0] / 2.0,
+                        center[1] - u_d[1] / 2.0 + w_d[1] / 2.0,
+                    ],
+                ],
+            ));
+        }
+        let mut us = snap_cardinal(u, 15.0);
+        let mut ws = snap_cardinal(w, 15.0);
+        if !(20.0..=160.0).contains(&vec_angle(us, ws)) {
+            return None;
+        }
+        let (lus, lws) = (us[0].hypot(us[1]), ws[0].hypot(ws[1]));
+        if (lus - lws).abs() <= 0.10 * lus.max(lws) && lus > 1e-6 && lws > 1e-6 {
+            let avg = (lus + lws) / 2.0;
+            us = [us[0] / lus * avg, us[1] / lus * avg];
+            ws = [ws[0] / lws * avg, ws[1] / lws * avg];
+        }
+        let uh = [us[0] / 2.0, us[1] / 2.0];
+        let wh = [ws[0] / 2.0, ws[1] / 2.0];
+        return Some(shape(
+            "POLY",
+            [
+                [center[0] - uh[0] - wh[0], center[1] - uh[1] - wh[1]],
+                [center[0] + uh[0] - wh[0], center[1] + uh[1] - wh[1]],
+                [center[0] + uh[0] + wh[0], center[1] + uh[1] + wh[1]],
+                [center[0] - uh[0] + wh[0], center[1] - uh[1] + wh[1]],
+            ],
+        ));
+    }
+
+    // 3. Symmetric (isosceles) trapezoid: one pair of parallel bases, two equal symmetric slanted legs.
+    for (a, b, leg1, leg2) in [(0usize, 2usize, 1usize, 3usize), (1, 3, 2, 0)] {
+        let base_diff = vec_angle(e[a], [-e[b][0], -e[b][1]]);
+        let leg_diff = vec_angle(e[leg1], [-e[leg2][0], -e[leg2][1]]);
+        let leg_ratio = l[leg1].min(l[leg2]) / l[leg1].max(l[leg2]).max(1e-6);
+        if base_diff > 18.0 || leg_diff <= 25.0 || leg_ratio < 0.72 {
+            continue;
+        }
+        let (long_edge, short_edge) = if l[a] >= l[b] { (a, b) } else { (b, a) };
+        let base_ang1 = ang[long_edge];
+        let base_ang2 = ang[(long_edge + 1) % 4];
+        if (base_ang1 - base_ang2).abs() > 20.0 || base_ang1 >= 86.0 || base_ang2 >= 86.0 {
+            continue;
+        }
+        let raw_dir = [
+            e[long_edge][0] - e[short_edge][0],
+            e[long_edge][1] - e[short_edge][1],
+        ];
+        let snapped = snap_cardinal(raw_dir, 15.0);
+        let slen = snapped[0].hypot(snapped[1]);
+        if slen < 1e-6 {
+            continue;
+        }
+        let dir = [snapped[0] / slen, snapped[1] / slen];
+        let mid_long = midpoint(v[long_edge], v[(long_edge + 1) % 4]);
+        let mid_short = midpoint(v[short_edge], v[(short_edge + 1) % 4]);
+        let mut n = [-dir[1], dir[0]];
+        let mut h = (mid_short[0] - mid_long[0]) * n[0] + (mid_short[1] - mid_long[1]) * n[1];
+        if h < 0.0 {
+            n = [-n[0], -n[1]];
+            h = -h;
+        }
+        let cm = midpoint(mid_long, mid_short);
+        let hl = l[long_edge] / 2.0;
+        let hs = l[short_edge] / 2.0;
+        let c_long = [cm[0] - n[0] * h / 2.0, cm[1] - n[1] * h / 2.0];
+        let c_short = [cm[0] + n[0] * h / 2.0, cm[1] + n[1] * h / 2.0];
+        let mut out = [[0.0; 2]; 4];
+        out[long_edge] = [c_long[0] - dir[0] * hl, c_long[1] - dir[1] * hl];
+        out[(long_edge + 1) % 4] = [c_long[0] + dir[0] * hl, c_long[1] + dir[1] * hl];
+        out[short_edge] = [c_short[0] + dir[0] * hs, c_short[1] + dir[1] * hs];
+        out[(short_edge + 1) % 4] = [c_short[0] - dir[0] * hs, c_short[1] - dir[1] * hs];
+        return Some(shape("POLY", out));
+    }
+
+    None
 }
 
 fn midpoint(a: Point, b: Point) -> Point {
@@ -464,4 +937,212 @@ pub fn recognize_polyline(input: &[f64]) -> Option<Vec<RecognizedShape>> {
         }
     }
     Some(v.windows(2).map(|p| shape("LINE", [p[0], p[1]])).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ink(vertices: &[Point]) -> Vec<f64> {
+        let mut points = Vec::new();
+        for seg in vertices.windows(2) {
+            for j in 0..10 {
+                let t = j as f64 / 10.0;
+                points.extend([
+                    seg[0][0] + (seg[1][0] - seg[0][0]) * t,
+                    seg[0][1] + (seg[1][1] - seg[0][1]) * t,
+                    0.5,
+                ]);
+            }
+        }
+        let [x, y] = *vertices.last().unwrap();
+        points.extend([x, y, 0.5]);
+        points
+    }
+
+    fn pairs(p: &[f64]) -> Vec<Point> {
+        p.as_chunks::<2>().0.to_vec()
+    }
+
+    #[test]
+    fn hand_drawn_parallelogram_becomes_symmetric_with_parallel_level_edges() {
+        // Imperfect hand-drawn parallelogram: slightly tilted top/bottom, unequal top/bottom length,
+        // slightly different side slants.
+        let stroke = ink(&[
+            [265., 505.],
+            [200., 660.],
+            [410., 665.],
+            [500., 520.],
+            [268., 506.],
+        ]);
+        let found = recognize_shape(&stroke).expect("parallelogram recognized");
+        assert_eq!(found.kind, "POLY");
+        let v = pairs(&found.points);
+        assert_eq!(v.len(), 4);
+        let e = [
+            [v[1][0] - v[0][0], v[1][1] - v[0][1]],
+            [v[2][0] - v[1][0], v[2][1] - v[1][1]],
+            [v[3][0] - v[2][0], v[3][1] - v[2][1]],
+            [v[0][0] - v[3][0], v[0][1] - v[3][1]],
+        ];
+        // Opposite edges are exact negatives of each other (parallel and equal length).
+        assert!((e[0][0] + e[2][0]).abs() < 1e-6 && (e[0][1] + e[2][1]).abs() < 1e-6);
+        assert!((e[1][0] + e[3][0]).abs() < 1e-6 && (e[1][1] + e[3][1]).abs() < 1e-6);
+        // Horizontal top & bottom edges snapped level.
+        assert!(e[1][1].abs() < 1e-6 && e[3][1].abs() < 1e-6, "level: {e:?}");
+        // Still slanted (not forced into a rectangle).
+        assert!(e[0][0].abs() > 40.0, "slanted: {e:?}");
+    }
+
+    #[test]
+    fn slightly_open_and_tilted_rectangles_become_clean_horizontal_rects() {
+        // Started ~30% down the left side and ended at/near top-left (leaving a gap on the left side).
+        for stroke in [
+            ink(&[[0., 32.], [0., 100.], [100., 100.], [100., 0.], [0., 0.]]),
+            ink(&[[0., 30.], [0., 100.], [100., 100.], [100., 0.], [14., 0.]]),
+            ink(&[[0., 28.], [0., 100.], [100., 100.], [100., 0.], [-5., 1.]]),
+            // Slightly slanted top edge and slightly off-vertical sides.
+            ink(&[[2., 12.], [0., 100.], [100., 99.], [98., 0.], [2., 12.]]),
+        ] {
+            let found = recognize_shape(&stroke).expect("rectangle recognized");
+            assert_eq!(found.kind, "RECT", "got {:?}", found);
+            assert_eq!(found.points.len(), 4);
+            let w = (found.points[2] - found.points[0]).abs();
+            let h = (found.points[3] - found.points[1]).abs();
+            assert!(
+                (85.0..=115.0).contains(&w) && (85.0..=115.0).contains(&h),
+                "{found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hand_drawn_triangles_become_symmetric_with_level_base_and_right_triangles_stay_right() {
+        // Two imperfect upward triangles (slanted base, off-center apex).
+        for verts in [
+            vec![[0., 104.], [62., 0.], [110., 98.], [2., 104.]],
+            vec![[10., 100.], [52., 20.], [110., 103.], [11., 100.]],
+        ] {
+            let found = recognize_shape(&ink(&verts)).expect("triangle recognized");
+            assert_eq!(found.kind, "POLY");
+            let v = pairs(&found.points);
+            assert_eq!(v.len(), 3);
+            // Identify the two base vertices (largest y) and apex (smallest y).
+            let mut sorted = v.clone();
+            sorted.sort_by(|a, b| a[1].total_cmp(&b[1]));
+            let (apex, b0, b1) = (sorted[0], sorted[1], sorted[2]);
+            assert!((b0[1] - b1[1]).abs() < 1e-6, "level base: {v:?}");
+            let mid_x = (b0[0] + b1[0]) / 2.0;
+            assert!((apex[0] - mid_x).abs() < 1e-6, "centered apex: {v:?}");
+            assert!(
+                (distance(apex, b0) - distance(apex, b1)).abs() < 1e-6,
+                "symmetric legs: {v:?}"
+            );
+        }
+        // Tall narrow symmetric triangle keeps its tall aspect ratio (not squashed to equilateral).
+        let tall =
+            recognize_shape(&ink(&[[0., 160.], [34., 0.], [60., 158.], [0., 160.]])).unwrap();
+        let tv = pairs(&tall.points);
+        let mut sorted = tv.clone();
+        sorted.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        assert!((sorted[1][1] - sorted[0][1]) > 140.0, "kept tall: {tv:?}");
+
+        // Right triangle with nearly horizontal & vertical legs snaps to exact 90°, not isosceles.
+        let right = recognize_shape(&ink(&[[0., 0.], [3., 90.], [120., 88.], [0., 0.]])).unwrap();
+        let rv = pairs(&right.points);
+        let angles = [
+            angle(rv[2], rv[0], rv[1]),
+            angle(rv[0], rv[1], rv[2]),
+            angle(rv[1], rv[2], rv[0]),
+        ];
+        assert!(
+            angles.iter().any(|&a| (a - 90.0).abs() < 1e-6),
+            "exact right angle: {angles:?}"
+        );
+    }
+
+    #[test]
+    fn open_angles_concave_and_irregular_quads_are_not_recognized() {
+        // Open acute angle (sharp and slightly hand-rounded corner).
+        assert!(recognize_shape(&ink(&[[80., 0.], [0., 90.], [130., 90.]])).is_none());
+        assert!(recognize_shape(&ink(&[
+            [80., 0.],
+            [12., 76.],
+            [4., 87.],
+            [18., 90.],
+            [130., 90.]
+        ]))
+        .is_none());
+        // Open L, V, U shapes.
+        assert!(recognize_shape(&ink(&[[0., 0.], [0., 100.], [100., 100.]])).is_none());
+        assert!(recognize_shape(&ink(&[[0., 0.], [50., 100.], [100., 0.]])).is_none());
+        assert!(recognize_shape(&ink(&[[0., 0.], [0., 100.], [100., 100.], [100., 0.]])).is_none());
+        // Concave boomerang (closed 4-gon with reflex corner).
+        assert!(recognize_shape(&ink(&[
+            [0., 100.],
+            [50., 0.],
+            [100., 100.],
+            [50., 65.],
+            [0., 100.]
+        ]))
+        .is_none());
+        // Irregular crooked closed quadrilateral (neither rect, parallelogram, nor symmetric trapezoid).
+        assert!(recognize_shape(&ink(&[
+            [0., 0.],
+            [130., 22.],
+            [82., 115.],
+            [12., 52.],
+            [0., 0.]
+        ]))
+        .is_none());
+    }
+
+    #[test]
+    fn symmetric_trapezoid_and_diamond_are_regularized_and_ellipses_still_match() {
+        // Symmetric trapezoid (horizontal top & bottom, shorter top).
+        let trap = recognize_shape(&ink(&[
+            [25., 0.],
+            [0., 90.],
+            [120., 92.],
+            [92., 3.],
+            [25., 0.],
+        ]))
+        .expect("trapezoid");
+        assert_eq!(trap.kind, "POLY");
+        let tv = pairs(&trap.points);
+        let mut sorted = tv.clone();
+        sorted.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        assert!((sorted[0][1] - sorted[1][1]).abs() < 1e-6, "level top");
+        assert!((sorted[2][1] - sorted[3][1]).abs() < 1e-6, "level bottom");
+        assert!(
+            ((sorted[0][0] + sorted[1][0]) - (sorted[2][0] + sorted[3][0])).abs() < 1e-6,
+            "symmetric centers"
+        );
+
+        // Axis-aligned diamond.
+        let diamond = recognize_shape(&ink(&[
+            [52., 0.],
+            [102., 62.],
+            [49., 120.],
+            [0., 58.],
+            [52., 0.],
+        ]))
+        .expect("diamond");
+        assert_eq!(diamond.kind, "POLY");
+        let dv = pairs(&diamond.points);
+        let side0 = distance(dv[0], dv[1]);
+        assert!(
+            (0..4).all(|i| (distance(dv[i], dv[(i + 1) % 4]) - side0).abs() < 1e-6),
+            "equal diamond sides: {dv:?}"
+        );
+
+        // Hand-drawn oval stays ELLIPSE.
+        let oval: Vec<_> = (0..=80)
+            .flat_map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 80.0;
+                [100.0 + 42.0 * a.cos(), 100.0 + 58.0 * a.sin(), 0.5]
+            })
+            .collect();
+        assert_eq!(recognize_shape(&oval).unwrap().kind, "ELLIPSE");
+    }
 }

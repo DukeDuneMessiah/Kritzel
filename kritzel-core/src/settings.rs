@@ -96,6 +96,9 @@ pub struct Settings {
     /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
     #[serde(rename = "scribbleErase")]
     pub scribble_erase: bool,
+    /// Minimum direction reversals (2..=5, default 4) before scribble-to-erase triggers.
+    #[serde(rename = "scribbleEraseTurns")]
+    pub scribble_erase_turns: u8,
     /// Math mode: adjust fraction bars, roots and underlines after the stroke (extra field of the shared UI;
     /// the legacy Android app does not know it and keeps it as an unknown field).
     #[serde(rename = "mathMode")]
@@ -470,6 +473,7 @@ impl Default for Settings {
             lasso_mode: "half".into(),
             shape_recognition: true,
             scribble_erase: true,
+            scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
             schematic_mode: false,
             side_button_eraser: true,

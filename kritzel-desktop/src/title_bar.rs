@@ -354,8 +354,9 @@ fn pending_resize_id() -> egui::Id {
     egui::Id::unique("title_bar_resize_pending")
 }
 
-/// Computes the resize edge under the mouse/touch pointer, or `None` when resizing is disabled or inside the window.
-fn edge_direction(ctx: &egui::Context, stylus_near: bool) -> Option<egui::ResizeDirection> {
+/// Computes the resize edge under the mouse/touch/stylus pointer, or `None` when maximized, fullscreen,
+/// actively writing a stroke on the canvas, or inside the window.
+fn edge_direction(ctx: &egui::Context, writing: bool) -> Option<egui::ResizeDirection> {
     if cfg!(windows) {
         return None;
     }
@@ -367,21 +368,22 @@ fn edge_direction(ctx: &egui::Context, stylus_near: bool) -> Option<egui::Resize
             i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()),
         )
     });
-    if maximized || fullscreen || stylus_near {
+    if maximized || fullscreen || writing {
         return None;
     }
     edge_at(screen, pos?)
 }
 
 /// Checks window resize edges at the start of the frame (before title bar buttons, drag area and editor canvas)
-/// so clicking a window edge or corner starts `BeginResize` instead of triggering Close, `StartDrag`, or drawing.
-/// Returns `true` while the pointer is on a resize edge or a pending resize press is active.
-pub fn begin_resize_edges(ctx: &egui::Context, stylus_near: bool) -> bool {
+/// so pressing a window edge or corner (with mouse, touch, or stylus) starts `BeginResize` instead of triggering
+/// Close, `StartDrag`, or drawing. Ignored while actively writing a stroke (`writing == true`) so strokes near the
+/// edge never resize the window.
+pub fn begin_resize_edges(ctx: &egui::Context, writing: bool) -> bool {
     if cfg!(windows) {
         clear_resize_edges();
         return false;
     }
-    let dir = edge_direction(ctx, stylus_near);
+    let dir = edge_direction(ctx, writing);
     let (primary_pressed, primary_down, focused) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
@@ -393,7 +395,7 @@ pub fn begin_resize_edges(ctx: &egui::Context, stylus_near: bool) -> bool {
     let mut pending: Option<(egui::ResizeDirection, bool)> =
         ctx.data(|d| d.get_temp(pending_id)).unwrap_or(None);
 
-    if stylus_near || !primary_down {
+    if writing || !primary_down {
         pending = None;
     }
     if primary_pressed {
@@ -419,8 +421,8 @@ pub fn begin_resize_edges(ctx: &egui::Context, stylus_near: bool) -> bool {
     active
 }
 
-/// Applies the resize cursor icon at the end of the frame so widgets below cannot overwrite it.
-pub fn paint_resize_cursor(ctx: &egui::Context, stylus_near: bool) {
+/// Applies the resize cursor icon at the end of the frame (after pen cursor hiding) so nothing overwrites it.
+pub fn paint_resize_cursor(ctx: &egui::Context, writing: bool) {
     if cfg!(windows) {
         return;
     }
@@ -428,7 +430,7 @@ pub fn paint_resize_cursor(ctx: &egui::Context, stylus_near: bool) {
         .data(|d| d.get_temp::<Option<(egui::ResizeDirection, bool)>>(pending_resize_id()))
         .flatten()
         .map(|(d, _)| d);
-    if let Some(direction) = edge_direction(ctx, stylus_near).or(pending_dir) {
+    if let Some(direction) = edge_direction(ctx, writing).or(pending_dir) {
         ctx.set_cursor_icon(cursor(direction));
     }
 }
@@ -799,7 +801,8 @@ mod tests {
 
         let run = |pen_input: &mut crate::pen::PenInput,
                    events: Vec<egui::Event>,
-                   focused: bool|
+                   focused: bool,
+                   writing: bool|
          -> (Vec<ViewportCommand>, egui::CursorIcon, bool, bool) {
             let mut pen_near = false;
             let mut stylus_near = false;
@@ -814,12 +817,12 @@ mod tests {
                     let frame = pen_input.poll(ui.ctx());
                     pen_near = frame.near;
                     stylus_near = pen_input.stylus_near();
-                    let _ = begin_resize_edges(ui.ctx(), stylus_near);
+                    let _ = begin_resize_edges(ui.ctx(), writing);
                     begin_frame();
                     let _ = plain_bar(ui, &Theme::LIGHT, 40.0, true, |_, inner| {
                         add_caption_rect(inner);
                     });
-                    paint_resize_cursor(ui.ctx(), stylus_near);
+                    paint_resize_cursor(ui.ctx(), writing);
                 },
             );
             out.textures_delta.clear();
@@ -831,7 +834,7 @@ mod tests {
             (cmds, out.platform_output.cursor_icon, pen_near, stylus_near)
         };
 
-        run(&mut pen_input, vec![], true);
+        run(&mut pen_input, vec![], true, false);
 
         // 1. Right edge press: PenFrame::near becomes true on mouse_down, yet BeginResize(East) must fire.
         let right_edge = pos2(998.0, 350.0);
@@ -847,6 +850,7 @@ mod tests {
                 },
             ],
             true,
+            false,
         );
         assert!(pen_near, "mouse_down marks PenFrame::near as true");
         assert!(!stylus_near, "mouse_down must not mark stylus_near as true");
@@ -865,6 +869,7 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
             true,
+            false,
         );
 
         // 2. Top-right corner press & release: must emit BeginResize(NorthEast), NEVER Close or StartDrag.
@@ -881,6 +886,7 @@ mod tests {
                 },
             ],
             true,
+            false,
         );
         assert_eq!(icon, egui::CursorIcon::ResizeNorthEast);
         let (rel_cmds, _, _, _) = run(
@@ -892,6 +898,7 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
             true,
+            false,
         );
         cmds.extend(rel_cmds);
         assert!(
@@ -920,11 +927,13 @@ mod tests {
                 },
             ],
             false,
+            false,
         );
         let (retry_cmds, _, _, _) = run(
             &mut pen_input,
             vec![egui::Event::PointerMoved(pos2(500.0, 699.0))],
             true,
+            false,
         );
         assert!(
             retry_cmds
@@ -941,11 +950,13 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
             true,
+            false,
         );
 
-        // 4. Real stylus near the edge never starts a window resize.
+        // 4. Stylus pressing an edge while NOT writing starts BeginResize(East),
+        //    whereas actively writing mid-stroke (`writing = true`) never triggers a resize.
         pen_input.inject(vec![], true);
-        let (stylus_cmds, _, _, stylus_near) = run(
+        let (stylus_cmds, stylus_icon, _, stylus_near) = run(
             &mut pen_input,
             vec![
                 egui::Event::PointerMoved(right_edge),
@@ -957,13 +968,46 @@ mod tests {
                 },
             ],
             true,
+            false,
         );
         assert!(stylus_near);
+        assert_eq!(stylus_icon, egui::CursorIcon::ResizeEast);
         assert!(
-            !stylus_cmds
+            stylus_cmds
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::BeginResize(D::East))),
+            "stylus press on edge when not writing must emit BeginResize(East), got {stylus_cmds:?}"
+        );
+        run(
+            &mut pen_input,
+            vec![egui::Event::PointerButton {
+                pos: right_edge,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            true,
+            false,
+        );
+        let (writing_cmds, _, _, _) = run(
+            &mut pen_input,
+            vec![
+                egui::Event::PointerMoved(right_edge),
+                egui::Event::PointerButton {
+                    pos: right_edge,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+            true,
+        );
+        assert!(
+            !writing_cmds
                 .iter()
                 .any(|c| matches!(c, ViewportCommand::BeginResize(_))),
-            "real stylus near edge must not emit BeginResize, got {stylus_cmds:?}"
+            "actively writing near edge must not emit BeginResize, got {writing_cmds:?}"
         );
     }
 }

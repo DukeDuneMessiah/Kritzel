@@ -20,7 +20,7 @@ const EXPOSE_REFRESH: web_time::Duration = web_time::Duration::from_millis(250);
 /// Dropping it instead makes the first acquire after the resize wait for the DX12 frame latency timeout (1 s, see
 /// `SurfaceWorker::pause`). It shows the window as last drawn (`retained`) at the old size, so nothing flashes; only
 /// without a matching retained image it is cleared to the background colour.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(windows)]
 fn present_parked(
     render_state: &RenderState,
     retained: &crate::retained::RetainedImage,
@@ -711,17 +711,32 @@ impl Painter {
                 Some(surface_worker::Paused::Busy) => false,
                 Some(surface_worker::Paused::Idle(parked)) => {
                     if let Some(frame) = parked {
+                        // On Windows/DX12 dropping a parked image triggers a 1 s frame-latency
+                        // timeout; on Vulkan/Wayland/Metal dropping it is instant, whereas
+                        // presenting a stale/cleared image right before resize flashes black.
+                        #[cfg(windows)]
                         present_parked(render_state, &surface_state.retained, frame, clear_color);
+                        #[cfg(not(windows))]
+                        drop(frame);
                     }
                     true
                 }
             };
         #[cfg(target_arch = "wasm32")]
         let may_configure = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut reconfigured_direct = false;
         if surface_state.needs_reconfigure && may_configure {
             Self::configure_surface(surface_state, render_state, &self.config.surface);
             surface_state.needs_reconfigure = false;
             crate::retained::invalidate(None);
+            // On non-Windows (Wayland/KWin) the compositor expects a buffer at the new size
+            // in this very pass after configure; acquire and present synchronously while the
+            // worker stays paused so live resizing never skips a frame or flashes black.
+            #[cfg(all(not(target_arch = "wasm32"), not(windows)))]
+            {
+                reconfigured_direct = true;
+            }
         }
         if !textures_delta.set.is_empty() {
             crate::retained::invalidate(None);
@@ -751,11 +766,16 @@ impl Painter {
                     clear_color,
                 )
             });
+        #[cfg(not(target_arch = "wasm32"))]
+        let forced_reconfigure = reconfigured_direct;
+        #[cfg(target_arch = "wasm32")]
+        let forced_reconfigure = false;
         // Reconfiguring, new textures and captures always need an image. So does an earlier pass that got none.
         surface_state.unshown |= viewport_id != ViewportId::ROOT
             || capture
             || !textures_delta.set.is_empty()
             || surface_state.needs_reconfigure
+            || forced_reconfigure
             || self
                 .config
                 .native_surface
@@ -783,20 +803,26 @@ impl Painter {
             None
         } else {
             #[cfg(not(target_arch = "wasm32"))]
-            let worker_frame = surface_state
-                .worker
-                .as_ref()
-                .map(|worker| worker.take_or_request());
+            let worker_frame = if reconfigured_direct {
+                None
+            } else {
+                surface_state
+                    .worker
+                    .as_ref()
+                    .map(|worker| worker.take_or_request())
+            };
             #[cfg(target_arch = "wasm32")]
             let worker_frame: Option<Result<Option<wgpu::CurrentSurfaceTexture>, ()>> = None;
             match worker_frame {
                 Some(Ok(frame)) => frame,
                 _ => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    {
+                    if !reconfigured_direct {
                         surface_state.worker = None;
+                        // The worker may have taken a finished image down with it.
+                        crate::retained::invalidate(None);
                     }
-                    // The worker may have taken a finished image down with it.
+                    #[cfg(target_arch = "wasm32")]
                     crate::retained::invalidate(None);
                     let start = web_time::Instant::now();
                     let frame = surface_state.surface.get_current_texture();
@@ -1075,7 +1101,9 @@ impl Painter {
             surface_state.last_present = Some(web_time::Instant::now());
 
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(worker) = &surface_state.worker {
+            if !reconfigured_direct
+                && let Some(worker) = &surface_state.worker
+            {
                 // The UI can update this texture only after taking a surface image from the
                 // worker. That excludes replay until the next UI image is submitted.
                 let base = if cfg!(target_os = "linux")

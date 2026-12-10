@@ -553,6 +553,7 @@ pub struct Editor {
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
+    pub scribble_erase_turns: u8,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
     pub math_mode: bool,
     /// Strokes from a connection become wires; wires follow moved components.
@@ -1101,6 +1102,7 @@ impl Editor {
             hold_adjustment: None,
             shape_recognition: true,
             scribble_erase: true,
+            scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
             schematic_mode: false,
             move_locked_axis: None,

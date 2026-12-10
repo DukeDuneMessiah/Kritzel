@@ -487,7 +487,8 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
         })
         .collect();
     let total = widths.iter().sum::<f32>() + 2. * (options.len() as f32 + 1.);
-    let (outer, base) = ui.allocate_exact_size(vec2(total, 32.), egui::Sense::hover());
+    let height = ui.spacing().interact_size.y.max(32.);
+    let (outer, base) = ui.allocate_exact_size(vec2(total, height), egui::Sense::hover());
     ui.painter().rect_filled(outer, 9., th.hover());
     let mut x = outer.left() + 2.;
     let mut changed = false;
@@ -1822,6 +1823,26 @@ fn render_section(
                         "Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).",
                     ),
                 );
+                if s.scribble_erase {
+                    c.row(
+                        "Auslösen beim Kritzeln",
+                        Some(
+                            "Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.",
+                        ),
+                        |ui| {
+                            if cfg!(target_os = "android") {
+                                // Keep each option tall enough to tap on the tablet.
+                                ui.spacing_mut().interact_size.y = 52.;
+                            }
+                            segmented(
+                                ui,
+                                th,
+                                &mut s.scribble_erase_turns,
+                                &[(2, "Sehr früh"), (3, "Früh"), (4, "Normal"), (5, "Streng")],
+                            );
+                        },
+                    );
+                }
                 c.switch(
                     &mut s.math_mode,
                     "Mathe-Modus",

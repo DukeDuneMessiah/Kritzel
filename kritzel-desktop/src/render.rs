@@ -931,13 +931,10 @@ fn fit_between(room: f32, marks: &[f32], gap: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
-///
-/// The pattern is fitted to the outline: every straight side starts and ends with a mark that wraps around the corner
-/// (a rectangle gets a closed L at each corner, not a gap), and the gaps are stretched evenly so no side ends in a stub.
-fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
+/// Split a shape polyline into its solid/dashed/dotted marks (each mark is a polyline; zero-length marks are dots).
+fn dash_marks(points: Vec<Pos2>, kind: i64, width: f32, zoom: f32) -> Vec<Vec<Pos2>> {
     if kind == 0 || points.len() < 2 {
-        return vec![Shape::line(points, stroke)];
+        return vec![points];
     }
     let pattern: Vec<f32> = ink::dash_pattern(kind, width)
         .iter()
@@ -956,17 +953,8 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         }
     }
     if pts.len() < 2 {
-        return vec![Shape::line(points, stroke)];
+        return vec![points];
     }
-    let radius = (stroke.width / 2.0).max(0.5);
-    let line = |v: Vec<Pos2>| {
-        let length: f32 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-        if length < 1e-3 {
-            Shape::circle_filled(v[0], radius, stroke.color)
-        } else {
-            Shape::line(v, stroke)
-        }
-    };
     let mut n = pts.len();
     let closed = n > 2 && pts[0].distance(pts[n - 1]) < 1e-3;
     let mut flags = corner_flags(&pts, zoom);
@@ -1007,7 +995,7 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         let mut at = 0.0;
         for i in 0..best.0 {
             let len = marks[i % marks.len()] * scale;
-            out.push(line(piece.sub(at, at + len)));
+            out.push(piece.sub(at, at + len));
             at += (marks[i % marks.len()] + gap) * scale;
         }
         return out;
@@ -1042,11 +1030,12 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         })
         .collect();
     // A short side must still show a gap: the end marks give way instead of closing it up to a solid line.
+    let stroke_w = (width * zoom).max(0.5);
     let min_gap = gap * 0.6;
     for (j, piece) in pieces.iter().enumerate() {
         if piece.len - head[j] - tail[j] < min_gap {
             let room = (piece.len - min_gap) / 2.0;
-            if room >= stroke.width * 0.75 {
+            if room >= stroke_w * 0.75 {
                 head[j] = head[j].min(room);
                 tail[j] = tail[j].min(room);
             }
@@ -1055,7 +1044,7 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
     for (j, piece) in pieces.iter().enumerate() {
         let (a, b) = (head[j], piece.len - tail[j]);
         for (from, to) in fit_between(b - a, &marks, gap) {
-            out.push(line(piece.sub(a + from, a + to)));
+            out.push(piece.sub(a + from, a + to));
         }
         // The mark at the end of this piece: around the corner with the next one, or alone at a free end.
         let next = (j + 1 < pieces.len())
@@ -1065,25 +1054,42 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         if let Some(q) = next {
             cap.extend(pieces[q].sub(0.0, head[q]).into_iter().skip(1));
         }
-        out.push(line(cap));
+        out.push(cap);
         if j == 0 && !closed {
-            out.push(line(piece.sub(0.0, head[0])));
+            out.push(piece.sub(0.0, head[0]));
         }
     }
     out
+}
+
+/// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
+///
+/// Rendered with round end caps and round corner joins (`ink::polyline_mesh`), matching freehand pen strokes and PDF
+/// export (`1 J 1 j`), so open lines do not end flat and acute polygon vertices do not spike.
+fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
+    let radius = (stroke.width / 2.0).max(0.5);
+    dash_marks(points, kind, width, zoom)
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let length: f32 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+            if length < 1e-3 {
+                Shape::circle_filled(v[0], radius, stroke.color)
+            } else {
+                Shape::mesh(ink::polyline_mesh(&v, stroke.width, stroke.color))
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod dash_fit_tests {
     use super::*;
 
-    fn points_of(shapes: &[Shape]) -> Vec<Vec<Pos2>> {
-        shapes
-            .iter()
-            .filter_map(|s| match s {
-                Shape::Path(p) => Some(p.points.clone()),
-                _ => None,
-            })
+    fn line_marks(points: Vec<Pos2>, kind: i64, width: f32, zoom: f32) -> Vec<Vec<Pos2>> {
+        dash_marks(points, kind, width, zoom)
+            .into_iter()
+            .filter(|v| v.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>() >= 1e-3)
             .collect()
     }
 
@@ -1095,14 +1101,7 @@ mod dash_fit_tests {
             Pos2::new(200.0, 120.0),
             Pos2::new(0.0, 120.0),
         );
-        let shapes = stroke_lines(
-            vec![a, b, c, d, a],
-            Stroke::new(2.0, Color32::BLACK),
-            1,
-            2.0,
-            1.0,
-        );
-        let lines = points_of(&shapes);
+        let lines = line_marks(vec![a, b, c, d, a], 1, 2.0, 1.0);
         for corner in [a, b, c, d] {
             assert!(
                 lines
@@ -1146,13 +1145,7 @@ mod dash_fit_tests {
             .map(|q| Pos2::new(q[0] as f32, q[1] as f32))
             .collect();
         assert!(pts.len() > 20, "rounded: {}", pts.len());
-        let lines = points_of(&stroke_lines(
-            pts,
-            Stroke::new(2.0, Color32::BLACK),
-            1,
-            2.0,
-            1.0,
-        ));
+        let lines = line_marks(pts, 1, 2.0, 1.0);
         for corner in [(10.0, 10.0), (420.0, 10.0), (420.0, 300.0), (10.0, 300.0)] {
             let near = |p: &Pos2| (p.x - corner.0).abs() < 5.0 && (p.y - corner.1).abs() < 5.0;
             assert!(
@@ -1197,16 +1190,8 @@ mod dash_fit_tests {
 
     #[test]
     fn a_short_dashed_line_still_shows_its_gap_and_a_small_ring_has_several_arcs() {
-        let width = Stroke::new(2.0, Color32::BLACK);
         // Dash 12, gap 6.2 at width 2: the whole line is hardly longer than two dashes.
-        let short = stroke_lines(
-            vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)],
-            width,
-            1,
-            2.0,
-            1.0,
-        );
-        let lines = points_of(&short);
+        let lines = line_marks(vec![Pos2::new(0.0, 0.0), Pos2::new(28.0, 0.0)], 1, 2.0, 1.0);
         assert!(lines.len() >= 2, "a gap must remain: {lines:?}");
         let ring: Vec<Pos2> = (0..=48)
             .map(|i| {
@@ -1214,7 +1199,7 @@ mod dash_fit_tests {
                 Pos2::new(20.0 * t.cos(), 20.0 * t.sin())
             })
             .collect();
-        assert!(points_of(&stroke_lines(ring, width, 1, 2.0, 1.0)).len() >= 4);
+        assert!(line_marks(ring, 1, 2.0, 1.0).len() >= 4);
     }
 
     #[test]
@@ -1225,16 +1210,13 @@ mod dash_fit_tests {
                 Pos2::new(100.0 + 80.0 * t.cos(), 100.0 + 50.0 * t.sin())
             })
             .collect();
-        let shapes = stroke_lines(ring, Stroke::new(2.0, Color32::BLACK), 1, 2.0, 1.0);
-        assert!(points_of(&shapes).len() > 10);
-        let open = stroke_lines(
+        assert!(line_marks(ring, 1, 2.0, 1.0).len() > 10);
+        let lines = line_marks(
             vec![Pos2::new(0.0, 0.0), Pos2::new(150.0, 0.0)],
-            Stroke::new(2.0, Color32::BLACK),
             3,
             2.0,
             1.0,
         );
-        let lines = points_of(&open);
         assert!(lines.len() > 3);
         let first = lines.iter().flatten().map(|p| p.x).fold(f32::MAX, f32::min);
         let last = lines.iter().flatten().map(|p| p.x).fold(f32::MIN, f32::max);
@@ -2122,36 +2104,31 @@ mod fill_tests {
         );
         let cut = drawn(&rect);
         assert!(fill_covers(&cut, pos2(50.0, 30.0)));
-        // Length of the drawn outline: the gap (10 % of it) is missing.
-        let outline = |shape: &kritzel_core::model::Shape| {
-            let ctx = egui::Context::default();
-            let painter = ctx.layer_painter(egui::LayerId::background());
-            let e = Element::Shape(shape.clone());
-            let drawn = element(&e, 1.0, &|x, y| pos2(x, y), &painter, &Textures::default());
-            let mut total = 0.0;
-            let mut stack = vec![drawn];
-            while let Some(s) = stack.pop() {
-                match s {
-                    Shape::Vec(v) => stack.extend(v),
-                    Shape::Path(p) => {
-                        total += p
-                            .points
-                            .windows(2)
-                            .map(|w| (w[1] - w[0]).length())
-                            .sum::<f32>();
+        // Area of the drawn black outline: the gap (10 % of it) is missing.
+        let outline_area = |shape: &kritzel_core::model::Shape| {
+            let mut total = 0.0f32;
+            for mesh in drawn(shape) {
+                for t in mesh.indices.chunks(3) {
+                    let [a, b, c] = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+                    // Skip the red fill; only count opaque outline triangles.
+                    if a.color.r() > 50 || a.color.a() == 0 || b.color.a() == 0 || c.color.a() == 0
+                    {
+                        continue;
                     }
-                    _ => {}
+                    let u = b.pos - a.pos;
+                    let v = c.pos - a.pos;
+                    total += (u.x * v.y - u.y * v.x).abs() * 0.5;
                 }
             }
             total
         };
         let (full, gapped) = (
-            outline(&{
+            outline_area(&{
                 let mut r = rect.clone();
                 r.extra.clear();
                 r
             }),
-            outline(&rect),
+            outline_area(&rect),
         );
         assert!(gapped < full * 0.95, "{gapped} of {full}");
         assert!(whole.len() <= cut.len() + 1);
@@ -2185,5 +2162,42 @@ mod fill_tests {
             100.0 + 35.0 * a.cos(),
             100.0 + 35.0 * a.sin()
         )));
+    }
+
+    #[test]
+    fn rendered_lines_have_round_caps_and_triangles_have_round_joins() {
+        let mut line = filled("LINE", &[20.0, 50.0, 120.0, 50.0]);
+        line.f = None;
+        line.w = 6.0;
+        let line_meshes = drawn(&line);
+        assert_eq!(line_meshes.len(), 1);
+        let solid_xs: Vec<f32> = line_meshes[0]
+            .vertices
+            .iter()
+            .filter(|v| v.color.a() == 255)
+            .map(|v| v.pos.x)
+            .collect();
+        let min_x = solid_xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_x = solid_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        // Round caps extend by half stroke width (3.0) past both endpoints.
+        assert!((min_x - 17.0).abs() < 0.1, "left round cap: {min_x}");
+        assert!((max_x - 123.0).abs() < 0.1, "right round cap: {max_x}");
+
+        let mut tri = filled("POLY", &[0.0, 100.0, 50.0, 0.0, 100.0, 100.0]);
+        tri.f = None;
+        tri.w = 6.0;
+        let tri_meshes = drawn(&tri);
+        assert_eq!(tri_meshes.len(), 1);
+        let solid_top = tri_meshes[0]
+            .vertices
+            .iter()
+            .filter(|v| v.color.a() == 255)
+            .map(|v| v.pos.y)
+            .fold(f32::INFINITY, f32::min);
+        // Round join stays at y = -3.0 (half width), never spiking past y = -6.7 like a miter join.
+        assert!(
+            (solid_top - (-3.0)).abs() < 0.1,
+            "round join top: {solid_top}"
+        );
     }
 }

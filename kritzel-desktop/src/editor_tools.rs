@@ -1799,7 +1799,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 }
                 egui::Shape::Mesh(mesh) => {
                     assert!(mesh.vertices.iter().any(|v| v.color == color));
-                    0
+                    1
                 }
                 _ => 0,
             }
@@ -1832,16 +1832,18 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 );
                 output.textures_delta.clear();
                 if frame == 2 {
-                    let mut paths: Vec<_> = output
+                    let mut meshes: Vec<_> = output
                         .shapes
                         .iter()
                         .map(|shape| check_paths(&shape.shape, theme.ink))
                         .filter(|&count| count != 0)
                         .collect();
-                    paths.sort_unstable();
-                    // Eleven basic shapes as lines (arrows with heads, the elbow and freehand arrow as shaft and head);
-                    // the math tiles are filled.
-                    assert_eq!(paths, [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3]);
+                    meshes.sort_unstable();
+                    // 11 basic shapes (7 single-part + 3 two-part arrows + 1 three-part double arrow)
+                    // plus the 12 strip-based math/symbol tiles (the remaining 3 pure-fill tiles are checked as Path).
+                    let mut expected = vec![1; 7 + 12];
+                    expected.extend([2, 2, 2, 3]);
+                    assert_eq!(meshes, expected);
                 }
             }
         }
