@@ -2532,3 +2532,13 @@ Ein Bild fehlt in der Excalidraw-Datei und wurde übersprungen.	An image is miss
 Gespiegelte Bilder wurden ungespiegelt übernommen.	Mirrored images were taken over unmirrored.
 Eingebettete Webseiten und Videos wurden übersprungen.	Embedded web pages and videos were skipped.
 Unbekannte Excalidraw-Elemente („{}“) wurden übersprungen.	Unknown Excalidraw elements (“{}”) were skipped.
+Vektorgrafik, eine Datei pro Seite, z. B. für Webseiten, LaTeX oder Inkscape	Vector graphics, one file per page, e.g. for web pages, LaTeX or Inkscape
+Handschrift im W3C-Format InkML, z. B. für Handschrifterkennung und Forschung; nur Striche	Handwriting in the W3C format InkML, e.g. for handwriting recognition and research; strokes only
+Ein Bild pro Seite, genau wie auf dem Bildschirm	One image per page, exactly as on screen
+Bilder werden erstellt … Seite {} von {}	Creating images … page {} of {}
+PNG gespeichert: {}{}	PNG saved: {}{}
+Es läuft bereits ein Export.	An export is already running.
+Auf dem Tablet wird nur die erste Seite als Bild gespeichert.	On the tablet only the first page is saved as an image.
+Die InkML-Datei ist beschädigt: {}	The InkML file is damaged: {}
+Das ist keine InkML-Datei.	This is not an InkML file.
+InkML-Striche ohne X- und Y-Kanal wurden übersprungen.	InkML traces without X and Y channels were skipped.

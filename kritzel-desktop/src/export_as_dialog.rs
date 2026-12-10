@@ -4,11 +4,20 @@
 //! (as the format says, e.g. shapes as strokes) or left out. The conversions live in the core
 //! (`interchange::flatten`); here only the choices are made. The location comes from the system file dialog after
 //! "Exportieren …".
+//!
+//! PNG is listed here too, but is not a core exporter: its pages are drawn by the app's own renderer, exactly as on
+//! screen (`pdf_export::PdfExport` with `png`). The browser has no image output yet, so it does not offer PNG.
 
 use crate::theme::{Theme, W, font};
 use eframe::egui::{self, RichText};
 use kritzel_core::interchange::{self, Content, ExportOptions, Exporter, Handling, Support};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Id of the PNG entry (drawn by the app, not by a core exporter).
+pub const PNG: &str = "png";
+
+/// PNG output exists where the app can render pages off screen (not in the browser yet).
+const HAS_PNG: bool = cfg!(not(target_arch = "wasm32"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pages {
@@ -19,9 +28,11 @@ enum Pages {
 /// What the dialog returns at the end.
 #[derive(Clone, Debug)]
 pub struct ExportAsRequest {
-    /// Exporter id (`FormatInfo::id`).
+    /// Exporter id (`FormatInfo::id`) or [`PNG`].
     pub format: &'static str,
     pub options: ExportOptions,
+    /// Resolution of PNG pages (dots per inch).
+    pub dpi: u32,
     /// File name without extension.
     pub name: String,
 }
@@ -43,6 +54,7 @@ pub struct ExportAsDialog {
     present_all: BTreeSet<Content>,
     present_current: BTreeSet<Content>,
     pub handling: BTreeMap<Content, Handling>,
+    dpi: u32,
 }
 
 impl ExportAsDialog {
@@ -54,11 +66,16 @@ impl ExportAsDialog {
         last_format: Option<&str>,
     ) -> Option<Self> {
         let exporters = interchange::exporters();
-        let format = last_format
-            .and_then(interchange::exporter)
-            .or_else(|| exporters.first().copied())?
-            .info()
-            .id;
+        let format = match last_format {
+            Some(PNG) if HAS_PNG => PNG,
+            _ => {
+                last_format
+                    .and_then(interchange::exporter)
+                    .or_else(|| exporters.first().copied())?
+                    .info()
+                    .id
+            }
+        };
         let rows = kritzel_core::page_attach::rows(&file.meta.pages);
         let current = rows
             .iter()
@@ -82,6 +99,7 @@ impl ExportAsDialog {
             rows,
             current,
             handling,
+            dpi: 200,
         })
     }
 
@@ -105,8 +123,11 @@ impl ExportAsDialog {
             Pages::All => &self.present_all,
             Pages::Current => &self.present_current,
         };
+        let no_text = exporter.support(Content::Texts) == Support::Unsupported;
         present
             .iter()
+            // Formatting does not matter where text boxes cannot be kept at all.
+            .filter(|&&c| !(no_text && c == Content::TextFormatting))
             .map(|&c| (c, exporter.support(c)))
             .filter(|(_, s)| *s != Support::Native)
             .collect()
@@ -121,6 +142,7 @@ impl ExportAsDialog {
                 handling: self.handling.clone(),
                 glyphs: None,
             },
+            dpi: self.dpi,
             name: if name.is_empty() {
                 "Kritzel".into()
             } else {
@@ -163,16 +185,22 @@ impl ExportAsDialog {
                     .max_height(height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        let labels: Vec<(&'static str, String)> = interchange::exporters()
+                        let mut labels: Vec<(&'static str, String)> = interchange::exporters()
                             .iter()
                             .map(|e| {
                                 let info = e.info();
                                 (info.id, format!("{} (.{})", info.name, info.extensions[0]))
                             })
                             .collect();
+                        if HAS_PNG {
+                            labels.push((PNG, "PNG (.png)".into()));
+                        }
                         let options: Vec<(&'static str, &str)> =
                             labels.iter().map(|(id, l)| (*id, l.as_str())).collect();
-                        let hint = self.exporter().map(|e| e.info().hint);
+                        let hint = match self.format {
+                            PNG => Some("Ein Bild pro Seite, genau wie auf dem Bildschirm"),
+                            _ => self.exporter().map(|e| e.info().hint),
+                        };
                         section(ui, "Datei", th, |c| {
                             c.choice(&mut self.format, &options, "Format", hint);
                             let name = &mut self.name;
@@ -186,6 +214,7 @@ impl ExportAsDialog {
                         });
                         let all = format!("Alle ({})", self.rows.len());
                         let current = format!("Aktuelle ({})", self.current + 1);
+                        let png = self.format == PNG;
                         section(ui, "Seiten", th, |c| {
                             c.choice(
                                 &mut self.pages,
@@ -193,6 +222,23 @@ impl ExportAsDialog {
                                 "Welche Seiten",
                                 None,
                             );
+                            if png {
+                                let labels: Vec<String> = kritzel_core::pdf_export::DPI_CHOICES
+                                    .iter()
+                                    .map(|(dpi, label)| format!("{label} {dpi}"))
+                                    .collect();
+                                let options: Vec<(u32, &str)> = kritzel_core::pdf_export::DPI_CHOICES
+                                    .iter()
+                                    .zip(&labels)
+                                    .map(|((dpi, _), label)| (*dpi, label.as_str()))
+                                    .collect();
+                                c.choice(
+                                    &mut self.dpi,
+                                    &options,
+                                    "Bildqualität",
+                                    Some("Punkte je Zoll; höher ist schärfer und grösser."),
+                                );
+                            }
                         });
                         if !losses.is_empty() {
                             section(ui, "Was das Format nicht kennt", th, |c| {
@@ -294,6 +340,29 @@ mod tests {
         assert!(d.losses().is_empty(), "the first page has no shape");
         assert_eq!(d.request().options.pages, [0]);
         assert!(!d.request().name.contains(':'));
+    }
+
+    #[test]
+    fn png_is_offered_and_loses_nothing() {
+        let file = notebook();
+        let d = ExportAsDialog::new(&file, 0, BTreeMap::new(), Some(PNG)).unwrap();
+        assert_eq!(d.format, PNG);
+        assert!(d.losses().is_empty());
+        assert_eq!(d.request().dpi, 200);
+    }
+
+    #[test]
+    fn handwriting_formats_skip_formatting_when_text_cannot_stay() {
+        let mut file = notebook();
+        let text: kritzel_core::model::Element = serde_json::from_str(
+            r#"{"t":"x","id":"t","text":"ab","x":0,"y":0,"size":12,"c":-16777216,"rt":[{"s":"a","b":1},{"s":"b"}]}"#,
+        )
+        .unwrap();
+        file.pages.get_mut("a").unwrap().elements.push(text);
+        let d = ExportAsDialog::new(&file, 0, BTreeMap::new(), Some("inkml")).unwrap();
+        let kinds: Vec<Content> = d.losses().iter().map(|(c, _)| *c).collect();
+        assert!(kinds.contains(&Content::Texts));
+        assert!(!kinds.contains(&Content::TextFormatting));
     }
 
     #[test]

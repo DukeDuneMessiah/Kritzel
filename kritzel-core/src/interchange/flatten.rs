@@ -162,8 +162,11 @@ pub fn present(file: &KritzelFile, pages: &[usize]) -> BTreeSet<Content> {
                 Element::Shape(_) => {
                     found.insert(Content::Shapes);
                 }
-                Element::Text(t) if t.extra.contains_key("rt") => {
-                    found.insert(Content::TextFormatting);
+                Element::Text(t) => {
+                    found.insert(Content::Texts);
+                    if t.extra.contains_key("rt") {
+                        found.insert(Content::TextFormatting);
+                    }
                 }
                 Element::Comment(_) => {
                     found.insert(Content::Comments);
@@ -171,8 +174,12 @@ pub fn present(file: &KritzelFile, pages: &[usize]) -> BTreeSet<Content> {
                 Element::Diagram(_) => {
                     found.insert(Content::Charts);
                 }
-                Element::Image(i) if linked(i) => {
-                    found.insert(Content::LinkedTables);
+                Element::Image(i) => {
+                    found.insert(if linked(i) {
+                        Content::LinkedTables
+                    } else {
+                        Content::Images
+                    });
                 }
                 _ => {}
             }
@@ -455,6 +462,10 @@ fn flatten_element<'a>(
             }
         },
         Element::Text(t) => {
+            if decide(Content::Texts) != Mode::Native {
+                used.insert((Content::Texts, false));
+                return;
+            }
             let rich = t.extra.contains_key("rt");
             let mode = if rich {
                 decide(Content::TextFormatting)
@@ -486,6 +497,10 @@ fn flatten_element<'a>(
             }));
         }
         Element::Image(i) => {
+            if !linked(i) && decide(Content::Images) != Mode::Native {
+                used.insert((Content::Images, false));
+                return;
+            }
             if linked(i) {
                 match decide(Content::LinkedTables) {
                     Mode::Drop => {
@@ -515,7 +530,7 @@ fn flatten_element<'a>(
         }
         Element::Comment(c) => match decide(Content::Comments) {
             Mode::Native => items.push(Item::Native(moved(element, offset))),
-            Mode::Convert => {
+            Mode::Convert if decide(Content::Texts) == Mode::Native => {
                 used.insert((Content::Comments, true));
                 let text = match c.text.as_deref().map(str::trim) {
                     Some(text) if !text.is_empty() => format!("[{}] {text}", c.n),
@@ -533,7 +548,7 @@ fn flatten_element<'a>(
                     rich: None,
                 }));
             }
-            Mode::Drop => {
+            _ => {
                 used.insert((Content::Comments, false));
             }
         },

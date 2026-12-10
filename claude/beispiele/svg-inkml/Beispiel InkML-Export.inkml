@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ink xmlns="http://www.w3.org/2003/InkML">
+<annotation type="title">Ink</annotation>
+<definitions>
+<context xml:id="ctx">
+<inkSource xml:id="kritzel">
+<traceFormat>
+<channel name="X" type="decimal" units="mm"/>
+<channel name="Y" type="decimal" units="mm"/>
+<channel name="F" type="decimal" min="0" max="1"/>
+</traceFormat>
+</inkSource>
+</context>
+<brush xml:id="br1">
+<brushProperty name="width" value="0.9858" units="mm"/>
+<brushProperty name="height" value="0.9858" units="mm"/>
+<brushProperty name="color" value="#0000FF"/>
+<brushProperty name="tip" value="ellipse"/>
+</brush>
+<brush xml:id="br2">
+<brushProperty name="width" value="4.2333" units="mm"/>
+<brushProperty name="height" value="4.2333" units="mm"/>
+<brushProperty name="color" value="#FFFF00"/>
+<brushProperty name="tip" value="rectangle"/>
+<brushProperty name="rasterOp" value="maskPen"/>
+</brush>
+<brush xml:id="br3">
+<brushProperty name="width" value="0.7056" units="mm"/>
+<brushProperty name="height" value="0.7056" units="mm"/>
+<brushProperty name="color" value="#000000"/>
+<brushProperty name="tip" value="ellipse"/>
+</brush>
+<brush xml:id="br4">
+<brushProperty name="width" value="0.5292" units="mm"/>
+<brushProperty name="height" value="0.5292" units="mm"/>
+<brushProperty name="color" value="#FF0000"/>
+<brushProperty name="tip" value="ellipse"/>
+</brush>
+</definitions>
+<traceGroup xml:id="page1">
+<annotation type="kritzel:page">595 842</annotation>
+<trace contextRef="#ctx" brushRef="#br1">3.5278 3.5278 0.336, 10.5833 7.0556 0.6912, 17.6389 14.1111 1</trace>
+<trace contextRef="#ctx" brushRef="#br2">3.5278 35.2778 1, 70.5556 35.2778 1</trace>
+<trace contextRef="#ctx" brushRef="#br3">35.2778 71.0847 1, 35.2925 70.923 1, 35.3366 70.7907 1, 35.4101 70.6878 1, 35.513 70.6144 1, 35.6453 70.5703 1, 35.8069 70.5556 1, 70.0264 70.5556 1, 70.1881 70.5703 1, 70.3204 70.6144 1, 70.4233 70.6878 1, 70.4968 70.7907 1, 70.5409 70.923 1, 70.5556 71.0847 1, 70.5556 91.1931 1, 70.5409 91.3547 1, 70.4968 91.487 1, 70.4233 91.5899 1, 70.3204 91.6634 1, 70.1881 91.7075 1, 70.0264 91.7222 1, 35.8069 91.7222 1, 35.6453 91.7075 1, 35.513 91.6634 1, 35.4101 91.5899 1, 35.3366 91.487 1, 35.2925 91.3547 1, 35.2778 91.1931 1, 35.2778 71.0847 1</trace>
+</traceGroup>
+<traceGroup xml:id="page2">
+<annotation type="kritzel:page">420 595</annotation>
+<trace contextRef="#ctx" brushRef="#br4">1.7639 1.7639 1, 21.1667 21.1667 1</trace>
+</traceGroup>
+</ink>

@@ -234,7 +234,9 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   - Import menus and the file picker's detection come from the registry; the Goodnotes PDF import is one of its entries.
   - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
-  - Next: SVG/PNG/InkML export, Rnote and Saber import, native `.goodnotes` and `.note`
+  - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
+    renderer) and **InkML** (W3C handwriting, import and export) in "Exportieren als …".
+  - Next: Rnote and Saber import, native `.goodnotes` and `.note`
     (Supernote, Notability) once sample files are available; Goodnotes PDF text boxes that do not arrive yet
     (needs sample files).
 

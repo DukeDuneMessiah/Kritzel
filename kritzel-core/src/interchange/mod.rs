@@ -17,8 +17,12 @@ pub mod builder;
 pub mod excalidraw;
 pub mod flatten;
 pub mod format;
+#[cfg(feature = "inkml")]
+pub mod inkml;
 #[cfg(feature = "pdf")]
 pub mod pdf;
+#[cfg(feature = "svg")]
+pub mod svg;
 pub mod units;
 #[cfg(feature = "xournal")]
 pub mod xournal;
@@ -38,6 +42,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
     list.push(&xournal::XOURNAL);
     #[cfg(feature = "excalidraw")]
     list.push(&excalidraw::EXCALIDRAW);
+    #[cfg(feature = "inkml")]
+    list.push(&inkml::INKML);
     #[cfg(feature = "pdf")]
     list.push(&pdf::GOODNOTES_PDF);
     #[cfg(feature = "pdf")]
@@ -55,6 +61,10 @@ pub fn exporters() -> Vec<&'static dyn Exporter> {
     list.push(&xournal::XOURNAL);
     #[cfg(feature = "excalidraw")]
     list.push(&excalidraw::EXCALIDRAW);
+    #[cfg(feature = "svg")]
+    list.push(&svg::SVG);
+    #[cfg(feature = "inkml")]
+    list.push(&inkml::INKML);
     list
 }
 

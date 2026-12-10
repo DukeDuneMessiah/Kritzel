@@ -141,6 +141,10 @@ pub trait Importer: Sync {
 /// not support natively and lets the user decide per kind ([`Handling`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Content {
+    /// Text boxes as such (formats that hold only handwriting cannot keep them).
+    Texts,
+    /// Pictures.
+    Images,
     /// Geometric shapes (lines, rectangles, ellipses, arrows, math symbols).
     Shapes,
     /// Bold, italic, colors and lists inside text boxes.
@@ -160,7 +164,9 @@ pub enum Content {
 }
 
 impl Content {
-    pub const ALL: [Content; 8] = [
+    pub const ALL: [Content; 10] = [
+        Content::Texts,
+        Content::Images,
         Content::Shapes,
         Content::TextFormatting,
         Content::Comments,
@@ -174,6 +180,8 @@ impl Content {
     /// German UI label, translated by the UI.
     pub fn label(self) -> &'static str {
         match self {
+            Content::Texts => "Textfelder",
+            Content::Images => "Bilder",
             Content::Shapes => "Formen",
             Content::TextFormatting => "Textformatierung",
             Content::Comments => "Kommentare",
@@ -224,13 +232,30 @@ impl ExportOptions {
     }
 }
 
-/// One written file. The main file has an empty suffix; companion files (e.g. a background PDF) are written next to
-/// it under the main file's name plus the suffix (`Heft.xopp` + `.bg.pdf`), so renaming in the save dialog keeps
-/// them together.
+/// One written file, named after the file the user chose (so renaming in the save dialog keeps them together):
+/// - empty `suffix`: the chosen file itself;
+/// - a suffix starting with `.`: appended to the chosen name, for companions (`Heft.xopp` + `.bg.pdf`);
+/// - any other suffix: inserted before the extension, for one file per page (`Heft.svg` + `-2` → `Heft-2.svg`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportedFile {
     pub suffix: String,
     pub bytes: Vec<u8>,
+}
+
+impl ExportedFile {
+    /// File name of this part when the main file is called `main` (a name, not a path).
+    pub fn name_for(&self, main: &str) -> String {
+        if self.suffix.is_empty() {
+            main.to_string()
+        } else if self.suffix.starts_with('.') {
+            format!("{main}{}", self.suffix)
+        } else {
+            match main.rsplit_once('.') {
+                Some((stem, ext)) if !stem.is_empty() => format!("{stem}{}.{ext}", self.suffix),
+                _ => format!("{main}{}", self.suffix),
+            }
+        }
+    }
 }
 
 /// A finished export: the main file first.
