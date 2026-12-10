@@ -383,6 +383,8 @@ pub(super) struct RibbonState {
     tool_drag: Option<(Cmd, bool)>,
     /// Where the bar lay in the last frame (drop target).
     bar: Option<Rect>,
+    /// First pen of the window of visible pens while not all fit (it only moves when the active pen leaves it).
+    pen_start: usize,
 }
 
 /// Bit of a Draw tool in `ribbonDrawTools`; `None` for other commands.
@@ -543,17 +545,25 @@ pub(super) fn fit_groups(
     }
 }
 
-/// Visible pens: the first `count`; the active one always stays included (it replaces the last).
-pub(super) fn visible_pens(total: usize, count: usize, active: Option<usize>) -> Vec<usize> {
-    let mut shown: Vec<usize> = (0..count.min(total)).collect();
-    if let Some(a) = active
-        && a < total
-        && !shown.contains(&a)
-        && let Some(last) = shown.last_mut()
-    {
-        *last = a;
+/// Visible pens: a window of `count` pens starting at `start`. The window stays where it is and only moves as far as
+/// needed to include the active pen, so choosing a pen does not shuffle the others around. Returns the pens and the
+/// start the window now has.
+pub(super) fn visible_pens(
+    total: usize,
+    count: usize,
+    active: Option<usize>,
+    start: usize,
+) -> (Vec<usize>, usize) {
+    let count = count.min(total);
+    let mut start = start.min(total - count);
+    if let Some(a) = active.filter(|&a| a < total) {
+        if a < start {
+            start = a;
+        } else if a >= start + count {
+            start = a + 1 - count;
+        }
     }
-    shown
+    ((start..start + count).collect(), start)
 }
 
 fn bottom_round(r: u8) -> CornerRadius {
@@ -2004,7 +2014,13 @@ impl Editor {
         x += CELL;
         // Pens
         let active = self.active_preset();
-        let shown = visible_pens(self.presets.len(), count, active);
+        let (shown, start) = visible_pens(
+            self.presets.len(),
+            count,
+            active,
+            self.ribbon_state.pen_start,
+        );
+        self.ribbon_state.pen_start = start;
         let props_for = self.ribbon_state.props.as_ref().map(|p| p.target);
         let mut cells = Vec::with_capacity(shown.len());
         let mut clicked = None;
@@ -4702,11 +4718,20 @@ mod tests {
 
     #[test]
     fn the_active_pen_stays_visible_when_pens_are_shortened() {
-        assert_eq!(visible_pens(13, 13, Some(12)), (0..13).collect::<Vec<_>>());
-        assert_eq!(visible_pens(13, 4, Some(1)), vec![0, 1, 2, 3]);
-        assert_eq!(visible_pens(13, 4, Some(9)), vec![0, 1, 2, 9]);
-        assert_eq!(visible_pens(13, 4, None), vec![0, 1, 2, 3]);
-        assert_eq!(visible_pens(2, 4, Some(1)), vec![0, 1]);
+        let all = |total, count, active, start| visible_pens(total, count, active, start).0;
+        assert_eq!(all(13, 13, Some(12), 0), (0..13).collect::<Vec<_>>());
+        assert_eq!(all(13, 4, Some(1), 0), vec![0, 1, 2, 3]);
+        assert_eq!(all(13, 4, None, 0), vec![0, 1, 2, 3]);
+        assert_eq!(all(2, 4, Some(1), 0), vec![0, 1]);
+        // A hidden pen moves the window just far enough; the others keep their order and places.
+        assert_eq!(visible_pens(13, 4, Some(9), 0), (vec![6, 7, 8, 9], 6));
+        // Choosing a visible pen afterwards does not move anything.
+        assert_eq!(visible_pens(13, 4, Some(7), 6), (vec![6, 7, 8, 9], 6));
+        assert_eq!(visible_pens(13, 4, Some(9), 6), (vec![6, 7, 8, 9], 6));
+        // An earlier pen pulls the window back by one step only.
+        assert_eq!(visible_pens(13, 4, Some(5), 6), (vec![5, 6, 7, 8], 5));
+        // The window never runs past the end when pens are removed or the room grows.
+        assert_eq!(visible_pens(13, 4, None, 40), (vec![9, 10, 11, 12], 9));
     }
 
     #[test]

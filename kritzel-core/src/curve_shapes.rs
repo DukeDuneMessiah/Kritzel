@@ -1050,10 +1050,16 @@ pub(crate) fn recognize_curve_arrow(points: &[Point]) -> Option<RecognizedShape>
     };
     // Direction of the shaft shortly before the tip, where the head sits. Hand-drawn heads follow either the
     // fitted curve or the ink right before the tip, so both count.
+    // A short head on a strongly bent shaft sits on the local direction, which a long measure turns away from: try a
+    // short measure too.
     let back = (0.12 * long).clamp(8.0, 40.0);
-    let follows = [&curve, &shaft]
+    let follows = [back, 10.0]
         .into_iter()
-        .filter_map(|path| arrival(path, back))
+        .flat_map(|back| {
+            [&curve, &shaft]
+                .into_iter()
+                .filter_map(move |path| arrival(path, back))
+        })
         .any(|direction| arrow_head_follows(points, tip, direction, long));
     follows.then(|| shape("CURVE_ARROW", curve))
 }
@@ -1383,6 +1389,91 @@ mod tests {
         assert_eq!(recognize_shape(&ink(&held)).unwrap().kind, "ARC");
     }
 
+    #[test]
+    fn dense_shaky_curved_arrows_with_small_heads_are_found() {
+        let mut bad = Vec::new();
+        let mut seed = 12345u64;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as f64 / (1u64 << 31) as f64) - 0.5
+        };
+        for (radius, from, sweep) in [
+            (110.0, 220.0, 80.0),
+            (70.0, 180.0, 180.0),
+            (60.0, 40.0, -270.0),
+            (90.0, 0.0, 120.0),
+            (200.0, 10.0, 60.0),
+            (40.0, 0.0, 150.0),
+        ] {
+            for rot in (0..360).step_by(45) {
+                for head in [12.0, 18.0, 26.0] {
+                    let steps = 120;
+                    let base: Vec<Point> = (0..=steps)
+                        .map(|i| {
+                            let a =
+                                (from + rot as f64 + sweep * i as f64 / steps as f64).to_radians();
+                            [
+                                200.0 + radius * a.cos() + rnd() * 1.2,
+                                200.0 + radius * a.sin() + rnd() * 1.2,
+                            ]
+                        })
+                        .collect();
+                    let path = with_head(base, head);
+                    // dense: subdivide each segment finer, add trailing rest samples.
+                    let mut pts: Vec<f64> = Vec::new();
+                    for pair in path.windows(2) {
+                        let d = distance(pair[0], pair[1]);
+                        let n = (d / 2.0).ceil().max(1.0) as usize;
+                        for k in 0..n {
+                            let t = k as f64 / n as f64;
+                            pts.extend([
+                                pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                                pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+                                0.5,
+                            ]);
+                        }
+                    }
+                    let last = *path.last().unwrap();
+                    for _ in 0..20 {
+                        pts.extend([last[0] + rnd() * 0.3, last[1] + rnd() * 0.3, 0.5]);
+                    }
+                    let math = crate::math_symbols::recognize_math(&pts).map(|s| s.kind);
+                    let shape = recognize_shape(&pts).map(|s| s.kind);
+                    if math.is_some() || shape != Some("CURVE_ARROW") {
+                        bad.push(format!("r{radius} from{from} sweep{sweep} rot{rot} head{head}: math={math:?} shape={shape:?}"));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} bad\n{}", bad.len(), bad.join("\n"));
+    }
+    #[test]
+    fn curved_arrows_are_found_in_every_direction_and_never_become_math_signs() {
+        let mut bad = Vec::new();
+        for (radius, from, sweep) in [
+            (110.0, 220.0, 80.0),
+            (70.0, 180.0, 180.0),
+            (60.0, 40.0, -270.0),
+            (90.0, 0.0, 120.0),
+            (90.0, 90.0, -100.0),
+        ] {
+            for rot in (0..360).step_by(30) {
+                let base = arc(radius, from + rot as f64, sweep);
+                let path = with_head(base, 22.0);
+                let pts = ink(&path);
+                let math = crate::math_symbols::recognize_math(&pts).map(|s| s.kind);
+                let shape = recognize_shape(&pts).map(|s| s.kind);
+                if math.is_some() || shape != Some("CURVE_ARROW") {
+                    bad.push(format!(
+                        "r{radius} from{from} sweep{sweep} rot{rot}: math={math:?} shape={shape:?}"
+                    ));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} bad\n{}", bad.len(), bad.join("\n"));
+    }
     #[test]
     fn curved_arrows_keep_their_bend_from_slight_to_three_quarters() {
         for (radius, from, sweep) in [
