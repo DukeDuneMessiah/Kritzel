@@ -890,6 +890,28 @@ impl Editor {
         if l.len() == 3 {
             l.extend_from_within(0..3);
         }
+        // Scribble-to-erase (GitHub #2(3)): a tight zigzag over existing ink/shapes erases them in one undo step
+        // and offers the "Handschrift behalten" chip to restore the stroke if triggered unintentionally.
+        if self.scribble_erase
+            && !self.no_wire
+            && !self.hl()
+            && !matches!(
+                tip_result,
+                kritzel_core::tip_gestures::TapResult::Pending { .. }
+            )
+        {
+            let hit = kritzel_core::scribble_erase::targets(&l, self.elements(), self.erase_filter);
+            if !hit.is_empty() {
+                self.snapshot();
+                let els = self.elements_mut();
+                for idx in hit.into_iter().rev() {
+                    els.remove(idx);
+                }
+                self.invalidate_shapes();
+                self.offer_ink(l);
+                return;
+            }
+        }
         self.next_id += 1;
         let mut el = Element::Stroke(kritzel_core::model::Stroke {
             id: format!("s{}-{}", now_ms(), self.next_id),

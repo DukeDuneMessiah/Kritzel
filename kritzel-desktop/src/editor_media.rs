@@ -13,6 +13,7 @@ pub(super) enum PickKind {
     Image,
     Pdf,
     Table,
+    MediaClip,
 }
 
 pub(super) struct Media {
@@ -58,6 +59,8 @@ pub(super) struct Media {
     /// Finished clip waiting for idle: uploading the large texture redraws the whole window and
     /// does not belong between two strokes (rule 1, `docs/stift-latenz/PERFORMANCE_RULES.md`).
     detail_ready: Option<DetailResult>,
+    /// Embedded audio/video clip queued to be opened by the OS player on the next UI pass.
+    pub pending_media_play: Option<kritzel_core::media_clip::MediaInfo>,
     /// Since when neither the pen (near or writing) nor finger or mouse has been active; `None` = currently active.
     quiet_since: Option<web_time::Instant>,
 }
@@ -147,6 +150,7 @@ impl Default for Media {
             detail_want: None,
             detail_job: None,
             detail_ready: None,
+            pending_media_play: None,
             quiet_since: None,
         }
     }
@@ -523,7 +527,8 @@ impl Editor {
             image::ImageFormat::Png => "png",
             image::ImageFormat::Jpeg => "jpg",
             image::ImageFormat::WebP => "webp",
-            _ => return Err("Bitte PNG, JPEG oder WebP wählen.".into()),
+            image::ImageFormat::Gif => "gif",
+            _ => return Err("Bitte PNG, JPEG, WebP oder GIF wählen.".into()),
         };
         self.finish_text();
         let old = self.elements().to_vec();
@@ -578,6 +583,144 @@ impl Editor {
     pub(super) fn pick_image(&mut self, ctx: &egui::Context) -> Result<(), String> {
         self.start_picker(ctx, PickKind::Image);
         Ok(())
+    }
+
+    pub(super) fn pick_media_clip(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        self.start_picker(ctx, PickKind::MediaClip);
+        Ok(())
+    }
+
+    /// Embeds an audio or video file into the `.kritzel` archive and places a clickable player card on the page.
+    pub(super) fn import_media_clip_bytes(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<(), String> {
+        let ext = std::path::Path::new(&name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(kind) = kritzel_core::media_clip::kind_for_ext(&ext) else {
+            return Err(
+                "Bitte eine Audio- (MP3, WAV, OGG, M4A, FLAC) oder Videodatei (MP4, WebM, MKV, MOV) wählen."
+                    .into(),
+            );
+        };
+        if bytes.len() > kritzel_core::media_clip::MAX_MEDIA_BYTES {
+            return Err("Die Datei ist größer als 50 MB.".into());
+        }
+        let svg = kritzel_core::media_clip::card_svg(&name, kind, bytes.len() as u64);
+        let (preview_png, _, _) = super::table::rasterize(kritzel_core::linked_table::Rendered {
+            svg,
+            width: 480.0,
+            height: 112.0,
+        })?;
+        self.finish_text();
+        let old = self.elements().to_vec();
+        self.next_id += 1;
+        let id = format!("med{}-{}", super::now_ms(), self.next_id);
+        let page = self.page_ref().id.clone();
+        kritzel_core::media_clip::insert_media_clip(
+            &mut self.file,
+            &page,
+            &id,
+            &name,
+            &ext,
+            bytes,
+            preview_png,
+        )?;
+        self.after_image_insert(old, id);
+        Ok(())
+    }
+
+    /// Extracts an embedded audio/video clip to a temporary cache file off the UI thread and opens it in the OS player.
+    pub(super) fn play_media_clip(
+        &mut self,
+        ctx: &egui::Context,
+        info: &kritzel_core::media_clip::MediaInfo,
+    ) -> Result<(), String> {
+        let Some(bytes) = self.file.entry(&info.file).map(|b| b.to_vec()) else {
+            return Err("Die eingebettete Mediendatei wurde im Heft nicht gefunden.".into());
+        };
+        let safe_name: String = info
+            .file
+            .rsplit('/')
+            .next()
+            .unwrap_or("clip.bin")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect();
+        let safe_name = if safe_name.is_empty() {
+            "clip.bin".to_owned()
+        } else {
+            safe_name
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ext = std::path::Path::new(&safe_name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            let _ = host::save_file(ctx, "Medien öffnen", &safe_name, ("Medien", &[ext]), bytes);
+            return Ok(());
+        }
+        #[cfg(target_os = "android")]
+        {
+            let ext = std::path::Path::new(&safe_name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            let mime = kritzel_core::media_clip::mime_for_ext(ext);
+            let title = crate::i18n::t("Abspielen").to_owned();
+            host::spawn_job(move || {
+                let _ = crate::dialoge::share_bytes(&bytes, &safe_name, mime, &title);
+            });
+            return Ok(());
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            let dir = std::env::temp_dir().join("kritzel-media");
+            let out = dir.join(&safe_name);
+            let ctx = ctx.clone();
+            host::spawn_job(move || {
+                if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&out, bytes).is_ok() {
+                    let _ = host::open_path(&ctx, &out);
+                }
+            });
+            Ok(())
+        }
+    }
+
+    /// Returns the embedded media metadata of the currently selected media card, if exactly one is selected.
+    pub(super) fn selected_media_clip(
+        &self,
+    ) -> Option<(String, kritzel_core::media_clip::MediaInfo)> {
+        let [id] = self.sel.as_slice() else {
+            return None;
+        };
+        self.elements().iter().find_map(|el| match el {
+            kritzel_core::model::Element::Image(img) if &img.id == id => {
+                kritzel_core::media_clip::info(img).map(|info| (img.id.clone(), info))
+            }
+            _ => None,
+        })
+    }
+
+    /// Returns `(id, info)` if `(x, y)` hits an embedded media card on the current page.
+    pub(super) fn media_clip_at(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> Option<(String, kritzel_core::media_clip::MediaInfo)> {
+        self.elements().iter().rev().find_map(|el| match el {
+            kritzel_core::model::Element::Image(img) => {
+                let info = kritzel_core::media_clip::info(img)?;
+                let b = kritzel_core::selection::bounds(el)?;
+                b.contains(x, y).then_some((img.id.clone(), info))
+            }
+            _ => None,
+        })
     }
 
     pub(super) fn import_pdf_bytes(&mut self, bytes: Vec<u8>) -> Result<usize, String> {
@@ -702,7 +845,14 @@ impl Editor {
         }
         let (title, filter): (_, (_, &[_])) = match kind {
             PickKind::Pdf => ("PDF-Seiten einfügen", ("PDF", &["pdf"])),
-            PickKind::Image => ("Bild einfügen", ("Bilder", &["png", "jpg", "jpeg", "webp"])),
+            PickKind::Image => (
+                "Bild einfügen",
+                ("Bilder & GIF", &["png", "jpg", "jpeg", "webp", "gif"]),
+            ),
+            PickKind::MediaClip => (
+                "Audio / Video einfügen",
+                ("Audio & Video", kritzel_core::media_clip::ALL_MEDIA_EXTS),
+            ),
             PickKind::Table => (
                 "Tabelle verknüpfen",
                 ("Excel und CSV", &["xlsx", "xlsm", "csv", "tsv", "txt"]),
@@ -1212,6 +1362,11 @@ impl Editor {
         } else {
             "Lernmodus starten"
         };
+        let timer_title = if self.active().focus_timer.is_some() {
+            "Fokus-Timer stoppen"
+        } else {
+            "Fokus-Timer (25 Min)"
+        };
         let sections: Vec<MenuSection> = vec![
             (
                 "TEILEN UND ANZEIGEN",
@@ -1232,6 +1387,7 @@ impl Editor {
                     (1, "mi_AttachFile", "PDF-Seiten einfügen", endless_pdf),
                     (9, "r_hand", "Handwerkzeug", true),
                     (2, "r_image", "Bild einfügen", true),
+                    (32, "mi_AttachFile", "Audio / Video einfügen …", true),
                     (17, "r_diagram", "Diagramm einfügen …", true),
                     (14, "r_table", "Neue Excel-Tabelle …", true),
                     (15, "r_table", "Neue CSV-Tabelle …", true),
@@ -1257,6 +1413,7 @@ impl Editor {
                 "ANSICHT",
                 vec![
                     (6, "a_school", study_title, true),
+                    (31, "r_study", timer_title, true),
                     (5, "mi_VisibilityOff", "Abdecken", true),
                     (29, "a_addComment", "Alle Kommentare", true),
                     (
@@ -1371,6 +1528,15 @@ impl Editor {
             self.active_mut().add_comment_page(None);
             return None;
         }
+        if action == 31 {
+            let active = self.active_mut();
+            if active.focus_timer.is_some() {
+                active.focus_timer = None;
+            } else {
+                active.start_focus_timer("Fokus", 25);
+            }
+            return None;
+        }
         if action == 19 {
             return Some(EdAction::ShowComments(!comments_shown));
         }
@@ -1385,6 +1551,7 @@ impl Editor {
         let result = match action {
             1 => self.active_mut().pick_pdf(&response.ctx),
             2 => self.active_mut().pick_image(&response.ctx),
+            32 => self.active_mut().pick_media_clip(&response.ctx),
             4 => {
                 self.active_mut().media.overview = true;
                 Ok(())
@@ -1562,11 +1729,17 @@ impl Editor {
         if let Some(Err(error)) = self.poll_pdf_job(false) {
             return Some(EdAction::Toast(error));
         }
+        if let Some(info) = self.media.pending_media_play.take()
+            && let Err(error) = self.play_media_clip(ui.ctx(), &info)
+        {
+            return Some(EdAction::Toast(error));
+        }
         if let Some(result) = host::poll_file(&mut self.media.picker) {
             let result = result.and_then(|picked| match picked {
                 Some(file) => match self.media.picker_kind {
                     PickKind::Pdf => self.import_pdf_bytes(file.bytes).map(|_| ()),
                     PickKind::Image => self.import_image_bytes(file.bytes),
+                    PickKind::MediaClip => self.import_media_clip_bytes(file.name, file.bytes),
                     PickKind::Table => self.import_table(file),
                 },
                 None => Ok(()),
@@ -2289,5 +2462,27 @@ mod insert_page_tests {
         };
         assert!(ed.insert_page_from(&bad, w, h).is_err());
         assert_eq!(ed.file.meta.pages.len(), pages);
+    }
+
+    #[test]
+    fn media_clip_and_gif_import_embed_into_notebook() {
+        let mut ed = super::super::test_util::editor_pages(1, Tool::Hand);
+        ed.import_media_clip_bytes("demo.mp3".into(), vec![0x49, 0x44, 0x33, 0x03])
+            .unwrap();
+        let (_, info) = ed.selected_media_clip().expect("media clip selected");
+        assert_eq!(info.name, "demo.mp3");
+        assert_eq!(info.kind, kritzel_core::media_clip::MediaKind::Audio);
+        assert!(ed.file.entry(&info.file).is_some());
+
+        // Minimal 1x1 valid GIF89a image imports as a native GIF asset.
+        let gif_bytes = vec![
+            b'G', b'I', b'F', b'8', b'9', b'a', 1, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 0, 0, 0x2C,
+            0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3B,
+        ];
+        ed.import_image_bytes(gif_bytes).unwrap();
+        assert!(ed.elements().iter().any(|el| matches!(
+            el,
+            kritzel_core::model::Element::Image(img) if img.file.ends_with(".gif")
+        )));
     }
 }

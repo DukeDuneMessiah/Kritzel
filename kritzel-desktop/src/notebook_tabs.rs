@@ -176,6 +176,7 @@ enum HeadAction {
     Color(PathBuf, Option<u32>),
     Move(PathBuf, String),
     Trash(PathBuf, String),
+    TogglePin(String),
     Group(String),
     Library,
     NewNote(Option<bool>),
@@ -330,6 +331,12 @@ impl App {
             }
             Some(HeadAction::Trash(path, id)) => {
                 if let Err(error) = self.trash_tab(&path, &id) {
+                    self.toast(error);
+                }
+            }
+            Some(HeadAction::TogglePin(id)) => {
+                kritzel_core::tab_groups::toggle_pinned(&mut self.cfg.settings.pinned_tabs, &id);
+                if let Err(error) = self.cfg.save() {
                     self.toast(error);
                 }
             }
@@ -517,6 +524,26 @@ impl App {
             }
         });
         ui.separator();
+        let pinned = self.cfg.settings.pinned_tabs.iter().any(|p| p == &tab.id);
+        let pin_h = if cfg!(target_os = "android") {
+            48.0
+        } else {
+            32.0
+        };
+        if ui
+            .add_sized(
+                vec2(ui.available_width(), pin_h),
+                egui::Button::new(crate::i18n::t(if pinned {
+                    "Tab lösen"
+                } else {
+                    "Tab anheften"
+                })),
+            )
+            .clicked()
+        {
+            act = Some(HeadAction::TogglePin(tab.id.clone()));
+        }
+        ui.add_space(4.0);
         if ui
             .add_sized(
                 vec2(ui.available_width(), 48.0),
@@ -879,16 +906,17 @@ impl App {
         let left = fach.right() + 8.0;
         let avail = (right - left).max(0.0);
         let (tabs, groups) = self.lib.tab_model(&self.tab_group);
-        // Own order from dragging (`tabOrder`), new notebooks at the end.
+        // Own order from dragging (`tabOrder`), pinned tabs always stay first, new notebooks at the end.
         let tabs = {
             let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
             let order = kritzel_core::library::tab_order(&ids, &self.cfg.settings.tab_order);
             let mut slots: Vec<Option<crate::library::TabEntry>> =
                 tabs.into_iter().map(Some).collect();
-            order
-                .into_iter()
-                .filter_map(|i| slots[i].take())
-                .collect::<Vec<_>>()
+            let mut ordered: Vec<_> = order.into_iter().filter_map(|i| slots[i].take()).collect();
+            kritzel_core::tab_groups::sort_pinned(&mut ordered, |t| {
+                self.cfg.settings.pinned_tabs.iter().any(|p| p == &t.id)
+            });
+            ordered
         };
         // A clicked tab is active immediately, even if its notebook is still loading in the background.
         let current = self
@@ -1028,11 +1056,20 @@ impl App {
             } else if resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(14), th.hover());
             }
-            p.circle_filled(
-                pos2(r.left() + 14.0, cy),
-                4.0,
-                if on { fg.gamma_multiply(0.85) } else { color },
-            );
+            let pinned = self.cfg.settings.pinned_tabs.iter().any(|id| id == &tab.id);
+            if pinned {
+                // Pinned tabs show a double-ring dot so they stand out cleanly.
+                let dot = pos2(r.left() + 14.0, cy);
+                let c = if on { fg.gamma_multiply(0.9) } else { color };
+                p.circle_stroke(dot, 5.2, Stroke::new(1.4, c));
+                p.circle_filled(dot, 2.4, c);
+            } else {
+                p.circle_filled(
+                    pos2(r.left() + 14.0, cy),
+                    4.0,
+                    if on { fg.gamma_multiply(0.85) } else { color },
+                );
+            }
             let text_right = r.right() - if on { HEAD_HEIGHT } else { 3.0 };
             let title_rect = r.with_max_x(text_right.max(r.left()));
             p.with_clip_rect(p.clip_rect().intersect(title_rect)).text(

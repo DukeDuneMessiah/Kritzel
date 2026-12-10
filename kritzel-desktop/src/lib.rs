@@ -1849,6 +1849,14 @@ impl eframe::App for App {
 
         let mut back = false;
         let mut preferences_changed = false;
+        let custom_bar = title_bar::shown(&ctx, &self.cfg.settings);
+        let stylus_near = self.pen.stylus_near();
+        let resize_edge = if custom_bar {
+            title_bar::begin_resize_edges(&ctx, stylus_near)
+        } else {
+            title_bar::clear_resize_edges();
+            false
+        };
         title_bar::begin_frame();
         let mut tabbed_body;
         let ui = if self.cfg.settings.one_note_layout
@@ -1897,6 +1905,7 @@ impl eframe::App for App {
             ed.scroll_pages = self.cfg.settings.page_view == "scroll";
             ed.endless_canvas_mode = self.cfg.settings.endless_canvas_mode;
             ed.shape_recognition = self.cfg.settings.shape_recognition;
+            ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.math_mode = self.cfg.settings.math_mode;
             ed.schematic_mode = self.cfg.settings.schematic_mode;
             // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
@@ -1956,6 +1965,8 @@ impl eframe::App for App {
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;
+            ed.hover_opacity = self.cfg.settings.hover_opacity;
+            ed.show_icon_labels = self.cfg.settings.show_icon_labels;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -1988,9 +1999,13 @@ impl eframe::App for App {
             ed.laser_line = self.cfg.settings.laser_line;
             ed.row_modern = self.cfg.settings.tool_row_modern;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
-            // Raw pen input bypasses egui: block it while a dialog is open and while another notebook is loading.
-            ed.input_blocked =
-                self.settings_open || self.opening.is_some() || self.onenote_import.is_some();
+            // Raw pen input bypasses egui: block it while a dialog is open, while another notebook is loading,
+            // or while a mouse/touch press on the custom frame's resize edge is active.
+            ed.input_blocked = self.settings_open
+                || self.opening.is_some()
+                || self.onenote_import.is_some()
+                || (resize_edge
+                    && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_down()));
             if !self.settings_open {
                 back = ed.shortcuts(&ctx);
             }
@@ -2642,8 +2657,8 @@ impl eframe::App for App {
         self.locations_ui(&ctx, &th);
         #[cfg(target_arch = "wasm32")]
         crate::web::end_frame(self);
-        if title_bar::shown(&ctx, &self.cfg.settings) {
-            title_bar::resize_edges(&ctx, pen.near);
+        if custom_bar {
+            title_bar::paint_resize_cursor(&ctx, stylus_near);
         }
         let allow_caption = title_bar::shown(&ctx, &self.cfg.settings)
             && !self.location_dialog_open()

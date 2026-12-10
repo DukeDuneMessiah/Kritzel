@@ -115,17 +115,20 @@ prediction play a short preview of what they change. Kritzel speaks **English an
 
 <img src="docs/media/settings.gif" width="860" alt="Settings: switching dark and light from picture tiles, animated previews of the writing aids">
 
-## Coming from OneNote?
+## Coming from OneNote or Goodnotes?
 
-The **OneNote importer** takes single sections (`.one`) or whole notebook folders: handwriting stays editable ink, printouts
-become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
-groups become folders. Your OneNote files stay untouched.
+- **OneNote importer:** takes single sections (`.one`) or whole notebook folders — handwriting stays editable ink, printouts
+  become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
+  groups become folders. Your OneNote files stay untouched.
+- **Goodnotes importer:** imports editable Goodnotes PDF exports (and other PDFs with `/Ink` annotations) so your handwriting
+  turns back into editable Kritzel strokes on top of the clean background PDF. Goodnotes *Infinite Space* exports are detected
+  automatically and open as an endless canvas with your handwriting editable on top.
 
 <img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">
 
-Start it from the library's *New* menu, next to notebooks, endless notebooks, templates and PDFs:
+Start either importer from the library's *New → Import other file types* menu, next to notebooks, endless notebooks, templates and PDFs:
 
-<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote import">
+<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote and Goodnotes import">
 
 ## Your files, your cloud
 

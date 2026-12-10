@@ -151,3 +151,12 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 |---|---|---|---|
 | Copying drawings | A copied selection also goes to the system clipboard as tagged text, so it can be pasted into another Kritzel window | Stays inside the app: Android shows a "copied" pop-up for every system clipboard write. Pasting takes the app's own copy as long as the system clipboard is unchanged (`ClipDescription` time stamp, read without content). Text and images still go to the system | `editor_clipboard.rs` (`publish_copy`, `own_drawing_is_newest`), `dialoge::clipboard_stamp` |
 | Buttons above a selected component (quarter turn left, mirror, quarter turn right) | 34 points apart, 14 points reach | 56 points apart, 26 points reach (finger) | `editor_pointer.rs` (`part_buttons`) |
+
+### Addendum 2026-12-10
+
+| Topic | PC and browser | New Android app | Code |
+|---|---|---|---|
+| Pen customization popup & color hex input | Anchored below the clicked pen button | Anchored near the top with capped scroll height (`45%` viewport) while the on-screen keyboard is active; focused name/hex `TextEdit` scrolls into view | `editor_ribbon.rs` (`pen_props_ui`), `color_picker.rs` |
+| Palm rejection & 2-/3-finger tap vs. pan/zoom | Standard pointer & touch input | Android stylus hover updates `tablet_near`; active stylus or recent pen activity (`0.45 s` cooldown) blocks accidental palm taps and multi-touch pan/zoom; `0.16 s` / `12 px` deadzone prevents short 2-finger taps from panning the page | `pen.rs`, `editor_pointer.rs`, `editor_gestures.rs`, `editor_view.rs` |
+| Shape popup "Zurück zum Stift", Tab pin button, Focus timer pill | Compact desktop targets (`30–34 pt`) | `44–48 dp` touch targets; shape popup scrolls cleanly inside short viewports | `editor_tools.rs`, `notebook_tabs.rs` |
+| Embedded audio & video clips | Extracted to temp cache off-thread and opened with OS default player (`xdg-open` / `ShellExecuteW`) | Written via `MediaStore` (`Download/Kritzel`) and opened via Android chooser (`dialoge::share_bytes`); `view_saved` resolves MIME type by extension | `editor_media.rs` (`play_media_clip`), `dialoge.rs` |

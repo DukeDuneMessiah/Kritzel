@@ -81,6 +81,7 @@ pub(super) enum Cmd {
     LineGrid,
     Stylus,
     Image,
+    MediaClip,
     PdfPages,
     Snip,
     ScreenClip,
@@ -114,6 +115,7 @@ pub(super) enum Cmd {
     RevealAll,
     HideAll,
     TaskSolution,
+    FocusTimer,
 }
 
 pub(super) struct Info {
@@ -148,6 +150,7 @@ impl Cmd {
             Self::LineGrid => ("r_linegrid", "Raster auf Linien", false, false),
             Self::Stylus => ("r_touch", "Nur der Stift zeichnet", false, false),
             Self::Image => ("r_image", "Bild", true, false),
+            Self::MediaClip => ("mi_AttachFile", "Audio / Video", true, false),
             Self::PdfPages => ("r_pdf", "PDF-Seiten", true, false),
             Self::Snip => ("r_snip", "Ausschnitt", true, false),
             // Icon only (the label is long), the name in the tooltip.
@@ -187,6 +190,7 @@ impl Cmd {
             Self::RevealAll => ("r_eye", "Heft aufdecken", true, false),
             Self::HideAll => ("r_tape", "Alles zudecken", true, false),
             Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
+            Self::FocusTimer => ("r_study", "Fokus-Timer", true, true),
         };
         Info {
             icon,
@@ -228,6 +232,43 @@ pub(super) struct RibbonState {
     props_seq: u64,
     /// Dragged pen (index in the set).
     drag: Option<usize>,
+}
+
+impl RibbonState {
+    pub(super) fn props_open(&self) -> bool {
+        self.props.is_some()
+    }
+}
+
+/// Compact label for icon-only ribbon buttons when `show_icon_labels` is on.
+fn short_icon_label(label: &'static str) -> &'static str {
+    match label {
+        "Rückgängig" => "Zurück",
+        "Wiederholen" => "Vor",
+        "Handwerkzeug" => "Hand",
+        "Im Heft suchen" => "Suchen",
+        "Zweites Heft daneben" => "Teilen",
+        "Teilen und exportieren" => "Export",
+        "Einstellungen" => "Optionen",
+        "Form beim Halten" => "Halten",
+        "Mathe-Modus" => "Mathe",
+        "Schaltplan-Modus" => "Schalt.",
+        "Einrasten (Magnet)" => "Magnet",
+        "Raster auf Linien" => "Raster",
+        "Nur der Stift zeichnet" => "Nur Stift",
+        "Bildschirmausschnitt aus anderem Programm" => "Screen",
+        "Seitenübersicht" => "Seiten",
+        "Seitenleiste" => "Leiste",
+        "Blättern oder Scrollen" => "Blättern",
+        "Seite einpassen" => "Einpass.",
+        "Kommentare anzeigen" => "Komm.",
+        "Seite duplizieren" => "Dupl.",
+        "Seite löschen" => "Löschen",
+        "Seite nach oben" => "Hoch",
+        "Seite nach unten" => "Runter",
+        "Seite aus Vorlage …" => "Vorlage",
+        _ => label,
+    }
 }
 
 /// Widths of a group for fitting.
@@ -333,7 +374,7 @@ impl Editor {
                 cmds(&[Hold, Math, Schematic, Stylus]),
             ],
             Ribbon::Insert => vec![
-                cmds(&[Image, PdfPages, Snip, ScreenClip, PdfSelect]),
+                cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
                 cmds(&[Table, Diagram]),
             ],
@@ -373,7 +414,7 @@ impl Editor {
                         groups.push(cmds(&[RevealPage, RevealAll, HideAll]));
                     }
                 }
-                groups.push(cmds(&[TaskSolution]));
+                groups.push(cmds(&[TaskSolution, FocusTimer]));
                 groups
             }
         }
@@ -462,6 +503,7 @@ impl Editor {
             Cmd::Comments => a.show_comments,
             Cmd::Cover => a.study.covering,
             Cmd::StudyMode => a.study.state.active,
+            Cmd::FocusTimer => a.focus_timer.is_some(),
             Cmd::Split => self.split.editor.is_some(),
             Cmd::Snip => self.clip_mode != super::quick_clip::ClipMode::Off,
             Cmd::PdfSelect => a.pdf_text_mode,
@@ -493,7 +535,7 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Laser => {
-                self.select_tool(Tool::Laser);
+                self.toggle_tool(Tool::Laser);
                 Ok(None)
             }
             Cmd::Text => {
@@ -527,6 +569,7 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Image => self.active_mut().pick_image(ctx).map(|()| None),
+            Cmd::MediaClip => self.active_mut().pick_media_clip(ctx).map(|()| None),
             Cmd::Table => self.active_mut().pick_table(ctx).map(|()| None),
             Cmd::PdfPages => self.active_mut().pick_pdf(ctx).map(|()| None),
             Cmd::Snip => {
@@ -765,6 +808,21 @@ impl Editor {
                 .clicked()
             {
                 self.cycle_sine_again(choice);
+                self.select_tool(Tool::Shape);
+                self.shape_choice = choice;
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.label(egui::RichText::new(crate::i18n::t("Symbole")).weak());
+        for (choice, name) in ShapeChoice::symbols() {
+            if ui
+                .selectable_label(
+                    self.tool == Tool::Shape && self.shape_choice == choice,
+                    crate::i18n::tx(name),
+                )
+                .clicked()
+            {
                 self.select_tool(Tool::Shape);
                 self.shape_choice = choice;
                 ui.close();
@@ -1036,12 +1094,25 @@ impl Editor {
         };
         let cy = rect.center().y;
         let show_label = labeled && info.labeled;
+        let micro_label = !show_label && self.show_icon_labels;
         let ix = if show_label || info.menu {
             rect.left() + 18.0
         } else {
             rect.center().x
         };
-        icons.paint(p, pos2(ix, cy), 20.0, icon, fg);
+        if micro_label {
+            icons.paint(p, pos2(ix, cy - 5.5), 17.0, icon, fg);
+            let short = short_icon_label(info.label);
+            p.text(
+                pos2(rect.center().x, rect.bottom() - 4.5),
+                Align2::CENTER_CENTER,
+                crate::i18n::tx(short),
+                font(8.5, W::Medium),
+                fg.gamma_multiply(0.85),
+            );
+        } else {
+            icons.paint(p, pos2(ix, cy), 20.0, icon, fg);
+        }
         if show_label {
             p.text(
                 pos2(rect.left() + 35.0, cy),
@@ -1075,7 +1146,12 @@ impl Editor {
         icons: &mut Icons,
     ) -> (f32, Option<EdAction>) {
         let w = Self::cmd_width(ui, cmd, labeled);
-        let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(w, BTN));
+        let h = if self.show_icon_labels && !(labeled && cmd.info().labeled) {
+            42.0
+        } else {
+            BTN
+        };
+        let rect = Rect::from_min_size(pos2(x, cy - h / 2.0), vec2(w, h));
         let resp = self.cmd_button(ui, rect, cmd, labeled, th, icons);
         let mut act = None;
         match cmd {
@@ -1147,6 +1223,11 @@ impl Editor {
                 egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| self.endless_items(ui, th, icons));
+            }
+            Cmd::FocusTimer => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.active_mut().focus_timer_menu(ui));
             }
             Cmd::Paper => {
                 egui::Popup::menu(&resp)
@@ -1849,10 +1930,26 @@ impl Editor {
         let mut dash = self.pen_dash;
         let mut marker_pdf_text = self.marker_pdf_text;
         let mut marker_merge = self.marker_merge;
+        // New Android app: while the on-screen keyboard is active for a text field inside the pen
+        // popup (name or hex color), anchor the popup at the top above the keyboard so no input box
+        // is ever covered (`docs/PLATFORM_DIFFERENCES.md`).
+        let content = ui.ctx().content_rect();
+        let android_kbd = cfg!(target_os = "android") && ui.ctx().egui_wants_keyboard_input();
+        let anchor = if android_kbd {
+            Rect::from_min_size(
+                pos2(
+                    (content.center().x - 156.0).max(content.left() + 8.0),
+                    content.top() + 8.0,
+                ),
+                vec2(312.0, 1.0),
+            )
+        } else {
+            props.anchor
+        };
         egui::Popup::new(
             egui::Id::unique(("kritzel_pen_props", props.id)),
             ui.ctx().clone(),
-            props.anchor,
+            anchor,
             ui.layer_id(),
         )
         .open_bool(&mut open)
@@ -1861,7 +1958,12 @@ impl Editor {
         .show(|ui| {
             ui.set_width(312.0);
             // On low screens (tablet, small window) the window scrolls, so the buttons stay reachable.
-            let max_height = (ui.ctx().content_rect().height() - 24.0).max(120.0);
+            // With the Android on-screen keyboard open, keep the scroll box in the upper half of the screen.
+            let max_height = if android_kbd {
+                (content.height() * 0.45).max(160.0)
+            } else {
+                (content.height() - 24.0).max(120.0)
+            };
             egui::ScrollArea::vertical()
                 .max_height(max_height)
                 .show(ui, |ui| {
@@ -1897,15 +1999,16 @@ impl Editor {
                             let mut name = kritzel_core::pen_presets::preset_name(d)
                                 .unwrap_or_default()
                                 .to_string();
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut name)
-                                        .hint_text(crate::i18n::t("Name (optional)"))
-                                        .char_limit(40)
-                                        .desired_width(230.0),
-                                )
-                                .changed()
-                            {
+                            let name_resp = ui.add(
+                                egui::TextEdit::singleline(&mut name)
+                                    .hint_text(crate::i18n::t("Name (optional)"))
+                                    .char_limit(40)
+                                    .desired_width(230.0),
+                            );
+                            if cfg!(target_os = "android") && name_resp.has_focus() {
+                                name_resp.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if name_resp.changed() {
                                 kritzel_core::pen_presets::set_preset_name(d, &name);
                                 changed = true;
                             }
@@ -2719,6 +2822,11 @@ impl Editor {
                     self.text_icons = icons;
                 });
             }
+            Cmd::FocusTimer => {
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    self.active_mut().focus_timer_menu(ui);
+                });
+            }
             Cmd::Paper => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
                     act = self.paper_items(ui, th)
@@ -3493,6 +3601,7 @@ mod tests {
             LineGrid,
             Stylus,
             Image,
+            MediaClip,
             PdfPages,
             Snip,
             ScreenClip,
@@ -3526,6 +3635,7 @@ mod tests {
             RevealAll,
             HideAll,
             TaskSolution,
+            FocusTimer,
         ] {
             let info = cmd.info();
             assert!(

@@ -246,7 +246,8 @@ impl ShapeHold {
             return None;
         }
         self.pending = None;
-        if points.len() < 18 {
+        // 4 points (12 floats) suffice for fast straight strokes on 60 Hz tablets while rejecting taps.
+        if points.len() < 12 {
             return None;
         }
         let recognized = match stage {

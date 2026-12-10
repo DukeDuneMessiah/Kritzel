@@ -194,6 +194,14 @@ impl Editor {
             let tap = drag.delta.length() * self.zoom < 4.0;
             if tap
                 && let [id] = self.sel.as_slice()
+                && let Some((mid, info)) = self.media_clip_at(x as f64, y as f64)
+                && mid == *id
+            {
+                self.media.pending_media_play = Some(info);
+                return;
+            }
+            if tap
+                && let [id] = self.sel.as_slice()
                 && self.table_at(x as f64, y as f64).as_ref() == Some(id)
             {
                 let id = id.clone();
@@ -560,6 +568,13 @@ impl Editor {
         {
             self.apply_selection_delta(delta);
         } else if let Some(id) = draft.id.clone().filter(|_| !draft.locked) {
+            if draft.previous == [id.clone()]
+                && let Some((mid, info)) = self.media_clip_at(x as f64, y as f64)
+                && mid == id
+            {
+                self.media.pending_media_play = Some(info);
+                return true;
+            }
             // Tapping an already selected table: write directly into the tapped cell.
             if draft.previous == [id.clone()]
                 && self.table_at(x as f64, y as f64).as_ref() == Some(&id)
@@ -646,7 +661,8 @@ impl Editor {
             && self.text_edit.is_none()
             && !self.study.covering
             && !self.study.state.active
-            && !pen.samples.iter().any(|s| s.src == Source::Stift);
+            && self.pen_hover.is_none()
+            && !Self::stylus_touch_active(ui, pen);
         if let Some(target) = self.pinch_target {
             self.pinch_target = any.then_some(target);
             if target == PinchTarget::Page {
@@ -870,6 +886,9 @@ impl Editor {
         if self.object_context_locked.is_some() {
             labels.push(("Entsperren".into(), ""));
         } else {
+            if self.selected_media_clip().is_some() {
+                labels.push(("Abspielen".into(), ""));
+            }
             if self.selected_table().is_some() {
                 labels.extend(
                     [
@@ -922,6 +941,22 @@ impl Editor {
                             action = Some(7);
                         }
                         return;
+                    }
+                    if self.selected_media_clip().is_some() {
+                        if super::pointer::menu_row(
+                            ui,
+                            &mut self.text_icons,
+                            th,
+                            "mi_Slideshow",
+                            "Abspielen",
+                            "",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            action = Some(31);
+                        }
+                        super::pointer::menu_separator(ui, th);
                     }
                     if let Some((_, link)) = self.selected_table() {
                         for (index, icon, label, shown) in [
@@ -1071,6 +1106,11 @@ impl Editor {
                     };
                     if let Err(error) = result {
                         self.pending_toast = Some(error);
+                    }
+                }
+                31 => {
+                    if let Some((_, info)) = self.selected_media_clip() {
+                        self.media.pending_media_play = Some(info);
                     }
                 }
                 30 => {

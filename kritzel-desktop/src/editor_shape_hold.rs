@@ -120,10 +120,15 @@ impl Editor {
             // Progress ring while the pen rests: only a cheap overlay, repainted at a low rate.
             if let (Some((start, end)), Some((x, y))) = (self.shape_hold.wait(), self.hold_point) {
                 let elapsed = now.saturating_sub(start);
-                if elapsed >= RING_AFTER_MS && self.held_shapes.is_empty() {
-                    let progress = elapsed as f32 / end.saturating_sub(start).max(1) as f32;
-                    self.hold_ring = Some((x, y, progress.min(1.0)));
-                    wait = wait.min(50);
+                if self.held_shapes.is_empty() {
+                    if elapsed >= RING_AFTER_MS {
+                        let progress = elapsed as f32 / end.saturating_sub(start).max(1) as f32;
+                        self.hold_ring = Some((x, y, progress.min(1.0)));
+                        wait = wait.min(50);
+                    } else {
+                        // Wake up when the progress ring becomes visible even if no motion events arrive.
+                        wait = wait.min(RING_AFTER_MS - elapsed);
+                    }
                 }
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(wait));

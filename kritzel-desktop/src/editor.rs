@@ -405,6 +405,10 @@ pub struct Editor {
     pub hover_marker: bool,
     /// Ring under the hovering pen tip (setting `hoverDot`).
     pub hover_dot: bool,
+    /// Opacity of the hovering pen indicator in percent (15–100, setting `hoverOpacity`).
+    pub hover_opacity: u8,
+    /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
+    pub show_icon_labels: bool,
     pub triple_tip: bool,
     pub tap_action: String,
     /// Clip mode stays on until it is triggered again (setting `clipStays`).
@@ -544,8 +548,11 @@ pub struct Editor {
     hold_ring: Option<(f64, f64, f32)>,
     /// Offer to turn the last held shape back into handwriting.
     keep_ink: Option<shape_hold::KeepInk>,
+    /// Active Pomodoro / focus countdown timer shown on the canvas.
+    focus_timer: Option<tools::FocusTimer>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub shape_recognition: bool,
+    pub scribble_erase: bool,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
     pub math_mode: bool,
     /// Strokes from a connection become wires; wires follow moved components.
@@ -1004,6 +1011,8 @@ impl Editor {
             double_tip: true,
             hover_marker: true,
             hover_dot: true,
+            hover_opacity: 100,
+            show_icon_labels: false,
             triple_tip: true,
             tap_action: "ERASER".into(),
             clip_stays: true,
@@ -1088,8 +1097,10 @@ impl Editor {
             pen_wheel_delay: 800,
             hold_ring: None,
             keep_ink: None,
+            focus_timer: None,
             hold_adjustment: None,
             shape_recognition: true,
+            scribble_erase: true,
             math_mode: false,
             schematic_mode: false,
             move_locked_axis: None,
@@ -3030,13 +3041,17 @@ impl Editor {
                     }
                     1 => self.select_tool(Tool::Lasso),
                     2 => self.select_tool(Tool::Text),
-                    18 => self.select_tool(Tool::Laser),
+                    18 => self.toggle_tool(Tool::Laser),
                     3 => {
-                        // Goodnotes style: the shapes are in the tool row; only its ∑ opens the menu (user report
-                        // 2026-11-30: header and row each opened it).
-                        let open = !self.shape_menu && !self.goodnotes;
-                        self.select_tool(Tool::Shape);
-                        self.shape_menu = open;
+                        // Goodnotes style: the shapes are in the tool row; tapping the header button again
+                        // returns to the previous pen (user report 2026-12-10).
+                        if self.goodnotes {
+                            self.toggle_tool(Tool::Shape);
+                        } else {
+                            let open = !self.shape_menu;
+                            self.select_tool(Tool::Shape);
+                            self.shape_menu = open;
+                        }
                     }
                     5 => self.active_mut().toggle_ruler(),
                     6 => self.active_mut().toggle_cover_tool(),
@@ -3574,15 +3589,24 @@ impl Editor {
                 .max(1.5),
             _ => 3.0,
         };
+        let op = (self.hover_opacity.clamp(15, 100) as f32) / 100.0;
         if !erasing && self.hover_dot {
             let outline = if self.tool == Tool::Lasso {
                 dark
             } else {
                 color
             };
-            painter.circle_stroke(pos, ring + 0.5, Stroke::new(2.0, paper.gamma_multiply(0.8)));
-            painter.circle_stroke(pos, ring, Stroke::new(1.2, outline.gamma_multiply(0.9)));
-            painter.circle_filled(pos, 1.0, outline);
+            painter.circle_stroke(
+                pos,
+                ring + 0.5,
+                Stroke::new(2.0, paper.gamma_multiply(0.8 * op)),
+            );
+            painter.circle_stroke(
+                pos,
+                ring,
+                Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
+            );
+            painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
         }
         if !self.hover_marker {
             return;
@@ -3592,7 +3616,7 @@ impl Editor {
             pos + vec2(ring + 14.0, -(ring + 14.0)),
             24.0,
             icon,
-            color.gamma_multiply(0.6),
+            color.gamma_multiply(0.6 * op),
         );
     }
 
@@ -5085,12 +5109,16 @@ impl Editor {
         self.note_input(input_busy);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         self.study_toolbar(ui, th, rect, ui.is_enabled() && !self.input_blocked);
+        let popup_open = self.has_open_popup(ui.ctx());
         let allow_start = allow_start
             && self.alignment.is_none()
             && self.comment.is_none()
             && self.object_context.is_none()
             && self.pointer.menu.is_none()
-            && !egui::Popup::is_any_open(ui.ctx());
+            && !popup_open;
+        if !allow_start {
+            self.pan_from = None;
+        }
         if !allow_start
             && (self.drawing()
                 || self.erasing
@@ -5115,8 +5143,6 @@ impl Editor {
                 self.offset.y = rect.height() - ph - 8.0;
             }
         }
-        let multi = ui.input(|input| input.multi_touch());
-        self.finger_gestures(ui, rect, allow_start, multi);
         // Read the time first, then the memory: `input` inside `data` would block itself.
         let now = ui.input(|i| i.time);
         self.pen_hover = ui.ctx().data(|d| {
@@ -5128,8 +5154,17 @@ impl Editor {
                 })
                 .map(|(pos, _)| pos)
         });
-        let pinch = self.route_pinch(ui, rect, pen, allow_start, multi);
+        let stylus_active = Self::stylus_touch_active(ui, pen);
+        if self.pen_hover.is_some() || stylus_active {
+            self.note_pen_sample(ui);
+        }
+        let palm_blocked =
+            self.pen_hover.is_some() || stylus_active || self.live.is_some() || self.erasing;
+        let multi = ui.input(|input| input.multi_touch());
+        self.finger_gestures(ui, rect, allow_start, palm_blocked, multi);
+        let pinch = self.route_pinch(ui, rect, pen, allow_start && !palm_blocked, multi);
         if pinch != Some(object_touch::PinchTarget::Selection)
+            && !popup_open
             && (multi.is_none() || allow_start && ui.is_enabled() && !self.input_blocked)
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
@@ -5202,6 +5237,7 @@ impl Editor {
         painter.extend(shapes);
         self.paint_pinned_task(&painter, rect, view);
         self.show_keep_ink(ui, rect);
+        self.show_focus_timer(ui, rect, th);
         self.paint_study_covers(&painter, &cx, th);
         if endless {
             self.paint_endless_frames(&painter, &cx);

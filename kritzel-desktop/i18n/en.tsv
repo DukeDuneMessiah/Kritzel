@@ -2338,3 +2338,72 @@ Dies ist bereits die erste Seite.	This is already the first page.
 Dies ist bereits die letzte Seite.	This is already the last page.
 Nur in Heften mit mehreren Papierseiten verfügbar.	Only available in notebooks with multiple paper pages.
 Zuerst den Lernmodus einschalten.	Turn on study mode first.
+Zurück zum Stift	Back to pen
+Deckkraft	Opacity
+Wie deutlich Symbol und Tintenpunkt beim Schweben sichtbar sind.	How clearly the tool icon and ink dot appear while hovering.
+Kritzeln zum Radieren	Scribble to erase
+Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).	Scribbling tightly back and forth over existing ink or shapes erases them (with “Keep handwriting” to undo).
+Symbole	Symbols
+Häkchen	Check mark
+Kreuz	Cross
+Aufzählungspunkt	Bullet point
+Wichtig (!)	Important (!)
+Fragezeichen	Question mark
+Pfeilpunkt	Arrow bullet
+Beschriftungen unter Symbolen	Labels under icons
+Zeigt kurze Namen unter den Werkzeug-Symbolen in der Ribbon-Leiste (hilfreich zum Kennenlernen).	Shows short names under icon buttons in the ribbon (helpful while learning the icons).
+Vor	Redo
+Hand	Hand
+Suchen	Search
+Teilen	Split
+Export	Export
+Optionen	Settings
+Halten	Hold
+Schalt.	Circuit
+Magnet	Snap
+Raster	Grid
+Nur Stift	Pen only
+Screen	Clip
+Seiten	Pages
+Leiste	Sidebar
+Einpass.	Fit
+Komm.	Notes
+Dupl.	Dup.
+Hoch	Up
+Runter	Down
+Tab anheften	Pin tab
+Tab lösen	Unpin tab
+Fokus-Timer	Focus timer
+Fokus-Timer (25 Min)	Focus timer (25 min)
+Fokus-Timer stoppen	Stop focus timer
+Fokus	Focus
+Fokus (25 Min)	Focus (25 min)
+Kurz-Fokus	Short focus
+Kurz-Fokus (15 Min)	Short focus (15 min)
+Langer Fokus	Long focus
+Langer Fokus (45 Min)	Long focus (45 min)
+Pause	Break
+Pause (5 Min)	Break (5 min)
+Pausieren	Pause
+Weiter	Resume
++5 Minuten	+5 minutes
+Timer stoppen	Stop timer
+Pause vorbei — weiter geht's!	Break is over — back to work!
+Fokus-Timer abgelaufen — Zeit für eine kurze Pause!	Focus timer finished — time for a short break!
+Klicken zum Pausieren	Click to pause
+Pausiert — klicken zum Fortsetzen	Paused — click to resume
+Audio / Video	Audio / Video
+Audio / Video einfügen	Insert audio / video
+Audio / Video einfügen …	Insert audio / video …
+Audio & Video	Audio & Video
+Bilder & GIF	Images & GIF
+Abspielen	Play
+Medien öffnen	Open media
+Medien	Media
+Bitte PNG, JPEG, WebP oder GIF wählen.	Please choose a PNG, JPEG, WebP or GIF image.
+Bitte eine Audio- (MP3, WAV, OGG, M4A, FLAC) oder Videodatei (MP4, WebM, MKV, MOV) wählen.	Please choose an audio (MP3, WAV, OGG, M4A, FLAC) or video (MP4, WebM, MKV, MOV) file.
+Die Datei ist größer als 50 MB.	The file is larger than 50 MB.
+Die eingebettete Mediendatei wurde im Heft nicht gefunden.	The embedded media file was not found in the notebook.
+Nicht unterstütztes Audio- oder Videoformat.	Unsupported audio or video format.
+Ungültige Mediendatei.	Invalid media file.
+Diese Medienkennung ist bereits vorhanden.	This media ID already exists.

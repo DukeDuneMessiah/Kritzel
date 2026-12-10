@@ -1637,14 +1637,71 @@ fn math_glyph(
     Shape::Vec(shapes)
 }
 
-/// Image decoded in the background (`None` if the file is not a readable image).
-type Decoded = (String, Option<egui::ColorImage>);
+/// Decoded image or animated GIF frames produced on a background thread.
+enum DecodedPayload {
+    None,
+    Static(egui::ColorImage),
+    Animated(Vec<(egui::ColorImage, std::time::Duration)>),
+}
+
+/// Image decoded in the background.
+type Decoded = (String, DecodedPayload);
 /// Queue: file name and content.
 type ImageQueue = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(String, Vec<u8>)>>>;
 
-fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied(
+/// Maximum frames and total RGBA memory kept for a single animated GIF so huge GIFs never OOM.
+const MAX_GIF_FRAMES: usize = 120;
+const MAX_GIF_RGBA_BYTES: usize = 48 * 1024 * 1024;
+const MIN_GIF_DELAY: std::time::Duration = std::time::Duration::from_millis(33);
+
+struct AnimatedGif {
+    frames: Vec<(egui::TextureHandle, std::time::Duration)>,
+    total: std::time::Duration,
+    current: usize,
+    started: web_time::Instant,
+}
+
+fn decode_image(bytes: &[u8]) -> DecodedPayload {
+    if bytes.starts_with(b"GIF8") {
+        use image::AnimationDecoder;
+        if let Ok(decoder) = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)) {
+            let mut frames = Vec::new();
+            let mut used_bytes = 0usize;
+            for frame in decoder.into_frames().flatten() {
+                if frames.len() >= MAX_GIF_FRAMES {
+                    break;
+                }
+                let (num, den) = frame.delay().numer_denom_ms();
+                let ms = if den == 0 {
+                    100
+                } else {
+                    (num as u64 / den as u64).max(33)
+                };
+                let delay = std::time::Duration::from_millis(ms);
+                let rgba = frame.into_buffer();
+                let raw_len = rgba.as_raw().len();
+                if used_bytes.saturating_add(raw_len) > MAX_GIF_RGBA_BYTES && !frames.is_empty() {
+                    break;
+                }
+                used_bytes = used_bytes.saturating_add(raw_len);
+                let ci = egui::ColorImage::from_rgba_unmultiplied(
+                    [rgba.width() as usize, rgba.height() as usize],
+                    rgba.as_raw(),
+                );
+                frames.push((ci, delay));
+            }
+            if frames.len() >= 2 {
+                return DecodedPayload::Animated(frames);
+            }
+            if let Some((first, _)) = frames.into_iter().next() {
+                return DecodedPayload::Static(first);
+            }
+        }
+    }
+    let Some(rgba) = image::load_from_memory(bytes).ok().map(|i| i.to_rgba8()) else {
+        return DecodedPayload::None;
+    };
+    DecodedPayload::Static(egui::ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     ))
@@ -1654,12 +1711,13 @@ fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
 /// the UI thread: a notebook with 63 PDF pages at 2000 px stalled the tab switch for 3 s. Now the page shows light
 /// placeholders immediately, visible images go first (`urgent`), and only a few textures are uploaded per frame
 /// ([`Self::poll`]), so no frame takes long. Natively up to four threads (one core stays free), in the
-/// browser one image per pass.
+/// browser one image per pass. Animated GIFs decode all frames off-thread and cycle textures cheaply without blocking ink.
 pub struct ImageLoader {
     pending: std::collections::HashSet<String>,
     queue: ImageQueue,
     tx: std::sync::mpsc::Sender<Decoded>,
     rx: std::sync::mpsc::Receiver<Decoded>,
+    gifs: HashMap<String, AnimatedGif>,
     /// Running threads (native only; in the browser [`Self::poll`] decodes).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     workers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1673,6 +1731,7 @@ impl Default for ImageLoader {
             queue: Default::default(),
             tx,
             rx,
+            gifs: Default::default(),
             workers: Default::default(),
         }
     }
@@ -1751,17 +1810,105 @@ impl ImageLoader {
         }
         let mut arrived = Vec::new();
         while arrived.len() < budget {
-            let Ok((name, image)) = self.rx.try_recv() else {
+            let Ok((name, payload)) = self.rx.try_recv() else {
                 break;
             };
             if !self.pending.remove(&name) {
                 continue;
             }
-            let texture = image.map(|ci| ctx.load_texture(&name, ci, egui::TextureOptions::LINEAR));
-            tex.insert(name.clone(), texture);
+            match payload {
+                DecodedPayload::None => {
+                    tex.insert(name.clone(), None);
+                }
+                DecodedPayload::Static(ci) => {
+                    let texture = ctx.load_texture(&name, ci, egui::TextureOptions::LINEAR);
+                    tex.insert(name.clone(), Some(texture));
+                }
+                DecodedPayload::Animated(raw_frames) => {
+                    let mut frames = Vec::with_capacity(raw_frames.len());
+                    let mut total = std::time::Duration::ZERO;
+                    for (idx, (ci, delay)) in raw_frames.into_iter().enumerate() {
+                        let handle = ctx.load_texture(
+                            format!("{name}#f{idx}"),
+                            ci,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        total += delay;
+                        frames.push((handle, delay));
+                    }
+                    if let Some((first, _)) = frames.first() {
+                        tex.insert(name.clone(), Some(first.clone()));
+                    }
+                    if frames.len() >= 2 && !total.is_zero() {
+                        self.gifs.insert(
+                            name.clone(),
+                            AnimatedGif {
+                                frames,
+                                total,
+                                current: 0,
+                                started: web_time::Instant::now(),
+                            },
+                        );
+                    }
+                }
+            }
             arrived.push(name);
         }
         arrived
+    }
+
+    /// Advances animated GIFs present on the current page. Zero cost when no animated GIFs are loaded,
+    /// and paused while writing (`writing == true`) to preserve pen latency. Returns filenames whose active
+    /// frame changed so the caller can invalidate their cached shapes.
+    pub fn advance_gifs(
+        &mut self,
+        ctx: &egui::Context,
+        tex: &mut Textures,
+        elements: &[Element],
+        writing: bool,
+    ) -> Vec<String> {
+        if self.gifs.is_empty() || writing {
+            return Vec::new();
+        }
+        let now = web_time::Instant::now();
+        let mut changed = Vec::new();
+        let mut soonest: Option<std::time::Duration> = None;
+        for el in elements {
+            let Element::Image(img) = el else { continue };
+            let Some(gif) = self.gifs.get_mut(&img.file) else {
+                continue;
+            };
+            let elapsed_ms = now.saturating_duration_since(gif.started).as_millis();
+            let total_ms = gif.total.as_millis().max(1);
+            let mut pos_ms = elapsed_ms % total_ms;
+            let mut target = 0usize;
+            let mut rem_ms = 33u128;
+            for (idx, (_, delay)) in gif.frames.iter().enumerate() {
+                let d = delay.as_millis().max(1);
+                if pos_ms < d {
+                    target = idx;
+                    rem_ms = d - pos_ms;
+                    break;
+                }
+                pos_ms -= d;
+            }
+            if target != gif.current {
+                gif.current = target;
+                tex.insert(img.file.clone(), Some(gif.frames[target].0.clone()));
+                if !changed.contains(&img.file) {
+                    changed.push(img.file.clone());
+                }
+            }
+            let wait = std::time::Duration::from_millis(rem_ms as u64).max(MIN_GIF_DELAY);
+            soonest = Some(match soonest {
+                Some(prev) => prev.min(wait),
+                None => wait,
+            });
+        }
+        if let Some(wait) = soonest {
+            ctx.request_repaint_after(wait);
+        }
+        changed
     }
 }
 

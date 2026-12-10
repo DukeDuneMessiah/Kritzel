@@ -199,12 +199,13 @@ const NIB_ANGLE: f32 = 40.0;
 /// Colored pencil: shorter stripes than the pencil (coarser grain) and the highest opacity.
 const CRAYON_STRIPE: f32 = 5.0;
 const CRAYON_ALPHA: f32 = 0.9;
-/// True ballpoint: short pressure smoothing for crisp nib feel, entry/exit tapers, and fine micro-skip correlation.
-const REAL_BALLPOINT_PRESSURE_LENGTH: f32 = 1.5;
-const REAL_BALLPOINT_START: f32 = 3.5;
+/// True ballpoint: short pressure smoothing for crisp nib feel, entry/exit tapers, and organic multi-scale grain.
+const REAL_BALLPOINT_PRESSURE_LENGTH: f32 = 1.6;
+const REAL_BALLPOINT_START: f32 = 3.2;
 const REAL_BALLPOINT_TAIL: u32 = 5;
-const REAL_BALLPOINT_SKIP_SCALE: f32 = 2.2;
-const REAL_BALLPOINT_ENV_SCALE: f32 = 9.0;
+const REAL_BALLPOINT_SKIP_FAST_SCALE: f32 = 2.4;
+const REAL_BALLPOINT_SKIP_MID_SCALE: f32 = 6.7;
+const REAL_BALLPOINT_ENV_SCALE: f32 = 15.5;
 const REAL_BALLPOINT_EDGE_SCALE: f32 = 4.5;
 
 impl StrokeStyle {
@@ -384,55 +385,77 @@ impl StrokeStyle {
             Kind::RealBallpoint => {
                 // Crisp entry taper (causal: identical while writing and after lift-off).
                 let start = (self.arc / REAL_BALLPOINT_START).clamp(0.0, 1.0);
-                let mut radius = 0.52 + 0.48 * start * start * (3.0 - 2.0 * start);
-                // Subtle oil-paste speed response: fast strokes run slightly finer and drier, slow ones fuller.
+                let mut radius = 0.56 + 0.44 * start * start * (3.0 - 2.0 * start);
+                // Subtle oil-paste speed response: fast strokes run slightly finer, slow ones fuller.
                 if i >= 3 && self.sum > 1e-6 {
                     let v = (self.steps.iter().sum::<f32>() / 3.0) / (self.sum / i as f32);
-                    radius *= 1.0 + 0.10 * (1.0 - v).clamp(-1.0, 1.0);
+                    radius *= 1.0 + 0.08 * (1.0 - v).clamp(-1.0, 1.0);
                 }
-                let fast = ((step - 1.8) / 3.5).clamp(0.0, 1.0);
-                radius *= 1.0 - 0.12 * fast;
+                let fast = ((step - 2.2) / 4.0).clamp(0.0, 1.0);
+                radius *= 1.0 - 0.10 * fast;
                 // Crisp exit taper on lift-off (only for real strokes, leaving short dots intact).
                 let mut lift_fade = 1.0f32;
+                let mut exit_dryness = 0.0f32;
                 if let Some(n) = self.total {
                     if n >= 6 {
                         let end = (n - 1).saturating_sub(i);
                         if end < REAL_BALLPOINT_TAIL {
                             let t = end as f32 / REAL_BALLPOINT_TAIL as f32;
-                            radius *= 0.28 + 0.72 * t.powf(0.85);
+                            radius *= 0.30 + 0.70 * t.powf(0.85);
+                            // Ballpoint ink naturally feathers and thins slightly near stroke exits.
+                            exit_dryness = 0.14 * (1.0 - t);
                             if end < 2 {
-                                lift_fade = 0.65 + 0.35 * (end as f32 / 2.0);
+                                lift_fade = 0.72 + 0.28 * (end as f32 / 2.0);
                             }
                         }
                     }
                 }
-                // Rolling steel ball micro-texture and deterministic micro-skips on light pressure / fast flicks.
+                // Pressure-sensitive paper bite and occasional organic micro-skips on very light / fast flicks
+                // and stroke exits, while firm/normal writing remains crisp and legible.
                 let light = (1.0 - self.pressure).clamp(0.0, 1.0);
-                let fast_skip = ((step - 1.5) / 3.5).clamp(0.0, 1.0);
-                let skip_noise =
-                    value_noise(self.arc, self.seed ^ 0x4242_1337, REAL_BALLPOINT_SKIP_SCALE);
+                let very_light = ((0.55 - self.pressure) / 0.55).clamp(0.0, 1.0);
+                let fast_skip = ((step - 2.6) / 4.2).clamp(0.0, 1.0);
+                let skip_fast = value_noise(
+                    self.arc,
+                    self.seed ^ 0x4242_1337,
+                    REAL_BALLPOINT_SKIP_FAST_SCALE,
+                );
+                let skip_mid = value_noise(
+                    self.arc,
+                    self.seed ^ 0x7331_CAFE,
+                    REAL_BALLPOINT_SKIP_MID_SCALE,
+                );
                 let skip_env =
                     value_noise(self.arc, self.seed ^ 0x9191_7777, REAL_BALLPOINT_ENV_SCALE);
-                let skip_signal = skip_noise * (0.65 + 0.35 * skip_env);
-                let dryness =
-                    (0.28 * light * light + 0.30 * fast_skip + 0.14 * (1.0 - start) + 0.05)
-                        * g.min(1.5);
-                let threshold = (1.0 - dryness).clamp(0.35, 0.96);
+                // Multi-frequency modulation avoids periodic/artificial skip patterns while preserving tail reach.
+                let skip_signal = (0.72 * skip_fast + 0.28 * skip_mid) * (0.74 + 0.26 * skip_env);
+                // Fast firm strokes stay solid; dryness concentrates on light pressure, fast light flicks,
+                // and stroke exits.
+                let dryness = (0.30 * very_light * very_light
+                    + 0.28 * fast_skip * (0.15 + 0.85 * light)
+                    + 0.05 * (1.0 - start) * light
+                    + exit_dryness)
+                    * g.min(1.4);
+                let threshold = (1.0 - dryness).clamp(0.50, 0.985);
+                // Subtle pressure-dependent ink saturation & asymmetric edge tooth on paper.
+                let ink_density = 0.86 + 0.132 * self.pressure.powf(0.65);
                 let edge = |salt: u32| {
                     let n = value_noise(self.arc, self.seed ^ salt, REAL_BALLPOINT_EDGE_SCALE);
-                    (0.992 - (0.04 + 0.09 * light) * n * g.min(1.5)).clamp(0.75, 0.992)
+                    (ink_density - (0.025 + 0.08 * light * light) * n * g.min(1.4))
+                        .clamp(0.72, 0.992)
                 };
                 let (mut alpha_left, mut alpha_right) = (edge(0x2121_4545), edge(0x6363_8787));
                 if skip_signal > threshold {
-                    let depth = ((skip_signal - threshold) / 0.12).clamp(0.0, 1.0);
-                    if depth > 0.55 {
-                        // Crisp micro-gap: alpha drops to paper while keeping distinct halves for chunk seam parity.
-                        radius *= 0.65;
-                        alpha_left = 0.0;
-                        alpha_right = 0.002;
+                    let depth = ((skip_signal - threshold) / 0.14).clamp(0.0, 1.0);
+                    if depth > 0.78 && light > 0.45 {
+                        // Rare hairline micro-skip on genuinely light/fast strokes (softened, not stark black/white).
+                        radius *= 0.74;
+                        alpha_left *= 0.10;
+                        alpha_right *= 0.14;
                     } else {
-                        let keep = (1.0 - 1.45 * depth).clamp(0.18, 1.0);
-                        radius *= 1.0 - 0.30 * depth;
+                        // Gentle dry-nib fade keeps handwriting natural and legible.
+                        let keep = (1.0 - 0.85 * depth).clamp(0.32, 1.0);
+                        radius *= 1.0 - 0.18 * depth;
                         alpha_left *= keep;
                         alpha_right *= keep;
                     }
@@ -445,7 +468,7 @@ impl StrokeStyle {
                     alpha_right = (alpha_left + 0.002).min(0.995);
                 }
                 Shade {
-                    radius: (radius * smooth).clamp(0.15, 2.0),
+                    radius: (radius * smooth).clamp(0.18, 2.0),
                     alpha_left,
                     alpha_right,
                 }
@@ -502,20 +525,28 @@ mod tests {
             .with_total(1);
         let dot = dot_style.next(0.0, 0.0, 0.6);
         assert!(dot.radius >= 0.5, "dot stays visible: {}", dot.radius);
-        // Firm steady stroke stays mostly solid; fast light stroke shows micro-skips.
-        let skip_count = |step: f32, pressure: f32| {
+        // Firm steady stroke stays solid; normal medium writing stays legible; fast light stroke shows subtle skips.
+        let dry_count = |step: f32, pressure: f32| {
             let mut s = StrokeStyle::new("REAL_BALLPOINT", StyleLevel::Subtle, 23).unwrap();
             (0..500)
                 .map(|i| s.next(i as f32 * step, 0.0, pressure))
-                .filter(|sh| sh.alpha_left < 0.2)
+                .filter(|sh| sh.alpha_left < 0.7)
                 .count()
         };
-        let firm_skips = skip_count(0.9, 0.85);
-        let fast_light_skips = skip_count(4.2, 0.15);
-        assert!(firm_skips <= 5, "firm stroke stays solid: {firm_skips}");
+        let firm_dry = dry_count(1.0, 0.85);
+        let normal_dry = dry_count(2.0, 0.55);
+        let fast_light_dry = dry_count(5.0, 0.15);
+        assert_eq!(
+            firm_dry, 0,
+            "firm stroke stays completely solid: {firm_dry}"
+        );
         assert!(
-            fast_light_skips > 20,
-            "fast light stroke shows micro-skips: {fast_light_skips}"
+            normal_dry <= 10,
+            "normal steady writing stays legible without excessive fading: {normal_dry}"
+        );
+        assert!(
+            fast_light_dry > 15 && fast_light_dry < 250,
+            "fast light stroke shows organic skips without becoming illegible: {fast_light_dry}"
         );
         // Distinct halves & translucent invariant for live/chunked tessellation parity.
         for s in &live {

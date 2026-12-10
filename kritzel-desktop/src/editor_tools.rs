@@ -51,6 +51,13 @@ impl ShapeChoice {
             .map(|(kind, name)| (Self::Math(kind), *name))
     }
 
+    /// Quick note-taking symbols (check, cross, bullet, important, question, arrow bullet).
+    pub(super) fn symbols() -> impl Iterator<Item = (Self, &'static str)> {
+        kritzel_core::geom::SYMBOL_KINDS
+            .iter()
+            .map(|(kind, name)| (Self::Math(kind), *name))
+    }
+
     /// Line, arrow or double arrow.
     pub(super) fn is_line(self) -> bool {
         matches!(self, Self::Line | Self::Arrow | Self::DoubleArrow)
@@ -193,6 +200,222 @@ impl ShapeDraft {
     }
 }
 
+/// Countdown / Pomodoro focus timer shown as an unobtrusive pill on the canvas (GitHub #2(14)).
+/// Repaints at most once per second while running; zero cost when inactive or paused.
+#[derive(Clone, Debug)]
+pub(super) struct FocusTimer {
+    pub(super) label: &'static str,
+    pub(super) remaining_secs: u64,
+    pub(super) running: bool,
+    pub(super) last_tick: web_time::Instant,
+}
+
+impl FocusTimer {
+    pub(super) fn start(label: &'static str, minutes: u64) -> Self {
+        Self {
+            label,
+            remaining_secs: minutes.saturating_mul(60),
+            running: true,
+            last_tick: web_time::Instant::now(),
+        }
+    }
+
+    pub(super) fn formatted(&self) -> String {
+        let mins = self.remaining_secs / 60;
+        let secs = self.remaining_secs % 60;
+        format!("{mins:02}:{secs:02}")
+    }
+
+    /// Advances the timer by whole elapsed seconds. Returns `true` when it reaches 00:00.
+    pub(super) fn tick_at(&mut self, now: web_time::Instant) -> bool {
+        if !self.running {
+            self.last_tick = now;
+            return false;
+        }
+        let elapsed = now.saturating_duration_since(self.last_tick).as_secs();
+        if elapsed > 0 {
+            self.remaining_secs = self.remaining_secs.saturating_sub(elapsed);
+            self.last_tick += std::time::Duration::from_secs(elapsed);
+        }
+        if self.remaining_secs == 0 {
+            self.running = false;
+            return true;
+        }
+        false
+    }
+}
+
+impl Editor {
+    pub(super) fn start_focus_timer(&mut self, label: &'static str, minutes: u64) {
+        self.focus_timer = Some(FocusTimer::start(label, minutes));
+    }
+
+    /// Reusable preset & control menu for the focus timer (Ribbon › Lernen and timer pill menu).
+    pub(super) fn focus_timer_menu(&mut self, ui: &mut egui::Ui) {
+        let presets: &[(&'static str, &'static str, u64)] = &[
+            ("Fokus", "Fokus (25 Min)", 25),
+            ("Kurz-Fokus", "Kurz-Fokus (15 Min)", 15),
+            ("Langer Fokus", "Langer Fokus (45 Min)", 45),
+            ("Pause", "Pause (5 Min)", 5),
+        ];
+        for &(short, title, mins) in presets {
+            if ui.button(crate::i18n::tx(title)).clicked() {
+                self.start_focus_timer(short, mins);
+                ui.close();
+            }
+        }
+        if let Some(timer) = &mut self.focus_timer {
+            ui.separator();
+            let toggle_label = if timer.running { "Pausieren" } else { "Weiter" };
+            if ui.button(crate::i18n::t(toggle_label)).clicked() {
+                timer.running = !timer.running;
+                timer.last_tick = web_time::Instant::now();
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("+5 Minuten")).clicked() {
+                timer.remaining_secs = timer.remaining_secs.saturating_add(300);
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("Timer stoppen")).clicked() {
+                self.focus_timer = None;
+                ui.close();
+            }
+        }
+    }
+
+    /// Compact floating timer pill at top-right of canvas while a focus timer is active.
+    pub(super) fn show_focus_timer(&mut self, ui: &mut egui::Ui, rect: egui::Rect, th: &Theme) {
+        let finished_label = if let Some(timer) = &mut self.focus_timer {
+            let now = web_time::Instant::now();
+            if timer.tick_at(now) {
+                Some(timer.label)
+            } else {
+                if timer.running {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                None
+            }
+        } else {
+            return;
+        };
+        if let Some(label) = finished_label {
+            self.focus_timer = None;
+            let msg = if label == "Pause" {
+                crate::i18n::t("Pause vorbei — weiter geht's!").to_owned()
+            } else {
+                crate::i18n::t("Fokus-Timer abgelaufen — Zeit für eine kurze Pause!").to_owned()
+            };
+            self.pending_toast = Some(msg);
+            return;
+        }
+        let Some(timer) = self.focus_timer.as_ref() else {
+            return;
+        };
+        let text = timer.formatted();
+        let running = timer.running;
+        let label = timer.label;
+        let h = if cfg!(target_os = "android") {
+            44.0
+        } else {
+            30.0
+        };
+        let w = if cfg!(target_os = "android") {
+            164.0
+        } else {
+            136.0
+        };
+        let pos = egui::pos2(
+            (rect.right() - w - 14.0).max(rect.left() + 8.0),
+            rect.top() + 12.0,
+        );
+        let mut toggle = false;
+        let mut stop = false;
+        egui::Area::new(ui.scope_id().with("focus_timer_pill"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                let (pill_r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(pill_r, h / 2.0, th.surface.gamma_multiply(0.95));
+                p.rect_stroke(
+                    pill_r,
+                    h / 2.0,
+                    egui::Stroke::new(1.0, if running { th.acc } else { th.line2 }),
+                    egui::StrokeKind::Inside,
+                );
+                let cy = pill_r.center().y;
+                p.circle_filled(
+                    egui::pos2(pill_r.left() + 14.0, cy),
+                    4.0,
+                    if running { th.acc } else { th.muted },
+                );
+                p.text(
+                    egui::pos2(pill_r.left() + 26.0, cy),
+                    egui::Align2::LEFT_CENTER,
+                    &text,
+                    crate::theme::font(14.0, crate::theme::W::Semi),
+                    th.ink,
+                );
+                let stop_r = egui::Rect::from_center_size(
+                    egui::pos2(pill_r.right() - h / 2.0, cy),
+                    vec2(h - 6.0, h - 6.0),
+                );
+                let stop_resp = ui
+                    .interact(
+                        stop_r,
+                        ui.scope_id().with("focus_timer_stop"),
+                        Sense::click(),
+                    )
+                    .on_hover_text(crate::i18n::t("Timer stoppen"));
+                if stop_resp.hovered() {
+                    p.circle_filled(stop_r.center(), (h - 8.0) / 2.0, th.hover());
+                }
+                let sc = stop_r.center();
+                let s = 4.0;
+                let st = egui::Stroke::new(1.4, th.muted);
+                p.line_segment(
+                    [
+                        egui::pos2(sc.x - s, sc.y - s),
+                        egui::pos2(sc.x + s, sc.y + s),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(sc.x - s, sc.y + s),
+                        egui::pos2(sc.x + s, sc.y - s),
+                    ],
+                    st,
+                );
+                let tip = if running {
+                    format!(
+                        "{} · {}",
+                        crate::i18n::tx(label),
+                        crate::i18n::t("Klicken zum Pausieren")
+                    )
+                } else {
+                    format!(
+                        "{} · {}",
+                        crate::i18n::tx(label),
+                        crate::i18n::t("Pausiert — klicken zum Fortsetzen")
+                    )
+                };
+                if stop_resp.clicked() {
+                    stop = true;
+                } else if resp.on_hover_text(tip).clicked() {
+                    toggle = true;
+                }
+            });
+        if stop {
+            self.focus_timer = None;
+        } else if toggle && let Some(timer) = &mut self.focus_timer {
+            timer.running = !timer.running;
+            timer.last_tick = web_time::Instant::now();
+        }
+    }
+}
+
 impl Editor {
     /// Choosing the sine again while it is already the shape tool gives the next sine one more repetition (back to 1
     /// after the most). Call before the choice is stored.
@@ -236,6 +459,33 @@ impl Editor {
         self.sel.clear();
         self.pinch_selection.clear();
         self.sel_bar = None;
+    }
+
+    /// Toggles a non-pen tool (such as Laser or Shape): tapping it while active returns to the previous tool/pen.
+    pub(super) fn toggle_tool(&mut self, tool: Tool) {
+        if self.tool == tool {
+            let back = if self.previous_tool != tool {
+                self.previous_tool
+            } else {
+                Tool::Pen(self.shape_pen)
+            };
+            self.select_tool(back);
+        } else {
+            self.select_tool(tool);
+        }
+    }
+
+    /// True while any egui popup (including `open_bool` popups that do not register in egui's popup memory) is open.
+    /// Prevents touch-scrolling inside pen customization or shape menus from panning the canvas behind them.
+    pub(super) fn has_open_popup(&self, ctx: &egui::Context) -> bool {
+        egui::Popup::is_any_open(ctx)
+            || self.ribbon_state.props_open()
+            || self.shape_menu
+            || self.extra_pen_menu
+            || self.endless_menu_open
+            || self.media.menu
+            || self.pen_palette_menu
+            || self.pen_mixer.is_some()
     }
 
     /// Snap radius in page points for `base` screen points (per setting `snapRadius`); 0 if snapping is off.
@@ -384,6 +634,7 @@ impl Editor {
 
     pub(super) fn shape_popup(&mut self, response: &egui::Response, th: &Theme) {
         let mut chosen = None;
+        let mut return_to_pen = false;
         // Its own id: the header button also has a right-click menu, which would otherwise share the popup id of the
         // button. Only a click outside closes it (user report 2026-11-30: the menu vanished under the mouse).
         egui::Popup::from_response(response)
@@ -406,79 +657,41 @@ impl Editor {
             .show(|ui| {
                 ui.set_min_width(160.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                // Goodnotes style: the basic shapes are in the tool row, its ∑ shows only the math signs.
-                let basic = !self.goodnotes;
-                if basic {
-                    for (choice, label) in ShapeChoice::ALL {
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(160.0, 48.0), Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(rect, 4.0, th.accc);
-                        }
-                        let draft = ShapeDraft {
-                            choice,
-                            start: (4.0, 8.0),
-                            end: (28.0, 28.0),
-                            pen: "BALLPOINT",
-                            color: i32::from_be_bytes([
-                                th.ink.a(),
-                                th.ink.r(),
-                                th.ink.g(),
-                                th.ink.b(),
-                            ]) as i64,
-                            width: 1.8,
-                            periods: kritzel_core::shapes::SINE_PERIODS,
-                            snapped: None,
-                            path: vec![],
-                        };
-                        if let Some(element) = draft.element(String::new()) {
-                            let origin = rect.min;
-                            ui.painter().add(render::element(
-                                &element,
-                                1.0,
-                                &|x, y| origin + vec2(x, y),
-                                ui.painter(),
-                                &self.textures,
-                            ));
-                        }
-                        ui.painter().text(
-                            rect.left_center() + vec2(40.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            choice.shown(label, self.sine_periods),
-                            crate::theme::font(15.0, crate::theme::W::Medium),
-                            th.ink,
-                        );
-                        if resp
-                            .on_hover_text(choice.shown(label, self.sine_periods))
-                            .clicked()
-                        {
-                            chosen = Some(choice);
-                            ui.close();
-                        }
-                    }
-                }
-                // Math shapes as a tile grid: drag a frame, the sign fills it.
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(crate::i18n::t("Mathe"))
-                        .font(crate::theme::font(12.5, crate::theme::W::Semi))
-                        .color(th.muted),
-                );
-                ui.add_space(2.0);
-                let math: Vec<_> = ShapeChoice::math().collect();
-                for row in math.chunks(3) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for &(choice, label) in row {
+                let max_h = (ui.ctx().content_rect().height() - 100.0).max(220.0);
+                let row_h = if cfg!(target_os = "android") {
+                    48.0
+                } else {
+                    34.0
+                };
+                let tile_h = if cfg!(target_os = "android") {
+                    46.0
+                } else {
+                    36.0
+                };
+                let mut body = |ui: &mut egui::Ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    // Goodnotes style: the basic shapes are in the tool row, its ∑ shows only the math signs.
+                    let basic = !self.goodnotes;
+                    if basic {
+                        for (choice, label) in ShapeChoice::ALL {
                             let (rect, resp) =
-                                ui.allocate_exact_size(vec2(50.0, 46.0), Sense::click());
-                            if resp.hovered() || self.shape_choice == choice {
-                                ui.painter().rect_filled(rect, 6.0, th.accc);
+                                ui.allocate_exact_size(vec2(160.0, row_h), Sense::click());
+                            let selected = self.tool == Tool::Shape && self.shape_choice == choice;
+                            if selected || resp.hovered() {
+                                ui.painter().rect_filled(rect, 4.0, th.accc);
+                            }
+                            if selected {
+                                ui.painter().rect_stroke(
+                                    rect.shrink(0.5),
+                                    4.0,
+                                    egui::Stroke::new(1.5, th.acc),
+                                    egui::StrokeKind::Inside,
+                                );
                             }
                             let draft = ShapeDraft {
                                 choice,
-                                start: (14.0, 9.0),
-                                end: (36.0, 37.0),
+                                start: (4.0, 8.0),
+                                end: (28.0, 28.0),
                                 pen: "BALLPOINT",
                                 color: i32::from_be_bytes([
                                     th.ink.a(),
@@ -501,15 +714,180 @@ impl Editor {
                                     &self.textures,
                                 ));
                             }
-                            if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                            ui.painter().text(
+                                rect.left_center() + vec2(40.0, 0.0),
+                                egui::Align2::LEFT_CENTER,
+                                choice.shown(label, self.sine_periods),
+                                crate::theme::font(15.0, crate::theme::W::Medium),
+                                th.ink,
+                            );
+                            if resp
+                                .on_hover_text(choice.shown(label, self.sine_periods))
+                                .clicked()
+                            {
                                 chosen = Some(choice);
                                 ui.close();
                             }
                         }
-                    });
+                    }
+                    // Quick note-taking symbols (check, cross, bullet, important, question, arrow).
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Symbole"))
+                            .font(crate::theme::font(12.5, crate::theme::W::Semi))
+                            .color(th.muted),
+                    );
+                    ui.add_space(2.0);
+                    let syms: Vec<_> = ShapeChoice::symbols().collect();
+                    for row in syms.chunks(3) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for &(choice, label) in row {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(vec2(50.0, tile_h), Sense::click());
+                                let selected =
+                                    self.tool == Tool::Shape && self.shape_choice == choice;
+                                if resp.hovered() || selected {
+                                    ui.painter().rect_filled(rect, 6.0, th.accc);
+                                }
+                                if selected {
+                                    ui.painter().rect_stroke(
+                                        rect.shrink(0.5),
+                                        6.0,
+                                        egui::Stroke::new(1.5, th.acc),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let draft = ShapeDraft {
+                                    choice,
+                                    start: (14.0, 10.0),
+                                    end: (36.0, 36.0),
+                                    pen: "BALLPOINT",
+                                    color: i32::from_be_bytes([
+                                        th.ink.a(),
+                                        th.ink.r(),
+                                        th.ink.g(),
+                                        th.ink.b(),
+                                    ]) as i64,
+                                    width: 2.0,
+                                    periods: kritzel_core::shapes::SINE_PERIODS,
+                                    snapped: None,
+                                    path: vec![],
+                                };
+                                if let Some(element) = draft.element(String::new()) {
+                                    let origin = rect.min;
+                                    ui.painter().add(render::element(
+                                        &element,
+                                        1.0,
+                                        &|x, y| origin + vec2(x, y),
+                                        ui.painter(),
+                                        &self.textures,
+                                    ));
+                                }
+                                if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                                    chosen = Some(choice);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                    // Math shapes as a tile grid: drag a frame, the sign fills it.
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Mathe"))
+                            .font(crate::theme::font(12.5, crate::theme::W::Semi))
+                            .color(th.muted),
+                    );
+                    ui.add_space(2.0);
+                    let math: Vec<_> = ShapeChoice::math().collect();
+                    for row in math.chunks(3) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for &(choice, label) in row {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(vec2(50.0, tile_h), Sense::click());
+                                let selected =
+                                    self.tool == Tool::Shape && self.shape_choice == choice;
+                                if resp.hovered() || selected {
+                                    ui.painter().rect_filled(rect, 6.0, th.accc);
+                                }
+                                if selected {
+                                    ui.painter().rect_stroke(
+                                        rect.shrink(0.5),
+                                        6.0,
+                                        egui::Stroke::new(1.5, th.acc),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let draft = ShapeDraft {
+                                    choice,
+                                    start: (14.0, 9.0),
+                                    end: (36.0, 37.0),
+                                    pen: "BALLPOINT",
+                                    color: i32::from_be_bytes([
+                                        th.ink.a(),
+                                        th.ink.r(),
+                                        th.ink.g(),
+                                        th.ink.b(),
+                                    ]) as i64,
+                                    width: 1.8,
+                                    periods: kritzel_core::shapes::SINE_PERIODS,
+                                    snapped: None,
+                                    path: vec![],
+                                };
+                                if let Some(element) = draft.element(String::new()) {
+                                    let origin = rect.min;
+                                    ui.painter().add(render::element(
+                                        &element,
+                                        1.0,
+                                        &|x, y| origin + vec2(x, y),
+                                        ui.painter(),
+                                        &self.textures,
+                                    ));
+                                }
+                                if resp.on_hover_text(crate::i18n::tx(label)).clicked() {
+                                    chosen = Some(choice);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                };
+                if cfg!(target_os = "android") || max_h < 680.0 {
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .show(ui, body);
+                } else {
+                    body(ui);
+                }
+                if self.tool == Tool::Shape {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    let back_h = if cfg!(target_os = "android") {
+                        48.0
+                    } else {
+                        34.0
+                    };
+                    let (rect, resp) = ui.allocate_exact_size(vec2(160.0, back_h), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, th.hover());
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        crate::i18n::t("Zurück zum Stift"),
+                        crate::theme::font(13.5, crate::theme::W::Medium),
+                        th.acc,
+                    );
+                    if resp.clicked() {
+                        return_to_pen = true;
+                        ui.close();
+                    }
                 }
             });
-        if let Some(choice) = chosen {
+        if return_to_pen {
+            self.toggle_tool(Tool::Shape);
+        } else if let Some(choice) = chosen {
             self.cycle_sine_again(choice);
             self.shape_choice = choice;
         }
@@ -1950,5 +2328,39 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
         assert!(ed.elements().iter().any(|e| e.id() == Some("i")));
         ed.do_undo();
         assert_eq!(ed.elements().len(), 2);
+    }
+
+    #[test]
+    fn open_bool_popups_block_canvas_and_shape_toggles_back_to_pen() {
+        let ctx = egui::Context::default();
+        let mut ed = editor();
+        ed.select_tool(Tool::Pen("BALLPOINT"));
+        assert!(!ed.has_open_popup(&ctx));
+        ed.shape_menu = true;
+        assert!(ed.has_open_popup(&ctx));
+        ed.shape_menu = false;
+        ed.extra_pen_menu = true;
+        assert!(ed.has_open_popup(&ctx));
+        ed.extra_pen_menu = false;
+        ed.toggle_tool(Tool::Shape);
+        assert!(ed.tool == Tool::Shape);
+        ed.toggle_tool(Tool::Shape);
+        assert!(ed.tool == Tool::Pen("BALLPOINT"));
+    }
+
+    #[test]
+    fn focus_timer_counts_down_pauses_and_finishes_cleanly() {
+        let mut t = FocusTimer::start("Fokus", 1);
+        assert_eq!(t.formatted(), "01:00");
+        let t0 = t.last_tick;
+        assert!(!t.tick_at(t0 + std::time::Duration::from_secs(25)));
+        assert_eq!(t.formatted(), "00:35");
+        t.running = false;
+        assert!(!t.tick_at(t0 + std::time::Duration::from_secs(100)));
+        assert_eq!(t.formatted(), "00:35");
+        t.running = true;
+        assert!(t.tick_at(t.last_tick + std::time::Duration::from_secs(40)));
+        assert_eq!(t.formatted(), "00:00");
+        assert!(!t.running);
     }
 }

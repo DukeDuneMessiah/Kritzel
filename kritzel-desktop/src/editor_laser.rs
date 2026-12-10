@@ -120,14 +120,22 @@ impl Editor {
                 .map(|p| view.to_screen(p.0 as f32, p.1 as f32))
                 .collect();
             if self.laser_line && screen.len() >= 2 {
-                // A soft glow under a bright core.
+                let smooth = smooth_laser_points(&screen);
+                // Soft outer glow, saturated red body, and a crisp luminous core.
                 painter.add(egui::Shape::line(
-                    screen.clone(),
-                    Stroke::new(9.0, red.gamma_multiply(0.25 * alpha)),
+                    smooth.clone(),
+                    Stroke::new(9.5, red.gamma_multiply(0.22 * alpha)),
                 ));
                 painter.add(egui::Shape::line(
-                    screen.clone(),
-                    Stroke::new(3.5, red.gamma_multiply(alpha)),
+                    smooth.clone(),
+                    Stroke::new(3.8, red.gamma_multiply(alpha)),
+                ));
+                painter.add(egui::Shape::line(
+                    smooth,
+                    Stroke::new(
+                        1.4,
+                        Color32::from_rgb(0xFF, 0xCC, 0xCC).gamma_multiply(0.85 * alpha),
+                    ),
                 ));
             }
             last = screen.last().copied().or(last);
@@ -142,6 +150,22 @@ impl Editor {
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
+}
+
+/// One Chaikin corner-cutting pass over screen points so the laser trail curves smoothly while keeping endpoints exact.
+fn smooth_laser_points(points: &[Pos2]) -> Vec<Pos2> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut out = Vec::with_capacity(points.len() * 2);
+    out.push(points[0]);
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        out.push(pos2(0.75 * a.x + 0.25 * b.x, 0.75 * a.y + 0.25 * b.y));
+        out.push(pos2(0.25 * a.x + 0.75 * b.x, 0.25 * a.y + 0.75 * b.y));
+    }
+    out.push(*points.last().unwrap());
+    out
 }
 
 fn laser_dot(painter: &egui::Painter, at: Pos2, alpha: f32, red: Color32) {
@@ -208,5 +232,19 @@ mod tests {
         let later = t + 0.2 + LINE_HOLD + LINE_FADE + 0.1;
         ed.laser_down(10.0, 90.0, later);
         assert_eq!(ed.laser.strokes.len(), 1);
+    }
+
+    #[test]
+    fn laser_toggle_returns_to_previous_pen_and_smoothing_keeps_endpoints() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.toggle_tool(Tool::Laser);
+        assert!(ed.tool == Tool::Laser);
+        ed.toggle_tool(Tool::Laser);
+        assert!(ed.tool == Tool::Pen("BALLPOINT"));
+        let raw = [pos2(0.0, 0.0), pos2(20.0, 40.0), pos2(60.0, 0.0)];
+        let smoothed = smooth_laser_points(&raw);
+        assert_eq!(smoothed.first().copied(), Some(raw[0]));
+        assert_eq!(smoothed.last().copied(), Some(raw[2]));
+        assert!(smoothed.len() > raw.len());
     }
 }

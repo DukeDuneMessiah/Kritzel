@@ -34,9 +34,20 @@ pub const SINGLES: [(&str, &str); 6] = [
     ("BRACE_R", "Geschweifte Klammer zu"),
 ];
 
+/// Quick note-taking symbols in the shapes menu, with German names (GitHub #2(10)).
+pub const SYMBOLS: [(&str, &str); 6] = [
+    ("CHECK", "Häkchen"),
+    ("CROSS", "Kreuz"),
+    ("BULLET", "Aufzählungspunkt"),
+    ("BANG", "Wichtig (!)"),
+    ("QUESTION", "Fragezeichen"),
+    ("ARROW_BULLET", "Pfeilpunkt"),
+];
+
 pub fn is_math(k: &str) -> bool {
     MENU.iter()
         .chain(SINGLES.iter())
+        .chain(SYMBOLS.iter())
         .any(|(kind, _)| *kind == k)
 }
 
@@ -417,6 +428,76 @@ pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
                 g.lines.push(ring);
             }
         }
+        "CHECK" => {
+            let line = f.map(&[[0.12, 0.54], [0.38, 0.82], [0.88, 0.18]]);
+            let r = thick.max(pen);
+            ribbon(&mut g.strips, &line, |_| r);
+            disc(&mut g.fill, line[0], r * 0.5);
+            disc(&mut g.fill, line[1], r * 0.5);
+            disc(&mut g.fill, line[2], r * 0.5);
+            g.lines.push(line);
+        }
+        "CROSS" => {
+            let r = thick.max(pen);
+            for seg in [[[0.18, 0.18], [0.82, 0.82]], [[0.82, 0.18], [0.18, 0.82]]] {
+                let line = f.map(&seg);
+                ribbon(&mut g.strips, &line, |_| r);
+                disc(&mut g.fill, line[0], r * 0.5);
+                disc(&mut g.fill, line[1], r * 0.5);
+                g.lines.push(line);
+            }
+        }
+        "BULLET" => {
+            let c = f.unit([0.5, 0.5]);
+            let rad = (f.w.min(f.h) * 0.28).max(pen);
+            disc(&mut g.fill, c, rad);
+            let ring: Vec<P> = (0..=16)
+                .map(|i| {
+                    let a = TAU * i as f64 / 16.0;
+                    [c[0] + rad * a.cos(), c[1] + rad * a.sin()]
+                })
+                .collect();
+            g.lines.push(ring);
+        }
+        "BANG" => {
+            let stem = f.map(&[[0.5, 0.10], [0.5, 0.64]]);
+            let r = (thick * 1.15).max(pen);
+            ribbon(&mut g.strips, &stem, |t| r * (1.1 - 0.35 * t));
+            disc(&mut g.fill, stem[0], r * 0.55);
+            disc(&mut g.fill, stem[1], r * 0.38);
+            g.lines.push(stem);
+            let dot = f.unit([0.5, 0.86]);
+            disc(&mut g.fill, dot, (r * 0.65).max(pen * 0.8));
+            g.lines.push(vec![dot, [dot[0] + 0.5, dot[1]]]);
+        }
+        "QUESTION" => {
+            let r = thick.max(pen);
+            let mut pts = Vec::with_capacity(28);
+            // Smooth top hook from left up-and-over into the center stem.
+            for i in 0..=18 {
+                let t = i as f64 / 18.0;
+                let a = PI * 1.05 - t * PI * 1.35;
+                pts.push([0.5 + 0.26 * a.cos(), 0.28 - 0.19 * a.sin()]);
+            }
+            pts.push([0.54, 0.48]);
+            pts.push([0.50, 0.56]);
+            pts.push([0.50, 0.66]);
+            let curve = f.map(&pts);
+            ribbon(&mut g.strips, &curve, |_| r);
+            disc(&mut g.fill, curve[0], r * 0.5);
+            disc(&mut g.fill, *curve.last()?, r * 0.5);
+            g.lines.push(curve);
+            let dot = f.unit([0.5, 0.86]);
+            disc(&mut g.fill, dot, (r * 0.65).max(pen * 0.8));
+            g.lines.push(vec![dot, [dot[0] + 0.5, dot[1]]]);
+        }
+        "ARROW_BULLET" => {
+            let tri = f.map(&[[0.22, 0.14], [0.84, 0.50], [0.22, 0.86]]);
+            g.fill.push(tri.clone());
+            let mut outline = tri;
+            outline.push(outline[0]);
+            g.lines.push(outline);
+        }
         _ => {
             let (shape, kind, sides): (Vec<P>, char, &[Side]) = match k {
                 "PARENS" => (paren_unit(), '(', &[(0.0, 0.14, false), (0.86, 1.0, true)]),
@@ -519,5 +600,18 @@ mod tests {
             2,
             "zwei Tropfen"
         );
+    }
+
+    #[test]
+    fn quick_note_symbols_render_non_empty_geometry_within_frame() {
+        for (k, _) in SYMBOLS {
+            assert!(is_math(k), "{k} should be handled by math_shapes");
+            let g = glyph(k, &[10.0, 20.0, 50.0, 20.0, 10.0, 60.0], 2.0)
+                .unwrap_or_else(|| panic!("missing glyph for {k}"));
+            assert!(
+                !g.lines.is_empty() || !g.fill.is_empty() || !g.strips.is_empty(),
+                "empty geometry for {k}"
+            );
+        }
     }
 }
