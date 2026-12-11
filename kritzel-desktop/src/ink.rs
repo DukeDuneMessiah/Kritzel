@@ -58,6 +58,11 @@ impl LiveMeshCache {
         }
         if self.seen != source.len() {
             if self.seen == 0 {
+                self.stream
+                    .set_feather(kritzel_core::ink_geometry::zoomed_out_feather(
+                        kritzel_core::ink_geometry::FEATHER,
+                        zoom,
+                    ));
                 self.style = source.first().and_then(|p| {
                     kritzel_core::ink_style::StrokeStyle::new(
                         pen,
@@ -82,6 +87,8 @@ impl LiveMeshCache {
                     pos,
                     width as f32 * width_factor(pen, p[2] as f32) * zoom / 2.,
                     0.35,
+                    zoom,
+                    kritzel_core::ink_geometry::FEATHER,
                 )
             };
             let final_count = n.saturating_sub(margin).max(self.fed);
@@ -131,6 +138,11 @@ impl LiveMeshCache {
         }
         if self.seen != source.len() {
             if self.seen == 0 {
+                self.stream
+                    .set_feather(kritzel_core::ink_geometry::zoomed_out_feather(
+                        kritzel_core::ink_geometry::FEATHER,
+                        zoom,
+                    ));
                 self.style = source.first().and_then(|p| {
                     kritzel_core::ink_style::StrokeStyle::new(
                         pen,
@@ -147,6 +159,8 @@ impl LiveMeshCache {
                     pos,
                     width as f32 * width_factor(pen, point[2] as f32) * zoom / 2.,
                     0.35,
+                    zoom,
+                    kritzel_core::ink_geometry::FEATHER,
                 ));
             }
             self.seen = source.len();
@@ -170,25 +184,32 @@ impl LiveMeshCache {
 
 /// Point for the mesh: radius and edge opacity from the pen effects (`ink_style`), if the pen has any.
 /// The live and the finished stroke call this with the same raw points in the same order.
+/// Below 100 % zoom thin points get narrower or lighter instead of staying at `min_radius`
+/// (`ink_geometry::zoomed_out`), so a zoomed-out page looks like its 100 % picture scaled down.
+#[allow(clippy::too_many_arguments)]
 fn styled_point(
     style: &mut Option<kritzel_core::ink_style::StrokeStyle>,
     raw: &[f64; 3],
     pos: Pos2,
     base_radius: f32,
     min_radius: f32,
+    zoom: f32,
+    feather: f32,
 ) -> kritzel_core::ink_geometry::Point {
     let shade = style
         .as_mut()
         .map_or(kritzel_core::ink_style::Shade::PLAIN, |s| {
             s.next(raw[0] as f32, raw[1] as f32, raw[2] as f32)
         });
-    let mut point = kritzel_core::ink_geometry::Point::new(
-        pos.x,
-        pos.y,
-        (base_radius * shade.radius).max(min_radius),
+    let (radius, alpha) = kritzel_core::ink_geometry::zoomed_out(
+        base_radius * shade.radius,
+        zoom,
+        min_radius,
+        feather,
     );
-    point.alpha_left = shade.alpha_left;
-    point.alpha_right = shade.alpha_right;
+    let mut point = kritzel_core::ink_geometry::Point::new(pos.x, pos.y, radius);
+    point.alpha_left = shade.alpha_left * alpha;
+    point.alpha_right = shade.alpha_right * alpha;
     point
 }
 
@@ -205,14 +226,18 @@ pub(crate) fn core_mesh(geometry: kritzel_core::ink_geometry::Geometry, color: C
 }
 
 /// Stroked shape polyline mesh with smooth round caps and round joins (matching freehand strokes and PDF `1 J 1 j`).
-pub(crate) fn polyline_mesh(points: &[Pos2], width: f32, color: Color32) -> Mesh {
+/// `zoom` only narrows the soft edge when zoomed out (`ink_geometry::zoomed_out_feather`).
+pub(crate) fn polyline_mesh(points: &[Pos2], width: f32, color: Color32, zoom: f32) -> Mesh {
     let pts: Vec<[f32; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
     let half_width = (width / 2.0).max(0.35);
     core_mesh(
         kritzel_core::ink_geometry::stroke_polyline(
             &pts,
             half_width,
-            kritzel_core::ink_geometry::FEATHER,
+            kritzel_core::ink_geometry::zoomed_out_feather(
+                kritzel_core::ink_geometry::FEATHER,
+                zoom,
+            ),
         ),
         color,
     )
@@ -415,6 +440,8 @@ fn stroke_mesh_end(
                 pos,
                 width as f32 * width_factor(pen, point[2] as f32) * zoom / 2.,
                 min_radius,
+                zoom,
+                feather,
             )
         })
         .collect();
@@ -426,7 +453,7 @@ fn stroke_mesh_end(
             line.len().saturating_sub(1),
             true,
             true,
-            feather,
+            kritzel_core::ink_geometry::zoomed_out_feather(feather, zoom),
         ),
         color(c, pen),
     )
@@ -472,7 +499,8 @@ pub fn dashed_stroke_mesh(
         .sum::<f32>()
         / raw.len() as f32;
     let w = width as f32 * factor;
-    let radius = (w * zoom / 2.0).max(min_radius);
+    let (radius, alpha) =
+        kritzel_core::ink_geometry::zoomed_out(w * zoom / 2.0, zoom, min_radius, feather);
     let line: Vec<Pos2> = raw
         .iter()
         .map(|p| to_screen(p[0] as f32, p[1] as f32))
@@ -488,11 +516,21 @@ pub fn dashed_stroke_mesh(
         }
         let points: Vec<kritzel_core::ink_geometry::Point> = span
             .iter()
-            .map(|p| kritzel_core::ink_geometry::Point::new(p.x, p.y, radius))
+            .map(|p| {
+                let mut point = kritzel_core::ink_geometry::Point::new(p.x, p.y, radius);
+                point.alpha_left = alpha;
+                point.alpha_right = alpha;
+                point
+            })
             .collect();
         let last = points.len() - 1;
         let geometry = kritzel_core::ink_geometry::tessellate_span_feather(
-            &points, 0, last, true, true, feather,
+            &points,
+            0,
+            last,
+            true,
+            true,
+            kritzel_core::ink_geometry::zoomed_out_feather(feather, zoom),
         );
         let part = core_mesh(geometry, color);
         let offset = mesh.vertices.len() as u32;

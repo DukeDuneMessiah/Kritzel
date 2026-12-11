@@ -85,6 +85,9 @@ mod text_toolbar;
 #[cfg(test)]
 #[path = "editor_toolbar_tests.rs"]
 mod toolbar_tests;
+#[cfg(test)]
+#[path = "editor_zoomed_out_tests.rs"]
+mod zoomed_out_tests;
 use text::{TextEdit, TextTap};
 #[path = "editor_alignment.rs"]
 mod alignment;

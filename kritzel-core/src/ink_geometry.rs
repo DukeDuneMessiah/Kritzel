@@ -62,6 +62,45 @@ pub fn width_factor(pen: &str, pressure: f32) -> f32 {
     }
 }
 
+/// Lightest a zoomed-out stroke gets, so faint handwriting does not vanish completely.
+pub const ZOOMED_OUT_MIN_ALPHA: f32 = 0.15;
+
+/// Soft edge actually drawn at `zoom` for a stroke whose edge is `feather` at 100 %: narrower when zoomed out (down to
+/// half), so thin strokes stay crisp and keep their color instead of being mostly blurred edge. Unchanged at 100 %
+/// and above. The live and the finished stroke use the same value.
+pub fn zoomed_out_feather(feather: f32, zoom: f32) -> f32 {
+    if zoom > 0. && zoom < 1. {
+        feather * zoom.max(0.5)
+    } else {
+        feather
+    }
+}
+
+/// Radius and opacity of a stroke point drawn at `zoom` < 1, so that the page looks like its 100 % picture scaled
+/// down (bug report 2026-12-11: far zoomed out, handwriting ran together into dark areas).
+///
+/// `radius` is the point's radius on screen at this zoom, `min_radius` the smallest radius drawn, and `feather` the
+/// soft edge outside the radius at 100 % (drawn with [`zoomed_out_feather`]). A thin stroke would otherwise stay at
+/// `min_radius` plus the edge and cover several times more of the page than at 100 %. Instead the ink across the
+/// stroke (core plus half the edge on each side) keeps its share of the 100 % picture: first the core gets narrower,
+/// and once it would go below `min_radius`, the point gets lighter instead. At 100 % and above this is exactly
+/// `(radius.max(min_radius), 1)`.
+pub fn zoomed_out(radius: f32, zoom: f32, min_radius: f32, feather: f32) -> (f32, f32) {
+    let shown = radius.max(min_radius);
+    if !(zoom > 0. && zoom < 1.) || !radius.is_finite() {
+        return (shown, 1.);
+    }
+    // Width at 100 % (at least the minimum), with its edge, scaled to this zoom.
+    let target = zoom * (2. * (radius / zoom).max(min_radius) + feather);
+    let edge = zoomed_out_feather(feather, zoom);
+    let core = (target - edge) / 2.;
+    if core >= min_radius {
+        return (core.min(shown), 1.);
+    }
+    let alpha = target / (2. * min_radius + edge);
+    (min_radius, alpha.clamp(ZOOMED_OUT_MIN_ALPHA, 1.))
+}
+
 fn curve(output: &mut Vec<Point>, start: Point, control: Point, end: Point) {
     let chord = start.distance(end);
     let steps = if chord < 3. {
@@ -223,6 +262,8 @@ impl StrokeStream {
 pub struct StrokeTessellator {
     stream: StrokeStream,
     segments: usize,
+    /// Soft edge, `None` = [`FEATHER`] (narrower when zoomed out, [`zoomed_out_feather`]).
+    feather: Option<f32>,
 }
 pub struct MeshUpdate {
     pub prefix: Vec<Geometry>,
@@ -233,6 +274,20 @@ impl StrokeTessellator {
     pub fn push(&mut self, point: Point) -> bool {
         self.stream.push(point)
     }
+    /// Soft edge of all meshes from now on; set it before the first point.
+    pub fn set_feather(&mut self, feather: f32) {
+        self.feather = Some(feather);
+    }
+    fn span(&self, line: &[Point], first: usize, last: usize, start: bool, end: bool) -> Geometry {
+        tessellate_span_feather(
+            line,
+            first,
+            last,
+            start,
+            end,
+            self.feather.unwrap_or(FEATHER),
+        )
+    }
     /// Mesh of the end of the stroke as it would look with the provisional points `extra` appended, without
     /// consuming them (they may still change). Replaces the `tail` of [`Self::take_update`].
     pub fn preview_tail(&self, extra: &[Point]) -> Geometry {
@@ -240,7 +295,7 @@ impl StrokeTessellator {
         let from = self.segments.saturating_sub(1);
         let mut tail = line[from.min(line.len())..].to_vec();
         tail.extend(self.stream.preview_line(extra));
-        tessellate_span(
+        self.span(
             &tail,
             usize::from(self.segments > 0),
             tail.len().saturating_sub(1),
@@ -254,13 +309,7 @@ impl StrokeTessellator {
         const SEGMENTS_PER_CHUNK: usize = 128;
         while self.segments + SEGMENTS_PER_CHUNK + 1 < line.len() {
             let end = self.segments + SEGMENTS_PER_CHUNK;
-            prefix.push(tessellate_span(
-                line,
-                self.segments,
-                end,
-                self.segments == 0,
-                false,
-            ));
+            prefix.push(self.span(line, self.segments, end, self.segments == 0, false));
             self.segments = end;
         }
         let from = self.segments.saturating_sub(1);
@@ -268,7 +317,7 @@ impl StrokeTessellator {
         tail.extend(self.stream.tail());
         MeshUpdate {
             prefix,
-            tail: tessellate_span(
+            tail: self.span(
                 &tail,
                 usize::from(self.segments > 0),
                 tail.len().saturating_sub(1),
@@ -706,6 +755,69 @@ fn is_turning_point(line: &[Point], i: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ink across the stroke: core plus half of the soft edge on each side.
+    fn ink(radius: f32, alpha: f32, feather: f32) -> f32 {
+        alpha * (2. * radius + feather)
+    }
+
+    #[test]
+    fn at_full_zoom_and_closer_nothing_changes() {
+        for zoom in [1.0, 1.5, 4.0] {
+            assert_eq!(zoomed_out_feather(FEATHER, zoom), FEATHER);
+            for radius in [0.05, 0.2, 0.35, 0.75, 3.0] {
+                assert_eq!(
+                    zoomed_out(radius * zoom, zoom, 0.35, FEATHER),
+                    ((radius * zoom).max(0.35), 1.0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zoomed_out_strokes_keep_the_ink_of_their_full_zoom_picture() {
+        // A 1.5 pt ballpoint (radius 0.75) on the canvas and in a thumbnail edge.
+        for (min, feather) in [(0.35, FEATHER), (0.1, 0.3)] {
+            let full = ink(0.75_f32.max(min), 1.0, feather);
+            for zoom in [0.9, 0.6, 0.4, 0.26, 0.15] {
+                let (r, a) = zoomed_out(0.75 * zoom, zoom, min, feather);
+                let edge = zoomed_out_feather(feather, zoom);
+                assert!(edge < feather && edge >= feather / 2.0);
+                assert!(r >= min - 1e-6, "never below the minimum radius");
+                assert!(
+                    r <= (0.75 * zoom).max(min) + 1e-6,
+                    "never wider than before"
+                );
+                let scaled = full * zoom;
+                if a > ZOOMED_OUT_MIN_ALPHA {
+                    assert!(
+                        (ink(r, a, edge) - scaled).abs() < 1e-4,
+                        "zoom {zoom}: ink {} instead of {scaled}",
+                        ink(r, a, edge)
+                    );
+                }
+            }
+        }
+        // Far out the stroke gets lighter, but stays visible.
+        let (r, a) = zoomed_out(0.75 * 0.26, 0.26, 0.35, FEATHER);
+        assert_eq!(r, 0.35);
+        assert!((ZOOMED_OUT_MIN_ALPHA..0.6).contains(&a), "alpha {a}");
+        assert_eq!(
+            zoomed_out(0.001, 0.01, 0.35, FEATHER).1,
+            ZOOMED_OUT_MIN_ALPHA
+        );
+    }
+
+    #[test]
+    fn thick_strokes_zoomed_out_keep_their_width_and_stay_opaque() {
+        // Down to half zoom the narrower edge alone scales the stroke's ink; the core keeps its radius.
+        assert_eq!(zoomed_out(4.0 * 0.5, 0.5, 0.35, FEATHER), (2.0, 1.0));
+        // Further out the edge stops shrinking, so the core gives up a little.
+        let (r, a) = zoomed_out(4.0 * 0.25, 0.25, 0.35, FEATHER);
+        assert_eq!(a, 1.0);
+        assert!(r < 1.0 && r > 0.8, "radius {r}");
+    }
+
     #[test]
     fn translucent_strokes_get_half_caps_that_do_not_cover_the_strip() {
         // Bug list 2026-11-13: the pencil (opacity < 1) showed a dark dot at every end and turning point
