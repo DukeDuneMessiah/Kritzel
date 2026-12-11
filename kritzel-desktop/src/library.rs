@@ -4617,6 +4617,8 @@ mod trash_tests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OtherImport {
     OneNote,
+    /// Whole folder trees of PDFs, keeping the subfolders (the OneNote dialog's PDF kind).
+    PdfFolder,
     /// A format of the core registry, by its id (`FormatInfo::id`).
     Format(&'static str),
 }
@@ -4627,6 +4629,10 @@ impl OtherImport {
     /// All entries in menu order. Plain PDF is left out: "PDF öffnen …" already stands in the menu.
     pub fn all() -> Vec<Self> {
         let mut list = vec![Self::OneNote];
+        // Folders need the folder picker of the PC; single PDFs go through "PDF öffnen …" everywhere.
+        if !cfg!(any(target_arch = "wasm32", target_os = "android")) {
+            list.push(Self::PdfFolder);
+        }
         list.extend(
             kritzel_core::interchange::importers()
                 .into_iter()
@@ -4639,29 +4645,35 @@ impl OtherImport {
 
     fn info(self) -> Option<&'static kritzel_core::interchange::FormatInfo> {
         match self {
-            Self::OneNote => None,
+            Self::OneNote | Self::PdfFolder => None,
             Self::Format(id) => kritzel_core::interchange::importer(id).map(|i| i.info()),
         }
     }
 
     /// German label (translated where shown).
     pub fn label(self) -> String {
-        match self.info() {
-            None => "OneNote importieren …".into(),
-            Some(info) => format!("{} importieren …", info.name),
+        match (self, self.info()) {
+            (Self::PdfFolder, _) => "PDF-Ordner importieren …".into(),
+            (_, None) => "OneNote importieren …".into(),
+            (_, Some(info)) => format!("{} importieren …", info.name),
         }
     }
 
     pub fn hint(self) -> &'static str {
-        match self.info() {
-            None => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
-            Some(info) => info.hint,
+        match (self, self.info()) {
+            (Self::PdfFolder, _) => {
+                "Ganze Ordner mit PDFs übernehmen; Unterordner werden Kritzel-Ordner, Handschrift und Textfelder \
+                 aus Anmerkungen werden bearbeitbar"
+            }
+            (_, None) => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
+            (_, Some(info)) => info.hint,
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
             Self::OneNote => "lib_folder",
+            Self::PdfFolder => "a_pictureAsPdf",
             Self::Format(id) if id.ends_with("pdf") => "a_pictureAsPdf",
             Self::Format(_) => "lib_folder",
         }

@@ -198,6 +198,8 @@ pub struct BuildOptions<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub strokes: usize,
+    /// Shapes (lines, rectangles, ellipses); the Goodnotes import counts them, OneNote has none.
+    pub shapes: usize,
     pub pdf_pages: usize,
     pub pictures: usize,
     pub texts: usize,
@@ -212,6 +214,7 @@ pub struct Stats {
 impl Stats {
     pub fn add(&mut self, other: &Stats) {
         self.strokes += other.strokes;
+        self.shapes += other.shapes;
         self.pdf_pages += other.pdf_pages;
         self.pictures += other.pictures;
         self.texts += other.texts;
@@ -235,6 +238,7 @@ impl Stats {
     pub fn summary(&self) -> String {
         let parts: Vec<String> = [
             (self.strokes, "Strich", "Striche"),
+            (self.shapes, "Form", "Formen"),
             (self.pdf_pages, "PDF-Seite", "PDF-Seiten"),
             (self.pictures, "Bild", "Bilder"),
             (self.texts, "Textfeld", "Textfelder"),

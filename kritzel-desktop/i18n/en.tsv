@@ -970,6 +970,60 @@ Abschnitte einzeln wählen	Choose sections one by one
 Auch den Papierkorb von OneNote importieren	Also import OneNote's recycle bin
 OneNote wird importiert …	Importing OneNote …
 Abschnitt {} von {}	Section {} of {}
+Goodnotes importieren	Import Goodnotes
+Handschrift, Formen, Textmarker, Bilder, Text und die PDF-Seiten werden zu normalen, bearbeitbaren Kritzel-Inhalten. Ganze Ordner aus Goodnotes (Teilen › Exportieren › Goodnotes) behalten ihre Struktur. Die Goodnotes-Dateien bleiben unverändert.	Handwriting, shapes, highlighter, pictures, text and the PDF pages become normal, editable Kritzel content. Whole folders from Goodnotes (Share › Export › Goodnotes) keep their structure. The Goodnotes files stay unchanged.
+Notizbücher wählen …	Choose notebooks …
+Goodnotes-Notizbücher (.goodnotes) oder ganzen Ordner hierher ziehen	Drag Goodnotes notebooks (.goodnotes) or a whole folder here
+Goodnotes-Notizbücher (.goodnotes) hierher ziehen	Drag Goodnotes notebooks (.goodnotes) here
+1 Notizbuch	1 notebook
+{} Notizbücher	{} notebooks
+1 Abschnitt	1 section
+{} Abschnitte	{} sections
+1 Notizbuch importieren	Import 1 notebook
+{} Notizbücher importieren	Import {} notebooks
+{} von {} Notizbüchern · {}	{} of {} notebooks · {}
+In „{}“ gibt es keine Goodnotes-Notizbücher (.goodnotes).	There are no Goodnotes notebooks (.goodnotes) in “{}”.
+Einzelne Notizbücher	Single notebooks
+Notizbücher einzeln wählen	Choose notebooks one by one
+Ordnerstruktur übernehmen (Goodnotes-Ordner werden Kritzel-Ordner)	Keep the folder structure (Goodnotes folders become Kritzel folders)
+Ordnerstruktur übernehmen (Goodnotes-Ordner werden Unterordner)	Keep the folder structure (Goodnotes folders become subfolders)
+Jedes Notizbuch wird ein Heft mit seinen Seiten; ein unendliches Whiteboard wird eine Endlosseite.	Each notebook becomes a Kritzel notebook with its pages; an infinite whiteboard becomes an endless page.
+Goodnotes wird importiert …	Importing Goodnotes …
+Notizbuch {} von {}	Notebook {} of {}
+Goodnotes-Notizbücher wählen	Choose Goodnotes notebooks
+Goodnotes-Ordner wählen	Choose a Goodnotes folder
+Goodnotes-Notizbücher (.goodnotes) mit PDF, Handschrift, Formen, Bildern und Text; auch ganze Ordner	Goodnotes notebooks (.goodnotes) with PDF, handwriting, shapes, pictures and text; also whole folders
+Die Goodnotes-Datei ist beschädigt: {}	The Goodnotes file is damaged: {}
+Die Datei ist kein Goodnotes-Notizbuch (index.events.pb fehlt).	The file is not a Goodnotes notebook (index.events.pb is missing).
+Ein Bild fehlt in der Datei und wurde übersprungen.	A picture is missing from the file and was skipped.
+{} Seite(n) ohne lesbaren Hintergrund wurden als leere Seiten übernommen.	{} page(s) without a readable background were taken over as blank pages.
+{} ({}) werden noch nicht übernommen.	{} ({}) are not taken over yet.
+Andere Elemente	Other elements
+Goodnotes-PDF	Goodnotes PDF
+PDF-Ordner importieren …	Import PDF folder …
+PDF-Ordner importieren	Import PDF folder
+Ganze Ordner mit PDFs übernehmen; Unterordner werden Kritzel-Ordner, Handschrift und Textfelder aus Anmerkungen werden bearbeitbar	Take over whole folders of PDFs; subfolders become Kritzel folders, handwriting and text boxes from annotations become editable
+Jede PDF wird ein Heft wie mit „PDF öffnen“: Handschrift, Notizen und Textfelder aus Anmerkungen werden bearbeitbar. Unterordner bleiben erhalten. Die PDF-Dateien bleiben unverändert.	Each PDF becomes a notebook as with “Open PDF”: handwriting, notes and text boxes from annotations become editable. Subfolders are kept. The PDF files stay unchanged.
+PDFs wählen …	Choose PDFs …
+PDFs oder ganzen Ordner hierher ziehen	Drag PDFs or a whole folder here
+PDFs hierher ziehen	Drag PDFs here
+1 PDF	1 PDF
+{} PDFs	{} PDFs
+1 PDF importieren	Import 1 PDF
+{} PDFs importieren	Import {} PDFs
+{} von {} PDFs · {}	{} of {} PDFs · {}
+In „{}“ gibt es keine PDFs.	There are no PDFs in “{}”.
+Einzelne PDFs	Single PDFs
+PDFs einzeln wählen	Choose PDFs one by one
+Ordnerstruktur übernehmen (Ordner werden Kritzel-Ordner)	Keep the folder structure (folders become Kritzel folders)
+Ordnerstruktur übernehmen (Ordner werden Unterordner)	Keep the folder structure (folders become subfolders)
+Jede PDF wird ein Heft mit ihren Seiten als Hintergrund.	Each PDF becomes a notebook with its pages as background.
+PDFs werden importiert …	Importing PDFs …
+PDF {} von {}	PDF {} of {}
+PDFs wählen	Choose PDFs
+Ordner mit PDFs wählen	Choose a folder with PDFs
+PDF (.pdf)	PDF (.pdf)
+Dieser Import fehlt in dieser Version.	This version lacks this import.
 PDF-Seiten {} von {} · 	PDF pages {} of {} ·
 Wird nach diesem Heft angehalten …	Stopping after this notebook …
 Import fertig	Import finished
@@ -2023,7 +2077,6 @@ Ausschnitt unlesbar.	The clip cannot be read.
 Ausschnitt nicht eingefügt.	The clip was not inserted.
 Andere Dateitypen importieren	Import other file types
 Goodnotes importieren …	Import Goodnotes …
-Goodnotes importieren	Import Goodnotes
 Goodnotes-Export (PDF)	Goodnotes export (PDF)
 Als PDF exportierte Goodnotes-Notizbücher übernehmen; die Handschrift wird editierbar	Take over Goodnotes notebooks exported as PDF; the handwriting becomes editable
 Zur Bibliothek	To the library

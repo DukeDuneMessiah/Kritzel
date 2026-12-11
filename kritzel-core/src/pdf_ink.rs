@@ -7,10 +7,12 @@
 //! draw every stroke twice (once from the PDF, once from the notebook).
 //!
 //! - The original bytes stay in front; the annotations are only dropped from the pages' `/Annots` in an appended
-//!   incremental update ([`crate::pdf_overlay::without_annots`]). Other annotations (Goodnotes stamps for text
-//!   boxes and pictures, links, comments) stay in the background as they are.
+//!   incremental update ([`crate::pdf_overlay::without_annots`]). Other annotations (Goodnotes stamps for pictures
+//!   and connector arrows, links) stay in the background as they are; notes and free text boxes are taken over by
+//!   [`crate::pdf_notes`].
 //! - Highlighters are recognized by transparency (`/CA` of the annotation or of its appearance, Goodnotes 0.5 with
-//!   `/BM /Multiply`) and become `HIGHLIGHTER` strokes, everything else `BALLPOINT`. The PDF stores no pressure,
+//!   `/BM /Multiply`, Edge 0.8), by the intent `/IT /InkHighlight` or by multiply blending in the appearance (Firefox
+//!   draws its highlighter opaque with `/BM /Multiply`), and become `HIGHLIGHTER` strokes, everything else `BALLPOINT`. The PDF stores no pressure,
 //!   hence 0.5 (ballpoint width factor 1.0, so the Kritzel width equals the PDF line width).
 //! - Annotations may be objects of their own (Goodnotes) or dictionaries written directly into `/Annots` (PDFium).
 //!   Both are converted; hidden annotations and ink without points stay in the background unchanged.
@@ -166,39 +168,51 @@ fn ink_annot(annot: &Dict<'_>, to_display: [f64; 6]) -> Option<InkAnnot> {
         })
         .filter(|w| w.is_finite() && *w > 0.0)
         .unwrap_or(1.0);
-    let alpha = annot
-        .get::<f64>(b"CA")
-        .unwrap_or(1.0)
-        .min(appearance_alpha(annot));
+    let (appearance_alpha, multiply) = appearance_blend(annot);
+    let alpha = annot.get::<f64>(b"CA").unwrap_or(1.0).min(appearance_alpha);
+    // Browsers name their highlighter (pdf.js and Edge: `/IT /InkHighlight`); Firefox draws it opaque, multiplied.
+    let intent = annot
+        .get::<Name<'_>>(b"IT")
+        .is_some_and(|it| &*it == b"InkHighlight");
     Some(InkAnnot {
         pos: 0,
         lines,
         width,
         color,
-        highlighter: alpha < HIGHLIGHTER_ALPHA,
+        highlighter: alpha < HIGHLIGHTER_ALPHA || intent || multiply,
     })
 }
 
 /// Lowest stroke opacity (`/CA`) in the graphics states of the normal appearance (Goodnotes puts the highlighter's
-/// transparency there, not on the annotation).
-fn appearance_alpha(annot: &Dict<'_>) -> f64 {
+/// transparency there, not on the annotation), and whether one of them multiplies (`/BM /Multiply`, a highlighter
+/// that lets the text show through).
+fn appearance_blend(annot: &Dict<'_>) -> (f64, bool) {
     let Some(normal) = annot
         .get::<Dict<'_>>(b"AP")
         .and_then(|ap| ap.get::<Stream<'_>>(b"N"))
     else {
-        return 1.0;
+        return (1.0, false);
     };
     let Some(states) = normal
         .dict()
         .get::<Dict<'_>>(b"Resources")
         .and_then(|r| r.get::<Dict<'_>>(b"ExtGState"))
     else {
-        return 1.0;
+        return (1.0, false);
     };
-    states
+    let states: Vec<Dict<'_>> = states
         .keys()
-        .filter_map(|key| states.get::<Dict<'_>>(&*key)?.get::<f64>(b"CA"))
-        .fold(1.0, f64::min)
+        .filter_map(|key| states.get::<Dict<'_>>(&*key))
+        .collect();
+    let alpha = states
+        .iter()
+        .filter_map(|s| s.get::<f64>(b"CA"))
+        .fold(1.0, f64::min);
+    let multiply = states.iter().any(|s| {
+        s.get::<Name<'_>>(b"BM")
+            .is_some_and(|bm| &*bm == b"Multiply")
+    });
+    (alpha, multiply)
 }
 
 /// PDF color (gray, RGB or CMYK, components 0…1) as 0xRRGGBB. `None` for no color.

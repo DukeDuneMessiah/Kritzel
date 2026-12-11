@@ -1,8 +1,8 @@
 //! PDF import through the registry: a thin adapter around [`crate::assets::pdf_notebook`], which keeps handwriting
 //! from `/Ink` annotations editable ([`crate::pdf_ink`]) and turns notes into comments ([`crate::pdf_notes`]).
 //!
-//! Two entries share it: plain "PDF" and "Goodnotes", whose editable PDF export is the reliable way out of Goodnotes
-//! until `.goodnotes` files are read directly. PDF export keeps its own dialog (`pdf_export`).
+//! Two entries share it: plain "PDF" and "Goodnotes-PDF", the editable PDF export of Goodnotes (native `.goodnotes`
+//! files have their own importer, `goodnotes`). PDF export keeps its own dialog (`pdf_export`).
 
 use super::format::{
     Confidence, FormatInfo, ImportContext, ImportInput, Imported, Importer, Report,
@@ -25,7 +25,7 @@ pub static GOODNOTES_PDF: GoodnotesPdf = GoodnotesPdf;
 
 static GOODNOTES_INFO: FormatInfo = FormatInfo {
     id: "goodnotes-pdf",
-    name: "Goodnotes",
+    name: "Goodnotes-PDF",
     extensions: &["pdf"],
     hint: "Als PDF exportierte Goodnotes-Notizbücher übernehmen; die Handschrift wird editierbar",
 };
@@ -73,7 +73,7 @@ impl Importer for GoodnotesPdf {
         &GOODNOTES_INFO
     }
     /// A Goodnotes export cannot be told apart cheaply; detection leaves PDFs to [`Pdf`], which reads them the same
-    /// way. The menu entry "Goodnotes importieren …" picks this importer explicitly.
+    /// way. The menu entry "Goodnotes-PDF importieren …" picks this importer explicitly.
     fn sniff(&self, name: &str, bytes: &[u8]) -> Confidence {
         match sniff_pdf(bytes, name, &GOODNOTES_INFO) {
             Confidence::No => Confidence::No,

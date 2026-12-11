@@ -299,10 +299,19 @@ impl Reader<'_, '_> {
             "eraser" => (Tool::Pen, [255, 255, 255, 255]),
             _ => (Tool::Pen, color(node, [0, 0, 0, 255])),
         };
-        if node
-            .attribute("fill")
-            .and_then(|f| f.trim().parse::<i64>().ok())
-            .is_some_and(|f| f > 0)
+        // Xournal++ sets `fill` on highlighter strokes by default; only a stroke that encloses an area (three
+        // distinct points or more, not a straight highlighter line) actually shows a fill.
+        let mut distinct: Vec<[f64; 2]> = Vec::new();
+        for p in &points {
+            if !distinct.contains(p) && distinct.len() < 3 {
+                distinct.push(*p);
+            }
+        }
+        if distinct.len() >= 3
+            && node
+                .attribute("fill")
+                .and_then(|f| f.trim().parse::<i64>().ok())
+                .is_some_and(|f| f > 0)
         {
             self.b
                 .report()

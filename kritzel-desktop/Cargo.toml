@@ -13,7 +13,7 @@ ink-lab = []
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "clipboard"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-kritzel-core = { version = "0.1.0", path = "../kritzel-core", features = ["pdf", "onenote", "xournal", "excalidraw", "svg", "inkml"] }
+kritzel-core = { version = "0.1.0", path = "../kritzel-core", features = ["pdf", "onenote", "xournal", "excalidraw", "svg", "inkml", "goodnotes"] }
 resvg = "0.49"
 serde_json = "1.0.154"
 web-time = "1"
@@ -45,7 +45,7 @@ raw-window-handle = "0.6"
 winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
-kritzel-core = { version = "0.1.0", path = "../kritzel-core", features = ["pdf", "onenote", "xournal", "excalidraw", "svg", "inkml", "test-data"] }
+kritzel-core = { version = "0.1.0", path = "../kritzel-core", features = ["pdf", "onenote", "xournal", "excalidraw", "svg", "inkml", "goodnotes", "test-data"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 pollster = "0.4"

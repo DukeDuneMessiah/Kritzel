@@ -275,12 +275,20 @@ pub fn pdf_notebook(
         return Err("Ungültige Heftkennung.".into());
     }
     let crate::pdf_ink::TakenOver { pdf, pages } = crate::pdf_ink::take_over(bytes)?;
-    // Sticky notes and highlights with a note become comments ([`crate::pdf_notes`]).
-    let crate::pdf_notes::TakenNotes { pdf, pages: notes } = crate::pdf_notes::take_over(pdf)?;
+    // Sticky notes and highlights with a note become comments, free text boxes text boxes ([`crate::pdf_notes`]).
+    let crate::pdf_notes::TakenNotes {
+        pdf,
+        pages: notes,
+        texts,
+    } = crate::pdf_notes::take_over(pdf)?;
     let pdf = std::sync::Arc::new(pdf);
     let sizes = crate::pdf::page_sizes(pdf.clone())?;
     let pdf = std::sync::Arc::unwrap_or_clone(pdf);
     let comments = |file: &mut KritzelFile, index: usize, page_id: &str| {
+        if let (Some(page), Some(list)) = (file.pages.get_mut(page_id), texts.get(index)) {
+            page.elements
+                .extend(list.iter().cloned().map(Element::Text));
+        }
         if let (Some(page), Some(list)) = (file.pages.get_mut(page_id), notes.get(index)) {
             page.elements
                 .extend(list.iter().cloned().map(Element::Comment));

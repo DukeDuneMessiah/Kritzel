@@ -329,6 +329,10 @@ impl App {
     pub(super) fn start_other_import(&mut self, kind: library::OtherImport, ctx: &egui::Context) {
         match kind {
             library::OtherImport::OneNote => self.open_onenote_import(),
+            library::OtherImport::PdfFolder => self.open_pdf_folder_import(),
+            // Goodnotes notebooks come as whole folder trees: the folder dialog (shared with OneNote) takes files and
+            // folders and keeps the Goodnotes folders.
+            library::OtherImport::Format("goodnotes") => self.open_goodnotes_import(),
             // Formats of the core registry (`kritzel_core::interchange`), e.g. Xournal++ or the editable PDF export
             // of Goodnotes. The chosen format is tried first; a file of another known format is still recognized.
             library::OtherImport::Format(id) => {
