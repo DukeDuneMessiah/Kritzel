@@ -28,16 +28,21 @@ pub(crate) struct PaletteUi {
     picker: crate::color_picker::ColorPicker,
     /// Number of the custom palette edited below.
     slot: usize,
+    /// The pens' custom palette last seen (`None` before the first frame). Only when that choice changes does the
+    /// editor below follow it; otherwise the chip the user tapped stays.
+    followed: Option<Option<usize>>,
     /// Name while typing (palette, text); applied with Enter or when leaving the field.
     name: Option<(usize, String)>,
+    /// Tapped color (palette, color): "Ändern" (change) and the trash act on it.
+    selected: Option<(usize, u32)>,
     /// Delete was pressed once, a second press deletes.
     confirm_delete: Option<usize>,
     /// Color currently being dragged (reorder or drop a new one at a position).
     drag: Option<ColorDrag>,
-    /// Tests: positions of the palette's color dots and of the draggable dot under "Farbe mischen" (mix color) in the
-    /// last frame.
+    /// Tests: positions of the palette's color dots, of the draggable dot under "Farbe mischen" (mix color) and of the
+    /// "Ändern" (change) and trash buttons in the last frame.
     #[cfg(test)]
-    swatches: (Vec<Rect>, Option<Rect>),
+    swatches: (Vec<Rect>, Option<Rect>, Option<(Rect, Rect)>),
 }
 
 /// What hangs on the pointer while dragging in the palette.
@@ -2356,9 +2361,12 @@ fn palette_section(
     let choices = crate::color_picker::palette_choices(s);
     let customs = s.custom_palettes();
     state.slot = state.slot.min(customs.len() - 1);
-    if let Some(slot) = s.custom_slot() {
-        // Choosing a custom palette also edits it below.
-        if state.name.is_none() && state.confirm_delete.is_none() {
+    // Choosing a custom palette also edits it below, but only at the moment it is chosen: a chip tapped by hand stays
+    // (it used to jump back to the chosen palette after renaming).
+    let chosen = s.custom_slot();
+    if state.followed != Some(chosen) {
+        state.followed = Some(chosen);
+        if let Some(slot) = chosen {
             state.slot = slot;
         }
     }
@@ -2388,11 +2396,8 @@ fn palette_section(
                 None,
                 &choices,
             ) {
+                // The editor below follows in the next frame (`followed`).
                 s.palette_index = index;
-                if index >= CUSTOM_INDEX {
-                    state.slot = (index - CUSTOM_INDEX) as usize;
-                    state.name = None;
-                }
             }
         });
         c.row("Marker", None, |ui| {
@@ -2447,10 +2452,6 @@ fn palette_section(
                             .clicked()
                         {
                             s.palette_index = *index;
-                            if *index >= CUSTOM_INDEX {
-                                state.slot = (*index - CUSTOM_INDEX) as usize;
-                                state.name = None;
-                            }
                         }
                     }
                 });
@@ -2464,18 +2465,20 @@ fn palette_section(
         c.block(|ui| {
             ui.horizontal_wrapped(|ui| {
                 for (i, p) in customs.iter().enumerate() {
+                    // The typed name is not dropped here: the field loses focus in this frame and applies it to
+                    // its own palette below.
                     if chip(ui, th, &p.name, i == slot).clicked() {
                         state.slot = i;
-                        state.name = None;
                         state.confirm_delete = None;
                     }
                 }
                 let full = customs.len() >= MAX_PALETTES;
                 if !full && chip(ui, th, "+ Neue Palette", false).clicked() {
+                    // A new, still empty palette is only edited here; the pens keep theirs until "Verwenden".
+                    let pens = s.palette_index;
                     if let Some(new) = s.new_custom_palette("Palette", &[]) {
+                        s.palette_index = pens;
                         state.slot = new;
-                        let name = s.custom_palettes()[new].name.clone();
-                        state.name = Some((new, name));
                         state.confirm_delete = None;
                     }
                 }
@@ -2483,8 +2486,13 @@ fn palette_section(
         });
         // Name: the field shows the name, Enter or leaving applies it.
         let mut rename = None;
+        // A name typed for another palette (the chip changed in between) never shows up here: it is applied to its
+        // own palette, as leaving the field would.
+        if let Some((of, text)) = state.name.take_if(|(of, _)| *of != slot) {
+            s.rename_custom_palette(of, &text);
+        }
         c.row("Name", Some("Enter übernimmt den Namen."), |ui| {
-            let (_, text) = state
+            let (of, text) = state
                 .name
                 .get_or_insert_with(|| (slot, palette.name.clone()));
             let field = ui.add(
@@ -2494,15 +2502,16 @@ fn palette_section(
                     .margin(egui::Margin::symmetric(10, 6)),
             );
             if field.lost_focus() {
-                rename = Some(text.clone());
+                rename = Some((*of, text.clone()));
             }
         });
-        if let Some(text) = rename {
-            s.rename_custom_palette(slot, &text);
+        if let Some((of, text)) = rename {
+            s.rename_custom_palette(of, &text);
             state.name = None;
         }
-        // Palette colors: tapping loads one into the color picker, dragging reorders, × removes it.
-        let mut remove = None;
+        // Palette colors: tapping selects one and loads it into the color picker, dragging reorders. Changing and
+        // removing happen on purpose with the buttons under "Farbe mischen"; the former × on each dot was too easy
+        // to hit by accident on the tablet (user wish 2026-12-11).
         let mut load = None;
         let mut dropped = None;
         let colors = palette.argb();
@@ -2510,7 +2519,7 @@ fn palette_section(
         c.block(|ui| {
             ui.label(
                 egui::RichText::new(crate::i18n::trs(format!(
-                    "{} von {MAX_COLORS} Farben. Antippen lädt die Farbe in den Farbwähler, ziehen ordnet um, × entfernt sie.",
+                    "{} von {MAX_COLORS} Farben. Antippen wählt die Farbe zum Ändern oder Löschen aus, ziehen ordnet um.",
                     colors.len()
                 )))
                 .font(font(12.5, W::Regular))
@@ -2534,7 +2543,6 @@ fn palette_section(
                         ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click_and_drag());
                     rects.push(rect);
                     let lifted = dragging == Some(ColorDrag::Palette { slot, index });
-                    let badge = Rect::from_center_size(rect.right_top() + vec2(-6., 6.), vec2(18., 18.));
                     let fill = palette_color(color);
                     // The dragged color stays faded in its place until it is dropped.
                     ui.painter().circle_filled(
@@ -2544,21 +2552,9 @@ fn palette_section(
                     );
                     ui.painter()
                         .circle_stroke(rect.center(), 16., Stroke::new(1., th.line2));
-                    if !lifted && state.picker.color() == color {
+                    if !lifted && state.selected == Some((slot, color)) {
                         ui.painter()
                             .circle_stroke(rect.center(), 19., Stroke::new(2., th.acc));
-                    }
-                    let pointer = response.hover_pos();
-                    // Tablet: without hover the × is always visible.
-                    if dragging.is_none() && (response.hovered() || cfg!(target_os = "android")) {
-                        ui.painter().circle_filled(badge.center(), 8., th.ink);
-                        ui.painter().text(
-                            badge.center(),
-                            Align2::CENTER_CENTER,
-                            "×",
-                            font(12., W::Semi),
-                            th.surface,
-                        );
                     }
                     if response.drag_started() {
                         state.drag = Some(ColorDrag::Palette { slot, index });
@@ -2568,16 +2564,11 @@ fn palette_section(
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                         }
                         let response = response.on_hover_text(crate::i18n::trs(format!(
-                            "{} · antippen: in den Farbwähler, ziehen: umordnen",
+                            "{} · antippen: auswählen, ziehen: umordnen",
                             kritzel_core::palette::hex(color)
                         )));
                         if response.clicked() {
-                            let at = pointer.or(response.interact_pointer_pos());
-                            if at.is_some_and(|p| badge.expand(2.).contains(p)) {
-                                remove = Some(index);
-                            } else {
-                                load = Some(color);
-                            }
+                            load = Some(color);
                         }
                     }
                 }
@@ -2594,6 +2585,7 @@ fn palette_section(
             #[cfg(test)]
             {
                 state.swatches.0.clone_from(&rects);
+                state.swatches.2 = None;
             }
             // Dragging: marker between two dots, the color hangs on the pointer; releasing drops it.
             if let Some(drag) = state.drag {
@@ -2646,11 +2638,14 @@ fn palette_section(
             }
             _ => {}
         }
-        if let Some(index) = remove {
-            s.remove_custom_color_from(slot, index);
-        }
         if let Some(color) = load {
-            state.picker.set_color(color);
+            // Tapping the selected color again deselects it.
+            if state.selected == Some((slot, color)) {
+                state.selected = None;
+            } else {
+                state.selected = Some((slot, color));
+                state.picker.set_color(color);
+            }
         }
         let selected = s.custom_slot() == Some(slot);
         let mut choose = false;
@@ -2714,7 +2709,10 @@ fn palette_section(
                 s.delete_custom_palette(slot);
                 state.confirm_delete = None;
                 state.name = None;
+                state.selected = None;
                 state.slot = slot.saturating_sub(1);
+                // The chosen palette may have moved up by one: that is no new choice to follow.
+                state.followed = Some(s.custom_slot());
             } else {
                 state.confirm_delete = Some(slot);
             }
@@ -2729,19 +2727,34 @@ fn palette_section(
         c.block(|ui| {
             state.picker.ui(ui, th);
         });
-        let full = target.colors.len() >= MAX_COLORS;
-        let mut add = false;
-        let help = if full {
-            format!(
-                "„{}“ ist voll ({MAX_COLORS} Farben). Zuerst eine entfernen.",
+        let colors = target.argb();
+        let full = colors.len() >= MAX_COLORS;
+        // The tapped color, as long as it is still in the edited palette.
+        let selected = state
+            .selected
+            .filter(|(of, _)| *of == state.slot)
+            .and_then(|(_, color)| colors.iter().position(|c| *c == color).map(|i| (i, color)));
+        if selected.is_none() {
+            state.selected = None;
+        }
+        let (mut add, mut change, mut delete) = (false, false, false);
+        let mut help = if full {
+            crate::i18n::trs(format!(
+                "„{}“ ist voll ({MAX_COLORS} Farben). Eine Farbe oben antippen, um sie zu ändern oder zu löschen.",
                 target.name
-            )
+            ))
         } else {
-            format!(
+            crate::i18n::trs(format!(
                 "Fügt die Farbe am Ende von „{}“ an. Oder den Farbpunkt an eine Stelle der Palette oben ziehen.",
                 target.name
-            )
+            ))
         };
+        if selected.is_some() {
+            help.push(' ');
+            help.push_str(crate::i18n::t(
+                "„Ändern“ ersetzt die ausgewählte Farbe durch diese, der Papierkorb löscht sie.",
+            ));
+        }
         let mut lift = None;
         c.row("Zur Palette hinzufügen", Some(&help), |ui| {
             let color = state.picker.color();
@@ -2750,6 +2763,41 @@ fn palette_section(
             add = ui
                 .add_enabled(!full, egui::Button::new(crate::i18n::t("Hinzufügen")))
                 .clicked();
+            // With a selected color: change it to the mixed one, or delete it on purpose (right to left: the trash
+            // ends up leftmost, away from "Hinzufügen").
+            if let Some((index, old)) = selected {
+                let taken = colors
+                    .iter()
+                    .enumerate()
+                    .any(|(i, c)| i != index && *c == color);
+                let change_button = ui
+                    .add_enabled(
+                        old != color && !taken,
+                        egui::Button::new(crate::i18n::t("Ändern")),
+                    )
+                    .on_hover_text(crate::i18n::t("Die ausgewählte Farbe durch diese ersetzen"))
+                    .on_disabled_hover_text(crate::i18n::t(if taken {
+                        "Diese Farbe ist schon in der Palette."
+                    } else {
+                        "Zuerst im Farbwähler eine andere Farbe mischen."
+                    }));
+                change = change_button.clicked();
+                let trash = ui
+                    .add(egui::Button::new("").min_size(vec2(36., 0.)))
+                    .on_hover_text(crate::i18n::t("Ausgewählte Farbe löschen"));
+                icons.paint(
+                    ui.painter(),
+                    trash.rect.center(),
+                    18.,
+                    "mi_Delete",
+                    Color32::from_rgb(0xE5, 0x38, 0x4D),
+                );
+                delete = trash.clicked();
+                #[cfg(test)]
+                {
+                    state.swatches.2 = Some((change_button.rect, trash.rect));
+                }
+            }
             let lifted = state.drag == Some(ColorDrag::New(color));
             let fill = palette_color(color);
             ui.painter().circle_filled(
@@ -2779,10 +2827,21 @@ fn palette_section(
             state.drag = Some(ColorDrag::New(color));
         }
         if add {
+            // Only the edited palette gets the color; the pens keep their palette until "Verwenden".
+            let pens = s.palette_index;
             s.add_custom_color_to(state.slot, state.picker.color());
+            s.palette_index = pens;
+        }
+        if let Some((index, _)) = selected {
+            let color = state.picker.color();
+            if change && s.replace_custom_color(state.slot, index, color) {
+                state.selected = Some((state.slot, color | 0xFF00_0000));
+            }
+            if delete && s.remove_custom_color_from(state.slot, index) {
+                state.selected = None;
+            }
         }
     });
-    let _ = icons;
 }
 
 impl App {
@@ -3192,6 +3251,10 @@ mod tests {
                 palette: Default::default(),
             };
             state.palette.picker.set_color(0xff12b8d8);
+            // Dark: Xournal's green is selected, so "Ändern" and the trash show next to "Hinzufügen".
+            if dark {
+                state.palette.selected = Some((1, 0xff008000));
+            }
             let info = Info {
                 backend: String::new(),
                 last_signal: String::new(),
@@ -3372,7 +3435,7 @@ mod tests {
         // Put a new color from "Farbe mischen" between the first and second.
         state.palette.picker.set_color(0xff0000aa);
         palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
-        let (rects, dot) = state.palette.swatches.clone();
+        let (rects, dot, _) = state.palette.swatches.clone();
         let gap = pos2(rects[0].right() + 3., rects[0].center().y);
         palette_frames(&mut settings, &mut state, &drag(dot.unwrap().center(), gap));
         assert_eq!(
@@ -3380,7 +3443,7 @@ mod tests {
             [0xff000002, 0xff0000aa, 0xff000003, 0xff000001]
         );
         // Releasing outside the palette changes nothing.
-        let (rects, _) = state.palette.swatches.clone();
+        let (rects, _, _) = state.palette.swatches.clone();
         palette_frames(
             &mut settings,
             &mut state,
@@ -3388,6 +3451,126 @@ mod tests {
         );
         assert_eq!(settings.palette_colors()[1], 0xff0000aa);
         assert_eq!(state.palette.drag, None);
+    }
+
+    fn tap(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+        ]
+    }
+
+    /// Bug 2026-12-11: after tapping another palette's chip the name field still showed the chosen palette's name,
+    /// and after renaming the editor jumped back to the chosen palette.
+    #[test]
+    fn the_tapped_palette_stays_with_its_own_name() {
+        use kritzel_core::palette::CUSTOM_INDEX;
+        let mut settings = Settings::default();
+        settings.new_custom_palette("Eins", &[0xff000001]).unwrap();
+        settings.new_custom_palette("Zwei", &[0xff000002]).unwrap();
+        settings.new_custom_palette("Drei", &[]).unwrap();
+        settings.palette_index = CUSTOM_INDEX + 1;
+        let mut state = PageState {
+            section: 4,
+            learn: false,
+            palette: Default::default(),
+        };
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        assert_eq!(state.palette.slot, 1, "opens on the chosen palette");
+        // The chip "Zwei" was tapped.
+        state.palette.slot = 2;
+        palette_frames(&mut settings, &mut state, &[vec![], vec![], vec![]]);
+        assert_eq!(state.palette.slot, 2, "no jump back to the chosen palette");
+        assert_eq!(state.palette.name, Some((2, "Zwei".into())));
+        // Typed "Marker" for "Zwei", then tapped "Drei": the name goes to "Zwei", the editor stays on "Drei".
+        state.palette.name = Some((2, "Marker".into()));
+        state.palette.slot = 3;
+        palette_frames(&mut settings, &mut state, &[vec![], vec![], vec![]]);
+        let names: Vec<_> = settings
+            .custom_palettes()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names[2], "Marker");
+        assert_eq!(state.palette.slot, 3);
+        assert_eq!(state.palette.name, Some((3, "Drei".into())));
+        assert_eq!(
+            settings.palette_index,
+            CUSTOM_INDEX + 1,
+            "the pens keep their palette"
+        );
+        // Choosing another palette for the pens still opens it in the editor.
+        settings.palette_index = CUSTOM_INDEX + 2;
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        assert_eq!(state.palette.slot, 2);
+    }
+
+    /// User wish 2026-12-11: tapping a color selects it; "Ändern" replaces it, the trash deletes it. No × on the dots.
+    #[test]
+    fn a_tapped_color_is_changed_or_deleted_with_the_buttons() {
+        let mut settings = Settings::default();
+        settings
+            .new_custom_palette("Ordnung", &[0xff000001, 0xff000002, 0xff000003])
+            .unwrap();
+        let mut state = PageState {
+            section: 4,
+            learn: false,
+            palette: Default::default(),
+        };
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        assert_eq!(
+            state.palette.swatches.2, None,
+            "no buttons without a selection"
+        );
+        // Tapping the dot's top right corner (where the × was) only selects.
+        let rects = state.palette.swatches.0.clone();
+        palette_frames(
+            &mut settings,
+            &mut state,
+            &tap(rects[1].right_top() + vec2(-6., 6.)),
+        );
+        assert_eq!(settings.palette_colors().len(), 3);
+        assert_eq!(state.palette.selected, Some((1, 0xff000002)));
+        assert_eq!(state.palette.picker.color(), 0xff000002);
+        // Mix another color and change the selected one in its place.
+        state.palette.picker.set_color(0xff0000aa);
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        let (change, _) = state.palette.swatches.2.unwrap();
+        palette_frames(&mut settings, &mut state, &tap(change.center()));
+        assert_eq!(
+            settings.palette_colors(),
+            [0xff000001, 0xff0000aa, 0xff000003]
+        );
+        assert_eq!(state.palette.selected, Some((1, 0xff0000aa)));
+        // A color already in the palette cannot replace another one.
+        state.palette.picker.set_color(0xff000003);
+        palette_frames(&mut settings, &mut state, &[vec![], vec![]]);
+        let (change, trash) = state.palette.swatches.2.unwrap();
+        palette_frames(&mut settings, &mut state, &tap(change.center()));
+        assert_eq!(
+            settings.palette_colors(),
+            [0xff000001, 0xff0000aa, 0xff000003]
+        );
+        // The trash deletes the selected color, and the buttons disappear.
+        palette_frames(&mut settings, &mut state, &tap(trash.center()));
+        assert_eq!(settings.palette_colors(), [0xff000001, 0xff000003]);
+        assert_eq!(state.palette.selected, None);
+        palette_frames(&mut settings, &mut state, &[vec![]]);
+        assert_eq!(state.palette.swatches.2, None);
+        // Tapping a selected color again deselects it.
+        let rects = state.palette.swatches.0.clone();
+        palette_frames(&mut settings, &mut state, &tap(rects[0].center()));
+        assert_eq!(state.palette.selected, Some((1, 0xff000001)));
+        palette_frames(&mut settings, &mut state, &tap(rects[0].center()));
+        assert_eq!(state.palette.selected, None);
     }
 
     #[test]

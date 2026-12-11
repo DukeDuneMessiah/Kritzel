@@ -1183,9 +1183,9 @@ Issue öffnen	Open an issue
 Die gewählte Palette erscheint im Stiftmenü, in der Werkzeugzeile und in der Auswahlleiste.	The chosen palette appears in the pen menu, in the ribbon and in the selection bar.
 + Neue Palette	+ New palette
 Enter übernimmt den Namen.	Enter applies the name.
-{} von {} Farben. Antippen lädt die Farbe in den Farbwähler, ziehen ordnet um, × entfernt sie.	{} of {} colors. Tap to load the color into the color picker, drag to reorder, × removes it.
+{} von {} Farben. Antippen wählt die Farbe zum Ändern oder Löschen aus, ziehen ordnet um.	{} of {} colors. Tap a color to select it for changing or deleting, drag to reorder.
 Noch leer. Unten eine Farbe mischen und hinzufügen oder ihren Punkt hierher ziehen.	Still empty. Mix a color below and add it, or drag its dot here.
-{} · antippen: in den Farbwähler, ziehen: umordnen	{} · tap: into the color picker, drag: reorder
+{} · antippen: auswählen, ziehen: umordnen	{} · tap: select, drag: reorder
 Diese Palette im Stiftmenü und in der Werkzeugzeile zeigen.	Show this palette in the pen menu and in the ribbon.
 Gewählt	Chosen
 GIMP-Palette (.gpl) wie in Xournal++, GIMP, Inkscape und Krita. Import legt eine neue Palette an.	GIMP palette (.gpl) as in Xournal++, GIMP, Inkscape and Krita. Import creates a new palette.
@@ -1194,10 +1194,16 @@ Die letzte eigene Palette wird nur geleert.	The last own palette is only emptied
 Entfernt die Palette mit ihren Farben.	Removes the palette with its colors.
 Wirklich löschen	Really delete
 Farbe mischen	Mix color
-„{}“ ist voll ({} Farben). Zuerst eine entfernen.	“{}” is full ({} colors). Remove one first.
+„{}“ ist voll ({} Farben). Eine Farbe oben antippen, um sie zu ändern oder zu löschen.	“{}” is full ({} colors). Tap a color above to change or delete it.
 Fügt die Farbe am Ende von „{}“ an. Oder den Farbpunkt an eine Stelle der Palette oben ziehen.	Adds the color at the end of “{}”. Or drag the color dot to a position in the palette above.
 Zur Palette hinzufügen	Add to palette
 Hinzufügen	Add
+Ändern	Change
+„Ändern“ ersetzt die ausgewählte Farbe durch diese, der Papierkorb löscht sie.	“Change” replaces the selected color with this one, the trash deletes it.
+Die ausgewählte Farbe durch diese ersetzen	Replace the selected color with this one
+Diese Farbe ist schon in der Palette.	This color is already in the palette.
+Zuerst im Farbwähler eine andere Farbe mischen.	First mix a different color in the color picker.
+Ausgewählte Farbe löschen	Delete the selected color
 In die Palette oben ziehen	Drag into the palette above
 {} Stifte übernommen.	{} pens taken over.
  {} übersprungen (schon vorhanden oder das Set ist voll).	 {} skipped (already there or the set is full).

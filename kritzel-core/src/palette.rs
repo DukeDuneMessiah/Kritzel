@@ -286,6 +286,28 @@ impl Settings {
         true
     }
 
+    /// Changes color `index` of a custom palette to `color` in its place. Refused (`false`) if `color` is already
+    /// another color of that palette, so no color is lost by merging two.
+    pub fn replace_custom_color(&mut self, slot: usize, index: usize, color: u32) -> bool {
+        self.materialize();
+        let Some(palette) = self.custom_palettes.get_mut(slot) else {
+            return false;
+        };
+        let color = signed(color | 0xFF00_0000);
+        if index >= palette.colors.len()
+            || palette
+                .colors
+                .iter()
+                .enumerate()
+                .any(|(i, c)| i != index && *c == color)
+        {
+            return false;
+        }
+        palette.colors[index] = color;
+        self.mirror();
+        true
+    }
+
     /// Moves a color within a custom palette (drag and drop). `to` is the position after the move.
     pub fn move_custom_color(&mut self, slot: usize, from: usize, to: usize) -> bool {
         self.materialize();
@@ -918,6 +940,30 @@ mod tests {
         let r: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(r.palette_colors(), s.palette_colors());
         assert!(r.custom_colors[0] < 0);
+    }
+
+    #[test]
+    fn replacing_a_color_keeps_its_place_and_never_merges_two() {
+        let mut s = Settings::default();
+        let slot = s
+            .new_custom_palette("Physik", &[0xff000001, 0xff000002, 0xff000003])
+            .unwrap();
+        assert!(s.replace_custom_color(slot, 1, 0x0000aa));
+        assert_eq!(s.palette_colors(), [0xff000001, 0xff0000aa, 0xff000003]);
+        assert!(
+            s.replace_custom_color(slot, 1, 0xff0000aa),
+            "unchanged color"
+        );
+        assert!(
+            !s.replace_custom_color(slot, 1, 0xff000003),
+            "already in the palette"
+        );
+        assert!(
+            !s.replace_custom_color(slot, 3, 0xff000004),
+            "no such color"
+        );
+        assert!(!s.replace_custom_color(9, 0, 0xff000004), "no such palette");
+        assert_eq!(s.palette_colors(), [0xff000001, 0xff0000aa, 0xff000003]);
     }
 
     #[test]
