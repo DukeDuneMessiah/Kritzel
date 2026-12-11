@@ -905,6 +905,61 @@ impl App {
         // ---------------- Tabs in between
         let left = fach.right() + 8.0;
         let avail = (right - left).max(0.0);
+        if self.uses_notebook_navigation() {
+            if let Some(ed) = &self.editor
+                && avail > 48.0
+            {
+                let meta = &ed.file.meta;
+                let path = ed
+                    .path
+                    .as_ref()
+                    .filter(|path| path.parent() == self.lib.data_dir());
+                let icon_width = if path.is_some() { 24.0 } else { 0.0 };
+                let text = egui::WidgetText::from(meta.title.as_str()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    avail - icon_width - 8.0,
+                    font(13.0, W::Semi),
+                );
+                let end = left + text.size().x + 8.0;
+                ui.painter()
+                    .galley(pos2(left, cy - text.size().y / 2.0), text, th.ink);
+                if let Some(path) = path {
+                    let manage =
+                        Rect::from_min_size(pos2(end, bar.top()), vec2(icon_width, bar.height()));
+                    let response = ui
+                        .interact(
+                            manage,
+                            ui.scope_id().with("navigation_section_menu"),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text(crate::i18n::t("Heft verwalten"));
+                    self.icons
+                        .paint(ui.painter(), manage.center(), 16.0, "r_more", th.muted);
+                    let tab = egui::Popup::menu(&response).app_menu();
+                    if tab.is_open() || response.clicked() {
+                        let entry = crate::library::TabEntry {
+                            path: path.clone(),
+                            id: meta.id.clone(),
+                            title: meta.title.clone(),
+                            color: kritzel_core::library::tab_color(meta),
+                            placeholder: false,
+                        };
+                        tab.show(|ui| {
+                            if let Some(action) = self.tab_menu(ui, th, &entry) {
+                                act = Some(action);
+                                ui.close();
+                            }
+                        });
+                    }
+                }
+                crate::title_bar::add_caption_rect(Rect::from_min_max(
+                    pos2(end + icon_width, bar.top()),
+                    pos2(right, bar.bottom()),
+                ));
+            }
+            return act;
+        }
         let (tabs, groups) = self.lib.tab_model(&self.tab_group);
         // Own order from dragging (`tabOrder`), pinned tabs always stay first, new notebooks at the end.
         let tabs = {

@@ -46,42 +46,32 @@ fn echte_abschnitte_umwandeln() {
         let bytes = std::fs::read(path).unwrap();
         let section = onenote::read::read_section(&bytes, &name).unwrap();
         let read = started.elapsed();
-        for (i, page) in section.pages.iter().enumerate() {
-            let title = onenote::notebook_title(&section.name, page, i, section.pages.len());
-            let built = onenote::build_page(
-                page,
-                0,
-                &BuildOptions {
-                    id: format!("one{n}x{i}"),
-                    title: title.clone(),
-                    folder: String::new(),
-                    draw: &draw,
-                    sharp_pdf: cfg!(feature = "pdf"),
-                    progress: &|_, _| {},
-                },
-            )
-            .unwrap();
-            let file = target.join(format!(
-                "{}-{}.kritzel",
-                path.parent()
-                    .unwrap()
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy(),
-                name
-            ));
-            let data = built.file.write().unwrap();
-            std::fs::write(&file, &data).unwrap();
-            println!(
-                "{:<40} lesen {:>6.0?} gesamt {:>7.1?} {:>5.1} MB  {}",
-                format!("{}/{title}", name),
-                read,
-                started.elapsed(),
-                data.len() as f64 / 1e6,
-                built.stats.summary()
-            );
-            total.add(&built.stats);
-        }
+        let built = onenote::build_section(
+            &section,
+            0,
+            &BuildOptions {
+                id: format!("section{n}"),
+                title: section.name.clone(),
+                folder: String::new(),
+                draw: &draw,
+                sharp_pdf: cfg!(feature = "pdf"),
+                progress: &|_, _| {},
+            },
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
+        let file = target.join(format!("{n}-{name}.kritzel"));
+        let data = built.file.write().unwrap();
+        std::fs::write(&file, &data).unwrap();
+        println!(
+            "{name:<40} read {:>6.0?} total {:>7.1?} {:>5.1} MB  {}",
+            read,
+            started.elapsed(),
+            data.len() as f64 / 1e6,
+            built.stats.summary()
+        );
+        total.add(&built.stats);
         if !section.warnings.is_empty() {
             println!("    {} Hinweise des Lesers", section.warnings.len());
         }

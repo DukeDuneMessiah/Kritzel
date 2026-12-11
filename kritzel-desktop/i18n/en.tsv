@@ -1072,7 +1072,7 @@ Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ we
 Wie das System	Like the system
 Hell	Light
 Dunkel	Dark
-Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
 Ribbon-Ansicht	Ribbon view
 Gleiche Grösse	Same size
 Vorschau der Hefte	Notebook previews
@@ -1947,7 +1947,7 @@ Handschrift, PDF-Ausdrucke, Bilder, Text, Links und Excel-Tabellen werden zu nor
 Was importieren?	What to import?
 OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf.	OneNote stores printouts at only 96 dpi. If the PDF is in the section, Kritzel redraws the pages as sharp as a PDF import. Without the check mark it is faster, but the pages are blurry.
 Bibliothek {}	Library {}
-Jede OneNote-Seite wird ein Endlosheft. Hat ein Abschnitt mehrere Seiten, kommen sie in einen Ordner mit seinem Namen.	Every OneNote page becomes an endless notebook. If a section has several pages, they go into a folder with its name.
+Jeder Abschnitt wird ein Kritzel-Heft. Die OneNote-Seiten bleiben darin als eigene Endlosseiten erhalten.	Each section becomes a Kritzel notebook, with a separate infinite page for each OneNote page.
 Importieren	Import
 Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen die Regel kritzel-desktop/tools/70-kritzel-stift.rules.	Wacom pen: {} is not readable ({}). The pen buttons and the shortest pen path need the rule kritzel-desktop/tools/70-kritzel-stift.rules.
 {} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Ordner“, nicht in der Bibliothek	{} · real subfolders, visible in the file manager and under “Open alongside › Folder”, not in the library
@@ -2562,3 +2562,14 @@ InkML-Striche ohne X- und Y-Kanal wurden übersprungen.	InkML traces without X a
 Halte-Animation	Hold animation
 Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.	While you hold the pen still, a small circle fills at the tip until the shape or the pen wheel appears. Off: holding works the same, just without the circle.
 Eigene Farbe	Custom color
+Notizbuch-Navigation	Notebook navigation
+Wähle zwischen Heft-Tabs oben und einer Seitenleiste mit Abschnittsgruppen und Seiten.	Choose top notebook tabs or a sidebar with section groups and pages.
+Navigation anzeigen	Show navigation
+Navigation ausblenden	Hide navigation
+Neuer Abschnitt	New section
+Seitentitel ändern	Rename page
+Der OneNote-Abschnitt enthält keine Seiten.	The OneNote section contains no pages.
+Die Vorlage ist keine Endlosfläche.	The template is not an infinite canvas.
+Abschnitte	Sections
+Heft-Tabs	Notebook tabs
+Abschnitte und Seiten	Sections and pages

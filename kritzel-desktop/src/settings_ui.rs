@@ -1269,7 +1269,7 @@ fn render_section(
                 );
                 c.stacked(
                     "Anordnung",
-                    Some("Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
+                    Some("Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
                     |ui| {
                         tiles(
                             ui,
@@ -1282,6 +1282,24 @@ fn render_section(
                         );
                     },
                 );
+                if s.one_note_layout {
+                    c.stacked(
+                        "Notizbuch-Navigation",
+                        Some("Wähle zwischen Heft-Tabs oben und einer Seitenleiste mit Abschnittsgruppen und Seiten."),
+                        |ui| {
+                            crate::settings_preview::tiles_wide(
+                                ui,
+                                th,
+                                &mut s.show_notebook_navigation,
+                                &[
+                                    (false, "Heft-Tabs", Mock::OneNote),
+                                    (true, "Abschnitte und Seiten", Mock::NotebookNavigation),
+                                ],
+                                126.0,
+                            );
+                        },
+                    );
+                }
                 // Goodnotes style (classic view, user request 2026-11-30) and right below it the selection bar it decides
                 // about: the tool row takes the top, so the selection bar then always sits at the selection.
                 if !s.one_note_layout {

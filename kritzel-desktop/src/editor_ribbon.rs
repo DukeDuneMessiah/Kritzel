@@ -405,11 +405,17 @@ impl Editor {
                 cmds(&[Comment, CommentList, Blocks]),
                 cmds(&[Table, Diagram]),
             ],
-            Ribbon::Page if a.is_endless_page() => vec![
-                vec![Item::Background, Item::Cmd(Paper)],
-                cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
-                cmds(&[Comments]),
-            ],
+            Ribbon::Page if a.is_endless_page() => {
+                let mut groups = vec![
+                    vec![Item::Background, Item::Cmd(Paper)],
+                    cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
+                    cmds(&[Comments]),
+                ];
+                if a.has_page_navigation() {
+                    groups.push(cmds(&[Overview]));
+                }
+                groups
+            }
             Ribbon::Page => {
                 let mut paper = vec![Item::Background, Item::Cmd(Paper)];
                 if a.can_convert_to_endless() {

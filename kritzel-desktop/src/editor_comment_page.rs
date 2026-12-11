@@ -30,7 +30,7 @@ pub(super) struct AttachInfo {
     row_of: Vec<usize>,
     /// Shown page number per page (1-based) and the pages of their own in order.
     number: Vec<usize>,
-    mains: Vec<usize>,
+    mains: Arc<[usize]>,
     /// Any comment page in the notebook.
     pub any: bool,
     /// PDF pages or own bookmarks: the page sidebar offers a table of contents.
@@ -178,6 +178,11 @@ impl Editor {
             info.number.get(self.page).copied().unwrap_or(1),
             info.mains.len().max(1),
         )
+    }
+
+    pub(crate) fn navigation_page_indices(&self) -> (usize, Arc<[usize]>) {
+        let info = self.attach_info();
+        (info.row_of[self.page], Arc::clone(&info.mains))
     }
 
     /// Shown page number of page `i` (1-based).

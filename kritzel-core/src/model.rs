@@ -56,6 +56,37 @@ pub struct PageRef {
     pub extra: Extra,
 }
 
+impl PageRef {
+    pub fn navigation_depth(&self) -> usize {
+        self.extra
+            .get("navigationDepth")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(8) as usize
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.extra
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !title.is_empty())
+    }
+
+    /// An empty title restores the default numbered label.
+    pub fn set_title(&mut self, title: &str) -> bool {
+        let title = title.trim();
+        if self.title().unwrap_or_default() == title {
+            return false;
+        }
+        if title.is_empty() {
+            self.extra.remove("title");
+        } else {
+            self.extra.insert("title".into(), title.into());
+        }
+        true
+    }
+}
+
 /// Content of `pages/<id>.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {

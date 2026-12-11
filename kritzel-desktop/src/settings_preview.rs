@@ -22,6 +22,7 @@ pub(crate) enum Mock {
     ThemeLight,
     ThemeDark,
     OneNote,
+    NotebookNavigation,
     Classic,
     Flip,
     Scroll,
@@ -457,6 +458,74 @@ fn mini_window(p: &Painter, r: Rect, t: &Theme, one_note: bool) {
     }
 }
 
+fn mini_notebook_navigation(p: &Painter, r: Rect, th: &Theme) {
+    let split = r.left() + r.width() * 0.49;
+    let top = r.top() + r.height() * 0.14;
+    let editor = Rect::from_min_max(pos2(split, top), r.max);
+    mini_window(&p.with_clip_rect(editor), editor, th, false);
+    p.rect_filled(
+        Rect::from_min_max(r.min, pos2(r.right(), top)),
+        CornerRadius::same(3),
+        th.head,
+    );
+    let section_width = (split - r.left()) * 0.53;
+    let divider = r.left() + section_width;
+    let sections = Rect::from_min_max(pos2(r.left(), top), pos2(divider, r.bottom()));
+    let pages = Rect::from_min_max(pos2(divider, top), pos2(split, r.bottom()));
+    p.rect_filled(sections, 0.0, th.surface);
+    p.rect_filled(pages, 0.0, th.surface2);
+    p.line_segment(
+        [sections.right_top(), sections.right_bottom()],
+        Stroke::new(1.0, th.line2),
+    );
+    for (column, label) in [(sections, "Abschnitte"), (pages, "Seiten")] {
+        let header = column.left_top() + vec2(5.0, 9.0);
+        p.with_clip_rect(column.shrink(2.0)).text(
+            header,
+            Align2::LEFT_CENTER,
+            crate::i18n::t(label),
+            font(9.0, W::Semi),
+            th.ink,
+        );
+    }
+    let row_h = (sections.height() - 20.0) / 5.0;
+    for i in 0..5 {
+        let y = top + 20.0 + i as f32 * row_h;
+        let row = |column: Rect| {
+            Rect::from_min_size(
+                pos2(column.left() + 3.0, y),
+                vec2(column.width() - 6.0, row_h - 2.0),
+            )
+        };
+        let left = row(sections);
+        let right = row(pages);
+        for (rect, selected) in [(left, i == 2), (right, i == 1)] {
+            if selected {
+                p.rect_filled(rect, 3.0, th.accc);
+            }
+            let indent = if rect == left && i > 0 { 10.0 } else { 4.0 };
+            let x = rect.left() + indent;
+            let center = rect.center().y;
+            if rect == left {
+                let color = [th.muted, th.star, th.acc, th.add, th.err][i];
+                p.rect_filled(
+                    Rect::from_center_size(pos2(x, center), vec2(3.0, 7.0)),
+                    1.0,
+                    color,
+                );
+            }
+            let start = x + if rect == left { 5.0 } else { 0.0 };
+            let end = rect.right() - 4.0 - (i % 3) as f32 * 3.0;
+            if end > start {
+                p.line_segment(
+                    [pos2(start, center), pos2(end, center)],
+                    Stroke::new(2.0, if selected { th.acc } else { th.muted }),
+                );
+            }
+        }
+    }
+}
+
 fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
     let inner = r.shrink(10.0);
     match mock {
@@ -476,6 +545,7 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
             );
         }
         Mock::OneNote => mini_window(p, inner, th, true),
+        Mock::NotebookNavigation => mini_notebook_navigation(p, inner, th),
         Mock::Classic => {
             p.rect_filled(inner, CornerRadius::same(8), th.bg);
             let bar = Rect::from_min_size(inner.min, vec2(inner.width(), inner.height() * 0.16));
@@ -1988,6 +2058,7 @@ mod tests {
         let mut output = None;
         let mut value = 2;
         let mut layout = true;
+        let mut navigation = true;
         for frame in 0..4 {
             if let Some(out) = output.as_mut() {
                 qa_render::upload(out);
@@ -2013,6 +2084,16 @@ mod tests {
                             (true, "Ribbon-Ansicht", Mock::OneNote),
                             (false, "Klassisch", Mock::Classic),
                         ],
+                    );
+                    tiles_wide(
+                        ui,
+                        &Theme::DARK,
+                        &mut navigation,
+                        &[
+                            (false, "Heft-Tabs", Mock::OneNote),
+                            (true, "Abschnitte und Seiten", Mock::NotebookNavigation),
+                        ],
+                        126.0,
                     );
                     animated(ui, &Theme::DARK, Anim::DrawHold(true));
                     animated(ui, &Theme::DARK, Anim::Lasso(1));

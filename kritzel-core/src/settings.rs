@@ -321,6 +321,8 @@ pub struct Settings {
     /// installations; saved configs keep their stored `oneNoteLayout` value.
     #[serde(rename = "oneNoteLayout")]
     pub one_note_layout: bool,
+    #[serde(rename = "showNotebookNavigation")]
+    pub show_notebook_navigation: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -583,6 +585,7 @@ impl Default for Settings {
             dark_mode: 0,
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
+            show_notebook_navigation: false,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),

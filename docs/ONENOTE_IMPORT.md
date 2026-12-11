@@ -38,9 +38,14 @@ OneDrive (FSSHTTP). `kritzel-core/src/onenote/read.rs` (feature `onenote`) trans
 
 ## Implementation
 
-Every OneNote page becomes an **endless notebook in OneNote mode** (`endlessCanvasMode: oneNote`) with blank paper. The notebook
-is named like the OneNote section (name of the tab, not the page title, which OneNote takes from the PDF on a PDF printout). If a
-section has several pages, it becomes a folder with its name, and the notebooks inside are named like the pages.
+Each OneNote section becomes one Kritzel notebook with the section's name. Its pages stay in source order as separate
+blank-paper infinite canvases in OneNote mode (`endlessCanvasMode: oneNote`), with their original titles and subpage
+indentation. PDF printouts remain on the canvas where OneNote placed them.
+
+In Ribbon view, select **Settings › Appearance › Notebook navigation › Sections and pages** to replace the horizontal
+notebook tabs with the section tree and page list alongside the editor. An imported notebook's folder is the top-level group, nested section groups are subfolders,
+and each section is a Kritzel file. The page list can open, add, rename, reorder and delete pages. Importing again creates
+new Kritzel files alongside existing imports.
 
 | OneNote | Kritzel |
 |---|---|
