@@ -172,7 +172,7 @@ fn log_crash(message: &str) {
             file,
             "\n{:?} Kritzel {} ({})\n{message}",
             std::time::SystemTime::now(),
-            env!("CARGO_PKG_VERSION"),
+            env!("KRITZEL_VERSION"),
             std::env::consts::OS
         );
     }

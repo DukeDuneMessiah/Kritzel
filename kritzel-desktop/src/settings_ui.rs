@@ -773,6 +773,125 @@ impl Card<'_> {
         self.ui.add_space(10.);
     }
 
+    /// Animated picture of the setting above on the left and a setting belonging to it on the right (title, control,
+    /// short explanation; user wish 2026-12-11). Without `show_side` (its switch is off) or in a narrow window the
+    /// picture takes the full width and the setting follows below.
+    pub(crate) fn preview_beside(
+        &mut self,
+        anim: crate::settings_preview::Anim,
+        show_side: bool,
+        side_title: &str,
+        side_help: Option<&str>,
+        side: impl FnOnce(&mut egui::Ui),
+    ) {
+        let width = self.ui.available_width();
+        if !show_side || width < 560. {
+            self.preview(anim);
+            if show_side {
+                self.row(side_title, side_help, side);
+            }
+            return;
+        }
+        let th = self.th;
+        let ui = &mut *self.ui;
+        let gap = 28.;
+        let col_w = (width - gap) / 2.;
+        let layout = |ui: &egui::Ui, text: &str, size: f32, weight: W, color: Color32| {
+            ui.painter()
+                .layout(crate::i18n::tx(text), font(size, weight), color, col_w)
+        };
+        let title_g = layout(ui, side_title, 14., W::Medium, th.ink);
+        let help_g = side_help.map(|h| layout(ui, h, 12.5, W::Regular, th.muted));
+        let control_h = ui.spacing().interact_size.y.max(32.);
+        let right_h =
+            title_g.size().y + 8. + control_h + help_g.as_ref().map_or(0., |g| 6. + g.size().y);
+        let picture_h: f32 = 112.;
+        ui.add_space(2.);
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(width, picture_h.max(right_h)), egui::Sense::hover());
+        let mut left = ui.new_child(
+            egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min, vec2(col_w, picture_h))),
+        );
+        crate::settings_preview::animated(&mut left, th, anim);
+        // Right: title, control and explanation, centered on the picture.
+        let x = rect.left() + col_w + gap;
+        let top = rect.top() + ((picture_h - right_h) / 2.).max(0.);
+        let title_h = title_g.size().y;
+        ui.painter().galley(pos2(x, top), title_g, th.ink);
+        let control_top = top + title_h + 8.;
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    pos2(x, control_top),
+                    vec2(col_w, control_h),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        side(&mut right);
+        if let Some(g) = help_g {
+            ui.painter()
+                .galley(pos2(x, control_top + control_h + 6.), g, th.muted);
+        }
+        ui.add_space(10.);
+    }
+
+    /// Two small settings side by side in one row, each with its title on the left and its control at the right edge
+    /// of its half (user wish 2026-12-11). Two rows in a narrow window.
+    pub(crate) fn pair(
+        &mut self,
+        left_title: &str,
+        left: impl FnOnce(&mut egui::Ui),
+        right_title: &str,
+        right: impl FnOnce(&mut egui::Ui),
+    ) {
+        let width = self.ui.available_width();
+        if width < 560. {
+            self.row(left_title, None, left);
+            self.row(right_title, None, right);
+            return;
+        }
+        self.divider();
+        let th = self.th;
+        let ui = &mut *self.ui;
+        let gap = 32.;
+        let col_w = (width - gap) / 2.;
+        let h = ui.spacing().interact_size.y.max(34.) + 20.;
+        let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+        let line_x = rect.left() + col_w + gap / 2.;
+        ui.painter().line_segment(
+            [
+                pos2(line_x, rect.top() + 12.),
+                pos2(line_x, rect.bottom() - 12.),
+            ],
+            Stroke::new(1., th.line),
+        );
+        for (i, (title, control)) in [
+            (left_title, Box::new(left) as Box<dyn FnOnce(&mut egui::Ui)>),
+            (right_title, Box::new(right)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let col = Rect::from_min_size(
+                pos2(rect.left() + i as f32 * (col_w + gap), rect.top()),
+                vec2(col_w, h),
+            );
+            ui.painter().text(
+                col.left_center(),
+                Align2::LEFT_CENTER,
+                crate::i18n::tx(title),
+                font(14., W::Medium),
+                th.ink,
+            );
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(col)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            control(&mut child);
+        }
+    }
+
     /// Free content across the full width.
     pub(crate) fn block(&mut self, content: impl FnOnce(&mut egui::Ui)) {
         self.divider();
@@ -1922,12 +2041,17 @@ fn render_section(
             });
             // Switch left, its hold time right (user wish 2026-12-11).
             card(ui, "Stiftrad", th, result, |c| {
-                c.switch_beside(
+                c.switch(
                     &mut s.pen_wheel,
                     "Stiftrad beim Halten",
                     Some(
                         "Den Stift auf einer Stelle ruhig halten: Ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich. Zu einem Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring.",
                     ),
+                );
+                // The animation on the left, the hold time on the right (user wish 2026-12-11).
+                c.preview_beside(
+                    Anim::PenWheel(s.pen_wheel),
+                    s.pen_wheel,
                     "Haltezeit",
                     Some("Immer etwas länger als bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
                     |ui| {
@@ -1939,14 +2063,17 @@ fn render_section(
                         );
                     },
                 );
-                c.preview(Anim::PenWheel(s.pen_wheel));
             });
             // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
             card(ui, "Modi", th, result, |c| {
-                c.switch_beside(
+                c.switch(
                     &mut s.shape_recognition,
                     "Form beim Halten",
                     Some("Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen."),
+                );
+                c.preview_beside(
+                    Anim::DrawHold(s.shape_recognition),
+                    s.shape_recognition,
                     "Haltezeit",
                     Some("Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
                     |ui| {
@@ -1958,7 +2085,6 @@ fn render_section(
                         );
                     },
                 );
-                c.preview(Anim::DrawHold(s.shape_recognition));
                 // The other modes as picture tiles; the animation below shows the tile under the pointer or the one
                 // switched last (user wish 2026-12-11).
                 let shown_id = egui::Id::unique("settings_modes_preview");
@@ -2146,16 +2272,23 @@ fn render_section(
                 text_defaults_card(c, s, th);
             });
             card(ui, "Radierer", th, result, |c| {
-                c.choice(
-                    &mut s.last_eraser_pixel,
-                    &[(false, "Ganzer Strich"), (true, "Pixel")],
-                    "Modus",
-                    None,
-                );
+                // Mode and size in one row (user wish 2026-12-11).
                 let mut radius = s.eraser_radius.clamp(3., 40.);
-                c.row("Grösse", None, |ui| {
-                    ui.add(egui::Slider::new(&mut radius, 3.0..=40.0).show_value(true));
-                });
+                c.pair(
+                    "Modus",
+                    |ui| {
+                        segmented(
+                            ui,
+                            th,
+                            &mut s.last_eraser_pixel,
+                            &[(false, "Ganzer Strich"), (true, "Pixel")],
+                        );
+                    },
+                    "Grösse",
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut radius, 3.0..=40.0).show_value(true));
+                    },
+                );
                 if radius != s.eraser_radius.clamp(3., 40.) {
                     s.eraser_radius = radius;
                 }
@@ -2402,7 +2535,7 @@ fn render_section(
                 if let Some(path) = &info.crash_log {
                     c.row("Absturzprotokoll", Some(path), |_| {});
                 }
-                c.row("Version", Some(env!("CARGO_PKG_VERSION")), |_| {});
+                c.row("Version", Some(env!("KRITZEL_VERSION")), |_| {});
             });
             card(ui, "Diagnose", th, result, |c| {
                 c.switch(
@@ -3471,63 +3604,6 @@ mod tests {
             }
             let name = format!("seite-{section}-{}-{}", width as u32, magnet);
             qa_render::save(&ctx, output.unwrap(), width, height, &name);
-        }
-    }
-
-    /// Pen wheel and shape on hold with the hold time beside the switch (on and off, wide and narrow):
-    /// `cargo test -p kritzel-desktop --lib hold_time_beside_snapshot -- --ignored`.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
-    fn hold_time_beside_snapshot() {
-        use crate::qa_render;
-        for (width, shapes) in [(992., true), (992., false), (512., true)] {
-            let th = Theme::DARK;
-            let ctx = egui::Context::default();
-            crate::theme::install_fonts(&ctx);
-            th.apply(&ctx);
-            let mut s = Settings {
-                pen_wheel: true,
-                shape_recognition: shapes,
-                ..Default::default()
-            };
-            let mut output = None;
-            for frame in 0..3 {
-                if let Some(out) = output.as_mut() {
-                    qa_render::upload(out);
-                }
-                output = Some(ctx.run_ui(qa_render::input(width, 640., frame), |ui| {
-                    ui.painter().rect_filled(ui.max_rect(), 0., th.bg);
-                    let mut result = PageResult::default();
-                    card(ui, "Stiftrad", &th, &mut result, |c| {
-                        c.switch_beside(
-                            &mut s.pen_wheel,
-                            "Stiftrad beim Halten",
-                            Some("Den Stift auf einer Stelle ruhig halten: Ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich. Zu einem Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring."),
-                            "Haltezeit",
-                            Some("Immer etwas länger als bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
-                            |ui| {
-                                segmented(ui, &th, &mut s.pen_wheel_delay, &[(600, "Kurz"), (800, "Normal"), (1100, "Lang")]);
-                            },
-                        );
-                    });
-                    card(ui, "Modi", &th, &mut result, |c| {
-                        c.switch_beside(
-                            &mut s.shape_recognition,
-                            "Form beim Halten",
-                            Some("Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen."),
-                            "Haltezeit",
-                            Some("Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
-                            |ui| {
-                                segmented(ui, &th, &mut s.hold_delay, &[(250, "Kurz"), (380, "Normal"), (600, "Lang")]);
-                            },
-                        );
-                        c.switch(&mut s.math_mode, "Mathe-Modus", Some("Bruchstriche, Wurzeln …"));
-                    });
-                }));
-            }
-            let name = format!("haltezeit-daneben-{}-{}", width as u32, shapes);
-            qa_render::save(&ctx, output.unwrap(), width, 640., &name);
         }
     }
 

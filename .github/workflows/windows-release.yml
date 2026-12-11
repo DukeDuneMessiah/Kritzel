@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+env:
+  # Version shown in the app and the crash log (kritzel-desktop/build.rs): the pushed release tag. The checkout has no
+  # tags, so without it the build would fall back to the version in Cargo.toml.
+  KRITZEL_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+
 jobs:
   build-windows:
     runs-on: windows-latest
