@@ -144,6 +144,8 @@ mod pen_actions;
 mod pen_sets;
 #[path = "editor_pointer.rs"]
 mod pointer;
+/// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
+pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
 #[path = "editor_presets.rs"]
 mod presets;
 #[path = "editor_quick_clip.rs"]

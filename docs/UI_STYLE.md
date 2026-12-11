@@ -44,9 +44,16 @@ until 2026-12-11 every feature built with them added another old-looking menu th
 | Colors | swatches like the tool row (circle radius 11, 0.5 pt `th.line2`, 2.5 pt `th.acc` ring when chosen); palettes with `color_picker::palette_row` | `editor_tool_row.rs`, `color_picker.rs` |
 | Pen width and stroke type | `tapered_slider`, `line_preview` | `editor_tool_row.rs` |
 
+Inside an app menu (`.app_menu()`), egui's `ui.button` comes out as a plain text row; menus that consist only of such
+rows (the library's "Neu" menu and the header bar's subject menu, which share the import submenu) are the accepted
+text-only variant. A menu with choices, captions or icons uses the rows from the table instead.
+
 Examples to copy from: the right-click menu on the page (`Editor::canvas_menu_ui`), the "Modi" menu
 (`editor_modes.rs`), the snippet gallery and its dialogs (`editor_blocks.rs`), the selection's size dialog
-(`Editor::size_dialog_ui`) and the fill menu (`editor_sel_bar.rs`).
+(`Editor::size_dialog_ui`) and the fill menu (`editor_sel_bar.rs`), the tab menu in the header bar
+(`App::tab_menu`) and the ribbon dropdowns (`editor_ribbon.rs`: split, table, shapes and backgrounds in the overflow).
+Snapshot tests that show them: `snippet_gallery_snapshots`, `tab_menu_snapshot`, `ribbon_menus_snapshot` (run with
+`-- --ignored --test-threads=1`).
 
 ## Not in new code
 

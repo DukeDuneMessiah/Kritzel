@@ -569,25 +569,33 @@ impl Editor {
         })
     }
 
-    /// Table: create a new one as Excel or CSV, or link an existing file.
-    fn table_items(&mut self, ui: &mut Ui) {
+    /// Table: create a new one as Excel or CSV, or link an existing file. Icon rows like the other app menus.
+    fn table_items(&mut self, ui: &mut Ui, th: &Theme) {
+        use super::pointer::{menu_row, menu_separator, menu_width};
         let ctx = ui.ctx().clone();
-        if ui.button(crate::i18n::t("Neue Excel-Tabelle …")).clicked() {
-            self.active_mut().new_table(&ctx, "xlsx");
-            ui.close();
+        const ROWS: [(&str, &str); 3] = [
+            ("r_table", "Neue Excel-Tabelle …"),
+            ("a_description", "Neue CSV-Tabelle …"),
+            ("r_link", "Vorhandene Datei verknüpfen …"),
+        ];
+        ui.set_width(menu_width(ui, ROWS.iter().map(|(_, label)| (*label, ""))));
+        let mut icons = std::mem::take(&mut self.text_icons);
+        for (index, (icon, label)) in ROWS.into_iter().enumerate() {
+            if index == 2 {
+                menu_separator(ui, th);
+            }
+            if menu_row(ui, &mut icons, th, icon, label, "", true).clicked() {
+                match index {
+                    0 => self.active_mut().new_table(&ctx, "xlsx"),
+                    1 => self.active_mut().new_table(&ctx, "csv"),
+                    _ => {
+                        let _ = self.active_mut().pick_table(&ctx);
+                    }
+                }
+                ui.close();
+            }
         }
-        if ui.button(crate::i18n::t("Neue CSV-Tabelle …")).clicked() {
-            self.active_mut().new_table(&ctx, "csv");
-            ui.close();
-        }
-        ui.separator();
-        if ui
-            .button(crate::i18n::t("Vorhandene Datei verknüpfen …"))
-            .clicked()
-        {
-            let _ = self.active_mut().pick_table(&ctx);
-            ui.close();
-        }
+        self.text_icons = icons;
     }
 
     fn cmd_pressed(&self, cmd: Cmd) -> bool {
@@ -854,21 +862,25 @@ impl Editor {
 
     // ------------------------------------------------------------ Menu contents (direct and in the overflow)
 
-    fn split_items(&mut self, ui: &mut Ui) -> Option<EdAction> {
+    fn split_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
+        use super::pointer::{menu_row, menu_width};
         let mut act = None;
         let open = self.split.editor.is_some();
-        if ui
-            .button(crate::i18n::t(if open {
-                "Zweites Heft wechseln oder schliessen"
-            } else {
-                "Zweites Heft daneben öffnen"
-            }))
-            .clicked()
-        {
+        let notebook = if open {
+            "Zweites Heft wechseln oder schliessen"
+        } else {
+            "Zweites Heft daneben öffnen"
+        };
+        ui.set_width(menu_width(
+            ui,
+            [(notebook, ""), ("PDF daneben öffnen …", "")],
+        ));
+        let icons = &mut self.text_icons;
+        if menu_row(ui, icons, th, "r_split", notebook, "", true).clicked() {
             act = Some(EdAction::Split);
             ui.close();
         }
-        if ui.button(crate::i18n::t("PDF daneben öffnen …")).clicked() {
+        if menu_row(ui, icons, th, "r_pdf", "PDF daneben öffnen …", "", true).clicked() {
             act = Some(EdAction::SplitPdf);
             ui.close();
         }
@@ -923,44 +935,44 @@ impl Editor {
         }
     }
 
-    fn shape_items(&mut self, ui: &mut Ui) {
+    /// Shapes in the overflow menu: choice rows with a check mark, grouped by captions (like "Endlos-Modus").
+    fn shape_items(&mut self, ui: &mut Ui, th: &Theme) {
+        use super::pointer::{menu_caption, menu_choice, menu_separator, menu_width};
+        // As wide as the longest entry (rows fill the available width, which in a popup is the whole screen).
+        let labels: Vec<String> = ShapeChoice::ALL
+            .iter()
+            .map(|(choice, label)| choice.shown(label, self.sine_periods))
+            .chain(ShapeChoice::symbols().map(|(_, name)| name.to_string()))
+            .chain(ShapeChoice::math().map(|(_, name)| name.to_string()))
+            .collect();
+        ui.set_width(menu_width(ui, labels.iter().map(|l| (l.as_str(), ""))));
+        let mut icons = std::mem::take(&mut self.text_icons);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let chosen =
+            |ed: &Self, choice: ShapeChoice| ed.tool == Tool::Shape && ed.shape_choice == choice;
+        menu_caption(ui, th, "Formen");
         for (choice, label) in ShapeChoice::ALL {
-            if ui
-                .selectable_label(
-                    self.tool == Tool::Shape && self.shape_choice == choice,
-                    choice.shown(label, self.sine_periods),
-                )
-                .clicked()
-            {
+            let label = choice.shown(label, self.sine_periods);
+            if menu_choice(ui, &mut icons, th, &label, chosen(self, choice)).clicked() {
                 self.cycle_sine_again(choice);
                 self.select_tool(Tool::Shape);
                 self.shape_choice = choice;
                 ui.close();
             }
         }
-        ui.separator();
-        ui.label(egui::RichText::new(crate::i18n::t("Symbole")).weak());
+        menu_separator(ui, th);
+        menu_caption(ui, th, "Symbole");
         for (choice, name) in ShapeChoice::symbols() {
-            if ui
-                .selectable_label(
-                    self.tool == Tool::Shape && self.shape_choice == choice,
-                    crate::i18n::tx(name),
-                )
-                .clicked()
-            {
+            if menu_choice(ui, &mut icons, th, name, chosen(self, choice)).clicked() {
                 self.select_tool(Tool::Shape);
                 self.shape_choice = choice;
                 ui.close();
             }
         }
-        ui.separator();
-        ui.label(egui::RichText::new(crate::i18n::t("Mathe")).weak());
+        menu_separator(ui, th);
+        menu_caption(ui, th, "Mathe");
         for (choice, name) in ShapeChoice::math() {
-            if ui
-                .selectable_label(
-                    self.tool == Tool::Shape && self.shape_choice == choice,
-                    crate::i18n::tx(name),
-                )
+            if menu_choice(ui, &mut icons, th, name, chosen(self, choice))
                 .on_hover_text(crate::i18n::t("Rahmen ziehen; das Zeichen füllt ihn aus."))
                 .clicked()
             {
@@ -969,6 +981,7 @@ impl Editor {
                 ui.close();
             }
         }
+        self.text_icons = icons;
     }
 
     /// Current template: on endless canvases from `endless.json`, otherwise from the paper page.
@@ -989,29 +1002,34 @@ impl Editor {
         }
     }
 
-    fn background_items(&mut self, ui: &mut Ui) -> Option<EdAction> {
+    /// Backgrounds in the overflow menu: choice rows with a check mark (like "Endlos-Modus").
+    fn background_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
+        use super::pointer::{menu_choice, menu_separator};
         let current = self.current_template();
         let mut act = None;
+        ui.set_width(super::pointer::menu_width(
+            ui,
+            kritzel_core::page_template::TEMPLATES
+                .iter()
+                .map(|tpl| (kritzel_core::page_template::label(tpl), ""))
+                .chain([(MORE_BACKGROUNDS, "")]),
+        ));
+        let mut icons = std::mem::take(&mut self.text_icons);
+        ui.spacing_mut().item_spacing.y = 0.0;
         for tpl in kritzel_core::page_template::TEMPLATES {
-            if ui
-                .selectable_label(
-                    current == tpl,
-                    crate::i18n::tx(kritzel_core::page_template::label(tpl)),
-                )
-                .clicked()
-            {
+            let label = kritzel_core::page_template::label(tpl);
+            if menu_choice(ui, &mut icons, th, label, current == tpl).clicked() {
                 if let Err(error) = self.switch_template(tpl) {
                     act = Some(EdAction::Toast(error));
                 }
                 ui.close();
             }
         }
-        ui.separator();
+        menu_separator(ui, th);
         let other = !kritzel_core::page_template::TEMPLATES.contains(&current.as_str());
-        if ui
-            .selectable_label(other, crate::i18n::t(MORE_BACKGROUNDS))
-            .clicked()
-        {
+        let more = menu_choice(ui, &mut icons, th, MORE_BACKGROUNDS, other).clicked();
+        self.text_icons = icons;
+        if more {
             act = self.open_more_backgrounds().or(act);
             ui.close();
         }
@@ -1291,7 +1309,7 @@ impl Editor {
             Cmd::Split => {
                 egui::Popup::menu(&resp)
                     .app_menu()
-                    .show(|ui| act = self.split_items(ui));
+                    .show(|ui| act = self.split_items(ui, th));
             }
             // Share: small menu; "Als PDF exportieren …" (export as PDF) opens the export dialog.
             Cmd::Share => {
@@ -1384,7 +1402,7 @@ impl Editor {
             Cmd::Table => {
                 egui::Popup::menu(&resp)
                     .app_menu()
-                    .show(|ui| self.table_items(ui));
+                    .show(|ui| self.table_items(ui, th));
             }
             // Unified smart clip: click starts frame clip (auto-detects PDF vs notes); right-click offers PDF preview dialog when a PDF is present.
             Cmd::Snip => {
@@ -1393,9 +1411,18 @@ impl Editor {
                 }
                 if self.active().has_pdf_text_source() {
                     egui::Popup::context_menu(&resp).app_menu().show(|ui| {
-                        if ui
-                            .button(crate::i18n::t("PDF-Ausschnitt (Vorschau) …"))
-                            .clicked()
+                        const LABEL: &str = "PDF-Ausschnitt (Vorschau) …";
+                        ui.set_width(super::pointer::menu_width(ui, [(LABEL, "")]));
+                        if super::pointer::menu_row(
+                            ui,
+                            &mut self.text_icons,
+                            th,
+                            "r_pdfclip",
+                            LABEL,
+                            "",
+                            true,
+                        )
+                        .clicked()
                         {
                             if let Err(error) = self.begin_pdf_clip() {
                                 act = Some(EdAction::Toast(error));
@@ -3041,7 +3068,7 @@ impl Editor {
             Item::Background => {
                 let mut act = None;
                 ui.menu_button(crate::i18n::t("Hintergrund"), |ui| {
-                    act = self.background_items(ui)
+                    act = self.background_items(ui, th)
                 });
                 return act;
             }
@@ -3051,10 +3078,12 @@ impl Editor {
         let mut act = None;
         match cmd {
             Cmd::Shapes => {
-                ui.menu_button(crate::i18n::tx(info.label), |ui| self.shape_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| self.shape_items(ui, th));
             }
             Cmd::Split => {
-                ui.menu_button(crate::i18n::tx(info.label), |ui| act = self.split_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    act = self.split_items(ui, th)
+                });
             }
             Cmd::Format => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
@@ -3085,7 +3114,7 @@ impl Editor {
                 });
             }
             Cmd::Table => {
-                ui.menu_button(crate::i18n::tx(info.label), |ui| self.table_items(ui));
+                ui.menu_button(crate::i18n::tx(info.label), |ui| self.table_items(ui, th));
             }
             _ => {
                 let text = if self.cmd_pressed(cmd) {
@@ -3620,6 +3649,60 @@ mod tests {
         ed.run_cmd(Cmd::AddPage, &ctx);
         assert_eq!(ed.file.meta.pages.len(), pages + 1);
         assert_eq!(ed.page, current + 1);
+    }
+
+    /// Windowless capture of the ribbon dropdowns side by side (split, table, shapes and background from the
+    /// overflow menu, and "Endlos-Modus" as the reference for the current look):
+    /// `cargo test -p kritzel-desktop --lib ribbon_menus_snapshot -- --ignored`, image `ribbon-menues.png`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn ribbon_menus_snapshot() {
+        use crate::qa_render;
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.one_note_layout = true;
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let (w, h) = (1280.0, 704.0);
+        let mut output = None;
+        for frame in 0..5 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                ui.painter()
+                    .rect_filled(ui.max_rect(), CornerRadius::ZERO, th.bg);
+                for (column, x) in [0.0, 250.0, 500.0, 770.0, 1020.0].into_iter().enumerate() {
+                    egui::Area::new(egui::Id::unique(("qa_ribbon_menu", column)))
+                        .fixed_pos(pos2(12.0 + x, 12.0))
+                        .show(ui.ctx(), |ui| {
+                            crate::theme::menu_style(ui.style_mut());
+                            super::pointer::menu_frame(ui, &th).show(ui, |ui| match column {
+                                0 => {
+                                    let _ = ed.split_items(ui, &th);
+                                }
+                                1 => ed.table_items(ui, &th),
+                                2 => ed.shape_items(ui, &th),
+                                3 => {
+                                    let _ = ed.background_items(ui, &th);
+                                }
+                                _ => {
+                                    let mut icons = std::mem::take(&mut ed.text_icons);
+                                    ed.endless_items(ui, &th, &mut icons);
+                                    ed.text_icons = icons;
+                                }
+                            });
+                        });
+                }
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "ribbon-menues");
     }
 
     /// Windowless capture of the ribbon for the visual check, without a client window:

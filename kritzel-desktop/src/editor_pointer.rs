@@ -1249,7 +1249,7 @@ impl Editor {
 }
 
 /// Frame of the menus on the canvas, like the ribbon dropdowns.
-pub(super) fn menu_frame(ui: &Ui, th: &Theme) -> egui::Frame {
+pub(crate) fn menu_frame(ui: &Ui, th: &Theme) -> egui::Frame {
     egui::Frame::popup(ui.style())
         .fill(th.surface)
         .stroke(Stroke::new(1.0, th.line2))
@@ -1268,7 +1268,7 @@ pub(super) const QUICK_W: f32 = 38.0;
 /// Width of a menu with these rows (label, hint): as wide as its longest entry. Without this, rows that fill
 /// `available_width` would stretch an `egui::Area` to its 600-point default size (user feedback 2026-11-19:
 /// "braucht horizontal zu viel Platz").
-pub(super) fn menu_width<'a>(ui: &Ui, rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> f32 {
+pub(crate) fn menu_width<'a>(ui: &Ui, rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> f32 {
     rows.into_iter()
         .map(|(label, hint)| row_width(ui, label, hint))
         .fold(MENU_MIN_W, f32::max)
@@ -1290,7 +1290,7 @@ fn row_width(ui: &Ui, label: &str, hint: &str) -> f32 {
 }
 
 /// Small muted caption above a group of rows.
-pub(super) fn menu_caption(ui: &mut Ui, th: &Theme, text: &str) {
+pub(crate) fn menu_caption(ui: &mut Ui, th: &Theme, text: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
     ui.painter().text(
         pos2(r.left() + 10.0, r.center().y + 1.0),
@@ -1352,7 +1352,7 @@ pub(super) fn quick_row(
     chosen
 }
 
-pub(super) fn menu_separator(ui: &mut Ui, th: &Theme) {
+pub(crate) fn menu_separator(ui: &mut Ui, th: &Theme) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().line_segment(
         [
@@ -1517,7 +1517,7 @@ pub(super) fn menu_segments(
 
 /// Row of one choice in a group (mode, option): a check mark in the icon column when chosen, the label in the
 /// accent color then. Same size and font as [`menu_row`]; 44 points high on the tablet (touch target).
-pub(super) fn menu_choice(
+pub(crate) fn menu_choice(
     ui: &mut Ui,
     icons: &mut Icons,
     th: &Theme,
@@ -1558,7 +1558,7 @@ pub(super) fn menu_choice(
 }
 
 /// Row with icon, label and a subtle hint on the right (keyboard shortcut).
-pub(super) fn menu_row(
+pub(crate) fn menu_row(
     ui: &mut Ui,
     icons: &mut Icons,
     th: &Theme,

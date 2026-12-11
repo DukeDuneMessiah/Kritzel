@@ -79,7 +79,9 @@ pub(crate) fn button(
     enabled: bool,
 ) -> Response {
     let primary = kind == Kind::Primary;
-    let ink = if primary { th.onacc } else { th.ink };
+    let fade = if enabled { 1.0 } else { 0.4 };
+    // The faded color goes into the layout: a galley keeps the color it was laid out with.
+    let ink = if primary { th.onacc } else { th.ink }.gamma_multiply(fade);
     let galley = ui.painter().layout_no_wrap(
         crate::i18n::tx(label),
         font(13.0, if primary { W::Semi } else { W::Medium }),
@@ -94,7 +96,6 @@ pub(crate) fn button(
             Sense::hover()
         },
     );
-    let fade = if enabled { 1.0 } else { 0.4 };
     let pill = pill_rect(r);
     let radius = CornerRadius::same((PILL_H / 2.0) as u8);
     let p = ui.painter();
@@ -119,18 +120,12 @@ pub(crate) fn button(
     }
     let left = pill.center().x - (galley.size().x + icon_w) / 2.0;
     if let Some(icon) = icon {
-        icons.paint(
-            p,
-            pos2(left + 9.0, pill.center().y),
-            18.0,
-            icon,
-            ink.gamma_multiply(fade),
-        );
+        icons.paint(p, pos2(left + 9.0, pill.center().y), 18.0, icon, ink);
     }
     p.galley(
         pos2(left + icon_w, pill.center().y - galley.size().y / 2.0),
         galley,
-        ink.gamma_multiply(fade),
+        ink,
     );
     resp
 }
@@ -276,6 +271,8 @@ pub(crate) fn text_field(
             .max_rect(inner)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    // Menus raise the minimum widget height (`theme::menu_style`); the edit must not grow below the field.
+    child.spacing_mut().interact_size.y = inner.height();
     child.add_sized(inner.size(), edit)
 }
 
