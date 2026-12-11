@@ -2093,7 +2093,7 @@ impl Editor {
         self.clear_page_dialog(ui, th);
         // Classic view: the ribbon and the full view bar show this window themselves.
         if !self.one_note_layout && !self.full_view {
-            self.classic_pen_props(ui, th);
+            self.classic_pen_props(ui, th, icons);
         }
         if let Some(action) = self.media_dialogs(ui, th) {
             act = Some(action);

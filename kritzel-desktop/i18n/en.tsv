@@ -2561,3 +2561,4 @@ Das ist keine InkML-Datei.	This is not an InkML file.
 InkML-Striche ohne X- und Y-Kanal wurden übersprungen.	InkML traces without X and Y channels were skipped.
 Halte-Animation	Hold animation
 Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.	While you hold the pen still, a small circle fills at the tip until the shape or the pen wheel appears. Off: holding works the same, just without the circle.
+Eigene Farbe	Custom color

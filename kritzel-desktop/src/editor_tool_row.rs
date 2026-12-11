@@ -79,7 +79,14 @@ fn argb(c: u32) -> Color32 {
 }
 
 /// Line of a preset in the row and its menu: width (capped for the button) and stroke type.
-fn line_preview(p: &egui::Painter, a: Pos2, b: Pos2, width: f32, dash: i64, color: Color32) {
+pub(super) fn line_preview(
+    p: &egui::Painter,
+    a: Pos2,
+    b: Pos2,
+    width: f32,
+    dash: i64,
+    color: Color32,
+) {
     let stroke = Stroke::new(width, color);
     let len = b.x - a.x;
     match dash {
