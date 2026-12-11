@@ -105,7 +105,8 @@ impl Editor {
             return;
         }
         let page_scale = self.page_scale();
-        let palette = self.palette.clone();
+        // The text boxes' palette (the pens' unless chosen otherwise in the settings).
+        let palette = self.text_palette.clone();
         // Same position and look as the selection bar (setting "Auswahlleiste oben in der Mitte" / selection bar at top
         // center).
         let top = self.selection_bar_top;

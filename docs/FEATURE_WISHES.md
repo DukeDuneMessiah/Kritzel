@@ -236,9 +236,25 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
   - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
     renderer) and **InkML** (W3C handwriting, import and export) in "Exportieren als …".
-  - Next: Rnote and Saber import, native `.goodnotes` and `.note`
-    (Supernote, Notability) once sample files are available; Goodnotes PDF text boxes that do not arrive yet
-    (needs sample files).
+  - **Goodnotes** `.goodnotes` (2026-12-11): native import, read from real exports (schema 26; format notes in
+    `interchange/goodnotes/mod.rs`). Whole Goodnotes folders come over in one go through the OneNote dialog, which now
+    has a Goodnotes kind: pick or drop files or folders, Goodnotes folders become Kritzel folders. Library › Neu ›
+    "Andere Dateitypen importieren" › "Goodnotes importieren"; Goodnotes PDF exports simply go through "PDF öffnen".
+    Checked against Goodnotes' own PDF exports; 221 local notebooks (1.8 GB) import without errors. Not yet: comments,
+    template colors.
+  - **PDF import, 2026-12-11**: free text boxes (`/FreeText`, Goodnotes text boxes in an editable export) become
+    editable Kritzel text boxes (size from the appearance as drawn, box width, color) and leave the background
+    (`pdf_notes`). "PDF-Ordner importieren …" (PC) takes whole folder trees of PDFs into the same dialog as OneNote and
+    Goodnotes; subfolders become Kritzel folders. Highlighters keep Kritzel's marker look (decided).
+  - **Library menus, 2026-12-11**: "Notizbuch mit Papierseiten" opens the template dialog (it replaces "Notizbuch
+    mit Vorlage"); no "…" in the Neu and import menus; "Goodnotes-PDF importieren" removed (it was "PDF öffnen");
+    planned importers (Rnote, Saber, Supernote, Notability, reMarkable) greyed out with "Kommt bald".
+  - **Browser PDFs** (Firefox/pdf.js, Edge, also Edge saving over Firefox's annotations): highlighter drawings are
+    recognized by `/IT /InkHighlight` or multiply blending (Firefox draws them opaque; before they became opaque pen
+    strokes covering the text); Edge's typewriter text boxes keep size and color. Xournal++: the fill note only for
+    strokes that enclose an area (highlighters carry `fill` by default). Xournal++'s own PDF export is flattened
+    (no annotations): import the `.xopp` to keep it editable.
+  - Next: Rnote and Saber import, `.note` (Supernote, Notability) once sample files are available.
 
 ## User wishes of 2026-11-23
 

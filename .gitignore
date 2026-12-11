@@ -40,5 +40,5 @@ local.properties
 CLAUDE.local.md
 *.plan.local.md
 
-# Local Goodnotes sample exports for developing the importer (personal notes, never committed)
-/Goodnotes_Files/
+# Sample files for the foreign-format importers stay local (personal notes, study material, large).
+/import-samples/

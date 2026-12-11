@@ -14,8 +14,7 @@ pub enum New {
     /// Endless notebook or pages, as set in the settings.
     Default,
     Endless,
-    Pages,
-    /// Pages with a template from the dialog.
+    /// Paper pages: the dialog with template, paper color and format.
     Template,
     Markdown,
     Quick,
@@ -87,11 +86,14 @@ pub fn row(
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), extra.on, label)
     });
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+    let lit = response.hovered() || response.has_focus() || response.is_pointer_button_down_on();
+    if lit && ui.is_enabled() {
         p.rect_filled(rect, CornerRadius::same(8), th.hover());
     }
     let (ink, quiet) = if extra.on {
         (th.acc, th.acc)
+    } else if !ui.is_enabled() {
+        (th.muted.gamma_multiply(0.6), th.muted.gamma_multiply(0.5))
     } else {
         (th.ink, th.muted)
     };
@@ -177,22 +179,15 @@ impl NewMenu<'_> {
                 "Endlosheft",
                 "Unbegrenzt, wächst beim Schreiben mit",
             ),
+            // One entry for paper notebooks (user request 2026-12-11): its dialog chooses template, paper color,
+            // spacing and format, preset to a lined page.
             (
-                New::Pages,
+                New::Template,
                 "r_addpage",
-                "Notizbuch mit Seiten",
-                "Papierseiten in A4 zum Blättern",
+                "Notizbuch mit Papierseiten",
+                "Vorlage, Papierfarbe, Abstand und Seitenformat wählen",
             ),
         ];
-        // On the tablet "Notizbuch mit Seiten" itself opens the dialog with the templates.
-        if !TOUCH {
-            kinds.push((
-                New::Template,
-                "r_grid",
-                "Notizbuch mit Vorlage …",
-                "Papier, Farbe und Seitenformat wählen",
-            ));
-        }
         kinds.push((
             New::Markdown,
             "a_description",
@@ -212,7 +207,7 @@ impl NewMenu<'_> {
                 == if self.endless {
                     New::Endless
                 } else {
-                    New::Pages
+                    New::Template
                 };
             let response = row(
                 ui,
@@ -235,11 +230,22 @@ impl NewMenu<'_> {
             }
         }
         caption(ui, th, t("Öffnen und importieren"));
-        for (new, icon, label) in [
-            (New::OpenPdf, "r_pdf", "PDF öffnen …"),
-            (New::OpenMarkdown, "a_description", "Markdown öffnen …"),
+        for (new, icon, label, hint) in [
+            (
+                New::OpenPdf,
+                "r_pdf",
+                "PDF öffnen",
+                crate::library::PDF_HINT,
+            ),
+            (
+                New::OpenMarkdown,
+                "a_description",
+                "Markdown öffnen",
+                "Eine .md-Datei von irgendwo bearbeiten",
+            ),
         ] {
-            if row(ui, th, icons, icon, &tx(label), Extra::default()).clicked() {
+            let response = row(ui, th, icons, icon, &tx(label), Extra::default());
+            if response.on_hover_text(tx(hint)).clicked() {
                 chosen = Some(new);
             }
         }
@@ -260,8 +266,18 @@ impl NewMenu<'_> {
                     indent: 18.0,
                     ..Default::default()
                 };
-                let response = row(ui, th, icons, kind.icon(), &tx(&kind.label()), extra);
-                if response.on_hover_text(t(kind.hint())).clicked() {
+                // Formats on the list that cannot be read yet stay greyed out.
+                let response = ui
+                    .add_enabled_ui(kind.ready(), |ui| {
+                        row(ui, th, icons, kind.icon(), &tx(&kind.label()), extra)
+                    })
+                    .inner;
+                let response = if kind.ready() {
+                    response.on_hover_text(t(kind.hint()))
+                } else {
+                    response.on_disabled_hover_text(t(kind.hint()))
+                };
+                if response.clicked() {
                     chosen = Some(New::Import(kind));
                 }
             }

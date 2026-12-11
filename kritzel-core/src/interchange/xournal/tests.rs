@@ -439,3 +439,87 @@ fn example_file_imports_completely() {
         imported.report.notes
     );
 }
+
+/// Local check against real files (never committed): `KRITZEL_XOURNAL_DIR=<folder> cargo test -p kritzel-core
+/// --features pdf,xournal real_xournal_files -- --nocapture` imports every `.xopp`/`.xoj` there, with background
+/// PDFs and pictures read from disk like the desktop app does, and prints what arrived.
+#[test]
+fn real_xournal_files() {
+    let Ok(dir) = std::env::var("KRITZEL_XOURNAL_DIR") else {
+        return;
+    };
+    struct Disk(std::path::PathBuf);
+    impl Companions for Disk {
+        fn read(&self, reference: &str) -> Option<Vec<u8>> {
+            let path = std::path::Path::new(reference);
+            std::fs::read(if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                self.0.join(path)
+            })
+            .ok()
+        }
+    }
+    let dir = std::path::PathBuf::from(dir);
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "xopp" || e == "xoj"))
+        .collect();
+    files.sort();
+    for path in files {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let imported = XOURNAL
+            .import(
+                ImportInput {
+                    name: &name,
+                    bytes: std::fs::read(&path).unwrap(),
+                    companions: &Disk(dir.clone()),
+                },
+                context(),
+            )
+            .unwrap();
+        let file = &imported.file;
+        let pdf_pages = file
+            .meta
+            .pages
+            .iter()
+            .filter(|p| p.extra.contains_key("src"))
+            .count();
+        println!(
+            "{name}: {} pages ({pdf_pages} on PDF), {:?}, notes {:?}",
+            file.meta.pages.len(),
+            imported.report.counts,
+            imported.report.notes
+        );
+    }
+}
+
+/// Xournal++ marks highlighters with `fill` by default; a straight highlighter line has no area, so only a stroke
+/// that encloses one is reported as a lost fill.
+#[test]
+fn only_strokes_with_an_area_report_a_lost_fill() {
+    let notes = |strokes: &str| {
+        let xml = format!(
+            r##"<?xml version="1.0"?><xournal creator="xournalpp 1.3.8" fileversion="4"><page width="595" height="842">
+<background type="solid" color="#ffffffff" style="plain"/><layer>{strokes}</layer></page></xournal>"##
+        );
+        XOURNAL
+            .import(
+                ImportInput {
+                    name: "Notiz.xopp",
+                    bytes: xml.into_bytes(),
+                    companions: &NoCompanions,
+                },
+                context(),
+            )
+            .unwrap()
+            .report
+            .notes
+    };
+    let line = r##"<stroke tool="highlighter" color="#ffff007f" width="8" fill="255">10 10 200 10</stroke>"##;
+    let dot = r##"<stroke tool="highlighter" color="#ffff007f" width="8" fill="255">10 10 10 10</stroke>"##;
+    let triangle = r##"<stroke tool="pen" color="#000000ff" width="1" fill="128">0 0 50 0 25 40 0 0</stroke>"##;
+    assert!(notes(&format!("{line}{dot}")).is_empty());
+    assert!(notes(triangle).iter().any(|n| n.contains("Füllungen")));
+}

@@ -178,7 +178,7 @@ fn log_crash(message: &str) {
             file,
             "\n{:?} Kritzel {} ({})\n{message}",
             std::time::SystemTime::now(),
-            env!("CARGO_PKG_VERSION"),
+            env!("KRITZEL_VERSION"),
             std::env::consts::OS
         );
     }
@@ -442,7 +442,7 @@ struct App {
     retiring_notes: Vec<markdown::Note>,
     /// A note just created: its page starts with the cursor in the name.
     new_note_title: Option<PathBuf>,
-    /// Running file picker for "Markdown öffnen …".
+    /// Running file picker for "Markdown öffnen".
     markdown_pick: Option<host::FilePicker>,
     /// Focus of the window in the last frame, for notes.
     note_focus: bool,
@@ -1298,11 +1298,8 @@ impl App {
             self.lib.browse_folder(folder);
         }
         match new {
-            New::Default | New::Endless | New::Pages => {
-                let endless = match new {
-                    New::Default => self.cfg.settings.new_notes_endless,
-                    new => new == New::Endless,
-                };
+            New::Default | New::Endless => {
+                let endless = new == New::Endless || self.cfg.settings.new_notes_endless;
                 // Tablet: the dialog first, like in the legacy Android app; endless notebook and desktop create
                 // immediately.
                 if cfg!(target_os = "android") && !endless && !tabs {

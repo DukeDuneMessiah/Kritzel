@@ -53,8 +53,16 @@ fn take_over_makes_comments_and_removes_notes_replies_and_popups_only() {
         })
     );
     assert_eq!(comments[1].col, Some(0xFF3399FF_u32 as i32 as i64));
-    // Highlight without a note and the free text box stay in the background.
-    assert_eq!(remaining_annots(&taken.pdf), ["10 R", "11 R"]);
+    // The free text box became a text box at its place (y from the top), as wide as in the PDF.
+    let [text] = &taken.texts[0][..] else {
+        panic!("one text box expected: {:?}", taken.texts[0]);
+    };
+    assert_eq!(text.text, "Textfeld");
+    assert_eq!((text.x, text.y, text.size), (60.0, 202.0, 12.0));
+    assert_eq!(text.c, 0xFF00_0000_u32 as i32 as i64);
+    assert_eq!(crate::text::TextFormat::read(text).width, Some(240.0));
+    // Only the highlight without a note stays in the background.
+    assert_eq!(remaining_annots(&taken.pdf), ["10 R"]);
     // Nothing left to convert the second time.
     assert!(read(&taken.pdf).unwrap()[0].is_empty());
 }
@@ -90,4 +98,65 @@ fn text_strings_in_all_three_encodings() {
     assert_eq!(text_string(&[0xFE, 0xFF, 0x00, 0xE4, 0x00, 0x21]), "ä!");
     assert_eq!(text_string(b"\xEF\xBB\xBF\xC3\xA4"), "ä");
     assert_eq!(text_string(b"Gr\xFCn\r\nzwei"), "Grün\nzwei");
+}
+
+/// Goodnotes writes its own units into `/DA` (13) and draws the text scaled by 6/11: the size is taken from the
+/// appearance as drawn.
+#[test]
+fn text_box_size_comes_from_the_appearance_as_drawn() {
+    let goodnotes = b"q Q q 0 0 237.8 45.3 re W n /Cs72 cs 0.1 0.1 0.1 sc q 0.5454546 0 0 0.5454546 5.45 33.07 cm \
+                      BT 13 0 0 13 0 0 Tm /TT1 1 Tf [ (Der \\(override\\) Modi) 18 (fizierer) ] TJ ET Q";
+    let size = appearance_font_size(goodnotes).unwrap();
+    assert!((size - 13.0 * 6.0 / 11.0).abs() < 0.01, "{size}");
+    assert_eq!(
+        appearance_font_size(b"BT /Helv 12 Tf 10 10 Td (Hallo) Tj ET"),
+        Some(12.0)
+    );
+    assert_eq!(
+        appearance_font_size(b"0 0 10 10 re f"),
+        None,
+        "no text drawn"
+    );
+    // A larger bullet before the text does not set the size.
+    let bullet = b"BT 17 0 0 17 0 0 Tm /TT1 1 Tf (\xa5) Tj ET BT 13 0 0 13 28 0 Tm /TT2 1 Tf (Slew Rate) Tj ET";
+    assert_eq!(appearance_font_size(bullet), Some(13.0));
+    assert_eq!(
+        default_appearance("/HelveticaNeue 13 Tf 0.118 0.106 0.106 rg"),
+        (Some(13.0), Some(0x1E1B1B))
+    );
+    assert_eq!(default_appearance("/Helv 9 Tf 0 g"), (Some(9.0), Some(0)));
+}
+
+/// Local check against real exports (never committed): `KRITZEL_PDF_INK_DIR=<folder> cargo test -p kritzel-core
+/// --features pdf real_free_texts -- --nocapture` lists the text boxes every PDF gives.
+#[test]
+fn real_free_texts() {
+    let Ok(dir) = std::env::var("KRITZEL_PDF_INK_DIR") else {
+        return;
+    };
+    let mut files = vec![std::path::PathBuf::from(dir)];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            continue;
+        }
+        let taken = take_over(std::fs::read(&path).unwrap()).unwrap();
+        for (page, texts) in taken.texts.iter().enumerate() {
+            for t in texts {
+                let width = crate::text::TextFormat::read(t).width.unwrap_or(0.0);
+                let first = t.text.lines().next().unwrap_or("");
+                println!(
+                    "page {page}: {:.1} pt at ({:.0}, {:.0}), width {width:.0}: {first:.30}",
+                    t.size, t.x, t.y
+                );
+            }
+        }
+        assert!(read_texts(&taken.pdf).unwrap().iter().all(Vec::is_empty));
+    }
 }

@@ -354,3 +354,42 @@ fn a_canvas_export_becomes_an_endless_notebook_with_the_page_as_locked_backgroun
     );
     assert!(reopened.entry("endless.json").is_some());
 }
+
+/// Browser highlighters: Firefox (pdf.js) draws them opaque with `/BM /Multiply` and names them
+/// `/IT /InkHighlight`; Edge uses the same intent with `/CA 0.8`. A plain opaque pen next to them stays a pen.
+#[test]
+fn browser_highlighters_are_recognized_by_intent_and_multiply() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Contents 3 0 R \
+                /Annots [4 0 R 5 0 R 6 0 R] >>";
+    let bodies = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [7 0 R] /Count 1 >>".to_string(),
+        stream("", ""),
+        // Firefox: intent and multiplying appearance, fully opaque.
+        "<< /Type /Annot /Subtype /Ink /IT /InkHighlight /CA 1 /Rect [10 90 190 110] /F 4 /BS << /W 12 >> \
+         /C [1 1 0] /InkList [[20 100 180 100]] /AP << /N 8 0 R >> >>"
+            .to_string(),
+        // Only the multiplying appearance, no intent.
+        "<< /Type /Annot /Subtype /Ink /Rect [10 190 190 210] /F 4 /BS << /W 12 >> \
+         /C [0 1 0] /InkList [[20 200 180 200]] /AP << /N 9 0 R >> >>"
+            .to_string(),
+        // An opaque pen.
+        "<< /Type /Annot /Subtype /Ink /Rect [10 40 190 60] /F 4 /BS << /W 1.5 >> \
+         /C [0 0 0] /InkList [[20 50 180 50]] >>"
+            .to_string(),
+        page.to_string(),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [10 90 190 110] \
+             /Resources << /ExtGState << /R0 << /BM /Multiply >> >> >>",
+            "/R0 gs 1 1 0 RG 12 w 20 100 m 180 100 l S",
+        ),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [10 190 190 210] \
+             /Resources << /ExtGState << /R0 << /BM /Multiply /CA 1 >> >> >>",
+            "/R0 gs 0 1 0 RG 12 w 20 200 m 180 200 l S",
+        ),
+    ];
+    let inks = &read(&build(&bodies, "")).unwrap()[0];
+    let kinds: Vec<bool> = inks.iter().map(|i| i.highlighter).collect();
+    assert_eq!(kinds, [true, true, false]);
+}

@@ -674,7 +674,7 @@ impl Editor {
         self.cards.edit.is_some() || self.cards.list.is_some()
     }
 
-    /// "Notiz aus der Bibliothek …": the app knows them, title, folder and file.
+    /// "Notiz aus der Bibliothek": the app knows them, title, folder and file.
     pub fn show_note_list(&mut self, notes: Vec<(String, String, PathBuf)>) {
         self.cards.list = Some(NoteList {
             notes,
@@ -691,11 +691,11 @@ impl Editor {
             ui.close();
         }
         ui.separator();
-        if ui.button(t("Notiz aus der Bibliothek …")).clicked() {
+        if ui.button(t("Notiz aus der Bibliothek")).clicked() {
             act = Some(EdAction::NoteList);
             ui.close();
         }
-        if ui.button(t("Markdown-Datei einfügen …")).clicked() {
+        if ui.button(t("Markdown-Datei einfügen")).clicked() {
             self.active_mut().pick_note(&ctx);
             ui.close();
         }

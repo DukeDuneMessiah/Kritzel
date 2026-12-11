@@ -1873,9 +1873,9 @@ impl Library {
             endless: self.new_endless,
             folder: &place,
             new_folder: folder.then_some(if self.folder.is_empty() {
-                "Neuer Ordner …"
+                "Neuer Ordner"
             } else {
-                "Neuer Unterordner …"
+                "Neuer Unterordner"
             }),
             hints: true,
             quick: false,
@@ -3637,7 +3637,7 @@ impl Library {
                     ui.close();
                 }
                 let save_as = if is_note {
-                    "Als Datei speichern (.md) …"
+                    "Als Datei speichern (.md)"
                 } else {
                     "Als Datei speichern (.kritzel) …"
                 };
@@ -4809,16 +4809,32 @@ mod trash_tests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OtherImport {
     OneNote,
+    /// A format that is planned but not readable yet: shown greyed out (name as in the menu).
+    Planned(&'static str),
+    /// Whole folder trees of PDFs, keeping the subfolders (the OneNote dialog's PDF kind).
+    PdfFolder,
     /// A format of the core registry, by its id (`FormatInfo::id`).
     Format(&'static str),
 }
 
 pub const OTHER_IMPORTS: &str = "Andere Dateitypen importieren";
 
+/// Hover text of "PDF öffnen": every PDF goes through it, also the editable exports of note apps and browsers.
+pub const PDF_HINT: &str = "PDF als neues Heft anlegen; Handschrift, Notizen und Textfelder aus Goodnotes, Firefox, \
+                            Edge und anderen werden bearbeitbar";
+
+/// Formats on the list in `docs/FORMATS.md` that are not readable yet; greyed out in the import menus.
+const PLANNED: [&str; 5] = ["Rnote", "Saber", "Supernote", "Notability", "reMarkable"];
+
 impl OtherImport {
-    /// All entries in menu order. Plain PDF is left out: "PDF öffnen …" already stands in the menu.
+    /// All entries in menu order, the planned ones last. Plain PDF is left out: "PDF öffnen" already stands in the
+    /// menu.
     pub fn all() -> Vec<Self> {
         let mut list = vec![Self::OneNote];
+        // Folders need the folder picker of the PC; single PDFs go through "PDF öffnen" everywhere.
+        if !cfg!(any(target_arch = "wasm32", target_os = "android")) {
+            list.push(Self::PdfFolder);
+        }
         list.extend(
             kritzel_core::interchange::importers()
                 .into_iter()
@@ -4826,34 +4842,48 @@ impl OtherImport {
                 .filter(|id| *id != "pdf")
                 .map(Self::Format),
         );
+        list.extend(PLANNED.map(Self::Planned));
         list
+    }
+
+    /// Can be chosen (planned formats are shown greyed out).
+    pub fn ready(self) -> bool {
+        !matches!(self, Self::Planned(_))
     }
 
     fn info(self) -> Option<&'static kritzel_core::interchange::FormatInfo> {
         match self {
-            Self::OneNote => None,
+            Self::OneNote | Self::PdfFolder | Self::Planned(_) => None,
             Self::Format(id) => kritzel_core::interchange::importer(id).map(|i| i.info()),
         }
     }
 
     /// German label (translated where shown).
     pub fn label(self) -> String {
-        match self.info() {
-            None => "OneNote importieren …".into(),
-            Some(info) => format!("{} importieren …", info.name),
+        match (self, self.info()) {
+            (Self::PdfFolder, _) => "PDF-Ordner importieren".into(),
+            (Self::Planned(name), _) => format!("{name} importieren"),
+            (_, None) => "OneNote importieren".into(),
+            (_, Some(info)) => format!("{} importieren", info.name),
         }
     }
 
     pub fn hint(self) -> &'static str {
-        match self.info() {
-            None => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
-            Some(info) => info.hint,
+        match (self, self.info()) {
+            (Self::PdfFolder, _) => {
+                "Ganze Ordner mit PDFs übernehmen; Unterordner werden Kritzel-Ordner, Handschrift und Textfelder \
+                 aus Anmerkungen werden bearbeitbar"
+            }
+            (Self::Planned(_), _) => "Kommt bald",
+            (_, None) => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
+            (_, Some(info)) => info.hint,
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::OneNote => "lib_folder",
+            Self::OneNote | Self::Planned(_) => "lib_folder",
+            Self::PdfFolder => "a_pictureAsPdf",
             Self::Format(id) if id.ends_with("pdf") => "a_pictureAsPdf",
             Self::Format(_) => "lib_folder",
         }

@@ -368,7 +368,7 @@ pub enum EdAction {
     FullView(bool),
     /// Screen clip from another program (system screenshot tool); the app inserts the result.
     ScreenClip,
-    /// "Notiz aus der Bibliothek …": the app passes the Markdown notes along.
+    /// "Notiz aus der Bibliothek": the app passes the Markdown notes along.
     NoteList,
     /// Open this Markdown note as a page of its own.
     OpenNote(PathBuf),
@@ -462,6 +462,10 @@ pub struct Editor {
     /// palette; `hl_palette` holds its colors (the pens' when it follows them).
     hl_palette_index: Option<i32>,
     hl_palette: Vec<u32>,
+    /// Palette of the text boxes (setting `textPalette`, user wish 2026-12-11), like the marker's: its own number or
+    /// `None` for the pens'; `text_palette` holds its colors.
+    text_palette_index: Option<i32>,
+    text_palette: Vec<u32>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
     pending_hl_palette: Option<Option<i32>>,
@@ -1084,6 +1088,8 @@ impl Editor {
             palette_source: Vec::new(),
             hl_palette_index: None,
             hl_palette: PALETTE.to_vec(),
+            text_palette_index: None,
+            text_palette: PALETTE.to_vec(),
             pending_palette: None,
             pending_hl_palette: None,
             pending_custom_color: None,

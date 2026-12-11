@@ -1009,7 +1009,7 @@ impl Note {
             let more = tool(ui, th, icons, "r_more", "Weitere Aktionen", false);
             egui::Popup::menu(&more).app_menu().show(|ui| {
                 ui.set_min_width(230.0);
-                if ui.button(t("Als Datei speichern (.md) …")).clicked() {
+                if ui.button(t("Als Datei speichern (.md)")).clicked() {
                     act = Some(Act::SaveAs);
                     ui.close();
                 }

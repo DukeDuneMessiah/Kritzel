@@ -19,6 +19,8 @@ excalidraw = []
 svg = []
 # InkML (W3C handwriting format): import and export.
 inkml = []
+# Goodnotes `.goodnotes` (ZIP with protobuf records, Apple LZ4): import.
+goodnotes = []
 # Example files for tests of dependent crates.
 test-data = []
 

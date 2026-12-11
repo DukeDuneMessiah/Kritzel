@@ -1,6 +1,6 @@
 //! "Neuer Ordner" (new folder) dialog like Android `LibraryScreen` (`newFolderDialog`) and web `newFolderDialog`:
 //! name (subfolders with `/`) and optionally a base color. The rules live in the core (`library::create_folder`).
-//! It is opened by the library ("Neu" › "Neuer Ordner …") and the OneNote header bar ("Neue Gruppe …" / new group).
+//! It is opened by the library ("Neu" › "Neuer Ordner") and the OneNote header bar ("Neue Gruppe" / new group).
 use super::*;
 use kritzel_core::folders;
 

@@ -915,7 +915,7 @@ impl App {
         let place = self.document_folder();
         let menu = crate::new_menu::NewMenu {
             folder: &place,
-            new_folder: Some("Neuer Ordner …"),
+            new_folder: Some("Neuer Ordner"),
             ..self.new_menu(true)
         };
         if let Some(new) = crate::new_menu::plus_menu(&response, th, &mut self.icons, menu) {

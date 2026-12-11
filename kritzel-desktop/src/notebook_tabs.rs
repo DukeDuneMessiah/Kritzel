@@ -654,7 +654,7 @@ impl App {
         NewMenu {
             endless: self.cfg.settings.new_notes_endless,
             folder: "",
-            new_folder: Some("Neue Gruppe …"),
+            new_folder: Some("Neue Gruppe"),
             hints,
             quick: true,
         }

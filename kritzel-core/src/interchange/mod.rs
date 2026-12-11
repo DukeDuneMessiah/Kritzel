@@ -17,6 +17,8 @@ pub mod builder;
 pub mod excalidraw;
 pub mod flatten;
 pub mod format;
+#[cfg(feature = "goodnotes")]
+pub mod goodnotes;
 #[cfg(feature = "inkml")]
 pub mod inkml;
 #[cfg(feature = "pdf")]
@@ -44,8 +46,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
     list.push(&excalidraw::EXCALIDRAW);
     #[cfg(feature = "inkml")]
     list.push(&inkml::INKML);
-    #[cfg(feature = "pdf")]
-    list.push(&pdf::GOODNOTES_PDF);
+    #[cfg(feature = "goodnotes")]
+    list.push(&goodnotes::GOODNOTES);
     #[cfg(feature = "pdf")]
     list.push(&pdf::PDF);
     list

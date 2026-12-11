@@ -5,8 +5,12 @@
 //! their page. A sticky note becomes a free comment at its icon, a markup note a comment anchored to the marked text
 //! (its quads become the highlight). Replies (`/IRT`) are appended to the note they answer. The converted annotations
 //! and their popups leave the background PDF like converted ink ([`crate::pdf_overlay::without_annots`]), so nothing
-//! is shown twice. Markup without a note and free text boxes (`/FreeText`, visible page content) stay as they are.
-//! Authors (`/T`) are not taken over.
+//! is shown twice. Markup without a note stays as it is. Authors (`/T`) are not taken over.
+//!
+//! Free text boxes (`/FreeText` with `/Contents`, e.g. Goodnotes text boxes in an editable export) become editable
+//! Kritzel text boxes at their place, with the box width, size and color, and leave the background the same way
+//! (user request 2026-12-11). The size comes from the appearance as drawn (Goodnotes writes its own units into
+//! `/DA`), otherwise from `/DA`. Rich text (`/RC`) is read as plain text.
 //!
 //! **Export** ([`note_dicts`]): every comment with content goes out as a real PDF note, so other PDF readers list it
 //! in their comment panel: anchored comments as `/Highlight` over their text, free ones as a `/Text` note at the
@@ -15,8 +19,10 @@
 //!
 //! Speed: import runs once when a PDF is imported, export once per export; never while drawing.
 use crate::comments::{self, Anchor};
-use crate::model::{Comment, Element};
-use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, Object, ObjectIdentifier};
+use crate::model::{Comment, Element, Extra, Text};
+use hayro::hayro_syntax::object::{
+    Array, Dict, MaybeRef, Name, ObjRef, Object, ObjectIdentifier, Stream,
+};
 use hayro::hayro_syntax::Pdf;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -41,12 +47,34 @@ pub struct Note {
     pub rects: Vec<[f64; 4]>,
 }
 
+/// A free text box read from the PDF (display coordinates: page points, y down).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeText {
+    /// Box `[l, t, r, b]`.
+    pub rect: [f64; 4],
+    pub text: String,
+    /// Font size in page points.
+    pub size: f64,
+    /// 0xRRGGBB.
+    pub color: Option<u32>,
+}
+
 /// Result of [`take_over`].
 pub struct TakenNotes {
-    /// The PDF without the converted notes (unchanged if there were none).
+    /// The PDF without the converted notes and text boxes (unchanged if there were none).
     pub pdf: Vec<u8>,
     /// Comments per PDF page (index as in the PDF), numbered from 1 on each page.
     pub pages: Vec<Vec<Comment>>,
+    /// Text boxes per PDF page.
+    pub texts: Vec<Vec<Text>>,
+}
+
+/// What [`read_with_drops`] finds.
+struct Found {
+    notes: Vec<Vec<Note>>,
+    texts: Vec<Vec<FreeText>>,
+    /// `/Annots` positions to remove (page, position).
+    drop: BTreeSet<(usize, usize)>,
 }
 
 /// One annotation as read, before replies are merged.
@@ -59,21 +87,27 @@ struct Raw {
 
 /// Reads the notes of every page; replies are already merged into their note.
 pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Note>>, String> {
-    Ok(read_with_drops(bytes)?.0)
+    Ok(read_with_drops(bytes)?.notes)
 }
 
-/// Notes per page plus the `/Annots` positions to remove (notes, replies and their popups).
-#[allow(clippy::type_complexity)]
-fn read_with_drops(bytes: &[u8]) -> Result<(Vec<Vec<Note>>, BTreeSet<(usize, usize)>), String> {
+/// Free text boxes of every page.
+pub fn read_texts(bytes: &[u8]) -> Result<Vec<Vec<FreeText>>, String> {
+    Ok(read_with_drops(bytes)?.texts)
+}
+
+/// Notes and text boxes per page plus the `/Annots` positions to remove (notes, replies, their popups, text boxes).
+fn read_with_drops(bytes: &[u8]) -> Result<Found, String> {
     let pdf = Pdf::new(Arc::new(bytes.to_vec()))
         .map_err(|e| format!("PDF kann nicht gelesen werden: {e:?}"))?;
     let xref = pdf.xref();
     let mut pages = Vec::new();
+    let mut texts = Vec::new();
     let mut drop = BTreeSet::new();
     for (index, page) in pdf.pages().iter().enumerate() {
         let (to_user, _) = crate::pdf_overlay::page_frame(page);
         let to_display = invert(to_user);
         let mut raws: Vec<Raw> = Vec::new();
+        let mut boxes: Vec<FreeText> = Vec::new();
         // Reference of every entry, to find the popups of converted notes.
         let mut refs: Vec<(usize, ObjRef)> = Vec::new();
         if let Some(list) = page.raw().get::<Array<'_>>(b"Annots") {
@@ -86,6 +120,11 @@ fn read_with_drops(bytes: &[u8]) -> Result<(Vec<Vec<Note>>, BTreeSet<(usize, usi
                     MaybeRef::NotRef(Object::Dict(d)) => (Some(d), None),
                     MaybeRef::NotRef(_) => (None, None),
                 };
+                if let Some(text) = annot.as_ref().and_then(|a| free_text(a, to_display)) {
+                    drop.insert((index, pos));
+                    boxes.push(text);
+                    continue;
+                }
                 if let Some(note) = annot.as_ref().and_then(|a| note(a, to_display)) {
                     let annot = annot.as_ref().expect("checked above");
                     raws.push(Raw {
@@ -124,30 +163,253 @@ fn read_with_drops(bytes: &[u8]) -> Result<(Vec<Vec<Note>>, BTreeSet<(usize, usi
             }
         }
         pages.push(notes);
+        texts.push(boxes);
     }
-    Ok((pages, drop))
+    Ok(Found {
+        notes: pages,
+        texts,
+        drop,
+    })
 }
 
 /// Converts the notes of a PDF into comments and removes them from the PDF (see the module comment).
 pub fn take_over(bytes: Vec<u8>) -> Result<TakenNotes, String> {
-    let (notes, drop) = read_with_drops(&bytes)?;
+    let Found { notes, texts, drop } = read_with_drops(&bytes)?;
     let page_count = notes.len();
     let pages: Vec<Vec<Comment>> = notes
         .iter()
         .enumerate()
         .map(|(index, list)| comments_of(index, list))
         .collect();
+    let texts: Vec<Vec<Text>> = texts
+        .iter()
+        .enumerate()
+        .map(|(index, list)| texts_of(index, list))
+        .collect();
     if drop.is_empty() {
-        return Ok(TakenNotes { pdf: bytes, pages });
+        return Ok(TakenNotes {
+            pdf: bytes,
+            pages,
+            texts,
+        });
     }
     match crate::pdf_overlay::without_annots(&bytes, &drop) {
-        Ok(pdf) => Ok(TakenNotes { pdf, pages }),
-        // Not writable (e.g. encrypted): the notes stay in the background instead of appearing twice.
+        Ok(pdf) => Ok(TakenNotes { pdf, pages, texts }),
+        // Not writable (e.g. encrypted): notes and text boxes stay in the background instead of appearing twice.
         Err(_) => Ok(TakenNotes {
             pdf: bytes,
             pages: vec![Vec::new(); page_count],
+            texts: vec![Vec::new(); page_count],
         }),
     }
+}
+
+/// Kritzel text boxes for the free text boxes of one page: top left of the box, its width (the text wraps like in
+/// the PDF), size and color.
+fn texts_of(index: usize, boxes: &[FreeText]) -> Vec<Text> {
+    boxes
+        .iter()
+        .enumerate()
+        .map(|(k, b)| {
+            let [l, t, r, _] = b.rect;
+            let rgb = b.color.unwrap_or(0);
+            let mut text = Text {
+                id: format!("pt{index}-{}", k + 1),
+                text: b.text.clone(),
+                x: l,
+                y: t,
+                size: b.size,
+                c: (0xFF00_0000 | rgb) as i32 as i64,
+                extra: Extra::new(),
+            };
+            let mut format = crate::text::TextFormat::read(&text);
+            format.width = Some(r - l).filter(|w| w.is_finite() && *w > 0.0);
+            format.write(&mut text);
+            text
+        })
+        .collect()
+}
+
+/// A visible `/FreeText` annotation with text.
+fn free_text(annot: &Dict<'_>, to_display: [f64; 6]) -> Option<FreeText> {
+    if &*annot.get::<Name<'_>>(b"Subtype")? != b"FreeText" {
+        return None;
+    }
+    if annot.get::<u32>(b"F").unwrap_or(0) & HIDDEN != 0 {
+        return None;
+    }
+    let text = annot
+        .get::<hayro::hayro_syntax::object::String<'_>>(b"Contents")
+        .map(|s| text_string(s.as_bytes()))?;
+    let text = text.trim_end().to_owned();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let rect: Vec<f64> = annot
+        .get::<Array<'_>>(b"Rect")
+        .map(|r| r.iter::<f64>().collect())
+        .unwrap_or_default();
+    let [x0, y0, x1, y1] = rect[..] else {
+        return None;
+    };
+    let (mut l, mut t, mut r, mut b) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+        let (x, y) = apply(to_display, x, y);
+        l = l.min(x);
+        t = t.min(y);
+        r = r.max(x);
+        b = b.max(y);
+    }
+    if !(l.is_finite() && t.is_finite() && r > l && b > t) {
+        return None;
+    }
+    let da = annot
+        .get::<hayro::hayro_syntax::object::String<'_>>(b"DA")
+        .map(|s| String::from_utf8_lossy(s.as_bytes()).into_owned())
+        .unwrap_or_default();
+    let (da_size, color) = default_appearance(&da);
+    // The appearance maps its box onto `/Rect`: its sizes scale by the ratio of the two widths.
+    let drawn = annot
+        .get::<Dict<'_>>(b"AP")
+        .and_then(|ap| ap.get::<Stream<'_>>(b"N"))
+        .and_then(|form| {
+            let bbox: Vec<f64> = form
+                .dict()
+                .get::<Array<'_>>(b"BBox")
+                .map(|a| a.iter::<f64>().collect())
+                .unwrap_or_default();
+            let scale = match bbox[..] {
+                [a, _, c, _] if (c - a).abs() > 1e-6 => (x1 - x0).abs() / (c - a).abs(),
+                _ => 1.0,
+            };
+            Some(appearance_font_size(&form.decoded().ok()?)? * scale)
+        });
+    let size = drawn
+        .or(da_size)
+        .filter(|s| s.is_finite() && *s > 0.5)
+        .unwrap_or(12.0)
+        .clamp(2.0, 400.0);
+    Some(FreeText {
+        rect: [l, t, r, b],
+        text,
+        size,
+        color,
+    })
+}
+
+/// Font size and fill color of a default appearance string (`/Helv 12 Tf 0 g`, `… 0.1 0.2 0.3 rg`).
+fn default_appearance(da: &str) -> (Option<f64>, Option<u32>) {
+    let tokens: Vec<&str> = da.split_whitespace().collect();
+    let numbers_before = |i: usize, n: usize| -> Option<Vec<f64>> {
+        (i >= n)
+            .then(|| {
+                tokens[i - n..i]
+                    .iter()
+                    .map(|t| t.parse::<f64>().ok())
+                    .collect()
+            })
+            .flatten()
+    };
+    let mut size = None;
+    let mut fill = None;
+    for (i, op) in tokens.iter().enumerate() {
+        match *op {
+            "Tf" => size = numbers_before(i, 1).map(|v| v[0]),
+            "g" => fill = numbers_before(i, 1).and_then(|v| color(&v)),
+            "rg" => fill = numbers_before(i, 3).and_then(|v| color(&v)),
+            "k" => fill = numbers_before(i, 4).and_then(|v| color(&v)),
+            _ => {}
+        }
+    }
+    (size, fill)
+}
+
+/// Font size of the text in an appearance stream, as it appears in the form's space: `Tf` size × text matrix scale
+/// × the `cm` scale in effect (Goodnotes draws each line in `q … cm BT … Tm … Tf … ET Q`). The size that draws the
+/// most characters wins, so a larger bullet glyph does not set the size of the text.
+fn appearance_font_size(content: &[u8]) -> Option<f64> {
+    let scale = |v: &[f64]| -> f64 {
+        match *v {
+            [a, b, c, d, _, _] => (a * d - b * c).abs().sqrt(),
+            _ => 1.0,
+        }
+    };
+    let mut numbers: Vec<f64> = Vec::new();
+    let (mut ctm, mut tm, mut tf) = (1.0_f64, 1.0_f64, None::<f64>);
+    let mut stack: Vec<f64> = Vec::new();
+    // Characters in strings since the last text-showing operator, and characters drawn per size.
+    let mut chars = 0usize;
+    let mut drawn: Vec<(f64, usize)> = Vec::new();
+    let mut word = String::new();
+    let mut depth = 0usize;
+    let mut escape = false;
+    let mut operator = |word: &str, numbers: &mut Vec<f64>, chars: &mut usize| {
+        if let Ok(v) = word.parse::<f64>() {
+            numbers.push(v);
+            return;
+        }
+        let tail = numbers
+            .get(numbers.len().saturating_sub(6)..)
+            .unwrap_or(&[]);
+        match word {
+            "q" => stack.push(ctm),
+            "Q" => ctm = stack.pop().unwrap_or(1.0),
+            "cm" if tail.len() == 6 => ctm *= scale(tail),
+            "Tm" if tail.len() == 6 => tm = scale(tail),
+            "BT" => tm = 1.0,
+            "Tf" => tf = numbers.last().copied(),
+            "Tj" | "TJ" | "'" | "\"" => {
+                if let Some(size) = tf {
+                    let size = size.abs() * tm * ctm;
+                    match drawn.iter_mut().find(|(s, _)| (*s - size).abs() < 0.01) {
+                        Some((_, n)) => *n += *chars,
+                        None => drawn.push((size, *chars)),
+                    }
+                }
+                *chars = 0;
+            }
+            _ => {}
+        }
+        // Numbers inside a TJ array (kerning) stay until the operator; anything else ends the operands.
+        if !word.is_empty() {
+            numbers.clear();
+        }
+    };
+    for &byte in content {
+        let ch = byte as char;
+        if depth > 0 {
+            match (escape, ch) {
+                (true, _) => {
+                    escape = false;
+                    chars += 1;
+                }
+                (false, '\\') => escape = true,
+                (false, '(') => depth += 1,
+                (false, ')') => depth -= 1,
+                _ => chars += 1,
+            }
+            continue;
+        }
+        if ch.is_whitespace() || "()[]<>/".contains(ch) {
+            if !word.is_empty() {
+                operator(&std::mem::take(&mut word), &mut numbers, &mut chars);
+            }
+            match ch {
+                '(' => depth = 1,
+                '/' => word.push('/'),
+                _ => {}
+            }
+        } else {
+            word.push(ch);
+        }
+    }
+    if !word.is_empty() {
+        operator(&word, &mut numbers, &mut chars);
+    }
+    drawn
+        .into_iter()
+        .max_by_key(|&(_, n)| n)
+        .map(|(size, _)| size)
 }
 
 /// Kritzel comments for the notes of one page.

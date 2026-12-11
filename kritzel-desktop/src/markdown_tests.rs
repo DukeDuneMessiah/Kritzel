@@ -463,17 +463,20 @@ fn the_plus_creates_the_default_and_offers_the_rest() {
     b.run(vec![]);
     assert!(b.app.note.is_some());
     b.run(vec![]);
-    assert!(b.find("Notizbuch mit Seiten").is_none(), "menu closed");
+    assert!(
+        b.find("Notizbuch mit Papierseiten").is_none(),
+        "menu closed"
+    );
 
     // Resting on it opens the menu too, leaving closes it again.
     let plus = b.at("Neu");
     b.run(vec![egui::Event::PointerMoved(plus)]);
-    assert!(b.find("Notizbuch mit Seiten").is_none());
+    assert!(b.find("Notizbuch mit Papierseiten").is_none());
     for _ in 0..80 {
         b.run(vec![egui::Event::PointerMoved(plus)]);
     }
     assert!(
-        b.find("Notizbuch mit Seiten").is_some(),
+        b.find("Notizbuch mit Papierseiten").is_some(),
         "menu after resting"
     );
     let away = pos2(900.0, 700.0);
@@ -481,7 +484,7 @@ fn the_plus_creates_the_default_and_offers_the_rest() {
         b.run(vec![egui::Event::PointerMoved(away)]);
     }
     assert!(
-        b.find("Notizbuch mit Seiten").is_none(),
+        b.find("Notizbuch mit Papierseiten").is_none(),
         "menu after leaving"
     );
 

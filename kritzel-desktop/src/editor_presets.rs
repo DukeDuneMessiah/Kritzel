@@ -63,6 +63,7 @@ impl Editor {
         // Rebuild only on changes (runs every frame).
         if self.palette_index != s.palette_index
             || self.hl_palette_index != s.effective_marker_palette()
+            || self.text_palette_index != s.effective_text_palette()
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
@@ -70,6 +71,8 @@ impl Editor {
             self.palette_index = s.palette_index;
             self.hl_palette = s.marker_palette_colors();
             self.hl_palette_index = s.effective_marker_palette();
+            self.text_palette = s.text_palette_colors();
+            self.text_palette_index = s.effective_text_palette();
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);
@@ -166,6 +169,9 @@ impl Editor {
         self.pending_palette = Some(index);
         if self.hl_palette_index.is_none() {
             self.hl_palette.clone_from(&self.palette);
+        }
+        if self.text_palette_index.is_none() {
+            self.text_palette.clone_from(&self.palette);
         }
     }
 
@@ -531,6 +537,31 @@ mod tests {
         assert!(ed.store_preferences(&mut settings).unwrap());
         assert!(settings.separate_palettes());
         assert_eq!(settings.marker_palette_colors(), ALL[6].colors);
+    }
+
+    #[test]
+    fn text_boxes_use_their_own_palette_or_follow_the_pens() {
+        use kritzel_core::palette::ALL;
+        let mut settings = Settings {
+            palette_index: 2,
+            text_palette_index: Some(5),
+            separate_palettes_on: Some(true),
+            ..Default::default()
+        };
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        assert_eq!(ed.text_palette, ALL[5].colors);
+        assert_eq!(
+            ed.tool_palette(false),
+            ALL[2].colors,
+            "the pens keep theirs"
+        );
+        // Switched off: the text boxes take the pens' palette, also after a new pen palette.
+        settings.separate_palettes_on = Some(false);
+        ed.sync_favorites(&settings);
+        assert_eq!(ed.text_palette, ALL[2].colors);
+        ed.choose_palette(3);
+        assert_eq!(ed.text_palette, ALL[3].colors);
     }
 
     #[test]

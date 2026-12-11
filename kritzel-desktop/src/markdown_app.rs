@@ -300,11 +300,11 @@ impl App {
         }
     }
 
-    /// "Markdown öffnen …"
+    /// "Markdown öffnen"
     pub(super) fn pick_markdown(&mut self, ctx: &egui::Context) {
         self.markdown_pick = Some(host::pick_file(
             ctx,
-            crate::i18n::t("Markdown öffnen …"),
+            crate::i18n::t("Markdown öffnen"),
             markdown::FILTER,
             None,
         ));
