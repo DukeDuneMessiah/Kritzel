@@ -29,7 +29,7 @@ const UTIL_W: f32 = 30.0;
 /// Below this width the header shrinks: subject only as an icon, sections as a dropdown.
 const TINY: f32 = 640.0;
 /// Muted tab colors, fixed per notebook from its ID.
-const TAB_COLORS: [u32; 12] = [
+pub(super) const TAB_COLORS: [u32; 12] = [
     0x6A3FA0, 0x7A5A3C, 0x5B7A2E, 0x46695F, 0x0E5C4A, 0xA22B2F, 0x1B57A5, 0x8F6A00, 0x2F7D33,
     0x7C1FA8, 0x0F6E78, 0xB4478A,
 ];
@@ -313,6 +313,7 @@ impl App {
             }
             Some(HeadAction::TogglePin(id)) => {
                 kritzel_core::tab_groups::toggle_pinned(&mut self.cfg.settings.pinned_tabs, &id);
+                self.navigation.reorder();
                 if let Err(error) = self.cfg.save() {
                     self.toast(error);
                 }
@@ -523,7 +524,7 @@ impl App {
         act
     }
 
-    fn trash_tab(&mut self, path: &Path, id: &str) -> Result<(), String> {
+    pub(super) fn trash_tab(&mut self, path: &Path, id: &str) -> Result<(), String> {
         if self.note.as_ref().is_some_and(|note| note.path == path) {
             self.set_notebook_trashed(id, true)?;
             self.classic_tab_forget(path);
@@ -930,49 +931,11 @@ impl App {
             if response.clicked() && !self.editor.as_ref().is_some_and(Editor::drawing) {
                 self.navigation.toggle();
             }
-            let left = toggle.right() + 6.0;
-            let avail = right - left;
-            if let Some(entry) = self.open_entry()
-                && avail > 48.0
-            {
-                let path = Some(&entry.path).filter(|path| path.parent() == self.lib.data_dir());
-                let icon_width = if path.is_some() { 24.0 } else { 0.0 };
-                let text = egui::WidgetText::from(entry.title.as_str()).into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    avail - icon_width - 8.0,
-                    font(13.0, W::Semi),
-                );
-                let end = left + text.size().x + 8.0;
-                ui.painter()
-                    .galley(pos2(left, cy - text.size().y / 2.0), text, th.ink);
-                if path.is_some() {
-                    let manage =
-                        Rect::from_min_size(pos2(end, bar.top()), vec2(icon_width, bar.height()));
-                    let response = ui
-                        .interact(
-                            manage,
-                            ui.scope_id().with("navigation_section_menu"),
-                            egui::Sense::click(),
-                        )
-                        .on_hover_text(crate::i18n::t("Heft verwalten"));
-                    self.icons
-                        .paint(ui.painter(), manage.center(), 16.0, "r_more", th.muted);
-                    let tab = egui::Popup::menu(&response).app_menu();
-                    if tab.is_open() || response.clicked() {
-                        tab.show(|ui| {
-                            if let Some(action) = self.tab_menu(ui, th, &entry) {
-                                act = Some(action);
-                                ui.close();
-                            }
-                        });
-                    }
-                }
-                crate::title_bar::add_caption_rect(Rect::from_min_max(
-                    pos2(end + icon_width, bar.top()),
-                    pos2(right, bar.bottom()),
-                ));
-            }
+            // The sections list names the open notebook and offers its menu: the header stays free to move the window.
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(toggle.right() + 6.0, bar.top()),
+                pos2(right, bar.bottom()),
+            ));
             return act;
         }
         let avail = (right - left).max(0.0);
@@ -1228,6 +1191,7 @@ impl App {
                         );
                         if order != self.cfg.settings.tab_order {
                             self.cfg.settings.tab_order = order;
+                            self.navigation.reorder();
                             if let Err(error) = self.cfg.save() {
                                 self.toast(error);
                             }

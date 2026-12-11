@@ -446,6 +446,8 @@ struct App {
     markdown_pick: Option<host::FilePicker>,
     /// Focus of the window in the last frame, for notes.
     note_focus: bool,
+    /// Fingers on the screen (tablet), see [`forget_lifted_fingers`].
+    touches: std::collections::HashSet<u64>,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
     /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
@@ -728,6 +730,7 @@ impl App {
             new_note_title: None,
             markdown_pick: None,
             note_focus: true,
+            touches: Default::default(),
             tab_edit: None,
             tab_drag: None,
             icons: Default::default(),
@@ -1632,6 +1635,30 @@ mod android_typed_text {
     }
 }
 
+/// Tablet: a finger leaves no pointer behind. Without this egui keeps the place of the last touch as a hovering
+/// mouse, and the widget there shows its tooltip over the tools (GitHub #2: a popup covering the eraser).
+pub(crate) fn forget_lifted_fingers(
+    touches: &mut std::collections::HashSet<u64>,
+    raw: &mut egui::RawInput,
+) {
+    let mut lifted = false;
+    for event in &raw.events {
+        if let egui::Event::Touch { id, phase, .. } = event {
+            match phase {
+                egui::TouchPhase::Start | egui::TouchPhase::Move => {
+                    touches.insert(id.0);
+                }
+                egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                    lifted |= touches.remove(&id.0);
+                }
+            }
+        }
+    }
+    if lifted && touches.is_empty() {
+        raw.events.push(egui::Event::PointerGone);
+    }
+}
+
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
@@ -1653,6 +1680,9 @@ impl eframe::App for App {
         #[cfg(target_os = "android")]
         android_typed_text::feed(ctx, raw);
         self.pen.prepare_raw(ctx, raw);
+        if cfg!(target_os = "android") {
+            forget_lifted_fingers(&mut self.touches, raw);
+        }
         #[cfg(target_os = "android")]
         if winit::platform::android::take_back_pressed() {
             self.on_back(ctx, raw);

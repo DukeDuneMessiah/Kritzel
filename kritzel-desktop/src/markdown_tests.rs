@@ -413,12 +413,9 @@ fn the_section_navigation_stays_next_to_a_note() {
     b.file("Plan.md", "# Start\n\nText\n\n## Ziel\n\nMehr");
     b.open("Plan.md");
     b.run(vec![]);
-    // Sections on the left, the headings in place of the pages.
+    // Sections on the left; a note has no pages, its outline is in its own bar.
     assert!(b.at("Heft").x < 200.0);
-    assert!((180.0..350.0).contains(&b.at("Ziel").x));
-    b.click("Ziel");
-    let ctx = b.ctx.clone();
-    assert_eq!(b.note().selection(&ctx).start, 18, "in the heading");
+    assert!(b.find("Seite hinzufügen").is_none());
     // To a notebook and back, all within the same navigation.
     b.click("Heft");
     b.app.poll_opening_wait();
@@ -734,6 +731,213 @@ fn a_file_changed_meanwhile_is_never_overwritten_by_a_card() {
     let card = &b.cards()[0];
     assert_eq!(card.text, "eins zwei");
     assert!(card.ahead);
+}
+
+impl Bench {
+    /// Presses at `at`, moves to `to` in steps and lets go there.
+    fn drag(&mut self, at: egui::Pos2, to: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.run(vec![egui::Event::PointerMoved(at), button(at, true)]);
+        for step in 1..=8 {
+            let pos = at + (to - at) * step as f32 / 8.0;
+            self.run(vec![egui::Event::PointerMoved(pos)]);
+        }
+        self.run(vec![button(to, false)]);
+        self.run(vec![]);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.run(vec![egui::Event::Text(text.into())]);
+        self.key(Key::Enter, Modifiers::NONE);
+        self.run(vec![]);
+    }
+}
+
+#[test]
+fn the_sections_are_named_sorted_and_cleared_in_place() {
+    let mut b = Bench::new("sections", true);
+    b.app.cfg.settings.show_notebook_navigation = true;
+    for (id, title) in [("nb2", "Zwei"), ("nb3", "Drei")] {
+        let file = kritzel_core::notebook_new::create(
+            &kritzel_core::notebook_new::NewNotebook {
+                title,
+                ..Default::default()
+            },
+            id,
+            2,
+        )
+        .unwrap();
+        host::save_notebook(&file, &b.data.join(format!("{id}.kritzel"))).unwrap();
+    }
+    b.open("nb1.kritzel");
+    b.run(vec![]);
+    b.run(vec![]);
+    // Rename: right click, "Umbenennen", type, Enter. No dialog.
+    b.press(b.at("Zwei"), egui::PointerButton::Secondary);
+    b.click("Umbenennen");
+    b.type_text("Physik");
+    assert_eq!(
+        b.app.lib.title_of(&b.data.join("nb2.kritzel")),
+        Some("Physik")
+    );
+    // Sorting: "Drei" dragged above "Heft".
+    let (from, to) = (b.at("Drei"), b.at("Heft") - vec2(0.0, 10.0));
+    b.drag(from, to);
+    b.run(vec![]);
+    // The rows themselves, not the tooltip that names the row under the pointer.
+    let row = |b: &Bench, title: &str| {
+        let ys = b.labels.iter().filter(|(text, _)| text == title);
+        ys.map(|(_, rect)| rect.center().y).fold(f32::MAX, f32::min)
+    };
+    let rows = ["Drei", "Heft", "Physik"].map(|title| row(&b, title));
+    assert!(rows[0] < rows[1] && rows[1] < rows[2], "{rows:?}");
+    // A new group is named in its row too.
+    b.press(b.at("Neu"), egui::PointerButton::Primary);
+    b.click("Neue Gruppe");
+    b.type_text("Übungen");
+    assert!(b.app.lib.has_folder("Übungen"));
+    assert!(b.find("Übungen").is_some());
+    // Into the trash from the menu of its row.
+    b.press(b.at("Physik"), egui::PointerButton::Secondary);
+    b.click("In den Papierkorb");
+    b.run(vec![]);
+    assert!(b.find("Physik").is_none());
+}
+
+#[test]
+fn pages_are_added_named_moved_and_deleted_in_the_list() {
+    let mut b = Bench::new("pages", true);
+    b.app.cfg.settings.show_notebook_navigation = true;
+    b.open("nb1.kritzel");
+    b.run(vec![]);
+    b.click("Seite hinzufügen");
+    b.type_text("Zusammenfassung");
+    let titles = |b: &mut Bench| -> Vec<String> {
+        let pages = &b.editor().file.meta.pages;
+        pages
+            .iter()
+            .map(|p| p.title().unwrap_or("-").to_owned())
+            .collect()
+    };
+    assert_eq!(titles(&mut b), ["-", "Zusammenfassung"]);
+    let (from, to) = (b.at("Zusammenfassung"), b.at("Seite 1") - vec2(0.0, 10.0));
+    b.drag(from, to);
+    assert_eq!(titles(&mut b), ["Zusammenfassung", "-"]);
+    // Deleting asks nothing; undo brings the page back.
+    b.press(b.at("Zusammenfassung"), egui::PointerButton::Secondary);
+    b.click("Seite löschen");
+    assert_eq!(titles(&mut b), ["-"]);
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(titles(&mut b).len(), 2);
+    // The list of pages can be put away.
+    b.click("Seitenliste ausblenden");
+    b.run(vec![]);
+    assert!(b.find("Seite hinzufügen").is_none());
+    assert!(!b.app.cfg.settings.navigation_pages);
+}
+
+/// The section navigation with its menus, as [`markdown_snapshots`].
+#[test]
+#[ignore]
+fn navigation_snapshots() {
+    use egui::PointerButton::Secondary;
+    crate::i18n::set(crate::i18n::Lang::EN);
+    for (name, open, click, pages) in [
+        ("nav-heft", "nb1.kritzel", None, true),
+        ("nav-abschnitt-menue", "nb1.kritzel", Some("Physik"), true),
+        ("nav-seiten-menue", "nb1.kritzel", Some("Page 1"), true),
+        ("nav-ohne-seiten", "nb1.kritzel", None, false),
+        ("nav-notiz", "Plan.md", None, true),
+    ] {
+        let scene = || {
+            let mut b = Bench::new(name, true);
+            b.app.cfg.settings.language = "en".into();
+            b.app.cfg.settings.dark_mode = 2;
+            b.app.cfg.settings.show_notebook_navigation = true;
+            b.app.cfg.settings.navigation_pages = pages;
+            for (id, title, folder) in [("nb2", "Physik", ""), ("nb3", "Analysis", "Mathe")] {
+                let mut file = kritzel_core::notebook_new::create(
+                    &kritzel_core::notebook_new::NewNotebook {
+                        title,
+                        folder,
+                        ..Default::default()
+                    },
+                    id,
+                    2,
+                )
+                .unwrap();
+                file.meta.extra.insert("tabColor".into(), "#2e7d32".into());
+                host::save_notebook(&file, &b.data.join(format!("{id}.kritzel"))).unwrap();
+            }
+            b.file("Plan.md", "# Plan\n\n- [ ] eins");
+            b.app.lib.scan();
+            b.app.open_wait(&b.data.join(open));
+            b
+        };
+        let at = click.map(|label| {
+            let mut b = scene();
+            for _ in 0..4 {
+                b.run(vec![]);
+            }
+            b.at(label)
+        });
+        scene().picture_after(name, at, Secondary);
+    }
+    crate::i18n::set(crate::i18n::Lang::DE);
+}
+
+/// The shapes menu with all its groups in view, as [`markdown_snapshots`].
+#[test]
+#[ignore]
+fn shape_menu_snapshot() {
+    for (name, dark) in [("formen-menue", true), ("formen-menue-hell", false)] {
+        let scene = || {
+            let mut b = Bench::new(name, true);
+            b.app.cfg.settings.dark_mode = if dark { 2 } else { 1 };
+            b.app.open_wait(&b.data.join("nb1.kritzel"));
+            b
+        };
+        let mut probe = scene();
+        for _ in 0..4 {
+            probe.run(vec![]);
+        }
+        let at = probe.at("Formen");
+        scene().picture(name, Some(at));
+    }
+}
+
+#[test]
+fn a_lifted_finger_leaves_no_hovering_pointer() {
+    let mut touches = std::collections::HashSet::new();
+    let touch = |id, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(id),
+        phase,
+        pos: pos2(20.0, 20.0),
+        force: None,
+    };
+    let mut raw = egui::RawInput {
+        events: vec![
+            touch(1, egui::TouchPhase::Start),
+            touch(2, egui::TouchPhase::Start),
+        ],
+        ..Default::default()
+    };
+    crate::forget_lifted_fingers(&mut touches, &mut raw);
+    raw.events = vec![touch(1, egui::TouchPhase::End)];
+    crate::forget_lifted_fingers(&mut touches, &mut raw);
+    assert!(
+        !raw.events.contains(&egui::Event::PointerGone),
+        "one finger is still down"
+    );
+    raw.events = vec![touch(2, egui::TouchPhase::End)];
+    crate::forget_lifted_fingers(&mut touches, &mut raw);
+    assert_eq!(raw.events.last(), Some(&egui::Event::PointerGone));
 }
 
 /// Nothing may draw again and again while nothing moves: it costs battery and gets in the way of the pen.

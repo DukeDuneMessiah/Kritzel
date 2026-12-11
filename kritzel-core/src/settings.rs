@@ -348,6 +348,9 @@ pub struct Settings {
     pub one_note_layout: bool,
     #[serde(rename = "showNotebookNavigation")]
     pub show_notebook_navigation: bool,
+    /// The list of pages beside the sections of the navigation.
+    #[serde(rename = "navigationPages")]
+    pub navigation_pages: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -621,6 +624,7 @@ impl Default for Settings {
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
             show_notebook_navigation: false,
+            navigation_pages: true,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),

@@ -156,33 +156,69 @@ fn draw_tools() -> impl Iterator<Item = (u16, Cmd)> {
         .map(|(index, cmd)| (1 << index, cmd))
 }
 
-pub(crate) fn draw_toolbar_settings(ui: &mut Ui, pinned: &mut u16) {
+/// Choice of the tools in the Draw ribbon (settings): one chip per tool with its icon, as in the ribbon.
+pub(crate) fn draw_toolbar_settings(ui: &mut Ui, th: &Theme, icons: &mut Icons, pinned: &mut u16) {
     let height = if cfg!(target_os = "android") {
         48.0
     } else {
-        28.0
+        34.0
     };
-    ui.collapsing(crate::i18n::t("Werkzeuge auswählen"), |ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for (bit, cmd) in draw_tools() {
-            let mut visible = *pinned & bit != 0;
-            let label = crate::i18n::t(cmd.info().label);
-            if ui
-                .add_sized([48.0, height], egui::Checkbox::new(&mut visible, label))
-                .changed()
-            {
+            let info = cmd.info();
+            // The settings name the tool; how it switches is in its tooltip in the ribbon.
+            let label = crate::i18n::t(info.label);
+            let label = label.split(" (").next().unwrap_or(label);
+            let on = *pinned & bit != 0;
+            let color = if on { th.acc } else { th.ink };
+            let text = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), font(13.0, W::Medium), color);
+            let size = vec2(12.0 + 18.0 + 8.0 + text.size().x + 14.0, height);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, label)
+            });
+            let fill = if on {
+                th.accc
+            } else if response.hovered() {
+                th.hover()
+            } else {
+                Color32::TRANSPARENT
+            };
+            let edge = Stroke::new(1.0, if on { th.acc } else { th.line2 });
+            let p = ui.painter();
+            p.rect(
+                rect,
+                CornerRadius::same((height / 2.0) as u8),
+                fill,
+                edge,
+                egui::StrokeKind::Inside,
+            );
+            let icon = if on { th.acc } else { th.muted };
+            icons.paint(
+                p,
+                pos2(rect.left() + 21.0, rect.center().y),
+                18.0,
+                info.icon,
+                icon,
+            );
+            let at = pos2(rect.left() + 38.0, rect.center().y - text.size().y / 2.0);
+            p.galley(at, text, color);
+            if response.clicked() {
                 *pinned ^= bit;
             }
         }
-        if ui
-            .add_sized(
-                [48.0, height],
-                egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen")),
-            )
-            .clicked()
-        {
+    });
+    if *pinned != kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS {
+        ui.add_space(2.0);
+        let reset = egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen"))
+            .min_size(vec2(0.0, height));
+        if ui.add(reset).clicked() {
             *pinned = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
         }
-    });
+    }
 }
 
 pub(super) struct Info {

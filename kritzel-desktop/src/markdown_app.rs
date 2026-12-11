@@ -63,36 +63,6 @@ impl App {
         }
     }
 
-    /// The open document as an entry of the tabs.
-    pub(super) fn open_entry(&self) -> Option<library::TabEntry> {
-        let path = self.open_path().map(Path::to_path_buf).unwrap_or_default();
-        let (id, title, color) = match (&self.editor, &self.note) {
-            (Some(ed), _) => {
-                let meta = &ed.file.meta;
-                let color = kritzel_core::library::tab_color(meta);
-                (meta.id.clone(), meta.title.clone(), color)
-            }
-            (None, Some(note)) => match self.lib.meta_of(&note.path) {
-                Some(meta) => {
-                    let color = kritzel_core::library::tab_color(meta);
-                    (meta.id.clone(), meta.title.clone(), color)
-                }
-                None => {
-                    let name = note.name();
-                    (name.clone(), files::title(&name).to_owned(), None)
-                }
-            },
-            (None, None) => return None,
-        };
-        Some(library::TabEntry {
-            path,
-            id,
-            title,
-            color,
-            placeholder: false,
-        })
-    }
-
     /// Shows a note that was just read. The previous document is already put away.
     pub(super) fn show_note(&mut self, path: PathBuf, loaded: Loaded) {
         let mut note = Note::new(path, loaded);

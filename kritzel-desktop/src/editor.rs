@@ -1716,11 +1716,6 @@ impl Editor {
         }
     }
 
-    pub(super) fn request_navigation_delete(&mut self, index: usize) {
-        self.open_navigation_page(index);
-        self.delete_page_prompt = true;
-    }
-
     fn go(&mut self, i: usize) {
         self.finish_pending_dot();
         self.cancel_object_touch();
@@ -5194,7 +5189,7 @@ impl Editor {
         None
     }
 
-    fn delete_current_page(&mut self) -> Result<(), String> {
+    pub(super) fn delete_current_page(&mut self) -> Result<(), String> {
         self.finish_pending_dot();
         self.finish_erase();
         self.finish_text();
@@ -5254,7 +5249,7 @@ impl Editor {
         Ok(())
     }
 
-    fn duplicate_page(&mut self) {
+    pub(super) fn duplicate_page(&mut self) {
         if !self.can_add_paper_pages() {
             return;
         }

@@ -63,6 +63,8 @@ pub struct Extra<'a> {
     /// The current one of several.
     pub on: bool,
     pub indent: f32,
+    /// Removes something: in the color of errors.
+    pub danger: bool,
 }
 
 /// Menu row with an icon and an already translated label.
@@ -94,6 +96,8 @@ pub fn row(
         (th.acc, th.acc)
     } else if !ui.is_enabled() {
         (th.muted.gamma_multiply(0.6), th.muted.gamma_multiply(0.5))
+    } else if extra.danger {
+        (th.err, th.err)
     } else {
         (th.ink, th.muted)
     };
@@ -302,7 +306,7 @@ impl NewMenu<'_> {
 const REST: f64 = 0.65;
 const AWAY: f64 = 0.45;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Rest {
     since: Option<f64>,
     /// Opened by resting: closes again when the pointer leaves.
@@ -323,8 +327,15 @@ pub fn plus_menu(
     let ctx = &button.ctx;
     let id = egui::Popup::default_response_id(button);
     let (now, pointer, down) = ctx.input(|i| (i.time, i.pointer.hover_pos(), i.pointer.any_down()));
-    let mut rest: Rest = ctx.data(|d| d.get_temp(button.id)).unwrap_or_default();
+    let old: Rest = ctx.data(|d| d.get_temp(button.id)).unwrap_or_default();
     let before = egui::Popup::is_id_open(ctx, id);
+    // Nothing to do while the pointer is elsewhere and the menu is closed (every frame while writing).
+    let asked =
+        button.hovered() || button.clicked() || button.secondary_clicked() || button.long_touched();
+    if !asked && !before && old == Rest::default() {
+        return None;
+    }
+    let mut rest = old;
     let mut open = before;
     let wake = |left: f64| {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.01)));
@@ -381,7 +392,9 @@ pub fn plus_menu(
             }
         }
     }
-    ctx.data_mut(|d| d.insert_temp(button.id, rest));
+    if rest != old {
+        ctx.data_mut(|d| d.insert_temp(button.id, rest));
+    }
     chosen
 }
 
@@ -404,11 +417,14 @@ pub fn plus_button(
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     icons.paint(ui.painter(), rect.center(), 16.0, "r_plus", th.ink);
     let mut chosen = None;
-    egui::Popup::menu(&response)
-        .app_menu()
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            scrolling(ui, NewMenu::WIDTH, |ui| chosen = menu.show(ui, th, icons));
-        });
+    let id = egui::Popup::default_response_id(&response);
+    if response.clicked() || egui::Popup::is_id_open(&response.ctx, id) {
+        egui::Popup::menu(&response)
+            .app_menu()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                scrolling(ui, NewMenu::WIDTH, |ui| chosen = menu.show(ui, th, icons));
+            });
+    }
     chosen
 }

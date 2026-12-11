@@ -570,3 +570,23 @@ Tracked for future work:
 - **Streaming video by link** (play an online video next to the notes). A pasted link opens in the browser today. Playing it
   inside the app needs a web view or a video decoder on every platform; check the size and battery cost before choosing one.
 - **Dark display of PDF pages alongside** (invert in the background raster thread, keep pictures readable).
+
+## 2026-12-11: Third round of feedback (GitHub #2)
+
+The tester checked v0.3.0, which did not contain the fixes of the second round yet; those come with v0.4.0.
+
+Done for v0.4.0:
+- **Shapes menu** as three tile grids (shapes, math, symbols) with short names, all in view; "Zurück zum Stift" on top.
+  Before, the math signs sat below a long list and could only be reached by scrolling.
+- **Tooltips on the tablet**: after the last finger is lifted egui no longer keeps a hovering pointer there, so the
+  subject button no longer shows its tooltip over the tools ("a popup hides the eraser").
+- **Draw ribbon tools in the settings**: chips with icons instead of checkboxes squeezed into 48 points.
+
+Tracked for future work:
+- **Search in the settings**, which also finds settings added later (build the index from the setting rows).
+- **Math and science first**: calculation features for math, physics, chemistry, engineering, statistics,
+  economics and IT get priority among new features.
+- **Exam practice**: generate or import questions of written exams (SAT, GRE, GMAT, IELTS, TOEFL), timed practice and
+  answers shown afterwards; or user-made templates, or questions taken from PDFs of past exams.
+- Keep the shapes organized by use; check with the tester whether the new grid is enough.
+
