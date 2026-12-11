@@ -2927,7 +2927,12 @@ impl eframe::App for App {
             self.editor.as_ref()
         };
         let tip_eraser = self.pen.eraser;
+        // "Tintenpunkt unter dem Stift" off: no stylus dot anywhere, also over the settings and the bars.
+        let hover_dot = self.cfg.settings.hover_dot;
         self.pen.paint_cursor(&ctx, |pos| {
+            if !hover_dot {
+                return None;
+            }
             cursor_editor.map_or(Some(th.ink), |editor| {
                 editor.pen_cursor_color(pos, tip_eraser, th.ink)
             })

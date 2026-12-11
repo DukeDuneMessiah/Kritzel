@@ -462,16 +462,21 @@ pub(crate) fn toggle(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, name)
     });
-    let pill = Rect::from_center_size(rect.center(), vec2(42., 24.));
-    let t = ui.ctx().animate_bool_with_time(response.id, *value, 0.12);
+    paint_toggle(ui, th, rect.center(), response.id, *value);
+    response
+}
+
+/// The switch pill of [`toggle`], centered on `center`; `id` keeps its slide animation.
+pub(crate) fn paint_toggle(ui: &egui::Ui, th: &Theme, center: egui::Pos2, id: egui::Id, on: bool) {
+    let pill = Rect::from_center_size(center, vec2(42., 24.));
+    let t = ui.ctx().animate_bool_with_time(id, on, 0.12);
     ui.painter()
-        .rect_filled(pill, 12., if *value { th.acc } else { th.line2 });
+        .rect_filled(pill, 12., if on { th.acc } else { th.line2 });
     ui.painter().circle_filled(
         pos2(pill.left() + 12. + t * 18., pill.center().y),
         8.,
-        if *value { th.onacc } else { th.surface },
+        if on { th.onacc } else { th.surface },
     );
-    response
 }
 
 /// Segments side by side, one is selected.
@@ -1757,27 +1762,36 @@ fn render_section(
                 );
             });
             card(ui, "Schwebender Stift", th, result, |c| {
-                c.switch(
-                    &mut s.hover_marker,
-                    "Werkzeugsymbol an der Stiftspitze",
-                    Some(
-                        "Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.",
-                    ),
-                );
-                c.switch(
-                    &mut s.hover_dot,
-                    "Tintenpunkt unter dem Stift",
-                    Some(
-                        "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
-                    ),
-                );
-                c.switch(
-                    &mut s.hold_animation,
-                    "Halte-Animation anzeigen",
-                    Some(
-                        "Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.",
-                    ),
-                );
+                // Three switches side by side, each with a small picture of what it does (user wish 2026-12-11).
+                let opacity = f32::from(s.hover_opacity.clamp(15, 100)) / 100.0;
+                c.block(|ui| {
+                    use crate::settings_preview::{SwitchTile, TilePic, switch_tiles};
+                    switch_tiles(
+                        ui,
+                        th,
+                        &mut [
+                            SwitchTile {
+                                value: &mut s.hover_marker,
+                                title: "Werkzeugsymbol an der Stiftspitze",
+                                help: "Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.",
+                                pic: TilePic::ToolIcon,
+                            },
+                            SwitchTile {
+                                value: &mut s.hover_dot,
+                                title: "Tintenpunkt unter dem Stift",
+                                help: "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
+                                pic: TilePic::InkDot,
+                            },
+                            SwitchTile {
+                                value: &mut s.hold_animation,
+                                title: "Halte-Animation",
+                                help: "Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.",
+                                pic: TilePic::HoldRing,
+                            },
+                        ],
+                        opacity,
+                    );
+                });
                 if s.hover_marker || s.hover_dot {
                     let mut pct = s.hover_opacity.clamp(15, 100);
                     c.row(
