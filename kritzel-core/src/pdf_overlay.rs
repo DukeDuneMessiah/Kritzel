@@ -1812,7 +1812,14 @@ fn shape(o: &mut Overlay, s: &Shape) {
         alpha *= crate::marker::ALPHA as f64;
     }
     let width = (s.w * width_factor(&s.pen, 0.5) as f64).max(0.2);
-    let paths: Vec<Vec<[f64; 2]>> = crate::geom::base_paths(s);
+    let paths = crate::geom::paths_of(s).unwrap_or_else(|| {
+        vec![crate::geom::shape_outline_at_scale(s, 8.0)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| [p[0], p[1]])
+            .collect()]
+    });
     // Stretches taken away by the pixel eraser: the fill stays, the outline has gaps.
     let drawn = crate::geom::visible_paths(s).unwrap_or_else(|| paths.clone());
     let path_ops = |path: &[[f64; 2]]| {
@@ -1830,7 +1837,7 @@ fn shape(o: &mut Overlay, s: &Shape) {
     };
     // Math symbols as typeset: filled areas, each on its own (so overlaps do not punch anything out).
     let math = (s.pen != "HIGHLIGHTER")
-        .then(|| crate::geom::math_fill(&s.k, &s.p, s.w))
+        .then(|| crate::math_shapes::glyph_at_scale(&s.k, &s.p, s.w, 8.0).map(|g| g.polygons()))
         .flatten();
     if let Some(fill) = math {
         if alpha > 0.0 {

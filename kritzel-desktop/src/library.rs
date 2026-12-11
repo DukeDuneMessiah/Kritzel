@@ -201,6 +201,8 @@ struct Thumb {
 }
 
 pub struct Library {
+    #[cfg(not(target_arch = "wasm32"))]
+    release_update: crate::release_update::Update,
     directory: Option<PathBuf>,
     location: Option<String>,
     /// All linked subjects/locations (plus default folder if set). Empty or len <= 1 keeps the single-folder view.
@@ -464,6 +466,8 @@ impl Library {
     pub fn new() -> Self {
         let (pdf_tx, pdf_rx) = std::sync::mpsc::channel();
         Library {
+            #[cfg(not(target_arch = "wasm32"))]
+            release_update: Default::default(),
             directory: None,
             location: None,
             subjects: Vec::new(),
@@ -1599,6 +1603,11 @@ impl Library {
             );
         }
         let mut y = bar.bottom();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let update_area = Rect::from_min_max(pos2(full.left() + 16.0, y), full.max);
+            y += self.release_update.show(ui, update_area);
+        }
 
         if subjects_overview {
             let body = Rect::from_min_max(pos2(full.left(), y), full.max);

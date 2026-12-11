@@ -1252,7 +1252,14 @@ pub fn opaque_marker(
         Element::Shape(s) => {
             let mut mesh = match geom::visible_paths(s).or_else(|| geom::paths_of(s)) {
                 Some(paths) => ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen),
-                None => ink::marker_mesh(&geom::shape_outline(s), s.c, s.w, zoom, to_screen, &[]),
+                None => ink::marker_mesh(
+                    &geom::shape_outline_at_scale(s, f64::from(zoom)),
+                    s.c,
+                    s.w,
+                    zoom,
+                    to_screen,
+                    &[],
+                ),
             };
             // Vertex colors carry the marker opacity times the soft edge: scale back to opaque times the soft edge.
             let full = ink::color(s.c, "HIGHLIGHTER");
@@ -1368,7 +1375,7 @@ fn element_base(
                     return Shape::mesh(ink::marker_paths_mesh(&paths, s.c, s.w, zoom, to_screen));
                 }
             }
-            let outline = geom::shape_outline(s);
+            let outline = geom::shape_outline_at_scale(s, f64::from(zoom));
             if let Some(f) = s.f {
                 let pts: Vec<Pos2> = outline
                     .as_chunks::<3>()
@@ -1402,7 +1409,9 @@ fn element_base(
         Element::Shape(s) => {
             let stroke = Stroke::new((s.w as f32 * zoom).max(0.5), ink::color(s.c, &s.pen));
             // Math glyphs as typeset: filled convex areas from the core.
-            if let Some(glyph) = kritzel_core::math_shapes::glyph(&s.k, &s.p, s.w) {
+            if let Some(glyph) =
+                kritzel_core::math_shapes::glyph_at_scale(&s.k, &s.p, s.w, f64::from(zoom))
+            {
                 return math_glyph(&glyph, ink::color(s.c, &s.pen), to_screen);
             }
             let kind = ink::dash_kind(s.d);
@@ -1430,7 +1439,7 @@ fn element_base(
                     return drawn(paths);
                 }
             }
-            let pts: Vec<Pos2> = geom::shape_outline(s)
+            let pts: Vec<Pos2> = geom::shape_outline_at_scale(s, f64::from(zoom))
                 .as_chunks::<3>()
                 .0
                 .iter()

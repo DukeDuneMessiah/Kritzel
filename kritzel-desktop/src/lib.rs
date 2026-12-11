@@ -84,6 +84,8 @@ mod pen_windows;
 mod qa_render;
 #[cfg(not(target_arch = "wasm32"))]
 mod qa_screenshot;
+#[cfg(not(target_arch = "wasm32"))]
+mod release_update;
 mod render;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod screen_clip;

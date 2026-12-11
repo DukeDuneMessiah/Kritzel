@@ -20,18 +20,58 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
-      - name: Build Windows executable
-        run: cargo build --locked --release -p kritzel-desktop
+      - name: Build Windows executable with its Explorer icon
+        shell: pwsh
+        run: |
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $rc = Get-ChildItem "$sdk/*/x64/rc.exe" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$rc) { throw 'Windows SDK resource compiler not found' }
+          $resource = Join-Path $env:RUNNER_TEMP 'kritzel-icon.res'
+          Push-Location kritzel-desktop/windows
+          try {
+            & $rc.FullName /nologo /fo $resource kritzel.rc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          $env:KRITZEL_WINDOWS_ICON_RES = $resource
+          cargo build --locked --release -p kritzel-desktop
       - name: Stage Windows release asset
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item target/release/kritzel-desktop.exe release/kritzel-windows-x64.exe
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $version = ([string]$env:KRITZEL_VERSION).TrimStart('v')
+          if (!$version) { $version = '0.0.0' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid release version: $version" }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          & $iscc "/DReleaseVersion=$version" kritzel-desktop/windows/kritzel.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path release/Kritzel-Setup.exe)) { throw 'Kritzel-Setup.exe was not built' }
+      - name: Verify install and Start menu shortcut
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs/Kritzel/Kritzel.exe'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Kritzel.lnk'
+          $args = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $setup = Start-Process release/Kritzel-Setup.exe -ArgumentList $args -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup exited with $($setup.ExitCode)" }
+          if (!(Test-Path $installed) -or !(Test-Path $shortcut)) { throw 'Installed app or shortcut missing' }
+          $shell = New-Object -ComObject WScript.Shell
+          if ($shell.CreateShortcut($shortcut).TargetPath -ne $installed) { throw 'Unexpected shortcut target' }
+          $uninstaller = Join-Path (Split-Path $installed) 'unins000.exe'
+          $uninstall = Start-Process $uninstaller -ArgumentList $args -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path $installed) -or (Test-Path $shortcut)) {
+            throw 'Uninstall did not remove the app and shortcut'
+          }
       - uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
           name: release-windows
-          path: release/kritzel-windows-x64.exe
+          path: |
+            release/Kritzel-Setup.exe
+            release/kritzel-windows-x64.exe
 
   build-linux:
     runs-on: ubuntu-latest
