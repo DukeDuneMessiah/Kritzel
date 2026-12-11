@@ -83,8 +83,18 @@ there and, where possible, a generator test), committed together with the featur
 **Platform differences (mandatory):** where the Android app (tablet) behaves differently from the PC is documented in
 `docs/PLATFORM_DIFFERENCES.md` (code: `cfg!(target_os = "android")` with a comment). **When something is built or changed on the
 PC or in the browser, check whether it needs to be adapted for Android** (touch instead of mouse/keyboard, 48 dp targets,
-dialogs via `material::modal`, back button, on-screen keyboard). Write the result into the commit message ("Tablet: adapted" /
+dialogs via `material::card` or `material::modal`, back button, on-screen keyboard). Write the result into the commit message ("Tablet: adapted" /
 "Tablet: nothing needed, because …") and add new deviations to the table.
+
+## One look for all UI (mandatory)
+
+Menus, dialogs and controls are built from the shared helpers in [`docs/UI_STYLE.md`](docs/UI_STYLE.md): app menus with
+`pointer::menu_row`/`menu_choice`/`menu_toggle`, dialogs with `material::card`, and `crate::widgets` (`chip`, `button`,
+`icon_button`, `dropdown`, `switch_row`, `text_field`) for everything else. **Never use egui's default widgets** (`ui.button`,
+`selectable_label`, `ComboBox`, `checkbox`, `ui.heading`, unstyled `egui::Button`) in new or changed UI: they look small and
+very round next to the rest of the app, and each feature built with them had to be restyled by hand afterwards. If no helper
+fits, add one to `widgets.rs`. `cargo test -p kritzel-desktop --test ui_style` fails when a file gains such widgets; after
+restyling old code, lower the record as the test message says.
 
 ## Folders
 

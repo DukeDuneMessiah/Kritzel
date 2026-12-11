@@ -2186,7 +2186,7 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
-        self.size_dialog_ui(ui);
+        self.size_dialog_ui(ui, th);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }

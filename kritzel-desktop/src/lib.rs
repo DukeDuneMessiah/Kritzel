@@ -44,6 +44,7 @@ mod native_latency;
 mod native_present_linux;
 #[cfg(any(windows, target_os = "linux"))]
 mod native_wet;
+mod widgets;
 // Nextcloud sync (WebDAV): not in the browser, where CORS blocks the calls (`docs/NEXTCLOUD.md`).
 #[cfg(not(target_arch = "wasm32"))]
 mod nextcloud_ablage;

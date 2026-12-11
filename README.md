@@ -239,7 +239,7 @@ The pictures and animations in this README are recorded from the real app withou
 empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/README.md)).
 
 **Documentation:** [architecture](ARCHITECTURE.md) · [Android](docs/ANDROID.md) ·
-[platform differences](docs/PLATFORM_DIFFERENCES.md) · [feature wishes](docs/FEATURE_WISHES.md) ·
+[platform differences](docs/PLATFORM_DIFFERENCES.md) · [UI style](docs/UI_STYLE.md) · [feature wishes](docs/FEATURE_WISHES.md) ·
 [product plan](docs/PRODUCT_PLAN.md) · [Nextcloud](docs/NEXTCLOUD.md) · [OneNote import](docs/ONENOTE_IMPORT.md) ·
 [pen latency](docs/stift-latenz/README.md) · [example notebooks](claude/beispiele/README.md)
 

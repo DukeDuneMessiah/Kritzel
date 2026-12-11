@@ -357,7 +357,8 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   with an error under the field. "Als PDF exportieren …" in the page menu opens the dialog with the chosen pages as
   Bereich. Page numbers count as shown (comment pages belong to their page).
 - **Still open:** other menus that may still look old (share, right-click on a tool, "+" menu) — waiting for the
-  user's list.
+  user's list. Since 2026-12-11 the files that still hold egui default widgets are listed in
+  `kritzel-desktop/tests/ui_style_baseline.tsv` (see `docs/UI_STYLE.md`).
 
 ## User wishes of 2026-11-30
 
@@ -541,3 +542,14 @@ Tracked for future work (from GitHub #2):
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
 - **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity).
+
+## 2026-12-11: One look for menus and dialogs
+
+- Menus and dialogs of newer features kept coming out in egui's default look (small, very round buttons, plain text
+  choices, combo boxes), because nothing told a session which helpers to use. Now `docs/UI_STYLE.md` lists the helper for
+  each need, `AGENTS.md` makes it mandatory, and `kritzel-desktop/tests/ui_style.rs` fails when a file gains default
+  widgets.
+- Restyled with the new `widgets.rs` controls: the snippet gallery (name field, category dropdown, "Auswahl speichern",
+  category chips, "Mehrere wählen", icon buttons for enlarge and close, the card's right-click menu with icons, and the
+  rename, category, connection point and new category dialogs as cards), the selection's "Grösse …" dialog, the wire
+  "Markierung" menu (captions and chips) and the fill menu (menu rows, a switch for "Deckend", tool row swatches).
