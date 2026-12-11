@@ -266,12 +266,11 @@ Ziehe einen Rahmen um den gewünschten Inhalt.	Drag a frame around the content y
 Ins linke Heft einfügen	Insert into the left notebook
 In die Zwischenablage, dann an beliebiger Stelle einfügen	To the clipboard, then paste anywhere
 Die Zielseite für den Ausschnitt ist nicht mehr geöffnet.	The target page for the clip is no longer open.
-Über den PDF-Text ziehen, um ihn zu kopieren.	Drag over the PDF text to copy it.
+Über den PDF-Text ziehen, um ihn auszuwählen.	Drag over the PDF text to select it.
 Hier liegt keine PDF-Seite.	There is no PDF page here.
 Kein Text im PDF an dieser Stelle (vermutlich ein Scan oder ein Bild).	No text in the PDF here (probably a scan or an image).
 Hier liegt kein Text.	There is no text here.
-Nichts zu kopieren.	Nothing to copy.
-Text kopiert ({} Zeichen). Strg+C kopiert nochmals, Esc hebt die Markierung auf.	Text copied ({} characters). Ctrl+C copies again, Esc clears the selection.
+Markierten Text kopieren (Strg+C)	Copy the selected text (Ctrl+C)
 Kommentar zum markierten Text	Comment on the selected text
 Keine gespeicherten Stifte (Stern-Symbol)	No saved pens (star symbol)
 Stift-Sets	Pen sets

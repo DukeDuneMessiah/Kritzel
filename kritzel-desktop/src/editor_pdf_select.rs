@@ -1,6 +1,6 @@
 //! Select and copy PDF text like in the Android app and the legacy web app (W-5): tool "PDF-Text
-//! markieren" (select PDF text), drag over the text with pen, finger or mouse; on release the text is on the
-//! clipboard. Ctrl+C copies again, Esc or a tap clears the selection. Works on
+//! markieren" (select PDF text), drag over the text with pen, finger or mouse; on release the text stays selected
+//! (nothing is copied on its own). "Kopieren" above the selection or Ctrl+C copies it, Esc or a tap clears it. Works on
 //! PDF backgrounds and on PDF pages in the endless notebook. The rules live in the core (`pdf_select`).
 
 use super::*;
@@ -58,7 +58,7 @@ impl Editor {
         if !self.pdf_text_mode {
             self.pdf_text = None;
         } else {
-            self.pending_toast = Some("Über den PDF-Text ziehen, um ihn zu kopieren.".into());
+            self.pending_toast = Some("Über den PDF-Text ziehen, um ihn auszuwählen.".into());
         }
     }
 
@@ -311,7 +311,8 @@ impl Editor {
         true
     }
 
-    /// Release: copy the selected text (return value); a tap clears the selection.
+    /// Release: the selected text (return value), which stays selected; it is copied only with "Kopieren" or
+    /// Ctrl+C. A tap clears the selection.
     pub(super) fn finish_pdf_text(&mut self, x: f32, y: f32) -> Option<Option<String>> {
         let result = self.finish_pdf_text_inner(x, y);
         if std::mem::take(&mut self.pdf_text_temp) {
@@ -324,7 +325,7 @@ impl Editor {
         if !self.pdf_text_mode {
             return None;
         }
-        // The highlighted text of an open comment is being adjusted: keep it, copy nothing.
+        // The highlighted text of an open comment is being adjusted: keep it.
         if self.comment.is_some() {
             self.move_pdf_text(x, y);
             if let Some(select) = &mut self.pdf_text {
@@ -353,17 +354,8 @@ impl Editor {
         };
         let text = select.text.text_of(sel);
         if text.is_empty() {
-            self.pending_toast = Some("Nichts zu kopieren.".into());
             return Some(None);
         }
-        self.pending_toast = Some(if cfg!(target_os = "android") {
-            format!("Text kopiert ({} Zeichen).", text.chars().count())
-        } else {
-            format!(
-                "Text kopiert ({} Zeichen). Strg+C kopiert nochmals, Esc hebt die Markierung auf.",
-                text.chars().count()
-            )
-        });
         Some(Some(text))
     }
 
@@ -447,6 +439,16 @@ impl Editor {
             self.pdf_text_mode = false;
         }
         rects
+    }
+
+    /// "Kopieren" above the selection or Ctrl+C: put the selected text on the clipboard. `false` without a selection.
+    pub(super) fn copy_pdf_selection(&mut self, ctx: &egui::Context) -> bool {
+        let Some(text) = self.pdf_text_selected().filter(|t| !t.is_empty()) else {
+            return false;
+        };
+        self.pending_toast = Some(format!("Text kopiert ({} Zeichen).", text.chars().count()));
+        ctx.copy_text(text);
+        true
     }
 
     /// Esc: clear the selection. `true` if there was one.
@@ -672,8 +674,40 @@ impl Editor {
             if mark_response.clicked() {
                 self.pdf_mark_request = true;
             }
-            // Both buttons block the canvas below them.
-            self.pdf_comment_pill = Some(pill.union(mark));
+            // Then "Kopieren" (copy): selecting alone copies nothing.
+            let copy_galley =
+                painter.layout_no_wrap(crate::i18n::tx("Kopieren"), font(13.0, W::Semi), th.ink);
+            let copy = Rect::from_min_size(
+                mark.right_top() + vec2(8.0, 0.0),
+                vec2(copy_galley.size().x + 28.0, pill.height()),
+            );
+            let copy_response = ui
+                .interact(copy, ui.scope_id().with("pdf_text_copy"), Sense::click())
+                .on_hover_text(crate::i18n::t("Markierten Text kopieren (Strg+C)"));
+            painter.rect_filled(
+                copy.translate(vec2(0.0, 2.0)),
+                CornerRadius::same(14),
+                Color32::from_black_alpha(40),
+            );
+            painter.rect_filled(
+                copy,
+                CornerRadius::same(14),
+                if copy_response.hovered() {
+                    th.surface2
+                } else {
+                    th.surface
+                },
+            );
+            painter.galley(
+                copy.center() - copy_galley.size() / 2.0,
+                copy_galley,
+                th.ink,
+            );
+            if copy_response.clicked() {
+                self.pdf_copy_request = true;
+            }
+            // The buttons block the canvas below them.
+            self.pdf_comment_pill = Some(pill.union(mark).union(copy));
         }
     }
 }
@@ -683,7 +717,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_long_press_on_pdf_text_marks_the_word_and_copies_it_on_release() {
+    fn a_long_press_on_pdf_text_marks_the_word_and_keeps_it_selected_on_release() {
         let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
         let mut ed = Editor::new(
             kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
@@ -703,11 +737,13 @@ mod tests {
             ed.pending_toast
         );
         assert!(ed.pdf_text.as_ref().unwrap().selection.is_some());
-        let copied = ed
+        ed.pending_toast = None;
+        let selected = ed
             .finish_pdf_text(x as f32, y as f32)
             .expect("Markierung")
-            .expect("Text kopiert");
-        assert!(!copied.is_empty());
+            .expect("Text markiert");
+        assert!(!selected.is_empty());
+        assert!(ed.pending_toast.is_none(), "releasing copies nothing");
         assert!(!ed.pdf_text_mode, "der Modus gilt nur für diese Markierung");
         assert!(ed.pdf_text.is_some(), "die Markierung bleibt sichtbar");
         // The next touch clears it.
@@ -751,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn dragging_over_pdf_text_selects_and_returns_it_for_copying() {
+    fn dragging_over_pdf_text_selects_it_and_only_the_copy_button_copies() {
         let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
         let mut ed = Editor::new(
             kritzel_core::assets::pdf_notebook("d".into(), "PDF".into(), 0, bytes).unwrap(),
@@ -777,6 +813,20 @@ mod tests {
             .unwrap_or_else(|| panic!("Text markiert: {:?}", ed.pending_toast));
         assert!(!copied.is_empty());
         assert_eq!(ed.pdf_text_selected().as_deref(), Some(copied.as_str()));
+        // User wish 2026-12-11: selecting copies nothing; "Kopieren" (or Ctrl+C) does.
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            assert!(ed.copy_pdf_selection(ui.ctx()));
+        });
+        out.textures_delta.clear();
+        assert!(
+            out.platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if *t == copied)),
+            "the selected text is on the clipboard"
+        );
+        assert!(ed.pdf_text.is_some(), "the selection stays after copying");
         // A tap clears the selection.
         assert!(ed.begin_pdf_text(5.0, 5.0));
         assert_eq!(ed.finish_pdf_text(5.0, 5.0), Some(None));
@@ -1189,7 +1239,7 @@ mod tests {
         for i in 0..12 {
             if i == 6 {
                 // The first line highlighted with the marker (snapping to the text), then a selection with its
-                // "Kommentieren" and "Markieren" buttons.
+                // "Kommentieren", "Markieren" and "Kopieren" buttons.
                 assert!(ed.begin_pdf_text(0.0, 0.0));
                 let glyphs = ed.pdf_text.as_ref().unwrap().text.glyphs.clone();
                 ed.pdf_text = None;

@@ -677,10 +677,8 @@ impl Editor {
         {
             self.link_tap = Some((x, y));
         }
-        if let Some(copied) = self.finish_pdf_text(x, y) {
-            if let Some(text) = copied {
-                ui.ctx().copy_text(text);
-            }
+        // Selecting PDF text copies nothing by itself: "Kopieren" above the selection or Ctrl+C does.
+        if self.finish_pdf_text(x, y).is_some() {
             return false;
         }
         if let Some(table) = self.inline_table.as_mut()

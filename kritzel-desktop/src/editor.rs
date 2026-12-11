@@ -503,6 +503,8 @@ pub struct Editor {
     pdf_comment_pill: Option<Rect>,
     /// "Markieren" (highlight) above a PDF text selection was tapped: highlight it in the marker color.
     pdf_mark_request: bool,
+    /// "Kopieren" (copy) above a PDF text selection was tapped: put the text on the clipboard.
+    pdf_copy_request: bool,
     /// Tests: position of the favorites in the last frame.
     #[cfg(test)]
     fav_rects: Vec<Rect>,
@@ -1099,6 +1101,7 @@ impl Editor {
             pdf_comment_request: false,
             pdf_comment_pill: None,
             pdf_mark_request: false,
+            pdf_copy_request: false,
             #[cfg(test)]
             fav_rects: Vec::new(),
             presets: kritzel_core::pen_presets::defaults(),
@@ -5430,6 +5433,9 @@ impl Editor {
         }
         if std::mem::take(&mut self.pdf_mark_request) {
             self.mark_pdf_selection();
+        }
+        if std::mem::take(&mut self.pdf_copy_request) {
+            self.copy_pdf_selection(ui.ctx());
         }
         self.paint_comment_margin(ui, &painter, rect, view);
         if let Some(t) = newest {
