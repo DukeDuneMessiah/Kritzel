@@ -89,7 +89,7 @@ impl Editor {
                 .collect();
             // Straight lines, also with corners, connect to components and wires; ordinary drawings attract them
             // no more than before.
-            self.hold_scene = (self.snap_enabled
+            self.hold_scene = ((self.snap_enabled || self.schematic_mode)
                 && result.shapes().iter().all(|shape| shape.kind == "LINE"))
             .then(|| {
                 let circuit = kritzel_core::schematic::circuit(self.elements());
@@ -107,7 +107,7 @@ impl Editor {
                 })
                 .map(|adjustment| {
                     (
-                        adjustment.with_magnet(self.snap_enabled),
+                        adjustment.with_magnet(self.snap_angle_on()),
                         self.held_shapes.clone(),
                     )
                 });
@@ -118,7 +118,10 @@ impl Editor {
         if let Some(deadline) = self.shape_hold.deadline() {
             let mut wait = deadline.saturating_sub(now);
             // Progress ring while the pen rests: only a cheap overlay, repainted at a low rate.
-            if let (Some((start, end)), Some((x, y))) = (self.shape_hold.wait(), self.hold_point) {
+            // Switched off (`holdAnimation`): no ring and no extra repaints, only the deadline wakes up.
+            if let (true, Some((start, end)), Some((x, y))) =
+                (self.hold_animation, self.shape_hold.wait(), self.hold_point)
+            {
                 let elapsed = now.saturating_sub(start);
                 if self.held_shapes.is_empty() {
                     if elapsed >= RING_AFTER_MS {
@@ -575,6 +578,18 @@ mod tests {
         assert!((0.3..0.9).contains(&progress), "{progress}");
         frame(&mut ed, &ctx, 481, vec![]);
         assert!(ed.hold_ring.is_none(), "mit der Form verschwindet der Ring");
+    }
+
+    #[test]
+    fn without_hold_animation_no_ring_appears_but_the_shape_still_does() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.hold_animation = false;
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 300, vec![]);
+        assert!(ed.hold_ring.is_none());
+        frame(&mut ed, &ctx, 481, vec![]);
+        assert!(matches!(ed.held_shapes.as_slice(), [Element::Shape(shape)] if shape.k == "LINE"));
     }
 
     #[test]

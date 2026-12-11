@@ -1016,6 +1016,18 @@ impl PenInput {
         self.spare_samples = frame.samples;
     }
 
+    /// Desktop: where the stylus hovers above the tablet without touching it (screen points). `None` while it touches,
+    /// is away, or a finger drives the pointer. Android reports its hover separately (`kritzel_pen_hover`).
+    pub fn hover_pos(&self) -> Option<Pos2> {
+        // Android: the hover arrives as `kritzel_pen_hover`, `tablet_pos` is not kept up to date there.
+        (!cfg!(target_os = "android")
+            && self.tablet_near
+            && !self.tablet_down
+            && !self.tablet_stroke
+            && self.active_touch.is_none())
+        .then_some(self.tablet_pos)
+    }
+
     pub fn paint_cursor(
         &mut self,
         ctx: &egui::Context,
@@ -1331,7 +1343,8 @@ impl PenInput {
 
     /// Whether a real stylus (not a mouse button or finger touch) is currently hovering or touching.
     /// Unlike `PenFrame::near`, this stays `false` when pressing the mouse button (e.g. on window resize edges).
-    #[cfg(test)]
+    /// Only the non-Windows resize-edge test uses it, so it is compiled only there.
+    #[cfg(all(test, not(windows)))]
     pub fn stylus_near(&self) -> bool {
         self.tablet_near || self.tablet_down || self.tablet_stroke
     }

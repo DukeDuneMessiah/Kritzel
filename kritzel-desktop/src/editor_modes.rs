@@ -8,7 +8,8 @@ impl Editor {
     pub(super) fn modes_on(&self) -> usize {
         let tablet = cfg!(target_os = "android");
         [
-            self.shape_recognition && !tablet,
+            // Math mode takes the hold over, so it only counts while math mode is off.
+            self.shape_recognition && !tablet && !self.math_mode,
             self.math_mode,
             self.schematic_mode,
             self.snap_enabled,
@@ -37,19 +38,141 @@ impl Editor {
                 pointer::menu_caption(ui, th, "Modi");
                 // On the tablet the pen draws anyway and holding stays in the settings.
                 let tablet = cfg!(target_os = "android");
-                if !tablet
-                    && pointer::menu_toggle(
+                // Drawing: how the pen input is read.
+                if !tablet {
+                    // Math mode takes over what the hold would turn into: show that instead of a lying switch.
+                    let blocked = self.math_mode.then_some(
+                        "Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten",
+                    );
+                    if pointer::menu_toggle_ex(
                         ui,
                         icons,
                         th,
                         "r_hold",
                         "Form beim Halten",
                         self.shape_recognition,
+                        blocked,
+                        0.0,
                     )
                     .clicked()
-                {
-                    act = Some(EdAction::ShapeRecognition(!self.shape_recognition));
+                    {
+                        act = Some(EdAction::ShapeRecognition(!self.shape_recognition));
+                    }
+                    if pointer::menu_toggle(
+                        ui,
+                        icons,
+                        th,
+                        "r_touch",
+                        "Nur der Stift zeichnet",
+                        self.stylus_only,
+                    )
+                    .clicked()
+                    {
+                        act = Some(EdAction::StylusOnly(!self.stylus_only));
+                    }
                 }
+                if pointer::menu_toggle(
+                    ui,
+                    icons,
+                    th,
+                    "mi_DeleteOutline",
+                    "Kritzeln zum Radieren",
+                    self.scribble_erase,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::ScribbleErase(!self.scribble_erase));
+                }
+                // Snapping: the magnet is the master, its parts hang under it and grey out without it.
+                pointer::menu_separator(ui, th);
+                pointer::menu_caption(ui, th, "Einrasten");
+                if pointer::menu_toggle(
+                    ui,
+                    icons,
+                    th,
+                    "r_snap",
+                    "Magnet (Einrasten)",
+                    self.snap_enabled,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::Snap(!self.snap_enabled));
+                }
+                let off = (!self.snap_enabled).then_some("Zuerst den Magnet einschalten");
+                if pointer::menu_toggle_ex(
+                    ui,
+                    icons,
+                    th,
+                    "r_snapangle",
+                    "Winkel (45°)",
+                    self.snap_angle,
+                    off,
+                    14.0,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::SnapAngle(!self.snap_angle));
+                }
+                if pointer::menu_toggle_ex(
+                    ui,
+                    icons,
+                    th,
+                    "r_snapobj",
+                    "Objekte und Führungslinien",
+                    self.snap_objects,
+                    off,
+                    14.0,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::SnapObjects(!self.snap_objects));
+                }
+                if pointer::menu_toggle_ex(
+                    ui,
+                    icons,
+                    th,
+                    "r_snapobj",
+                    "Beim Vergrössern einrasten",
+                    self.snap_resize,
+                    off,
+                    14.0,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::SnapResize(!self.snap_resize));
+                }
+                // Guide lines when moving a selection: "Mitten" is the easy one, two centers are hard to hit by eye.
+                if let Some(choice) = pointer::menu_segments(
+                    ui,
+                    th,
+                    "Führungslinien",
+                    &["Alle", "Mitten", "Aus"],
+                    usize::from(self.snap_guides.min(2)),
+                    off,
+                ) {
+                    act = Some(EdAction::Guides(choice as u8));
+                }
+                let grid = if self.snap_grid == 0.0 {
+                    0
+                } else if self.snap_grid == kritzel_core::snap::GRID_LIKE_PAPER {
+                    1
+                } else {
+                    2
+                };
+                if let Some(choice) =
+                    pointer::menu_segments(ui, th, "Raster", &["Aus", "Papier", "Fest"], grid, off)
+                {
+                    act = Some(EdAction::Grid(match choice {
+                        0 => 0.0,
+                        1 => kritzel_core::snap::GRID_LIKE_PAPER,
+                        // The step itself is chosen in the settings; 10 points until then.
+                        _ if self.snap_grid > 0.0 => self.snap_grid,
+                        _ => 10.0,
+                    }));
+                }
+                // Special modes: they work on their own and do not change the snapping settings.
+                pointer::menu_separator(ui, th);
+                pointer::menu_caption(ui, th, "Fachmodi");
                 if pointer::menu_toggle(ui, icons, th, "r_math", "Mathe-Modus", self.math_mode)
                     .clicked()
                 {
@@ -66,43 +189,6 @@ impl Editor {
                 .clicked()
                 {
                     act = Some(EdAction::SchematicMode(!self.schematic_mode));
-                }
-                if pointer::menu_toggle(
-                    ui,
-                    icons,
-                    th,
-                    "r_snap",
-                    "Magnet (Einrasten)",
-                    self.snap_enabled,
-                )
-                .clicked()
-                {
-                    act = Some(EdAction::Snap(!self.snap_enabled));
-                }
-                if pointer::menu_toggle(
-                    ui,
-                    icons,
-                    th,
-                    "r_linegrid",
-                    "Raster auf Linien",
-                    self.line_grid_on(),
-                )
-                .clicked()
-                {
-                    act = Some(EdAction::LineGrid(!self.line_grid_on()));
-                }
-                if !tablet
-                    && pointer::menu_toggle(
-                        ui,
-                        icons,
-                        th,
-                        "r_touch",
-                        "Nur der Stift zeichnet",
-                        self.stylus_only,
-                    )
-                    .clicked()
-                {
-                    act = Some(EdAction::StylusOnly(!self.stylus_only));
                 }
                 pointer::menu_separator(ui, th);
                 ui.menu_button(crate::i18n::t("Mathe-Funktionen …"), |ui| {

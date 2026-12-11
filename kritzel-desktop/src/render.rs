@@ -1272,7 +1272,65 @@ pub fn opaque_marker(
     }
 }
 
+/// Terminal symbols and direction arrows of a wire (schematic mode), drawn in the wire's color.
+fn wire_marks(
+    s: &kritzel_core::model::Shape,
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+) -> Shape {
+    use kritzel_core::schematic::MarkShape;
+    let color = ink::color(s.c, &s.pen);
+    let point = |p: [f64; 2]| to_screen(p[0] as f32, p[1] as f32);
+    Shape::Vec(
+        kritzel_core::schematic::mark_shapes(e)
+            .into_iter()
+            .map(|mark| match mark {
+                MarkShape::Circle {
+                    center,
+                    r,
+                    filled: true,
+                } => Shape::circle_filled(point(center), r as f32 * zoom, color),
+                MarkShape::Circle {
+                    center,
+                    r,
+                    filled: false,
+                } => Shape::circle_stroke(
+                    point(center),
+                    r as f32 * zoom,
+                    Stroke::new((s.w as f32 * zoom).max(0.5), color),
+                ),
+                MarkShape::Triangle(corners) => Shape::convex_polygon(
+                    corners.iter().map(|&c| point(c)).collect(),
+                    color,
+                    Stroke::NONE,
+                ),
+            })
+            .collect(),
+    )
+}
+
 pub fn element(
+    e: &Element,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    painter: &egui::Painter,
+    textures: &Textures,
+) -> Shape {
+    let base = element_base(e, zoom, to_screen, painter, textures);
+    match e {
+        Element::Shape(s) if kritzel_core::schematic::has_marks(e) => {
+            // An empty ring hides the wire inside it: draw the wire only up to the ring.
+            let line = kritzel_core::schematic::trimmed_for_marks(e)
+                .map(|t| element_base(&t, zoom, to_screen, painter, textures))
+                .unwrap_or(base);
+            Shape::Vec(vec![line, wire_marks(s, e, zoom, to_screen)])
+        }
+        _ => base,
+    }
+}
+
+fn element_base(
     e: &Element,
     zoom: f32,
     to_screen: &impl Fn(f32, f32) -> Pos2,

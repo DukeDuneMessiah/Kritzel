@@ -22,6 +22,9 @@ pub struct PdfExport {
     pub note: Option<&'static str>,
     /// Instead of a PDF, the (only) page as an image in the clipboard ("Seite als Bild teilen", share page as image).
     pub clipboard: bool,
+    /// Instead of a PDF, one PNG file per page ("Exportieren als …" › PNG): `path`, then `name-2.png`, … beside it.
+    pub png: bool,
+    pngs: Vec<Vec<u8>>,
     /// Mixed: only these pages are rendered, the core writes the others as vector
     /// (`pdf_overlay::export_mixed`).
     mixed: Option<kritzel_core::pdf_overlay::VectorOptions>,
@@ -69,6 +72,8 @@ impl PdfExport {
             share_after: false,
             note: None,
             clipboard: false,
+            png: false,
+            pngs: Vec::new(),
             mixed: None,
             page_of: Vec::new(),
             next: 0,
@@ -174,6 +179,28 @@ impl PdfExport {
             ));
             return Step::Done(Ok(self.path.clone()));
         }
+        if self.png {
+            use image::ImageEncoder;
+            let mut png = Vec::new();
+            if let Err(error) = image::codecs::png::PngEncoder::new(&mut png).write_image(
+                &rgba,
+                size[0],
+                size[1],
+                image::ExtendedColorType::Rgba8,
+            ) {
+                return Step::Done(Err(format!(
+                    "Seite konnte nicht gespeichert werden: {error}"
+                )));
+            }
+            self.pngs.push(png);
+            self.next += 1;
+            self.frames = 0;
+            self.waited = 0;
+            if self.next < self.slices.len() {
+                return Step::Working(self.next, self.slices.len());
+            }
+            return Step::Done(self.write_pngs());
+        }
         let rgb: Vec<u8> = rgba
             .as_chunks::<4>()
             .0
@@ -216,6 +243,35 @@ impl PdfExport {
         }
         let bytes = kritzel_core::pdf_export::write(&self.pages, &self.title);
         Step::Done(crate::host::write_linked(&self.path, &bytes).map(|()| self.path.clone()))
+    }
+
+    /// Writes the rendered pages: the first under the chosen name, the others numbered beside it (the same rule as
+    /// the core's exports, `ExportedFile::name_for`).
+    fn write_pngs(&mut self) -> Result<PathBuf, String> {
+        let main = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Kritzel.png".into());
+        let pngs = std::mem::take(&mut self.pngs);
+        for (index, bytes) in pngs.into_iter().enumerate() {
+            let name = kritzel_core::interchange::ExportedFile {
+                suffix: if index == 0 {
+                    String::new()
+                } else {
+                    format!("-{}", index + 1)
+                },
+                bytes: Vec::new(),
+            }
+            .name_for(&main);
+            if index > 0 && cfg!(target_os = "android") {
+                // Tablet: the system's save dialog grants exactly one file.
+                self.note = Some("Auf dem Tablet wird nur die erste Seite als Bild gespeichert.");
+                break;
+            }
+            crate::host::write_linked(&self.path.with_file_name(name), &bytes)?;
+        }
+        Ok(self.path.clone())
     }
 
     fn finish_mixed(
@@ -415,6 +471,52 @@ mod tests {
             "Klebeband auf Wunsch: {}",
             green(&taped)
         );
+    }
+
+    /// "Exportieren als …" › PNG: one picture per page, the first under the chosen name, the others numbered.
+    #[test]
+    #[ignore]
+    fn png_export_writes_one_picture_per_page() {
+        let ed = notebook();
+        let pages: Vec<usize> = (0..ed.file.meta.pages.len()).collect();
+        assert!(pages.len() >= 2, "the sample has several pages");
+        let options = kritzel_core::pdf_export::ExportOptions {
+            vector: false,
+            dpi: 100,
+            ..Default::default()
+        };
+        let file = kritzel_core::pdf_export::prepare(&ed.file, &pages, &options);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let path = qa_render::dir().join("png-export.png");
+        let mut job = PdfExport::new(path.clone(), "Bilder".into(), file, &options, 0);
+        job.png = true;
+        let mut output: Option<egui::FullOutput> = None;
+        let mut result = None;
+        for frame in 0..800 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(800.0, 600.0, frame), |ui| {
+                if let Step::Done(done) = job.step(ui.ctx(), Some(qa_render::gpu())) {
+                    result = Some(done);
+                }
+            }));
+            if result.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        output.unwrap().textures_delta.clear();
+        assert_eq!(result.expect("export finished").unwrap(), path);
+        let second = qa_render::dir().join("png-export-2.png");
+        for file in [&path, &second] {
+            let bytes = std::fs::read(file).unwrap();
+            assert!(bytes.starts_with(b"\x89PNG"), "{}", file.display());
+            let image = image::load_from_memory(&bytes).unwrap();
+            // A4 at 100 dpi.
+            assert!((image.width() as i64 - 827).abs() <= 2, "{}", image.width());
+        }
     }
 
     /// "Seite als Bild teilen" (share page as image): one page as an image in the clipboard, no file.

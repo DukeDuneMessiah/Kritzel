@@ -3,7 +3,7 @@ use super::*;
 use crate::host::fs;
 use kritzel_core::block_categories::Categories;
 use kritzel_core::blocks::{self, Block, Version};
-use kritzel_core::schematic::{self, PinCandidate};
+use kritzel_core::schematic::{self, ManualPin, PinCandidate};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -22,7 +22,29 @@ enum BlockDialog {
     Assign(Vec<usize>, String),
     NewCategory(String),
     /// Connection points of a snippet marked by hand.
-    Pins(usize, Vec<PinCandidate>),
+    Pins(usize, Vec<PinCandidate>, PinEdit),
+}
+
+/// State of the connection point dialog besides the automatic candidates: manually added points on lines.
+#[derive(Default)]
+struct PinEdit {
+    /// "Anschluss hinzufügen" is on: tapping a line adds a point, tapping a manual point removes it.
+    add: bool,
+    manual: Vec<ManualPin>,
+    /// Fineness of the grid steps for manual points: the grid divided by this (1, 2, 4, 8), 0 = free.
+    divide: u32,
+    /// Index in `manual` of the point being dragged along its line.
+    drag: Option<usize>,
+}
+
+impl PinEdit {
+    fn of(elements: &[Element]) -> Self {
+        Self {
+            manual: schematic::manual_pins(elements),
+            divide: 1,
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) struct BlockGallery {
@@ -47,9 +69,16 @@ pub(super) struct BlockGallery {
     /// "Mehrere wählen": tapping marks snippets instead of inserting them.
     picking: bool,
     picked: HashSet<usize>,
+    /// Snippet (index in `entries`) that is being dragged to a new place within its category.
+    drag: Option<usize>,
 }
 
 impl BlockGallery {
+    /// A dialog (rename, category, connection points) is open: the pen must not draw on the sheet behind it.
+    pub(super) fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     fn open(data: &Path, right: bool) -> Result<Self, String> {
         let mut gallery = Self {
             root: data.join("_blocks"),
@@ -73,6 +102,7 @@ impl BlockGallery {
             save_cat: String::new(),
             picking: false,
             picked: HashSet::new(),
+            drag: None,
         };
         let files = match fs::read_dir(&gallery.root) {
             Ok(files) => files,
@@ -103,14 +133,57 @@ impl BlockGallery {
                 Err(_) => gallery.unreadable += 1,
             }
         }
-        let mut order: Vec<usize> = (0..gallery.entries.len()).collect();
-        order.sort_by(|&a, &b| {
-            let (x, y) = (&gallery.entries[a], &gallery.entries[b]);
-            x.created.cmp(&y.created).then(x.name.cmp(&y.name))
-        });
-        gallery.entries = order.iter().map(|&i| gallery.entries[i].clone()).collect();
-        gallery.ids = order.iter().map(|&i| gallery.ids[i].clone()).collect();
+        // The displayed order comes from `shown()` (manual position, otherwise creation time).
         Ok(gallery)
+    }
+
+    fn key_of(&self, index: usize) -> f64 {
+        let block = &self.entries[index];
+        blocks::sort_key(block.order, block.created)
+    }
+
+    /// Manual order only makes sense inside one category, so not in the "all" view.
+    pub(super) fn can_reorder(&self) -> bool {
+        self.filter != BlockFilter::All
+    }
+
+    fn set_order(&mut self, index: usize, order: f64) -> Result<(), String> {
+        self.rewrite(index, |v| v.reordered(order, now_ms()))?;
+        self.entries[index].order = Some(order);
+        Ok(())
+    }
+
+    /// Puts a snippet at position `slot` of the shown category (counted without the snippet itself). Only the moved
+    /// file is written; when two neighbours are too close the whole category is renumbered.
+    fn move_to(&mut self, index: usize, slot: usize) -> Result<(), String> {
+        if !self.can_reorder() {
+            return Ok(());
+        }
+        let mut list = self.shown();
+        let Some(old) = list.iter().position(|&i| i == index) else {
+            return Ok(());
+        };
+        list.remove(old);
+        let slot = slot.min(list.len());
+        if slot == old {
+            return Ok(());
+        }
+        let before = slot.checked_sub(1).map(|s| self.key_of(list[s]));
+        let after = list.get(slot).map(|&i| self.key_of(i));
+        if let Some(order) = blocks::between(before, after) {
+            return self.set_order(index, order);
+        }
+        list.insert(slot, index);
+        for (&i, order) in list.iter().zip(blocks::renumbered(list.len())) {
+            self.set_order(i, order)?;
+        }
+        Ok(())
+    }
+
+    /// "Nach vorne" / "Nach hinten" in the context menu: the fallback without dragging (tablet).
+    fn move_to_edge(&mut self, index: usize, front: bool) -> Result<(), String> {
+        let end = self.shown().len().saturating_sub(1);
+        self.move_to(index, if front { 0 } else { end })
     }
 
     /// Assign a category to several snippets.
@@ -161,9 +234,11 @@ impl BlockGallery {
         &mut self,
         index: usize,
         chosen: &[PinCandidate],
+        manual: &[ManualPin],
     ) -> Result<(), String> {
         let mut elements = self.entries[index].elements.clone();
         schematic::set_pins(&mut elements, chosen);
+        schematic::set_manual_pins(&mut elements, manual);
         self.rewrite(index, |v| v.with_elements(&elements, now_ms()))?;
         self.entries[index].elements = elements;
         Ok(())
@@ -189,8 +264,10 @@ impl BlockGallery {
             .map_err(|e| format!("Kategorie konnte nicht gespeichert werden: {e}"))
     }
 
+    /// Indices of the shown snippets in display order: inside a category by manual position (or creation time);
+    /// the "all" view groups by category in the order of the category bar, uncategorized last.
     fn shown(&self) -> Vec<usize> {
-        (0..self.entries.len())
+        let mut list: Vec<usize> = (0..self.entries.len())
             .filter(|&i| match &self.filter {
                 BlockFilter::All => true,
                 BlockFilter::NoCategory => self.entries[i].cat.is_empty(),
@@ -198,7 +275,26 @@ impl BlockGallery {
                     kritzel_core::block_categories::cat_key(&self.entries[i].cat) == *key
                 }
             })
-            .collect()
+            .collect();
+        let ranks: Vec<String> = if self.filter == BlockFilter::All {
+            self.category_names()
+                .iter()
+                .map(|name| kritzel_core::block_categories::cat_key(name))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rank = |i: usize| {
+            let key = kritzel_core::block_categories::cat_key(&self.entries[i].cat);
+            ranks.iter().position(|r| *r == key).unwrap_or(usize::MAX)
+        };
+        list.sort_by(|&a, &b| {
+            rank(a)
+                .cmp(&rank(b))
+                .then(self.key_of(a).total_cmp(&self.key_of(b)))
+                .then_with(|| self.entries[a].name.cmp(&self.entries[b].name))
+        });
+        list
     }
 
     fn save_selection(&mut self, editor: &Editor) -> Result<(), String> {
@@ -245,7 +341,7 @@ impl Editor {
     /// the same undo step as the insertion.
     pub(super) fn snap_inserted_block(&mut self) {
         let ids = self.sel.clone();
-        if ids.is_empty() || !self.snap_enabled {
+        if ids.is_empty() || !(self.snap_enabled || self.schematic_mode) {
             return;
         }
         let radius = self.snap_radius_at(12.0);
@@ -457,6 +553,19 @@ impl Editor {
         };
         // Small cards, two on top of each other in the bar at the bottom.
         const CARD: egui::Vec2 = egui::Vec2::new(92.0, 50.0);
+        // Dragging to a new place only in the full-screen grid of one category (the order is per category).
+        let can_drag = expanded && gallery.can_reorder() && !gallery.picking;
+        let can_move = gallery.can_reorder() && !gallery.picking;
+        let mut card_rects: Vec<(usize, Rect)> = Vec::new();
+        let mut drag_start = None;
+        if expanded && !gallery.can_reorder() && !gallery.picking {
+            ui.label(
+                egui::RichText::new(crate::i18n::t(
+                    "Wähle eine Kategorie, um die Reihenfolge zu ändern.",
+                ))
+                .color(th.muted),
+            );
+        }
         area.id_salt("block_gallery_strip").show(ui, |ui| {
             // `None` is the fixed first card (Android `DiagramTile`): new diagram.
             let mut cards: Vec<Option<usize>> = vec![None];
@@ -465,7 +574,14 @@ impl Editor {
                 ui.vertical(|ui| {
                     ui.set_width(CARD.x);
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    let (rect, resp) = ui.allocate_exact_size(CARD, Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(
+                        CARD,
+                        if can_drag {
+                            Sense::click_and_drag()
+                        } else {
+                            Sense::click()
+                        },
+                    );
                     let Some(index) = card else {
                         ui.painter()
                             .rect_filled(rect, CornerRadius::same(12), th.acc.gamma_multiply(0.16));
@@ -515,6 +631,20 @@ impl Editor {
                             ));
                         }
                     }
+                    if can_drag {
+                        card_rects.push((index, rect));
+                        if resp.drag_started() {
+                            drag_start = Some(index);
+                        }
+                        if gallery.drag == Some(index) {
+                            // The dragged card stays as a faded placeholder.
+                            painter.rect_filled(
+                                rect,
+                                CornerRadius::same(10),
+                                th.muted.gamma_multiply(0.35),
+                            );
+                        }
+                    }
                     let picked = gallery.picked.contains(&index);
                     if picked || resp.hovered() {
                         painter.rect_stroke(
@@ -541,8 +671,13 @@ impl Editor {
                                 (0u8, "Kategorie …"),
                                 (1, "Umbenennen"),
                                 (3, "Anschlüsse …"),
+                                (4, "Nach vorne"),
+                                (5, "Nach hinten"),
                                 (2, "Löschen"),
                             ] {
+                                if (code == 4 || code == 5) && !can_move {
+                                    continue;
+                                }
                                 if ui.button(crate::i18n::tx(label)).clicked() {
                                     menu_action = Some((index, code));
                                     ui.close();
@@ -566,11 +701,17 @@ impl Editor {
             };
             ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
             if expanded {
-                ui.horizontal_wrapped(|ui| {
-                    for item in &cards {
-                        card(ui, *item);
-                    }
-                });
+                // A grid with a fixed number of columns for the width at hand: a wrapping row does not wrap
+                // cards that are containers of their own and ran out of the screen on the right.
+                let gap = ui.spacing().item_spacing.x;
+                let columns = (((ui.available_width() + gap) / (CARD.x + gap)).floor() as usize).max(1);
+                for row in cards.chunks(columns) {
+                    ui.horizontal_top(|ui| {
+                        for item in row {
+                            card(ui, *item);
+                        }
+                    });
+                }
             } else {
                 ui.horizontal_top(|ui| {
                     for column in cards.chunks(2) {
@@ -598,6 +739,47 @@ impl Editor {
         {
             gallery.picked.insert(index);
         }
+        if drag_start.is_some() {
+            gallery.drag = drag_start;
+        }
+        if let Some(dragged) = gallery.drag {
+            let pointer = ui.ctx().pointer_latest_pos();
+            // Drop target: the card under the pointer (or the nearest one); left half = before it, right half = after.
+            let others: Vec<(usize, Rect)> = card_rects
+                .iter()
+                .copied()
+                .filter(|(i, _)| *i != dragged)
+                .collect();
+            let target = pointer.and_then(|p| {
+                others
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, (_, a)), (_, (_, b))| {
+                        a.distance_to_pos(p).total_cmp(&b.distance_to_pos(p))
+                    })
+                    .map(|(n, (_, rect))| (n, *rect, p.x >= rect.center().x))
+            });
+            if let Some((n, rect, after)) = target {
+                let x = if after {
+                    rect.right() + 5.0
+                } else {
+                    rect.left() - 5.0
+                };
+                ui.painter().line_segment(
+                    [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                    Stroke::new(3.0, th.acc),
+                );
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                if ui.input(|i| i.pointer.any_released()) {
+                    if let Err(error) = gallery.move_to(dragged, n + usize::from(after)) {
+                        gallery.error = Some(error);
+                    }
+                    gallery.drag = None;
+                }
+            } else if !ui.input(|i| i.pointer.any_down()) {
+                gallery.drag = None;
+            }
+        }
         if new_diagram {
             editor.begin_diagram();
         }
@@ -618,7 +800,13 @@ impl Editor {
                 gallery.dialog = Some(BlockDialog::Pins(
                     index,
                     schematic::pin_candidates(&gallery.entries[index].elements),
+                    PinEdit::of(&gallery.entries[index].elements),
                 ));
+            }
+            Some((index, code @ (4 | 5))) => {
+                if let Err(error) = gallery.move_to_edge(index, code == 4) {
+                    gallery.error = Some(error);
+                }
             }
             Some((index, _)) => {
                 if let Err(error) = gallery.delete_block(index) {
@@ -714,17 +902,21 @@ impl BlockGallery {
                         }
                     });
                 }
-                BlockDialog::Pins(index, candidates) => {
+                BlockDialog::Pins(index, candidates, edit) => {
                     ui.heading(crate::i18n::t("Anschlüsse des Bausteins"));
                     ui.label(
-                        egui::RichText::new(crate::i18n::t(
-                            "Antippen schaltet um: Ausgefüllte Kreise sind Anschlüsse.",
-                        ))
+                        egui::RichText::new(crate::i18n::t(if edit.add {
+                            "Auf eine Linie tippen setzt einen Anschluss, auf einen blauen Punkt tippen entfernt ihn. Blaue Punkte lassen sich entlang der Linie ziehen."
+                        } else {
+                            "Antippen schaltet um: Ausgefüllte Kreise sind Anschlüsse."
+                        }))
                         .color(th.muted),
                     );
                     let block = &self.entries[*index];
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 260.0), Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 260.0),
+                        Sense::click_and_drag(),
+                    );
                     let painter = ui.painter_at(rect);
                     painter.rect_filled(rect, CornerRadius::same(10), Color32::WHITE);
                     let inner = rect.shrink(22.0);
@@ -734,6 +926,10 @@ impl BlockGallery {
                         .min(8.0);
                     let origin = inner.center() - size * (zoom * 0.5);
                     let to_screen = |x: f32, y: f32| origin + vec2(x, y) * zoom;
+                    let to_page = |p: Pos2| {
+                        let v = (p - origin) / zoom;
+                        [v.x as f64, v.y as f64]
+                    };
                     for element in &block.elements {
                         painter.add(render::element(
                             element, zoom, &to_screen, &painter, textures,
@@ -741,6 +937,23 @@ impl BlockGallery {
                     }
                     let at = |c: &PinCandidate| to_screen(c.at[0] as f32, c.at[1] as f32);
                     let pink = Color32::from_rgb(255, 64, 129);
+                    let blue = Color32::from_rgb(33, 150, 243);
+                    let step = match edit.divide {
+                        0 => 0.0,
+                        n => schematic::GRID / n as f64,
+                    };
+                    if edit.add {
+                        // Grid dots on every line show where a point can sit.
+                        for e in &block.elements {
+                            for p in schematic::line_grid_points(e, step) {
+                                painter.circle_filled(
+                                    to_screen(p[0] as f32, p[1] as f32),
+                                    2.0,
+                                    blue.gamma_multiply(0.6),
+                                );
+                            }
+                        }
+                    }
                     for candidate in candidates.iter() {
                         if candidate.on {
                             painter.circle_filled(at(candidate), 7.0, pink);
@@ -753,27 +966,113 @@ impl BlockGallery {
                             );
                         }
                     }
-                    // The nearest place within a finger's reach.
+                    let manual_at = |elements: &[Element], pin: ManualPin| {
+                        schematic::manual_point(elements, pin)
+                            .map(|p| to_screen(p[0] as f32, p[1] as f32))
+                    };
+                    for pin in &edit.manual {
+                        if let Some(p) = manual_at(&block.elements, *pin) {
+                            painter.circle(p, 7.5, blue, Stroke::new(2.0, Color32::WHITE));
+                        }
+                    }
+                    let near_manual = |edit: &PinEdit, tap: Pos2| {
+                        edit.manual
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, pin)| {
+                                Some((i, manual_at(&block.elements, *pin)?.distance(tap)))
+                            })
+                            .filter(|(_, d)| *d <= 24.0)
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .map(|(i, _)| i)
+                    };
+                    // Dragging a manual point along its line, in grid steps.
+                    if response.drag_started()
+                        && let Some(tap) = response.interact_pointer_pos()
+                    {
+                        edit.drag = near_manual(edit, tap);
+                    }
+                    if let (Some(i), true, Some(pos)) = (
+                        edit.drag,
+                        response.dragged(),
+                        response.interact_pointer_pos(),
+                    ) && let Some(pin) = edit.manual.get(i).copied()
+                        && let Some(moved) = schematic::spot_on_line(
+                            &block.elements,
+                            pin.element,
+                            to_page(pos),
+                            step,
+                            f64::INFINITY,
+                        )
+                    {
+                        edit.manual[i] = moved;
+                    }
+                    if response.drag_stopped() {
+                        edit.drag = None;
+                    }
                     if let Some(tap) = response
                         .clicked()
                         .then(|| response.interact_pointer_pos())
                         .flatten()
-                        && let Some(candidate) = candidates
+                    {
+                        if let Some(i) = near_manual(edit, tap).filter(|_| edit.add) {
+                            edit.manual.remove(i);
+                        } else if edit.add {
+                            let page = to_page(tap);
+                            let reach = 14.0 / zoom as f64;
+                            if let Some(line) = schematic::line_at(&block.elements, page, reach)
+                                && let Some(pin) = schematic::spot_on_line(
+                                    &block.elements,
+                                    line,
+                                    page,
+                                    step,
+                                    reach,
+                                )
+                                && edit
+                                    .manual
+                                    .iter()
+                                    .all(|m| m.element != pin.element || (m.t - pin.t).abs() > 1e-6)
+                            {
+                                edit.manual.push(pin);
+                            }
+                        } else if let Some(candidate) = candidates
                             .iter_mut()
                             .filter(|c| at(c).distance(tap) <= 24.0)
                             .min_by(|a, b| at(a).distance(tap).total_cmp(&at(b).distance(tap)))
-                    {
-                        candidate.on = !candidate.on;
+                        {
+                            // The nearest place within a finger's reach.
+                            candidate.on = !candidate.on;
+                        }
                     }
                     ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("Schritte:"));
+                        for (n, label) in
+                            [(1, "1"), (2, "1/2"), (4, "1/4"), (8, "1/8"), (0, "Frei")]
+                        {
+                            if ui
+                                .selectable_label(edit.divide == n, crate::i18n::t(label))
+                                .clicked()
+                            {
+                                edit.divide = n;
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         if ui.button(crate::i18n::t("Speichern")).clicked() {
-                            result = self.mark_pins(*index, candidates);
+                            result = self.mark_pins(*index, candidates, &edit.manual);
                             done = true;
+                        }
+                        if ui
+                            .selectable_label(edit.add, crate::i18n::t("Anschluss hinzufügen"))
+                            .clicked()
+                        {
+                            edit.add = !edit.add;
                         }
                         if ui.button(crate::i18n::t("Automatisch")).clicked() {
                             let mut plain = self.entries[*index].elements.clone();
                             schematic::clear_pins(&mut plain);
                             *candidates = schematic::pin_candidates(&plain);
+                            edit.manual.clear();
                         }
                         if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                             done = true;
@@ -878,6 +1177,51 @@ mod tests {
         assert_eq!(again.entries[0].cat, "Elektrik");
         gallery.delete_block(0).unwrap();
         assert!(gallery.entries.is_empty() && gallery.ids.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snippets_can_be_reordered_inside_a_category_and_the_order_survives_reopening() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-blockorder-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut editor = super::super::test_util::editor_pages(1, Tool::Shape);
+        editor.begin_shape(20.0, 20.0);
+        editor.finish_shape(100.0, 80.0);
+        editor.sel = vec![editor.elements()[0].id().unwrap().to_owned()];
+        let mut gallery = BlockGallery::open(&dir, false).unwrap();
+        for name in ["A", "B", "C"] {
+            gallery.name = name.into();
+            gallery.save_selection(&editor).unwrap();
+            let last = gallery.entries.len() - 1;
+            gallery.categorize_block(last, "Elektrik").unwrap();
+        }
+        gallery.filter = BlockFilter::Category("elektrik".into());
+        let names = |g: &BlockGallery| {
+            g.shown()
+                .into_iter()
+                .map(|i| g.entries[i].name.clone())
+                .collect::<Vec<_>>()
+        };
+        // Creation times may tie within one millisecond; the name decides then, so A, B, C.
+        assert_eq!(names(&gallery), ["A", "B", "C"]);
+        let c = gallery.entries.iter().position(|b| b.name == "C").unwrap();
+        gallery.move_to_edge(c, true).unwrap();
+        assert_eq!(names(&gallery), ["C", "A", "B"]);
+        gallery.move_to(c, 1).unwrap();
+        assert_eq!(names(&gallery), ["A", "C", "B"]);
+        gallery.move_to_edge(c, false).unwrap();
+        assert_eq!(names(&gallery), ["A", "B", "C"]);
+        gallery.move_to_edge(c, true).unwrap();
+        // The "all" view cannot be reordered.
+        gallery.filter = BlockFilter::All;
+        assert!(!gallery.can_reorder());
+        let mut reopened = BlockGallery::open(&dir, false).unwrap();
+        reopened.filter = BlockFilter::Category("elektrik".into());
+        assert_eq!(names(&reopened), ["C", "A", "B"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1032,6 +1376,53 @@ mod tests {
                 .unwrap(),
             );
         }
+        // Terminal symbols and direction arrows on wires ("Auswahl › Markierung").
+        use schematic::MarkKind::{Backward, Dot, Forward, Ring};
+        let marked = [
+            (
+                24.0,
+                [(schematic::START, Ring), (schematic::END, Dot)],
+                "Kreis leer, Kreis voll",
+            ),
+            (
+                25.0,
+                [(schematic::START, Backward), (schematic::END, Forward)],
+                "Pfeil nach aussen",
+            ),
+            (
+                26.0,
+                [(schematic::START, Forward), (schematic::END, Backward)],
+                "Pfeil nach innen",
+            ),
+            (
+                27.0,
+                [(schematic::MIDDLE, Forward), (schematic::END, Ring)],
+                "Pfeil auf der Leitung",
+            ),
+        ];
+        for (i, (row, marks, label)) in marked.into_iter().enumerate() {
+            let mut wire = kritzel_core::shapes::shape_from_drag(
+                "LINE",
+                (24.0 * GRID, row * GRID),
+                (30.0 * GRID, row * GRID),
+                &format!("m{i}"),
+                "BALLPOINT",
+                ink,
+                1.4,
+            )
+            .unwrap();
+            schematic::mark_wire(&mut wire);
+            for (at, kind) in marks {
+                schematic::put_mark(&mut wire, at, Some(kind));
+            }
+            elements.push(wire);
+            elements.push(
+                serde_json::from_value(serde_json::json!(
+                    {"t": "x", "id": format!("ml{i}"), "text": label, "x": 31.5 * GRID, "y": (row - 0.4) * GRID, "size": 9.0, "c": ink}
+                ))
+                .unwrap(),
+            );
+        }
         for (i, (text, y, size)) in [
             ("Schaltplan aus Bausteinen", 1.0, 18.0),
             (
@@ -1140,7 +1531,7 @@ mod tests {
             "a rectangle has no line ends"
         );
         candidates[0].on = true;
-        gallery.mark_pins(0, &candidates).unwrap();
+        gallery.mark_pins(0, &candidates, &[]).unwrap();
         let again = BlockGallery::open(&dir, false).unwrap();
         let stored = schematic::pin_candidates(&again.entries[0].elements);
         assert_eq!(stored.iter().filter(|c| c.on).count(), 1);
@@ -1165,6 +1556,7 @@ mod tests {
         gallery.dialog = Some(BlockDialog::Pins(
             0,
             schematic::pin_candidates(&gallery.entries[0].elements),
+            PinEdit::of(&gallery.entries[0].elements),
         ));
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
@@ -1183,6 +1575,8 @@ mod tests {
             output.textures_delta.clear();
         }
         assert!(shown && gallery.dialog.is_some());
+        // An open dialog blocks the pen from drawing on the sheet behind it (`overlay_open`).
+        assert!(gallery.has_dialog());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

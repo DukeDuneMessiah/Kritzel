@@ -75,10 +75,15 @@ pub(super) enum Cmd {
     Shapes,
     Ruler,
     Hold,
+    ScribbleErase,
     Math,
     Schematic,
     Snap,
-    LineGrid,
+    SnapAngle,
+    SnapObjects,
+    SnapResize,
+    Guides,
+    Grid,
     Stylus,
     Image,
     MediaClip,
@@ -118,6 +123,63 @@ pub(super) enum Cmd {
     FocusTimer,
 }
 
+// Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
+const DRAW_TOOLS: [Cmd; 14] = [
+    Cmd::Shapes,
+    Cmd::Ruler,
+    Cmd::Snap,
+    Cmd::SnapAngle,
+    Cmd::SnapObjects,
+    Cmd::SnapResize,
+    Cmd::Guides,
+    Cmd::Grid,
+    Cmd::Laser,
+    Cmd::Hold,
+    Cmd::ScribbleErase,
+    Cmd::Math,
+    Cmd::Stylus,
+    Cmd::Schematic,
+];
+const DRAW_TOOL_MASK: u16 = (1 << DRAW_TOOLS.len()) - 1;
+
+const DRAW_GEOMETRY_MASK: u16 = (1 << 9) - 1;
+
+fn draw_tools() -> impl Iterator<Item = (u16, Cmd)> {
+    DRAW_TOOLS
+        .into_iter()
+        .enumerate()
+        .map(|(index, cmd)| (1 << index, cmd))
+}
+
+pub(crate) fn draw_toolbar_settings(ui: &mut Ui, pinned: &mut u16) {
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        28.0
+    };
+    ui.collapsing(crate::i18n::t("Werkzeuge auswählen"), |ui| {
+        for (bit, cmd) in draw_tools() {
+            let mut visible = *pinned & bit != 0;
+            let label = crate::i18n::t(cmd.info().label);
+            if ui
+                .add_sized([48.0, height], egui::Checkbox::new(&mut visible, label))
+                .changed()
+            {
+                *pinned ^= bit;
+            }
+        }
+        if ui
+            .add_sized(
+                [48.0, height],
+                egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen")),
+            )
+            .clicked()
+        {
+            *pinned = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
+        }
+    });
+}
+
 pub(super) struct Info {
     pub icon: &'static str,
     pub label: &'static str,
@@ -144,10 +206,20 @@ impl Cmd {
             Self::Shapes => ("r_shapes", "Formen", true, true),
             Self::Ruler => ("r_ruler", "Lineal", false, false),
             Self::Hold => ("r_hold", "Form beim Halten", false, false),
+            Self::ScribbleErase => ("mi_DeleteOutline", "Kritzeln zum Radieren", false, false),
             Self::Math => ("r_math", "Mathe-Modus", false, false),
             Self::Schematic => ("r_circuit", "Schaltplan-Modus", false, false),
             Self::Snap => ("r_snap", "Einrasten (Magnet)", false, false),
-            Self::LineGrid => ("r_linegrid", "Raster auf Linien", false, false),
+            Self::SnapAngle => ("r_snapangle", "Einrasten: Winkel (45°)", false, false),
+            Self::SnapObjects => ("r_snapobj", "Einrasten: Objekte", false, false),
+            Self::SnapResize => ("r_snapobj", "Beim Vergrössern einrasten", false, false),
+            Self::Guides => (
+                "r_guides",
+                "Einrasten: Führungslinien (Alle, Mitten, Aus)",
+                false,
+                false,
+            ),
+            Self::Grid => ("r_linegrid", "Einrasten: Raster", false, false),
             Self::Stylus => ("r_touch", "Nur der Stift zeichnet", false, false),
             Self::Image => ("r_image", "Bild", true, false),
             Self::MediaClip => ("mi_AttachFile", "Audio / Video", true, false),
@@ -223,6 +295,8 @@ struct PenProps {
     id: u64,
     /// Open color picker ("+" next to the colors).
     mixer: Option<crate::color_picker::ColorPicker>,
+    /// The list of palettes is open (palette button next to "Farbe").
+    palettes: bool,
 }
 
 #[derive(Default)]
@@ -289,7 +363,12 @@ pub(super) struct RowFit {
 
 /// Fits the groups into `avail`: first the rear groups lose their labels, then pens are
 /// trimmed (at least three), then groups move from the back into the overflow. The pen group stays.
-pub(super) fn fit_groups(groups: &[GroupWidth], avail: f32, pens_total: usize) -> RowFit {
+pub(super) fn fit_groups(
+    groups: &[GroupWidth],
+    avail: f32,
+    pens_total: usize,
+    always_more: bool,
+) -> RowFit {
     let total = |compact_from: usize, pens: usize, shown: usize| -> f32 {
         let mut w = 0.0;
         for (i, g) in groups[..shown].iter().enumerate() {
@@ -308,7 +387,7 @@ pub(super) fn fit_groups(groups: &[GroupWidth], avail: f32, pens_total: usize) -
                 }
             }
         }
-        if shown < groups.len() {
+        if always_more || shown < groups.len() {
             w += SEP + BTN;
         }
         w
@@ -368,21 +447,44 @@ impl Editor {
         let cmds = |list: &[Cmd]| list.iter().map(|&c| Item::Cmd(c)).collect::<Vec<_>>();
         let a = self.active();
         match self.ribbon {
-            Ribbon::Draw => vec![
-                vec![Item::Pens],
-                cmds(&[Shapes, Ruler, Snap, LineGrid, Laser]),
-                cmds(&[Hold, Math, Schematic, Stylus]),
-            ],
+            Ribbon::Draw => {
+                let mut groups = vec![vec![Item::Pens]];
+                let mut geometry = Vec::new();
+                let mut aids = Vec::new();
+                for (bit, cmd) in draw_tools() {
+                    if self.ribbon_draw_tools & bit == 0 {
+                        continue;
+                    }
+                    let group = if bit & DRAW_GEOMETRY_MASK != 0 {
+                        &mut geometry
+                    } else {
+                        &mut aids
+                    };
+                    group.push(Item::Cmd(cmd));
+                }
+                groups.extend(
+                    [geometry, aids]
+                        .into_iter()
+                        .filter(|group| !group.is_empty()),
+                );
+                groups
+            }
             Ribbon::Insert => vec![
                 cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
                 cmds(&[Table, Diagram]),
             ],
-            Ribbon::Page if a.is_endless_page() => vec![
-                vec![Item::Background, Item::Cmd(Paper)],
-                cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
-                cmds(&[Comments]),
-            ],
+            Ribbon::Page if a.is_endless_page() => {
+                let mut groups = vec![
+                    vec![Item::Background, Item::Cmd(Paper)],
+                    cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
+                    cmds(&[Comments]),
+                ];
+                if a.has_page_navigation() {
+                    groups.push(cmds(&[Overview]));
+                }
+                groups
+            }
             Ribbon::Page => {
                 let mut paper = vec![Item::Background, Item::Cmd(Paper)];
                 if a.can_convert_to_endless() {
@@ -400,7 +502,11 @@ impl Editor {
                 view.extend([Fit, Comments]);
                 let mut groups = vec![paper, cmds(&pages)];
                 if a.has_page_navigation() {
-                    groups.push(cmds(&[Overview, Sidebar]));
+                    groups.push(if self.navigation_pages {
+                        cmds(&[Overview])
+                    } else {
+                        cmds(&[Overview, Sidebar])
+                    });
                 }
                 groups.push(cmds(&view));
                 groups
@@ -494,10 +600,15 @@ impl Editor {
             Cmd::Shapes => self.tool == Tool::Shape,
             Cmd::Ruler => a.ruler.is_some(),
             Cmd::Hold => self.shape_recognition,
+            Cmd::ScribbleErase => self.scribble_erase,
             Cmd::Math => self.math_mode,
             Cmd::Schematic => self.schematic_mode,
             Cmd::Snap => self.snap_enabled,
-            Cmd::LineGrid => self.line_grid_on(),
+            Cmd::SnapAngle => self.snap_angle_on(),
+            Cmd::SnapObjects => self.snap_objects_on(),
+            Cmd::SnapResize => self.snap_enabled && self.snap_resize,
+            Cmd::Guides => self.snap_enabled && self.snap_guides < 2,
+            Cmd::Grid => self.snap_grid_on(),
             Cmd::Stylus => self.stylus_only,
             Cmd::Sidebar => self.show_pages,
             Cmd::Comments => a.show_comments,
@@ -559,10 +670,24 @@ impl Editor {
                 Ok(None)
             }
             Cmd::Hold => Ok(Some(EdAction::ShapeRecognition(!self.shape_recognition))),
+            Cmd::ScribbleErase => Ok(Some(EdAction::ScribbleErase(!self.scribble_erase))),
             Cmd::Math => Ok(Some(EdAction::MathMode(!self.math_mode))),
             Cmd::Schematic => Ok(Some(EdAction::SchematicMode(!self.schematic_mode))),
             Cmd::Snap => Ok(Some(EdAction::Snap(!self.snap_enabled))),
-            Cmd::LineGrid => Ok(Some(EdAction::LineGrid(!self.line_grid_on()))),
+            Cmd::SnapAngle | Cmd::SnapObjects | Cmd::SnapResize | Cmd::Guides | Cmd::Grid
+                if !self.snap_enabled =>
+            {
+                Err("Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.".into())
+            }
+            Cmd::SnapAngle => Ok(Some(EdAction::SnapAngle(!self.snap_angle))),
+            Cmd::SnapObjects => Ok(Some(EdAction::SnapObjects(!self.snap_objects))),
+            Cmd::SnapResize => Ok(Some(EdAction::SnapResize(!self.snap_resize))),
+            Cmd::Guides => Ok(Some(EdAction::Guides((self.snap_guides + 1) % 3))),
+            Cmd::Grid => Ok(Some(EdAction::Grid(if self.snap_grid == 0.0 {
+                kritzel_core::snap::GRID_LIKE_PAPER
+            } else {
+                0.0
+            }))),
             Cmd::Stylus => Ok(Some(EdAction::StylusOnly(!self.stylus_only))),
             Cmd::Diagram => {
                 self.active_mut().begin_diagram();
@@ -1173,7 +1298,11 @@ impl Editor {
                 egui::Popup::menu(&resp).app_menu().show(|ui| {
                     ui.set_width(super::pointer::menu_width(
                         ui,
-                        [("Als PDF exportieren …", ""), ("Seite als Bild teilen", "")],
+                        [
+                            ("Als PDF exportieren …", ""),
+                            ("Exportieren als …", ""),
+                            ("Seite als Bild teilen", ""),
+                        ],
                     ));
                     if super::pointer::menu_row(
                         ui,
@@ -1187,6 +1316,24 @@ impl Editor {
                     .clicked()
                     {
                         act = Some(EdAction::ExportPdf);
+                        ui.close();
+                    }
+                    // Other apps' formats (`export_as_dialog`, core `interchange`), e.g. Xournal++.
+                    if super::pointer::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "mi_SaveAlt",
+                        "Exportieren als …",
+                        "",
+                        true,
+                    )
+                    .on_hover_text(crate::i18n::t(
+                        "Im Format einer anderen App speichern, z. B. Xournal++ oder Excalidraw",
+                    ))
+                    .clicked()
+                    {
+                        act = Some(EdAction::ExportAs);
                         ui.close();
                     }
                     if super::pointer::menu_row(
@@ -1581,6 +1728,7 @@ impl Editor {
             message,
             id: self.ribbon_state.props_seq,
             mixer: None,
+            palettes: false,
         });
     }
 
@@ -1890,15 +2038,15 @@ impl Editor {
     }
 
     /// The pen window outside the ribbon (classic view).
-    pub(super) fn classic_pen_props(&mut self, ui: &Ui, th: &Theme) {
+    pub(super) fn classic_pen_props(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons) {
         if self.ribbon_state.props.is_some() {
             let mut art = std::mem::take(&mut self.ribbon_state.art);
-            self.pen_props_ui(ui, th, &mut art);
+            self.pen_props_ui(ui, th, icons, &mut art);
             self.ribbon_state.art = art;
         }
     }
 
-    fn pen_props_ui(&mut self, ui: &Ui, th: &Theme, art: &mut PenArt) {
+    fn pen_props_ui(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons, art: &mut PenArt) {
         let Some(mut props) = self.ribbon_state.props.take() else {
             return;
         };
@@ -1921,10 +2069,15 @@ impl Editor {
             PropsTarget::Preset(_) => "Stift bearbeiten",
             PropsTarget::Current => "Aktueller Stift",
         };
-        let palette = self.palette.clone();
+        // A marker shows and chooses the marker's palette (it can have its own, user wish 2026-12-10).
+        let marker = props.draft.kind == "HIGHLIGHTER";
+        let palette = self.tool_palette(marker).to_vec();
         let choices = self.palette_choices.clone();
-        let current_palette = self.palette_index;
+        let current_palette = self.tool_palette_index(marker);
         let mut palette_pick = None;
+        let mut edit_palette = false;
+        // The marker's "Wie Stift" row shows the pens' palette.
+        let pen_palette = self.tool_palette(false).to_vec();
         let mut mixed = None;
         let count = self.presets.len();
         let mut dash = self.pen_dash;
@@ -2055,53 +2208,104 @@ impl Editor {
                             }
                         }
                     });
-                    ui.horizontal(|ui| {
+                    // Color, width and stroke type in the style of the tool row menus (`editor_tool_row.rs`):
+                    // headings, palette button with the list of palettes, tapered width slider, drawn stroke types.
+                    let heading = |ui: &mut Ui, text: &'static str| {
                         ui.label(
-                            egui::RichText::new(crate::i18n::t("FARBE"))
-                                .color(th.muted)
-                                .font(font(10.5, W::Semi)),
+                            egui::RichText::new(crate::i18n::t(text))
+                                .font(font(13.0, W::Semi))
+                                .color(th.ink),
                         );
+                    };
+                    ui.add_space(2.0);
+                    // One row, heading and palette button centred on each other.
+                    let row_h = if cfg!(target_os = "android") { 48.0 } else { 34.0 };
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), row_h),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                        heading(ui, "Farbe");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Switch palette like the legacy Android app (palette icon in the pen menu).
-                            let name = choices
-                                .iter()
-                                .find(|(i, ..)| *i == current_palette)
-                                .map_or("Palette", |(_, name, _)| name.as_str());
-                            egui::ComboBox::from_id_salt(("pen_props_palette", props.id))
-                                .width(170.0)
-                                .selected_text(crate::i18n::tx(name))
-                                .show_ui(ui, |ui| {
-                                    for (index, name, _) in &choices {
-                                        if ui
-                                            .selectable_label(
-                                                *index == current_palette,
-                                                crate::i18n::tx(name),
-                                            )
-                                            .clicked()
-                                        {
-                                            palette_pick = Some(*index);
-                                        }
-                                    }
-                                });
+                            let name = match current_palette {
+                                None => "Wie Stift",
+                                Some(current) => choices
+                                    .iter()
+                                    .find(|(i, ..)| *i == current)
+                                    .map_or("Palette", |(_, name, _)| name.as_str()),
+                            };
+                            if palette_button(ui, th, icons, name, props.palettes)
+                                .on_hover_text(crate::i18n::t(if marker {
+                                    "Palette für Marker wählen"
+                                } else {
+                                    "Palette für Stifte wählen"
+                                }))
+                                .clicked()
+                            {
+                                props.palettes = !props.palettes;
+                                props.mixer = None;
+                            }
                         });
-                    });
+                    },
+                    );
+                    if props.palettes {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("pen_props_palettes", props.id))
+                            .max_height(230.0)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                // The marker can also follow the pens' palette.
+                                if marker
+                                    && crate::color_picker::palette_row(
+                                        ui,
+                                        th,
+                                        "Wie Stift",
+                                        &pen_palette,
+                                        current_palette.is_none(),
+                                    )
+                                    .clicked()
+                                {
+                                    palette_pick = Some(None);
+                                }
+                                for (index, name, colors) in &choices {
+                                    if crate::color_picker::palette_row(
+                                        ui,
+                                        th,
+                                        name,
+                                        colors,
+                                        current_palette == Some(*index),
+                                    )
+                                    .clicked()
+                                    {
+                                        palette_pick = Some(Some(*index));
+                                    }
+                                }
+                            });
+                        let edit = egui::Button::new(
+                            egui::RichText::new(crate::i18n::t("Farbpalette bearbeiten"))
+                                .color(th.onacc)
+                                .strong(),
+                        )
+                        .fill(th.acc);
+                        if ui.add(edit).clicked() {
+                            edit_palette = true;
+                        }
+                        if palette_pick.is_some() {
+                            props.palettes = false;
+                        }
+                    }
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
                         for &c in &palette {
                             let (r, resp) =
-                                ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                                ui.allocate_exact_size(vec2(28.0, 34.0), Sense::click());
                             let on = (d.color as u32 | 0xFF00_0000) == (c | 0xFF00_0000);
-                            ui.painter().circle_filled(r.center(), 11.0, argb(c));
-                            ui.painter().circle_stroke(
-                                r.center(),
-                                11.0,
-                                Stroke::new(1.0, Color32::from_gray(128).gamma_multiply(0.6)),
-                            );
+                            let p = ui.painter();
+                            p.circle_filled(r.center(), 11.0, argb(c));
+                            p.circle_stroke(r.center(), 11.0, Stroke::new(0.5, th.line2));
                             if on {
-                                ui.painter().circle_stroke(
-                                    r.center(),
-                                    13.5,
-                                    Stroke::new(2.0, th.acc),
-                                );
+                                p.circle_stroke(r.center(), 13.5, Stroke::new(2.5, th.acc));
+                            } else if resp.hovered() {
+                                p.circle_stroke(r.center(), 13.0, Stroke::new(1.5, th.line2));
                             }
                             if resp.clicked() && !on {
                                 d.color = c as i32;
@@ -2109,18 +2313,23 @@ impl Editor {
                             }
                         }
                         // "+": mix a custom color, with hex value.
-                        let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                        let (r, resp) = ui.allocate_exact_size(vec2(28.0, 34.0), Sense::click());
                         let open = props.mixer.is_some();
+                        if open {
+                            ui.painter().circle_filled(r.center(), 12.5, th.accc);
+                        } else if resp.hovered() {
+                            ui.painter().circle_filled(r.center(), 12.5, th.hover());
+                        }
                         ui.painter().circle_stroke(
                             r.center(),
                             11.0,
                             Stroke::new(1.0, if open { th.acc } else { th.line2 }),
                         );
-                        ui.painter().text(
+                        icons.paint(
+                            ui.painter(),
                             r.center(),
-                            Align2::CENTER_CENTER,
-                            "+",
-                            font(16.0, W::Medium),
+                            16.0,
+                            "m_add",
                             if open { th.acc } else { th.ink },
                         );
                         if resp
@@ -2131,14 +2340,23 @@ impl Editor {
                                 Some(_) => None,
                                 None => Some(crate::color_picker::ColorPicker::new(d.color as u32)),
                             };
+                            props.palettes = false;
                         }
                     });
+                    let mut cancel_mixer = false;
                     if let Some(picker) = &mut props.mixer {
+                        heading(ui, "Eigene Farbe");
                         let background = ui.visuals().window_fill;
                         picker.ui_on(ui, th, background);
                         ui.horizontal(|ui| {
+                            let primary = egui::Button::new(
+                                egui::RichText::new(crate::i18n::t("Verwenden und merken"))
+                                    .color(th.onacc)
+                                    .strong(),
+                            )
+                            .fill(th.acc);
                             if ui
-                                .button(crate::i18n::t("Übernehmen"))
+                                .add(primary)
                                 .on_hover_text(crate::i18n::t(
                                     "Als Farbe dieses Stifts und in die eigene Palette",
                                 ))
@@ -2146,94 +2364,116 @@ impl Editor {
                             {
                                 mixed = Some(picker.color());
                             }
+                            if ui.button(crate::i18n::t("Abbrechen")).clicked() {
+                                cancel_mixer = true;
+                            }
                         });
                     }
-                    ui.label(
-                        egui::RichText::new(crate::i18n::t(
-                            "Eigene Paletten, Import und Export: Einstellungen → Farben.",
-                        ))
-                        .color(th.muted)
-                        .size(11.0),
-                    );
-                    ui.label(
-                        egui::RichText::new(crate::i18n::t("DICKE"))
-                            .color(th.muted)
-                            .font(font(10.5, W::Semi)),
-                    );
-                    let steps: &[f64] = if d.kind == "HIGHLIGHTER" {
-                        &MARKER_STEPS
+                    if cancel_mixer {
+                        props.mixer = None;
+                    }
+                    ui.add_space(2.0);
+                    let range = if d.kind == "HIGHLIGHTER" {
+                        kritzel_core::tool_bar::MARKER_RANGE
                     } else {
-                        &PEN_STEPS
+                        kritzel_core::tool_bar::PEN_RANGE
                     };
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for &w in steps {
-                            let (r, resp) =
-                                ui.allocate_exact_size(vec2(29.0, 36.0), Sense::click());
-                            let on = (d.width - w).abs() < 0.05;
-                            if on {
-                                ui.painter().rect_filled(r, CornerRadius::same(7), th.accc);
-                            } else if resp.hovered() {
-                                ui.painter()
-                                    .rect_filled(r, CornerRadius::same(7), th.hover());
-                            }
-                            let dot = if d.kind == "HIGHLIGHTER" {
-                                (w as f32 * 0.5).min(18.0)
-                            } else {
-                                (2.0 + w as f32 * 1.1).min(14.0)
-                            };
-                            let fg = if on { th.ink } else { th.muted };
-                            ui.painter().circle_filled(
-                                pos2(r.center().x, r.top() + 12.0),
-                                dot / 2.0,
-                                fg,
+                    ui.horizontal(|ui| {
+                        heading(ui, "Dicke");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{} pt", fmt_w(d.width)))
+                                    .font(font(13.0, W::Medium))
+                                    .color(th.muted),
                             );
-                            ui.painter().text(
-                                pos2(r.center().x, r.bottom() - 7.0),
-                                Align2::CENTER_CENTER,
-                                fmt_w(w),
-                                font(9.5, if on { W::Semi } else { W::Medium }),
-                                fg,
-                            );
-                            let resp =
-                                resp.on_hover_text(crate::i18n::trs(format!("{} pt", fmt_w(w))));
-                            if resp.clicked() && !on {
-                                d.width = w;
-                                changed = true;
-                            }
-                        }
+                        });
                     });
-                    // Line style, like in the classic view (not for the marker).
+                    let (_, chosen) =
+                        super::tool_row::tapered_slider(ui, th, d.width, range, 304.0);
+                    if let Some(w) = chosen
+                        && (w - d.width).abs() > 1e-9
+                    {
+                        d.width = w;
+                        changed = true;
+                    }
                     if d.kind != "HIGHLIGHTER" {
+                        ui.add_space(2.0);
+                        heading(ui, "Strichart");
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            for (k, name) in ["Linie", "Gestrichelt", "Gepunktet", "Strich-Punkt"]
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for (k, name) in ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"]
                                 .iter()
                                 .enumerate()
                             {
-                                if ui
-                                    .selectable_label(dash == k as i64, crate::i18n::t(name))
-                                    .clicked()
-                                {
+                                let (r, resp) =
+                                    ui.allocate_exact_size(vec2(73.0, 36.0), Sense::click());
+                                let on = dash == k as i64;
+                                if on {
+                                    ui.painter().rect_filled(r, CornerRadius::same(10), th.accc);
+                                } else if resp.hovered() {
+                                    ui.painter()
+                                        .rect_filled(r, CornerRadius::same(10), th.hover());
+                                }
+                                super::tool_row::line_preview(
+                                    ui.painter(),
+                                    pos2(r.left() + 12.0, r.center().y),
+                                    pos2(r.right() - 12.0, r.center().y),
+                                    2.5,
+                                    k as i64,
+                                    if on { th.acc } else { th.ink },
+                                );
+                                if resp.on_hover_text(crate::i18n::tx(name)).clicked() {
                                     dash = k as i64;
                                 }
                             }
                         });
                     } else {
-                        // The marker instead: highlight PDF text it is drawn over (like in the classic marker menu).
-                        ui.checkbox(
-                            &mut marker_pdf_text,
-                            crate::i18n::t("PDF-Text markieren, wenn vorhanden"),
-                        )
-                        .on_hover_text(crate::i18n::t(
-                            "Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile",
-                        ));
-                        // Where two markers overlap: intensify or look like one area (stored per stroke).
+                        // The marker instead: snap to PDF text, and how overlapping markers look.
+                        ui.add_space(2.0);
                         ui.horizontal(|ui| {
-                            ui.label(crate::i18n::t("Überlagern"));
+                            ui.label(
+                                egui::RichText::new(crate::i18n::t(
+                                    "PDF-Text markieren, wenn vorhanden",
+                                ))
+                                .font(font(13.0, W::Medium))
+                                .color(th.ink),
+                            )
+                            .on_hover_text(crate::i18n::t(
+                                "Über PDF-Text gezogen, markiert der Textmarker den Text Zeile für Zeile",
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    crate::settings_ui::toggle(
+                                        ui,
+                                        th,
+                                        &mut marker_pdf_text,
+                                        "PDF-Text markieren, wenn vorhanden",
+                                    );
+                                },
+                            );
+                        });
+                        heading(ui, "Überlagern");
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             for (merge, name) in [(false, "verstärken"), (true, "gleich")] {
-                                if ui
-                                    .selectable_label(marker_merge == merge, crate::i18n::t(name))
+                                let (r, resp) =
+                                    ui.allocate_exact_size(vec2(150.0, 36.0), Sense::click());
+                                let on = marker_merge == merge;
+                                if on {
+                                    ui.painter().rect_filled(r, CornerRadius::same(10), th.accc);
+                                } else if resp.hovered() {
+                                    ui.painter()
+                                        .rect_filled(r, CornerRadius::same(10), th.hover());
+                                }
+                                ui.painter().text(
+                                    r.center(),
+                                    Align2::CENTER_CENTER,
+                                    crate::i18n::t(name),
+                                    font(13.0, if on { W::Semi } else { W::Medium }),
+                                    if on { th.acc } else { th.ink },
+                                );
+                                if resp
                                     .on_hover_text(crate::i18n::t(if merge {
                                         "Überlappende Marker sehen wie eine Fläche aus"
                                     } else {
@@ -2390,13 +2630,18 @@ impl Editor {
             self.set_marker_merge(marker_merge);
         }
         if let Some(index) = palette_pick {
-            self.choose_palette(index);
+            self.choose_tool_palette(marker, index);
+        }
+        if edit_palette {
+            // Settings → Farben; the pen window closes like the tool row's menu.
+            self.pending_action = Some(EdAction::EditPalette);
+            close = true;
         }
         if let Some(color) = mixed {
             let color = color | 0xFF00_0000;
             props.draft.color = color as i32;
             props.mixer = None;
-            self.pending_custom_color = Some(color);
+            self.pending_custom_color = Some((color, marker));
             changed = true;
         }
         if changed {
@@ -2596,7 +2841,7 @@ impl Editor {
                 }
             }
         }
-        self.pen_props_ui(ui, th, &mut art);
+        self.pen_props_ui(ui, th, icons, &mut art);
         self.ribbon_state.art = art;
         if let Some(message) = self.pending_toast.take() {
             act = Some(EdAction::Toast(message));
@@ -2683,7 +2928,7 @@ impl Editor {
         x = Self::separator(ui, x, cy, th);
         let (_, a) = self.ribbon_cmd(ui, x, cy, Cmd::Full, false, th, icons);
         act = a.or(act);
-        self.pen_props_ui(ui, th, &mut art);
+        self.pen_props_ui(ui, th, icons, &mut art);
         self.ribbon_state.art = art;
         let calm = self.sel.is_empty()
             && self.text_edit.is_none()
@@ -2731,8 +2976,10 @@ impl Editor {
                 pens: g.contains(&Item::Pens),
             })
             .collect();
-        let reserve = if extra.is_empty() { 0.0 } else { SEP + BTN };
-        let fit = fit_groups(&widths, mid.width() - reserve, pens_total);
+        let draw_hidden = self.ribbon == Ribbon::Draw
+            && self.ribbon_draw_tools & DRAW_TOOL_MASK != DRAW_TOOL_MASK;
+        let always_more = draw_hidden || !extra.is_empty();
+        let fit = fit_groups(&widths, mid.width(), pens_total, always_more);
         let cy = mid.center().y;
         let mut x = mid.left();
         for (gi, group) in groups.iter().enumerate().take(fit.shown) {
@@ -2755,8 +3002,7 @@ impl Editor {
                 x = nx;
             }
         }
-        let hidden: Vec<Item> = groups[fit.shown..].iter().flatten().copied().collect();
-        if !hidden.is_empty() || !extra.is_empty() {
+        if fit.shown < groups.len() || always_more {
             x = Self::separator(ui, x, cy, th);
             let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
             let resp = ui
@@ -2768,9 +3014,15 @@ impl Editor {
             }
             icons.paint(ui.painter(), rect.center(), 20.0, "r_more", th.ink);
             egui::Popup::menu(&resp).app_menu().show(|ui| {
-                for item in hidden
+                let pinned = self.ribbon_draw_tools;
+                let unpinned = draw_tools()
+                    .filter(|(bit, _)| draw_hidden && pinned & *bit == 0)
+                    .map(|(_, cmd)| Item::Cmd(cmd));
+                for item in groups[fit.shown..]
                     .iter()
+                    .flatten()
                     .copied()
+                    .chain(unpinned)
                     .chain(extra.iter().map(|&c| Item::Cmd(c)))
                 {
                     let a = self.overflow_entry(ui, item, th);
@@ -2853,6 +3105,72 @@ impl Editor {
         }
         act
     }
+}
+
+/// Palette button of the pen window: palette icon, name and chevron (open: accent, like the tool row's palette
+/// button). 34 pt tall, 48 dp on the tablet.
+fn palette_button(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    name: &str,
+    open: bool,
+) -> egui::Response {
+    let text = ui.painter().layout_no_wrap(
+        crate::i18n::tx(name).to_string(),
+        font(12.5, if open { W::Semi } else { W::Medium }),
+        if open { th.acc } else { th.ink },
+    );
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        34.0
+    };
+    let width = (10.0 + 20.0 + 6.0 + text.size().x + 8.0 + 10.0 + 10.0).min(200.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let pill = Rect::from_center_size(r.center(), vec2(width, 30.0));
+    let p = ui.painter();
+    if open {
+        p.rect_filled(pill, CornerRadius::same(15), th.accc);
+    } else if resp.hovered() {
+        p.rect_filled(pill, CornerRadius::same(15), th.hover());
+    }
+    p.rect_stroke(
+        pill,
+        CornerRadius::same(15),
+        Stroke::new(1.0, if open { th.acc } else { th.line2 }),
+        StrokeKind::Inside,
+    );
+    let ink = if open { th.acc } else { th.ink };
+    icons.paint(
+        p,
+        pos2(pill.left() + 20.0, pill.center().y),
+        18.0,
+        "mi_Palette",
+        ink,
+    );
+    let text_x = pill.left() + 36.0;
+    let clip = Rect::from_min_max(
+        pos2(text_x, pill.top()),
+        pos2(pill.right() - 24.0, pill.bottom()),
+    );
+    p.with_clip_rect(clip).galley(
+        pos2(text_x, pill.center().y - text.size().y / 2.0),
+        text,
+        ink,
+    );
+    // Chevron: down while closed, up while the list is open.
+    let c = pos2(pill.right() - 15.0, pill.center().y);
+    let dy = if open { -2.0 } else { 2.0 };
+    p.line_segment(
+        [c + vec2(-4.0, -dy), c + vec2(0.0, dy)],
+        Stroke::new(1.6, ink),
+    );
+    p.line_segment(
+        [c + vec2(0.0, dy), c + vec2(4.0, -dy)],
+        Stroke::new(1.6, ink),
+    );
+    resp
 }
 
 #[cfg(test)]
@@ -3311,11 +3629,13 @@ mod tests {
     #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
     fn ribbon_snapshots() {
         use crate::qa_render;
-        let cases: [(&str, bool, f32, Ribbon, bool); 10] = [
+        let cases: [(&str, bool, f32, Ribbon, bool); 12] = [
             ("zeichnen-dunkel", true, 1440.0, Ribbon::Draw, false),
             ("zeichnen-hell", false, 1440.0, Ribbon::Draw, false),
             ("stift-eigenschaften", true, 1440.0, Ribbon::Draw, true),
             ("stift-farbe-mischen", false, 1440.0, Ribbon::Draw, true),
+            ("stift-paletten", true, 1440.0, Ribbon::Draw, true),
+            ("marker-eigenschaften", false, 1440.0, Ribbon::Draw, true),
             ("einfuegen-dunkel", true, 1440.0, Ribbon::Insert, false),
             ("seite-dunkel", true, 1440.0, Ribbon::Page, false),
             ("lernen-hell", false, 1440.0, Ribbon::Study, false),
@@ -3333,13 +3653,7 @@ mod tests {
             ed.tab_color = Some(Color32::from_rgb(0x7A, 0x5A, 0x3C));
             ed.apply_preset(ed.presets[1].clone());
             let mixer = name == "stift-farbe-mischen";
-            let height = if mixer {
-                860.0
-            } else if props {
-                560.0
-            } else {
-                220.0
-            };
+            let height = if props { 860.0 } else { 220.0 };
             let mut icons = Icons::default();
             let mut output = None;
             for frame in 0..6 {
@@ -3351,6 +3665,13 @@ mod tests {
                     ed.open_props(PropsTarget::Preset(1), anchor);
                     if mixer && let Some(props) = ed.ribbon_state.props.as_mut() {
                         props.mixer = Some(crate::color_picker::ColorPicker::new(0xFFE5_384D));
+                    }
+                    if let Some(props) = ed.ribbon_state.props.as_mut() {
+                        props.palettes = name == "stift-paletten";
+                        if name == "marker-eigenschaften" {
+                            props.draft.kind = "HIGHLIGHTER".into();
+                            props.draft.width = 14.0;
+                        }
                     }
                 }
                 if let Some(out) = output.as_mut() {
@@ -3516,7 +3837,7 @@ mod tests {
         ];
         let all = 120.0 + 13.0 * CELL + SEP + 160.0 + SEP + 90.0;
         assert_eq!(
-            fit_groups(&groups, all + 1.0, 13),
+            fit_groups(&groups, all + 1.0, 13, false),
             RowFit {
                 compact_from: 3,
                 pens: 13,
@@ -3525,7 +3846,7 @@ mod tests {
         );
         // First the last group loses its label, the middle one keeps its own.
         assert_eq!(
-            fit_groups(&groups, all - 5.0, 13),
+            fit_groups(&groups, all - 5.0, 13, false),
             RowFit {
                 compact_from: 2,
                 pens: 13,
@@ -3533,7 +3854,7 @@ mod tests {
             }
         );
         assert_eq!(
-            fit_groups(&groups, all - 20.0, 13),
+            fit_groups(&groups, all - 20.0, 13, false),
             RowFit {
                 compact_from: 1,
                 pens: 13,
@@ -3544,6 +3865,7 @@ mod tests {
             &groups,
             120.0 + 6.0 * CELL + PEN_MORE + SEP + 80.0 + SEP + 80.0,
             13,
+            false,
         );
         assert_eq!((fit.compact_from, fit.pens, fit.shown), (0, 6, 3));
     }
@@ -3555,7 +3877,12 @@ mod tests {
             g(160.0, 80.0, false),
             g(90.0, 80.0, false),
         ];
-        let fit = fit_groups(&groups, 120.0 + 3.0 * CELL + PEN_MORE + SEP + BTN, 13);
+        let fit = fit_groups(
+            &groups,
+            120.0 + 3.0 * CELL + PEN_MORE + SEP + BTN,
+            13,
+            false,
+        );
         assert_eq!(
             fit,
             RowFit {
@@ -3565,7 +3892,12 @@ mod tests {
             }
         );
         // Without a pen group, all groups may move into the overflow.
-        let fit = fit_groups(&[g(200.0, 150.0, false), g(200.0, 150.0, false)], 60.0, 0);
+        let fit = fit_groups(
+            &[g(200.0, 150.0, false), g(200.0, 150.0, false)],
+            60.0,
+            0,
+            false,
+        );
         assert_eq!(fit.shown, 0);
     }
 
@@ -3595,10 +3927,15 @@ mod tests {
             Shapes,
             Ruler,
             Hold,
+            ScribbleErase,
             Math,
             Schematic,
             Snap,
-            LineGrid,
+            SnapAngle,
+            SnapObjects,
+            SnapResize,
+            Guides,
+            Grid,
             Stylus,
             Image,
             MediaClip,

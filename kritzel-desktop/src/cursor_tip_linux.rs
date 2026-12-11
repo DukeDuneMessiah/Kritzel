@@ -591,9 +591,8 @@ mod tests {
             r.tail = predictor.trajectory();
             points.push_back(r);
         }
-        // The network computes slowly in the test build. The report is fresh, otherwise the prediction would already
-        // have decayed.
-        points.back_mut().unwrap().captured = Instant::now();
+        // Keep the test report fresh even when another test preempts this thread before rendering.
+        points.back_mut().unwrap().captured = Instant::now() + Duration::from_secs(60);
         let last = *points.back().unwrap();
         let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
         let mut pixmap = PixmapMut::from_bytes(&mut pixels, SIZE, SIZE).unwrap();
@@ -676,7 +675,8 @@ mod tests {
 
     #[test]
     fn a_lifted_stroke_stays_briefly_and_a_new_contact_starts_fresh() {
-        let now = Instant::now();
+        // These reports exercise the hold before expiry, independent of test scheduling.
+        let now = Instant::now() + Duration::from_secs(60);
         let mut tip = Tip::new([311., 194.]);
         tip.enabled = false;
         tip.update(&[reading(1, 0.5, true, now), reading(2, 0.51, true, now)]);

@@ -7,8 +7,6 @@
 use super::*;
 use kritzel_core::pen_presets::{Preset, kind_label};
 
-/// At most this many pens sit on the ring (the first ones of the active favorite set).
-pub(super) const MAX_ITEMS: usize = 8;
 /// Screen points the pen may wander while waiting before the dwell counts as writing.
 const ARM_SLOP: f32 = 10.0;
 /// The progress ring is visible this long before the wheel opens.
@@ -27,14 +25,16 @@ pub(super) struct PenWheel {
     pub center: Pos2,
     pub items: Vec<Preset>,
     pub hover: Option<usize>,
+    /// The button of the bar above the wheel under the pen (0 narrower, 1 wider, 2 stroke form).
+    pub bar_hover: Option<usize>,
 }
 
 /// Ring radius, pen button radius and dead zone in screen points. The tablet needs 48 dp targets.
 fn metrics() -> (f32, f32, f32) {
     if cfg!(target_os = "android") {
-        (112.0, 32.0, 36.0)
+        (92.0, 27.0, 30.0)
     } else {
-        (84.0, 24.0, 26.0)
+        (70.0, 20.0, 22.0)
     }
 }
 
@@ -53,6 +53,80 @@ pub(super) fn segment_at(offset: Vec2, count: usize, dead: f32) -> Option<usize>
 fn segment_center(center: Pos2, index: usize, count: usize, radius: f32) -> Pos2 {
     let angle = std::f32::consts::TAU * index as f32 / count as f32 - std::f32::consts::FRAC_PI_2;
     center + vec2(angle.cos(), angle.sin()) * radius
+}
+
+/// Pens on the inner ring; more pens sit on a second ring around it.
+pub(super) const RING_ITEMS: usize = 8;
+/// At most this many pens in all (two rings).
+pub(super) const MAX_ITEMS: usize = 2 * RING_ITEMS;
+/// Pen widths the buttons above the wheel step through.
+const WIDTH_STEPS: [f64; 14] = [
+    0.3, 0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 14.0, 20.0,
+];
+
+/// Radius of the ring of pens `ring` (0 inner, 1 outer) and the radius of the dark disc behind all of them.
+fn ring_radius(ring: usize, count: usize) -> f32 {
+    let (inner, item, _) = metrics();
+    if ring == 0 {
+        inner
+    } else {
+        let _ = count;
+        inner + 2.0 * item + 10.0
+    }
+}
+
+fn disc_radius(count: usize) -> f32 {
+    let (_, item, _) = metrics();
+    ring_radius(usize::from(count > RING_ITEMS), count) + item + 8.0
+}
+
+/// Center of the pen with this index: the first ones on the inner ring, the rest on the outer ring.
+fn item_center(center: Pos2, index: usize, count: usize) -> Pos2 {
+    if index < RING_ITEMS {
+        segment_center(center, index, count.min(RING_ITEMS), ring_radius(0, count))
+    } else {
+        segment_center(
+            center,
+            index - RING_ITEMS,
+            count - RING_ITEMS,
+            ring_radius(1, count),
+        )
+    }
+}
+
+/// The pen the pen tip points at, from the wheel center; none in the middle or far outside the wheel.
+pub(super) fn item_at(offset: Vec2, count: usize, dead: f32) -> Option<usize> {
+    if offset.length() > disc_radius(count) + 12.0 {
+        return None;
+    }
+    if count <= RING_ITEMS {
+        return segment_at(offset, count, dead);
+    }
+    let boundary = (ring_radius(0, count) + ring_radius(1, count)) / 2.0;
+    if offset.length() < boundary {
+        segment_at(offset, RING_ITEMS, dead)
+    } else {
+        segment_at(offset, count - RING_ITEMS, 0.0).map(|i| RING_ITEMS + i)
+    }
+}
+
+/// The buttons above the wheel: width down, the width itself (not a button), width up, stroke form.
+fn bar_cells(center: Pos2, count: usize) -> [Rect; 4] {
+    let (_, item, _) = metrics();
+    let (w, h, gap) = (item * 2.0, item * 1.4, 6.0);
+    let y = center.y - disc_radius(count) - h / 2.0 - 10.0;
+    std::array::from_fn(|k| {
+        Rect::from_center_size(pos2(center.x + (k as f32 - 1.5) * (w + gap), y), vec2(w, h))
+    })
+}
+
+/// Which button of the bar (0 narrower, 1 wider, 2 stroke form) is under the point.
+fn bar_at(center: Pos2, count: usize, at: Pos2) -> Option<usize> {
+    let cells = bar_cells(center, count);
+    [(0, 0), (1, 2), (2, 3)]
+        .into_iter()
+        .find(|(_, cell)| cells[*cell].expand(4.0).contains(at))
+        .map(|(button, _)| button)
 }
 
 fn rgb(color: i32) -> Color32 {
@@ -115,7 +189,12 @@ impl Editor {
         let elapsed = now - arm.since;
         if elapsed < delay {
             // Redraw at a low rate for the progress ring only once it is visible.
-            let ring_from = delay - RING_LEAD_MS / 1000.0;
+            // Without the hold animation only the opening itself needs a wake-up.
+            let ring_from = if self.hold_animation {
+                delay - RING_LEAD_MS / 1000.0
+            } else {
+                delay
+            };
             let wait = if elapsed >= ring_from {
                 (delay - elapsed).min(0.05)
             } else {
@@ -132,6 +211,7 @@ impl Editor {
             center,
             items: self.presets.iter().take(MAX_ITEMS).cloned().collect(),
             hover: None,
+            bar_hover: None,
         });
         ui.ctx().request_repaint();
     }
@@ -147,9 +227,26 @@ impl Editor {
             return false;
         }
         let (_, _, dead) = metrics();
-        let hover = segment_at(s.pos - wheel.center, wheel.items.len(), dead);
+        let count = wheel.items.len();
+        let bar = bar_at(wheel.center, count, s.pos);
+        let hover = if bar.is_some() {
+            None
+        } else {
+            item_at(s.pos - wheel.center, count, dead)
+        };
         match s.phase {
-            Phase::Down | Phase::Move => wheel.hover = hover,
+            Phase::Down | Phase::Move => {
+                wheel.hover = hover;
+                wheel.bar_hover = bar;
+            }
+            Phase::Up if bar.is_some() => {
+                // The buttons above the wheel act and keep the wheel open for the next press.
+                wheel.hover = None;
+                wheel.bar_hover = None;
+                if let Some(button) = bar {
+                    self.wheel_bar_action(button);
+                }
+            }
             Phase::Up => {
                 let chosen = hover.and_then(|i| wheel.items.get(i).cloned());
                 self.pointer.wheel = None;
@@ -162,10 +259,47 @@ impl Editor {
         true
     }
 
+    /// A button above the wheel: pen width one step narrower or wider, or the next stroke form (solid, dashed,
+    /// dotted, dash-dot).
+    fn wheel_bar_action(&mut self, button: usize) {
+        let highlighter = matches!(self.tool, Tool::Pen("HIGHLIGHTER"));
+        match button {
+            0 | 1 => {
+                let now = self.current_preset().width;
+                let next = if button == 1 {
+                    WIDTH_STEPS
+                        .into_iter()
+                        .find(|w| *w > now + 1e-6)
+                        .unwrap_or(WIDTH_STEPS[WIDTH_STEPS.len() - 1])
+                } else {
+                    WIDTH_STEPS
+                        .into_iter()
+                        .rev()
+                        .find(|w| *w < now - 1e-6)
+                        .unwrap_or(WIDTH_STEPS[0])
+                };
+                if highlighter {
+                    self.tool_bar.set_marker_width(next);
+                } else {
+                    self.tool_bar.set_pen_width(next);
+                }
+                self.apply_tool_bar();
+            }
+            _ if !highlighter => {
+                self.tool_bar
+                    .set_pen_dash((self.tool_bar.pen().dash + 1) % 4);
+                self.apply_tool_bar();
+            }
+            _ => {}
+        }
+    }
+
     /// Progress ring while waiting, the wheel once it is open. Drawn on a foreground layer, not into the canvas.
-    pub(super) fn paint_pen_wheel(&self, ui: &Ui) {
+    pub(super) fn paint_pen_wheel(&mut self, ui: &Ui) {
         let accent = Color32::from_rgb(66, 133, 244);
-        if let Some(arm) = &self.pointer.wheel_arm {
+        if let Some(arm) = &self.pointer.wheel_arm
+            && self.hold_animation
+        {
             let now = ui.input(|i| i.time);
             let delay = self.pen_wheel_delay_ms() as f64 / 1000.0;
             let elapsed = now - arm.since;
@@ -193,18 +327,19 @@ impl Editor {
         let Some(wheel) = &self.pointer.wheel else {
             return;
         };
-        let (radius, item, dead) = metrics();
+        let (_, item, dead) = metrics();
         let painter = foreground(ui);
         let count = wheel.items.len();
         painter.circle_filled(
             wheel.center,
-            radius + item + 8.0,
+            disc_radius(count),
             Color32::from_black_alpha(110),
         );
         painter.circle_filled(wheel.center, dead, Color32::from_black_alpha(90));
         let current = self.current_preset();
+        let symbol_art = &mut self.symbol_art;
         for (i, preset) in wheel.items.iter().enumerate() {
-            let at = segment_center(wheel.center, i, count, radius);
+            let at = item_center(wheel.center, i, count);
             let hovered = wheel.hover == Some(i);
             let fill = rgb(preset.color);
             let r = if hovered { item * 1.2 } else { item };
@@ -217,13 +352,32 @@ impl Editor {
                 Stroke::new(1.5, Color32::from_white_alpha(160))
             };
             painter.circle_stroke(at, r, ring);
-            let initial = kind_label(&preset.kind).chars().next().unwrap_or('?');
+            // The pen symbol in the color circle (monochrome, in the contrast color), the width inside below it.
+            let ink = on_color(fill);
+            let pen = preset.pen().unwrap_or("FOUNTAIN");
+            let symbol_at = at - vec2(0.0, r * 0.22);
+            if !symbol_art.paint_symbol(
+                &painter,
+                symbol_at,
+                r * 1.15,
+                pen,
+                ink,
+                ink == Color32::WHITE,
+            ) {
+                painter.text(
+                    symbol_at,
+                    egui::Align2::CENTER_CENTER,
+                    kind_label(&preset.kind).chars().next().unwrap_or('?'),
+                    egui::FontId::proportional(r * 0.7),
+                    ink,
+                );
+            }
             painter.text(
-                at,
+                at + vec2(0.0, r * 0.58),
                 egui::Align2::CENTER_CENTER,
-                initial,
-                egui::FontId::proportional(r * 0.8),
-                on_color(fill),
+                format!("{}", (preset.width * 10.0).round() / 10.0),
+                egui::FontId::proportional(r * 0.42),
+                ink,
             );
         }
         // Name and width of the pen under the tip in the middle.
@@ -240,6 +394,76 @@ impl Editor {
                 egui::FontId::proportional(12.0),
                 Color32::WHITE,
             );
+        }
+        // Bar above the wheel: pen width narrower / wider and the stroke form.
+        let cells = bar_cells(wheel.center, count);
+        let highlighter = matches!(self.tool, Tool::Pen("HIGHLIGHTER"));
+        let dash = self.tool_bar.pen().dash;
+        let button = |rect: Rect, hovered: bool, enabled: bool| {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same((rect.height() / 2.0) as u8),
+                Color32::from_black_alpha(if enabled { 150 } else { 80 }),
+            );
+            if hovered {
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same((rect.height() / 2.0) as u8),
+                    Stroke::new(2.5, Color32::WHITE),
+                    StrokeKind::Inside,
+                );
+            }
+        };
+        let white = Color32::WHITE;
+        button(cells[0], wheel.bar_hover == Some(0), true);
+        button(cells[1], false, true);
+        button(cells[2], wheel.bar_hover == Some(1), true);
+        button(cells[3], wheel.bar_hover == Some(2), !highlighter);
+        let label = |rect: Rect, text: &str| {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(item * 0.8),
+                white,
+            );
+        };
+        label(cells[0], "−");
+        label(cells[2], "+");
+        painter.text(
+            cells[1].center(),
+            egui::Align2::CENTER_CENTER,
+            format!("{}", (current.width * 10.0).round() / 10.0),
+            egui::FontId::proportional(item * 0.62),
+            white,
+        );
+        // The stroke form as a short sample line.
+        let c = cells[3].center();
+        let (a, b) = (c - vec2(item * 0.7, 0.0), c + vec2(item * 0.7, 0.0));
+        let stroke = Stroke::new(
+            3.0,
+            if highlighter {
+                white.gamma_multiply(0.4)
+            } else {
+                white
+            },
+        );
+        match if highlighter { 0 } else { dash } {
+            1 => {
+                painter.extend(Shape::dashed_line(&[a, b], stroke, 7.0, 5.0));
+            }
+            2 => {
+                painter.extend(Shape::dotted_line(&[a, b], stroke.color, 6.0, 1.8));
+            }
+            3 => {
+                let mid = c;
+                painter.line_segment([a, a + vec2(item * 0.5, 0.0)], stroke);
+                painter.circle_filled(mid + vec2(item * 0.18, 0.0), 1.8, stroke.color);
+                painter.line_segment([b - vec2(item * 0.35, 0.0), b], stroke);
+            }
+            _ => {
+                painter.line_segment([a, b], stroke);
+            }
         }
     }
 }
@@ -409,6 +633,65 @@ mod tests {
         assert_eq!(segment_at(vec2(50.0, -50.0), 8, dead), Some(1));
     }
 
+    #[test]
+    fn more_than_eight_pens_get_a_second_ring() {
+        let (inner, _, dead) = metrics();
+        let outer = ring_radius(1, 12);
+        // Inner ring: the first eight; straight up is the first, on the outer ring the ninth.
+        assert_eq!(item_at(vec2(0.0, -inner), 12, dead), Some(0));
+        assert_eq!(item_at(vec2(0.0, -outer), 12, dead), Some(8));
+        // With eight or fewer pens there is only the inner ring.
+        assert_eq!(item_at(vec2(0.0, -inner), 6, dead), Some(0));
+        // Far outside the wheel nothing is chosen.
+        assert_eq!(item_at(vec2(0.0, -(outer + 400.0)), 12, dead), None);
+        // The centers of the outer pens lie on the outer ring.
+        let center = pos2(300.0, 300.0);
+        assert!((item_center(center, 9, 12).distance(center) - outer).abs() < 0.01);
+    }
+
+    #[test]
+    fn changing_the_pen_does_not_put_the_eraser_size_back_to_the_preset() {
+        let mut ed = Editor::new(
+            KritzelFile::new(
+                serde_json::from_value(serde_json::json!({"id":"w","title":"W","pages":[{"id":"p1","w":600,"h":800,"tpl":"BLANK"}]}))
+                    .unwrap(),
+            ),
+            None,
+        );
+        ed.tool = Tool::Pen("BALLPOINT");
+        // The eraser size is set directly (width menu, settings), then the pen width changes in the tool row.
+        ed.eraser_radius = 25.0;
+        ed.remember_eraser_size();
+        ed.tool_bar.set_pen_width(3.0);
+        ed.apply_tool_bar();
+        assert_eq!(ed.eraser_radius, 25.0);
+        assert_eq!(ed.tool_bar.eraser(), 25.0);
+        // Even without the mirror a pen change leaves the eraser alone.
+        ed.eraser_radius = 7.0;
+        ed.wheel_bar_action(1);
+        assert_eq!(ed.eraser_radius, 7.0);
+    }
+    #[test]
+    fn the_bar_above_the_wheel_steps_the_width_and_the_stroke_form() {
+        let mut ed = editor();
+        ed.tool_bar.set_pen_width(2.0);
+        ed.apply_tool_bar();
+        ed.wheel_bar_action(1);
+        assert!(ed.pen_w > 2.0, "{}", ed.pen_w);
+        let wider = ed.pen_w;
+        ed.wheel_bar_action(0);
+        ed.wheel_bar_action(0);
+        assert!(ed.pen_w < wider);
+        let dash = ed.pen_dash;
+        ed.wheel_bar_action(2);
+        assert_eq!(ed.pen_dash, (dash + 1) % 4);
+        // The buttons sit above the wheel and are hit by their cells.
+        let center = pos2(400.0, 500.0);
+        let cells = bar_cells(center, 8);
+        assert!(cells[3].center().y < center.y - disc_radius(8));
+        assert_eq!(bar_at(center, 8, cells[2].center()), Some(1));
+        assert_eq!(bar_at(center, 8, cells[1].center()), None);
+    }
     #[test]
     fn the_middle_selects_nothing() {
         assert_eq!(segment_at(vec2(3.0, 4.0), 6, 20.0), None);

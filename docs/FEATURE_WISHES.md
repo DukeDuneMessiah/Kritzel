@@ -222,6 +222,24 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   (undo), and a cancel of a finger or of the pen threw away a running pen stroke. Now a tap requires an unmoved view and
   fingers lifted together, a foreign cancel leaves the pen stroke alone, and a cancelled pen stroke is kept.
 
+## User wishes of 2026-12-10
+
+- **Exchange with other apps** (F15): import and export as many foreign formats as possible, structured so that anyone
+  can add a format without touching the core: framework `kritzel_core::interchange` (one module and one registry line
+  per format, `NotebookBuilder` for importers, `flatten` for exporters), described in `docs/FORMATS.md`.
+  - **Xournal++** `.xopp`/`.xoj`: import (PDF background beside the file, pressure widths, highlighter, text, images)
+    and export as `.xopp` (background PDF as `<file>.xopp.bg.pdf`).
+  - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages, and for everything the format
+    cannot hold the user chooses "Umwandeln" (convert) or "Weglassen" (leave out).
+  - Import menus and the file picker's detection come from the registry; the Goodnotes PDF import is one of its entries.
+  - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
+    shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
+  - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
+    renderer) and **InkML** (W3C handwriting, import and export) in "Exportieren als …".
+  - Next: Rnote and Saber import, native `.goodnotes` and `.note`
+    (Supernote, Notability) once sample files are available; Goodnotes PDF text boxes that do not arrive yet
+    (needs sample files).
+
 ## User wishes of 2026-11-23
 
 - **Goodnotes import** (F15): editable Goodnotes PDF exports keep their handwriting as editable strokes (core `pdf_ink`:

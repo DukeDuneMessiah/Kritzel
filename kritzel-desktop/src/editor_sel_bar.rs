@@ -245,6 +245,7 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::Turn => ("mi_RotateRight", "Um 90° drehen"),
         MoreItem::Mirror => ("mi_Flip", "Spiegeln"),
         MoreItem::Ungroup => ("mi_LinkOff", "Bauteil auflösen"),
+        MoreItem::Size => ("mi_ZoomIn", "Grösse …"),
     }
 }
 
@@ -294,6 +295,33 @@ fn is_text_item(item: Item) -> bool {
             | Item::TextFrame
             | Item::TextComment
     )
+}
+
+/// "Grösse …" dialog: the new size of the selection in percent of the current one.
+pub(super) struct SizeDialog {
+    percent: String,
+    /// Scale the line widths along (off: they keep their value, so a halved circuit keeps its line weight).
+    scale_widths: bool,
+    focused: bool,
+}
+
+impl Default for SizeDialog {
+    fn default() -> Self {
+        Self {
+            percent: "100".into(),
+            scale_widths: false,
+            focused: false,
+        }
+    }
+}
+
+/// Percent from the input field: "50", "50 %", "62,5". `None` when it is not a number in range.
+fn parse_percent(text: &str) -> Option<f64> {
+    let text = text.trim().trim_end_matches('%').trim().replace(',', ".");
+    let percent: f64 = text.parse().ok()?;
+    kritzel_core::selection::SCALE_RANGE
+        .contains(&(percent / 100.0))
+        .then_some(percent)
 }
 
 impl Editor {
@@ -427,6 +455,13 @@ impl Editor {
     }
 
     /// Is a selected shape filled? Then "Füllen" (fill) clears all of them.
+    /// Is a selected shape filled solid (fully opaque)?
+    fn sel_fill_solid(&self) -> bool {
+        self.elements().iter().any(
+            |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && (s.f.unwrap_or(0) as u32) >> 24 == 0xFF),
+        )
+    }
+
     fn sel_filled(&self) -> bool {
         self.elements().iter().any(
             |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && s.f.unwrap_or(0) != 0),
@@ -448,6 +483,7 @@ impl Editor {
         let ctx = ui.ctx().clone();
         let mut command = None;
         let mut action = None;
+        let mut mark_pick = None;
         // Narrow area (second notebook alongside): the bar wraps instead of sticking out over the half.
         let max_w = self
             .canvas_rect
@@ -506,6 +542,9 @@ impl Editor {
                                 }
                             }
                         }
+                        if let Some(pick) = self.wire_marks_button(ui, lk) {
+                            mark_pick = Some(pick);
+                        }
                         separator(ui, lk);
                         for entry in layout.common {
                             if common_button(ui, &mut self.text_icons, entry, lk) {
@@ -531,6 +570,9 @@ impl Editor {
             self.dirty = true;
         }
         self.apply_text_commands(&text_actions.commands);
+        if let Some((id, at, kind)) = mark_pick {
+            self.set_wire_mark(&id, at, kind);
+        }
         match action {
             Some(Ok(Item::Duplicate)) => self.duplicate_sel(),
             Some(Ok(Item::Copy)) => self.pending_clipboard = Some(clipboard::ClipboardAction::Copy),
@@ -558,12 +600,202 @@ impl Editor {
             Some(Err(item @ (MoreItem::Turn | MoreItem::Mirror))) => {
                 self.turn_selection(item == MoreItem::Mirror, 1);
             }
+            Some(Err(MoreItem::Size)) => self.size_dialog = Some(SizeDialog::default()),
             Some(Err(MoreItem::Ungroup)) => {
                 let split = kritzel_core::schematic::split(self.elements(), &self.sel);
                 self.replace_after_command(split);
             }
             _ => {}
         }
+    }
+
+    /// Scales the selection (whole components) about the center of its frame as one undo step; in schematic mode the
+    /// wires follow and the connection points go back onto the grid.
+    pub(super) fn scale_selection(&mut self, factor: f64, keep_widths: bool) {
+        self.grow_selection();
+        let before = self.elements().to_vec();
+        match kritzel_core::selection::scaled_by(&before, &self.sel, factor, keep_widths) {
+            Ok(mut elements) if elements != before => {
+                self.follow_wires(&mut elements);
+                self.snapshot();
+                *self.elements_mut() = elements;
+                self.selection_scene = None;
+                self.invalidate_shapes();
+                if self.schematic_mode {
+                    self.snap_inserted_block();
+                }
+                self.dirty = true;
+            }
+            Ok(_) => {}
+            Err(error) => self.pending_toast = Some(error),
+        }
+    }
+
+    /// The "Grösse …" dialog of the selection menu (both views: the menu is the same).
+    pub(super) fn size_dialog_ui(&mut self, ui: &mut Ui) {
+        let Some(mut dialog) = self.size_dialog.take() else {
+            return;
+        };
+        let mut done = false;
+        let mut apply = None;
+        let modal = crate::material::modal(ui.ctx(), egui::Id::unique("size_dialog"), |ui| {
+            ui.set_width(320.0);
+            ui.heading(crate::i18n::t("Grösse ändern"));
+            ui.horizontal_wrapped(|ui| {
+                for percent in ["50", "75", "125", "200"] {
+                    if ui.button(format!("{percent} %")).clicked() {
+                        dialog.percent = percent.into();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let field =
+                    ui.add(egui::TextEdit::singleline(&mut dialog.percent).desired_width(90.0));
+                if !dialog.focused {
+                    field.request_focus();
+                    dialog.focused = true;
+                }
+                ui.label("%");
+            });
+            ui.checkbox(
+                &mut dialog.scale_widths,
+                crate::i18n::t("Strichstärke mitskalieren"),
+            );
+            let percent = parse_percent(&dialog.percent);
+            if percent.is_none() {
+                ui.label(crate::i18n::t("Gib einen Wert zwischen 5 und 2000 ein."));
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(percent.is_some(), egui::Button::new(crate::i18n::t("OK")))
+                    .clicked()
+                    || (percent.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
+                    apply = percent;
+                    done = true;
+                }
+                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
+                    done = true;
+                }
+            });
+        });
+        if modal.should_close() {
+            done = true;
+        }
+        if let Some(percent) = apply {
+            self.scale_selection(percent / 100.0, !dialog.scale_widths);
+        }
+        if !done {
+            self.size_dialog = Some(dialog);
+        }
+    }
+
+    /// Sets or removes a terminal symbol or direction arrow on a wire, one undo step.
+    pub(super) fn set_wire_mark(
+        &mut self,
+        id: &str,
+        at: f64,
+        kind: Option<kritzel_core::schematic::MarkKind>,
+    ) {
+        if !self
+            .elements()
+            .iter()
+            .any(|e| e.id() == Some(id) && kritzel_core::schematic::is_wire(e))
+        {
+            return;
+        }
+        self.snapshot();
+        if let Some(wire) = self.elements_mut().iter_mut().find(|e| e.id() == Some(id)) {
+            kritzel_core::schematic::put_mark(wire, at, kind);
+        }
+        self.selection_scene = None;
+        self.invalidate_shapes();
+        self.dirty = true;
+    }
+
+    /// "Markierung" menu for a single selected wire: symbols at both ends (empty or filled circle, arrow out or in)
+    /// and along the wire (an arrow that is turned around by tapping it again). Returns the wire, position and symbol
+    /// that were picked (`None` = remove).
+    fn wire_marks_button(
+        &mut self,
+        ui: &mut Ui,
+        lk: Look,
+    ) -> Option<(String, f64, Option<kritzel_core::schematic::MarkKind>)> {
+        use kritzel_core::schematic::{self, MarkKind};
+        if !self.schematic_mode {
+            return None;
+        }
+        let [id] = &self.sel[..] else {
+            return None;
+        };
+        let wire = self
+            .elements()
+            .iter()
+            .find(|e| e.id() == Some(id.as_str()) && schematic::is_wire(e))?
+            .clone();
+        let id = id.clone();
+        separator(ui, lk);
+        let resp = text_button(
+            ui,
+            0.0,
+            RichText::new(crate::i18n::t("Markierung")),
+            false,
+            lk,
+            "Symbole an den Enden und auf der Leitung",
+        );
+        let mut pick = None;
+        menu(&resp, |ui| {
+            for (label, at) in [
+                ("Anfang", schematic::START),
+                ("Mitte", schematic::MIDDLE),
+                ("Ende", schematic::END),
+            ] {
+                let current = schematic::mark_at(&wire, at);
+                let end = at != schematic::MIDDLE;
+                // Arrow pointing away from the wire at an end: along it at the end, against it at the start.
+                let outward = if at == schematic::START {
+                    MarkKind::Backward
+                } else {
+                    MarkKind::Forward
+                };
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t(label));
+                    let mut choose = |text: &str, kind: Option<MarkKind>, on: bool| {
+                        if ui.selectable_label(on, crate::i18n::tx(text)).clicked() {
+                            pick = Some((id.clone(), at, kind));
+                        }
+                    };
+                    choose("Ohne", None, current.is_none());
+                    choose(
+                        "Kreis leer",
+                        Some(MarkKind::Ring),
+                        current == Some(MarkKind::Ring),
+                    );
+                    choose(
+                        "Kreis voll",
+                        Some(MarkKind::Dot),
+                        current == Some(MarkKind::Dot),
+                    );
+                    if end {
+                        let inward = outward.flipped();
+                        choose("Pfeil nach aussen", Some(outward), current == Some(outward));
+                        choose("Pfeil nach innen", Some(inward), current == Some(inward));
+                    } else {
+                        // Tapping the arrow again turns it around.
+                        let next = match current {
+                            Some(kind) if kind.is_arrow() => kind.flipped(),
+                            _ => MarkKind::Forward,
+                        };
+                        choose(
+                            "Pfeil (nochmal tippen: umdrehen)",
+                            Some(next),
+                            current.is_some_and(MarkKind::is_arrow),
+                        );
+                    }
+                });
+            }
+        });
+        pick
     }
 
     /// Turns the selection by `quarters` clockwise quarter turns, or mirrors it left to right, as one undo step; wires
@@ -628,6 +860,7 @@ impl Editor {
                 );
                 let line = self.sel_color();
                 let mut command = None;
+                let solid_now = self.sel_fill_solid();
                 // Fill color freely selectable (palette and custom colors); "Wie Linie" (like line) and "Keine" (none)
                 // as before.
                 let mut colors: Vec<i64> = Vec::new();
@@ -641,45 +874,63 @@ impl Editor {
                         colors.push(c);
                     }
                 }
-                egui::Popup::menu(&resp).app_menu().show(|ui| {
-                    ui.label(RichText::new(crate::i18n::t("Füllfarbe")).color(th.muted));
-                    ui.horizontal(|ui| {
-                        if line.is_some() && ui.button(crate::i18n::t("Wie Linie")).clicked() {
-                            command = line.map(|c| Command::FillColor { color: c });
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(filled, egui::Button::new(crate::i18n::t("Keine")))
-                            .clicked()
-                        {
-                            command = Some(Command::ToggleFill);
-                            ui.close();
-                        }
-                    });
-                    for row in colors.chunks(6) {
+                // "Deckend": the fill covers fully instead of the light tint. The choice is kept while the editor
+                // runs, and the menu stays open when it is toggled.
+                let mut solid = self.fill_solid.unwrap_or(solid_now);
+                let solid_start = solid;
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.label(RichText::new(crate::i18n::t("Füllfarbe")).color(th.muted));
+                        ui.checkbox(&mut solid, crate::i18n::t("Deckend"));
+                        let fill = move |color: i64| {
+                            if solid {
+                                Command::FillSolid { color }
+                            } else {
+                                Command::FillColor { color }
+                            }
+                        };
                         ui.horizontal(|ui| {
-                            for &c in row {
-                                let (rect, dot) =
-                                    ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                                let col = ink::color(c, "");
-                                ui.painter().circle_filled(
-                                    rect.center(),
-                                    11.0,
-                                    Color32::from_rgb(col.r(), col.g(), col.b()),
-                                );
-                                ui.painter().circle_stroke(
-                                    rect.center(),
-                                    11.0,
-                                    Stroke::new(1.0, th.line2),
-                                );
-                                if dot.clicked() {
-                                    command = Some(Command::FillColor { color: c });
-                                    ui.close();
-                                }
+                            if line.is_some() && ui.button(crate::i18n::t("Wie Linie")).clicked() {
+                                command = line.map(fill);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(filled, egui::Button::new(crate::i18n::t("Keine")))
+                                .clicked()
+                            {
+                                command = Some(Command::ToggleFill);
+                                ui.close();
                             }
                         });
-                    }
-                });
+                        for row in colors.chunks(6) {
+                            ui.horizontal(|ui| {
+                                for &c in row {
+                                    let (rect, dot) =
+                                        ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                                    let col = ink::color(c, "");
+                                    ui.painter().circle_filled(
+                                        rect.center(),
+                                        11.0,
+                                        Color32::from_rgb(col.r(), col.g(), col.b()),
+                                    );
+                                    ui.painter().circle_stroke(
+                                        rect.center(),
+                                        11.0,
+                                        Stroke::new(1.0, th.line2),
+                                    );
+                                    if dot.clicked() {
+                                        command = Some(fill(c));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                if solid != solid_start {
+                    self.fill_solid = Some(solid);
+                }
                 command
             }
             Item::AlignHandwriting => {
@@ -938,6 +1189,47 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_input_accepts_comma_percent_sign_and_refuses_out_of_range() {
+        assert_eq!(parse_percent("50"), Some(50.0));
+        assert_eq!(parse_percent(" 62,5 % "), Some(62.5));
+        assert_eq!(parse_percent("200%"), Some(200.0));
+        assert_eq!(parse_percent("4"), None);
+        assert_eq!(parse_percent("2500"), None);
+        assert_eq!(parse_percent("abc"), None);
+    }
+
+    #[test]
+    fn the_selection_scales_by_an_exact_factor_in_one_undo_step() {
+        let mut ed = super::super::test_util::editor_pages(1, Tool::Shape);
+        ed.begin_shape(20.0, 20.0);
+        ed.finish_shape(120.0, 80.0);
+        ed.sel = vec![ed.elements()[0].id().unwrap().to_owned()];
+        let width = |ed: &Editor| {
+            let b = kritzel_core::selection::bounds(&ed.elements()[0]).unwrap();
+            b.r - b.l
+        };
+        let before = width(&ed);
+        ed.scale_selection(0.5, true);
+        assert!(
+            (width(&ed) - before * 0.5).abs() < 1.5,
+            "{} -> {}",
+            before,
+            width(&ed)
+        );
+        ed.do_undo();
+        assert!((width(&ed) - before).abs() < 1e-6);
+        // The size entry is in the selection menu.
+        ed.sel = vec![ed.elements()[0].id().unwrap().to_owned()];
+        let layout = ed.sel_layout();
+        assert!(
+            layout
+                .more
+                .iter()
+                .any(|e| e.item == kritzel_core::selection_bar::MoreItem::Size)
+        );
+    }
 
     /// Draw the bar windowless and return its measured position.
     fn draw(ed: &mut Editor) -> Option<Rect> {

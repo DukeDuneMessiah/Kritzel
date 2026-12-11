@@ -70,7 +70,53 @@ fn round255(x: f64) -> u32 {
 
 /// Color 0xRRGGBB of level `step` (0–4) of base color `base` (0–7).
 pub fn shade(base: usize, step: usize) -> u32 {
-    let rgb = BASE_RGB[base];
+    shade_rgb(BASE_RGB[base], LIGHT[base], step)
+}
+
+/// Brightness from which a palette color counts as light (its lightening is halved, like `LIGHT`). Between the
+/// built-in colors: the dark ones reach 0.22, the light ones start at 0.31.
+const LIGHT_LUM: f64 = 0.26;
+
+/// Base color `base` (0–7, as stored in `_folders.json`) in a folder palette (setting `folderPalette`, user wish
+/// 2026-12-10): the palette's color at this place, repeated if it is shorter. `None` or empty = the built-in colors.
+/// Only the display changes; the stored number stays, so other devices and sync are unaffected.
+pub fn base_rgb(base: usize, palette: Option<&[u32]>) -> u32 {
+    match palette.filter(|p| !p.is_empty()) {
+        Some(p) => p[base % p.len()] & 0xFF_FFFF,
+        None => BASE_RGB[base % BASE_RGB.len()],
+    }
+}
+
+/// Number of base colors to choose from: the built-in 8, in a folder palette its colors up to 8 (the stored
+/// numbers go to 7).
+pub fn base_count(palette: Option<&[u32]>) -> usize {
+    match palette.filter(|p| !p.is_empty()) {
+        Some(p) => p.len().min(BASE_RGB.len()),
+        None => BASE_RGB.len(),
+    }
+}
+
+/// Like [`shade`] in a folder palette (see [`base_rgb`]).
+pub fn shade_in(base: usize, step: usize, palette: Option<&[u32]>) -> u32 {
+    match palette.filter(|p| !p.is_empty()) {
+        Some(_) => {
+            let rgb = base_rgb(base, palette);
+            shade_rgb(rgb, lum(rgb) > LIGHT_LUM, step)
+        }
+        None => shade(base % BASE_RGB.len(), step),
+    }
+}
+
+/// Name of a base color for hints: the built-in name, in another palette its hex value.
+pub fn base_name(base: usize, palette: Option<&[u32]>) -> String {
+    match palette.filter(|p| !p.is_empty()) {
+        Some(_) => format!("#{:06X}", base_rgb(base, palette)),
+        None => BASE_NAMES[base % BASE_NAMES.len()].to_string(),
+    }
+}
+
+/// Level `step` (0–4) of any color 0xRRGGBB; `light` halves and limits the lightening.
+fn shade_rgb(rgb: u32, light: bool, step: usize) -> u32 {
     if step == 0 {
         return rgb;
     }
@@ -95,7 +141,6 @@ pub fn shade(base: usize, step: usize) -> u32 {
             h += 360.0;
         }
     }
-    let light = LIGHT[base];
     let dl0 = DL[step];
     let dl = if light && dl0 > 0.0 { dl0 * 0.5 } else { dl0 };
     let mut h2 = (h + DH[step]) % 360.0;
@@ -214,10 +259,15 @@ pub fn tint(path: &str, entries: &Entries, all: Option<&[&str]>) -> Tint {
 
 /// Color for display; `None` = default color.
 pub fn rgb_or_null(t: Tint) -> Option<u32> {
+    rgb_or_null_in(t, None)
+}
+
+/// Like [`rgb_or_null`] in a folder palette (see [`base_rgb`]).
+pub fn rgb_or_null_in(t: Tint, palette: Option<&[u32]>) -> Option<u32> {
     if t.base < 0 && t.accent == 0 {
         None
     } else {
-        Some(shade(t.base.max(0) as usize, t.accent as usize))
+        Some(shade_in(t.base.max(0) as usize, t.accent as usize, palette))
     }
 }
 
@@ -430,4 +480,60 @@ pub fn serialize(entries: &Entries, now: i64, keep_all: bool) -> String {
     let mut s = String::new();
     canon(&Value::Object(root), &mut s);
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_folder_palette_the_built_in_colors_stay() {
+        for (base, name) in BASE_NAMES.iter().enumerate() {
+            for step in 0..STEP_NAMES.len() {
+                assert_eq!(shade_in(base, step, None), shade(base, step));
+                assert_eq!(shade_in(base, step, Some(&[])), shade(base, step));
+            }
+            assert_eq!(base_name(base, None), *name);
+        }
+        // The brightness rule picks exactly the built-in light colors.
+        for (rgb, light) in BASE_RGB.iter().zip(LIGHT) {
+            assert_eq!(lum(*rgb) > LIGHT_LUM, light, "{rgb:06X}");
+        }
+    }
+
+    #[test]
+    fn a_folder_palette_maps_the_stored_number_onto_its_colors() {
+        let palette = [0xFF11_2233, 0xFFF4_A6B7, 0xFF0B_2545];
+        assert_eq!(base_rgb(0, Some(&palette)), 0x11_2233, "alpha is dropped");
+        assert_eq!(
+            base_rgb(4, Some(&palette)),
+            0xF4_A6B7,
+            "a short palette repeats"
+        );
+        assert_eq!(shade_in(2, 0, Some(&palette)), 0x0B_2545);
+        assert_ne!(
+            shade_in(2, 1, Some(&palette)),
+            0x0B_2545,
+            "levels still differ"
+        );
+        assert_eq!(base_name(1, Some(&palette)), "#F4A6B7");
+        assert_eq!(base_count(Some(&palette)), 3);
+        assert_eq!(base_count(Some(&[1; 16])), 8, "the stored numbers go to 7");
+        assert_eq!(base_count(None), 8);
+        let t = Tint { base: 1, accent: 2 };
+        assert_eq!(
+            rgb_or_null_in(t, Some(&palette)),
+            Some(shade_in(1, 2, Some(&palette)))
+        );
+        assert_eq!(
+            rgb_or_null_in(
+                Tint {
+                    base: -1,
+                    accent: 0
+                },
+                Some(&palette)
+            ),
+            None
+        );
+    }
 }

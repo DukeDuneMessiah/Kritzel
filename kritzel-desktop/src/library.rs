@@ -219,6 +219,7 @@ pub struct Library {
     #[cfg(not(target_arch = "wasm32"))]
     subject_counts_rx: Option<std::sync::mpsc::Receiver<HashMap<Option<String>, usize>>>,
     entries: Vec<Entry>,
+    pub(super) navigation_revision: u64,
     trashed: Vec<Entry>,
     info: LibraryInfo,
     colors: folders::Entries,
@@ -268,6 +269,12 @@ pub struct Library {
     /// Setting `stackNotebookFront`: solution notebooks are at the front of the stack (the app sets it before each
     /// frame).
     pub stack_front: bool,
+    /// Folder palette (setting `folderPalette`, user wish 2026-12-10): colors the stored base colors 0–7 are shown
+    /// in; `None` = the built-in ones. Kept current by `sync_folder_palette`.
+    pub(crate) folder_palette: Option<Vec<u32>>,
+    /// What `folder_palette` was built from (choice, custom palettes), to rebuild it only on a change.
+    folder_palette_index: Option<i32>,
+    folder_palette_source: (Vec<kritzel_core::palette::CustomPalette>, Vec<i64>),
     /// Selected notebooks (paths) and folders; non-empty = selection mode as in Android.
     selected: BTreeSet<PathBuf>,
     selected_folders: BTreeSet<String>,
@@ -361,6 +368,12 @@ impl Library {
             .collect();
         groups.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16())); // like the legacy Android app
         (tabs, groups)
+    }
+
+    pub(super) fn has_quick_notes(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.meta.folder == QUICK_FOLDER)
     }
 
     /// All folders of the storage location (without archive and quick notes), alphabetically, for "In Gruppe
@@ -460,6 +473,7 @@ impl Library {
             #[cfg(not(target_arch = "wasm32"))]
             subject_counts_rx: None,
             entries: vec![],
+            navigation_revision: 0,
             trashed: vec![],
             info: LibraryInfo::default(),
             colors: Default::default(),
@@ -491,6 +505,9 @@ impl Library {
             sel_dialog: None,
             queued: Vec::new(),
             stack_front: true,
+            folder_palette: None,
+            folder_palette_index: None,
+            folder_palette_source: Default::default(),
             selected: BTreeSet::new(),
             selected_folders: BTreeSet::new(),
             merge_title: None,
@@ -947,6 +964,7 @@ impl Library {
 
     /// Reload the folder (only `doc.json` of each file, like the web app).
     pub fn scan(&mut self) {
+        self.navigation_revision += 1;
         self.entries.clear();
         self.trashed.clear();
         self.thumbs.clear();
@@ -1094,11 +1112,38 @@ impl Library {
         folders::tint(path, &self.colors, Some(&all)).base.max(0) as usize
     }
 
+    /// Base color of a folder as 0xRRGGBB in the folder palette (classic tabs grouped by folder).
+    pub(crate) fn folder_base_rgb(&self, path: &str) -> u32 {
+        folders::base_rgb(self.folder_base(path), self.folder_palette.as_deref())
+    }
+
     fn folder_rgb(&self, path: &str) -> Color32 {
         let all: Vec<&str> = self.colors.keys().map(String::as_str).collect();
         let t = folders::tint(path, &self.colors, Some(&all));
-        let v = folders::rgb_or_null(t).unwrap_or(folders::BASE_RGB[0]);
+        let palette = self.folder_palette.as_deref();
+        let v = folders::rgb_or_null_in(t, palette).unwrap_or(folders::base_rgb(0, palette));
         Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+
+    /// Takes the folder palette from the settings. Runs every frame, so it only compares: the colors are rebuilt
+    /// when the choice changes or, for a custom palette, the custom palettes.
+    pub fn sync_folder_palette(&mut self, s: &kritzel_core::settings::Settings) {
+        let index = s.folder_palette_index.filter(|_| s.separate_palettes());
+        let custom = index.is_some_and(|i| i >= kritzel_core::palette::CUSTOM_INDEX);
+        if index == self.folder_palette_index
+            && (!custom
+                || (self.folder_palette_source.0 == s.custom_palettes
+                    && self.folder_palette_source.1 == s.custom_colors))
+        {
+            return;
+        }
+        self.folder_palette_index = index;
+        self.folder_palette_source = if custom {
+            (s.custom_palettes.clone(), s.custom_colors.clone())
+        } else {
+            Default::default()
+        };
+        self.folder_palette = s.folder_palette();
     }
 
     /// Number of notebooks per folder path (including parent folders), plus empty folders from `_library.json`.
@@ -1795,10 +1840,10 @@ impl Library {
                     ui.data_mut(|d| d.insert_temp(open_id, !open));
                 }
                 if open {
-                    for kind in OtherImport::ALL {
+                    for kind in OtherImport::all() {
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
-                            if fab_row(ui, icons, th, kind.icon(), kind.label()).clicked() {
+                            if fab_row(ui, icons, th, kind.icon(), &kind.label()).clicked() {
                                 act = Some(Action::ImportOther(kind));
                                 ui.data_mut(|d| d.insert_temp(open_id, false));
                                 ui.close();
@@ -2244,7 +2289,7 @@ impl Library {
             for (index, subject) in subjects.iter().enumerate() {
                 let key = subject.id.as_deref().unwrap_or("__default__");
                 let (row, hit) = compact_row(ui, ("subject", key), true, th);
-                let col = subject_rgb(index);
+                let col = subject_rgb(index, self.folder_palette.as_deref());
                 icons.paint(
                     ui.painter(),
                     row.left_center() + vec2(24.0, 0.0),
@@ -2313,7 +2358,7 @@ impl Library {
                     tr,
                     &display_name,
                     count,
-                    subject_rgb(idx),
+                    subject_rgb(idx, self.folder_palette.as_deref()),
                     false,
                     th,
                     &key,
@@ -2624,6 +2669,8 @@ impl Library {
                             }
                         });
                 });
+                let palette = self.folder_palette.clone();
+                let palette = palette.as_deref();
                 ui.menu_button(crate::i18n::t("Ordnerfarbe"), |ui| {
                     let accent = own.as_ref().map_or(-1, |e| e.accent);
                     let color = own.as_ref().map_or(-1, |e| e.color);
@@ -2640,9 +2687,9 @@ impl Library {
                         }
                     });
                     ui.horizontal(|ui| {
-                        for (i, base) in folders::BASE_RGB.iter().enumerate() {
-                            if swatch(ui, *base, color == i as i64, th)
-                                .on_hover_text(folders::BASE_NAMES[i])
+                        for i in 0..folders::base_count(palette) {
+                            if swatch(ui, folders::base_rgb(i, palette), color == i as i64, th)
+                                .on_hover_text(crate::i18n::tx(&folders::base_name(i, palette)))
                                 .clicked()
                             {
                                 act = Some(Action::FolderColor(path.to_string(), i as i64, accent));
@@ -2659,9 +2706,14 @@ impl Library {
                         }
                         let base = tint.base.max(0) as usize;
                         for (step, name) in folders::STEP_NAMES.iter().enumerate() {
-                            if swatch(ui, folders::shade(base, step), accent == step as i64, th)
-                                .on_hover_text(*name)
-                                .clicked()
+                            if swatch(
+                                ui,
+                                folders::shade_in(base, step, palette),
+                                accent == step as i64,
+                                th,
+                            )
+                            .on_hover_text(*name)
+                            .clicked()
                             {
                                 act =
                                     Some(Action::FolderColor(path.to_string(), color, step as i64));
@@ -3714,6 +3766,7 @@ impl Library {
             .iter_mut()
             .find(|entry| entry.meta.id == meta.id)
         {
+            self.navigation_revision += 1;
             entry.meta.clone_from(meta);
             self.thumbs.remove(&meta.id);
             self.pdf_thumbs.remove(&meta.id);
@@ -3733,6 +3786,7 @@ impl Library {
         let info = parse_library(&text).ok_or("Papierkorb konnte nicht gelesen werden.")?;
         write_atomic(&path, text)?;
         self.info.trashed = info.trashed;
+        self.navigation_revision += 1;
         let entries = std::mem::take(&mut self.entries);
         let removed = std::mem::take(&mut self.trashed);
         for entry in entries.into_iter().chain(removed) {
@@ -4289,8 +4343,8 @@ fn compact_text(ui: &Ui, th: &Theme, row: Rect, title: &str, detail: &str) {
     }
 }
 
-fn subject_rgb(index: usize) -> Color32 {
-    let rgb = folders::BASE_RGB[index % folders::BASE_RGB.len()];
+fn subject_rgb(index: usize, palette: Option<&[u32]>) -> Color32 {
+    let rgb = folders::base_rgb(index, palette);
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
@@ -4537,6 +4591,30 @@ mod trash_tests {
             2,
             "inherits the base color"
         );
+        // Folder palette (setting `folderPalette`): the same stored color shows in the chosen palette, only while
+        // "Verschiedene Paletten" is on; the stored number stays.
+        let built_in = lib.folder_rgb("Mathe");
+        let mut settings = kritzel_core::settings::Settings {
+            folder_palette_index: Some(5),
+            separate_palettes_on: Some(true),
+            ..Default::default()
+        };
+        lib.sync_folder_palette(&settings);
+        let pastel = kritzel_core::palette::ALL[5].colors[2];
+        let c = lib.folder_rgb("Mathe");
+        assert_eq!(
+            ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32,
+            pastel & 0xFF_FFFF
+        );
+        assert_eq!(lib.folder_base_rgb("Mathe/Algebra"), pastel & 0xFF_FFFF);
+        assert_eq!(lib.colors["Mathe"].color, 2, "stored color unchanged");
+        settings.separate_palettes_on = Some(false);
+        lib.sync_folder_palette(&settings);
+        assert_eq!(
+            lib.folder_rgb("Mathe"),
+            built_in,
+            "switched off: built-in again"
+        );
         assert!(lib.create_folder("", QUICK_FOLDER, None, None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4544,42 +4622,59 @@ mod trash_tests {
 
 /// Row of the "Neu" menu like the legacy Android app's `DropdownMenuItem`: icon (24 dp), text 17 sp, 48 dp high.
 /// Importers for files from other apps, shown together as "Andere Dateitypen importieren" (import other file types)
-/// in the library's "Neu" (new) menu and in the subject menu of the header bar. A new format (e.g. Xournal++) gets a
-/// variant here and then appears in every import menu.
+/// in the library's "Neu" (new) menu and in the subject menu of the header bar. Apart from OneNote, which has its own
+/// dialog, the entries come from the core's format registry (`kritzel_core::interchange::importers`): a new format
+/// registered there appears in every import menu without a change here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OtherImport {
     OneNote,
-    /// For now the editable PDF export of Goodnotes (handwriting as ink annotations, `kritzel_core::pdf_ink`).
-    Goodnotes,
+    /// A format of the core registry, by its id (`FormatInfo::id`).
+    Format(&'static str),
 }
 
 pub const OTHER_IMPORTS: &str = "Andere Dateitypen importieren";
 
 impl OtherImport {
-    pub const ALL: [Self; 2] = [Self::OneNote, Self::Goodnotes];
+    /// All entries in menu order. Plain PDF is left out: "PDF öffnen …" already stands in the menu.
+    pub fn all() -> Vec<Self> {
+        let mut list = vec![Self::OneNote];
+        list.extend(
+            kritzel_core::interchange::importers()
+                .into_iter()
+                .map(|importer| importer.info().id)
+                .filter(|id| *id != "pdf")
+                .map(Self::Format),
+        );
+        list
+    }
 
-    pub fn label(self) -> &'static str {
+    fn info(self) -> Option<&'static kritzel_core::interchange::FormatInfo> {
         match self {
-            Self::OneNote => "OneNote importieren …",
-            Self::Goodnotes => "Goodnotes importieren …",
+            Self::OneNote => None,
+            Self::Format(id) => kritzel_core::interchange::importer(id).map(|i| i.info()),
+        }
+    }
+
+    /// German label (translated where shown).
+    pub fn label(self) -> String {
+        match self.info() {
+            None => "OneNote importieren …".into(),
+            Some(info) => format!("{} importieren …", info.name),
         }
     }
 
     pub fn hint(self) -> &'static str {
-        match self {
-            Self::OneNote => {
-                "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen"
-            }
-            Self::Goodnotes => {
-                "Als PDF exportierte Goodnotes-Notizbücher übernehmen; die Handschrift wird editierbar"
-            }
+        match self.info() {
+            None => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
+            Some(info) => info.hint,
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
             Self::OneNote => "lib_folder",
-            Self::Goodnotes => "a_pictureAsPdf",
+            Self::Format(id) if id.ends_with("pdf") => "a_pictureAsPdf",
+            Self::Format(_) => "lib_folder",
         }
     }
 }
@@ -4588,9 +4683,9 @@ impl OtherImport {
 pub fn other_imports_menu(ui: &mut Ui) -> Option<OtherImport> {
     let mut chosen = None;
     ui.menu_button(crate::i18n::t(OTHER_IMPORTS), |ui| {
-        for kind in OtherImport::ALL {
+        for kind in OtherImport::all() {
             if ui
-                .button(crate::i18n::t(kind.label()))
+                .button(crate::i18n::tx(&kind.label()))
                 .on_hover_text(crate::i18n::t(kind.hint()))
                 .clicked()
             {

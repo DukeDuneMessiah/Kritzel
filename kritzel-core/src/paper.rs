@@ -391,6 +391,75 @@ pub fn marks(tpl: &str, w_pt: f64, h_pt: f64, sp_pt: f64) -> Option<Vec<Mark>> {
     Some(p.items.into_iter().map(|m| m.scaled(PT_PER_MM)).collect())
 }
 
+/// Pattern of any template, the older ones ([`legacy`]) included, for a page or region `w_pt` × `h_pt`: what file
+/// exports draw (SVG; the PDF export draws the older ones with the same geometry). Empty for blank paper, unknown
+/// templates, and dot grids too large to be worth writing out.
+pub fn pattern(tpl: &str, w_pt: f64, h_pt: f64, sp_pt: f64) -> Vec<Mark> {
+    if let Some(marks) = marks(tpl, w_pt, h_pt, sp_pt) {
+        return marks;
+    }
+    if !(w_pt.is_finite() && h_pt.is_finite() && w_pt > 0.0 && h_pt > 0.0) {
+        return Vec::new();
+    }
+    // Spacing of the older templates as in the app: lined 28 pt, grid and dots 20 pt.
+    let step = if sp_pt.is_finite() && sp_pt > 0.0 {
+        sp_pt.max(2.0)
+    } else if tpl == "LINED" {
+        28.0
+    } else {
+        20.0
+    };
+    let line = |a: [f64; 2], b: [f64; 2], role: Role| Mark::Line {
+        a,
+        b,
+        role,
+        width: 0.6,
+        dash: None,
+        fine: false,
+    };
+    let mut out = Vec::new();
+    match tpl {
+        "LINED" => {
+            let mut y = 2.0 * step + 8.0;
+            while y < h_pt - 20.0 {
+                out.push(line([0.0, y], [w_pt, y], Role::Line));
+                y += step;
+            }
+            out.push(line([64.0, 0.0], [64.0, h_pt], Role::Accent));
+        }
+        "GRID" => {
+            let mut x = step;
+            while x < w_pt {
+                out.push(line([x, 0.0], [x, h_pt], Role::Line));
+                x += step;
+            }
+            let mut y = step;
+            while y < h_pt {
+                out.push(line([0.0, y], [w_pt, y], Role::Line));
+                y += step;
+            }
+        }
+        "DOTS" if (w_pt / step) * (h_pt / step) <= 100_000.0 => {
+            let r = dot_radius(step);
+            let mut y = step;
+            while y < h_pt - 10.0 {
+                let mut x = step;
+                while x < w_pt - 10.0 {
+                    out.push(Mark::Dot {
+                        at: [x, y],
+                        r,
+                        role: Role::Line,
+                    });
+                    x += step;
+                }
+                y += step;
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// Only the parts that touch `view` (`[x0, y0, x1, y1]` in page points).
 pub fn visible(marks: &[Mark], view: [f64; 4]) -> impl Iterator<Item = &Mark> {
     marks.iter().filter(move |m| {

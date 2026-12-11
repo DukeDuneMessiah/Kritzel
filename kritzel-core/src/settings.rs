@@ -49,6 +49,9 @@ fn pen_bindings<'de, D: Deserializer<'de>>(
         v => serde_json::from_value(v).unwrap_or_default(),
     }))
 }
+/// Shapes, ruler and the main magnet control are pinned by default.
+pub const DEFAULT_RIBBON_DRAW_TOOLS: u16 = 0b111;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -119,9 +122,15 @@ pub struct Settings {
     /// Hovering pen: opacity of the hover dot and tool icon in percent (15–100, default 100).
     #[serde(rename = "hoverOpacity")]
     pub hover_opacity: u8,
+    /// Progress ring at the pen tip while holding (shape recognition, pen wheel). Off: holding works the same,
+    /// only the ring is not drawn (user wish 2026-12-11).
+    #[serde(rename = "holdAnimation")]
+    pub hold_animation: bool,
     /// Show compact text labels under ribbon/toolbar icons to help learn what each icon does (GitHub #2(11)).
     #[serde(rename = "showIconLabels")]
     pub show_icon_labels: bool,
+    #[serde(rename = "ribbonDrawTools")]
+    pub ribbon_draw_tools: u16,
     /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
     /// UI; the legacy Android app shows the smooth stroke and keeps the field.
     #[serde(rename = "inkStyle")]
@@ -234,6 +243,21 @@ pub struct Settings {
     /// A line end attaching to another line also keeps to the grid (user request, 2026-11-26).
     #[serde(rename = "snapLineGrid")]
     pub snap_line_grid: bool,
+    /// Part of the magnet: lines lock to 0°/45°/90°, held lines to 45°, the ruler to 15° steps.
+    #[serde(rename = "snapAngle")]
+    pub snap_angle: bool,
+    /// Part of the magnet: snapping to connection points, corners, edges and line bodies of other objects, with
+    /// guide lines and equal spacing. The grid stays its own setting (`snapGrid`).
+    #[serde(rename = "snapObjects")]
+    pub snap_objects: bool,
+    /// Resizing with the selection handles keeps the opposite corner and snaps the dragged one to the grid (only counts
+    /// while the magnet is on).
+    #[serde(rename = "snapResize")]
+    pub snap_resize: bool,
+    /// Alignment guide lines (dashed, pink) when moving a selection: 0 = edges and centers, 1 = only centers (easy
+    /// to hit), 2 = none.
+    #[serde(rename = "snapGuides")]
+    pub snap_guides: u8,
     /// Hold time in ms before "draw and hold" turns the stroke into a shape (150 to 1200, default 380 = Android).
     #[serde(rename = "holdDelay")]
     pub hold_delay: u64,
@@ -302,6 +326,8 @@ pub struct Settings {
     /// installations; saved configs keep their stored `oneNoteLayout` value.
     #[serde(rename = "oneNoteLayout")]
     pub one_note_layout: bool,
+    #[serde(rename = "showNotebookNavigation")]
+    pub show_notebook_navigation: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -433,10 +459,23 @@ pub struct Settings {
     /// colors.
     #[serde(rename = "customColors", deserialize_with = "custom_colors")]
     pub custom_colors: Vec<i64>,
-    /// Own pen colors of the Goodnotes tool row, apart from the palette (right of it, after a line; user wish
-    /// 2026-12-01). Signed ARGB like `customColors`. See [`crate::palette::add_extra_color`].
+    /// Former own pen colors of the Goodnotes tool row, apart from the palette (2026-12-01 to 2026-12-10). Only read:
+    /// [`Settings::migrate_extra_colors`] moves them into a custom palette and empties the list. Signed ARGB.
     #[serde(rename = "extraColors")]
     pub extra_colors: Vec<i64>,
+    /// Palette of the marker (user wish 2026-12-10: other colors for markers than for pens), numbered like
+    /// `palette_index`. `None` = the pens' palette. Extra field of the shared UI. See [`crate::palette`].
+    #[serde(rename = "markerPalette", skip_serializing_if = "Option::is_none")]
+    pub marker_palette_index: Option<i32>,
+    /// Palette of the folder colors (user wish 2026-12-10), numbered like `palette_index`. `None` = the built-in
+    /// folder colors. Only the display changes, the stored folder colors stay. See [`crate::folders::base_rgb`].
+    #[serde(rename = "folderPalette", skip_serializing_if = "Option::is_none")]
+    pub folder_palette_index: Option<i32>,
+    /// "Verschiedene Paletten": marker and folders use their own palettes. Off: the marker uses the pens' palette and
+    /// folders the built-in colors; the choices stay stored for the next time. `None` (never switched) = on if the
+    /// marker already has its own palette. See [`Settings::separate_palettes`].
+    #[serde(rename = "separatePalettes", skip_serializing_if = "Option::is_none")]
+    pub separate_palettes_on: Option<bool>,
     /// All custom palettes with names (extra field of the shared UI). Empty = only `custom_colors` as "Eigene".
     /// Selection via `palette_index` = `palette::CUSTOM_INDEX` + number. See [`crate::palette`].
     #[serde(rename = "customPalettes", skip_serializing_if = "Vec::is_empty")]
@@ -480,7 +519,9 @@ impl Default for Settings {
             hover_marker: true,
             hover_dot: true,
             hover_opacity: 100,
+            hold_animation: true,
             show_icon_labels: false,
+            ribbon_draw_tools: DEFAULT_RIBBON_DRAW_TOOLS,
             ink_style: "subtle".into(),
             ink_end_dot: true,
             double_tip_toggle: true,
@@ -524,6 +565,10 @@ impl Default for Settings {
             snap_radius: 16.0,
             snap_grid: 0.0,
             snap_line_grid: true,
+            snap_angle: true,
+            snap_objects: true,
+            snap_resize: true,
+            snap_guides: 0,
             hold_delay: crate::shape_hold::DEFAULT_HOLD_MS,
             pen_wheel: false,
             pen_wheel_delay: 800,
@@ -546,6 +591,7 @@ impl Default for Settings {
             dark_mode: 0,
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
+            show_notebook_navigation: false,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),
@@ -606,6 +652,9 @@ impl Default for Settings {
             presets2: String::new(),
             custom_colors: vec![],
             extra_colors: vec![],
+            marker_palette_index: None,
+            folder_palette_index: None,
+            separate_palettes_on: None,
             custom_palettes: vec![],
             pen_bindings: None,
             pen_double_click_ms: crate::pen_shortcuts::DOUBLE_CLICK_MS as u32,

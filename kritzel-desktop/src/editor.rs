@@ -153,6 +153,7 @@ mod task_picker;
 mod zoom;
 pub(crate) use math::math_demo;
 pub use ribbon::Ribbon;
+pub(crate) use ribbon::draw_toolbar_settings;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
 #[path = "editor_print_frames.rs"]
@@ -215,6 +216,8 @@ pub(crate) fn header_tool_icon(key: &str) -> &'static str {
 const PALETTE: [u32; 9] = kritzel_core::palette::STANDARD;
 /// Margin above a page fitted to the width (as in the app); none in the full view.
 const PAGE_TOP_MARGIN: f32 = 16.0;
+/// egui memory key of the desktop stylus hover position (`PenInput::hover_pos`), set once per frame.
+const STYLUS_HOVER_ID: &str = "kritzel_stylus_hover";
 /// Page bar: hold still this long, then the finger or mouse drags the page (like an Android long press).
 const STRIP_HOLD_S: f64 = 0.4;
 /// Reorder a favorite: hold still this long, then drag; before that, dragging scrolls the list.
@@ -321,20 +324,32 @@ pub enum EdAction {
     StylusOnly(bool),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
     ShapeRecognition(bool),
+    /// Setting "Kritzeln zum Radieren" (scribble to erase) from the modes or the ribbon.
+    ScribbleErase(bool),
     /// Setting "Mathe-Modus" (math mode) from the ribbon.
     MathMode(bool),
     /// Setting "Schaltplan-Modus" (schematic mode) from the modes or the ribbon.
     SchematicMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
     Snap(bool),
-    /// "Raster auf Linien" (line ends on other lines keep to the grid) from the modes or the ribbon.
-    LineGrid(bool),
+    /// Part of the magnet: "Winkel (45°)" from the modes or the ribbon.
+    SnapAngle(bool),
+    /// Part of the magnet: "Objekte" (points, edges, guide lines) from the modes or the ribbon.
+    SnapObjects(bool),
+    /// "Beim Vergrössern einrasten": resizing with the handles snaps to the grid.
+    SnapResize(bool),
+    /// Guide lines when moving a selection: 0 all, 1 only centers, 2 none.
+    Guides(u8),
+    /// Grid from the modes or the ribbon: 0 = off, `snap::GRID_LIKE_PAPER` or a step in page points.
+    Grid(f64),
     /// Import (`true`) or export the pen looks of the active set via the file dialog.
     PenLooks(bool),
     /// Classic header bar: new list of tools that only appear in the expanded part (`toolbarMore`).
     ToolbarMore(Vec<String>),
     /// Export the notebook as PDF (the app chooses the location).
     ExportPdf,
+    /// "Exportieren als …" (export as): another app's format (`export_as_dialog`).
+    ExportAs,
     /// Setting "Kommentare anzeigen" (show comments) from the ⋮ menu (view).
     ShowComments(bool),
     /// "Aufgabe einfügen" (insert task): the app passes along the library's PDF notebooks and the last used task sheet.
@@ -407,8 +422,11 @@ pub struct Editor {
     pub hover_dot: bool,
     /// Opacity of the hovering pen indicator in percent (15–100, setting `hoverOpacity`).
     pub hover_opacity: u8,
+    /// Progress ring at the pen tip while holding (setting `holdAnimation`).
+    pub hold_animation: bool,
     /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
     pub show_icon_labels: bool,
+    pub ribbon_draw_tools: u16,
     pub triple_tip: bool,
     pub tap_action: String,
     /// Clip mode stays on until it is triggered again (setting `clipStays`).
@@ -432,9 +450,15 @@ pub struct Editor {
     palette_choices: Vec<(i32, String, Vec<u32>)>,
     /// Custom palettes from which `palette_choices` derives (to detect changes in the settings).
     palette_source: Vec<kritzel_core::palette::CustomPalette>,
+    /// Palette of the marker (setting `markerPalette`, user wish 2026-12-10): its own number or `None` for the pens'
+    /// palette; `hl_palette` holds its colors (the pens' when it follows them).
+    hl_palette_index: Option<i32>,
+    hl_palette: Vec<u32>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
-    pending_custom_color: Option<u32>,
+    pending_hl_palette: Option<Option<i32>>,
+    /// Mixed color and whether it was mixed for the marker (then into the marker's palette).
+    pending_custom_color: Option<(u32, bool)>,
     /// Pen menu (classic): palette choice open, color picker open, area of these submenus in the last frame.
     pen_palette_menu: bool,
     pen_mixer: Option<crate::color_picker::ColorPicker>,
@@ -573,6 +597,13 @@ pub struct Editor {
     pub snap_radius: f64,
     pub snap_grid: f64,
     pub snap_line_grid: bool,
+    /// Parts of the magnet (settings `snapAngle`, `snapObjects`); both only count while `snap_enabled`.
+    pub snap_angle: bool,
+    pub snap_objects: bool,
+    /// Resizing with the selection handles snaps to the grid (settings `snapResize`); counts while `snap_enabled`.
+    pub snap_resize: bool,
+    /// Guide lines when moving a selection (settings `snapGuides`): 0 all, 1 only centers, 2 none.
+    pub snap_guides: u8,
     math: math::MathState,
     zoom: f32,
     offset: Vec2,
@@ -638,12 +669,6 @@ pub struct Editor {
     row_menu: Option<tool_row::RowMenu>,
     row_menu_anchor: Pos2,
     row_menu_rect: Option<Rect>,
-    row_mixer: Option<crate::color_picker::ColorPicker>,
-    /// The mixer changes this own color (`None`: adds a new one with "+").
-    row_color_edit: Option<usize>,
-    /// Own pen colors beside the palette (setting `extraColors`); `extra_colors_changed` writes them back.
-    pub(super) extra_colors: Vec<u32>,
-    extra_colors_changed: bool,
     tool_row_rect: Option<Rect>,
     /// Right edge of the side columns (favorites, page bar): the tool row stays right of it.
     row_left: f32,
@@ -698,6 +723,7 @@ pub struct Editor {
     pub(super) inset_left: f32,
     inset_seen: bool,
     show_pages: bool,
+    pub(super) navigation_pages: bool,
     /// Page bar: scroll position of the previews and the running press (scroll, reorder or tap).
     strip_scroll: f32,
     strip_press: Option<StripPress>,
@@ -744,6 +770,11 @@ pub struct Editor {
     export_confirmed: bool,
     /// Hovering pen (screen point) while it is over the screen (Android); pasted content lands here.
     pen_hover: Option<Pos2>,
+    /// Where the hover marker (ring and tool icon) is drawn this frame: `pen_hover` on Android, the hovering
+    /// stylus on the desktop. Kept apart from `pen_hover` so desktop hover changes neither palm rejection nor pasting.
+    hover_tip: Option<Pos2>,
+    /// The hover ring under the pen tip was drawn this frame; the stylus cursor dot then stays away.
+    hover_ring_shown: bool,
     pub finger_undo: bool,
     pub finger_clipboard: bool,
     finger_track: Option<FingerTrack>,
@@ -826,6 +857,10 @@ pub struct Editor {
     /// Marks of the notebook search (page, bounds in page coordinates, chosen); see `paint_search_marks`.
     search_marks: Vec<(String, kritzel_core::geom::Bounds, bool)>,
     block_gallery: Option<blocks_ui::BlockGallery>,
+    /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
+    size_dialog: Option<sel_bar::SizeDialog>,
+    /// Choice "Deckend" of the fill menu (`None` = follow the selection).
+    fill_solid: Option<bool>,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
     ruler_drag: Option<(bool, f64, f64)>,
@@ -1013,7 +1048,9 @@ impl Editor {
             hover_marker: true,
             hover_dot: true,
             hover_opacity: 100,
+            hold_animation: true,
             show_icon_labels: false,
+            ribbon_draw_tools: kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS,
             triple_tip: true,
             tap_action: "ERASER".into(),
             clip_stays: true,
@@ -1030,7 +1067,10 @@ impl Editor {
                 &kritzel_core::settings::Settings::default(),
             ),
             palette_source: Vec::new(),
+            hl_palette_index: None,
+            hl_palette: PALETTE.to_vec(),
             pending_palette: None,
+            pending_hl_palette: None,
             pending_custom_color: None,
             pen_palette_menu: false,
             pen_mixer: None,
@@ -1112,6 +1152,10 @@ impl Editor {
             snap_radius: 16.0,
             snap_grid: 0.0,
             snap_line_grid: true,
+            snap_angle: true,
+            snap_objects: true,
+            snap_resize: true,
+            snap_guides: 0,
             math: Default::default(),
             zoom: 1.0,
             offset: Vec2::ZERO,
@@ -1158,10 +1202,6 @@ impl Editor {
             row_menu: None,
             row_menu_anchor: Pos2::ZERO,
             row_menu_rect: None,
-            row_mixer: None,
-            row_color_edit: None,
-            extra_colors: Vec::new(),
-            extra_colors_changed: false,
             tool_row_rect: None,
             row_left: 0.0,
             row_fold: 0,
@@ -1198,6 +1238,7 @@ impl Editor {
             inset_left: 0.0,
             inset_seen: false,
             show_pages: true,
+            navigation_pages: false,
             strip_scroll: 0.0,
             strip_press: None,
             strip_tracker: Default::default(),
@@ -1223,6 +1264,8 @@ impl Editor {
             frame_edit: None,
             export_confirmed: false,
             pen_hover: None,
+            hover_tip: None,
+            hover_ring_shown: false,
             finger_undo: true,
             finger_clipboard: false,
             finger_track: None,
@@ -1267,6 +1310,8 @@ impl Editor {
             search_window: None,
             search_marks: Vec::new(),
             block_gallery: None,
+            size_dialog: None,
+            fill_solid: None,
             ruler: None,
             ruler_edge: None,
             ruler_drag: None,
@@ -1403,6 +1448,19 @@ impl Editor {
                 }))
                 && !self.float_rects.iter().any(|r| r.contains(pos));
         if over_canvas && (tip_eraser || self.shortcut_eraser || self.tool == Tool::Eraser) {
+            return None;
+        }
+        // Over the sheet the dot belongs to the "ink dot under the pen" setting (`hoverDot`): switched off it is
+        // not drawn, and where the hover ring already marks the tip a second dot would only cover it.
+        if over_canvas
+            && (!self.hover_dot
+                || self.hover_ring_shown
+                || self
+                    .split
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.hover_ring_shown))
+        {
             return None;
         }
         Some(if over_canvas {
@@ -1609,6 +1667,36 @@ impl Editor {
             .inspect_err(|_| self.dirty = true)
     }
 
+    pub(super) fn navigation_visible(&self) -> bool {
+        self.presentation.is_none()
+    }
+
+    pub(super) fn open_navigation_page(&mut self, index: usize) {
+        self.split.active = false;
+        self.go_aligned(index, scroll::Align::Top);
+    }
+
+    pub(super) fn add_navigation_page(&mut self) -> Option<usize> {
+        self.split.active = false;
+        let like = self.page_ref().clone();
+        self.insert_page(self.after_row(), &like, like.endless == Some(true))
+    }
+
+    pub(super) fn rename_navigation_page(&mut self, id: &str, title: &str) {
+        if let Some(page) = self.file.meta.pages.iter().position(|page| page.id == id)
+            && self.file.meta.pages[page].title().unwrap_or_default() != title.trim()
+        {
+            self.record_pages(&[]);
+            self.file.meta.pages[page].set_title(title);
+            self.dirty = true;
+        }
+    }
+
+    pub(super) fn request_navigation_delete(&mut self, index: usize) {
+        self.open_navigation_page(index);
+        self.delete_page_prompt = true;
+    }
+
     fn go(&mut self, i: usize) {
         self.finish_pending_dot();
         self.cancel_object_touch();
@@ -1663,7 +1751,11 @@ impl Editor {
 
     /// New paper page at `index` modeled on `like` (format, template, spacing, paper color), with undo.
     pub(super) fn insert_page_like(&mut self, index: usize, like: &PageRef) -> Option<usize> {
-        if !self.can_add_paper_pages() {
+        self.insert_page(index, like, false)
+    }
+
+    fn insert_page(&mut self, index: usize, like: &PageRef, canvas: bool) -> Option<usize> {
+        if !canvas && !self.can_add_paper_pages() {
             return None;
         }
         self.finish_pending_dot();
@@ -1676,7 +1768,12 @@ impl Editor {
         self.next_id += 1;
         let id = format!("p{}-{}", now_ms(), self.next_id);
         self.record_pages(&[]);
-        match self.file.insert_blank_page(index, &id, like) {
+        let inserted = if canvas {
+            self.file.insert_canvas_page(index, &id, like)
+        } else {
+            self.file.insert_blank_page(index, &id, like)
+        };
+        match inserted {
             Ok(at) => {
                 self.dirty = true;
                 self.go_aligned(at, scroll::Align::Top);
@@ -1700,6 +1797,10 @@ impl Editor {
         pen: &PenFrame,
         peninput: &PenInput,
     ) -> Option<EdAction> {
+        // Desktop stylus hover for the hover marker of every pane (split view included); Android uses `pen_hover`.
+        let stylus_hover = peninput.hover_pos();
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique(STYLUS_HOVER_ID), stylus_hover));
         let act = self.editor_ui(ui, th, icons, pen, peninput.eraser || self.shortcut_eraser);
         self.route_export(act)
     }
@@ -1720,10 +1821,18 @@ impl Editor {
             || self.media.menu
             || self.endless_menu_open
             || self.media.has_dialog()
+            || self
+                .block_gallery
+                .as_ref()
+                .is_some_and(blocks_ui::BlockGallery::has_dialog)
+            || self.size_dialog.is_some()
             || self.alignment.is_some()
             || self.comment.is_some()
             || self.split.editor.as_ref().is_some_and(|right| {
-                right.alignment.is_some() || right.comment.is_some() || right.media.has_dialog()
+                right.alignment.is_some()
+                    || right.comment.is_some()
+                    || right.media.has_dialog()
+                    || right.size_dialog.is_some()
             })
             || self.link_prompt.is_some()
             || self.delete_page_prompt
@@ -1777,7 +1886,11 @@ impl Editor {
         let classic = !self.one_note_layout && !present;
         let floating = classic && !self.is_endless_page();
         // OneNote view: sheet flush below the ribbon, unless the page bar is open.
-        let strip_open = self.show_pages && !self.is_endless_page() && !present && !full_view;
+        let strip_open = self.show_pages
+            && !self.navigation_pages
+            && !self.is_endless_page()
+            && !present
+            && !full_view;
         let full_bar = full_view.then(|| self.full_view_rect(ui, full));
         let mut x = below.left()
             + if present || (self.one_note_layout && !strip_open) {
@@ -2028,7 +2141,7 @@ impl Editor {
         self.clear_page_dialog(ui, th);
         // Classic view: the ribbon and the full view bar show this window themselves.
         if !self.one_note_layout && !self.full_view {
-            self.classic_pen_props(ui, th);
+            self.classic_pen_props(ui, th, icons);
         }
         if let Some(action) = self.media_dialogs(ui, th) {
             act = Some(action);
@@ -2061,6 +2174,7 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
+        self.size_dialog_ui(ui);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }
@@ -2068,7 +2182,7 @@ impl Editor {
         if self.export_pages.is_some() && act.is_none() {
             act = Some(EdAction::ExportPdf);
         }
-        if std::mem::take(&mut self.strip_repaint) && self.show_pages && !self.is_endless_page() {
+        if std::mem::take(&mut self.strip_repaint) && strip_open {
             // Canvas input runs after the sidebar. Give its previews one pass
             // after a completed edit, including on an otherwise idle display.
             ui.ctx()
@@ -2572,7 +2686,11 @@ impl Editor {
                 egui::Popup::menu(&response).app_menu().show(|ui| {
                     ui.set_width(pointer::menu_width(
                         ui,
-                        [("Als PDF exportieren …", ""), ("Seite als Bild teilen", "")],
+                        [
+                            ("Als PDF exportieren …", ""),
+                            ("Exportieren als …", ""),
+                            ("Seite als Bild teilen", ""),
+                        ],
                     ));
                     if pointer::menu_row(
                         ui,
@@ -2586,6 +2704,16 @@ impl Editor {
                     .clicked()
                     {
                         act = Some(EdAction::ExportPdf);
+                        ui.close();
+                    }
+                    // Other apps' formats (`export_as_dialog`, core `interchange`), e.g. Xournal++.
+                    if pointer::menu_row(ui, icons, th, "mi_SaveAlt", "Exportieren als …", "", true)
+                        .on_hover_text(crate::i18n::t(
+                            "Im Format einer anderen App speichern, z. B. Xournal++ oder Excalidraw",
+                        ))
+                        .clicked()
+                    {
+                        act = Some(EdAction::ExportAs);
                         ui.close();
                     }
                     if pointer::menu_row(
@@ -3534,7 +3662,7 @@ impl Editor {
     }
 
     /// Hovering pen (user request, 2026-11-11): small, semi-transparent icon of the tool next to the
-    /// pen tip, only while the pen hovers (on the tablet; on the PC the mouse pointer shows the position).
+    /// pen tip, only while the pen hovers (tablet and PC stylus; a mouse keeps its own pointer).
     pub(super) fn paint_hover_marker(
         &mut self,
         ui: &Ui,
@@ -3542,8 +3670,9 @@ impl Editor {
         _th: &Theme,
         pen_eraser: bool,
     ) {
+        self.hover_ring_shown = false;
         let Some(pos) = self
-            .pen_hover
+            .hover_tip
             .filter(|_| self.hover_marker || self.hover_dot)
         else {
             return;
@@ -3609,6 +3738,7 @@ impl Editor {
                 Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
             );
             painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
+            self.hover_ring_shown = true;
         }
         if !self.hover_marker {
             return;
@@ -4469,10 +4599,15 @@ impl Editor {
                     );
                     ui.selectable_value(&mut self.eraser_pixel, true, crate::i18n::t("Pixel"));
                 });
-                ui.add(
-                    egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
-                        .text(crate::i18n::t("Grösse")),
-                );
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
+                            .text(crate::i18n::t("Grösse")),
+                    )
+                    .changed()
+                {
+                    self.remember_eraser_size();
+                }
             });
             self.width_menu = open;
             return;
@@ -4484,7 +4619,9 @@ impl Editor {
         // Layout like Android `StackedOptions`: palette and colors, below them −, step slider, +, number.
         // After the colors, "+" for a custom color (color picker with hex value), like the legacy Android app.
         let pitch = 40.0;
-        let colors = (self.palette.len() + 1) as f32;
+        // Pens and marker each have their palette (the marker can have its own, user wish 2026-12-10).
+        let palette = self.tool_palette(self.hl()).to_vec();
+        let colors = (palette.len() + 1) as f32;
         let r = Rect::from_min_size(
             self.width_anchor + vec2(0.0, 8.0),
             vec2(
@@ -4518,8 +4655,7 @@ impl Editor {
             self.pen_palette_menu = !self.pen_palette_menu;
             self.pen_mixer = None;
         }
-        for index in 0..self.palette.len() {
-            let c = self.palette[index];
+        for (index, &c) in palette.iter().enumerate() {
             let ctr = pos2(r.left() + 12.0 + 44.0 + 20.0 + index as f32 * pitch, row1);
             let resp = ui.interact(
                 Rect::from_center_size(ctr, vec2(pitch - 2.0, 40.0)),
@@ -4541,7 +4677,7 @@ impl Editor {
             }
         }
         let plus_at = pos2(
-            r.left() + 12.0 + 44.0 + 20.0 + self.palette.len() as f32 * pitch,
+            r.left() + 12.0 + 44.0 + 20.0 + palette.len() as f32 * pitch,
             row1,
         );
         let plus = ui
@@ -4824,8 +4960,10 @@ impl Editor {
         let mut chosen = None;
         let mut add = None;
         let mut close = false;
+        let marker = self.hl();
         let choices = &self.palette_choices;
-        let current = self.palette_index;
+        let pens = &self.palette;
+        let current = self.tool_palette_index(marker);
         let mixer = &mut self.pen_mixer;
         let area = egui::Area::new(egui::Id::unique("pen_palette_sub"))
             .order(egui::Order::Foreground)
@@ -4868,25 +5006,42 @@ impl Editor {
                             });
                         } else {
                             ui.label(
-                                egui::RichText::new(crate::i18n::t("PALETTE"))
-                                    .font(font(10.5, W::Semi))
-                                    .color(th.muted),
+                                egui::RichText::new(crate::i18n::t(if marker {
+                                    "PALETTE FÜR MARKER"
+                                } else {
+                                    "PALETTE"
+                                }))
+                                .font(font(10.5, W::Semi))
+                                .color(th.muted),
                             );
                             ui.add_space(4.0);
                             egui::ScrollArea::vertical()
                                 .max_height(360.0)
                                 .show(ui, |ui| {
+                                    // The marker can also follow the pens' palette.
+                                    if marker
+                                        && crate::color_picker::palette_row(
+                                            ui,
+                                            th,
+                                            "Wie Stift",
+                                            pens,
+                                            current.is_none(),
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen = Some(None);
+                                    }
                                     for (index, name, colors) in choices {
                                         if crate::color_picker::palette_row(
                                             ui,
                                             th,
                                             name,
                                             colors,
-                                            *index == current,
+                                            current == Some(*index),
                                         )
                                         .clicked()
                                         {
-                                            chosen = Some(*index);
+                                            chosen = Some(Some(*index));
                                         }
                                     }
                                 });
@@ -4902,7 +5057,7 @@ impl Editor {
             });
         self.pen_sub_rect = Some(area.response.rect);
         if let Some(index) = chosen {
-            self.choose_palette(index);
+            self.choose_tool_palette(marker, index);
             self.pen_palette_menu = false;
         }
         if let Some(color) = add {
@@ -4994,9 +5149,6 @@ impl Editor {
     }
 
     fn delete_current_page(&mut self) -> Result<(), String> {
-        if !self.can_add_paper_pages() {
-            return Err("Im Endlosheft gibt es keine Seiten zum Löschen.".into());
-        }
         self.finish_pending_dot();
         self.finish_erase();
         self.finish_text();
@@ -5034,7 +5186,7 @@ impl Editor {
             .iter()
             .position(|p| p.id == id)
             .unwrap_or(0);
-        let next = match self.file.delete_paper_page(&id) {
+        let next = match self.file.delete_page(&id) {
             Ok(next) => next,
             Err(error) => {
                 self.page_undo.pop();
@@ -5155,6 +5307,14 @@ impl Editor {
                         && !self.float_rects.iter().any(|r| r.contains(*pos))
                 })
                 .map(|(pos, _)| pos)
+        });
+        self.hover_tip = self.pen_hover.or_else(|| {
+            ui.ctx()
+                .data(|d| d.get_temp::<Option<Pos2>>(egui::Id::unique(STYLUS_HOVER_ID)))
+                .flatten()
+                .filter(|pos| {
+                    rect.contains(*pos) && !self.float_rects.iter().any(|r| r.contains(*pos))
+                })
         });
         let stylus_active = Self::stylus_touch_active(ui, pen);
         if self.pen_hover.is_some() || stylus_active {

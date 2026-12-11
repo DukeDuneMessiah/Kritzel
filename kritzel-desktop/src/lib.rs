@@ -13,6 +13,7 @@ mod cursor_tip_linux;
 mod dialoge;
 mod drag_order;
 mod editor;
+mod export_as_dialog;
 mod export_dialog;
 mod folder_dialog;
 mod folder_mirror;
@@ -50,6 +51,7 @@ mod nextcloud_ablage;
 mod nextcloud_client_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod nextcloud_host;
+mod notebook_navigation;
 mod notebook_tabs;
 #[cfg(not(target_arch = "wasm32"))]
 mod onedrive_host;
@@ -370,6 +372,22 @@ struct App {
     editor: Option<Editor>,
     /// Open export dialog (pages, format, contents).
     export_dialog: Option<export_dialog::ExportDialog>,
+    /// "Exportieren als …" (export as, `export_as_dialog`): the open dialog, the choices made in this session (format,
+    /// what to do with content the format cannot hold), the pending save location and the job writing the files.
+    export_as: Option<export_as_dialog::ExportAsDialog>,
+    export_as_choice: (
+        Option<&'static str>,
+        std::collections::BTreeMap<
+            kritzel_core::interchange::Content,
+            kritzel_core::interchange::Handling,
+        >,
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    export_as_target: Option<(
+        std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
+        export_as_dialog::ExportAsRequest,
+    )>,
+    export_as_job: Option<std::sync::mpsc::Receiver<String>>,
     /// Chosen export settings, until the save location is settled.
     #[cfg(not(target_arch = "wasm32"))]
     export_request: Option<export_dialog::ExportRequest>,
@@ -390,6 +408,8 @@ struct App {
     pending_extract: Option<(PathBuf, Vec<String>)>,
     /// Running file picker for "PDF öffnen …" (open PDF) in the library.
     pdf_import: Option<host::FilesPicker>,
+    /// Importer chosen in "Andere Dateitypen importieren" for the running file picker (`FormatInfo::id`).
+    import_format: Option<&'static str>,
     /// Window currently has the system frame (`title_bar`); a change of the setting is passed to the window.
     frame_decorated: bool,
     /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
@@ -410,6 +430,7 @@ struct App {
     tab_group: String,
     /// Notebook `tab_group` was last aligned to.
     tab_synced: Option<PathBuf>,
+    navigation: notebook_navigation::Navigation,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
     /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
@@ -489,6 +510,7 @@ impl App {
             || self.export_dialog.is_some()
             || self.location_dialog_open()
             || self.lib.dialog_open()
+            || self.navigation.modal_open()
             || self.editor.as_ref().is_some_and(Editor::back_pending);
         if overlay {
             for pressed in [true, false] {
@@ -568,6 +590,13 @@ impl App {
             self.dirty_since = Some(Instant::now());
             self.toast(error);
         }
+    }
+
+    fn uses_notebook_navigation(&self) -> bool {
+        self.cfg.settings.one_note_layout
+            && self.cfg.settings.show_notebook_navigation
+            && self.full_view.is_none()
+            && self.editor.as_ref().is_some_and(Editor::navigation_visible)
     }
 
     /// Is a PDF output running or its save location being chosen?
@@ -651,6 +680,11 @@ impl App {
             export_request: None,
             #[cfg(not(target_arch = "wasm32"))]
             pdf_dialog: None,
+            export_as: None,
+            export_as_choice: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export_as_target: None,
+            export_as_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             pdf_export: None,
             notebook_tabs: Default::default(),
@@ -659,6 +693,7 @@ impl App {
             quick_leave: None,
             pending_extract: None,
             pdf_import: None,
+            import_format: None,
             frame_decorated,
             pdf_import_job: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -669,6 +704,7 @@ impl App {
             screen_clip: Default::default(),
             tab_group: String::new(),
             tab_synced: None,
+            navigation: Default::default(),
             tab_edit: None,
             tab_drag: None,
             icons: Default::default(),
@@ -1216,7 +1252,7 @@ impl App {
                 return;
             }
         };
-        let id = format!("{:x}", now_ms());
+        let id = self.fresh_notebook_id();
         let mut extra = serde_json::Map::new();
         extra.insert("version".into(), 1.into());
         if quick {
@@ -1613,6 +1649,8 @@ impl eframe::App for App {
                 let pdf = onedrive_host::PdfSync::from_settings(&self.cfg.settings);
                 self.onedrive.sync_now(&ctx, data, pdf);
             }
+            // Folder palette (setting `folderPalette`): only a comparison per frame, rebuilt on a change.
+            self.lib.sync_folder_palette(&self.cfg.settings);
             let state = self.onedrive.state();
             self.lib.set_cloud(state);
             self.lib.set_cloud_name(self.onedrive.provider_name());
@@ -1901,6 +1939,19 @@ impl eframe::App for App {
         if self.settings_open || self.location_dialog_open() {
             ui.disable();
         }
+        let navigation_was_modal = self.navigation.modal_open();
+        let mut navigation_body;
+        let ui = if self.uses_notebook_navigation() && self.navigation.is_expanded() {
+            navigation_body = self.notebook_navigation_ui(ui, &th);
+            &mut navigation_body
+        } else {
+            if let Some(ed) = &mut self.editor {
+                ed.navigation_pages = false;
+            }
+            self.navigation.dismiss_modal();
+            ui
+        };
+        let navigation_modal = navigation_was_modal || self.navigation.modal_open();
         let exporting = self.exporting();
         let mut full_view_request = None;
         if let Some(ed) = self.editor.as_mut() {
@@ -1919,6 +1970,7 @@ impl eframe::App for App {
             let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
             if goodnotes && !ed.goodnotes {
                 ed.apply_tool_bar();
+                ed.sync_eraser_from_bar();
             }
             ed.goodnotes = goodnotes;
             ed.selection_bar_top = self.cfg.settings.selection_bar_top && !goodnotes;
@@ -1966,6 +2018,10 @@ impl eframe::App for App {
             ed.snap_radius = self.cfg.settings.snap_radius;
             ed.snap_grid = self.cfg.settings.snap_grid;
             ed.snap_line_grid = self.cfg.settings.snap_line_grid;
+            ed.snap_angle = self.cfg.settings.snap_angle;
+            ed.snap_objects = self.cfg.settings.snap_objects;
+            ed.snap_resize = self.cfg.settings.snap_resize;
+            ed.snap_guides = self.cfg.settings.snap_guides;
             ed.hold_delay = self.cfg.settings.hold_delay;
             ed.pen_wheel = self.cfg.settings.pen_wheel;
             ed.pen_wheel_delay = self.cfg.settings.pen_wheel_delay;
@@ -1973,7 +2029,9 @@ impl eframe::App for App {
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;
             ed.hover_opacity = self.cfg.settings.hover_opacity;
+            ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
+            ed.ribbon_draw_tools = self.cfg.settings.ribbon_draw_tools;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -2009,11 +2067,12 @@ impl eframe::App for App {
             // Raw pen input bypasses egui: block it while a dialog is open, while another notebook is loading,
             // or while a mouse/touch press on the custom frame's resize edge is active.
             ed.input_blocked = self.settings_open
+                || navigation_modal
                 || self.opening.is_some()
                 || self.onenote_import.is_some()
                 || (resize_edge
                     && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_down()));
-            if !self.settings_open {
+            if !self.settings_open && !navigation_modal {
                 back = ed.shortcuts(&ctx);
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2175,6 +2234,13 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::ScribbleErase(on)) => {
+                    self.cfg.settings.scribble_erase = on;
+                    ed.scribble_erase = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
                 Some(EdAction::ToolbarMore(list)) => {
                     ed.toolbar_more.clone_from(&list);
                     self.cfg.settings.toolbar_more = list;
@@ -2208,36 +2274,47 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
-                Some(EdAction::LineGrid(on)) => {
-                    let s = &mut self.cfg.settings;
-                    s.snap_line_grid = on;
-                    // Switching it on has to show an effect: magnet on, and the paper's grid if none is chosen.
-                    if on {
-                        s.snap_enabled = true;
-                        if s.snap_grid == 0.0 {
-                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
-                        }
+                Some(EdAction::SnapAngle(on)) => {
+                    self.cfg.settings.snap_angle = on;
+                    ed.snap_angle = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
                     }
-                    ed.snap_line_grid = s.snap_line_grid;
-                    ed.snap_enabled = s.snap_enabled;
-                    ed.snap_grid = s.snap_grid;
+                }
+                Some(EdAction::SnapObjects(on)) => {
+                    self.cfg.settings.snap_objects = on;
+                    ed.snap_objects = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::SnapResize(on)) => {
+                    self.cfg.settings.snap_resize = on;
+                    ed.snap_resize = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::Guides(mode)) => {
+                    self.cfg.settings.snap_guides = mode;
+                    ed.snap_guides = mode;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::Grid(grid)) => {
+                    // Only the grid changes; the menu shows it greyed while the magnet is off.
+                    self.cfg.settings.snap_grid = grid;
+                    ed.snap_grid = grid;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
                 }
                 Some(EdAction::SchematicMode(on)) => {
-                    let s = &mut self.cfg.settings;
-                    s.schematic_mode = on;
-                    // Wires need the magnet, and a raster to run on.
-                    if on {
-                        s.snap_enabled = true;
-                        if s.snap_grid == 0.0 {
-                            s.snap_grid = kritzel_core::snap::GRID_LIKE_PAPER;
-                        }
-                    }
-                    ed.schematic_mode = s.schematic_mode;
-                    ed.snap_enabled = s.snap_enabled;
-                    ed.snap_grid = s.snap_grid;
+                    // The mode stands on its own: wires connect without the magnet and without a grid, and
+                    // switching it never rewrites other settings.
+                    self.cfg.settings.schematic_mode = on;
+                    ed.schematic_mode = on;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
@@ -2255,6 +2332,19 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::ExportAs) if self.export_as.is_none() => {
+                    let (format, handling) = &self.export_as_choice;
+                    self.export_as = export_as_dialog::ExportAsDialog::new(
+                        &ed.file,
+                        ed.current_page_index(),
+                        handling.clone(),
+                        *format,
+                    );
+                    if self.export_as.is_none() {
+                        msg = Some("Kein Exportformat verfügbar.".into());
+                    }
+                }
+                Some(EdAction::ExportAs) => {}
                 Some(EdAction::ExportPdf) if self.export_dialog.is_none() && !exporting => {
                     // From the page menu: those pages as "Bereich".
                     let chosen = ed.export_pages.take().unwrap_or_default();
@@ -2359,6 +2449,131 @@ impl eframe::App for App {
                 Some(export_dialog::Outcome::Cancel) => self.export_dialog = None,
                 None => {}
             }
+            // "Exportieren als …": remember the choices, then the save location (browser: download). The export
+            // itself runs in a background job, never in a frame.
+            let outcome = self
+                .export_as
+                .as_mut()
+                .and_then(|dialog| dialog.ui(&ctx, &th));
+            match outcome {
+                Some(export_as_dialog::Outcome::Export(mut request)) => {
+                    self.export_as = None;
+                    self.export_as_choice =
+                        (Some(request.format), request.options.handling.clone());
+                    request.options.glyphs = Some(kritzel_core::diagram::Glyphs::from_json(
+                        &self.cfg.settings.glyph_json,
+                    ));
+                    // PNG: drawn by the app's renderer after the save location is chosen (below).
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if request.format == export_as_dialog::PNG {
+                        self.export_as_target = Some((
+                            crate::host::pick_save_path(
+                                &ctx,
+                                "Exportieren als",
+                                format!("{}.png", request.name),
+                                ("PNG", &["png"]),
+                                ed.path.as_ref().and_then(|p| p.parent()).map(Into::into),
+                            ),
+                            request.clone(),
+                        ));
+                    }
+                    if let Some(exporter) = kritzel_core::interchange::exporter(request.format) {
+                        let info = exporter.info();
+                        let name = format!("{}.{}", request.name, info.extensions[0]);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.export_as_target = Some((
+                                crate::host::pick_save_path(
+                                    &ctx,
+                                    "Exportieren als",
+                                    name,
+                                    (info.name, info.extensions),
+                                    ed.path.as_ref().and_then(|p| p.parent()).map(Into::into),
+                                ),
+                                request,
+                            ));
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            msg = Some(match exporter.export(&ed.file, &request.options) {
+                                Ok(exported) => {
+                                    let mut text = crate::i18n::trs(format!(
+                                        "{} heruntergeladen: {name}",
+                                        info.name
+                                    ));
+                                    for part in &exported.files {
+                                        if let Err(e) =
+                                            web::download(&part.bytes, &part.name_for(&name))
+                                        {
+                                            text = format!("Download fehlgeschlagen: {e:?}");
+                                        }
+                                    }
+                                    with_notes(text, &exported.report.notes)
+                                }
+                                Err(error) => error,
+                            });
+                        }
+                    }
+                }
+                Some(export_as_dialog::Outcome::Cancel) => self.export_as = None,
+                None => {}
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((dialog, pending)) = &self.export_as_target
+                && pending.format == export_as_dialog::PNG
+                && let Ok(path) = dialog.try_recv()
+                && let Some((_, request)) = self.export_as_target.take()
+                && let Some(mut path) = path
+            {
+                // One picture per page, exactly as on screen (the PDF raster job in PNG mode).
+                if self.pdf_export.is_some() {
+                    msg = Some("Es läuft bereits ein Export.".into());
+                } else {
+                    if path.extension().is_none() {
+                        path.set_extension("png");
+                    }
+                    let options = kritzel_core::pdf_export::ExportOptions {
+                        vector: false,
+                        dpi: request.dpi,
+                        ..self.cfg.settings.pdf_export.clone()
+                    };
+                    let pages: Vec<usize> = if request.options.pages.is_empty() {
+                        (0..ed.file.meta.pages.len()).collect()
+                    } else {
+                        request.options.pages.clone()
+                    };
+                    let file = kritzel_core::pdf_export::prepare(&ed.file, &pages, &options);
+                    let mut job = pdf_export::PdfExport::new(
+                        path,
+                        ed.file.meta.title.clone(),
+                        file,
+                        &options,
+                        ed.cover_style(),
+                    );
+                    job.png = true;
+                    self.pdf_export = Some(job);
+                }
+            } else if let Some((dialog, _)) = &self.export_as_target
+                && let Ok(path) = dialog.try_recv()
+                && let Some((_, request)) = self.export_as_target.take()
+                && let Some(path) = path
+                && let Some(exporter) = kritzel_core::interchange::exporter(request.format)
+            {
+                let file = ed.file.clone();
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.export_as_job = Some(rx);
+                let repaint = ctx.clone();
+                crate::host::spawn_job(move || {
+                    let _ = tx.send(export_to_disk(exporter, &file, &request.options, path));
+                    repaint.request_repaint();
+                });
+            }
+            if let Some(job) = &self.export_as_job
+                && let Ok(text) = job.try_recv()
+            {
+                self.export_as_job = None;
+                msg = Some(text);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             {
                 if let Some(dialog) = &self.pdf_dialog
@@ -2454,6 +2669,11 @@ impl eframe::App for App {
                                             ui.spinner();
                                             ui.label(if job.clipboard {
                                                 crate::i18n::t("Bild wird erstellt …").to_string()
+                                            } else if job.png {
+                                                crate::i18n::trs(format!(
+                                                    "Bilder werden erstellt … Seite {} von {total}",
+                                                    (done + 1).min(total)
+                                                ))
                                             } else {
                                                 crate::i18n::trs(format!(
                                                     "PDF wird erstellt … Seite {} von {total}",
@@ -2470,8 +2690,13 @@ impl eframe::App for App {
                             }
                         }
                         pdf_export::Step::Done(result) => {
-                            let (open_after, share_after, note, clipboard) =
-                                (job.open_after, job.share_after, job.note, job.clipboard);
+                            let (open_after, share_after, note, clipboard, png) = (
+                                job.open_after,
+                                job.share_after,
+                                job.note,
+                                job.clipboard,
+                                job.png,
+                            );
                             self.pdf_export = None;
                             msg = Some(match result {
                                 Ok(_) if clipboard => {
@@ -2481,6 +2706,11 @@ impl eframe::App for App {
                                         "Seite als Bild in der Zwischenablage.".to_string()
                                     }
                                 }
+                                Ok(path) if png => format!(
+                                    "PNG gespeichert: {}{}",
+                                    path.file_name().unwrap_or_default().to_string_lossy(),
+                                    note.map(|n| format!(" ({n})")).unwrap_or_default()
+                                ),
                                 Ok(path) => {
                                     after_export(&ctx, &path, open_after, share_after);
                                     format!(
@@ -2723,7 +2953,12 @@ impl eframe::App for App {
             self.editor.as_ref()
         };
         let tip_eraser = self.pen.eraser;
+        // "Tintenpunkt unter dem Stift" off: no stylus dot anywhere, also over the settings and the bars.
+        let hover_dot = self.cfg.settings.hover_dot;
         self.pen.paint_cursor(&ctx, |pos| {
+            if !hover_dot {
+                return None;
+            }
             cursor_editor.map_or(Some(th.ink), |editor| {
                 editor.pen_cursor_color(pos, tip_eraser, th.ink)
             })
@@ -3273,6 +3508,75 @@ pub fn run_android(app: android_activity::AndroidApp) -> eframe::Result {
         log_crash(&error.to_string());
     }
     result
+}
+
+/// A notice followed by the exporter's notes (what was converted or left out), each translated.
+fn with_notes(text: String, notes: &[String]) -> String {
+    let mut text = text;
+    for note in notes {
+        text.push_str(if text.ends_with('.') { " " } else { ". " });
+        text.push_str(&translate_note(note));
+    }
+    text
+}
+
+/// An exporter's or importer's note. Notes like "Formen: als Striche" (kind: what happened) are translated part by
+/// part, so the catalog needs no line per combination.
+fn translate_note(note: &str) -> String {
+    let whole = crate::i18n::tx(note);
+    match note.split_once(": ") {
+        Some((kind, what)) if whole == note => {
+            format!("{}: {}", crate::i18n::tr(kind), crate::i18n::tr(what))
+        }
+        _ => whole,
+    }
+}
+
+/// "Exportieren als …": writes the chosen format to `path` and its companion files (e.g. the background PDF of a
+/// Xournal++ file) beside it. Runs in a background job. Returns the notice for the user.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_to_disk(
+    exporter: &dyn kritzel_core::interchange::Exporter,
+    file: &KritzelFile,
+    options: &kritzel_core::interchange::ExportOptions,
+    mut path: PathBuf,
+) -> String {
+    let info = exporter.info();
+    if path.extension().is_none() {
+        path.set_extension(info.extensions[0]);
+    }
+    let exported = match exporter.export(file, options) {
+        Ok(exported) => exported,
+        Err(error) => return error,
+    };
+    let mut notes = exported.report.notes.clone();
+    let main = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for part in &exported.files {
+        let name = part.name_for(&main);
+        let target = if part.suffix.is_empty() {
+            path.clone()
+        } else if cfg!(target_os = "android") {
+            // Tablet: the system's save dialog grants exactly one file; companions and further pages cannot go
+            // beside it.
+            notes.push(format!(
+                "Die Zusatzdatei „{name}“ konnte auf dem Tablet nicht mitgespeichert werden."
+            ));
+            continue;
+        } else {
+            path.with_file_name(name)
+        };
+        if let Err(error) = crate::host::write_linked(&target, &part.bytes) {
+            return error;
+        }
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    with_notes(
+        crate::i18n::trs(format!("{} gespeichert: {name}", info.name)),
+        &notes,
+    )
 }
 
 /// Vector PDF of the chosen pages and contents (core `pdf_export::prepare`, `pdf_overlay::export_vector_with`).

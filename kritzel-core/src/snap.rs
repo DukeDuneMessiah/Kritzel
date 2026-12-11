@@ -151,7 +151,7 @@ fn target_points(e: &Element) -> Option<Vec<f64>> {
 }
 
 /// Segments of an element to which lines can align and attach (lines, frames, straight strokes).
-fn element_segments(e: &Element) -> Vec<[f64; 4]> {
+pub(crate) fn element_segments(e: &Element) -> Vec<[f64; 4]> {
     match e {
         Element::Shape(s) => {
             if line(&s.k) {
@@ -189,7 +189,7 @@ fn element_segments(e: &Element) -> Vec<[f64; 4]> {
 }
 
 /// Distance of a point from a segment, position of the nearest point on it and parameter (0 = start, 1 = end).
-fn on_segment(px: f64, py: f64, s: &[f64; 4]) -> (f64, (f64, f64), f64) {
+pub(crate) fn on_segment(px: f64, py: f64, s: &[f64; 4]) -> (f64, (f64, f64), f64) {
     let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
     let l2 = dx * dx + dy * dy;
     let t = if l2 < 1e-9 {
@@ -210,6 +210,12 @@ fn polar(fx: f64, fy: f64, len: f64, angle: f64) -> (f64, f64) {
     )
 }
 pub fn lock(k: &str, c: &[f64], moving: usize) -> Result<Vec<f64>, String> {
+    lock_with(k, c, moving, true)
+}
+
+/// [`lock`], where `angles` says whether a nearly 0°/45°/90° line becomes exactly so (the ratio lock of squares and
+/// circles is not part of it).
+pub fn lock_with(k: &str, c: &[f64], moving: usize, angles: bool) -> Result<Vec<f64>, String> {
     anchors(k, c).ok_or("Ungültige Form-Kontrollpunkte.")?;
     let mut out = c.to_vec();
     if line(k) {
@@ -224,7 +230,7 @@ pub fn lock(k: &str, c: &[f64], moving: usize) -> Result<Vec<f64>, String> {
             out[moving * 2 + 1],
         );
         let len = (mx - fx).hypot(my - fy);
-        if len >= 6. {
+        if angles && len >= 6. {
             let angle = (my - fy).atan2(mx - fx);
             let step = std::f64::consts::FRAC_PI_4;
             let snapped = (angle / step + 0.5).floor() * step;
@@ -310,6 +316,30 @@ pub struct Scene {
     /// Gaps between the other objects in x and y direction (for equal spacing when moving).
     gaps_x: Vec<f64>,
     gaps_y: Vec<f64>,
+    /// Lines do not lock to 0°/45°/90° (setting "Winkel").
+    angles_off: bool,
+    /// Which alignment guide lines appear while moving a selection.
+    guides: Guides,
+}
+
+/// Alignment guide lines when moving a selection: edges and centers, only centers, or none (setting `snapGuides`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guides {
+    #[default]
+    All,
+    Centers,
+    Off,
+}
+
+impl Guides {
+    /// From the setting: 0 = all, 1 = only centers, 2 = off (anything else: all).
+    pub fn from_setting(value: u8) -> Self {
+        match value {
+            1 => Self::Centers,
+            2 => Self::Off,
+            _ => Self::All,
+        }
+    }
 }
 /// Points with which a group attaches: the pins of its components if it has any, otherwise all anchors.
 fn own_points<'a>(group: impl Iterator<Item = &'a Element> + Clone) -> (Vec<f64>, bool) {
@@ -374,13 +404,13 @@ fn gaps(boxes: &[crate::geom::Bounds], axis: usize) -> Vec<f64> {
 
 /// Smallest deviation between one of the `moving` values and a target value within `near`: (correction, target value).
 fn nearest_value(
-    moving: [f64; 3],
+    moving: impl AsRef<[f64]>,
     targets: impl Iterator<Item = f64>,
     near: f64,
 ) -> Option<(f64, f64)> {
     let mut best: Option<(f64, f64)> = None;
     for t in targets.filter(|t| t.is_finite()) {
-        for m in moving {
+        for m in moving.as_ref() {
             let d = t - m;
             if d.abs() <= near && best.is_none_or(|(b, _)| d.abs() < b.abs()) {
                 best = Some((d, t));
@@ -455,7 +485,39 @@ impl Scene {
             lines_to_grid: false,
             gaps_x: Vec::new(),
             gaps_y: Vec::new(),
+            angles_off: false,
+            guides: Guides::All,
         }
+    }
+
+    /// Which guide lines the alignment of a moved selection uses (all, only centers, none).
+    pub fn with_guides(mut self, guides: Guides) -> Self {
+        self.guides = guides;
+        self
+    }
+
+    /// Whether lines lock to 0°/45°/90° while they are drawn or adjusted (on by default).
+    pub fn with_angles(mut self, on: bool) -> Self {
+        self.angles_off = !on;
+        self
+    }
+
+    /// Chooses which targets count: with `objects` off the anchors, frames, sizes and gaps of other objects attract
+    /// nothing (no guide lines, no equal spacing); with `circuit` also off, connection points and line bodies are
+    /// gone too. Grid and angle lock are not touched.
+    pub fn with_targets(mut self, objects: bool, circuit: bool) -> Self {
+        if !objects {
+            self.sets.clear();
+            self.boxes.clear();
+            self.sizes.clear();
+            self.gaps_x.clear();
+            self.gaps_y.clear();
+            if !circuit {
+                self.pins.clear();
+                self.segments.clear();
+            }
+        }
+        self
     }
 
     /// Grid in page points (0 or less: off). Shapes, line ends and moved objects snap to it where
@@ -847,26 +909,55 @@ impl Scene {
         let near = if info.pins { -1. } else { radius * 0.6 };
         let b = info.bounds;
         let (cx, cy) = b.center();
+        let centers = self.guides == Guides::Centers;
         let x_targets = self
             .boxes
             .iter()
-            .flat_map(|o| [o.l, o.center().0, o.r])
+            .flat_map(|o| {
+                if centers {
+                    vec![o.center().0]
+                } else {
+                    vec![o.l, o.center().0, o.r]
+                }
+            })
             .chain(
                 self.sets
                     .iter()
+                    .filter(|_| !centers)
                     .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| p[0])),
             );
         let y_targets = self
             .boxes
             .iter()
-            .flat_map(|o| [o.t, o.center().1, o.b])
+            .flat_map(|o| {
+                if centers {
+                    vec![o.center().1]
+                } else {
+                    vec![o.t, o.center().1, o.b]
+                }
+            })
             .chain(
                 self.sets
                     .iter()
+                    .filter(|_| !centers)
                     .flat_map(|s| s.points.as_chunks::<2>().0.iter().map(|p| p[1])),
             );
-        let sx = nearest_value([b.l + dx, cx + dx, b.r + dx], x_targets, near);
-        let sy = nearest_value([b.t + dy, cy + dy, b.b + dy], y_targets, near);
+        // Guide lines: all edges and centers, only the centers (easy to hit), or none.
+        let (mine_x, mine_y) = if centers {
+            (vec![cx + dx], vec![cy + dy])
+        } else {
+            (
+                vec![b.l + dx, cx + dx, b.r + dx],
+                vec![b.t + dy, cy + dy, b.b + dy],
+            )
+        };
+        let off = self.guides == Guides::Off;
+        let sx = (!off)
+            .then(|| nearest_value(mine_x, x_targets, near))
+            .flatten();
+        let sy = (!off)
+            .then(|| nearest_value(mine_y, y_targets, near))
+            .flatten();
         // Where no edge snaps: the same gap as between other objects, otherwise the grid. On the grid lies the
         // leftmost (then topmost) connection point, so that wires stay on the lines; without connection points the
         // left/top edge of the frame (which includes half the stroke width).
@@ -1252,7 +1343,7 @@ impl Scene {
         if !radius.is_finite() || radius < 0. {
             return Err("Ungültiger Fangradius.".into());
         }
-        let mut out = lock(k, ctrl, moving)?;
+        let mut out = lock_with(k, ctrl, moving, !self.angles_off)?;
         let mut hint = SnapHint::default();
         let sets: Vec<_> = self
             .sets
@@ -1560,6 +1651,27 @@ mod tests {
     }
 
     #[test]
+    fn guide_lines_can_be_limited_to_the_centers_or_switched_off() {
+        let elements = [
+            image("m", 20., 20., 40., 40.),
+            image("o", 100., 100., 100., 60.),
+        ];
+        let scene = Scene::for_move(&elements, &["m".to_string()]);
+        let centers = scene.clone().with_guides(Guides::Centers);
+        let off = scene.with_guides(Guides::Off);
+        // Edge on edge (left edge 98 next to 100): only the "all" mode snaps, the other two leave it alone.
+        assert!(centers.snap_move((78., 40.), 16.).is_none());
+        assert!(off.snap_move((78., 40.), 16.).is_none());
+        // Center on center still snaps with "only centers" (x center 152 next to 150), not with "off".
+        let (delta, hint) = centers.snap_move((112., 300.), 16.).expect("Mitte");
+        assert_eq!(delta, (110., 300.));
+        assert_eq!(hint.guide_x, Some(150.));
+        assert!(off.snap_move((112., 300.), 16.).is_none());
+        assert_eq!(Guides::from_setting(1), Guides::Centers);
+        assert_eq!(Guides::from_setting(9), Guides::All);
+    }
+
+    #[test]
     fn moving_blocks_connect_their_anchor_points() {
         let elements = [
             shape("m", "RECT", &[20., 20., 60., 60.]),
@@ -1622,6 +1734,54 @@ mod tests {
                 .unwrap();
             assert_eq!(out[2], 10., "exakt senkrecht bei {angle}°");
         }
+    }
+
+    #[test]
+    fn the_angle_lock_can_be_switched_off_on_its_own() {
+        let others = [shape("a", "RECT", &[100., 100., 200., 160.])];
+        let drawn = [10., 100., 310., 100. + 300. * 1.3_f64.to_radians().tan()];
+        // Off: the slightly slanted line stays as drawn.
+        let (out, _) = Scene::new(&[])
+            .with_angles(false)
+            .refine_hint("LINE", &drawn, 16., None, 1, false)
+            .unwrap();
+        assert_eq!(out, drawn.to_vec());
+        // The objects still attract without the angle lock: the corner snaps to the rectangle's edge.
+        let (out, hint) = Scene::new(&others)
+            .with_angles(false)
+            .refine_hint("RECT", &[20., 20., 204., 60.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (200., 60.));
+        assert_eq!(hint.guide_x, Some(200.));
+    }
+
+    #[test]
+    fn the_objects_can_be_switched_off_while_angles_and_grid_stay() {
+        let others = [shape("a", "RECT", &[100., 100., 200., 160.])];
+        let scene = Scene::new(&others)
+            .with_grid(10.)
+            .with_targets(false, false);
+        // No guide line at x = 200: the corner goes onto the grid (210, 60) instead.
+        let (out, hint) = scene
+            .refine_hint("RECT", &[20., 20., 213., 64.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!((out[2], out[3]), (210., 60.));
+        assert_eq!(hint, SnapHint::default());
+        // The angle lock is a separate part and keeps working.
+        let (out, _) = scene
+            .refine_hint("LINE", &[10., 100., 310., 105.], 16., None, 1, false)
+            .unwrap();
+        assert_eq!(out[3], 100.);
+    }
+
+    #[test]
+    fn connections_survive_when_only_objects_are_off() {
+        let wire = shape("w", "LINE", &[0., 0., 100., 0.]);
+        let with = Scene::new(std::slice::from_ref(&wire)).with_targets(false, true);
+        let without = Scene::new(std::slice::from_ref(&wire)).with_targets(false, false);
+        // Line bodies are connection targets for wires in schematic mode, not for plain drawing.
+        assert!(with.connects(50., 4., 16.));
+        assert!(!without.connects(50., 4., 16.));
     }
 
     #[test]

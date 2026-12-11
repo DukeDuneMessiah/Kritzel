@@ -22,6 +22,7 @@ pub(crate) enum Mock {
     ThemeLight,
     ThemeDark,
     OneNote,
+    NotebookNavigation,
     Classic,
     Flip,
     Scroll,
@@ -189,6 +190,220 @@ fn tiles_sized<T: PartialEq + Clone>(
     changed
 }
 
+/// Small square picture of a switch tile (hovering pen card).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TilePic {
+    /// Semi-transparent tool icon next to the hovering pen tip.
+    ToolIcon,
+    /// Ring under the hovering pen tip in stroke width.
+    InkDot,
+    /// Progress ring filling at the resting pen tip.
+    HoldRing,
+}
+
+/// One switch shown as a tile: picture, short title and switch; the explanation appears on hover.
+pub(crate) struct SwitchTile<'a> {
+    pub value: &'a mut bool,
+    pub title: &'a str,
+    pub help: &'a str,
+    pub pic: TilePic,
+}
+
+/// Switches side by side as tiles with a small square picture (user wish 2026-12-11). A tap anywhere on a tile
+/// switches it (48 dp and more on the tablet). In a narrow window the tiles stack. `opacity` (0..1) shows the hover
+/// opacity setting in the pictures. `true` if a value changed.
+pub(crate) fn switch_tiles(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    tiles: &mut [SwitchTile<'_>],
+    opacity: f32,
+) -> bool {
+    let n = tiles.len().max(1);
+    let gap = 10.0;
+    let width = ui.available_width();
+    let columns = if width >= 150.0 * n as f32 + gap * (n - 1) as f32 {
+        n
+    } else {
+        1
+    };
+    let tile_w = (width - gap * (columns - 1) as f32) / columns as f32;
+    let pic = 72.0;
+    let pad = 10.0;
+    // Picture top left, switch top right, the title below across the tile (it may wrap to two lines).
+    let titles: Vec<_> = tiles
+        .iter()
+        .map(|tile| {
+            ui.painter().layout(
+                crate::i18n::tx(tile.title),
+                font(13.5, W::Medium),
+                th.ink,
+                tile_w - 2.0 * pad,
+            )
+        })
+        .collect();
+    let title_h = titles.iter().map(|g| g.size().y).fold(0.0, f32::max);
+    let tile_h = pad + pic + 8.0 + title_h + pad;
+    let mut changed = false;
+    let mut row_rect = Rect::NOTHING;
+    for (i, (tile, title)) in tiles.iter_mut().zip(titles).enumerate() {
+        let col = i % columns;
+        if col == 0 {
+            if i > 0 {
+                ui.add_space(gap);
+            }
+            row_rect = ui
+                .allocate_exact_size(vec2(width, tile_h), Sense::hover())
+                .0;
+        }
+        let r = Rect::from_min_size(
+            row_rect.min + vec2(col as f32 * (tile_w + gap), 0.0),
+            vec2(tile_w, tile_h),
+        );
+        let id = ui.scope_id().with(("switch_tile", i));
+        let response = ui
+            .interact(r, id, Sense::click())
+            .on_hover_text(crate::i18n::tx(tile.help))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let keyboard = response.has_focus()
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Space)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+            });
+        if response.clicked() || keyboard {
+            *tile.value = !*tile.value;
+            changed = true;
+        }
+        let on = *tile.value;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::CheckBox,
+                ui.is_enabled(),
+                on,
+                crate::i18n::tx(tile.title),
+            )
+        });
+        let p = ui.painter();
+        p.rect_filled(r, CornerRadius::same(10), th.surface2);
+        p.rect_stroke(
+            r,
+            CornerRadius::same(10),
+            if response.hovered() {
+                Stroke::new(1.5, th.line2)
+            } else {
+                Stroke::new(1.0, th.line)
+            },
+            StrokeKind::Inside,
+        );
+        let picture = Rect::from_min_size(r.min + vec2(pad, pad), vec2(pic, pic));
+        p.rect_filled(picture, CornerRadius::same(8), paper(th));
+        draw_tile_pic(
+            &p.with_clip_rect(picture.shrink(1.0)),
+            picture,
+            tile.pic,
+            on,
+            opacity,
+            th,
+        );
+        p.rect_stroke(
+            picture,
+            CornerRadius::same(8),
+            Stroke::new(1.0, th.line),
+            StrokeKind::Inside,
+        );
+        let switch_center = pos2(r.right() - pad - 21.0, picture.top() + 14.0);
+        p.galley(pos2(r.left() + pad, picture.bottom() + 8.0), title, th.ink);
+        crate::settings_ui::paint_toggle(ui, th, switch_center, id, on);
+    }
+    changed
+}
+
+/// Hovering pen as in the editor: a slim stylus from the bottom right, its tip at `tip`.
+fn hover_stylus(p: &Painter, tip: Pos2, th: &Theme) {
+    let dir = vec2(1.0, 1.15).normalized();
+    let normal = vec2(-dir.y, dir.x);
+    let body = th.muted.gamma_multiply(0.55);
+    let start = tip + dir * 9.0;
+    p.add(Shape::convex_polygon(
+        vec![tip, start + normal * 3.0, start - normal * 3.0],
+        body,
+        Stroke::NONE,
+    ));
+    p.line_segment([start, start + dir * 40.0], Stroke::new(6.0, body));
+}
+
+fn draw_tile_pic(p: &Painter, r: Rect, pic: TilePic, on: bool, opacity: f32, th: &Theme) {
+    let ink = ink(th);
+    // Off: the effect stays visible as a faint outline, so the picture still tells what the switch does.
+    let strength = if on { opacity.clamp(0.15, 1.0) } else { 0.18 };
+    match pic {
+        TilePic::ToolIcon => {
+            let tip = r.center() + vec2(-8.0, 4.0);
+            hover_stylus(p, tip + vec2(0.0, -2.0), th);
+            // Small pen icon up right of the tip, like `paint_hover_marker`.
+            let c = tip + vec2(15.0, -15.0);
+            let dir = vec2(1.0, -1.0).normalized();
+            let normal = vec2(-dir.y, dir.x);
+            let color = ink.gamma_multiply(0.75 * strength);
+            p.add(Shape::convex_polygon(
+                vec![
+                    c - dir * 9.0,
+                    c - dir * 5.0 + normal * 2.5,
+                    c - dir * 5.0 - normal * 2.5,
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            p.line_segment([c - dir * 5.0, c + dir * 8.0], Stroke::new(5.0, color));
+        }
+        TilePic::InkDot => {
+            let tip = r.center() + vec2(-6.0, 2.0);
+            hover_stylus(p, tip + vec2(0.0, -2.0), th);
+            let paper = paper(th);
+            p.circle_stroke(tip, 6.5, Stroke::new(2.0, paper.gamma_multiply(0.8)));
+            p.circle_stroke(
+                tip,
+                6.0,
+                Stroke::new(1.4, ink.gamma_multiply(0.9 * strength)),
+            );
+            p.circle_filled(tip, 1.2, ink.gamma_multiply(strength));
+        }
+        TilePic::HoldRing => {
+            let tip = r.center() + vec2(4.0, 4.0);
+            // A stroke that ends where the pen rests.
+            let stroke: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.0;
+                    pos2(
+                        r.left() + 8.0 + t * (tip.x - r.left() - 8.0),
+                        tip.y + (t * TAU * 0.75).sin() * 6.0 * (1.0 - t),
+                    )
+                })
+                .collect();
+            p.add(Shape::line(stroke, Stroke::new(2.0, ink)));
+            let color = Color32::from_rgb(255, 64, 129);
+            let alpha = if on { 1.0 } else { 0.25 };
+            p.circle_stroke(
+                tip,
+                11.0,
+                Stroke::new(1.0, color.gamma_multiply(0.25 * alpha)),
+            );
+            let progress = 0.7;
+            let steps = 18;
+            let arc: Vec<Pos2> = (0..=steps)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + TAU * progress * i as f32 / steps as f32;
+                    tip + vec2(a.cos(), a.sin()) * 11.0
+                })
+                .collect();
+            p.add(Shape::line(
+                arc,
+                Stroke::new(2.5, color.gamma_multiply(alpha)),
+            ));
+            hover_stylus(p, tip, th);
+        }
+    }
+}
+
 /// Mini window: header bar, ribbon and page in the colors of `t`.
 fn mini_window(p: &Painter, r: Rect, t: &Theme, one_note: bool) {
     p.rect_filled(r, CornerRadius::same(8), t.bg);
@@ -243,6 +458,74 @@ fn mini_window(p: &Painter, r: Rect, t: &Theme, one_note: bool) {
     }
 }
 
+fn mini_notebook_navigation(p: &Painter, r: Rect, th: &Theme) {
+    let split = r.left() + r.width() * 0.49;
+    let top = r.top() + r.height() * 0.14;
+    let editor = Rect::from_min_max(pos2(split, top), r.max);
+    mini_window(&p.with_clip_rect(editor), editor, th, false);
+    p.rect_filled(
+        Rect::from_min_max(r.min, pos2(r.right(), top)),
+        CornerRadius::same(3),
+        th.head,
+    );
+    let section_width = (split - r.left()) * 0.53;
+    let divider = r.left() + section_width;
+    let sections = Rect::from_min_max(pos2(r.left(), top), pos2(divider, r.bottom()));
+    let pages = Rect::from_min_max(pos2(divider, top), pos2(split, r.bottom()));
+    p.rect_filled(sections, 0.0, th.surface);
+    p.rect_filled(pages, 0.0, th.surface2);
+    p.line_segment(
+        [sections.right_top(), sections.right_bottom()],
+        Stroke::new(1.0, th.line2),
+    );
+    for (column, label) in [(sections, "Abschnitte"), (pages, "Seiten")] {
+        let header = column.left_top() + vec2(5.0, 9.0);
+        p.with_clip_rect(column.shrink(2.0)).text(
+            header,
+            Align2::LEFT_CENTER,
+            crate::i18n::t(label),
+            font(9.0, W::Semi),
+            th.ink,
+        );
+    }
+    let row_h = (sections.height() - 20.0) / 5.0;
+    for i in 0..5 {
+        let y = top + 20.0 + i as f32 * row_h;
+        let row = |column: Rect| {
+            Rect::from_min_size(
+                pos2(column.left() + 3.0, y),
+                vec2(column.width() - 6.0, row_h - 2.0),
+            )
+        };
+        let left = row(sections);
+        let right = row(pages);
+        for (rect, selected) in [(left, i == 2), (right, i == 1)] {
+            if selected {
+                p.rect_filled(rect, 3.0, th.accc);
+            }
+            let indent = if rect == left && i > 0 { 10.0 } else { 4.0 };
+            let x = rect.left() + indent;
+            let center = rect.center().y;
+            if rect == left {
+                let color = [th.muted, th.star, th.acc, th.add, th.err][i];
+                p.rect_filled(
+                    Rect::from_center_size(pos2(x, center), vec2(3.0, 7.0)),
+                    1.0,
+                    color,
+                );
+            }
+            let start = x + if rect == left { 5.0 } else { 0.0 };
+            let end = rect.right() - 4.0 - (i % 3) as f32 * 3.0;
+            if end > start {
+                p.line_segment(
+                    [pos2(start, center), pos2(end, center)],
+                    Stroke::new(2.0, if selected { th.acc } else { th.muted }),
+                );
+            }
+        }
+    }
+}
+
 fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
     let inner = r.shrink(10.0);
     match mock {
@@ -262,6 +545,7 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
             );
         }
         Mock::OneNote => mini_window(p, inner, th, true),
+        Mock::NotebookNavigation => mini_notebook_navigation(p, inner, th),
         Mock::Classic => {
             p.rect_filled(inner, CornerRadius::same(8), th.bg);
             let bar = Rect::from_min_size(inner.min, vec2(inner.width(), inner.height() * 0.16));
@@ -1567,6 +1851,135 @@ mod tests {
         }
     }
 
+    #[test]
+    fn switch_tiles_sit_side_by_side_and_a_tap_toggles() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let (mut a, mut b, mut c) = (true, true, false);
+        let run = |events: Vec<egui::Event>, a: &mut bool, b: &mut bool, c: &mut bool| {
+            let mut span = (0.0, 0.0);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640.0, 400.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let top = ui.cursor().top();
+                    switch_tiles(
+                        ui,
+                        &Theme::DARK,
+                        &mut [
+                            SwitchTile {
+                                value: a,
+                                title: "A",
+                                help: "a",
+                                pic: TilePic::ToolIcon,
+                            },
+                            SwitchTile {
+                                value: b,
+                                title: "B",
+                                help: "b",
+                                pic: TilePic::InkDot,
+                            },
+                            SwitchTile {
+                                value: c,
+                                title: "C",
+                                help: "c",
+                                pic: TilePic::HoldRing,
+                            },
+                        ],
+                        1.0,
+                    );
+                    span = (top, ui.cursor().top());
+                },
+            );
+            out.textures_delta.clear();
+            span
+        };
+        let (top, bottom) = run(vec![], &mut a, &mut b, &mut c);
+        assert!(
+            bottom - top < 140.0,
+            "one row of tiles, not three rows: {}",
+            bottom - top
+        );
+        // Tap on the third tile (right third of the width).
+        let at = pos2(560.0, top + 40.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(
+            vec![egui::Event::PointerMoved(at), press(true)],
+            &mut a,
+            &mut b,
+            &mut c,
+        );
+        run(vec![press(false)], &mut a, &mut b, &mut c);
+        assert!(a && b && c, "only the tapped switch changes");
+    }
+
+    /// The hovering pen tiles, light and dark:
+    /// `cargo test -p kritzel-desktop --lib switch_tiles_snapshot -- --ignored`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn switch_tiles_snapshot() {
+        use crate::qa_render;
+        for (name, th) in [
+            ("switch-tiles-light", Theme::LIGHT),
+            ("switch-tiles-dark", Theme::DARK),
+        ] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let (mut a, mut b, mut c) = (true, false, true);
+            let mut output = None;
+            for frame in 0..3 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(640.0, 160.0, frame), |ui| {
+                    ui.painter().rect_filled(ui.max_rect(), 0.0, th.surface);
+                    ui.add_space(16.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(600.0);
+                            switch_tiles(
+                                ui,
+                                &th,
+                                &mut [
+                                    SwitchTile {
+                                        value: &mut a,
+                                        title: "Werkzeugsymbol an der Stiftspitze",
+                                        help: "",
+                                        pic: TilePic::ToolIcon,
+                                    },
+                                    SwitchTile {
+                                        value: &mut b,
+                                        title: "Tintenpunkt unter dem Stift",
+                                        help: "",
+                                        pic: TilePic::InkDot,
+                                    },
+                                    SwitchTile {
+                                        value: &mut c,
+                                        title: "Halte-Animation",
+                                        help: "",
+                                        pic: TilePic::HoldRing,
+                                    },
+                                ],
+                                1.0,
+                            );
+                        });
+                    });
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), 640.0, 160.0, name);
+        }
+    }
+
     /// Frames of the Goodnotes-style animation (on: four steps, off: two):
     /// `cargo test -p kritzel-desktop --lib goodnotes_preview_snapshot -- --ignored`.
     #[test]
@@ -1645,6 +2058,7 @@ mod tests {
         let mut output = None;
         let mut value = 2;
         let mut layout = true;
+        let mut navigation = true;
         for frame in 0..4 {
             if let Some(out) = output.as_mut() {
                 qa_render::upload(out);
@@ -1670,6 +2084,16 @@ mod tests {
                             (true, "Ribbon-Ansicht", Mock::OneNote),
                             (false, "Klassisch", Mock::Classic),
                         ],
+                    );
+                    tiles_wide(
+                        ui,
+                        &Theme::DARK,
+                        &mut navigation,
+                        &[
+                            (false, "Heft-Tabs", Mock::OneNote),
+                            (true, "Abschnitte und Seiten", Mock::NotebookNavigation),
+                        ],
+                        126.0,
                     );
                     animated(ui, &Theme::DARK, Anim::DrawHold(true));
                     animated(ui, &Theme::DARK, Anim::Lasso(1));

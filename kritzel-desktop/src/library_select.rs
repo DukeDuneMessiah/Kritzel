@@ -311,6 +311,7 @@ impl Library {
     /// Dialogs for the selection bar actions.
     pub(super) fn sel_dialog_ui(&mut self, ctx: &egui::Context, th: &Theme) -> Option<Action> {
         let mut dialog = self.sel_dialog.take()?;
+        let palette = self.folder_palette.clone();
         let mut choice = None;
         let mut act = None;
         let folders = self.all_folders();
@@ -444,6 +445,7 @@ impl Library {
                     format!("{} Ordner", paths.len())
                 };
                 let base = (*color).max(0) as usize;
+                let palette = palette.as_deref();
                 material::dialog(ctx, th, id, 400.0, |ui| {
                     material::title(ui, th, "Ordnerfarbe");
                     ui.label(
@@ -453,9 +455,9 @@ impl Library {
                     );
                     ui.add_space(10.0);
                     let hint = if *color >= 0 {
-                        folders::BASE_NAMES[*color as usize]
+                        folders::base_name(*color as usize, palette)
                     } else {
-                        "wie Oberordner / Standardfarbe"
+                        "wie Oberordner / Standardfarbe".to_string()
                     };
                     ui.label(
                         egui::RichText::new(crate::i18n::trs(format!("Grundfarbe: {hint}")))
@@ -463,8 +465,9 @@ impl Library {
                             .color(th.muted),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        for (i, rgb) in folders::BASE_RGB.iter().enumerate() {
-                            if big_swatch(ui, *rgb, *color == i as i64, th) {
+                        for i in 0..folders::base_count(palette) {
+                            let rgb = folders::base_rgb(i, palette);
+                            if big_swatch(ui, rgb, *color == i as i64, th) {
                                 *color = i as i64;
                             }
                         }
@@ -482,7 +485,7 @@ impl Library {
                         for step in 0..folders::STEP_NAMES.len() {
                             if big_swatch(
                                 ui,
-                                folders::shade(base, step),
+                                folders::shade_in(base, step, palette),
                                 *accent == step as i64,
                                 th,
                             ) {
