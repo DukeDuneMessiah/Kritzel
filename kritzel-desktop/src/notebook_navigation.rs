@@ -560,7 +560,9 @@ mod tests {
         let mut draw = |app: &mut App, pass, events| {
             let mut raw = crate::qa_render::input(1200.0, 800.0, pass);
             raw.events = events;
-            ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame))
+            let mut output = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+            output
         };
         let _ = draw(&mut app, 0, vec![]);
         let out = draw(&mut app, 1, vec![]);

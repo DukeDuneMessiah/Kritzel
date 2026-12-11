@@ -157,7 +157,7 @@ pub(crate) fn draw_toolbar_settings(ui: &mut Ui, pinned: &mut u16) {
     } else {
         28.0
     };
-    ui.horizontal_wrapped(|ui| {
+    ui.collapsing(crate::i18n::t("Werkzeuge auswählen"), |ui| {
         for (bit, cmd) in draw_tools() {
             let mut visible = *pinned & bit != 0;
             let label = crate::i18n::t(cmd.info().label);
@@ -168,16 +168,16 @@ pub(crate) fn draw_toolbar_settings(ui: &mut Ui, pinned: &mut u16) {
                 *pinned ^= bit;
             }
         }
+        if ui
+            .add_sized(
+                [48.0, height],
+                egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen")),
+            )
+            .clicked()
+        {
+            *pinned = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
+        }
     });
-    if ui
-        .add_sized(
-            [48.0, height],
-            egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen")),
-        )
-        .clicked()
-    {
-        *pinned = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
-    }
 }
 
 pub(super) struct Info {
