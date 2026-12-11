@@ -118,10 +118,9 @@ impl Frame {
 }
 
 /// Cubic Bézier curve as a polyline (without the start point).
-fn cubic(out: &mut Vec<P>, p0: P, c1: P, c2: P, p3: P) {
-    const STEPS: usize = 16;
-    for i in 1..=STEPS {
-        let t = i as f64 / STEPS as f64;
+fn cubic(out: &mut Vec<P>, steps: usize, p0: P, c1: P, c2: P, p3: P) {
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
         let u = 1.0 - t;
         let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
         out.push([
@@ -134,9 +133,16 @@ fn cubic(out: &mut Vec<P>, p0: P, c1: P, c2: P, p3: P) {
 // ------------------------------------------------------------ Designs in the unit square (u to the right, v down)
 
 /// Opening round bracket, fills the square.
-fn paren_unit() -> Vec<P> {
+fn paren_unit(steps: usize) -> Vec<P> {
     let mut p = vec![[1.0, 0.0]];
-    cubic(&mut p, [1.0, 0.0], [-0.33, 0.22], [-0.33, 0.78], [1.0, 1.0]);
+    cubic(
+        &mut p,
+        steps,
+        [1.0, 0.0],
+        [-0.33, 0.22],
+        [-0.33, 0.78],
+        [1.0, 1.0],
+    );
     p
 }
 
@@ -145,34 +151,60 @@ fn bracket_unit() -> Vec<P> {
 }
 
 /// Opening curly bracket: arc, straight back, point in the middle.
-fn brace_unit() -> Vec<P> {
+fn brace_unit(steps: usize) -> Vec<P> {
     let mut p = vec![[1.0, 0.0]];
-    cubic(&mut p, [1.0, 0.0], [0.5, 0.0], [0.5, 0.06], [0.5, 0.2]);
+    cubic(
+        &mut p,
+        steps,
+        [1.0, 0.0],
+        [0.5, 0.0],
+        [0.5, 0.06],
+        [0.5, 0.2],
+    );
     p.push([0.5, 0.38]);
-    cubic(&mut p, [0.5, 0.38], [0.5, 0.46], [0.3, 0.5], [0.0, 0.5]);
-    cubic(&mut p, [0.0, 0.5], [0.3, 0.5], [0.5, 0.54], [0.5, 0.62]);
+    cubic(
+        &mut p,
+        steps,
+        [0.5, 0.38],
+        [0.5, 0.46],
+        [0.3, 0.5],
+        [0.0, 0.5],
+    );
+    cubic(
+        &mut p,
+        steps,
+        [0.0, 0.5],
+        [0.3, 0.5],
+        [0.5, 0.54],
+        [0.5, 0.62],
+    );
     p.push([0.5, 0.8]);
-    cubic(&mut p, [0.5, 0.8], [0.5, 0.94], [0.5, 1.0], [1.0, 1.0]);
+    cubic(
+        &mut p,
+        steps,
+        [0.5, 0.8],
+        [0.5, 0.94],
+        [0.5, 1.0],
+        [1.0, 1.0],
+    );
     p
 }
 
 /// Slanted integral: hook at the top right, hook at the bottom left.
-fn integral_unit() -> Vec<P> {
-    let mut p = vec![[0.92, 0.08]];
+fn integral_unit(steps: usize) -> Vec<P> {
+    let start = [0.88, 0.09];
+    let top = [0.57, 0.19];
+    let bottom = [0.43, 0.81];
+    let mut p = vec![start];
+    cubic(&mut p, steps, start, [0.84, -0.035], [0.61, 0.0], top);
+    cubic(&mut p, steps, top, [0.53, 0.38], [0.47, 0.62], bottom);
     cubic(
         &mut p,
-        [0.92, 0.08],
-        [0.9, -0.02],
-        [0.62, -0.03],
-        [0.56, 0.16],
-    );
-    p.push([0.44, 0.84]);
-    cubic(
-        &mut p,
-        [0.44, 0.84],
-        [0.38, 1.03],
-        [0.1, 1.02],
-        [0.08, 0.92],
+        steps,
+        bottom,
+        [0.39, 1.0],
+        [0.16, 1.035],
+        [0.12, 0.91],
     );
     p
 }
@@ -271,12 +303,13 @@ fn ribbon(strips: &mut Vec<(Vec<P>, Vec<P>)>, line: &[P], width: impl Fn(f64) ->
     ));
 }
 
-fn disc(out: &mut Vec<Vec<P>>, c: P, r: f64) {
+fn disc_at_scale(out: &mut Vec<Vec<P>>, c: P, r: f64, scale: f64) {
     if r > 0.0 {
+        let steps = ((TAU * (r * scale / 2.0).sqrt()).ceil() as usize).clamp(18, 256);
         out.push(
-            (0..18)
+            (0..steps)
                 .map(|i| {
-                    let a = TAU * i as f64 / 18.0;
+                    let a = TAU * i as f64 / steps as f64;
                     [c[0] + r * a.cos(), c[1] + r * a.sin()]
                 })
                 .collect(),
@@ -329,10 +362,18 @@ type Side = (f64, f64, bool);
 
 /// Center lines and fill of a math symbol. `pen`: stroke width of the shape.
 pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
+    glyph_at_scale(k, p, pen, 1.0)
+}
+
+/// Retessellate curved glyph contours for the output scale; straight edges stay exact.
+pub fn glyph_at_scale(k: &str, p: &[f64], pen: f64, scale: f64) -> Option<Glyph> {
     if !is_math(k) {
         return None;
     }
     let f = Frame::new(p)?;
+    let steps = ((f.w.max(f.h) * scale).sqrt() * 1.5).ceil() as usize;
+    let steps = steps.clamp(16, 256);
+    let disc = |out: &mut Vec<Vec<P>>, center, radius| disc_at_scale(out, center, radius, scale);
     let mut g = Glyph::default();
     let (thick, thin) = weights(f.h, pen, 0.075);
     match k {
@@ -366,23 +407,23 @@ pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
                 &mut g.fill,
                 &f,
                 &[
-                    &[[0.04, 0.0], [0.87, 0.0], [0.87, 0.045], [0.12, 0.045]],
-                    &[[0.03, 0.0], [0.2, 0.0], [0.625, 0.5], [0.57, 0.52]],
-                    &[[0.57, 0.5], [0.625, 0.5], [0.08, 0.96], [0.035, 0.96]],
-                    &[[0.0, 0.955], [0.9, 0.955], [0.9, 1.0], [0.0, 1.0]],
+                    &[[0.04, 0.02], [0.88, 0.02], [0.89, 0.09], [0.16, 0.09]],
+                    &[[0.04, 0.02], [0.21, 0.02], [0.64, 0.48], [0.54, 0.53]],
+                    &[[0.54, 0.48], [0.64, 0.48], [0.17, 0.92], [0.04, 0.97]],
+                    &[[0.11, 0.91], [0.9, 0.91], [0.91, 0.98], [0.04, 0.98]],
                 ],
             );
             strip(
                 &mut g.strips,
                 &f,
-                &[[0.87, 0.0], [0.915, 0.05], [0.94, 0.14], [0.955, 0.25]],
-                &[[0.87, 0.045], [0.895, 0.08], [0.915, 0.16], [0.935, 0.25]],
+                &[[0.86, 0.02], [0.93, 0.02], [0.95, 0.12], [0.96, 0.23]],
+                &[[0.86, 0.09], [0.88, 0.10], [0.91, 0.15], [0.945, 0.23]],
             );
             strip(
                 &mut g.strips,
                 &f,
-                &[[0.9, 1.0], [0.945, 0.94], [0.97, 0.85], [0.985, 0.74]],
-                &[[0.9, 0.955], [0.925, 0.915], [0.945, 0.84], [0.96, 0.74]],
+                &[[0.89, 0.98], [0.95, 0.98], [0.97, 0.88], [0.985, 0.76]],
+                &[[0.89, 0.91], [0.91, 0.9], [0.94, 0.85], [0.967, 0.76]],
             );
         }
         "PRODUCT" => {
@@ -399,17 +440,17 @@ pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
                 &mut g.fill,
                 &f,
                 &[
-                    &[[0.0, 0.0], [1.0, 0.0], [1.0, 0.055], [0.0, 0.055]],
-                    &[[0.13, 0.05], [0.25, 0.05], [0.25, 0.96], [0.13, 0.96]],
-                    &[[0.75, 0.05], [0.87, 0.05], [0.87, 0.96], [0.75, 0.96]],
-                    &[[0.03, 0.955], [0.35, 0.955], [0.35, 1.0], [0.03, 1.0]],
-                    &[[0.65, 0.955], [0.97, 0.955], [0.97, 1.0], [0.65, 1.0]],
+                    &[[0.02, 0.02], [0.98, 0.02], [0.98, 0.095], [0.02, 0.095]],
+                    &[[0.135, 0.085], [0.255, 0.085], [0.255, 0.92], [0.135, 0.92]],
+                    &[[0.745, 0.085], [0.865, 0.085], [0.865, 0.92], [0.745, 0.92]],
+                    &[[0.135, 0.89], [0.255, 0.89], [0.35, 0.98], [0.04, 0.98]],
+                    &[[0.745, 0.89], [0.865, 0.89], [0.96, 0.98], [0.65, 0.98]],
                 ],
             );
         }
         "INTEGRAL" | "OINT" => {
             let (thick, thin) = weights(f.h, pen, 0.06);
-            let line = f.map(&integral_unit());
+            let line = f.map(&integral_unit(steps));
             ribbon(&mut g.strips, &line, |t| {
                 thin + (thick - thin) * (PI * t).sin().powf(1.4)
             });
@@ -418,9 +459,10 @@ pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
             disc(&mut g.fill, *line.last()?, thick * 0.45);
             g.lines.push(line);
             if k == "OINT" {
-                let ring: Vec<P> = (0..=40)
+                let ring_steps = (steps * 2).max(40);
+                let ring: Vec<P> = (0..=ring_steps)
                     .map(|i| {
-                        let a = TAU * i as f64 / 40.0;
+                        let a = TAU * i as f64 / ring_steps as f64;
                         f.unit([0.5 + 0.3 * a.cos(), 0.5 + 0.13 * a.sin()])
                     })
                     .collect();
@@ -500,24 +542,32 @@ pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
         }
         _ => {
             let (shape, kind, sides): (Vec<P>, char, &[Side]) = match k {
-                "PARENS" => (paren_unit(), '(', &[(0.0, 0.14, false), (0.86, 1.0, true)]),
+                "PARENS" => (
+                    paren_unit(steps),
+                    '(',
+                    &[(0.0, 0.14, false), (0.86, 1.0, true)],
+                ),
                 "BRACKETS" => (
                     bracket_unit(),
                     '[',
                     &[(0.0, 0.12, false), (0.88, 1.0, true)],
                 ),
-                "BRACES" => (brace_unit(), '{', &[(0.0, 0.16, false), (0.84, 1.0, true)]),
+                "BRACES" => (
+                    brace_unit(steps),
+                    '{',
+                    &[(0.0, 0.16, false), (0.84, 1.0, true)],
+                ),
                 "ABS" => (
                     vec![[0.5, 0.0], [0.5, 1.0]],
                     '|',
                     &[(0.0, 0.1, false), (0.9, 1.0, false)],
                 ),
-                "PAREN_L" => (paren_unit(), '(', &[(0.0, 1.0, false)]),
-                "PAREN_R" => (paren_unit(), '(', &[(0.0, 1.0, true)]),
+                "PAREN_L" => (paren_unit(steps), '(', &[(0.0, 1.0, false)]),
+                "PAREN_R" => (paren_unit(steps), '(', &[(0.0, 1.0, true)]),
                 "BRACKET_L" => (bracket_unit(), '[', &[(0.0, 1.0, false)]),
                 "BRACKET_R" => (bracket_unit(), '[', &[(0.0, 1.0, true)]),
-                "BRACE_L" => (brace_unit(), '{', &[(0.0, 1.0, false)]),
-                _ => (brace_unit(), '{', &[(0.0, 1.0, true)]),
+                "BRACE_L" => (brace_unit(steps), '{', &[(0.0, 1.0, false)]),
+                _ => (brace_unit(steps), '{', &[(0.0, 1.0, true)]),
             };
             for &(x0, x1, mirrored) in sides {
                 let unit = if mirrored {
@@ -600,6 +650,16 @@ mod tests {
             2,
             "zwei Tropfen"
         );
+    }
+
+    #[test]
+    fn integral_subdivision_increases_with_zoom() {
+        let frame = [5., 5., 110., 5., 5., 300.];
+        let normal = glyph("INTEGRAL", &frame, 2.0).unwrap();
+        let enlarged = glyph_at_scale("INTEGRAL", &frame, 2.0, 64.0).unwrap();
+        assert!(enlarged.lines[0].len() > normal.lines[0].len());
+        assert_eq!(enlarged.lines[0].first(), normal.lines[0].first());
+        assert_eq!(enlarged.lines[0].last(), normal.lines[0].last());
     }
 
     #[test]

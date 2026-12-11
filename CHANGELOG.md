@@ -3,6 +3,20 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.4.1
+
+### New
+
+- **Windows setup** with the Kritzel icon, a Start menu shortcut for Windows Search, optional desktop shortcut, and
+  installation for the current user. The portable Windows executable is still available.
+- **Update notice** in the library on Windows, Linux and Android. Click to open the new release and its downloads.
+
+### Improved
+
+- **Shapes at high zoom:** sine waves and ellipses use finer outlines as you zoom or resize them. This also
+  works with existing sine shapes that have retained their original curve.
+- **Math shapes:** clearer sum and product signs, smoother integrals and curved brackets on screen and in PDF export.
+
 ## v0.4.0
 
 ### New

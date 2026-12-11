@@ -45,6 +45,17 @@ fn from_git() -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=KRITZEL_VERSION");
+    println!("cargo:rerun-if-env-changed=KRITZEL_WINDOWS_ICON_RES");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && let Some(resource) = std::env::var_os("KRITZEL_WINDOWS_ICON_RES")
+    {
+        let resource = PathBuf::from(resource);
+        println!("cargo:rerun-if-changed={}", resource.display());
+        println!(
+            "cargo:rustc-link-arg-bin=kritzel-desktop={}",
+            resource.display()
+        );
+    }
     // Recompute after a commit, a branch switch or a new tag.
     if let Some(dir) = git(&["rev-parse", "--git-common-dir"]) {
         let dir = PathBuf::from(dir);

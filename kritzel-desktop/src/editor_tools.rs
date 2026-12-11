@@ -759,11 +759,15 @@ impl Editor {
                                                 egui::StrokeKind::Inside,
                                             );
                                         }
-                                        // The picture in the upper part, its name below.
+                                        // Keep tall glyphs legible and centered in the square tile.
+                                        let inset = match choice {
+                                            ShapeChoice::Math("INTEGRAL" | "OINT") => 10.0,
+                                            _ => 6.0,
+                                        };
                                         let preview = ShapeDraft {
                                             choice: *choice,
-                                            start: (6.0, 6.0),
-                                            end: (26.0, 26.0),
+                                            start: (inset, 6.0),
+                                            end: (32.0 - inset, 26.0),
                                             pen: "BALLPOINT",
                                             color: ink,
                                             width: 1.8,
