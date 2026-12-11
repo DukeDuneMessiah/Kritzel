@@ -1252,7 +1252,7 @@ impl App {
                 return;
             }
         };
-        let id = format!("{:x}", now_ms());
+        let id = self.fresh_notebook_id();
         let mut extra = serde_json::Map::new();
         extra.insert("version".into(), 1.into());
         if quick {
