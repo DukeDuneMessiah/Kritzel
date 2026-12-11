@@ -330,6 +330,8 @@ impl App {
         match kind {
             library::OtherImport::OneNote => self.open_onenote_import(),
             library::OtherImport::PdfFolder => self.open_pdf_folder_import(),
+            // Greyed out in the menus; nothing to start.
+            library::OtherImport::Planned(_) => {}
             // Goodnotes notebooks come as whole folder trees: the folder dialog (shared with OneNote) takes files and
             // folders and keeps the Goodnotes folders.
             library::OtherImport::Format("goodnotes") => self.open_goodnotes_import(),

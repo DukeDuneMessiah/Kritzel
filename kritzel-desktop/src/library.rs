@@ -1820,7 +1820,7 @@ impl Library {
                     act = Some(Action::NewNote(Some(true)));
                     ui.close();
                 }
-                if fab_row(ui, icons, th, "a_pictureAsPdf", "PDF öffnen …").clicked() {
+                if fab_row(ui, icons, th, "a_pictureAsPdf", "PDF öffnen").clicked() {
                     act = Some(Action::ImportPdf);
                     ui.close();
                 }
@@ -1834,6 +1834,10 @@ impl Library {
                     for kind in OtherImport::all() {
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
+                            if !kind.ready() {
+                                fab_row_off(ui, icons, th, kind.icon(), &kind.label());
+                                return;
+                            }
                             if fab_row(ui, icons, th, kind.icon(), &kind.label()).clicked() {
                                 act = Some(Action::ImportOther(kind));
                                 ui.data_mut(|d| d.insert_temp(open_id, false));
@@ -1855,19 +1859,17 @@ impl Library {
                 }
                 return;
             }
-            let entries: &[(&str, Option<bool>)] = &[
-                ("Notizbuch nach App-Standard", None),
-                ("Notizbuch mit Papierseiten", Some(false)),
-                ("Endlosheft", Some(true)),
-            ];
-            for &(label, endless) in entries {
-                if ui.button(crate::i18n::tx(label)).clicked() {
-                    act = Some(Action::NewNote(endless));
-                    ui.close();
-                }
-            }
             if ui
-                .button(crate::i18n::t("Notizbuch mit Vorlage …"))
+                .button(crate::i18n::t("Notizbuch nach App-Standard"))
+                .clicked()
+            {
+                act = Some(Action::NewNote(None));
+                ui.close();
+            }
+            // One entry for paper notebooks (user request 2026-12-11): the dialog chooses template, paper color,
+            // spacing and format, preset to a lined page.
+            if ui
+                .button(crate::i18n::t("Notizbuch mit Papierseiten"))
                 .on_hover_text(crate::i18n::t(
                     "Vorlage, Papierfarbe, Abstand und Seitenformat wählen",
                 ))
@@ -1876,9 +1878,13 @@ impl Library {
                 act = Some(Action::NewNoteChooser);
                 ui.close();
             }
+            if ui.button(crate::i18n::t("Endlosheft")).clicked() {
+                act = Some(Action::NewNote(Some(true)));
+                ui.close();
+            }
             if ui
-                .button(crate::i18n::t("PDF öffnen …"))
-                .on_hover_text(crate::i18n::t("PDF als neues Heft anlegen"))
+                .button(crate::i18n::t("PDF öffnen"))
+                .on_hover_text(crate::i18n::t(PDF_HINT))
                 .clicked()
             {
                 act = Some(Action::ImportPdf);
@@ -1890,9 +1896,9 @@ impl Library {
             if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
                 ui.separator();
                 let label = if self.folder.is_empty() {
-                    "Neuer Ordner …"
+                    "Neuer Ordner"
                 } else {
-                    "Neuer Unterordner …"
+                    "Neuer Unterordner"
                 };
                 if ui.button(crate::i18n::tx(label)).clicked() {
                     act = Some(Action::NewFolder);
@@ -4617,6 +4623,8 @@ mod trash_tests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OtherImport {
     OneNote,
+    /// A format that is planned but not readable yet: shown greyed out (name as in the menu).
+    Planned(&'static str),
     /// Whole folder trees of PDFs, keeping the subfolders (the OneNote dialog's PDF kind).
     PdfFolder,
     /// A format of the core registry, by its id (`FormatInfo::id`).
@@ -4625,11 +4633,19 @@ pub enum OtherImport {
 
 pub const OTHER_IMPORTS: &str = "Andere Dateitypen importieren";
 
+/// Hover text of "PDF öffnen": every PDF goes through it, also the editable exports of note apps and browsers.
+pub const PDF_HINT: &str = "PDF als neues Heft anlegen; Handschrift, Notizen und Textfelder aus Goodnotes, Firefox, \
+                            Edge und anderen werden bearbeitbar";
+
+/// Formats on the list in `docs/FORMATS.md` that are not readable yet; greyed out in the import menus.
+const PLANNED: [&str; 5] = ["Rnote", "Saber", "Supernote", "Notability", "reMarkable"];
+
 impl OtherImport {
-    /// All entries in menu order. Plain PDF is left out: "PDF öffnen …" already stands in the menu.
+    /// All entries in menu order, the planned ones last. Plain PDF is left out: "PDF öffnen" already stands in the
+    /// menu.
     pub fn all() -> Vec<Self> {
         let mut list = vec![Self::OneNote];
-        // Folders need the folder picker of the PC; single PDFs go through "PDF öffnen …" everywhere.
+        // Folders need the folder picker of the PC; single PDFs go through "PDF öffnen" everywhere.
         if !cfg!(any(target_arch = "wasm32", target_os = "android")) {
             list.push(Self::PdfFolder);
         }
@@ -4640,12 +4656,18 @@ impl OtherImport {
                 .filter(|id| *id != "pdf")
                 .map(Self::Format),
         );
+        list.extend(PLANNED.map(Self::Planned));
         list
+    }
+
+    /// Can be chosen (planned formats are shown greyed out).
+    pub fn ready(self) -> bool {
+        !matches!(self, Self::Planned(_))
     }
 
     fn info(self) -> Option<&'static kritzel_core::interchange::FormatInfo> {
         match self {
-            Self::OneNote | Self::PdfFolder => None,
+            Self::OneNote | Self::PdfFolder | Self::Planned(_) => None,
             Self::Format(id) => kritzel_core::interchange::importer(id).map(|i| i.info()),
         }
     }
@@ -4653,9 +4675,10 @@ impl OtherImport {
     /// German label (translated where shown).
     pub fn label(self) -> String {
         match (self, self.info()) {
-            (Self::PdfFolder, _) => "PDF-Ordner importieren …".into(),
-            (_, None) => "OneNote importieren …".into(),
-            (_, Some(info)) => format!("{} importieren …", info.name),
+            (Self::PdfFolder, _) => "PDF-Ordner importieren".into(),
+            (Self::Planned(name), _) => format!("{name} importieren"),
+            (_, None) => "OneNote importieren".into(),
+            (_, Some(info)) => format!("{} importieren", info.name),
         }
     }
 
@@ -4665,6 +4688,7 @@ impl OtherImport {
                 "Ganze Ordner mit PDFs übernehmen; Unterordner werden Kritzel-Ordner, Handschrift und Textfelder \
                  aus Anmerkungen werden bearbeitbar"
             }
+            (Self::Planned(_), _) => "Kommt bald",
             (_, None) => "OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen",
             (_, Some(info)) => info.hint,
         }
@@ -4672,7 +4696,7 @@ impl OtherImport {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::OneNote => "lib_folder",
+            Self::OneNote | Self::Planned(_) => "lib_folder",
             Self::PdfFolder => "a_pictureAsPdf",
             Self::Format(id) if id.ends_with("pdf") => "a_pictureAsPdf",
             Self::Format(_) => "lib_folder",
@@ -4685,6 +4709,11 @@ pub fn other_imports_menu(ui: &mut Ui) -> Option<OtherImport> {
     let mut chosen = None;
     ui.menu_button(crate::i18n::t(OTHER_IMPORTS), |ui| {
         for kind in OtherImport::all() {
+            if !kind.ready() {
+                ui.add_enabled(false, egui::Button::new(crate::i18n::tx(&kind.label())))
+                    .on_disabled_hover_text(crate::i18n::t(kind.hint()));
+                continue;
+            }
             if ui
                 .button(crate::i18n::tx(&kind.label()))
                 .on_hover_text(crate::i18n::t(kind.hint()))
@@ -4696,6 +4725,26 @@ pub fn other_imports_menu(ui: &mut Ui) -> Option<OtherImport> {
         }
     });
     chosen
+}
+
+/// [`fab_row`] for an entry that cannot be chosen yet: greyed out, without hover.
+fn fab_row_off(ui: &mut Ui, icons: &mut Icons, th: &Theme, icon: &'static str, label: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(180.0, 48.0), Sense::hover());
+    let faded = th.muted.gamma_multiply(0.5);
+    icons.paint(
+        ui.painter(),
+        pos2(r.left() + 28.0, r.center().y),
+        24.0,
+        icon,
+        faded,
+    );
+    ui.painter().text(
+        pos2(r.left() + 52.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(15.0, W::Medium),
+        faded,
+    );
 }
 
 fn fab_row(

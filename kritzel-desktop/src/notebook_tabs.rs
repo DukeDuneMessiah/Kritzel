@@ -797,14 +797,18 @@ impl App {
                 act = Some(HeadAction::QuickNote);
                 ui.close();
             }
-            if ui.button(crate::i18n::t("PDF öffnen …")).clicked() {
+            if ui
+                .button(crate::i18n::t("PDF öffnen"))
+                .on_hover_text(crate::i18n::t(crate::library::PDF_HINT))
+                .clicked()
+            {
                 act = Some(HeadAction::ImportPdf);
                 ui.close();
             }
             if let Some(kind) = crate::library::other_imports_menu(ui) {
                 act = Some(HeadAction::ImportOther(kind));
             }
-            if ui.button(crate::i18n::t("Neue Gruppe …")).clicked() {
+            if ui.button(crate::i18n::t("Neue Gruppe")).clicked() {
                 act = Some(HeadAction::NewGroup);
                 ui.close();
             }
@@ -1357,7 +1361,7 @@ mod tests {
                             let _ = ui.button("Bibliothek öffnen");
                             ui.separator();
                             let _ = ui.button("Neues Heft");
-                            let _ = ui.button("OneNote importieren …");
+                            let _ = ui.button("OneNote importieren");
                         });
                     });
             }));

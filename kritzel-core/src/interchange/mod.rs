@@ -49,8 +49,6 @@ pub fn importers() -> Vec<&'static dyn Importer> {
     #[cfg(feature = "goodnotes")]
     list.push(&goodnotes::GOODNOTES);
     #[cfg(feature = "pdf")]
-    list.push(&pdf::GOODNOTES_PDF);
-    #[cfg(feature = "pdf")]
     list.push(&pdf::PDF);
     list
 }

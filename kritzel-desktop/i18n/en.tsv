@@ -663,6 +663,10 @@ PDF öffnen …	Open PDF …
 OneNote importieren …	Import OneNote …
 Notizbuch nach App-Standard	Notebook with the app default
 Notizbuch mit Papierseiten	Notebook with paper pages
+PDF öffnen	Open PDF
+{} importieren	Import {}
+Kommt bald	Coming soon
+PDF als neues Heft anlegen; Handschrift, Notizen und Textfelder aus Goodnotes, Firefox, Edge und anderen werden bearbeitbar	Create a notebook from a PDF; handwriting, notes and text boxes from Goodnotes, Firefox, Edge and others become editable
 Notizbuch mit Vorlage …	Notebook with template …
 Vorlage, Papierfarbe, Abstand und Seitenformat wählen	Choose template, paper color, spacing and page format
 PDF als neues Heft anlegen	Create a new notebook from a PDF
@@ -999,7 +1003,6 @@ Ein Bild fehlt in der Datei und wurde übersprungen.	A picture is missing from t
 {} Seite(n) ohne lesbaren Hintergrund wurden als leere Seiten übernommen.	{} page(s) without a readable background were taken over as blank pages.
 {} ({}) werden noch nicht übernommen.	{} ({}) are not taken over yet.
 Andere Elemente	Other elements
-Goodnotes-PDF	Goodnotes PDF
 PDF-Ordner importieren …	Import PDF folder …
 PDF-Ordner importieren	Import PDF folder
 Ganze Ordner mit PDFs übernehmen; Unterordner werden Kritzel-Ordner, Handschrift und Textfelder aus Anmerkungen werden bearbeitbar	Take over whole folders of PDFs; subfolders become Kritzel folders, handwriting and text boxes from annotations become editable
