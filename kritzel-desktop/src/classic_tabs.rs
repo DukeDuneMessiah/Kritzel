@@ -35,6 +35,8 @@ pub(super) enum ClassicTabAction {
     CloseMany(Vec<PathBuf>),
     /// `+`: to the library, to open or create a notebook.
     Library,
+    /// Chosen in the menu of the `+`.
+    New(crate::new_menu::New),
     /// Dragged into the gap before `before` (`None` = after the last tab).
     Move {
         tab: PathBuf,
@@ -135,7 +137,7 @@ impl App {
     }
 
     /// Open tabs of the current storage location (notebooks in its folder), with pinned tabs first.
-    fn classic_tab_paths(&self) -> Vec<PathBuf> {
+    pub(super) fn classic_tab_paths(&self) -> Vec<PathBuf> {
         let dir = self.lib.data_dir();
         let mut paths: Vec<PathBuf> = self
             .cfg
@@ -219,7 +221,7 @@ impl App {
     /// otherwise the one to the left, without any the library.
     fn close_classic_tabs(&mut self, closing: &[PathBuf]) {
         let tabs = self.classic_tab_paths();
-        let current = self.editor.as_ref().and_then(|ed| ed.path.clone());
+        let current = self.open_path().map(Path::to_path_buf);
         for path in closing {
             let text = path.to_string_lossy();
             self.cfg.settings.open_tabs.retain(|t| *t != text);
@@ -258,7 +260,11 @@ impl App {
         }
     }
 
-    pub(super) fn apply_classic_tab_action(&mut self, action: ClassicTabAction) {
+    pub(super) fn apply_classic_tab_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: ClassicTabAction,
+    ) {
         let index_of = |settings: &kritzel_core::settings::Settings, path: &Path| {
             let text = path.to_string_lossy();
             settings.open_tabs.iter().position(|t| *t == text)
@@ -267,6 +273,10 @@ impl App {
         match action {
             ClassicTabAction::Open(path) => self.open(&path),
             ClassicTabAction::Library => self.close_editor(),
+            ClassicTabAction::New(new) => {
+                let folder = self.document_folder();
+                self.create(ctx, new, &folder, true);
+            }
             ClassicTabAction::Close(path) => self.close_classic_tabs(&[path]),
             ClassicTabAction::CloseMany(paths) => self.close_classic_tabs(&paths),
             ClassicTabAction::Move { tab, before } => {
@@ -487,7 +497,7 @@ impl App {
     ) -> Option<ClassicTabAction> {
         let tabs = self.classic_tab_paths();
         let groups = self.cfg.settings.tab_groups.clone();
-        let current = self.editor.as_ref().and_then(|ed| ed.path.clone());
+        let current = self.open_path().map(Path::to_path_buf);
         let active = current
             .as_ref()
             .and_then(|c| tabs.iter().position(|t| t == c));
@@ -885,13 +895,14 @@ impl App {
         }
         let plus =
             Rect::from_center_size(pos2(x + PLUS_W / 2.0, rect.center().y), vec2(30.0, 30.0));
-        let response = ui
-            .interact(
-                plus,
-                ui.scope_id().with("classic_tab_plus"),
-                egui::Sense::click(),
-            )
-            .on_hover_text(crate::i18n::t("Heft öffnen oder neu anlegen"));
+        let response = ui.interact(
+            plus,
+            ui.scope_id().with("classic_tab_plus"),
+            egui::Sense::click(),
+        );
+        let label = crate::i18n::t("Heft öffnen oder neu anlegen");
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         if response.hovered() {
             ui.painter()
                 .rect_filled(plus, CornerRadius::same(8), th.hover());
@@ -900,6 +911,15 @@ impl App {
             .paint(ui.painter(), plus.center(), 16.0, "r_plus", th.ink);
         if response.clicked() {
             act = Some(ClassicTabAction::Library);
+        }
+        let place = self.document_folder();
+        let menu = crate::new_menu::NewMenu {
+            folder: &place,
+            new_folder: Some("Neuer Ordner …"),
+            ..self.new_menu(true)
+        };
+        if let Some(new) = crate::new_menu::plus_menu(&response, th, &mut self.icons, menu) {
+            act = Some(ClassicTabAction::New(new));
         }
         let empty_left = x + PLUS_W;
         if crate::title_bar::shown(ui.ctx(), &self.cfg.settings) && empty_left < rect.right() {
@@ -1188,15 +1208,24 @@ mod tests {
         assert!(app.retiring.len() <= 3);
         // × on the active middle tab: the right neighbor takes over.
         app.open_wait(&paths[1]);
-        app.apply_classic_tab_action(ClassicTabAction::Close(paths[1].clone()));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Close(paths[1].clone()),
+        );
         app.poll_opening_wait();
         assert_eq!(open_path(&app).as_ref(), Some(&paths[2]));
         // × on an inactive tab changes nothing else.
-        app.apply_classic_tab_action(ClassicTabAction::Close(paths[0].clone()));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Close(paths[0].clone()),
+        );
         assert_eq!(open_path(&app).as_ref(), Some(&paths[2]));
         assert_eq!(app.classic_tab_paths(), vec![paths[2].clone()]);
         // The last tab closed: the library.
-        app.apply_classic_tab_action(ClassicTabAction::Close(paths[2].clone()));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Close(paths[2].clone()),
+        );
         assert!(app.editor.is_none());
         assert!(app.classic_tab_paths().is_empty());
         // After a restart the tabs come back; a deleted notebook loses its tab.
@@ -1254,21 +1283,30 @@ mod tests {
         }
         assert_eq!(tab_lines(&app), ["nb1", "nb2", "nb3", "nb4"]);
         // Dropped between: it stays at the new place.
-        app.apply_classic_tab_action(ClassicTabAction::Move {
-            tab: paths[3].clone(),
-            before: Some(paths[0].clone()),
-        });
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Move {
+                tab: paths[3].clone(),
+                before: Some(paths[0].clone()),
+            },
+        );
         assert_eq!(tab_lines(&app), ["nb4", "nb1", "nb2", "nb3"]);
-        app.apply_classic_tab_action(ClassicTabAction::Move {
-            tab: paths[3].clone(),
-            before: None,
-        });
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Move {
+                tab: paths[3].clone(),
+                before: None,
+            },
+        );
         assert_eq!(tab_lines(&app), ["nb1", "nb2", "nb3", "nb4"]);
         // Dropped onto a tab: a group, named after the folder both share (Analysis and Algebra share none).
-        app.apply_classic_tab_action(ClassicTabAction::GroupOnto {
-            tab: paths[2].clone(),
-            onto: paths[0].clone(),
-        });
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::GroupOnto {
+                tab: paths[2].clone(),
+                onto: paths[0].clone(),
+            },
+        );
         assert_eq!(tab_lines(&app), ["nb1", "nb3", "nb2", "nb4"]);
         assert_eq!(
             group_lines(&app),
@@ -1276,8 +1314,14 @@ mod tests {
         );
         // Collapse and rename; the active tab stays open meanwhile.
         let id = app.cfg.settings.tab_groups[0].id.clone();
-        app.apply_classic_tab_action(ClassicTabAction::ToggleGroup(id.clone()));
-        app.apply_classic_tab_action(ClassicTabAction::RenameGroup(id.clone(), " Mathe ".into()));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::ToggleGroup(id.clone()),
+        );
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::RenameGroup(id.clone(), " Mathe ".into()),
+        );
         assert!(app.cfg.settings.tab_groups[0].collapsed);
         assert_eq!(app.cfg.settings.tab_groups[0].name, "Mathe");
         // Groups survive a restart (stored in the settings).
@@ -1285,7 +1329,7 @@ mod tests {
         assert_eq!(saved.tab_groups, app.cfg.settings.tab_groups);
         // Closing the group closes both its tabs; the open notebook (nb4) stays.
         assert_eq!(open_path(&app).as_ref(), Some(&paths[3]));
-        app.apply_classic_tab_action(ClassicTabAction::CloseGroup(id));
+        app.apply_classic_tab_action(&egui::Context::default(), ClassicTabAction::CloseGroup(id));
         assert_eq!(tab_lines(&app), ["nb2", "nb4"]);
         assert!(app.cfg.settings.tab_groups.is_empty());
         let _ = std::fs::remove_dir_all(&root);
@@ -1298,7 +1342,10 @@ mod tests {
             app.open_wait(path);
         }
         app.lib.scan();
-        app.apply_classic_tab_action(ClassicTabAction::GroupByFolder(FolderDepth::Top));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::GroupByFolder(FolderDepth::Top),
+        );
         assert_eq!(tab_lines(&app), ["nb1", "nb3", "nb2", "nb4"]);
         assert_eq!(
             group_lines(&app),
@@ -1308,7 +1355,10 @@ mod tests {
             ],
             "the notebook at the top level stays without a group"
         );
-        app.apply_classic_tab_action(ClassicTabAction::GroupByFolder(FolderDepth::Exact));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::GroupByFolder(FolderDepth::Exact),
+        );
         assert_eq!(
             group_lines(&app)
                 .iter()
@@ -1316,14 +1366,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Analysis", "Algebra", "Physik"]
         );
-        app.apply_classic_tab_action(ClassicTabAction::UngroupAll);
+        app.apply_classic_tab_action(&egui::Context::default(), ClassicTabAction::UngroupAll);
         assert!(app.cfg.settings.tab_groups.is_empty());
         assert_eq!(tab_lines(&app).len(), 4, "ungrouping keeps the tabs");
         // Close the tabs to the right of nb3, then all others: the active one (nb4) closed moves to a neighbor.
-        app.apply_classic_tab_action(ClassicTabAction::CloseMany(vec![
-            paths[1].clone(),
-            paths[3].clone(),
-        ]));
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::CloseMany(vec![paths[1].clone(), paths[3].clone()]),
+        );
         app.poll_opening_wait();
         assert_eq!(tab_lines(&app), ["nb1", "nb3"]);
         assert!(open_path(&app).is_some_and(|p| p == paths[0] || p == paths[2]));
@@ -1397,9 +1447,15 @@ mod tests {
                 app.open_wait(path);
             }
             app.lib.scan();
-            app.apply_classic_tab_action(ClassicTabAction::GroupByFolder(FolderDepth::Top));
+            app.apply_classic_tab_action(
+                &egui::Context::default(),
+                ClassicTabAction::GroupByFolder(FolderDepth::Top),
+            );
             let physik = app.cfg.settings.tab_groups[1].id.clone();
-            app.apply_classic_tab_action(ClassicTabAction::ToggleGroup(physik));
+            app.apply_classic_tab_action(
+                &egui::Context::default(),
+                ClassicTabAction::ToggleGroup(physik),
+            );
             let mut frame = eframe::Frame::_new_kittest();
             let mut output = None;
             for i in 0..8 {

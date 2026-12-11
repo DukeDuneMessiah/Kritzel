@@ -34,12 +34,22 @@ pub(super) struct TableEdit {
     changed: bool,
 }
 
+/// The built-in font for code (Hack).
+pub(super) fn code_font() -> Option<&'static [u8]> {
+    static FONT: OnceLock<Option<Arc<egui::FontData>>> = OnceLock::new();
+    let font = FONT.get_or_init(|| egui::FontDefinitions::default().font_data.remove("Hack"));
+    font.as_ref().map(|data| (*data.font).as_ref())
+}
+
 fn fonts() -> Arc<usvg::fontdb::Database> {
     static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_font_data(include_bytes!("../assets/inter-400.ttf").to_vec());
         db.load_font_data(include_bytes!("../assets/inter-600.ttf").to_vec());
+        if let Some(font) = code_font() {
+            db.load_font_data(font.to_vec());
+        }
         Arc::new(db)
     })
     .clone()
@@ -53,7 +63,7 @@ pub(super) fn draw<G: Grid + ?Sized>(grid: &G) -> Result<Drawn, String> {
     rasterize(linked_table::render_svg(grid, "Inter"))
 }
 
-/// Rasterizes a core drawing (table, chart) with Inter at double resolution as PNG.
+/// Rasterizes a core drawing (table, chart, Markdown card) with Inter at double resolution as PNG.
 pub(super) fn rasterize(rendered: linked_table::Rendered) -> Result<Drawn, String> {
     let options = usvg::Options {
         fontdb: fonts(),

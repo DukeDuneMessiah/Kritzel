@@ -2,6 +2,14 @@
 //! Copying pages, images, sources and covers happens in the core (`notebook_copy`); here only reading and saving.
 use super::*;
 
+/// File being handed out: pending target choice, its content and the extension for a name typed without one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct FileExport {
+    picker: std::sync::mpsc::Receiver<Option<PathBuf>>,
+    bytes: Vec<u8>,
+    extension: &'static str,
+}
+
 impl App {
     /// New notebook ID as when creating one, never the same twice in a session.
     pub(super) fn fresh_notebook_id(&mut self) -> String {
@@ -37,6 +45,10 @@ impl App {
     /// Same archive as in the legacy Android app and on PC; a file with the same ID does not silently replace another
     /// notebook there when opened (the ID stays the same, import creates a copy on collision).
     pub(super) fn start_archive_export(&mut self, ctx: &egui::Context, path: &Path) {
+        if markdown::is_markdown(path) {
+            self.start_note_export(ctx, path);
+            return;
+        }
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -49,25 +61,45 @@ impl App {
             .ok()
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "Kritzel".into());
+        self.export_bytes(
+            ctx,
+            bytes,
+            format!("{title}.kritzel"),
+            "Heft speichern",
+            ("Kritzel-Heft", &["kritzel"]),
+            path.parent(),
+        );
+    }
+
+    /// Hands `bytes` out as a file: at a chosen place, in the browser as a download.
+    pub(super) fn export_bytes(
+        &mut self,
+        ctx: &egui::Context,
+        bytes: Vec<u8>,
+        name: String,
+        title: &'static str,
+        filter: (&'static str, &'static [&'static str]),
+        directory: Option<&Path>,
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let directory = path.parent().map(Into::into);
-            self.archive_export = Some((
-                host::pick_save_path(
+            self.archive_export = Some(FileExport {
+                picker: host::pick_save_path(
                     ctx,
-                    "Heft speichern",
-                    format!("{title}.kritzel"),
-                    ("Kritzel-Heft", &["kritzel"]),
-                    directory,
+                    title,
+                    name,
+                    filter,
+                    directory.map(Path::to_path_buf),
                 ),
                 bytes,
-            ));
+                extension: filter.1[0],
+            });
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = ctx;
-            match web::download(&bytes, &format!("{title}.kritzel")) {
-                Ok(()) => self.toast("Heft heruntergeladen."),
+            let _ = (ctx, title, filter, directory);
+            match web::download(&bytes, &name) {
+                Ok(()) => self.toast("Datei heruntergeladen."),
                 Err(error) => self.toast(format!("Download fehlgeschlagen: {error:?}")),
             }
         }
@@ -76,24 +108,27 @@ impl App {
     /// Wait for the "save as file" target and write the file (on Android then copied to the target).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn poll_archive_export(&mut self) {
-        let Some((picker, _)) = &self.archive_export else {
+        let Some(export) = &self.archive_export else {
             return;
         };
-        let Ok(chosen) = picker.try_recv() else {
+        let Ok(chosen) = export.picker.try_recv() else {
             return;
         };
-        let Some((_, bytes)) = self.archive_export.take() else {
+        let Some(FileExport {
+            bytes, extension, ..
+        }) = self.archive_export.take()
+        else {
             return;
         };
         let Some(mut target) = chosen else {
             return;
         };
         if target.extension().is_none() {
-            target.set_extension("kritzel");
+            target.set_extension(extension);
         }
         match host::write_linked(&target, &bytes) {
             Ok(()) => self.toast(format!(
-                "Heft gespeichert: {}",
+                "Datei gespeichert: {}",
                 target.file_name().unwrap_or_default().to_string_lossy()
             )),
             Err(error) => self.toast(format!("Speichern fehlgeschlagen: {error}")),
@@ -101,16 +136,24 @@ impl App {
     }
 
     pub(super) fn duplicate_notebook(&mut self, path: &Path) {
-        let result = self.read_current_notebook(path).and_then(|file| {
-            let id = self.fresh_notebook_id();
-            let copy = kritzel_core::notebook_copy::duplicate(&file, &id, now_ms())?;
-            self.store_new_notebook(&copy)?;
-            Ok(copy.meta.title)
-        });
+        let result = if markdown::is_markdown(path) {
+            self.duplicate_note(path)
+        } else {
+            self.copy_notebook(path)
+        };
         match result {
             Ok(title) => self.toast(format!("„{title}“ angelegt.")),
             Err(error) => self.toast(format!("Duplizieren fehlgeschlagen: {error}")),
         }
+    }
+
+    fn copy_notebook(&mut self, path: &Path) -> Result<String, String> {
+        self.read_current_notebook(path).and_then(|file| {
+            let id = self.fresh_notebook_id();
+            let copy = kritzel_core::notebook_copy::duplicate(&file, &id, now_ms())?;
+            self.store_new_notebook(&copy)?;
+            Ok(copy.meta.title)
+        })
     }
 }
 
@@ -231,17 +274,27 @@ impl App {
             }
             S::Trash(ids) => {
                 let n = ids.len();
-                let result = self.lib.edit_library_file(|text| {
-                    let mut out = text.map(str::to_string);
-                    for id in &ids {
-                        out = Some(kritzel_core::library::set_trashed(
-                            out.as_deref(),
-                            id,
-                            true,
-                        )?);
-                    }
-                    out.ok_or_else(|| "Nichts ausgewählt.".to_string())
-                });
+                let (notes, ids): (Vec<String>, Vec<String>) = ids
+                    .into_iter()
+                    .partition(|id| kritzel_core::markdown_files::is_note(id));
+                for id in &notes {
+                    failed += self.lib.set_trashed(id, true).is_err() as usize;
+                }
+                let result = if ids.is_empty() {
+                    Ok(())
+                } else {
+                    self.lib.edit_library_file(|text| {
+                        let mut out = text.map(str::to_string);
+                        for id in &ids {
+                            out = Some(kritzel_core::library::set_trashed(
+                                out.as_deref(),
+                                id,
+                                true,
+                            )?);
+                        }
+                        out.ok_or_else(|| "Nichts ausgewählt.".to_string())
+                    })
+                };
                 match result {
                     Ok(()) => {
                         #[cfg(not(target_arch = "wasm32"))]
@@ -817,7 +870,7 @@ impl App {
         let (_, width, height) = FORMATS[dialog.format.min(FORMATS.len() - 1)];
         let title = dialog.name.trim();
         let title = if title.is_empty() {
-            "Neues Heft"
+            crate::i18n::t("Neues Notizbuch")
         } else {
             title
         };
@@ -1438,7 +1491,11 @@ mod tests {
         let target = root.join("aussen").join("Woche");
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        app.archive_export = Some((rx, std::fs::read(&original).unwrap()));
+        app.archive_export = Some(FileExport {
+            picker: rx,
+            bytes: std::fs::read(&original).unwrap(),
+            extension: "kritzel",
+        });
         tx.send(Some(target.clone())).unwrap();
         app.poll_archive_export();
         // Without an extension ".kritzel" is appended, the archive is readable and has the same ID.

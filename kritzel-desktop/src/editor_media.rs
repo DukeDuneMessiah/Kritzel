@@ -14,6 +14,7 @@ pub(super) enum PickKind {
     Pdf,
     Table,
     MediaClip,
+    Markdown,
 }
 
 pub(super) struct Media {
@@ -658,12 +659,9 @@ impl Editor {
         };
         #[cfg(target_arch = "wasm32")]
         {
-            let ext = std::path::Path::new(&safe_name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let _ = host::save_file(ctx, "Medien öffnen", &safe_name, ("Medien", &[ext]), bytes);
-            return Ok(());
+            let _ = ctx;
+            return crate::web::download(&bytes, &safe_name)
+                .map_err(|_| "Die Mediendatei konnte nicht heruntergeladen werden.".into());
         }
         #[cfg(target_os = "android")]
         {
@@ -857,9 +855,17 @@ impl Editor {
                 "Tabelle verknüpfen",
                 ("Excel und CSV", &["xlsx", "xlsm", "csv", "tsv", "txt"]),
             ),
+            PickKind::Markdown => ("Markdown-Datei einfügen", crate::markdown::FILTER),
         };
-        self.media.picker = Some(host::pick_file(ctx, title, filter, None));
-        self.media.picker_kind = kind;
+        self.wait_for_file(host::pick_file(ctx, title, filter, None), kind);
+    }
+
+    /// Takes over the file from `picker` as soon as it is there, unless another one is awaited.
+    pub(super) fn wait_for_file(&mut self, picker: host::FilePicker, kind: PickKind) {
+        if self.media.picker.is_none() {
+            self.media.picker = Some(picker);
+            self.media.picker_kind = kind;
+        }
     }
 
     /// Tiles of the page overview: page template, PDF, strokes, number below; optionally "Neue Seite" (new page) at the
@@ -1392,6 +1398,9 @@ impl Editor {
                     (14, "r_table", "Neue Excel-Tabelle …", true),
                     (15, "r_table", "Neue CSV-Tabelle …", true),
                     (11, "r_table", "Tabelle (Excel/CSV) verknüpfen", true),
+                    (33, "a_description", "Neue Markdown-Karte …", true),
+                    (34, "a_description", "Notiz aus der Bibliothek …", true),
+                    (35, "a_description", "Markdown-Datei einfügen …", true),
                     (7, "m_crop", "PDF-Ausschnitt …", has_pdf_text),
                     (12, "m_copy", "Rahmen kopieren (Ausschnitt ziehen)", true),
                 ],
@@ -1542,10 +1551,7 @@ impl Editor {
         }
         if action == 17 {
             let scroll = !self.active().scroll_mode();
-            self.scroll_pages = scroll;
-            if let Some(right) = &mut self.split.editor {
-                right.scroll_pages = scroll;
-            }
+            self.set_scroll_pages(scroll);
             return Some(EdAction::PageView(scroll));
         }
         let result = match action {
@@ -1579,6 +1585,15 @@ impl Editor {
                 Ok(())
             }
             11 => self.active_mut().pick_table(&response.ctx),
+            33 => {
+                self.active_mut().new_note_card();
+                Ok(())
+            }
+            34 => return Some(EdAction::NoteList),
+            35 => {
+                self.active_mut().pick_note(&response.ctx);
+                Ok(())
+            }
             12 => {
                 self.set_clip_mode(super::quick_clip::ClipMode::Once);
                 Ok(())
@@ -1741,6 +1756,7 @@ impl Editor {
                     PickKind::Image => self.import_image_bytes(file.bytes),
                     PickKind::MediaClip => self.import_media_clip_bytes(file.name, file.bytes),
                     PickKind::Table => self.import_table(file),
+                    PickKind::Markdown => self.import_note(file),
                 },
                 None => Ok(()),
             });

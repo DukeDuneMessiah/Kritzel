@@ -34,9 +34,9 @@ pub fn is_table(image: &Image) -> bool {
     image.extra.contains_key("table")
 }
 
-/// Tables and charts are scaled but not rotated or distorted (the text would otherwise be skewed).
+/// Tables, charts and Markdown cards are scaled but not rotated or distorted (the text would otherwise be skewed).
 pub fn keeps_shape(image: &Image) -> bool {
-    is_table(image) || crate::chart::is_chart(image)
+    is_table(image) || crate::chart::is_chart(image) || crate::markdown_card::is_note(image)
 }
 
 /// File type by extension: `xlsx` (also `xlsm`) or `csv`.
@@ -715,8 +715,17 @@ pub fn source_candidates(
     link: &TableLink,
     notebook_dir: Option<&std::path::Path>,
 ) -> Vec<std::path::PathBuf> {
-    let mut out: Vec<std::path::PathBuf> = link.path.iter().map(Into::into).collect();
-    if let (Some(rel), Some(dir)) = (&link.rel, notebook_dir) {
+    candidates(link.path.as_deref(), link.rel.as_deref(), notebook_dir)
+}
+
+/// [`source_candidates`] for any linked file.
+pub(crate) fn candidates(
+    path: Option<&str>,
+    rel: Option<&str>,
+    notebook_dir: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = path.iter().map(Into::into).collect();
+    if let (Some(rel), Some(dir)) = (rel, notebook_dir) {
         let candidate = rel
             .split('/')
             .filter(|part| !part.is_empty())

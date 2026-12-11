@@ -56,6 +56,8 @@ impl Editor {
         );
     }
 }
+#[path = "editor_note_card.rs"]
+mod note_card;
 #[path = "editor_table_inline.rs"]
 mod table_inline;
 #[path = "editor_tools.rs"]
@@ -320,6 +322,8 @@ pub enum EdAction {
     Toast(String),
     /// Pages in the notebook toggled: `true` = scrolling, `false` = flipping (the app saves the setting).
     PageView(bool),
+    /// Reading options of the notebook or PDF alongside changed.
+    SplitView(kritzel_core::settings::SplitView),
     /// Setting "Nur der Stift zeichnet" (only the pen draws) from the ribbon.
     StylusOnly(bool),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
@@ -364,6 +368,10 @@ pub enum EdAction {
     FullView(bool),
     /// Screen clip from another program (system screenshot tool); the app inserts the result.
     ScreenClip,
+    /// "Notiz aus der Bibliothek …": the app passes the Markdown notes along.
+    NoteList,
+    /// Open this Markdown note as a page of its own.
+    OpenNote(PathBuf),
 }
 
 pub(crate) struct NotebookView {
@@ -810,6 +818,8 @@ pub struct Editor {
     page_undo: Vec<page_history::PageSnap>,
     /// Open table editor.
     table: Option<Box<table::TableEdit>>,
+    /// Markdown cards: dialog, note list, background refresh.
+    cards: note_card::Cards,
     /// Table being edited directly on the canvas.
     inline_table: Option<Box<table_inline::InlineTable>>,
     /// The location of a new table is being chosen.
@@ -837,6 +847,9 @@ pub struct Editor {
     pub lock_badge: bool,
     /// Lock the view (writing sheet in a comment): no zooming and panning; `Some` after fitting.
     view_locked: bool,
+    /// Notebook or PDF alongside: pinching and Ctrl + wheel do not zoom, the page only moves up and down.
+    lock_zoom: bool,
+    lock_sideways: bool,
     locked_view: Option<(f32, Vec2)>,
     comment_color: i32,
     object_touch: Option<object_touch::TouchDraft>,
@@ -1027,6 +1040,8 @@ impl Editor {
             comment_margin: true,
             lock_badge: true,
             view_locked: false,
+            lock_zoom: false,
+            lock_sideways: false,
             locked_view: None,
             comment_color: kritzel_core::comments::DEFAULT_COLOR as i32,
             object_touch: None,
@@ -1290,6 +1305,7 @@ impl Editor {
             redo: vec![],
             page_undo: vec![],
             table: None,
+            cards: Default::default(),
             inline_table: None,
             new_table_dialog: None,
             clip_mode: Default::default(),
@@ -1511,6 +1527,7 @@ impl Editor {
             || self.presentation.is_some()
             || self.pointer.menu.is_some()
             || self.text_edit.is_some()
+            || self.cards.writing()
             || !self.sel.is_empty()
             || self
                 .split
@@ -1636,6 +1653,7 @@ impl Editor {
         self.text_edit.is_some()
             || self.comment.is_some()
             || self.inline_table.is_some()
+            || self.note_dialog_open()
             || self.erase_session.is_some()
             || self
                 .split
@@ -1892,7 +1910,14 @@ impl Editor {
             && !present
             && !full_view;
         let full_bar = full_view.then(|| self.full_view_rect(ui, full));
-        let mut x = below.left()
+        // Document alongside on the left: the floating bars stay with the notebook.
+        let notebook_left = below.left()
+            + if floating {
+                self.notebook_start(below)
+            } else {
+                0.0
+            };
+        let mut x = notebook_left
             + if present || (self.one_note_layout && !strip_open) {
                 0.0
             } else {
@@ -1929,7 +1954,7 @@ impl Editor {
             0.0
         };
         let inset = if floating && (favs.is_some() || strip.is_some()) {
-            x - below.left()
+            x - notebook_left
         } else {
             0.0
         };
@@ -1963,6 +1988,7 @@ impl Editor {
             .extend(self.frame_edit.as_ref().and_then(|edit| edit.panel));
         // The search card of the last frame (`editor_search`): it is drawn after the canvas.
         self.float_rects.extend(self.search_card);
+        self.float_rects.extend(self.cards.rects());
         // Tool row of the Goodnotes style and its open menu (last frame).
         if classic {
             self.float_rects.extend(self.tool_row_block());
@@ -1970,6 +1996,7 @@ impl Editor {
         }
         if let Some(right) = &mut self.split.editor {
             right.float_rects.clone_from(&self.float_rects);
+            right.float_rects.extend(right.cards.rects());
         }
         // Snippet bar: at the bottom edge; it only takes space from the canvas and blocks nothing.
         let gallery_height = if self.block_gallery.is_some() {
@@ -2157,6 +2184,14 @@ impl Editor {
         if let Some(right) = &mut self.split.editor {
             right.table_editor_ui(ui, th);
         }
+        if let Some(action) = self.note_card_ui(ui, th) {
+            act = Some(action);
+        }
+        if let Some(right) = &mut self.split.editor
+            && let Some(action) = right.note_card_ui(ui, th)
+        {
+            act = Some(action);
+        }
         if let Err(error) = self.pdf_clip_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }
@@ -2216,6 +2251,7 @@ impl Editor {
                 .max_rect(canvas),
         );
         self.canvas(&mut child, th, pen, pen_eraser, allow_start);
+        self.note_edit_ui(ui, canvas, th, icons);
         // Per notebook (also the right one): put a finished cut-out clip in place; free without a job.
         self.poll_clip_background(ui.ctx());
         self.selection_bar_ui(ui, th);
@@ -2656,10 +2692,7 @@ impl Editor {
                     "r_flip" | "r_scroll" => {
                         let scroll = icon == "r_flip";
                         // Switch immediately (page, zoom and position stay); the app saves the setting.
-                        self.scroll_pages = scroll;
-                        if let Some(right) = &mut self.split.editor {
-                            right.scroll_pages = scroll;
-                        }
+                        self.set_scroll_pages(scroll);
                         act = Some(EdAction::PageView(scroll));
                     }
                     "r_more" => self.media.menu = !self.media.menu,
@@ -4379,10 +4412,17 @@ impl Editor {
             .layout_no_wrap(crate::i18n::tx(label), font(16.0, W::Semi), th.ink)
             .size()
             .x;
-        let r = Rect::from_center_size(
-            pos2(canvas.center().x, canvas.bottom() - 16.0 - 23.0),
+        let mut r = Rect::from_center_size(
+            pos2(
+                canvas.center().x + self.inset_left / 2.0,
+                canvas.bottom() - 16.0 - 23.0,
+            ),
             vec2(18.0 + 22.0 + 8.0 + text_w + 18.0, 46.0),
         );
+        // Narrow canvas (two halves, tablet upright): above the zoom pill instead of on top of it.
+        if self.has_page_navigation() && r.right() + 8.0 > Self::zoom_rect(canvas).left() {
+            r = r.translate(vec2(0.0, -54.0));
+        }
         self.add_hold_rect = Some(r);
         let resp = ui.interact(r, ui.scope_id().with("addpagehold"), Sense::drag());
         let now = ui.input(|i| i.time);
@@ -5654,6 +5694,12 @@ impl Editor {
         if self.inline_table.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_inline_table();
+            }
+            return false;
+        }
+        if self.cards.writing() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.finish_note_card();
             }
             return false;
         }

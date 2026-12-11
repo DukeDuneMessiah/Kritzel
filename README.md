@@ -77,6 +77,12 @@ chart made from it redraws. Line, column, point and pie charts, also on the endl
 
 <img src="docs/media/tables.gif" width="860" alt="A lab table on an endless canvas; a missing value is typed in and the line chart extends">
 
+### Markdown notes, on their own or on the page
+
+For everything you would rather type: a Markdown note is an ordinary `.md` file next to your notebooks. Write and read side
+by side, tick off tasks, search, jump by the outline. Put a note — or one section of it — as a card onto any page or endless
+canvas; a linked card follows its file, and editing the card writes back.
+
 ### Math mode
 
 Write naturally; Kritzel tidies up as you go: a crooked fraction bar turns straight as soon as the denominator is there

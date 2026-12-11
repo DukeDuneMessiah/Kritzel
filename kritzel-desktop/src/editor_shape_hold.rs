@@ -34,25 +34,19 @@ impl Editor {
         if self.shape_hold.deadline().is_none() {
             return;
         }
+        // Math mode protects the signs of a calculation (otherwise a fraction bar would become a line and a "0" an
+        // ellipse); large shapes still come from holding.
+        self.shape_hold.set_math(
+            self.math_mode
+                .then_some(kritzel_core::shape_hold::MathRules {
+                    no_brackets: self.math.no_brackets,
+                }),
+        );
         if let Some(result) = self.shape_hold.tick_at_zoom(
             now,
             self.live.as_deref().unwrap_or_default(),
             self.zoom as f64,
         ) {
-            // In math mode the math check comes before shape recognition (otherwise a fraction bar would become a line
-            // and a root straight lines). Only the math signs (integral, sum, root) are still created by holding.
-            if self.math_mode
-                && !result.shapes().iter().all(|shape| {
-                    kritzel_core::geom::is_math_shape(shape.kind)
-                        && !(self.math.no_brackets
-                            && ["PAREN", "BRACKET", "BRACE", "ABS"]
-                                .iter()
-                                .any(|name| shape.kind.starts_with(name)))
-                })
-            {
-                self.cancel_shape_hold();
-                return;
-            }
             let scene = (self.snap_enabled
                 // Arrows and curves keep their drawn geometry: snapping single control points would bend them.
                 && matches!(&result, Recognition::Shape(shape)
@@ -124,13 +118,17 @@ impl Editor {
             {
                 let elapsed = now.saturating_sub(start);
                 if self.held_shapes.is_empty() {
-                    if elapsed >= RING_AFTER_MS {
+                    if elapsed < RING_AFTER_MS {
+                        // Wake up when the progress ring becomes visible even if no motion events arrive.
+                        wait = wait.min(RING_AFTER_MS - elapsed);
+                    } else if self
+                        .shape_hold
+                        .promising(self.live.as_deref().unwrap_or_default(), self.zoom as f64)
+                    {
+                        // Only a stroke that really becomes a shape gets a ring; a pause while writing does not.
                         let progress = elapsed as f32 / end.saturating_sub(start).max(1) as f32;
                         self.hold_ring = Some((x, y, progress.min(1.0)));
                         wait = wait.min(50);
-                    } else {
-                        // Wake up when the progress ring becomes visible even if no motion events arrive.
-                        wait = wait.min(RING_AFTER_MS - elapsed);
                     }
                 }
             }

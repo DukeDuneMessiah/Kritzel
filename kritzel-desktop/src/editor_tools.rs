@@ -266,7 +266,11 @@ impl Editor {
         }
         if let Some(timer) = &mut self.focus_timer {
             ui.separator();
-            let toggle_label = if timer.running { "Pausieren" } else { "Weiter" };
+            let toggle_label = if timer.running {
+                "Pausieren"
+            } else {
+                "Fortsetzen"
+            };
             if ui.button(crate::i18n::t(toggle_label)).clicked() {
                 timer.running = !timer.running;
                 timer.last_tick = web_time::Instant::now();

@@ -215,6 +215,16 @@ impl Editor {
                 }
                 return;
             }
+            if tap
+                && let [id] = self.sel.as_slice()
+                && self.note_card_at(id, x as f64, y as f64)
+            {
+                let id = id.clone();
+                if let Err(error) = self.edit_note_card(&id) {
+                    self.pending_toast = Some(error);
+                }
+                return;
+            }
             self.apply_selection_delta(drag.delta);
         }
     }
@@ -612,6 +622,12 @@ impl Editor {
                 }
                 return true;
             }
+            if draft.previous == [id.clone()] && self.note_card_at(&id, x as f64, y as f64) {
+                if let Err(error) = self.edit_note_card(&id) {
+                    self.pending_toast = Some(error);
+                }
+                return true;
+            }
             self.sel = self.click_selection(&id, draft.previous);
             self.pinch_selection.clone_from(&self.sel);
             self.sel_bar = None;
@@ -916,6 +932,9 @@ impl Editor {
             if self.selected_media_clip().is_some() {
                 labels.push(("Abspielen".into(), ""));
             }
+            if self.selected_note_card().is_some() {
+                labels.push(("Markdown bearbeiten".into(), ""));
+            }
             if self.selected_table().is_some() {
                 labels.extend(
                     [
@@ -982,6 +1001,22 @@ impl Editor {
                         .clicked()
                         {
                             action = Some(31);
+                        }
+                        super::pointer::menu_separator(ui, th);
+                    }
+                    if self.selected_note_card().is_some() {
+                        if super::pointer::menu_row(
+                            ui,
+                            &mut self.text_icons,
+                            th,
+                            "a_description",
+                            "Markdown bearbeiten",
+                            "",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            action = Some(12);
                         }
                         super::pointer::menu_separator(ui, th);
                     }
@@ -1116,6 +1151,13 @@ impl Editor {
                         None => Err("Bitte zuerst eine Tabelle auswählen.".into()),
                     };
                     if let Err(error) = result {
+                        self.pending_toast = Some(error);
+                    }
+                }
+                12 => {
+                    if let Some((id, _)) = self.selected_note_card()
+                        && let Err(error) = self.edit_note_card(&id)
+                    {
                         self.pending_toast = Some(error);
                     }
                 }

@@ -136,6 +136,30 @@ pub fn svg(name: &str) -> Option<&'static str> {
         "mi_ArrowForward" => mat!("M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"),
         "mi_ExpandLess" => mat!("M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z"),
         // Android `Icons.Default.FormatColorFill` without the color bar below it (selection bar: fill shape).
+        // Formatting in Markdown notes
+        "md_heading" => mat!("M5 4v3h5.5v12h3V7H19V4z"),
+        "md_bold" => mat!(
+            "M15.6 10.79c.97-.67 1.65-1.77 1.65-2.79 0-2.26-1.75-4-4-4H7v14h7.04c2.09 0 3.71-1.7 3.71-3.79 0-1.52-.86-2.82-2.15-3.42zM10 6.5h3c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5h-3v-3zm3.5 9H10v-3h3.5c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5z"
+        ),
+        "md_italic" => mat!("M10 4v3h2.21l-3.42 8H6v3h8v-3h-2.21l3.42-8H18V4z"),
+        "md_strike" => mat!("M10 19h4v-3h-4v3zM5 4v3h5v3h4V7h5V4H5zM3 14h18v-2H3v2z"),
+        "md_bullets" => mat!(
+            "M4 10.5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5 1.5-.67 1.5-1.5-.67-1.5-1.5-1.5zm0-6c-.83 0-1.5.67-1.5 1.5S3.17 7.5 4 7.5 5.5 6.83 5.5 6 4.83 4.5 4 4.5zm0 12c-.83 0-1.5.68-1.5 1.5s.68 1.5 1.5 1.5 1.5-.68 1.5-1.5-.67-1.5-1.5-1.5zM7 19h14v-2H7v2zm0-6h14v-2H7v2zm0-8v2h14V5H7z"
+        ),
+        "md_numbers" => mat!(
+            "M2 17h2v.5H3v1h1v.5H2v1h3v-4H2v1zm1-9h1V4H2v1h1v3zm-1 3h1.8L2 13.1v.9h3v-1H3.2L5 10.9V10H2v1zm5-6v2h14V5H7zm0 14h14v-2H7v2zm0-6h14v-2H7v2z"
+        ),
+        "md_tasks" => mat!(
+            "M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.11 0 2-.9 2-2V5c0-1.1-.89-2-2-2zm0 16H5V5h14v14zm-9-2l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"
+        ),
+        "md_quote" => mat!("M6 17h3l2-4V7H5v6h3zm8 0h3l2-4V7h-6v6h3z"),
+        "md_code" => mat!(
+            "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"
+        ),
+        "md_outline" => mat!(
+            "M3 9h14V7H3v2zm0 4h14v-2H3v2zm0 4h14v-2H3v2zm16 0h2v-2h-2v2zm0-10v2h2V7h-2zm0 6h2v-2h-2v2z"
+        ),
+        "md_rule" => mat!("M3 11h18v2H3z"),
         "mi_FormatColorFill" => mat!(
             "M16.56 8.94L7.62 0 6.21 1.41l2.38 2.38-5.15 5.15c-.59.59-.59 1.54 0 2.12l5.5 5.5c.29.29.68.44 1.06.44s.77-.15 1.06-.44l5.5-5.5c.59-.58.59-1.53 0-2.12zM5.21 10L10 5.21 14.79 10H5.21zM19 11.5s-2 2.17-2 3.5c0 1.1.9 2 2 2s2-.9 2-2c0-1.33-2-3.5-2-3.5z"
         ),

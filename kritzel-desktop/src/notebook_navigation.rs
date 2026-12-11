@@ -3,6 +3,7 @@
 use super::*;
 use crate::i18n::{t, trs};
 use crate::library::{QUICK_FOLDER, TabEntry};
+use crate::new_menu::{self, New, NewMenu};
 use crate::theme::AppMenu;
 use egui::Ui;
 use std::collections::HashSet;
@@ -112,6 +113,8 @@ impl Navigation {
         th: &Theme,
         height: f32,
         active: Option<&Path>,
+        icons: &mut icons::Icons,
+        menu: NewMenu<'static>,
     ) -> Option<SectionAction> {
         let mut action = None;
         egui::ScrollArea::vertical()
@@ -158,11 +161,17 @@ impl Navigation {
                     if let Section::Group(folder) = &row.section
                         && folder != QUICK_FOLDER
                     {
-                        response.context_menu(|ui| {
-                            if let Some(chosen) = group_menu(ui, folder, height) {
-                                action = Some(chosen);
-                            }
-                        });
+                        egui::Popup::context_menu(&response)
+                            .app_menu()
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                let menu = NewMenu { folder, ..menu };
+                                new_menu::scrolling(ui, NewMenu::WIDTH, |ui| {
+                                    if let Some(new) = menu.show(ui, th, icons) {
+                                        action = Some(SectionAction::New(new, folder.clone()));
+                                    }
+                                });
+                            });
                     }
                 }
             });
@@ -289,30 +298,46 @@ impl Navigation {
 enum SectionAction {
     Open(PathBuf),
     Library,
-    NewSection(String),
-    NewGroup(String),
+    New(New, String),
 }
 
-fn menu_item(ui: &mut Ui, height: f32, label: &'static str) -> bool {
-    ui.add_sized([ui.available_width(), height], egui::Button::new(t(label)))
-        .clicked()
-}
-
-fn group_menu(ui: &mut Ui, folder: &str, height: f32) -> Option<SectionAction> {
-    ui.set_min_width(180.0);
-    let section = menu_item(ui, height, "Neuer Abschnitt");
-    let group = menu_item(ui, height, "Neue Gruppe …");
-    let action = if section {
-        Some(SectionAction::NewSection(folder.into()))
-    } else if group {
-        Some(SectionAction::NewGroup(folder.into()))
-    } else {
-        None
-    };
-    if action.is_some() {
-        ui.close();
+/// A note has no pages: its headings take their place.
+fn headings(ui: &mut Ui, th: &Theme, height: f32, note: &mut markdown::Note) {
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        t("Gliederung"),
+        font(12.0, W::Semi),
+        th.muted,
+    );
+    let headings = note.outline();
+    if headings.is_empty() {
+        ui.add_space(2.0);
+        let hint = egui::RichText::new(t("Überschriften beginnen mit #."));
+        ui.label(hint.color(th.muted).font(font(12.5, W::Regular)));
+        return;
     }
-    action
+    let top = headings.iter().map(|h| h.0).min().unwrap_or(1);
+    let mut chosen = None;
+    egui::ScrollArea::vertical()
+        .id_salt(("navigation_headings", &note.path))
+        .max_height(ui.available_height())
+        .show_rows(ui, height, headings.len(), |ui, visible| {
+            for (level, title, at) in &headings[visible] {
+                let depth = usize::from(level - top);
+                let row = ui.push_id(at, |ui| {
+                    nav_row(ui, th, title, height, depth, "", None, false)
+                });
+                if row.inner.clicked() {
+                    chosen = Some(*at);
+                }
+            }
+        });
+    if let Some(at) = chosen {
+        note.go_to(ui.ctx(), at);
+    }
 }
 
 enum PageAction {
@@ -455,36 +480,50 @@ impl App {
             let division = area.left() + area.width() * 0.53;
             let sections = Rect::from_min_max(area.min, pos2(division, area.bottom()));
             let pages = Rect::from_min_max(pos2(division, area.top()), area.max);
-            let ed = self
-                .editor
-                .as_mut()
-                .expect("navigation is only shown in the editor");
-            self.navigation.sync(&self.lib, &ed.file.meta.folder);
+            let folder = self.document_folder();
+            let active = self.open_path().map(Path::to_path_buf);
+            let menu = self.new_menu(true);
+            self.navigation.sync(&self.lib, &folder);
             let mut section_ui = region(ui, sections, th.surface, "navigation_sections");
-            let menu = section_ui.add_sized(
-                [section_ui.available_width(), row],
-                egui::Button::new(t("Abschnitte")).truncate(),
-            );
-            egui::Popup::menu(&menu).app_menu().show(|ui| {
-                if menu_item(ui, row, "Bibliothek öffnen") {
+            section_ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let label = t("Bibliothek");
+                let width = ui.available_width() - row - 4.0;
+                if ui
+                    .add_sized([width, row], egui::Button::new(label).truncate())
+                    .on_hover_text(t("Bibliothek öffnen"))
+                    .clicked()
+                {
                     action = Some(SectionAction::Library);
-                    ui.close();
                 }
-                if let Some(chosen) = group_menu(ui, &ed.file.meta.folder, row) {
-                    action = Some(chosen);
+                let menu = NewMenu {
+                    folder: &folder,
+                    ..menu
+                };
+                let size = vec2(row, row);
+                if let Some(new) = new_menu::plus_button(ui, size, th, &mut self.icons, menu) {
+                    action = Some(SectionAction::New(new, folder.clone()));
                 }
             });
-            if let Some(chosen) =
-                self.navigation
-                    .sections(&mut section_ui, th, row, ed.path.as_deref())
-            {
+            if let Some(chosen) = self.navigation.sections(
+                &mut section_ui,
+                th,
+                row,
+                active.as_deref(),
+                &mut self.icons,
+                menu,
+            ) {
                 action = Some(chosen);
             }
             let mut page_ui = region(ui, pages, th.surface2, "navigation_page_list");
             page_ui.add_enabled_ui(self.opening.is_none(), |ui| {
-                self.navigation.pages(ui, th, row, ed);
+                if let Some(ed) = &mut self.editor {
+                    self.navigation.pages(ui, th, row, ed);
+                } else if let Some(note) = &mut self.note {
+                    headings(ui, th, row, note);
+                }
             });
-            if ed.drawing() {
+            if self.editor.as_ref().is_some_and(Editor::drawing) {
                 action = None;
             }
         }
@@ -494,11 +533,13 @@ impl App {
         match action {
             Some(SectionAction::Open(path)) => self.open(&path),
             Some(SectionAction::Library) => self.go_home(),
-            Some(SectionAction::NewSection(folder)) => self.new_note_in(false, None, &folder),
-            Some(SectionAction::NewGroup(folder)) => {
-                self.navigation.expanded.insert(folder.clone());
-                self.navigation.revision = None;
-                self.open_folder_dialog(&folder, false);
+            Some(SectionAction::New(new, folder)) => {
+                if new == New::Folder {
+                    self.navigation.expanded.insert(folder.clone());
+                    self.navigation.revision = None;
+                }
+                let ctx = ui.ctx().clone();
+                self.create(&ctx, new, &folder, true);
             }
             None => {}
         }

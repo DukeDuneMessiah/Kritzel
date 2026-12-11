@@ -24,6 +24,52 @@ pub fn read_linked(path: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Last change of a file in milliseconds; 0 if unknown (browser).
+pub fn modified_ms(path: &Path) -> i64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    return fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |at| at.as_millis() as i64);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        0
+    }
+}
+
+/// The first `max` bytes of a file.
+pub fn read_start(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Read;
+        let mut out = Vec::new();
+        fs::File::open(path)?
+            .take(max as u64)
+            .read_to_end(&mut out)?;
+        Ok(out)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut bytes = fs::read(path)?;
+        bytes.truncate(max);
+        Ok(bytes)
+    }
+}
+
+/// Replaces a file in one step: after a crash either the old or the new content is there. A linked file (symbolic
+/// link) stays linked.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let real = fs::canonicalize(path);
+        write_linked(real.as_deref().unwrap_or(path), bytes)
+    }
+    #[cfg(target_arch = "wasm32")]
+    fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
 /// Writes a linked file via a sibling file and a rename, so it is never half-written.
 pub fn write_linked(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
