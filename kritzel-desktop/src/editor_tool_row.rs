@@ -1750,10 +1750,11 @@ impl Editor {
         }
         cy += 46.0;
         // Line 2: colors spread over the width.
-        let n = self.palette.len().max(1) as f32;
+        // The text boxes' palette (the pens' unless chosen otherwise in the settings).
+        let n = self.text_palette.len().max(1) as f32;
         let pitch = w / n;
-        for index in 0..self.palette.len() {
-            let c = self.palette[index];
+        for index in 0..self.text_palette.len() {
+            let c = self.text_palette[index];
             let ctr = pos2(x0 + pitch * (index as f32 + 0.5), cy);
             let resp = ui.interact(
                 Rect::from_center_size(ctr, vec2(pitch.min(34.0), BTN)),

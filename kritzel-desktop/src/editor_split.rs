@@ -813,6 +813,7 @@ impl Split {
             ed.tap_action.clone_from(&primary.tap_action);
             ed.clip_stays = primary.clip_stays;
             ed.palette.clone_from(&primary.palette);
+            ed.text_palette.clone_from(&primary.text_palette);
             ed.palette_choices.clone_from(&primary.palette_choices);
             // The header bar lies above the page: no stroke starts there.
             let filtered = PenFrame {

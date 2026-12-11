@@ -636,6 +636,91 @@ impl Card<'_> {
         });
     }
 
+    /// A switch on the left and the setting that only matters while it is on on the right (title, control, short
+    /// explanation; user wish 2026-12-11). The right column appears only while the switch is on; the left column keeps
+    /// its width, so nothing moves when switching. Below each other in a narrow window.
+    pub(crate) fn switch_beside(
+        &mut self,
+        value: &mut bool,
+        title: &str,
+        help: Option<&str>,
+        side_title: &str,
+        side_help: Option<&str>,
+        side: impl FnOnce(&mut egui::Ui),
+    ) {
+        let width = self.ui.available_width();
+        if width < 560. {
+            self.switch(value, title, help);
+            if *value {
+                self.row(side_title, side_help, side);
+            }
+            return;
+        }
+        self.divider();
+        let th = self.th;
+        let ui = &mut *self.ui;
+        let on = *value;
+        let gap = 32.;
+        let col_w = (width - gap) / 2.;
+        let text_w = col_w - 46. - 16.;
+        let layout = |ui: &egui::Ui, text: &str, size: f32, weight: W, color: Color32, w: f32| {
+            ui.painter()
+                .layout(crate::i18n::tx(text), font(size, weight), color, w)
+        };
+        let title_g = layout(ui, title, 14., W::Medium, th.ink, text_w);
+        let help_g = help.map(|h| layout(ui, h, 12.5, W::Regular, th.muted, text_w));
+        let left_h = title_g.size().y + help_g.as_ref().map_or(0., |g| 3. + g.size().y);
+        let side_title_g = layout(ui, side_title, 14., W::Medium, th.ink, col_w);
+        let side_help_g = side_help.map(|h| layout(ui, h, 12.5, W::Regular, th.muted, col_w));
+        let control_h = ui.spacing().interact_size.y.max(32.);
+        let right_h = side_title_g.size().y
+            + 8.
+            + control_h
+            + side_help_g.as_ref().map_or(0., |g| 6. + g.size().y);
+        let pad = 12.;
+        let h = left_h.max(right_h).max(34.) + 2. * pad;
+        let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+        // Left: title and explanation, the switch at the right edge of the column, level with the title.
+        let top = rect.top() + pad;
+        let title_h = title_g.size().y;
+        ui.painter().galley(pos2(rect.left(), top), title_g, th.ink);
+        if let Some(g) = help_g {
+            ui.painter()
+                .galley(pos2(rect.left(), top + title_h + 3.), g, th.muted);
+        }
+        let switch_center = pos2(rect.left() + col_w - 23., top + title_h / 2.);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new().max_rect(Rect::from_center_size(switch_center, vec2(46., 28.))),
+        );
+        toggle(&mut child, th, value, title);
+        if !on {
+            return;
+        }
+        // Right: a thin line between the columns, then title, control and explanation.
+        let line_x = rect.left() + col_w + gap / 2.;
+        ui.painter().line_segment(
+            [pos2(line_x, top), pos2(line_x, rect.bottom() - pad)],
+            Stroke::new(1., th.line),
+        );
+        let x = rect.left() + col_w + gap;
+        let side_title_h = side_title_g.size().y;
+        ui.painter().galley(pos2(x, top), side_title_g, th.ink);
+        let control_top = top + side_title_h + 8.;
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    pos2(x, control_top),
+                    vec2(col_w, control_h),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        side(&mut child);
+        if let Some(g) = side_help_g {
+            ui.painter()
+                .galley(pos2(x, control_top + control_h + 6.), g, th.muted);
+        }
+    }
+
     pub(crate) fn choice<T: PartialEq + Clone>(
         &mut self,
         value: &mut T,
@@ -1612,42 +1697,64 @@ fn render_section(
                     },
                 );
             });
+            // Two picture tiles side by side, like the hovering pen (user wish 2026-12-11).
             card(ui, "Finger", th, result, |c| {
-                c.switch(
-                    &mut s.finger_undo,
-                    "Fingertipp: Rückgängig und Wiederholen",
-                    Some("Kurz mit zwei Fingern auf die Seite tippen macht rückgängig, mit drei Fingern wiederholt."),
-                );
-                c.switch(
-                    &mut s.finger_clipboard,
-                    "Drei Finger wischen: Kopieren und Einfügen",
-                    Some("Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot."),
-                );
+                c.block(|ui| {
+                    use crate::settings_preview::{SwitchTile, TilePic, switch_tiles};
+                    switch_tiles(
+                        ui,
+                        th,
+                        &mut [
+                            SwitchTile {
+                                value: &mut s.finger_undo,
+                                title: "Fingertipp: Rückgängig und Wiederholen",
+                                note: "Zwei Finger: rückgängig. Drei Finger: wiederholen.",
+                                help: "Kurz mit zwei Fingern auf die Seite tippen macht rückgängig, mit drei Fingern wiederholt.",
+                                pic: TilePic::FingerTap,
+                            },
+                            SwitchTile {
+                                value: &mut s.finger_clipboard,
+                                title: "Drei Finger wischen: Kopieren und Einfügen",
+                                note: "Nach oben kopiert, nach unten fügt ein. Lenovo nutzt das oft für Screenshots.",
+                                help: "Nach oben kopiert die Auswahl, nach unten fügt ein. Lenovo belegt drei Finger oft mit dem Screenshot.",
+                                pic: TilePic::FingerSwipe,
+                            },
+                        ],
+                        1.0,
+                    );
+                });
             });
+            // Double tap left, its action right and only while it is on (user wish 2026-12-11).
             card(ui, "Stiftspitze", th, result, |c| {
-                c.switch(
+                let mut tap = s.tap_action.clone();
+                c.switch_beside(
                     &mut s.double_tip_toggle,
                     "Doppeltipp",
-                    Some("Zweimal kurz mit der Spitze tippen löst die Aktion darunter aus."),
-                );
-                let mut tap = s.tap_action.clone();
-                c.row(
-                    "Aktion bei Doppeltipp",
+                    Some("Zweimal kurz mit der Spitze tippen löst die gewählte Aktion aus."),
+                    "Aktion",
                     Some("Ein zweiter Doppeltipp schaltet ein gewähltes Werkzeug wieder zurück."),
                     |ui| action_picker(ui, "tip_action", &mut tap, false),
                 );
                 s.tap_action = tap;
-                c.choice(
-                    &mut s.clip_stays,
-                    &[
-                        (true, "Bleibt an (Umschalter)"),
-                        (false, "Nach einem Rahmen zurück"),
-                    ],
-                    "Ausschnitt per Doppeltipp oder Taste",
-                    Some(
-                        "Umschalter: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt.",
-                    ),
-                );
+                // How a clip by tap or button press ends: only shown while one of them actually starts a clip (a held
+                // button ends it on release anyway).
+                let clip_by_tap = s.double_tip_toggle && s.tap_action == "CLIP";
+                let clip_by_button = kritzel_core::pen_shortcuts::SignalRouter::bindings(s)
+                    .iter()
+                    .any(|b| b.action == "CLIP" && !b.hold);
+                if clip_by_tap || clip_by_button {
+                    c.choice(
+                        &mut s.clip_stays,
+                        &[
+                            (true, "Bleibt an"),
+                            (false, "Ein Rahmen"),
+                        ],
+                        "Ausschnitt per Doppeltipp oder Taste",
+                        Some(
+                            "Bleibt an: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt. Ein Rahmen: danach zurück zum Stift.",
+                        ),
+                    );
+                }
                 c.switch(
                     &mut s.triple_tip_next_pen,
                     "Dreifachtipp wechselt den Stift",
@@ -1773,18 +1880,21 @@ fn render_section(
                             SwitchTile {
                                 value: &mut s.hover_marker,
                                 title: "Werkzeugsymbol an der Stiftspitze",
+                                note: "",
                                 help: "Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.",
                                 pic: TilePic::ToolIcon,
                             },
                             SwitchTile {
                                 value: &mut s.hover_dot,
                                 title: "Tintenpunkt unter dem Stift",
+                                note: "",
                                 help: "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
                                 pic: TilePic::InkDot,
                             },
                             SwitchTile {
                                 value: &mut s.hold_animation,
                                 title: "Halte-Animation",
+                                note: "",
                                 help: "Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.",
                                 pic: TilePic::HoldRing,
                             },
@@ -1810,51 +1920,102 @@ fn render_section(
                     }
                 }
             });
+            // Switch left, its hold time right (user wish 2026-12-11).
             card(ui, "Stiftrad", th, result, |c| {
-                c.switch(
+                c.switch_beside(
                     &mut s.pen_wheel,
                     "Stiftrad beim Halten",
                     Some(
-                        "Den Stift auf einer Stelle ruhig halten: ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich um die Spitze. Zum gewünschten Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring. Der Haltepunkt bleibt dabei nicht auf der Seite.",
+                        "Den Stift auf einer Stelle ruhig halten: Ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich. Zu einem Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring.",
                     ),
+                    "Haltezeit",
+                    Some("Immer etwas länger als bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
+                    |ui| {
+                        segmented(
+                            ui,
+                            th,
+                            &mut s.pen_wheel_delay,
+                            &[(600, "Kurz"), (800, "Normal"), (1100, "Lang")],
+                        );
+                    },
                 );
                 c.preview(Anim::PenWheel(s.pen_wheel));
-                if s.pen_wheel {
-                    c.choice(
-                        &mut s.pen_wheel_delay,
-                        &[(600, "Kurz"), (800, "Normal"), (1100, "Lang")],
-                        "Haltezeit des Stiftrads",
-                        Some("Wie lange der Stift ruhen muss. Mindestens etwas länger als die Haltezeit bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
-                    );
-                }
             });
             // The modes of the first bar's "Modi" button together (user wish 2026-12-01).
             card(ui, "Modi", th, result, |c| {
-                c.switch(
+                c.switch_beside(
                     &mut s.shape_recognition,
                     "Form beim Halten",
-                    Some("Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen."),
+                    Some("Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen."),
+                    "Haltezeit",
+                    Some("Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
+                    |ui| {
+                        segmented(
+                            ui,
+                            th,
+                            &mut s.hold_delay,
+                            &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
+                        );
+                    },
                 );
                 c.preview(Anim::DrawHold(s.shape_recognition));
-                c.choice(
-                    &mut s.hold_delay,
-                    &[(250, "Kurz"), (380, "Normal"), (600, "Lang")],
-                    "Haltezeit",
-                    Some("Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
-                );
-                c.switch(
-                    &mut s.scribble_erase,
-                    "Kritzeln zum Radieren",
-                    Some(
-                        "Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).",
-                    ),
-                );
+                // The other modes as picture tiles; the animation below shows the tile under the pointer or the one
+                // switched last (user wish 2026-12-11).
+                let shown_id = egui::Id::unique("settings_modes_preview");
+                let mut shown = 1;
+                c.block(|ui| {
+                    use crate::settings_preview::{SwitchTile, TilePic, switch_tiles};
+                    shown = ui.data(|d| d.get_temp(shown_id)).unwrap_or(1);
+                    let out = switch_tiles(
+                        ui,
+                        th,
+                        &mut [
+                            SwitchTile {
+                                value: &mut s.scribble_erase,
+                                title: "Kritzeln zum Radieren",
+                                note: "Über Tinte kritzeln radiert sie.",
+                                help: "Mehrmals eng über bestehende Tinte oder Formen kritzeln radiert sie direkt aus (mit „Handschrift behalten“ zum Rückgängigmachen).",
+                                pic: TilePic::Scribble,
+                            },
+                            SwitchTile {
+                                value: &mut s.math_mode,
+                                title: "Mathe-Modus",
+                                note: "Brüche und Wurzeln werden sauber.",
+                                help: "Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus.",
+                                pic: TilePic::Math,
+                            },
+                            SwitchTile {
+                                value: &mut s.schematic_mode,
+                                title: "Schaltplan-Modus",
+                                note: "Striche werden rechtwinklige Leitungen.",
+                                help: "Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift. Der Modus funktioniert auch ohne Magnet und ohne Raster und ändert diese Einstellungen nicht.",
+                                pic: TilePic::Schematic,
+                            },
+                            SwitchTile {
+                                value: &mut s.stylus_only,
+                                title: "Nur der Stift zeichnet",
+                                note: "Finger verschieben nur die Seite.",
+                                help: "Finger verschieben und zoomen die Ansicht.",
+                                pic: TilePic::StylusOnly,
+                            },
+                        ],
+                        1.0,
+                    );
+                    if let Some(i) = out.changed.or(out.hovered) {
+                        shown = i;
+                        ui.data_mut(|d| d.insert_temp(shown_id, i));
+                    }
+                });
+                c.preview(match shown {
+                    0 => Anim::ScribbleErase(s.scribble_erase),
+                    1 => Anim::Math(s.math_mode),
+                    2 => Anim::Schematic(s.schematic_mode),
+                    _ => Anim::StylusOnly(s.stylus_only),
+                });
                 if s.scribble_erase {
                     c.row(
                         "Auslösen beim Kritzeln",
-                        Some(
-                            "Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.",
-                        ),
+                        Some("Wie schnell Kritzeln radiert. „Sehr früh“ greift schon nach kurzem Durchstreichen."),
                         |ui| {
                             if cfg!(target_os = "android") {
                                 // Keep each option tall enough to tap on the tablet.
@@ -1869,54 +2030,99 @@ fn render_section(
                         },
                     );
                 }
-                c.switch(
-                    &mut s.math_mode,
-                    "Mathe-Modus",
-                    Some("Bruchstriche, Wurzeln und doppelte Unterstreichungen werden nach dem Strich sauber angepasst. Zeichnen und Halten ist dann aus."),
-                );
-                c.preview(Anim::Math(s.math_mode));
-                c.switch(
-                    &mut s.schematic_mode,
-                    "Schaltplan-Modus",
-                    Some("Striche, die an einem Anschluss oder einer Leitung beginnen, werden beim Abheben zu rechtwinkligen Leitungen. Verschobene Bauteile nehmen ihre Leitungen mit; alles andere bleibt Handschrift. Der Modus funktioniert auch ohne Magnet und ohne Raster und ändert diese Einstellungen nicht."),
-                );
+            });
+            // Everything about snapping in one card: the magnet, its parts as picture tiles (greyed out while the magnet
+            // is off), guide lines, grid and catch radius (user wish 2026-12-11).
+            card(ui, "Einrasten", th, result, |c| {
                 c.switch(
                     &mut s.snap_enabled,
                     "Einrasten (Magnet)",
-                    Some("Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile."),
+                    Some("Linien, Formen und Auswahlen rasten ein. Aus: alles ganz frei. Auch über den Magnet in der Werkzeugzeile."),
                 );
-                c.switch(
-                    &mut s.snap_angle,
-                    "Einrasten: Winkel (45°)",
-                    Some("Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist."),
-                );
-                c.switch(
-                    &mut s.snap_objects,
-                    "Einrasten: Objekte und Führungslinien",
-                    Some("Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist."),
-                );
-                c.switch(
-                    &mut s.snap_resize,
-                    "Beim Vergrössern einrasten",
-                    Some("Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist."),
+                let magnet = s.snap_enabled;
+                c.block(|ui| {
+                    use crate::settings_preview::{SwitchTile, TilePic, switch_tiles};
+                    ui.add_enabled_ui(magnet, |ui| {
+                        switch_tiles(
+                            ui,
+                            th,
+                            &mut [
+                                SwitchTile {
+                                    value: &mut s.snap_angle,
+                                    title: "Winkel (45°)",
+                                    note: "Linien in 45°-, das Lineal in 15°-Schritten.",
+                                    help: "Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist.",
+                                    pic: TilePic::SnapAngle,
+                                },
+                                SwitchTile {
+                                    value: &mut s.snap_objects,
+                                    title: "An Objekten",
+                                    note: "Ecken, Kanten und Anschlüsse.",
+                                    help: "Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist.",
+                                    pic: TilePic::SnapObjects,
+                                },
+                                SwitchTile {
+                                    value: &mut s.snap_resize,
+                                    title: "Beim Vergrössern",
+                                    note: "Die gezogene Ecke rastet aufs Raster.",
+                                    help: "Teil des Magnets: Beim Ziehen an den Griffen einer Auswahl bleibt die gegenüberliegende Ecke stehen, und die gezogene Ecke rastet aufs Raster ein. Nur wirksam, wenn der Magnet an ist.",
+                                    pic: TilePic::SnapResize,
+                                },
+                                SwitchTile {
+                                    value: &mut s.snap_line_grid,
+                                    title: "Raster auf Linien",
+                                    note: "Linienenden rasten am Raster ein.",
+                                    help: "Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (unten).",
+                                    pic: TilePic::SnapLineGrid,
+                                },
+                            ],
+                            1.0,
+                        );
+                    });
+                });
+                c.stacked(
+                    "Führungslinien beim Ausrichten",
+                    Some("Gestrichelte Linien, wenn eine verschobene Auswahl an anderen Objekten einrastet: an Kanten und Mitten, nur Mitte auf Mitte oder keine."),
+                    |ui| {
+                        ui.add_enabled_ui(magnet, |ui| {
+                            crate::settings_preview::tiles_wide(
+                                ui,
+                                th,
+                                &mut s.snap_guides,
+                                &[
+                                    (0u8, "Alle", crate::settings_preview::Mock::GuidesAll),
+                                    (1, "Mitten", crate::settings_preview::Mock::GuidesCenters),
+                                    (2, "Aus", crate::settings_preview::Mock::GuidesOff),
+                                ],
+                                64.,
+                            );
+                        });
+                    },
                 );
                 c.choice(
-                    &mut s.snap_guides,
-                    &[(0u8, "Alle"), (1, "Mitten"), (2, "Aus")],
-                    "Führungslinien beim Ausrichten",
-                    Some("Die gestrichelten Linien, wenn eine Auswahl beim Verschieben an anderen Objekten einrastet. Alle: Kanten und Mitten (3 × 3 Kombinationen). Mitten: nur Mitte auf Mitte, dann ist es leicht zu treffen. Aus: keine Ausrichtung an Kanten und Mitten. Nur wirksam, wenn der Magnet an ist."),
+                    &mut s.snap_grid,
+                    &[
+                        (0.0, "Aus"),
+                        (kritzel_core::snap::GRID_LIKE_PAPER, "Wie Papier"),
+                        (5.0, "5"),
+                        (10.0, "10"),
+                        (20.0, "20"),
+                        (25.0, "25"),
+                    ],
+                    "Raster",
+                    Some("Wo nichts anderes in der Nähe ist, rastet alles am Raster ein. „Wie Papier“: auf den Karos oder Punkten der Seite. Zahlen: Seitenpunkte (14,2 = 5 mm)."),
                 );
-                c.switch(
-                    &mut s.snap_line_grid,
-                    "Raster auf Linien",
-                    Some("Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (im Menü „Modi“ oder unten bei „Einrasten“)."),
+                let mut radius = s.snap_radius.clamp(4., 40.);
+                c.row(
+                    "Fangradius",
+                    Some("Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet (Bildschirmpunkte)."),
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut radius, 4.0..=40.0).show_value(true));
+                    },
                 );
-                c.switch(
-                    &mut s.stylus_only,
-                    "Nur der Stift zeichnet",
-                    Some("Finger verschieben und zoomen die Ansicht."),
-                );
-                c.preview(Anim::StylusOnly(s.stylus_only));
+                if radius != s.snap_radius.clamp(4., 40.) {
+                    s.snap_radius = radius;
+                }
             });
             card(ui, "Auswahl", th, result, |c| {
                 c.choice(
@@ -1938,32 +2144,6 @@ fn render_section(
             });
             card(ui, "Neue Textfelder", th, result, |c| {
                 text_defaults_card(c, s, th);
-            });
-            card(ui, "Einrasten", th, result, |c| {
-                let mut radius = s.snap_radius.clamp(4., 40.);
-                c.row(
-                    "Fangradius",
-                    Some("Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet."),
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut radius, 4.0..=40.0).show_value(true));
-                    },
-                );
-                if radius != s.snap_radius.clamp(4., 40.) {
-                    s.snap_radius = radius;
-                }
-                c.choice(
-                    &mut s.snap_grid,
-                    &[
-                        (0.0, "Aus"),
-                        (kritzel_core::snap::GRID_LIKE_PAPER, "Wie Papier"),
-                        (5.0, "5"),
-                        (10.0, "10"),
-                        (20.0, "20"),
-                        (25.0, "25"),
-                    ],
-                    "Raster",
-                    Some("Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten. „Wie Papier“: auf den Karos oder Punkten der Seite, auch bei ½ und ¼. Zahlen: Seitenpunkte (14,2 = 5 mm)."),
-                );
             });
             card(ui, "Radierer", th, result, |c| {
                 c.choice(
@@ -2384,14 +2564,14 @@ fn palette_section(
             state.slot = slot;
         }
     }
-    // One palette for everything, or own ones for pens, marker and folders (user wish 2026-12-10). Switched off, the
-    // choices stay stored for the next time.
+    // One palette for everything, or own ones for pens, marker, text boxes (user wish 2026-12-11) and folders (user
+    // wish 2026-12-10). Switched off, the choices stay stored for the next time.
     card(ui, "Paletten", th, result, |c| {
         let mut separate = s.separate_palettes();
         c.switch(
             &mut separate,
             "Verschiedene Paletten",
-            Some("Stifte, Marker und Ordner bekommen je eine eigene Palette. Aus: Der Marker nimmt die Palette der Stifte, Ordner behalten ihre Farben."),
+            Some("Stifte, Marker, Textfelder und Ordner bekommen je eine eigene Palette. Aus: Marker und Textfelder nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
         );
         if separate != s.separate_palettes() {
             s.separate_palettes_on = Some(separate);
@@ -2426,6 +2606,22 @@ fn palette_section(
                 s.marker_palette_index = index;
             }
         });
+        c.row(
+            "Textfelder",
+            Some("Farben beim Schreiben von Text und in der Leiste eines Textfelds."),
+            |ui| {
+                if let Some(index) = crate::color_picker::palette_picker(
+                    ui,
+                    th,
+                    "text",
+                    s.text_palette_index,
+                    Some(("Wie Stift", &pens)),
+                    &choices,
+                ) {
+                    s.text_palette_index = index;
+                }
+            },
+        );
         c.row(
             "Ordner",
             Some("Nur die Anzeige: Die Ordnerfarben bleiben gespeichert, andere Geräte zeigen ihre eigene Palette."),
@@ -2488,7 +2684,7 @@ fn palette_section(
                 }
                 let full = customs.len() >= MAX_PALETTES;
                 if !full && chip(ui, th, "+ Neue Palette", false).clicked() {
-                    // A new, still empty palette is only edited here; the pens keep theirs until "Verwenden".
+                    // A new, still empty palette is only edited here; the pens keep theirs until it is chosen in "Farbpalette".
                     let pens = s.palette_index;
                     if let Some(new) = s.new_custom_palette("Palette", &[]) {
                         s.palette_index = pens;
@@ -2661,27 +2857,6 @@ fn palette_section(
                 state.picker.set_color(color);
             }
         }
-        let selected = s.custom_slot() == Some(slot);
-        let mut choose = false;
-        c.row(
-            "Verwenden",
-            Some("Diese Palette im Stiftmenü und in der Werkzeugzeile zeigen."),
-            |ui| {
-                choose = ui
-                    .add(
-                        egui::Button::new(crate::i18n::t(if selected {
-                            "Gewählt"
-                        } else {
-                            "Verwenden"
-                        }))
-                        .selected(selected),
-                    )
-                    .clicked();
-            },
-        );
-        if choose {
-            s.palette_index = CUSTOM_INDEX + slot as i32;
-        }
         let (mut import, mut export) = (false, false);
         c.row(
             "Datei",
@@ -2841,7 +3016,7 @@ fn palette_section(
             state.drag = Some(ColorDrag::New(color));
         }
         if add {
-            // Only the edited palette gets the color; the pens keep their palette until "Verwenden".
+            // Only the edited palette gets the color; the pens keep their palette until it is chosen in "Farbpalette".
             let pens = s.palette_index;
             s.add_custom_color_to(state.slot, state.picker.color());
             s.palette_index = pens;
@@ -3230,6 +3405,132 @@ mod tests {
         }
     }
 
+    /// The whole "Stift, Tasten und Gesten" and "Schreiben und Radieren" pages, wide and narrow:
+    /// `cargo test -p kritzel-desktop --lib long_pages_snapshot -- --ignored`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn long_pages_snapshot() {
+        use crate::qa_render;
+        for (section, width, magnet) in [
+            (1, 992., true),
+            (1, 512., false),
+            (2, 992., true),
+            (2, 992., false),
+            (2, 512., true),
+        ] {
+            let th = Theme::DARK;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let mut settings = Settings {
+                snap_enabled: magnet,
+                scribble_erase: true,
+                double_tip_toggle: magnet,
+                tap_action: "CLIP".into(),
+                ..Default::default()
+            };
+            let mut state = PageState {
+                section,
+                learn: false,
+                palette: Default::default(),
+            };
+            let info = Info {
+                backend: String::new(),
+                last_signal: String::new(),
+                press_gap: None,
+                root: String::new(),
+                error: None,
+                crash_log: None,
+                browser: false,
+                view: None,
+            };
+            let mut icons = crate::icons::Icons::default();
+            let height = 4064.;
+            let mut output = None;
+            for frame in 0..3 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(width, height, frame), |ui| {
+                    egui::Frame::NONE
+                        .fill(th.bg)
+                        .inner_margin(egui::Margin::symmetric(24, 18))
+                        .show(ui, |ui| {
+                            render_page(
+                                ui,
+                                &mut settings,
+                                &mut state,
+                                &info,
+                                &th,
+                                &mut icons,
+                                None,
+                            );
+                        });
+                }));
+            }
+            let name = format!("seite-{section}-{}-{}", width as u32, magnet);
+            qa_render::save(&ctx, output.unwrap(), width, height, &name);
+        }
+    }
+
+    /// Pen wheel and shape on hold with the hold time beside the switch (on and off, wide and narrow):
+    /// `cargo test -p kritzel-desktop --lib hold_time_beside_snapshot -- --ignored`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn hold_time_beside_snapshot() {
+        use crate::qa_render;
+        for (width, shapes) in [(992., true), (992., false), (512., true)] {
+            let th = Theme::DARK;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let mut s = Settings {
+                pen_wheel: true,
+                shape_recognition: shapes,
+                ..Default::default()
+            };
+            let mut output = None;
+            for frame in 0..3 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(width, 640., frame), |ui| {
+                    ui.painter().rect_filled(ui.max_rect(), 0., th.bg);
+                    let mut result = PageResult::default();
+                    card(ui, "Stiftrad", &th, &mut result, |c| {
+                        c.switch_beside(
+                            &mut s.pen_wheel,
+                            "Stiftrad beim Halten",
+                            Some("Den Stift auf einer Stelle ruhig halten: Ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich. Zu einem Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring."),
+                            "Haltezeit",
+                            Some("Immer etwas länger als bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht."),
+                            |ui| {
+                                segmented(ui, &th, &mut s.pen_wheel_delay, &[(600, "Kurz"), (800, "Normal"), (1100, "Lang")]);
+                            },
+                        );
+                    });
+                    card(ui, "Modi", &th, &mut result, |c| {
+                        c.switch_beside(
+                            &mut s.shape_recognition,
+                            "Form beim Halten",
+                            Some("Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen."),
+                            "Haltezeit",
+                            Some("Lang hilft, wenn beim Schreiben versehentlich Formen entstehen."),
+                            |ui| {
+                                segmented(ui, &th, &mut s.hold_delay, &[(250, "Kurz"), (380, "Normal"), (600, "Lang")]);
+                            },
+                        );
+                        c.switch(&mut s.math_mode, "Mathe-Modus", Some("Bruchstriche, Wurzeln …"));
+                    });
+                }));
+            }
+            let name = format!("haltezeit-daneben-{}-{}", width as u32, shapes);
+            qa_render::save(&ctx, output.unwrap(), width, 640., &name);
+        }
+    }
+
     /// Visual check of the "Farben" page with two custom palettes (one imported from Xournal++) and an open color
     /// picker:
     /// `cargo test -p kritzel-desktop --lib palette_page_snapshot -- --ignored`, images in
@@ -3257,6 +3558,7 @@ mod tests {
             if dark || width < 1000. {
                 settings.separate_palettes_on = Some(true);
                 settings.marker_palette_index = Some(5);
+                settings.text_palette_index = Some(3);
                 settings.folder_palette_index = Some(kritzel_core::palette::CUSTOM_INDEX + 1);
             }
             let mut state = PageState {

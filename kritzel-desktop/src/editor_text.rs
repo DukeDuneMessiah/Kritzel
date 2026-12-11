@@ -361,7 +361,8 @@ impl Editor {
     pub(super) fn text_style_controls(&mut self, ui: &mut Ui, th: &Theme) {
         let old_color = self.color();
         let mut color = old_color;
-        color_choices(ui, &mut color, th, &self.palette);
+        // Text boxes have a palette of their own (the pens' unless chosen otherwise).
+        color_choices(ui, &mut color, th, &self.text_palette);
         // Clamp the slider's display, never an imported element's stored size.
         let mut size = self.width().clamp(8.0, 64.0);
         ui.spacing_mut().slider_width = 180.0;

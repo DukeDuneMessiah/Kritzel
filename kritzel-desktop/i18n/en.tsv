@@ -1109,12 +1109,9 @@ Beim Abheben wird das Ende des Füllerstrichs kurz etwas dicker, wie wenn Tinte 
 Schwebender Stift	Hovering pen
 Werkzeugsymbol an der Stiftspitze	Tool symbol at the pen tip
 Zeigt beim Schweben ein kleines, halbdurchsichtiges Symbol von Stift, Radierer oder Lasso.	Shows a small, semi-transparent symbol of pen, eraser or lasso while hovering.
-Zweimal kurz mit der Spitze tippen löst die Aktion darunter aus.	Tapping twice quickly with the tip triggers the action below.
 Aktion bei Doppeltipp	Action on double tap
 Ein zweiter Doppeltipp schaltet ein gewähltes Werkzeug wieder zurück.	A second double tap switches a chosen tool back.
-Nach einem Rahmen zurück	Back after one frame
 Ausschnitt per Doppeltipp oder Taste	Clip by double tap or button
-Umschalter: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt.	Toggle: another double tap or button press ends the clip.
 Dreifachtipp wechselt den Stift	Triple tap switches the pen
 Dreimal kurz tippen wählt den nächsten Stift der Palette.	Tapping three times quickly chooses the next pen of the palette.
 Eingabegerät	Input device
@@ -1146,7 +1143,6 @@ Schnellste: geringster Rückstand des Strichs. Ohne Reissen: kein Tearing, das n
 Schrift für neue Textfelder	Font for new text boxes
 Aus: Formen, Linien und Objekte lassen sich ganz frei zeichnen und verschieben, ohne Führungslinien und ohne 0°/45°/90°-Sperre. Auch über den Magnet in der Werkzeugzeile.	Off: shapes, lines and objects can be drawn and moved completely freely, without guide lines and without the 0°/45°/90° lock. Also via the magnet in the ribbon.
 Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	How close a point or edge must be for it to snap.
-Formen, Linienenden und verschobene Objekte rasten am Raster ein, wo sie an nichts anderem einrasten. „Wie Papier“: auf den Karos oder Punkten der Seite, auch bei ½ und ¼. Zahlen: Seitenpunkte (14,2 = 5 mm).	Shapes, line ends and moved objects snap to the grid where they snap to nothing else. “Like paper”: on the squares or dots of the page, also at ½ and ¼. Numbers: page points (14.2 = 5 mm).
 Wächst beim schnellen Radieren	Grows when erasing quickly
 Aus: Textfelder bleiben stehen und lassen sich über die Auswahl löschen.	Off: text boxes stay and can be deleted via the selection.
 Einzeln blättern wie in einem Heft oder alle Seiten fortlaufend untereinander scrollen.	Flip page by page like a notebook or scroll through all pages one below the other.
@@ -1186,8 +1182,6 @@ Enter übernimmt den Namen.	Enter applies the name.
 {} von {} Farben. Antippen wählt die Farbe zum Ändern oder Löschen aus, ziehen ordnet um.	{} of {} colors. Tap a color to select it for changing or deleting, drag to reorder.
 Noch leer. Unten eine Farbe mischen und hinzufügen oder ihren Punkt hierher ziehen.	Still empty. Mix a color below and add it, or drag its dot here.
 {} · antippen: auswählen, ziehen: umordnen	{} · tap: select, drag: reorder
-Diese Palette im Stiftmenü und in der Werkzeugzeile zeigen.	Show this palette in the pen menu and in the ribbon.
-Gewählt	Chosen
 GIMP-Palette (.gpl) wie in Xournal++, GIMP, Inkscape und Krita. Import legt eine neue Palette an.	GIMP palette (.gpl) as in Xournal++, GIMP, Inkscape and Krita. Import creates a new palette.
 Palette löschen	Delete palette
 Die letzte eigene Palette wird nur geleert.	The last own palette is only emptied.
@@ -1701,7 +1695,6 @@ Belegung entfernen	Remove assignment
 Taste anlernen	Learn button
 Doppelklick Taste 1	Double click button 1
 Doppelklick Taste 2	Double click button 2
-Bleibt an (Umschalter)	Stays on (toggle)
 Ohne Reissen	Without tearing
 Vorhandene Felder behalten ihre Schrift.	Existing boxes keep their font.
 Radiert Textfelder	Erases text boxes
@@ -1870,7 +1863,6 @@ Textfelder	Text boxes
 Umbenennen	Rename
 Verkleinern	Shrink
 Verschieben	Move
-Verwenden	Use
 Verwerfen	Discard
 Vorhersagezeit	Prediction time
 Washi-Tape	Washi tape
@@ -2011,13 +2003,11 @@ Form beim Halten: Stift am Ende ruhig halten macht eine Form (Ring zeigt die Zei
 Einrasten (Magnet)	Snapping (magnet)
 Einrasten (Magnet): Linien in 45°-Schritten, Formen an anderen Formen, mit Führungslinien	Snapping (magnet): lines in 45° steps, shapes snap to other shapes, with guide lines
 Formen und Einrasten	Shapes and snapping
-Stift am Ende kurz ruhig halten macht aus dem Strich eine Linie, einen Pfeil (auch gebogen), einen Kreis, einen Halbkreis, ein Rechteck … Ein Ring zeigt, wie lange es noch dauert. Danach lässt sich die Form mit dem Stift noch ziehen und drehen.	Keeping the pen still for a moment at the end turns the stroke into a line, arrow (also curved), circle, semicircle, rectangle … A ring shows how long it still takes. Afterwards you can still drag and rotate the shape with the pen.
+Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen.	Keep the pen still for a moment at the end of a stroke: it becomes a line, arrow, circle, semicircle, rectangle … Afterwards you can still drag and rotate the shape.
 Haltezeit	Hold time
 Kurz	Short
 Lang	Long
-Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen.	How long the pen has to rest. Long helps if shapes appear by accident while writing.
-Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile.	Lines snap in 45° steps (0°, 45°, 90° …), shapes snap to other shapes, with guide lines. Off: everything is completely free, also when dragging a held shape. Also available through the magnet in the tool row.
-Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	Screen points: how close a point or edge has to be to snap.
+Lang hilft, wenn beim Schreiben versehentlich Formen entstehen.	Long helps if shapes appear by accident while writing.
 Name (optional)	Name (optional)
 ↶ Handschrift behalten	↶ Keep handwriting
 Kurzbefehl Strg+Alt+K	Shortcut Ctrl+Alt+K
@@ -2075,13 +2065,11 @@ Modi	Modes
 Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet	Modes: shape on hold, math, magnet, only the pen draws
 Magnet (Einrasten)	Magnet (snap)
 Raster auf Linien	Grid on lines
-Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (im Menü „Modi“ oder unten bei „Einrasten“).	A line end attached to another line snaps where that line meets the grid. Needs the magnet and a grid (in the "Modes" menu or below under "Snapping").
 Teil des Magnets: Linien rasten in 45°-Schritten ein, gehaltene Linien ebenso, das Lineal in 15°-Schritten. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: lines snap in 45° steps, held lines too, the ruler in 15° steps. Only in effect while the magnet is on.
 Teil des Magnets: Formen und Linien rasten an Anschlusspunkten, Ecken und Kanten anderer Objekte ein, mit Führungslinien und gleichen Abständen. Nur wirksam, wenn der Magnet an ist.	Part of the magnet: shapes and lines snap to connection points, corners and edges of other objects, with guide lines and equal spacing. Only in effect while the magnet is on.
 Einrasten: Winkel (45°)	Snapping: angle (45°)
 Einrasten: Objekte	Snapping: objects
 Einrasten: Raster	Snapping: grid
-Einrasten: Objekte und Führungslinien	Snapping: objects and guide lines
 Winkel (45°)	Angle (45°)
 Objekte und Führungslinien	Objects and guide lines
 Papier	Paper
@@ -2091,7 +2079,6 @@ Mitten	Centers
 Führungslinien	Guide lines
 Führungslinien beim Ausrichten	Guide lines when aligning
 Einrasten: Führungslinien	Snapping: guide lines
-Die gestrichelten Linien, wenn eine Auswahl beim Verschieben an anderen Objekten einrastet. Alle: Kanten und Mitten (3 × 3 Kombinationen). Mitten: nur Mitte auf Mitte, dann ist es leicht zu treffen. Aus: keine Ausrichtung an Kanten und Mitten. Nur wirksam, wenn der Magnet an ist.	The dashed lines shown when a selection snaps to other objects while moving. All: edges and centers (3 × 3 combinations). Centers: only center to center, which is easy to hit. Off: no alignment to edges and centers. Only in effect while the magnet is on.
 Zuerst den Magnet einschalten	Switch the magnet on first
 Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.	Snapping (magnet) is off. Switch the magnet on first.
 Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten	Off while math mode is on: holding only creates math signs there
@@ -2285,7 +2272,6 @@ PALETTE FÜR MARKER	MARKER PALETTE
 Wie Stift	Same as pens
 Paletten	Palettes
 Verschiedene Paletten	Different palettes
-Stifte, Marker und Ordner bekommen je eine eigene Palette. Aus: Der Marker nimmt die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker and folders each get a palette of their own. Off: the marker uses the pens' palette, folders keep their colors.
 Ordnerfarben (Standard)	Folder colors (standard)
 Nur die Anzeige: Die Ordnerfarben bleiben gespeichert, andere Geräte zeigen ihre eigene Palette.	Display only: the folder colors stay stored, other devices show their own palette.
 Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben.	The marker can have a palette of its own, for example with lighter colors.
@@ -2309,9 +2295,8 @@ gleich	merge
 Sinus: Wiederholungen ändern	Sine: change repetitions
 Stiftrad	Pen wheel
 Stiftrad beim Halten	Pen wheel on hold
-Den Stift auf einer Stelle ruhig halten: ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich um die Spitze. Zum gewünschten Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring. Der Haltepunkt bleibt dabei nicht auf der Seite.	Hold the pen still on one spot: a ring with the pens of the active favorites set opens around the tip. Slide to the pen you want and lift to choose it; lifting in the middle closes the ring. The resting dot is not left on the page.
-Haltezeit des Stiftrads	Hold time of the pen wheel
-Wie lange der Stift ruhen muss. Mindestens etwas länger als die Haltezeit bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht.	How long the pen has to rest. Always a little longer than the hold time of "Shape on hold". Long helps if the ring opens by accident.
+Den Stift auf einer Stelle ruhig halten: Ein Ring mit den Stiften des aktiven Favoriten-Sets öffnet sich. Zu einem Stift gleiten und abheben wählt ihn, in der Mitte abheben schließt den Ring.	Hold the pen still on one spot: a ring with the pens of the active favorites set opens. Slide to a pen and lift to choose it; lifting in the middle closes the ring.
+Immer etwas länger als bei „Form beim Halten“. Lang hilft, wenn der Ring versehentlich aufgeht.	Always a little longer than for "Shape on hold". Long helps if the ring opens by accident.
 Aus: Stift ruhig halten tut nichts, ein Punkt entsteht	Off: resting the pen does nothing, a dot is drawn
 Stift ruhig halten …	Hold the pen still …
 Ein Ring mit den Lieblingsstiften öffnet sich	A ring with the favorite pens opens
@@ -2447,7 +2432,6 @@ Sehr früh	Very early
 Früh	Early
 Streng	Strict
 Auslösen beim Kritzeln	Scribble sensitivity
-Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.	How many direction reversals over ink trigger erasing. “Very early” or “Early” erases after a shorter scratch-out.
 Nach vorne	Move to front
 Nach hinten	Move to back
 Wähle eine Kategorie, um die Reihenfolge zu ändern.	Choose a category to change the order.
@@ -2562,3 +2546,32 @@ InkML-Striche ohne X- und Y-Kanal wurden übersprungen.	InkML traces without X a
 Halte-Animation	Hold animation
 Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.	While you hold the pen still, a small circle fills at the tip until the shape or the pen wheel appears. Off: holding works the same, just without the circle.
 Eigene Farbe	Custom color
+Über Tinte kritzeln radiert sie.	Scribbling over ink erases it.
+Brüche und Wurzeln werden sauber.	Fractions and roots are tidied up.
+Striche werden rechtwinklige Leitungen.	Strokes become right-angled wires.
+Finger verschieben nur die Seite.	Fingers only move the page.
+Linien in 45°-, das Lineal in 15°-Schritten.	Lines in 45° steps, the ruler in 15° steps.
+An Objekten	To objects
+Ecken, Kanten und Anschlüsse.	Corners, edges and connection points.
+Beim Vergrössern	When resizing
+Die gezogene Ecke rastet aufs Raster.	The dragged corner snaps to the grid.
+Linienenden rasten am Raster ein.	Line ends snap to the grid.
+Ein Linienende, das sich an eine andere Linie hängt, rastet dort ein, wo sie das Raster trifft. Braucht Magnet und ein Raster (unten).	A line end attached to another line snaps where that line meets the grid. Needs the magnet and a grid (below).
+Linien, Formen und Auswahlen rasten ein. Aus: alles ganz frei. Auch über den Magnet in der Werkzeugzeile.	Lines, shapes and selections snap into place. Off: everything is completely free. Also available through the magnet in the tool row.
+Gestrichelte Linien, wenn eine verschobene Auswahl an anderen Objekten einrastet: an Kanten und Mitten, nur Mitte auf Mitte oder keine.	Dashed lines when a moved selection snaps to other objects: at edges and centers, only center to center, or none.
+Wo nichts anderes in der Nähe ist, rastet alles am Raster ein. „Wie Papier“: auf den Karos oder Punkten der Seite. Zahlen: Seitenpunkte (14,2 = 5 mm).	Where nothing else is near, everything snaps to the grid. "Like paper": to the squares or dots of the page. Numbers: page points (14.2 = 5 mm).
+Wie nah ein Punkt oder eine Kante sein muss, damit es einrastet (Bildschirmpunkte).	How close a point or edge has to be to snap (screen points).
+Wie schnell Kritzeln radiert. „Sehr früh“ greift schon nach kurzem Durchstreichen.	How quickly scribbling erases. "Very early" erases after a short scratch-out.
+Mehrmals eng über ein Wort kritzeln …	Scribble tightly over a word a few times …
+Ein: das Wort und das Gekritzel verschwinden	On: the word and the scribble disappear
+Aus: das Gekritzel bleibt als Strich stehen	Off: the scribble stays as a stroke
+Von einem Anschluss zum anderen zeichnen …	Draw from one connection to the other …
+Ein: beim Abheben wird daraus eine rechtwinklige Leitung	On: lifting the pen turns it into a right-angled wire
+Bleibt an	Stays on
+Ein Rahmen	One frame
+Bleibt an: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt. Ein Rahmen: danach zurück zum Stift.	Stays on: another double tap or button press ends the clip. One frame: then back to the pen.
+Zweimal kurz mit der Spitze tippen löst die gewählte Aktion aus.	Tapping twice quickly with the tip triggers the chosen action.
+Zwei Finger: rückgängig. Drei Finger: wiederholen.	Two fingers: undo. Three fingers: redo.
+Nach oben kopiert, nach unten fügt ein. Lenovo nutzt das oft für Screenshots.	Up copies, down pastes. Lenovo often uses this for screenshots.
+Stifte, Marker, Textfelder und Ordner bekommen je eine eigene Palette. Aus: Marker und Textfelder nehmen die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker, text boxes and folders each get a palette of their own. Off: marker and text boxes use the pens' palette, folders keep their colors.
+Farben beim Schreiben von Text und in der Leiste eines Textfelds.	Colors when writing text and in the bar of a text box.

@@ -39,6 +39,10 @@ pub(crate) enum Mock {
     /// Library stack: task sheet or solution notebook in front.
     StackTask,
     StackNotebook,
+    /// Guide lines while aligning a moved selection: edges and centers, centers only, none.
+    GuidesAll,
+    GuidesCenters,
+    GuidesOff,
 }
 
 /// Animated previews with the value they show.
@@ -52,6 +56,10 @@ pub(crate) enum Anim {
     /// Pen wheel: rest the pen, a ring of pens opens, one is chosen.
     PenWheel(bool),
     Math(bool),
+    /// Scribbling over a word erases it.
+    ScribbleErase(bool),
+    /// A stroke from a terminal becomes a right-angled wire.
+    Schematic(bool),
     /// Lasso: 0 whole, 1 half, 2 touched.
     Lasso(u8),
     /// Pen effects 0 off, 1 subtle, 2 strong.
@@ -198,37 +206,64 @@ pub(crate) enum TilePic {
     InkDot,
     /// Progress ring filling at the resting pen tip.
     HoldRing,
+    /// Modes: a scribble over ink, a tidied fraction, a right-angled wire, a finger moving the page.
+    Scribble,
+    Math,
+    Schematic,
+    StylusOnly,
+    /// Parts of the magnet: 45° steps, snapping to other objects, resizing onto the grid, line ends on the grid.
+    SnapAngle,
+    SnapObjects,
+    SnapResize,
+    SnapLineGrid,
+    /// Finger gestures: two and three tapping fingers (undo, redo), three fingers swiping up and down.
+    FingerTap,
+    FingerSwipe,
 }
 
-/// One switch shown as a tile: picture, short title and switch; the explanation appears on hover.
+/// One switch shown as a tile: picture, short title and switch; `note` (may be empty) is a short line below the
+/// title, the full explanation `help` appears on hover.
 pub(crate) struct SwitchTile<'a> {
     pub value: &'a mut bool,
     pub title: &'a str,
+    pub note: &'a str,
     pub help: &'a str,
     pub pic: TilePic,
 }
 
+/// What happened to a row of switch tiles in this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SwitchTilesOut {
+    /// The tile whose value changed.
+    pub changed: Option<usize>,
+    /// The tile under the pointer.
+    pub hovered: Option<usize>,
+}
+
 /// Switches side by side as tiles with a small square picture (user wish 2026-12-11). A tap anywhere on a tile
-/// switches it (48 dp and more on the tablet). In a narrow window the tiles stack. `opacity` (0..1) shows the hover
-/// opacity setting in the pictures. `true` if a value changed.
+/// switches it (48 dp and more on the tablet). In a narrower window two per row, in a very narrow one below each
+/// other. `opacity` (0..1) shows the hover opacity setting in the pictures.
 pub(crate) fn switch_tiles(
     ui: &mut egui::Ui,
     th: &Theme,
     tiles: &mut [SwitchTile<'_>],
     opacity: f32,
-) -> bool {
+) -> SwitchTilesOut {
     let n = tiles.len().max(1);
     let gap = 10.0;
     let width = ui.available_width();
-    let columns = if width >= 150.0 * n as f32 + gap * (n - 1) as f32 {
+    let fits = |c: usize| width >= 150.0 * c as f32 + gap * (c - 1) as f32;
+    let columns = if fits(n) {
         n
+    } else if n > 2 && fits(2) {
+        2
     } else {
         1
     };
     let tile_w = (width - gap * (columns - 1) as f32) / columns as f32;
     let pic = 72.0;
     let pad = 10.0;
-    // Picture top left, switch top right, the title below across the tile (it may wrap to two lines).
+    // Picture top left, switch top right, the title (and the short note) below across the tile; both may wrap.
     let titles: Vec<_> = tiles
         .iter()
         .map(|tile| {
@@ -240,11 +275,29 @@ pub(crate) fn switch_tiles(
             )
         })
         .collect();
+    let notes: Vec<_> = tiles
+        .iter()
+        .map(|tile| {
+            (!tile.note.is_empty()).then(|| {
+                ui.painter().layout(
+                    crate::i18n::tx(tile.note),
+                    font(12.0, W::Regular),
+                    th.muted,
+                    tile_w - 2.0 * pad,
+                )
+            })
+        })
+        .collect();
     let title_h = titles.iter().map(|g| g.size().y).fold(0.0, f32::max);
-    let tile_h = pad + pic + 8.0 + title_h + pad;
-    let mut changed = false;
+    let note_h = notes
+        .iter()
+        .flatten()
+        .map(|g| 3.0 + g.size().y)
+        .fold(0.0, f32::max);
+    let tile_h = pad + pic + 8.0 + title_h + note_h + pad;
+    let mut out = SwitchTilesOut::default();
     let mut row_rect = Rect::NOTHING;
-    for (i, (tile, title)) in tiles.iter_mut().zip(titles).enumerate() {
+    for (i, ((tile, title), note)) in tiles.iter_mut().zip(titles).zip(notes).enumerate() {
         let col = i % columns;
         if col == 0 {
             if i > 0 {
@@ -258,7 +311,7 @@ pub(crate) fn switch_tiles(
             row_rect.min + vec2(col as f32 * (tile_w + gap), 0.0),
             vec2(tile_w, tile_h),
         );
-        let id = ui.scope_id().with(("switch_tile", i));
+        let id = ui.scope_id().with(("switch_tile", tile.title));
         let response = ui
             .interact(r, id, Sense::click())
             .on_hover_text(crate::i18n::tx(tile.help))
@@ -270,7 +323,10 @@ pub(crate) fn switch_tiles(
             });
         if response.clicked() || keyboard {
             *tile.value = !*tile.value;
-            changed = true;
+            out.changed = Some(i);
+        }
+        if response.hovered() {
+            out.hovered = Some(i);
         }
         let on = *tile.value;
         response.widget_info(|| {
@@ -310,10 +366,19 @@ pub(crate) fn switch_tiles(
             StrokeKind::Inside,
         );
         let switch_center = pos2(r.right() - pad - 21.0, picture.top() + 14.0);
-        p.galley(pos2(r.left() + pad, picture.bottom() + 8.0), title, th.ink);
+        let title_top = picture.bottom() + 8.0;
+        let this_title_h = title.size().y;
+        p.galley(pos2(r.left() + pad, title_top), title, th.ink);
+        if let Some(note) = note {
+            p.galley(
+                pos2(r.left() + pad, title_top + this_title_h + 3.0),
+                note,
+                th.muted,
+            );
+        }
         crate::settings_ui::paint_toggle(ui, th, switch_center, id, on);
     }
-    changed
+    out
 }
 
 /// Hovering pen as in the editor: a slim stylus from the bottom right, its tip at `tip`.
@@ -330,7 +395,304 @@ fn hover_stylus(p: &Painter, tip: Pos2, th: &Theme) {
     p.line_segment([start, start + dir * 40.0], Stroke::new(6.0, body));
 }
 
+/// Small dots of a grid every `step` points inside `r`.
+fn grid_dots(p: &Painter, r: Rect, step: f32, th: &Theme) {
+    let mut y = r.top() + step;
+    while y < r.bottom() {
+        let mut x = r.left() + step;
+        while x < r.right() {
+            p.circle_filled(pos2(x, y), 1.1, th.line2);
+            x += step;
+        }
+        y += step;
+    }
+}
+
+/// Pictures of the mode and magnet tiles. Off, the whole picture stays visible but faint.
+fn draw_mode_pic(p: &Painter, r: Rect, pic: TilePic, th: &Theme) {
+    let ink = ink(th);
+    let acc = th.acc;
+    let dashed = |points: &[Pos2], color: Color32| {
+        p.extend(Shape::dashed_line(
+            points,
+            Stroke::new(1.2, color),
+            4.0,
+            3.0,
+        ));
+    };
+    match pic {
+        TilePic::Scribble => {
+            // Two words of handwriting; the right one is scribbled over and fades away.
+            let word = |x0: f32, x1: f32| -> Vec<Pos2> {
+                (0..=16)
+                    .map(|i| {
+                        let t = i as f32 / 16.0;
+                        pos2(
+                            x0 + t * (x1 - x0),
+                            r.center().y + (t * TAU * 2.2).sin() * 5.0,
+                        )
+                    })
+                    .collect()
+            };
+            p.add(Shape::line(
+                word(r.left() + 8.0, r.left() + 30.0),
+                Stroke::new(2.0, ink),
+            ));
+            p.add(Shape::line(
+                word(r.left() + 38.0, r.right() - 8.0),
+                Stroke::new(2.0, ink.gamma_multiply(0.22)),
+            ));
+            let zigzag: Vec<Pos2> = (0..=7)
+                .map(|i| {
+                    pos2(
+                        r.left() + 38.0 + i as f32 * 3.6,
+                        r.center().y + if i % 2 == 0 { -11.0 } else { 11.0 },
+                    )
+                })
+                .collect();
+            p.add(Shape::line(zigzag, Stroke::new(1.6, th.muted)));
+        }
+        TilePic::Math => {
+            let c = r.center();
+            p.text(
+                c - vec2(0.0, 13.0),
+                Align2::CENTER_CENTER,
+                "x+1",
+                font(15.0, W::Medium),
+                ink,
+            );
+            p.line_segment(
+                [c + vec2(-20.0, 0.0), c + vec2(20.0, 0.0)],
+                Stroke::new(2.0, ink),
+            );
+            p.text(
+                c + vec2(0.0, 13.0),
+                Align2::CENTER_CENTER,
+                "2x",
+                font(15.0, W::Medium),
+                ink,
+            );
+        }
+        TilePic::Schematic => {
+            // A resistor and a lamp joined by a right-angled wire.
+            let a = pos2(r.left() + 24.0, r.top() + 20.0);
+            let b = pos2(r.right() - 18.0, r.bottom() - 20.0);
+            let resistor = Rect::from_center_size(a - vec2(9.0, 0.0), vec2(14.0, 7.0));
+            p.rect_stroke(
+                resistor,
+                CornerRadius::same(1),
+                Stroke::new(1.6, th.ink),
+                StrokeKind::Middle,
+            );
+            p.circle_stroke(b + vec2(7.0, 0.0), 6.0, Stroke::new(1.6, th.ink));
+            let mid = (a.x + b.x) / 2.0;
+            p.add(Shape::line(
+                vec![a, pos2(mid, a.y), pos2(mid, b.y), b],
+                Stroke::new(2.0, ink),
+            ));
+            p.circle_filled(a, 2.5, acc);
+            p.circle_filled(b, 2.5, acc);
+        }
+        TilePic::StylusOnly => {
+            // The pen writes at the top, a finger moves the page below.
+            let end = pos2(r.right() - 22.0, r.top() + 22.0);
+            let stroke: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.0;
+                    pos2(
+                        r.left() + 8.0 + t * (end.x - r.left() - 8.0),
+                        end.y + (t * TAU).sin() * 4.0,
+                    )
+                })
+                .collect();
+            p.add(Shape::line(stroke, Stroke::new(2.0, ink)));
+            hover_stylus(p, end, th);
+            let finger = pos2(r.left() + 30.0, r.bottom() - 18.0);
+            p.circle_stroke(finger, 11.0, Stroke::new(1.5, th.star.gamma_multiply(0.45)));
+            p.circle_filled(finger, 7.0, th.star.gamma_multiply(0.9));
+            for dir in [-1.0f32, 1.0] {
+                let tip = finger + vec2(dir * 24.0, 0.0);
+                let back = tip - vec2(dir * 7.0, 0.0);
+                p.line_segment(
+                    [finger + vec2(dir * 14.0, 0.0), tip],
+                    Stroke::new(1.5, th.muted),
+                );
+                p.line_segment([tip, back + vec2(0.0, -4.0)], Stroke::new(1.5, th.muted));
+                p.line_segment([tip, back + vec2(0.0, 4.0)], Stroke::new(1.5, th.muted));
+            }
+        }
+        TilePic::SnapAngle => {
+            let o = pos2(r.left() + 14.0, r.bottom() - 14.0);
+            dashed(&[o, pos2(r.right() - 8.0, o.y)], th.muted);
+            let dir = vec2(1.0, -1.0).normalized();
+            p.line_segment([o, o + dir * 50.0], Stroke::new(2.2, ink));
+            let arc: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_4 * i as f32 / 10.0;
+                    o + vec2(a.cos(), a.sin()) * 24.0
+                })
+                .collect();
+            p.add(Shape::line(arc, Stroke::new(1.6, acc)));
+            for k in 0..2 {
+                let a = -std::f32::consts::FRAC_PI_4 * k as f32;
+                let d = vec2(a.cos(), a.sin());
+                p.line_segment([o + d * 30.0, o + d * 35.0], Stroke::new(1.4, acc));
+            }
+            p.text(
+                o + vec2(30.0, -9.0),
+                Align2::LEFT_CENTER,
+                "45°",
+                font(10.5, W::Semi),
+                acc,
+            );
+        }
+        TilePic::SnapObjects => {
+            let fixed = Rect::from_min_size(pos2(r.left() + 9.0, r.top() + 22.0), vec2(22.0, 28.0));
+            let moved =
+                Rect::from_min_size(pos2(r.left() + 41.0, r.top() + 22.0), vec2(22.0, 18.0));
+            p.rect_filled(fixed, CornerRadius::same(2), th.surface2);
+            p.rect_stroke(
+                fixed,
+                CornerRadius::same(2),
+                Stroke::new(1.6, th.ink),
+                StrokeKind::Middle,
+            );
+            p.rect_stroke(
+                moved,
+                CornerRadius::same(2),
+                Stroke::new(1.8, acc),
+                StrokeKind::Middle,
+            );
+            dashed(
+                &[
+                    pos2(r.left() + 4.0, fixed.top()),
+                    pos2(r.right() - 4.0, fixed.top()),
+                ],
+                acc,
+            );
+            p.circle_filled(fixed.right_top(), 2.5, acc);
+            p.circle_filled(moved.left_top(), 2.5, acc);
+        }
+        TilePic::SnapResize => {
+            grid_dots(p, r, 12.0, th);
+            let sel = Rect::from_min_max(
+                pos2(r.left() + 12.0, r.top() + 12.0),
+                pos2(r.left() + 48.0, r.top() + 48.0),
+            );
+            p.extend(Shape::dashed_line(
+                &[
+                    sel.left_top(),
+                    sel.right_top(),
+                    sel.right_bottom(),
+                    sel.left_bottom(),
+                    sel.left_top(),
+                ],
+                Stroke::new(1.3, acc),
+                4.0,
+                3.0,
+            ));
+            for corner in [sel.left_top(), sel.right_top(), sel.left_bottom()] {
+                p.rect_filled(
+                    Rect::from_center_size(corner, vec2(5.0, 5.0)),
+                    1.0,
+                    th.surface,
+                );
+                p.rect_stroke(
+                    Rect::from_center_size(corner, vec2(5.0, 5.0)),
+                    1.0,
+                    Stroke::new(1.2, acc),
+                    StrokeKind::Middle,
+                );
+            }
+            let handle = sel.right_bottom();
+            p.rect_filled(Rect::from_center_size(handle, vec2(8.0, 8.0)), 2.0, acc);
+            let d = vec2(1.0, 1.0).normalized();
+            p.line_segment(
+                [handle + d * 7.0, handle + d * 15.0],
+                Stroke::new(1.5, th.muted),
+            );
+        }
+        TilePic::SnapLineGrid => {
+            grid_dots(p, r, 12.0, th);
+            let y = r.top() + 48.0;
+            p.line_segment(
+                [pos2(r.left() + 6.0, y), pos2(r.right() - 6.0, y)],
+                Stroke::new(2.0, ink),
+            );
+            let end = pos2(r.left() + 48.0, y);
+            p.line_segment(
+                [pos2(r.left() + 14.0, r.top() + 12.0), end],
+                Stroke::new(2.0, ink),
+            );
+            p.circle_stroke(end, 4.5, Stroke::new(1.6, acc));
+        }
+        TilePic::FingerTap => {
+            // Two fingers tap: undo; three fingers tap: redo.
+            for (row, count, ccw) in [(0, 2, true), (1, 3, false)] {
+                let y = r.top() + 22.0 + row as f32 * 28.0;
+                for k in 0..count {
+                    fingertip(p, pos2(r.left() + 10.0 + k as f32 * 14.0, y), th);
+                }
+                turn_arrow(p, pos2(r.right() - 15.0, y), ccw, th.muted);
+            }
+        }
+        TilePic::FingerSwipe => {
+            let c = r.center();
+            for k in -1..=1 {
+                fingertip(p, c + vec2(k as f32 * 14.0, 0.0), th);
+            }
+            for dir in [-1.0f32, 1.0] {
+                let from = c + vec2(0.0, dir * 13.0);
+                let tip = c + vec2(0.0, dir * 30.0);
+                let stroke = Stroke::new(1.6, th.muted);
+                p.line_segment([from, tip], stroke);
+                p.line_segment([tip, tip + vec2(-4.5, -dir * 5.0)], stroke);
+                p.line_segment([tip, tip + vec2(4.5, -dir * 5.0)], stroke);
+            }
+        }
+        TilePic::ToolIcon | TilePic::InkDot | TilePic::HoldRing => {}
+    }
+}
+
+/// A fingertip touching the page, as in the "only the pen draws" pictures.
+fn fingertip(p: &Painter, at: Pos2, th: &Theme) {
+    p.circle_stroke(at, 6.0, Stroke::new(1.2, th.star.gamma_multiply(0.45)));
+    p.circle_filled(at, 4.0, th.star.gamma_multiply(0.9));
+}
+
+/// Small round arrow: counterclockwise for undo, clockwise for redo.
+fn turn_arrow(p: &Painter, c: Pos2, ccw: bool, color: Color32) {
+    let sign = if ccw { -1.0 } else { 1.0 };
+    let points: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + sign * TAU * 0.7 * i as f32 / 12.0;
+            c + vec2(a.cos(), a.sin()) * 7.0
+        })
+        .collect();
+    let end = points[points.len() - 1];
+    let before = points[points.len() - 2];
+    let dir = (end - before).normalized();
+    let normal = vec2(-dir.y, dir.x);
+    p.add(Shape::line(points, Stroke::new(1.6, color)));
+    p.line_segment(
+        [end, end - dir * 4.5 + normal * 3.5],
+        Stroke::new(1.6, color),
+    );
+    p.line_segment(
+        [end, end - dir * 4.5 - normal * 3.5],
+        Stroke::new(1.6, color),
+    );
+}
+
 fn draw_tile_pic(p: &Painter, r: Rect, pic: TilePic, on: bool, opacity: f32, th: &Theme) {
+    if !matches!(pic, TilePic::ToolIcon | TilePic::InkDot | TilePic::HoldRing) {
+        let mut faded = p.clone();
+        if !on {
+            faded.multiply_opacity(0.35);
+        }
+        draw_mode_pic(&faded, r, pic, th);
+        return;
+    }
     let ink = ink(th);
     // Off: the effect stays visible as a faint outline, so the picture still tells what the switch does.
     let strength = if on { opacity.clamp(0.15, 1.0) } else { 0.18 };
@@ -400,6 +762,8 @@ fn draw_tile_pic(p: &Painter, r: Rect, pic: TilePic, on: bool, opacity: f32, th:
             ));
             hover_stylus(p, tip, th);
         }
+        // Drawn by `draw_mode_pic`.
+        _ => {}
     }
 }
 
@@ -727,6 +1091,59 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
                 }
             }
         }
+        Mock::GuidesAll | Mock::GuidesCenters | Mock::GuidesOff => {
+            // A fixed object on the left, the moved selection (dashed, accent) on the right.
+            let h = inner.height() * 0.7;
+            let w = inner.width() * 0.26;
+            let fixed = Rect::from_center_size(
+                pos2(inner.left() + inner.width() * 0.28, inner.center().y),
+                vec2(w, h),
+            );
+            let (moved_h, shift) = match mock {
+                Mock::GuidesAll => (h, 0.0),
+                Mock::GuidesCenters => (h * 0.55, 0.0),
+                _ => (h * 0.8, h * 0.16),
+            };
+            let moved = Rect::from_center_size(
+                pos2(
+                    inner.left() + inner.width() * 0.72,
+                    inner.center().y + shift,
+                ),
+                vec2(w, moved_h),
+            );
+            p.rect_filled(fixed, CornerRadius::same(3), th.surface);
+            p.rect_stroke(
+                fixed,
+                CornerRadius::same(3),
+                Stroke::new(1.5, th.line2),
+                StrokeKind::Middle,
+            );
+            p.extend(Shape::dashed_line(
+                &[
+                    moved.left_top(),
+                    moved.right_top(),
+                    moved.right_bottom(),
+                    moved.left_bottom(),
+                    moved.left_top(),
+                ],
+                Stroke::new(1.5, th.acc),
+                5.0,
+                3.0,
+            ));
+            let ys: &[f32] = match mock {
+                Mock::GuidesAll => &[fixed.top(), fixed.center().y, fixed.bottom()],
+                Mock::GuidesCenters => &[fixed.center().y],
+                _ => &[],
+            };
+            for &y in ys {
+                p.extend(Shape::dashed_line(
+                    &[pos2(inner.left(), y), pos2(inner.right(), y)],
+                    Stroke::new(1.0, Color32::from_rgb(0xff, 0x40, 0x81)),
+                    4.0,
+                    3.0,
+                ));
+            }
+        }
         Mock::StackTask | Mock::StackNotebook => {
             // A stack: the task sheet and two solution notebooks; the chosen one lies in front.
             let notebook_front = mock == Mock::StackNotebook;
@@ -950,7 +1367,7 @@ pub(crate) fn animated(ui: &mut egui::Ui, th: &Theme, anim: Anim) {
         StrokeKind::Inside,
     );
     let caption = draw_anim(&p, rect.shrink2(vec2(16.0, 12.0)), anim, phase, th);
-    p.text(
+    let caption = p.text(
         rect.left_bottom() + vec2(12.0, -10.0),
         Align2::LEFT_BOTTOM,
         crate::i18n::tx(caption),
@@ -958,17 +1375,21 @@ pub(crate) fn animated(ui: &mut egui::Ui, th: &Theme, anim: Anim) {
         th.muted,
     );
     if !hovered {
-        p.text(
-            rect.right_bottom() + vec2(-12.0, -10.0),
-            Align2::RIGHT_BOTTOM,
+        // The hint only where it does not run into the caption (narrow window, long caption).
+        let hint = p.layout_no_wrap(
             crate::i18n::t(if cfg!(target_os = "android") {
                 "Antippen: nochmal zeigen"
             } else {
                 "Klick oder Maus darauf: nochmal zeigen"
-            }),
+            })
+            .to_string(),
             font(10.5, W::Regular),
             th.muted.gamma_multiply(0.7),
         );
+        let at = rect.right_bottom() + vec2(-12.0 - hint.size().x, -10.0 - hint.size().y);
+        if at.x > caption.right() + 16.0 {
+            p.galley(at, hint, th.muted);
+        }
     }
 }
 
@@ -1213,6 +1634,130 @@ fn draw_anim(p: &Painter, r: Rect, anim: Anim, t: f32, th: &Theme) -> &'static s
                 "Ein: Bruchstrich, Gleichheitszeichen, Wurzel und Doppelstrich werden sauber"
             } else {
                 "Aus: alles bleibt, wie gezeichnet"
+            }
+        }
+        Anim::ScribbleErase(on) => {
+            // Two written words; the pen scribbles over the right one. On, the word and the scribble fade away.
+            let word = |x0: f32, x1: f32| -> Vec<Pos2> {
+                (0..=40)
+                    .map(|i| {
+                        let f = i as f32 / 40.0;
+                        pos2(
+                            x0 + f * (x1 - x0),
+                            area.center().y
+                                + (f * TAU * 3.0).sin() * area.height() * 0.18
+                                + noise(i),
+                        )
+                    })
+                    .collect()
+            };
+            let left = word(area.center().x - 150.0, area.center().x - 30.0);
+            let right = word(area.center().x + 10.0, area.center().x + 130.0);
+            let zigzag: Vec<Pos2> = (0..=11)
+                .map(|i| {
+                    pos2(
+                        area.center().x + 14.0 + i as f32 * 10.0,
+                        area.center().y
+                            + if i % 2 == 0 { -22.0 } else { 22.0 }
+                            + noise(i + 50) * 3.0,
+                    )
+                })
+                .collect();
+            let fade = if on {
+                1.0 - smoothstep((t - 0.62) / 0.15)
+            } else {
+                1.0
+            };
+            line(left, 2.6, ink);
+            line(right, 2.6, ink.gamma_multiply(fade));
+            if t > 0.2 {
+                let k = ((t - 0.2) / 0.35).min(1.0);
+                let n = ((zigzag.len() as f32) * k).ceil() as usize;
+                line(
+                    zigzag[..n.clamp(2, zigzag.len())].to_vec(),
+                    2.4,
+                    ink.gamma_multiply(fade),
+                );
+                if t < 0.55 {
+                    pen_tip(p, zigzag[n.clamp(1, zigzag.len()) - 1], th);
+                }
+            }
+            if t < 0.58 {
+                "Mehrmals eng über ein Wort kritzeln …"
+            } else if on {
+                "Ein: das Wort und das Gekritzel verschwinden"
+            } else {
+                "Aus: das Gekritzel bleibt als Strich stehen"
+            }
+        }
+        Anim::Schematic(on) => {
+            // A resistor and a lamp; a freehand stroke from one terminal to the other becomes a right-angled wire.
+            let a = area.center() + vec2(-90.0, -area.height() * 0.3);
+            let b = area.center() + vec2(90.0, area.height() * 0.3);
+            let resistor = Rect::from_center_size(a - vec2(22.0, 0.0), vec2(34.0, 14.0));
+            p.rect_stroke(
+                resistor,
+                CornerRadius::same(2),
+                Stroke::new(2.0, th.ink),
+                StrokeKind::Middle,
+            );
+            let lamp = b + vec2(16.0, 0.0);
+            p.circle_stroke(lamp, 14.0, Stroke::new(2.0, th.ink));
+            let d = 14.0 / std::f32::consts::SQRT_2;
+            p.line_segment(
+                [lamp + vec2(-d, -d), lamp + vec2(d, d)],
+                Stroke::new(1.6, th.ink),
+            );
+            p.line_segment(
+                [lamp + vec2(-d, d), lamp + vec2(d, -d)],
+                Stroke::new(1.6, th.ink),
+            );
+            let n = 48;
+            let rough: Vec<Pos2> = (0..=n)
+                .map(|i| {
+                    let f = i as f32 / n as f32;
+                    let base = a.lerp(b, f);
+                    base + vec2(0.0, (f * TAU * 0.5).sin() * -22.0 + noise(i) * 1.5)
+                })
+                .collect();
+            // The right-angled wire with the same number of points, evenly along its three pieces.
+            let mid = (a.x + b.x) / 2.0;
+            let corners = [a, pos2(mid, a.y), pos2(mid, b.y), b];
+            let lengths: Vec<f32> = corners.windows(2).map(|w| (w[1] - w[0]).length()).collect();
+            let total: f32 = lengths.iter().sum();
+            let wire: Vec<Pos2> = (0..=n)
+                .map(|i| {
+                    let mut s = total * i as f32 / n as f32;
+                    for (k, len) in lengths.iter().enumerate() {
+                        if s <= *len || k == lengths.len() - 1 {
+                            return corners[k].lerp(corners[k + 1], (s / len).min(1.0));
+                        }
+                        s -= len;
+                    }
+                    b
+                })
+                .collect();
+            if t < 0.5 {
+                let k = ((rough.len() as f32) * t / 0.5) as usize;
+                line(rough[..k.clamp(2, rough.len())].to_vec(), 2.6, ink);
+                pen_tip(p, rough[k.clamp(1, rough.len()) - 1], th);
+            } else if on {
+                line(
+                    lerp_points(&rough, &wire, smoothstep((t - 0.55) / 0.2)),
+                    2.6,
+                    ink,
+                );
+            } else {
+                line(rough, 2.6, ink);
+            }
+            p.circle_filled(a, 4.0, th.acc);
+            p.circle_filled(b, 4.0, th.acc);
+            if t < 0.5 {
+                "Von einem Anschluss zum anderen zeichnen …"
+            } else if on {
+                "Ein: beim Abheben wird daraus eine rechtwinklige Leitung"
+            } else {
+                "Aus: der Strich bleibt Handschrift"
             }
         }
         Anim::Lasso(mode) => {
@@ -1767,6 +2312,10 @@ mod tests {
             Anim::DrawHold(false),
             Anim::Math(true),
             Anim::Math(false),
+            Anim::ScribbleErase(true),
+            Anim::ScribbleErase(false),
+            Anim::Schematic(true),
+            Anim::Schematic(false),
             Anim::Lasso(0),
             Anim::Lasso(2),
             Anim::InkStyle(2),
@@ -1803,18 +2352,21 @@ mod tests {
                             SwitchTile {
                                 value: a,
                                 title: "A",
+                                note: "",
                                 help: "a",
                                 pic: TilePic::ToolIcon,
                             },
                             SwitchTile {
                                 value: b,
                                 title: "B",
+                                note: "",
                                 help: "b",
                                 pic: TilePic::InkDot,
                             },
                             SwitchTile {
                                 value: c,
                                 title: "C",
+                                note: "",
                                 help: "c",
                                 pic: TilePic::HoldRing,
                             },
@@ -1884,18 +2436,21 @@ mod tests {
                                     SwitchTile {
                                         value: &mut a,
                                         title: "Werkzeugsymbol an der Stiftspitze",
+                                        note: "",
                                         help: "",
                                         pic: TilePic::ToolIcon,
                                     },
                                     SwitchTile {
                                         value: &mut b,
                                         title: "Tintenpunkt unter dem Stift",
+                                        note: "",
                                         help: "",
                                         pic: TilePic::InkDot,
                                     },
                                     SwitchTile {
                                         value: &mut c,
                                         title: "Halte-Animation",
+                                        note: "",
                                         help: "",
                                         pic: TilePic::HoldRing,
                                     },
@@ -1908,6 +2463,54 @@ mod tests {
             }
             qa_render::save(&ctx, output.unwrap(), 640.0, 160.0, name);
         }
+    }
+
+    /// Frames of the scribble and circuit animations, on and off:
+    /// `cargo test -p kritzel-desktop --lib mode_animations_snapshot -- --ignored`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn mode_animations_snapshot() {
+        use crate::qa_render;
+        let th = Theme::DARK;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let anims = [
+            Anim::ScribbleErase(true),
+            Anim::ScribbleErase(false),
+            Anim::Schematic(true),
+            Anim::Schematic(false),
+        ];
+        let phases = [0.3f32, 0.5, 1.0];
+        let mut output = None;
+        for frame in 0..3 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1376.0, 512.0, frame), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                for (row, anim) in anims.iter().enumerate() {
+                    for (col, phase) in phases.iter().enumerate() {
+                        let r = Rect::from_min_size(
+                            pos2(8.0 + col as f32 * 456.0, 8.0 + row as f32 * 124.0),
+                            vec2(448.0, 112.0),
+                        );
+                        let p = ui.painter().with_clip_rect(r);
+                        p.rect_filled(r, CornerRadius::same(10), paper(&th));
+                        let caption =
+                            draw_anim(&p, r.shrink2(vec2(16.0, 12.0)), *anim, *phase, &th);
+                        p.text(
+                            r.left_bottom() + vec2(12.0, -10.0),
+                            Align2::LEFT_BOTTOM,
+                            caption,
+                            font(11.5, W::Medium),
+                            th.muted,
+                        );
+                    }
+                }
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 1376.0, 512.0, "modi-animationen");
     }
 
     /// Frames of the Goodnotes-style animation (on: four steps, off: two):
