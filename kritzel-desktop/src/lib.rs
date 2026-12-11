@@ -33,6 +33,9 @@ mod library_folders;
 mod library_notebooks;
 #[cfg(not(target_arch = "wasm32"))]
 mod locations_ui;
+mod markdown;
+mod markdown_app;
+mod markdown_view;
 mod material;
 #[cfg(windows)]
 mod native_adapter;
@@ -45,6 +48,7 @@ mod native_present_linux;
 #[cfg(any(windows, target_os = "linux"))]
 mod native_wet;
 // Nextcloud sync (WebDAV): not in the browser, where CORS blocks the calls (`docs/NEXTCLOUD.md`).
+mod new_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod nextcloud_ablage;
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,6 +102,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind
 use kritzel_core::KritzelFile;
 use kritzel_core::model::{DocMeta, PageRef};
 use library::{Action, Library, now_ms};
+use markdown_app::Opened;
 use pen::PenInput;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -173,7 +178,7 @@ fn log_crash(message: &str) {
             file,
             "\n{:?} Kritzel {} ({})\n{message}",
             std::time::SystemTime::now(),
-            env!("CARGO_PKG_VERSION"),
+            env!("KRITZEL_VERSION"),
             std::env::consts::OS
         );
     }
@@ -417,7 +422,7 @@ struct App {
         Option<std::sync::mpsc::Receiver<(Vec<library_notebooks::PreparedFile>, String)>>,
     /// "Als Datei speichern (.kritzel)" (save as file): pending target choice and the notebook's bytes.
     #[cfg(not(target_arch = "wasm32"))]
-    archive_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, Vec<u8>)>,
+    archive_export: Option<library_notebooks::FileExport>,
     /// Section of the OneNote ribbon, kept across tab switches.
     ribbon: editor::Ribbon,
     /// Full view of the OneNote view (`EdAction::FullView`): no header bar; `Some` holds whether the window was
@@ -431,6 +436,18 @@ struct App {
     /// Notebook `tab_group` was last aligned to.
     tab_synced: Option<PathBuf>,
     navigation: notebook_navigation::Navigation,
+    /// Open Markdown note. Either this or `editor` is set, or neither (library).
+    note: Option<markdown::Note>,
+    /// Left notes still saving in the background.
+    retiring_notes: Vec<markdown::Note>,
+    /// A note just created: its page starts with the cursor in the name.
+    new_note_title: Option<PathBuf>,
+    /// Running file picker for "Markdown öffnen".
+    markdown_pick: Option<host::FilePicker>,
+    /// Focus of the window in the last frame, for notes.
+    note_focus: bool,
+    /// Fingers on the screen (tablet), see [`forget_lifted_fingers`].
+    touches: std::collections::HashSet<u64>,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
     /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
@@ -522,7 +539,7 @@ impl App {
                     modifiers: egui::Modifiers::NONE,
                 });
             }
-        } else if self.editor.is_some() {
+        } else if self.document_open() {
             self.close_editor();
         } else if !self.lib.back() {
             // Start page: exit the app (the editor is closed, everything saved). `Close` does not finish the Activity.
@@ -596,7 +613,10 @@ impl App {
         self.cfg.settings.one_note_layout
             && self.cfg.settings.show_notebook_navigation
             && self.full_view.is_none()
-            && self.editor.as_ref().is_some_and(Editor::navigation_visible)
+            && match &self.editor {
+                Some(ed) => ed.navigation_visible(),
+                None => self.note.is_some(),
+            }
     }
 
     /// Is a PDF output running or its save location being chosen?
@@ -705,6 +725,12 @@ impl App {
             tab_group: String::new(),
             tab_synced: None,
             navigation: Default::default(),
+            note: None,
+            retiring_notes: Vec::new(),
+            new_note_title: None,
+            markdown_pick: None,
+            note_focus: true,
+            touches: Default::default(),
             tab_edit: None,
             tab_drag: None,
             icons: Default::default(),
@@ -890,12 +916,20 @@ impl App {
         }
     }
 
+    /// Writes the open notebook and all notes and waits for it.
+    fn save_documents(&mut self) -> Result<(), String> {
+        if let Some(ed) = &mut self.editor {
+            ed.save()?;
+        }
+        self.save_notes_now()
+    }
+
     /// Open a notebook without stalling the UI: the file is read in the background ([`Self::poll_opening`]),
     /// the tab is active immediately, and a loading bar runs over the page. Previously a tab switch read the whole
     /// archive on the UI thread (notebooks with PDF pages 20-70 MB, 0.2-0.4 s), and the first frame also decoded all
     /// images (3 s).
     fn open(&mut self, path: &Path) {
-        if self.editor.as_ref().and_then(|ed| ed.path.as_deref()) == Some(path) {
+        if self.open_path() == Some(path) {
             self.opening = None;
             return;
         }
@@ -910,23 +944,22 @@ impl App {
             .position(|ed| ed.path.as_deref() == Some(path))
         {
             self.opening = None;
-            let ed = self.retiring.remove(i);
-            if let Some(mut current) = self.editor.take() {
-                current.release_pen_hold();
-                self.notebook_tabs.remember(self.lib.data_dir(), &current);
-                if let Err(error) = current.save_in_background() {
-                    self.toast(error);
-                }
-                self.retiring.push(current);
-            }
+            let mut ed = self.retiring.remove(i);
+            ed.look_at_notes_again();
+            self.retire_current();
             self.pen_router.cancel();
             self.editor = Some(ed);
+            return;
+        }
+        if self.resume_note(path) {
+            self.opening = None;
+            self.pen_router.cancel();
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let target = path.to_path_buf();
         crate::host::spawn_job(move || {
-            let _ = tx.send(crate::host::read_notebook(&target));
+            let _ = tx.send(markdown_app::read(&target));
         });
         let title = self
             .lib
@@ -941,6 +974,19 @@ impl App {
             rx,
             since: Instant::now(),
         });
+    }
+
+    /// Puts the open notebook or note away; it keeps saving in the background.
+    fn retire_current(&mut self) {
+        if let Some(mut current) = self.editor.take() {
+            current.release_pen_hold();
+            self.notebook_tabs.remember(self.lib.data_dir(), &current);
+            if let Err(error) = current.save_in_background() {
+                self.toast(error);
+            }
+            self.retiring.push(current);
+        }
+        self.retire_note();
     }
 
     /// For tests: open and wait until the notebook has been read and taken over.
@@ -1006,23 +1052,20 @@ impl App {
         self.opening = None;
         // Switching directly from one notebook to another (OneNote tabs, classic tabs): the left one keeps saving in
         // the background.
-        if let Ok(f) = &result
-            && !f.meta.pages.is_empty()
-            && let Some(mut current) = self.editor.take()
-        {
-            current.release_pen_hold();
-            self.notebook_tabs.remember(self.lib.data_dir(), &current);
-            if let Err(error) = current.save_in_background() {
-                self.toast(error);
-            }
-            self.retiring.push(current);
+        if match &result {
+            Ok(Opened::Notebook(f)) => !f.meta.pages.is_empty(),
+            Ok(Opened::Note(_)) => true,
+            Err(_) => false,
+        } {
+            self.retire_current();
         }
         self.pen_router.cancel();
         match result {
-            Ok(f) if !f.meta.pages.is_empty() => {
+            Ok(Opened::Note(loaded)) => self.show_note(path, loaded),
+            Ok(Opened::Notebook(f)) if !f.meta.pages.is_empty() => {
                 let path = path.as_path();
                 let archived = self.lib.is_archived_folder(&f.meta.folder);
-                let mut ed = Editor::new(f, Some(path.to_path_buf()));
+                let mut ed = Editor::new(*f, Some(path.to_path_buf()));
                 ed.restore_preferences(&self.cfg.settings);
                 ed.restore_last_page();
                 if archived {
@@ -1143,6 +1186,10 @@ impl App {
         if trashed {
             self.toast("Im Papierkorb. Dort lässt es sich wiederherstellen.");
         }
+        // The trash of notes is not part of the OneDrive sync (`markdown_files`).
+        if kritzel_core::markdown_files::is_note(id) {
+            return Ok(());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.queue_auto_sync(&[id.to_owned()], true);
         Ok(())
@@ -1187,6 +1234,12 @@ impl App {
             return;
         }
         self.pen_router.cancel();
+        if let Some(folder) = self.note_folder() {
+            if self.cfg.settings.one_note_layout {
+                self.lib.browse_folder(&folder);
+            }
+            self.retire_note();
+        }
         if let Some(ed) = &mut self.editor {
             ed.release_pen_hold();
         }
@@ -1217,6 +1270,7 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn retire_location_editor(&mut self) {
+        self.retire_note();
         if let Some(mut editor) = self.editor.take() {
             self.pen_router.cancel();
             editor.release_pen_hold();
@@ -1231,6 +1285,40 @@ impl App {
         // Create in the library's open folder (quick notes always go into their own folder).
         let folder = self.lib.current_folder().to_string();
         self.new_note_in(quick, endless, &folder);
+    }
+
+    /// Creates, opens or imports what was chosen in the menu "Neu", in `folder`. `tabs`: from the tab bar, the
+    /// subject menu or the section navigation instead of the library.
+    fn create(&mut self, ctx: &egui::Context, new: new_menu::New, folder: &str, tabs: bool) {
+        use new_menu::New;
+        // Dialogs and imports put their result into the open level of the library.
+        if tabs
+            && matches!(
+                new,
+                New::Template | New::OpenPdf | New::OpenMarkdown | New::Import(_)
+            )
+        {
+            self.lib.browse_folder(folder);
+        }
+        match new {
+            New::Default | New::Endless => {
+                let endless = new == New::Endless || self.cfg.settings.new_notes_endless;
+                // Tablet: the dialog first, like in the legacy Android app; endless notebook and desktop create
+                // immediately.
+                if cfg!(target_os = "android") && !endless && !tabs {
+                    self.open_new_notebook_dialog();
+                } else {
+                    self.new_note_in(false, Some(endless), folder);
+                }
+            }
+            New::Template => self.open_new_notebook_dialog(),
+            New::Markdown => self.new_markdown(folder),
+            New::Quick => self.new_note(true, None),
+            New::OpenPdf => self.start_pdf_import(ctx),
+            New::OpenMarkdown => self.pick_markdown(ctx),
+            New::Import(kind) => self.start_other_import(kind, ctx),
+            New::Folder => self.open_folder_dialog(folder, tabs),
+        }
     }
 
     /// New notebook in folder `folder` of the active storage location (quick notes always in their folder).
@@ -1262,11 +1350,11 @@ impl App {
         let meta = DocMeta {
             id: id.clone(),
             title: if quick {
-                "Schnelle Notiz".into()
+                i18n::t("Schnelle Notiz").into()
             } else if endless {
-                "Endlosheft".into()
+                i18n::t("Endlosheft").into()
             } else {
-                "Neues Notizbuch".into()
+                i18n::t("Neues Notizbuch").into()
             },
             folder: if quick {
                 library::QUICK_FOLDER.into()
@@ -1310,7 +1398,9 @@ impl App {
     /// insertion mark) or, without a notebook, onto the clipboard. Kritzel comes back to the front.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn poll_screen_clip(&mut self, ctx: &egui::Context) {
-        if screen_clip::take_request() && !self.screen_clip.running() {
+        // Not in tests that drive the whole app: they would take the request of the test in `screen_clip.rs` and
+        // start the real screenshot tool.
+        if !cfg!(test) && screen_clip::take_request() && !self.screen_clip.running() {
             // Started from another program: Kritzel is not in front, nothing to hide.
             if let Err(error) = self.screen_clip.start(ctx, false) {
                 self.toast(error);
@@ -1421,10 +1511,7 @@ impl App {
         let switching =
             self.cfg.locations.active.is_some() || self.cfg.root.as_ref() != Some(&root);
         #[cfg(not(target_arch = "wasm32"))]
-        if switching
-            && let Some(editor) = &mut self.editor
-            && let Err(error) = editor.save()
-        {
+        if switching && let Err(error) = self.save_documents() {
             self.toast(error);
             return;
         }
@@ -1548,6 +1635,30 @@ mod android_typed_text {
     }
 }
 
+/// Tablet: a finger leaves no pointer behind. Without this egui keeps the place of the last touch as a hovering
+/// mouse, and the widget there shows its tooltip over the tools (GitHub #2: a popup covering the eraser).
+pub(crate) fn forget_lifted_fingers(
+    touches: &mut std::collections::HashSet<u64>,
+    raw: &mut egui::RawInput,
+) {
+    let mut lifted = false;
+    for event in &raw.events {
+        if let egui::Event::Touch { id, phase, .. } = event {
+            match phase {
+                egui::TouchPhase::Start | egui::TouchPhase::Move => {
+                    touches.insert(id.0);
+                }
+                egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                    lifted |= touches.remove(&id.0);
+                }
+            }
+        }
+    }
+    if lifted && touches.is_empty() {
+        raw.events.push(egui::Event::PointerGone);
+    }
+}
+
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
@@ -1569,6 +1680,9 @@ impl eframe::App for App {
         #[cfg(target_os = "android")]
         android_typed_text::feed(ctx, raw);
         self.pen.prepare_raw(ctx, raw);
+        if cfg!(target_os = "android") {
+            forget_lifted_fingers(&mut self.touches, raw);
+        }
         #[cfg(target_os = "android")]
         if winit::platform::android::take_back_pressed() {
             self.on_back(ctx, raw);
@@ -1577,6 +1691,10 @@ impl eframe::App for App {
         #[cfg(target_os = "linux")]
         if let Some(factor) = native_gestures_linux::take_pinch() {
             raw.events.push(egui::Event::Zoom(factor));
+        }
+        // Keys assigned to pen actions stay letters while writing a note.
+        if self.note.is_some() && !self.settings_open {
+            return;
         }
         let bindings = kritzel_core::pen_shortcuts::SignalRouter::bindings(&self.cfg.settings);
         let mut suppress_text = false;
@@ -1634,7 +1752,7 @@ impl eframe::App for App {
                 && let Some(data) = self.lib.data_dir().map(std::path::Path::to_path_buf)
             {
                 self.trash_checked = true;
-                if onedrive_host::expire_trash_locally(&data) > 0 {
+                if onedrive_host::expire_trash_locally(&data) + self.lib.expire_notes() > 0 {
                     self.lib.scan();
                 }
             }
@@ -1663,8 +1781,10 @@ impl eframe::App for App {
             // Sync rests while a notebook is open and does not touch it.
             self.onedrive
                 .set_open_doc(self.editor.as_ref().map(|ed| ed.file.meta.id.as_str()));
-            self.ablage
-                .set_editing(self.editor.as_ref().and_then(|ed| ed.path.as_deref()));
+            self.ablage.set_editing(match &self.note {
+                Some(note) => Some(&note.path),
+                None => self.editor.as_ref().and_then(|ed| ed.path.as_deref()),
+            });
             if std::mem::take(&mut self.ablage_due) {
                 self.start_ablage_sync(&ctx);
             }
@@ -1694,7 +1814,7 @@ impl eframe::App for App {
                 ));
             }
             // The editor has no library header bar: small display at the bottom right.
-            if self.editor.is_some()
+            if self.document_open()
                 && !pill_hidden
                 && let Some((done, total, paused)) = sync_status
             {
@@ -1819,6 +1939,9 @@ impl eframe::App for App {
         #[cfg(target_os = "android")]
         self.poll_widget_request();
         self.poll_retiring(&ctx);
+        self.poll_notes(&ctx);
+        self.poll_markdown_pick();
+        self.markdown_drops(&ctx);
         self.poll_pdf_import(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_archive_export();
@@ -1902,9 +2025,13 @@ impl eframe::App for App {
             false
         };
         title_bar::begin_frame();
+        if self.note.is_some() && self.full_view.is_some() {
+            // A note has no full view with its own way out.
+            self.set_full_view(&ctx, false);
+        }
         let mut tabbed_body;
         let ui = if self.cfg.settings.one_note_layout
-            && self.editor.is_some()
+            && self.document_open()
             && self.full_view.is_none()
         {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
@@ -1930,7 +2057,7 @@ impl eframe::App for App {
             if let Some(tab_action) =
                 tab_action.filter(|_| !self.editor.as_ref().is_some_and(Editor::drawing))
             {
-                self.apply_classic_tab_action(tab_action);
+                self.apply_classic_tab_action(&ctx, tab_action);
             }
             &mut tabbed_body
         } else {
@@ -2041,6 +2168,7 @@ impl eframe::App for App {
             ed.tap_action.clone_from(&self.cfg.settings.tap_action);
             ed.clip_stays = self.cfg.settings.clip_stays;
             ed.pdf_read_only = self.cfg.settings.pdf_read_only;
+            ed.set_split_view(self.cfg.settings.split_view);
             ed.mouse_selects_pdf_text = self.cfg.settings.mouse_selects_pdf_text;
             // Eraser filter (the tool row's eraser menu writes back through `store_preferences`).
             ed.erase_filter = kritzel_core::eraser::EraseFilter {
@@ -2092,6 +2220,7 @@ impl eframe::App for App {
             let mut msg = None;
             // Pen looks export from the sets menu: the file dialog starts after the editor section.
             let mut pen_looks_export: Option<String> = None;
+            let mut open_note: Option<PathBuf> = None;
             match preference_result {
                 Ok(changed) => preferences_changed = changed,
                 Err(error) => msg = Some(error),
@@ -2326,8 +2455,18 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::SplitView(view)) => {
+                    self.cfg.settings.split_view = view;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::NoteList) => ed.show_note_list(self.lib.note_list()),
+                Some(EdAction::OpenNote(path)) => open_note = Some(path),
                 Some(EdAction::PageView(scroll)) => {
                     self.cfg.settings.page_view = if scroll { "scroll" } else { "flip" }.into();
+                    // The general switch applies to both halves again.
+                    self.cfg.settings.split_view.scroll = None;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
@@ -2736,6 +2875,15 @@ impl eframe::App for App {
             if let Some(json) = pen_looks_export {
                 self.export_looks(ui.ctx(), "Stiftlooks.kritzel-pens".into(), json);
             }
+            if let Some(path) = open_note {
+                self.open(&path);
+            }
+        } else if self.note.is_some() {
+            let page = ui.max_rect();
+            self.note_ui(ui, &th);
+            if let Some(opening) = &self.opening {
+                loading_overlay(ui, &th, page, opening);
+            }
         } else {
             // Quiet hint like Android: more than 5 unsorted quick notes, at most once a day.
             let (quick, in_quick) = self.lib.quick_notes();
@@ -2751,6 +2899,7 @@ impl eframe::App for App {
             }
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
+            self.lib.new_endless = self.cfg.settings.new_notes_endless;
             self.lib.sort =
                 kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
             match self
@@ -2767,17 +2916,10 @@ impl eframe::App for App {
                     #[cfg(target_arch = "wasm32")]
                     let _ = id;
                 }
-                Some(Action::NewNote(endless)) => {
-                    // Tablet: the dialog first, like in the legacy Android app; endless notebook and desktop create
-                    // immediately.
-                    let endless_now = endless.unwrap_or(self.cfg.settings.new_notes_endless);
-                    if cfg!(target_os = "android") && !endless_now {
-                        self.open_new_notebook_dialog();
-                    } else {
-                        self.new_note(false, endless);
-                    }
+                Some(Action::New(new)) => {
+                    let folder = self.lib.current_folder().to_owned();
+                    self.create(&ctx, new, &folder, false);
                 }
-                Some(Action::NewNoteChooser) => self.open_new_notebook_dialog(),
                 Some(
                     a @ (Action::FolderRename(..)
                     | Action::FolderMove(..)
@@ -2799,13 +2941,6 @@ impl eframe::App for App {
                     self.resolve_conflict(choice, &path, &id)
                 }
                 Some(Action::Selection(action)) => self.selection_action(action),
-                Some(Action::ImportPdf) => self.start_pdf_import(&ctx),
-                Some(Action::ImportOther(kind)) => self.start_other_import(kind, &ctx),
-                Some(Action::NewFolder) => {
-                    let parent = self.lib.current_folder().to_string();
-                    self.open_folder_dialog(&parent, false);
-                }
-                Some(Action::QuickNote) => self.new_note(true, None),
                 Some(Action::PickRoot) => self.pick_root(&ctx),
                 Some(Action::Refresh) => {
                     // Like in the legacy Android app: the circle icon syncs with OneDrive when connected (otherwise
@@ -2910,13 +3045,11 @@ impl eframe::App for App {
                 || ctx.input(|i| !i.events.is_empty() || i.pointer.any_down() || i.any_touches());
             self.autosave(&ctx, busy);
         }
-        if ctx.input(|i| i.viewport().close_requested()) {
-            if let Some(ed) = &mut self.editor {
-                if let Err(error) = ed.save() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                    self.toast(error);
-                }
-            }
+        if ctx.input(|i| i.viewport().close_requested())
+            && let Err(error) = self.save_documents()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.toast(error);
         }
 
         // Notice at the bottom center (like #toast)
@@ -3170,9 +3303,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        if let Some(ed) = self.editor.as_mut() {
-            let _ = ed.save();
-        }
+        let _ = self.save_documents();
         // Left notebooks: wait for the running save, write the rest.
         for ed in &mut self.retiring {
             let _ = ed.save();
@@ -3186,7 +3317,7 @@ struct Opening {
     path: PathBuf,
     /// Display name for the loading notice.
     title: String,
-    rx: std::sync::mpsc::Receiver<Result<KritzelFile, String>>,
+    rx: std::sync::mpsc::Receiver<Result<Opened, String>>,
     since: Instant,
 }
 

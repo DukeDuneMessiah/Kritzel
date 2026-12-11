@@ -1,0 +1,47 @@
+# Changelog
+
+What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
+the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
+
+## v0.4.0
+
+### New
+
+- **Markdown notes:** plain `.md` files next to your notebooks. Write and read side by side, tick off tasks, search,
+  jump by the outline. Saved in the background; a change made by another program is never overwritten without asking.
+- **Markdown cards on the page:** put a note, or one section of it, onto any page or infinite canvas. Stored in the
+  notebook or linked to a file. Write right on the card with floating tools (text, both, rendered) instead of a dialog.
+- **One "New" menu everywhere** (library, tab `+`, subject menu, sidebar): infinite canvas, paper notebook, Markdown
+  note, quick note, then open and import. A click on `+` creates the default; right click, two-finger tap, long press
+  or resting the pointer opens the menu.
+- **Goodnotes import:** `.goodnotes` files with PDF pages, paper templates, ink, highlighters, shapes, pictures, text
+  boxes and infinite boards. Whole folders of Goodnotes files or PDFs can be imported at once.
+- **PDF text boxes** (`/FreeText`) become editable text boxes; browser highlighters (Firefox, Edge) stay highlighters.
+- **Reading options for the document alongside:** scroll continuously, lock the zoom, move up and down only, show it
+  on the left.
+- **Text boxes have their own palette.**
+- Release notes like these on every release.
+
+### Improved
+
+- **Sections sidebar:** right click a notebook to rename, recolor, move, duplicate or trash it; drag notebooks and
+  pages to sort them; new notebooks, groups and pages are named right in their row, no dialog. The page list can be
+  hidden, the notebook's color line runs across the sidebar, and the header no longer repeats the title.
+- **Markdown notes in the sidebar** keep the sidebar and reach the settings.
+- **Settings:** picture tiles for modes, snapping and gestures; options that only matter while a switch is on sit
+  beside it; the tools of the Draw ribbon are chosen as chips with their icons.
+- **Naming:** "Infinite canvas" in English everywhere; menus without "…".
+- **Deleting a page** in the sidebar asks nothing: Ctrl+Z brings it back.
+- **Shapes menu:** shapes, math signs and symbols as tiles with names, all in view without scrolling.
+- The version in the settings comes from the release tag.
+
+### Fixed
+
+- "Automatic" language follows the system language on Android (GitHub #2).
+- A dotted pen no longer makes every pen dotted: the line style belongs to each pen.
+- Scribble to erase leaves cursive handwriting alone.
+- Hold to shape works again, and its ring only shows when a shape is coming.
+- Pen windows and the pen bar no longer jump on a tap or swipe; labels no longer overlap.
+- No blinking cursor after tapping a PDF.
+- Tablet: no tooltip popping up over the tools after a tap (it covered the eraser).
+- The browser version builds again.

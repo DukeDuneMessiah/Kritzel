@@ -174,10 +174,15 @@ impl Library {
                     TextKind::Comment => "Kommentar",
                     TextKind::Pdf => "PDF",
                 };
+                let line = if crate::markdown::is_markdown(&path) {
+                    excerpt.clone()
+                } else {
+                    crate::i18n::trs(format!("Seite {page} · {label}: {excerpt}"))
+                };
                 p.text(
                     pos2(r.left() + 14.0, r.top() + 44.0 + i as f32 * 20.0),
                     Align2::LEFT_CENTER,
-                    crate::i18n::trs(format!("Seite {page} · {label}: {excerpt}")),
+                    line,
                     font(13.0, W::Regular),
                     th.muted,
                 );
@@ -213,6 +218,12 @@ fn run(docs: &[(String, PathBuf)], query: &str, cancel: &AtomicBool) -> LibraryS
         query,
         |id| {
             let path = paths.get(id)?;
+            if kritzel_core::markdown_files::is_note(id) {
+                let bytes = std::fs::read(path).ok()?;
+                return Some(BookText::plain(
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                ));
+            }
             let mut file = kritzel_core::storage::read_archive(path).ok()?;
             let sources: Vec<String> = file
                 .meta

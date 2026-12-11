@@ -1,16 +1,219 @@
-//! "OneNote importieren" (import OneNote) dialog (user request, 2026-11-16). Rules and conversion live in the core
-//! (`kritzel_core::onenote`); here only selection, file access, background work and display.
+//! "OneNote importieren" (import OneNote, user request 2026-11-16), "Goodnotes importieren" (import Goodnotes) and
+//! "PDF-Ordner importieren" (import a PDF folder, both 2026-12-11): one dialog for moving whole folder trees. Rules and conversion live in the core
+//! (`kritzel_core::onenote`, `kritzel_core::interchange::goodnotes`); here only selection, file access, background
+//! work and display. [`Kind`] holds what differs between the two apps.
 //!
-//! Flow: choose sections (`.one`), a notebook (`.onetoc2` or folder) or whole folder trees, drag them in
-//! or add them by button → check mark per section → choose the library target folder (also a new subfolder) →
-//! keep the folder structure or put everything in one folder → import. The work runs in its own thread
-//! (reading, drawing PDF pages, saving); the UI only polls the channel and draws the progress.
+//! Flow: choose files (OneNote sections `.one`, Goodnotes notebooks `.goodnotes`), a OneNote notebook (`.onetoc2`)
+//! or whole folder trees, drag them in or add them by button → check mark per file → choose the library target
+//! folder (also a new subfolder) → keep the folder structure or put everything in one folder → import. The work runs
+//! in its own thread (reading, drawing PDF pages, saving); the UI only polls the channel and draws the progress.
 use super::*;
 use kritzel_core::onenote::{self, Structure};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// A chosen section.
+/// The app whose files the dialog imports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// OneNote sections (`.one`): each page becomes an endless notebook.
+    OneNote,
+    /// Goodnotes notebooks (`.goodnotes`): each becomes one notebook, Goodnotes folders become Kritzel folders.
+    Goodnotes,
+    /// PDFs (`.pdf`), e.g. a semester of lecture scripts: each becomes one notebook like "PDF öffnen …", subfolders
+    /// become Kritzel folders.
+    Pdf,
+}
+
+impl Kind {
+    /// The files this dialog lists (by name).
+    fn accepts(self, name: &str) -> bool {
+        match self {
+            Kind::OneNote => onenote::is_section_file(name),
+            Kind::Goodnotes => name.to_ascii_lowercase().ends_with(".goodnotes"),
+            Kind::Pdf => name.to_ascii_lowercase().ends_with(".pdf"),
+        }
+    }
+
+    /// File name without the extension.
+    fn stem(self, name: &str) -> String {
+        let ext = match self {
+            Kind::OneNote => ".one".len(),
+            Kind::Goodnotes => ".goodnotes".len(),
+            Kind::Pdf => ".pdf".len(),
+        };
+        name[..name.len().saturating_sub(ext)].to_string()
+    }
+
+    /// The kind a dropped or picked file belongs to. PDFs are left out: dropped into the library they open as
+    /// before ("PDF öffnen"); only an open PDF folder dialog takes them.
+    fn of(name: &str) -> Option<Kind> {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".one") || lower.ends_with(".onetoc2") {
+            Some(Kind::OneNote)
+        } else if lower.ends_with(".goodnotes") {
+            Some(Kind::Goodnotes)
+        } else {
+            None
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Kind::OneNote => "OneNote importieren",
+            Kind::Goodnotes => "Goodnotes importieren",
+            Kind::Pdf => "PDF-Ordner importieren",
+        }
+    }
+
+    fn intro(self) -> &'static str {
+        match self {
+            Kind::OneNote => {
+                "Handschrift, PDF-Ausdrucke, Bilder, Text, Links und Excel-Tabellen werden zu normalen, bearbeitbaren \
+                 Kritzel-Inhalten. Die OneNote-Dateien bleiben unverändert."
+            }
+            Kind::Goodnotes => {
+                "Handschrift, Formen, Textmarker, Bilder, Text und die PDF-Seiten werden zu normalen, bearbeitbaren \
+                 Kritzel-Inhalten. Ganze Ordner aus Goodnotes (Teilen › Exportieren › Goodnotes) behalten ihre \
+                 Struktur. Die Goodnotes-Dateien bleiben unverändert."
+            }
+            Kind::Pdf => {
+                "Jede PDF wird ein Heft wie mit „PDF öffnen“: Handschrift, Notizen und Textfelder aus Anmerkungen \
+                 werden bearbeitbar. Unterordner bleiben erhalten. Die PDF-Dateien bleiben unverändert."
+            }
+        }
+    }
+
+    /// Labels of the two pick buttons (files, folder).
+    fn pick_labels(self) -> [&'static str; 2] {
+        match self {
+            Kind::OneNote => ["Abschnitte wählen …", "Ganzen Ordner wählen …"],
+            Kind::Goodnotes => ["Notizbücher wählen …", "Ganzen Ordner wählen …"],
+            Kind::Pdf => ["PDFs wählen …", "Ganzen Ordner wählen …"],
+        }
+    }
+
+    fn drop_hint(self, folders: bool) -> &'static str {
+        match (self, folders) {
+            (Kind::OneNote, true) => {
+                "OneNote-Abschnitte (.one) oder ganzen Notizbuch-Ordner hierher ziehen"
+            }
+            (Kind::OneNote, false) => "OneNote-Abschnitte (.one) hierher ziehen",
+            (Kind::Goodnotes, true) => {
+                "Goodnotes-Notizbücher (.goodnotes) oder ganzen Ordner hierher ziehen"
+            }
+            (Kind::Goodnotes, false) => "Goodnotes-Notizbücher (.goodnotes) hierher ziehen",
+            (Kind::Pdf, true) => "PDFs oder ganzen Ordner hierher ziehen",
+            (Kind::Pdf, false) => "PDFs hierher ziehen",
+        }
+    }
+
+    /// "1 Abschnitt" / "3 Notizbücher".
+    fn count(self, n: usize) -> String {
+        match (self, n) {
+            (Kind::OneNote, 1) => "1 Abschnitt".into(),
+            (Kind::OneNote, n) => format!("{n} Abschnitte"),
+            (Kind::Goodnotes, 1) => "1 Notizbuch".into(),
+            (Kind::Goodnotes, n) => format!("{n} Notizbücher"),
+            (Kind::Pdf, 1) => "1 PDF".into(),
+            (Kind::Pdf, n) => format!("{n} PDFs"),
+        }
+    }
+
+    fn none_found(self, folder: &str) -> String {
+        match self {
+            Kind::OneNote => format!("In „{folder}“ gibt es keine OneNote-Abschnitte (.one)."),
+            Kind::Goodnotes => {
+                format!("In „{folder}“ gibt es keine Goodnotes-Notizbücher (.goodnotes).")
+            }
+            Kind::Pdf => format!("In „{folder}“ gibt es keine PDFs."),
+        }
+    }
+
+    /// Name of the list entry for files chosen one by one.
+    fn single(self) -> &'static str {
+        match self {
+            Kind::OneNote => "Einzelne Abschnitte",
+            Kind::Goodnotes => "Einzelne Notizbücher",
+            Kind::Pdf => "Einzelne PDFs",
+        }
+    }
+
+    fn keep_structure(self, store: Store) -> &'static str {
+        match (self, store) {
+            (Kind::OneNote, Store::Library) => {
+                "Ordnerstruktur übernehmen (Notizbuch und Abschnittsgruppen werden Kritzel-Ordner)"
+            }
+            (Kind::OneNote, Store::Files) => {
+                "Ordnerstruktur übernehmen (Notizbuch und Abschnittsgruppen werden Unterordner)"
+            }
+            (Kind::Goodnotes, Store::Library) => {
+                "Ordnerstruktur übernehmen (Goodnotes-Ordner werden Kritzel-Ordner)"
+            }
+            (Kind::Goodnotes, Store::Files) => {
+                "Ordnerstruktur übernehmen (Goodnotes-Ordner werden Unterordner)"
+            }
+            (Kind::Pdf, Store::Library) => {
+                "Ordnerstruktur übernehmen (Ordner werden Kritzel-Ordner)"
+            }
+            (Kind::Pdf, Store::Files) => "Ordnerstruktur übernehmen (Ordner werden Unterordner)",
+        }
+    }
+
+    fn preview_hint(self) -> &'static str {
+        match self {
+            Kind::OneNote => {
+                "Jeder Abschnitt wird ein Kritzel-Heft. Die OneNote-Seiten bleiben darin als eigene Endlosseiten erhalten."
+            }
+            Kind::Goodnotes => {
+                "Jedes Notizbuch wird ein Heft mit seinen Seiten; ein unendliches Whiteboard wird eine Endlosseite."
+            }
+            Kind::Pdf => "Jede PDF wird ein Heft mit ihren Seiten als Hintergrund.",
+        }
+    }
+
+    fn running(self) -> &'static str {
+        match self {
+            Kind::OneNote => "OneNote wird importiert …",
+            Kind::Goodnotes => "Goodnotes wird importiert …",
+            Kind::Pdf => "PDFs werden importiert …",
+        }
+    }
+
+    /// "Abschnitt 3 von 12" / "Notizbuch 3 von 12".
+    fn progress(self, index: usize, total: usize) -> String {
+        match self {
+            Kind::OneNote => format!("Abschnitt {index} von {total}"),
+            Kind::Goodnotes => format!("Notizbuch {index} von {total}"),
+            Kind::Pdf => format!("PDF {index} von {total}"),
+        }
+    }
+
+    fn pick_files_title(self) -> &'static str {
+        match self {
+            Kind::OneNote => "OneNote-Abschnitte oder Notizbuch wählen",
+            Kind::Goodnotes => "Goodnotes-Notizbücher wählen",
+            Kind::Pdf => "PDFs wählen",
+        }
+    }
+
+    fn pick_folder_title(self) -> &'static str {
+        match self {
+            Kind::OneNote => "OneNote-Notizbuch oder Ordner wählen",
+            Kind::Goodnotes => "Goodnotes-Ordner wählen",
+            Kind::Pdf => "Ordner mit PDFs wählen",
+        }
+    }
+
+    fn filter(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Kind::OneNote => ("OneNote (.one, .onetoc2)", &["one", "onetoc2"]),
+            Kind::Goodnotes => ("Goodnotes (.goodnotes)", &["goodnotes"]),
+            Kind::Pdf => ("PDF (.pdf)", &["pdf"]),
+        }
+    }
+}
+
+/// A chosen file (OneNote section or Goodnotes notebook).
 struct SectionPick {
     /// Subfolder relative to the chosen folder (empty for individually chosen files).
     dirs: Vec<String>,
@@ -63,6 +266,7 @@ enum Store {
 
 /// Selection step of the dialog.
 struct Choice {
+    kind: Kind,
     sources: Vec<SourcePick>,
     places: Vec<Place>,
     place: usize,
@@ -78,8 +282,8 @@ struct Choice {
     structure: Structure,
     sharp: bool,
     recycle: bool,
-    /// Running file or folder picker.
-    picking: Option<mpsc::Receiver<Vec<SourcePick>>>,
+    /// Running file or folder picker, with the kind of files found (a dropped folder decides it).
+    picking: Option<mpsc::Receiver<(Kind, Vec<SourcePick>)>>,
     error: Option<String>,
 }
 
@@ -108,6 +312,7 @@ enum Msg {
 }
 
 struct Running {
+    kind: Kind,
     rx: mpsc::Receiver<Msg>,
     cancel: Arc<AtomicBool>,
     section: (usize, usize, String),
@@ -150,11 +355,17 @@ fn size_label(bytes: u64) -> String {
     }
 }
 
-/// Sections of a folder including subfolders (section groups), in natural order. Runs in the folder picker's
-/// thread, never within the frame.
+/// Files of `kind` in a folder including subfolders (section groups, Goodnotes folders), in natural order. Runs in
+/// the folder picker's thread, never within the frame.
 #[cfg(not(target_arch = "wasm32"))]
-fn scan_folder(root: &Path) -> SourcePick {
-    fn walk(dir: &Path, dirs: &mut Vec<String>, out: &mut Vec<SectionPick>, depth: usize) {
+fn scan_folder(root: &Path, kind: Kind) -> SourcePick {
+    fn walk(
+        dir: &Path,
+        kind: Kind,
+        dirs: &mut Vec<String>,
+        out: &mut Vec<SectionPick>,
+        depth: usize,
+    ) {
         if depth > 8 || out.len() > 5000 {
             return;
         }
@@ -174,13 +385,14 @@ fn scan_folder(root: &Path) -> SourcePick {
         for (name, path, is_dir, size) in entries {
             if is_dir {
                 dirs.push(name);
-                walk(&path, dirs, out, depth + 1);
+                walk(&path, kind, dirs, out, depth + 1);
                 dirs.pop();
-            } else if onenote::is_section_file(&name) {
-                let recycle = dirs.iter().any(|d| d == onenote::RECYCLE_BIN);
+            } else if kind.accepts(&name) {
+                let recycle =
+                    kind == Kind::OneNote && dirs.iter().any(|d| d == onenote::RECYCLE_BIN);
                 out.push(SectionPick {
                     dirs: dirs.clone(),
-                    name: name[..name.len() - 4].to_string(),
+                    name: kind.stem(&name),
                     path: Some(path),
                     bytes: None,
                     size,
@@ -191,23 +403,42 @@ fn scan_folder(root: &Path) -> SourcePick {
         }
     }
     let mut sections = Vec::new();
-    walk(root, &mut Vec::new(), &mut sections, 0);
+    walk(root, kind, &mut Vec::new(), &mut sections, 0);
     SourcePick {
         name: root
             .file_name()
-            .map_or_else(|| "OneNote".into(), |n| n.to_string_lossy().into_owned()),
+            .map_or_else(|| "Ordner".into(), |n| n.to_string_lossy().into_owned()),
         folder: true,
         sections,
     }
 }
 
-/// Chosen paths into list entries: folders and `.onetoc2` (= notebook, whole folder) as folders, `.one` as
-/// individual sections.
+/// Chosen paths into list entries: folders and `.onetoc2` (= notebook, whole folder) as folders, files of `kind` as
+/// individual entries. `kind` `None` (dropped into the library) takes the kind of the dropped files, or for folders
+/// the kind they contain (OneNote if both or neither).
 #[cfg(not(target_arch = "wasm32"))]
-fn sources_from_paths(paths: Vec<PathBuf>) -> Vec<SourcePick> {
+fn sources_from_paths(paths: Vec<PathBuf>, kind: Option<Kind>) -> (Kind, Vec<SourcePick>) {
+    let kind = kind.unwrap_or_else(|| {
+        let named = paths
+            .iter()
+            .find_map(|p| Kind::of(&p.file_name()?.to_string_lossy()));
+        named.unwrap_or_else(|| {
+            let has = |kind: Kind| {
+                paths
+                    .iter()
+                    .filter(|p| p.is_dir())
+                    .any(|p| !scan_folder(p, kind).sections.is_empty())
+            };
+            if !has(Kind::OneNote) && has(Kind::Goodnotes) {
+                Kind::Goodnotes
+            } else {
+                Kind::OneNote
+            }
+        })
+    });
     let mut out = Vec::new();
     let mut single = SourcePick {
-        name: "Einzelne Abschnitte".into(),
+        name: kind.single().into(),
         folder: false,
         sections: vec![],
     };
@@ -218,16 +449,16 @@ fn sources_from_paths(paths: Vec<PathBuf>) -> Vec<SourcePick> {
             .unwrap_or_default();
         let lower = name.to_ascii_lowercase();
         if path.is_dir() {
-            out.push(scan_folder(&path));
-        } else if lower.ends_with(".onetoc2") {
+            out.push(scan_folder(&path, kind));
+        } else if lower.ends_with(".onetoc2") && kind == Kind::OneNote {
             if let Some(dir) = path.parent() {
-                out.push(scan_folder(dir));
+                out.push(scan_folder(dir, kind));
             }
-        } else if onenote::is_section_file(&name) {
+        } else if kind.accepts(&name) {
             let size = std::fs::metadata(&path).map_or(0, |m| m.len());
             single.sections.push(SectionPick {
                 dirs: vec![],
-                name: name[..name.len() - 4].to_string(),
+                name: kind.stem(&name),
                 path: Some(path),
                 bytes: None,
                 size,
@@ -239,12 +470,13 @@ fn sources_from_paths(paths: Vec<PathBuf>) -> Vec<SourcePick> {
     if !single.sections.is_empty() {
         out.push(single);
     }
-    out
+    (kind, out)
 }
 
 impl Choice {
-    fn new(target: String) -> Self {
+    fn new(target: String, kind: Kind) -> Self {
         Choice {
+            kind,
             sources: vec![],
             places: vec![Place {
                 id: None,
@@ -271,10 +503,7 @@ impl Choice {
     fn add(&mut self, mut picked: Vec<SourcePick>) {
         for source in picked.drain(..) {
             if source.sections.is_empty() {
-                self.error = Some(format!(
-                    "In „{}“ gibt es keine OneNote-Abschnitte (.one).",
-                    source.name
-                ));
+                self.error = Some(self.kind.none_found(&source.name));
                 continue;
             }
             // Not the same file twice.
@@ -390,6 +619,77 @@ fn common_folder(folders: &[&str]) -> (String, Vec<String>) {
     (common.join("/"), subs)
 }
 
+/// Converts one file with the core importer `format` (`interchange::goodnotes`, `interchange::pdf`) and saves it:
+/// into the Kritzel folder `folder` of the library, or with [`Store::Files`] as a file in `dir`. Runs in the import
+/// thread.
+#[allow(clippy::too_many_arguments)]
+fn import_file(
+    format: &str,
+    ext: &str,
+    bytes: &[u8],
+    id: &str,
+    title: &str,
+    folder: &str,
+    files: bool,
+    dir: &Path,
+    by_title: bool,
+) -> Result<(PathBuf, onenote::Stats, String), String> {
+    use kritzel_core::interchange::{ImportContext, ImportInput, NoCompanions};
+    let importer = kritzel_core::interchange::importer(format)
+        .ok_or("Dieser Import fehlt in dieser Version.")?;
+    let mut imported = importer.import(
+        ImportInput {
+            name: &format!("{title}.{ext}"),
+            bytes: bytes.to_vec(),
+            companions: &NoCompanions,
+        },
+        ImportContext {
+            id: id.into(),
+            title: title.into(),
+            now: now_ms(),
+        },
+    )?;
+    if !files {
+        imported.file.meta.folder = folder.into();
+    }
+    // Counted from the notebook itself: every importer reports differently.
+    let elements = || imported.file.pages.values().flat_map(|p| &p.elements);
+    let count =
+        |pick: fn(&kritzel_core::model::Element) -> bool| elements().filter(|e| pick(e)).count();
+    use kritzel_core::model::Element;
+    let stats = onenote::Stats {
+        strokes: count(|e| matches!(e, Element::Stroke(_))),
+        shapes: count(|e| matches!(e, Element::Shape(_))),
+        pictures: count(|e| matches!(e, Element::Image(_))),
+        texts: count(|e| matches!(e, Element::Text(_))),
+        pdf_pages: imported
+            .file
+            .meta
+            .pages
+            .iter()
+            .filter(|p| p.extra.contains_key("src"))
+            .count(),
+        ..Default::default()
+    };
+    // The summary per notebook: what arrived, then what the import could not take over (German, translated where
+    // it is shown, like the OneNote summaries).
+    let mut summary = stats.summary();
+    for note in &imported.report.notes {
+        summary.push_str(" · ");
+        summary.push_str(note);
+    }
+    if files {
+        host::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let path = if by_title {
+        dir.join(crate::notebook_tabs::free_notebook_name(dir, title, None))
+    } else {
+        dir.join(format!("{id}.kritzel"))
+    };
+    host::save_notebook(&imported.file, &path)?;
+    Ok((path, stats, summary))
+}
+
 /// "01_Physik2 › Labor": storage location and the Kritzel folder inside it.
 fn folder_label(place: &str, folder: &str) -> String {
     if folder.is_empty() {
@@ -401,6 +701,19 @@ fn folder_label(place: &str, folder: &str) -> String {
 
 impl App {
     pub(super) fn open_onenote_import(&mut self) {
+        self.open_folder_import(Kind::OneNote);
+    }
+
+    pub(super) fn open_goodnotes_import(&mut self) {
+        self.open_folder_import(Kind::Goodnotes);
+    }
+
+    pub(super) fn open_pdf_folder_import(&mut self) {
+        self.open_folder_import(Kind::Pdf);
+    }
+
+    /// Opens the dialog for `kind`; one that is already open stays as it is.
+    fn open_folder_import(&mut self, kind: Kind) {
         if self.lib.data_dir().is_none() {
             self.toast("Zuerst eine Ablage wählen.");
             return;
@@ -416,7 +729,7 @@ impl App {
             } else {
                 target
             };
-            let mut choice = Choice::new(target);
+            let mut choice = Choice::new(target, kind);
             choice.places = self.import_places();
             choice.place = choice.places.iter().position(|p| p.active).unwrap_or(0);
             choice.files_dir = choice.place().parent.clone();
@@ -509,24 +822,29 @@ impl App {
         Err("Zuerst eine Ablage wählen.".into())
     }
 
-    /// Dragged-in files and folders: in the library `.one`, `.onetoc2` or a folder with sections opens
-    /// the dialog; with the dialog open they are added to the list.
+    /// Dragged-in files and folders: in the library `.one`, `.onetoc2`, `.goodnotes` or a folder with such files
+    /// opens the dialog; with the dialog open they are added to the list.
     fn onenote_drops(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if dropped.is_empty() {
             return;
         }
-        let onenote_like = |name: &str| {
-            let lower = name.to_ascii_lowercase();
-            lower.ends_with(".one") || lower.ends_with(".onetoc2")
+        let open_kind = match &self.onenote_import {
+            Some(OneNoteImport {
+                stage: Stage::Choose(choice),
+            }) => Some(choice.kind),
+            _ => None,
         };
-        let relevant = dropped.iter().any(|f| {
-            let path = f.path();
-            (!cfg!(target_arch = "wasm32") && path.is_dir())
-                || path
-                    .file_name()
-                    .is_some_and(|n| onenote_like(&n.to_string_lossy()))
+        let named = dropped.iter().find_map(|f| {
+            let name = f.path().file_name()?.to_string_lossy().into_owned();
+            // PDFs only count for an open PDF folder dialog; in the library they keep opening as notebooks.
+            Kind::of(&name)
+                .or((open_kind == Some(Kind::Pdf) && Kind::Pdf.accepts(&name)).then_some(Kind::Pdf))
         });
+        let relevant = named.is_some()
+            || dropped
+                .iter()
+                .any(|f| !cfg!(target_arch = "wasm32") && f.path().is_dir());
         // In an open notebook drops belong to the editor; only the library or an open selection step accept them.
         let choosing = matches!(
             self.onenote_import,
@@ -537,7 +855,8 @@ impl App {
         if !relevant || (!choosing && (self.editor.is_some() || self.onenote_import.is_some())) {
             return;
         }
-        self.open_onenote_import();
+        // A folder dropped into the library: its content decides the kind (in the thread, see below).
+        self.open_folder_import(named.unwrap_or(Kind::OneNote));
         let Some(OneNoteImport {
             stage: Stage::Choose(choice),
         }) = &mut self.onenote_import
@@ -547,6 +866,10 @@ impl App {
         if choice.picking.is_some() {
             return;
         }
+        // An open dialog with entries keeps its kind; an empty one takes the kind of what is dropped.
+        let kind = (!choice.sources.is_empty())
+            .then_some(choice.kind)
+            .or(named);
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         #[cfg(not(target_arch = "wasm32"))]
@@ -554,23 +877,24 @@ impl App {
             // Scanning folders can take a while (network drive): in the thread.
             let paths: Vec<PathBuf> = dropped.iter().map(|f| f.path().to_path_buf()).collect();
             std::thread::spawn(move || {
-                let _ = tx.send(sources_from_paths(paths));
+                let _ = tx.send(sources_from_paths(paths, kind));
                 ctx.request_repaint();
             });
         }
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             // Browser: files only, read the content asynchronously.
+            let kind = kind.unwrap_or(Kind::OneNote);
             let mut sections = Vec::new();
             for file in dropped {
                 let name = file.path().to_string_lossy().into_owned();
-                if !onenote::is_section_file(&name) {
+                if !kind.accepts(&name) {
                     continue;
                 }
                 if let Ok(bytes) = file.bytes_async().await {
                     sections.push(SectionPick {
                         dirs: vec![],
-                        name: name[..name.len() - 4].to_string(),
+                        name: kind.stem(&name),
                         path: None,
                         size: bytes.len() as u64,
                         bytes: Some(Arc::new(bytes)),
@@ -579,11 +903,14 @@ impl App {
                     });
                 }
             }
-            let _ = tx.send(vec![SourcePick {
-                name: "Einzelne Abschnitte".into(),
-                folder: false,
-                sections,
-            }]);
+            let _ = tx.send((
+                kind,
+                vec![SourcePick {
+                    name: kind.single().into(),
+                    folder: false,
+                    sections,
+                }],
+            ));
             ctx.request_repaint();
         });
         choice.picking = Some(rx);
@@ -602,29 +929,27 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         let directory = self.cfg.last_import_dir.clone().filter(|d| d.is_dir());
+        let kind = choice.kind;
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let paths = if folder {
-                crate::dialoge::pick_folder("OneNote-Notizbuch oder Ordner wählen")
+                crate::dialoge::pick_folder(kind.pick_folder_title())
                     .into_iter()
                     .collect()
             } else {
-                crate::dialoge::pick_files(
-                    "OneNote-Abschnitte oder Notizbuch wählen",
-                    ("OneNote (.one, .onetoc2)", &["one", "onetoc2"]),
-                    directory,
-                )
+                crate::dialoge::pick_files(kind.pick_files_title(), kind.filter(), directory)
             };
-            let _ = tx.send(sources_from_paths(paths));
+            let _ = tx.send(sources_from_paths(paths, Some(kind)));
             ctx.request_repaint();
         });
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (folder, directory);
             wasm_bindgen_futures::spawn_local(async move {
+                let (filter, extensions) = kind.filter();
                 let picked = rfd::AsyncFileDialog::new()
-                    .set_title("OneNote-Abschnitte wählen")
-                    .add_filter("OneNote-Abschnitt (.one)", &["one"])
+                    .set_title(kind.pick_files_title())
+                    .add_filter(filter, extensions)
                     .pick_files()
                     .await
                     .unwrap_or_default();
@@ -632,10 +957,10 @@ impl App {
                 for file in picked {
                     let name = file.file_name();
                     let bytes = file.read().await;
-                    if onenote::is_section_file(&name) {
+                    if kind.accepts(&name) {
                         sections.push(SectionPick {
                             dirs: vec![],
-                            name: name[..name.len() - 4].to_string(),
+                            name: kind.stem(&name),
                             path: None,
                             size: bytes.len() as u64,
                             bytes: Some(Arc::new(bytes)),
@@ -644,11 +969,14 @@ impl App {
                         });
                     }
                 }
-                let _ = tx.send(vec![SourcePick {
-                    name: "Einzelne Abschnitte".into(),
-                    folder: false,
-                    sections,
-                }]);
+                let _ = tx.send((
+                    kind,
+                    vec![SourcePick {
+                        name: kind.single().into(),
+                        folder: false,
+                        sections,
+                    }],
+                ));
                 ctx.request_repaint();
             });
         }
@@ -741,6 +1069,7 @@ impl App {
                 .fold(data.clone(), |d, part| d.join(part))
         });
         let sharp = choice.sharp;
+        let kind = choice.kind;
         // IDs like `fresh_notebook_id`, reserved in advance for all notebooks of the import.
         let first_id = now_ms().max(self.last_new_id + 1);
         self.last_new_id = first_id + jobs.len() as i64 - 1;
@@ -770,6 +1099,43 @@ impl App {
                     (None, Some(path)) => host::read_linked(path).map(Arc::new),
                     (None, None) => Err("Keine Daten.".into()),
                 };
+                if kind != Kind::OneNote {
+                    // One Goodnotes notebook or PDF → one Kritzel notebook in the folder of its source folder.
+                    // One reserved ID per file, like the OneNote sections below.
+                    let id = format!("{:x}", first_id + index as i64);
+                    let (format, ext) = match kind {
+                        Kind::Pdf => ("pdf", "pdf"),
+                        _ => ("goodnotes", "goodnotes"),
+                    };
+                    match bytes.and_then(|b| {
+                        import_file(
+                            format,
+                            ext,
+                            &b,
+                            &id,
+                            &short,
+                            &job.folder,
+                            files,
+                            &job.dir,
+                            by_title,
+                        )
+                    }) {
+                        Ok((path, notebook_stats, summary)) => {
+                            stats.add(&notebook_stats);
+                            send(Msg::Saved {
+                                title: short,
+                                path,
+                                folder: job.folder.clone(),
+                                summary,
+                            });
+                        }
+                        Err(error) => send(Msg::Failed {
+                            name: job.name,
+                            error,
+                        }),
+                    }
+                    continue;
+                }
                 let section = bytes.and_then(|b| onenote::read::read_section(&b, &short));
                 let section = match section {
                     Ok(section) => section,
@@ -838,6 +1204,7 @@ impl App {
         });
         self.onenote_import = Some(OneNoteImport {
             stage: Stage::Running(Running {
+                kind,
                 rx,
                 cancel,
                 section: (0, 1, String::new()),
@@ -947,8 +1314,12 @@ impl App {
             && let Some(rx) = &choice.picking
         {
             match rx.try_recv() {
-                Ok(picked) => {
+                Ok((kind, picked)) => {
                     choice.picking = None;
+                    // A folder dropped into an empty dialog may hold the other app's files.
+                    if choice.sources.is_empty() {
+                        choice.kind = kind;
+                    }
                     choice.add(picked);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => choice.picking = None,
@@ -1262,17 +1633,13 @@ fn choose_ui(
     hovering: bool,
     action: &mut Option<UiAction>,
 ) {
+    let kind = choice.kind;
     ui.label(
-        egui::RichText::new(crate::i18n::t("OneNote importieren"))
+        egui::RichText::new(crate::i18n::t(kind.title()))
             .font(font(21.0, W::Semi))
             .color(th.ink),
     );
-    hint(
-        ui,
-        th,
-        "Handschrift, PDF-Ausdrucke, Bilder, Text, Links und Excel-Tabellen werden zu normalen, bearbeitbaren \
-         Kritzel-Inhalten. Die OneNote-Dateien bleiben unverändert.",
-    );
+    hint(ui, th, kind.intro());
     ui.add_space(12.0);
 
     // 1. Source
@@ -1280,10 +1647,11 @@ fn choose_ui(
     ui.add_space(4.0);
     let busy = choice.picking.is_some();
     let folders_allowed = !cfg!(any(target_arch = "wasm32", target_os = "android"));
+    let labels = kind.pick_labels();
     let buttons: &[&str] = if folders_allowed {
-        &["Abschnitte wählen …", "Ganzen Ordner wählen …"]
+        &labels
     } else {
-        &["Abschnitte wählen …"]
+        &labels[..1]
     };
     let pick = |i: usize| {
         if i == 0 {
@@ -1306,13 +1674,9 @@ fn choose_ui(
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new(crate::i18n::t(if folders_allowed {
-                            "OneNote-Abschnitte (.one) oder ganzen Notizbuch-Ordner hierher ziehen"
-                        } else {
-                            "OneNote-Abschnitte (.one) hierher ziehen"
-                        }))
-                        .font(font(14.5, W::Medium))
-                        .color(if hovering { th.acc } else { th.ink }),
+                        egui::RichText::new(crate::i18n::t(kind.drop_hint(folders_allowed)))
+                            .font(font(14.5, W::Medium))
+                            .color(if hovering { th.acc } else { th.ink }),
                     );
                     hint(ui, th, "oder");
                 });
@@ -1480,14 +1844,7 @@ fn choose_ui(
             });
         if choice.sources.iter().any(|s| s.folder) {
             ui.add_space(8.0);
-            let keep = match choice.store {
-                Store::Library => {
-                    "Ordnerstruktur übernehmen (Notizbuch und Abschnittsgruppen werden Kritzel-Ordner)"
-                }
-                Store::Files => {
-                    "Ordnerstruktur übernehmen (Notizbuch und Abschnittsgruppen werden Unterordner)"
-                }
-            };
+            let keep = kind.keep_structure(choice.store);
             if ui
                 .radio(choice.structure == Structure::Keep, crate::i18n::t(keep))
                 .clicked()
@@ -1504,15 +1861,18 @@ fn choose_ui(
                 choice.structure = Structure::Flat;
             }
         }
-        ui.add_space(4.0);
-        ui.checkbox(
-            &mut choice.sharp,
-            crate::i18n::t("PDF-Seiten scharf aus der Original-PDF neu zeichnen (empfohlen)"),
-        )
-        .on_hover_text(
-            crate::i18n::t("OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, \
-             so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf."),
-        );
+        // Goodnotes keeps its PDFs as they are: nothing to redraw.
+        if kind == Kind::OneNote {
+            ui.add_space(4.0);
+            ui.checkbox(
+                &mut choice.sharp,
+                crate::i18n::t("PDF-Seiten scharf aus der Original-PDF neu zeichnen (empfohlen)"),
+            )
+            .on_hover_text(
+                crate::i18n::t("OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, \
+                 so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf."),
+            );
+        }
     });
 
     // Preview: where the notebooks go.
@@ -1549,9 +1909,8 @@ fn choose_ui(
                 ui.set_width(ui.available_width());
                 ui.label(
                     egui::RichText::new(crate::i18n::trs(format!(
-                        "{} Abschnitt{} → {main}{}",
-                        chosen.len(),
-                        if chosen.len() == 1 { "" } else { "e" },
+                        "{} → {main}{}",
+                        crate::i18n::trs(kind.count(chosen.len())),
                         if subs.is_empty() {
                             String::new()
                         } else {
@@ -1561,11 +1920,7 @@ fn choose_ui(
                     .font(font(13.5, W::Medium))
                     .color(th.ink),
                 );
-                hint(
-                    ui,
-                    th,
-                    "Jeder Abschnitt wird ein Kritzel-Heft. Die OneNote-Seiten bleiben darin als eigene Endlosseiten erhalten.",
-                );
+                hint(ui, th, kind.preview_hint());
             });
     }
     ui.add_space(16.0);
@@ -1574,10 +1929,10 @@ fn choose_ui(
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            // Whole sentences, translated by the button ("{} Abschnitte importieren").
             let label = match chosen.len() {
                 0 => "Importieren".to_string(),
-                1 => "1 Abschnitt importieren".to_string(),
-                n => format!("{n} Abschnitte importieren"),
+                n => format!("{} importieren", kind.count(n)),
             };
             if primary(ui, th, &label, !chosen.is_empty()) {
                 *action = Some(UiAction::Start);
@@ -1589,8 +1944,9 @@ fn choose_ui(
     );
 }
 
-/// Chosen folders and files with a check mark per section.
+/// Chosen folders and files with a check mark per file.
 fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
+    let kind = choice.kind;
     let recycle = choice.recycle;
     let any_recycle = choice
         .sources
@@ -1630,11 +1986,23 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
                         hint(
                             ui,
                             th,
-                            &format!(
-                                "{on} von {} Abschnitten · {}",
-                                visible.len(),
-                                size_label(size)
-                            ),
+                            &match kind {
+                                Kind::OneNote => format!(
+                                    "{on} von {} Abschnitten · {}",
+                                    visible.len(),
+                                    size_label(size)
+                                ),
+                                Kind::Goodnotes => format!(
+                                    "{on} von {} Notizbüchern · {}",
+                                    visible.len(),
+                                    size_label(size)
+                                ),
+                                Kind::Pdf => format!(
+                                    "{on} von {} PDFs · {}",
+                                    visible.len(),
+                                    size_label(size)
+                                ),
+                            },
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -1654,9 +2022,13 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
                         });
                     });
                     egui::CollapsingHeader::new(
-                        egui::RichText::new(crate::i18n::t("Abschnitte einzeln wählen"))
-                            .font(font(12.5, W::Medium))
-                            .color(th.muted),
+                        egui::RichText::new(crate::i18n::t(match kind {
+                            Kind::OneNote => "Abschnitte einzeln wählen",
+                            Kind::Goodnotes => "Notizbücher einzeln wählen",
+                            Kind::Pdf => "PDFs einzeln wählen",
+                        }))
+                        .font(font(12.5, W::Medium))
+                        .color(th.muted),
                     )
                     .id_salt(("onenote_src", k))
                     .default_open(visible.len() <= 8)
@@ -1697,7 +2069,7 @@ fn sources_ui(ui: &mut egui::Ui, th: &Theme, choice: &mut Choice) {
 
 fn running_ui(ui: &mut egui::Ui, th: &Theme, run: &Running, action: &mut Option<UiAction>) {
     ui.label(
-        egui::RichText::new(crate::i18n::t("OneNote wird importiert …"))
+        egui::RichText::new(crate::i18n::t(run.kind.running()))
             .font(font(21.0, W::Semi))
             .color(th.ink),
     );
@@ -1707,12 +2079,9 @@ fn running_ui(ui: &mut egui::Ui, th: &Theme, run: &Running, action: &mut Option<
     let fraction = (*index as f32 + within) / (*total).max(1) as f32;
     card(ui, th, |ui| {
         ui.label(
-            egui::RichText::new(crate::i18n::trs(format!(
-                "Abschnitt {} von {total}",
-                index + 1
-            )))
-            .font(font(14.0, W::Semi))
-            .color(th.ink),
+            egui::RichText::new(crate::i18n::trs(run.kind.progress(index + 1, *total)))
+                .font(font(14.0, W::Semi))
+                .color(th.ink),
         );
         hint(ui, th, name);
         ui.add_space(6.0);
@@ -2045,7 +2414,7 @@ mod tests {
             recycle,
         };
         let make = |with_sources: bool| {
-            let mut choice = Choice::new(String::new());
+            let mut choice = Choice::new(String::new(), Kind::OneNote);
             choice.places = vec![
                 Place {
                     id: None,
@@ -2151,7 +2520,7 @@ mod tests {
             on: !recycle,
             recycle,
         };
-        let mut choice = Choice::new("Studium".into());
+        let mut choice = Choice::new("Studium".into(), Kind::OneNote);
         choice.add(vec![SourcePick {
             name: "Physik2".into(),
             folder: true,
@@ -2219,7 +2588,7 @@ mod tests {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         std::fs::write(dir.join(onenote::RECYCLE_BIN).join("Weg.one"), b"x").unwrap();
-        let src = scan_folder(&dir);
+        let src = scan_folder(&dir, Kind::OneNote);
         let names: Vec<String> = src
             .sections
             .iter()
@@ -2238,9 +2607,66 @@ mod tests {
         );
         assert!(src.sections[1].recycle && !src.sections[1].on);
         // `.onetoc2` stands for the whole folder.
-        let from_toc = sources_from_paths(vec![dir.join("Notizbuch öffnen.onetoc2")]);
+        let (kind, from_toc) = sources_from_paths(vec![dir.join("Notizbuch öffnen.onetoc2")], None);
+        assert_eq!(kind, Kind::OneNote);
         assert_eq!(from_toc.len(), 1);
         assert!(from_toc[0].folder);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Goodnotes folder export: nested folders with `.goodnotes` files and the `.goodnotesmeta` file Goodnotes
+    /// writes. A dropped folder is recognized as Goodnotes by its content; each notebook keeps its folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn goodnotes_folders_keep_their_structure() {
+        let dir = std::env::temp_dir().join(format!("kritzel-goodnotes-scan-{}", now_ms()));
+        std::fs::create_dir_all(dir.join("Kurs/Kapitel 1/Woche 2")).unwrap();
+        for f in [
+            "Kurs/Kapitel 1/Woche 2/Folien.goodnotes",
+            "Kurs/Kapitel 1/Zusammenfassung.goodnotes",
+            "Kurs/Kapitel 1/Folien.pdf",
+            ".goodnotesmeta",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let (kind, sources) = sources_from_paths(vec![dir.clone()], None);
+        assert_eq!(kind, Kind::Goodnotes);
+        assert_eq!(sources.len(), 1);
+        let names: Vec<String> = sources[0]
+            .sections
+            .iter()
+            .map(|s| format!("{}/{}", s.dirs.join("/"), s.name))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Kurs/Kapitel 1/Zusammenfassung",
+                "Kurs/Kapitel 1/Woche 2/Folien"
+            ]
+        );
+        // Kept structure: the dropped folder and the Goodnotes folders become Kritzel folders under the target.
+        let mut choice = Choice::new("Studium".into(), Kind::Goodnotes);
+        choice.add(sources);
+        let folders: Vec<String> = choice
+            .chosen()
+            .map(|(src, s)| choice.folder_for(src, s))
+            .collect();
+        let root = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            folders,
+            [
+                format!("Studium/{root}/Kurs/Kapitel 1"),
+                format!("Studium/{root}/Kurs/Kapitel 1/Woche 2")
+            ]
+        );
+        // The same folder as a PDF folder: only the PDF, the Goodnotes files are left alone, and vice versa.
+        let (kind, pdfs) = sources_from_paths(vec![dir.clone()], Some(Kind::Pdf));
+        assert_eq!(kind, Kind::Pdf);
+        let names: Vec<&str> = pdfs[0].sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Folien"]);
+        assert_eq!(pdfs[0].sections[0].dirs, ["Kurs", "Kapitel 1"]);
+        // A dropped folder never turns into a PDF import by itself (PDFs dropped into the library open as before).
+        assert_eq!(Kind::of("Skript.pdf"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

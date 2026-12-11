@@ -21,6 +21,11 @@ impl Editor {
         if s.last_width.is_finite() && s.last_width > 0. {
             self.pen_w = s.last_width;
         }
+        self.pen_dash = if (0..=3).contains(&s.last_dash) {
+            s.last_dash
+        } else {
+            0
+        };
         self.eraser_pixel = s.last_eraser_pixel;
         self.marker_pdf_text = s.marker_pdf_text;
         self.marker_merge = s.marker_merge;
@@ -58,6 +63,7 @@ impl Editor {
         // Rebuild only on changes (runs every frame).
         if self.palette_index != s.palette_index
             || self.hl_palette_index != s.effective_marker_palette()
+            || self.text_palette_index != s.effective_text_palette()
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
@@ -65,6 +71,8 @@ impl Editor {
             self.palette_index = s.palette_index;
             self.hl_palette = s.marker_palette_colors();
             self.hl_palette_index = s.effective_marker_palette();
+            self.text_palette = s.text_palette_colors();
+            self.text_palette_index = s.effective_text_palette();
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);
@@ -161,6 +169,9 @@ impl Editor {
         self.pending_palette = Some(index);
         if self.hl_palette_index.is_none() {
             self.hl_palette.clone_from(&self.palette);
+        }
+        if self.text_palette_index.is_none() {
+            self.text_palette.clone_from(&self.palette);
         }
     }
 
@@ -312,6 +323,7 @@ impl Editor {
         s.fav_hint_seen = self.fav_hint_seen;
         changed |= s.last_color != self.pen_color as i32
             || s.last_width != self.pen_w
+            || s.last_dash != self.pen_dash
             || s.last_eraser_pixel != self.eraser_pixel
             || s.eraser_radius != self.eraser_radius
             || s.preset_set != self.preset_set as i32;
@@ -339,6 +351,7 @@ impl Editor {
         }
         s.last_color = self.pen_color as i32;
         s.last_width = self.pen_w;
+        s.last_dash = self.pen_dash;
         s.last_eraser_pixel = self.eraser_pixel;
         s.eraser_radius = self.eraser_radius;
         s.preset_set = self.preset_set as i32;
@@ -366,20 +379,21 @@ impl Editor {
             Tool::Pen(pen) => pen,
             _ => self.shape_pen,
         };
-        Preset {
+        let marker = pen == "HIGHLIGHTER";
+        let mut preset = Preset {
             kind: pen.into(),
-            color: if pen == "HIGHLIGHTER" {
+            color: if marker {
                 self.hl_color
             } else {
                 self.pen_color
             } as i32,
-            width: if pen == "HIGHLIGHTER" {
-                self.hl_w
-            } else {
-                self.pen_w
-            },
+            width: if marker { self.hl_w } else { self.pen_w },
             extra: Default::default(),
+        };
+        if !marker {
+            preset.set_dash(self.pen_dash);
         }
+        preset
     }
     pub(super) fn apply_preset(&mut self, preset: Preset) {
         if let Some(pen) = preset.pen() {
@@ -390,6 +404,7 @@ impl Editor {
             } else {
                 self.pen_color = preset.color as u32;
                 self.pen_w = preset.width;
+                self.pen_dash = preset.dash();
             }
         }
     }
@@ -522,6 +537,31 @@ mod tests {
         assert!(ed.store_preferences(&mut settings).unwrap());
         assert!(settings.separate_palettes());
         assert_eq!(settings.marker_palette_colors(), ALL[6].colors);
+    }
+
+    #[test]
+    fn text_boxes_use_their_own_palette_or_follow_the_pens() {
+        use kritzel_core::palette::ALL;
+        let mut settings = Settings {
+            palette_index: 2,
+            text_palette_index: Some(5),
+            separate_palettes_on: Some(true),
+            ..Default::default()
+        };
+        let mut ed = editor();
+        ed.restore_preferences(&settings);
+        assert_eq!(ed.text_palette, ALL[5].colors);
+        assert_eq!(
+            ed.tool_palette(false),
+            ALL[2].colors,
+            "the pens keep theirs"
+        );
+        // Switched off: the text boxes take the pens' palette, also after a new pen palette.
+        settings.separate_palettes_on = Some(false);
+        ed.sync_favorites(&settings);
+        assert_eq!(ed.text_palette, ALL[2].colors);
+        ed.choose_palette(3);
+        assert_eq!(ed.text_palette, ALL[3].colors);
     }
 
     #[test]
@@ -684,6 +724,34 @@ mod preference_update_tests {
         assert!(!ed.store_preferences(&mut after).unwrap());
         assert!(!ed.dirty);
         assert!(ed.undo.is_empty());
+    }
+
+    /// GitHub issue 2: "if i select dotted lines on one pen, every pen will be dotted".
+    #[test]
+    fn a_dotted_pen_does_not_make_the_others_dotted() {
+        use super::super::test_util::editor_pages;
+        let mut ed = editor_pages(1, Tool::Pen("FOUNTAIN"));
+        ed.sync_favorites(&Settings::default());
+        let mut dotted = ed.presets[1].clone();
+        dotted.set_dash(2);
+        ed.edit_presets(pen_presets::Command::Replace(1, dotted.clone()));
+        ed.apply_preset(dotted.clone());
+        assert_eq!(ed.pen_dash, 2);
+        assert!(ed.current_preset().matches(&ed.presets[1]));
+        ed.apply_preset(ed.presets[2].clone());
+        assert_eq!(ed.pen_dash, 0, "the next pen is solid again");
+        // The marker has no line style; the pen keeps its own meanwhile.
+        ed.apply_preset(ed.presets[1].clone());
+        ed.apply_preset(ed.presets[12].clone());
+        assert_eq!(ed.current_preset().dash(), 0);
+        ed.apply_preset(ed.presets[1].clone());
+        assert_eq!(ed.pen_dash, 2);
+        // Still the chosen pen after a restart.
+        let mut settings = Settings::default();
+        ed.store_preferences(&mut settings).unwrap();
+        let mut again = editor_pages(1, Tool::Hand);
+        again.restore_preferences(&settings);
+        assert_eq!(again.pen_dash, 2);
     }
 
     #[test]

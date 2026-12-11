@@ -236,9 +236,25 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
   - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
     renderer) and **InkML** (W3C handwriting, import and export) in "Exportieren als …".
-  - Next: Rnote and Saber import, native `.goodnotes` and `.note`
-    (Supernote, Notability) once sample files are available; Goodnotes PDF text boxes that do not arrive yet
-    (needs sample files).
+  - **Goodnotes** `.goodnotes` (2026-12-11): native import, read from real exports (schema 26; format notes in
+    `interchange/goodnotes/mod.rs`). Whole Goodnotes folders come over in one go through the OneNote dialog, which now
+    has a Goodnotes kind: pick or drop files or folders, Goodnotes folders become Kritzel folders. Library › Neu ›
+    "Andere Dateitypen importieren" › "Goodnotes importieren"; Goodnotes PDF exports simply go through "PDF öffnen".
+    Checked against Goodnotes' own PDF exports; 221 local notebooks (1.8 GB) import without errors. Not yet: comments,
+    template colors.
+  - **PDF import, 2026-12-11**: free text boxes (`/FreeText`, Goodnotes text boxes in an editable export) become
+    editable Kritzel text boxes (size from the appearance as drawn, box width, color) and leave the background
+    (`pdf_notes`). "PDF-Ordner importieren …" (PC) takes whole folder trees of PDFs into the same dialog as OneNote and
+    Goodnotes; subfolders become Kritzel folders. Highlighters keep Kritzel's marker look (decided).
+  - **Library menus, 2026-12-11**: "Notizbuch mit Papierseiten" opens the template dialog (it replaces "Notizbuch
+    mit Vorlage"); no "…" in the Neu and import menus; "Goodnotes-PDF importieren" removed (it was "PDF öffnen");
+    planned importers (Rnote, Saber, Supernote, Notability, reMarkable) greyed out with "Kommt bald".
+  - **Browser PDFs** (Firefox/pdf.js, Edge, also Edge saving over Firefox's annotations): highlighter drawings are
+    recognized by `/IT /InkHighlight` or multiply blending (Firefox draws them opaque; before they became opaque pen
+    strokes covering the text); Edge's typewriter text boxes keep size and color. Xournal++: the fill note only for
+    strokes that enclose an area (highlighters carry `fill` by default). Xournal++'s own PDF export is flattened
+    (no annotations): import the `.xopp` to keep it editable.
+  - Next: Rnote and Saber import, `.note` (Supernote, Notability) once sample files are available.
 
 ## User wishes of 2026-11-23
 
@@ -523,3 +539,54 @@ Tracked for future work (from GitHub #2):
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
 - **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity).
+
+## 2026-12-11: Second round of feedback (GitHub #2)
+
+Implemented:
+- **Reading options for the notebook or PDF alongside** (menu "Leseansicht" in its header bar, `editor_split.rs`, setting
+  `splitView`): continuous scrolling independent of the main notebook, zoom lock, vertical movement only, shown on the left.
+- **Line style per pen** (`kritzel-core/src/pen_presets.rs`): a dotted pen no longer makes the others dotted.
+- **Hold to shape in math mode** for large closed shapes and arrows (`MathRules` in `shape_hold.rs`), no ring while writing.
+- **Scribble-to-erase** rule that leaves cursive handwriting alone (`scribble_erase.rs`).
+- No blinking caret after a tap on a PDF; elsewhere it stops blinking after 10 s.
+
+## 2026-12-11: Markdown notes and cards
+
+Implemented (parser `pulldown-cmark`, everything else our own Rust code; `egui_commonmark` was tried and dropped, it draws
+bold text without a bold font):
+- **Notes as plain `.md` files** next to the notebooks, with their own page for writing and reading (`markdown.rs`,
+  `markdown_view.rs`; core `markdown.rs`, `markdown_doc.rs`). Saved in the background; a change from another program is
+  noticed and never overwritten without asking.
+- **Cards in notebooks** (`editor_note_card.rs`, core `markdown_card.rs`): stored in the notebook or linked to a file, whole
+  or one section. Written right on the page with floating tools, switchable between text, both and rendered (a dialog
+  was tried first and dropped after user feedback). A card is an image element with the text in its extra fields, so older versions still show it.
+
+Open:
+- The OneDrive backup only carries notebooks; notes travel with a Nextcloud storage location or a sync client.
+- Pictures inside a note are shown on its page, a card only names them. No formulas;
+  footnotes appear as plain `[name]`.
+
+Tracked for future work:
+- **Streaming video by link** (play an online video next to the notes). A pasted link opens in the browser today. Playing it
+  inside the app needs a web view or a video decoder on every platform; check the size and battery cost before choosing one.
+- **Dark display of PDF pages alongside** (invert in the background raster thread, keep pictures readable).
+
+## 2026-12-11: Third round of feedback (GitHub #2)
+
+The tester checked v0.3.0, which did not contain the fixes of the second round yet; those come with v0.4.0.
+
+Done for v0.4.0:
+- **Shapes menu** as three tile grids (shapes, math, symbols) with short names, all in view; "Zurück zum Stift" on top.
+  Before, the math signs sat below a long list and could only be reached by scrolling.
+- **Tooltips on the tablet**: after the last finger is lifted egui no longer keeps a hovering pointer there, so the
+  subject button no longer shows its tooltip over the tools ("a popup hides the eraser").
+- **Draw ribbon tools in the settings**: chips with icons instead of checkboxes squeezed into 48 points.
+
+Tracked for future work:
+- **Search in the settings**, which also finds settings added later (build the index from the setting rows).
+- **Math and science first**: calculation features for math, physics, chemistry, engineering, statistics,
+  economics and IT get priority among new features.
+- **Exam practice**: generate or import questions of written exams (SAT, GRE, GMAT, IELTS, TOEFL), timed practice and
+  answers shown afterwards; or user-made templates, or questions taken from PDFs of past exams.
+- Keep the shapes organized by use; check with the tester whether the new grid is enough.
+

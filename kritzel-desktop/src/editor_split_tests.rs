@@ -384,3 +384,153 @@ fn hidden_right_pane_comes_back_with_the_split_button_instead_of_closing() {
     assert!(!ed.split.open && ed.split.editor.is_none());
     assert_eq!(ed.split.ratio, 0.3, "Breite bleibt für das nächste Öffnen");
 }
+
+/// GitHub issue 2: the PDF alongside on the left, with its own view mode and locks.
+#[test]
+fn the_reading_view_swaps_sides_and_locks_zoom_and_sideways_movement() {
+    let mut main = editor("main");
+    let mut split = Split {
+        open: true,
+        editor: Some(Box::new(editor("pdf"))),
+        view: SplitView {
+            scroll: Some(true),
+            lock_zoom: true,
+            lock_sideways: true,
+            on_left: true,
+        },
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    draw(&mut split, &mut main, &ctx, Vec::new(), true);
+    let pane = split.editor.as_ref().unwrap().canvas_rect.unwrap();
+    let notebook = main.canvas_rect.unwrap();
+    assert!(
+        pane.right() < notebook.left(),
+        "document on the left: {pane:?} {notebook:?}"
+    );
+    let ed = split.editor.as_mut().unwrap();
+    assert!(ed.scroll_pages && ed.lock_zoom && ed.lock_sideways);
+    assert!(!main.scroll_pages && !main.lock_zoom, "only the document");
+    let before = ed.offset;
+    ed.pan_view(vec2(40.0, -30.0));
+    assert_eq!(ed.offset - before, vec2(0.0, -30.0));
+    // Ctrl + wheel over the document: no zoom there, but still on the notebook.
+    for (pos, zooms) in [(pane.center(), false), (notebook.center(), true)] {
+        let zoom = |split: &Split, main: &Editor| {
+            if zooms {
+                main.zoom
+            } else {
+                split.editor.as_ref().unwrap().zoom
+            }
+        };
+        let start = zoom(&split, &main);
+        for events in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![egui::Event::Zoom(1.5)],
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    split
+                        .ui(
+                            &mut main,
+                            ui,
+                            Rect::from_min_max(pos2(0., 0.), pos2(1000., 800.)),
+                            &Theme::LIGHT,
+                            &mut Icons::default(),
+                            &PenFrame {
+                                samples: Vec::new(),
+                                near: false,
+                            },
+                            false,
+                            true,
+                        )
+                        .unwrap();
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert_eq!(zoom(&split, &main) != start, zooms);
+    }
+}
+
+#[test]
+fn the_general_view_switch_applies_to_both_halves_again() {
+    let mut main = editor("main");
+    main.split.open = true;
+    main.split.editor = Some(Box::new(editor("pdf")));
+    main.set_split_view(SplitView {
+        scroll: Some(false),
+        ..Default::default()
+    });
+    main.set_scroll_pages(true);
+    assert_eq!(main.split.view.scroll, None);
+    assert!(main.split.editor.as_ref().unwrap().scroll_pages);
+}
+
+/// Windowless pictures of the menu "Leseansicht" with the document on the right and on the left.
+/// `cargo test -p kritzel-desktop --lib reading_view_snapshots -- --ignored`, images in `target/onenote-qa/`.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+fn reading_view_snapshots() {
+    use crate::qa_render;
+    let (w, h) = (1184.0, 640.0);
+    for (name, th, on_left) in [
+        ("leseansicht-rechts", Theme::LIGHT, false),
+        ("leseansicht-links", Theme::DARK, true),
+    ] {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut main = editor("Mitschrift");
+        main.split.open = true;
+        main.split.editor = Some(Box::new(editor("Skript")));
+        main.set_split_view(SplitView {
+            on_left,
+            lock_zoom: true,
+            ..Default::default()
+        });
+        let mut icons = Icons::default();
+        let mut output = None;
+        let mut button = None;
+        for frame in 0..10 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            let mut input = qa_render::input(w, h, frame);
+            if frame == 2 {
+                let pane = main.split.editor.as_ref().unwrap().canvas_rect.unwrap();
+                button = Some(pos2(pane.right() - 22.0 - 3.0 * 38.0, pane.top() - 21.0));
+            }
+            if let Some(pos) = button {
+                input.events.push(egui::Event::PointerMoved(pos));
+                if frame == 3 || frame == 4 {
+                    input.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: frame == 3,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            output = Some(ctx.run_ui(input, |ui| {
+                main.editor_ui(
+                    ui,
+                    &th,
+                    &mut icons,
+                    &PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, name);
+    }
+}

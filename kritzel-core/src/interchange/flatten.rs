@@ -189,7 +189,9 @@ pub fn present(file: &KritzelFile, pages: &[usize]) -> BTreeSet<Content> {
 }
 
 fn linked(image: &crate::model::Image) -> bool {
-    crate::chart::link_of(image).is_some() || crate::linked_table::link_of(image).is_some()
+    crate::chart::link_of(image).is_some()
+        || crate::linked_table::link_of(image).is_some()
+        || crate::markdown_card::is_note(image)
 }
 
 /// Flattens the chosen pages for a format with the given `support`.

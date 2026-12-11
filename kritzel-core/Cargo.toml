@@ -19,6 +19,8 @@ excalidraw = []
 svg = []
 # InkML (W3C handwriting format): import and export.
 inkml = []
+# Goodnotes `.goodnotes` (ZIP with protobuf records, Apple LZ4): import.
+goodnotes = []
 # Example files for tests of dependent crates.
 test-data = []
 
@@ -27,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 roxmltree = "0.21"
+# Markdown cards (`markdown_card`); the preview of the Markdown page uses the same parser.
+pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 hayro = { version = "=0.7.1", optional = true, features = ["embed-fonts"] }
 kurbo = { version = "0.13", optional = true }

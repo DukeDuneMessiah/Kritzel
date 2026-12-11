@@ -6,6 +6,7 @@
 //! Inactive notebooks remember page and view (`NotebookTabs`).
 use super::*;
 use crate::editor::{NotebookView, Ribbon};
+use crate::new_menu::{New, NewMenu, plus_menu};
 use crate::theme::AppMenu;
 
 /// Inputs in a tab's menu: new name and name of a new group.
@@ -28,7 +29,7 @@ const UTIL_W: f32 = 30.0;
 /// Below this width the header shrinks: subject only as an icon, sections as a dropdown.
 const TINY: f32 = 640.0;
 /// Muted tab colors, fixed per notebook from its ID.
-const TAB_COLORS: [u32; 12] = [
+pub(super) const TAB_COLORS: [u32; 12] = [
     0x6A3FA0, 0x7A5A3C, 0x5B7A2E, 0x46695F, 0x0E5C4A, 0xA22B2F, 0x1B57A5, 0x8F6A00, 0x2F7D33,
     0x7C1FA8, 0x0F6E78, 0xB4478A,
 ];
@@ -88,10 +89,16 @@ impl NotebookTabs {
 /// Free file name for a notebook titled `title` in folder `dir` (rule in the core). `current` is the
 /// notebook's own file when renaming and does not count as taken.
 pub(super) fn free_notebook_name(dir: &Path, title: &str, current: Option<&Path>) -> String {
+    let taken = taken_names(dir, current);
+    kritzel_core::library::notebook_file_name(title, |name| taken.contains(&name.to_lowercase()))
+}
+
+/// Names of the files in `dir` in lowercase, without that of `current`.
+pub(super) fn taken_names(dir: &Path, current: Option<&Path>) -> std::collections::HashSet<String> {
     let own = current
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().to_lowercase());
-    let taken: std::collections::HashSet<String> = crate::host::fs::read_dir(dir)
+    crate::host::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .flatten()
@@ -99,8 +106,7 @@ pub(super) fn free_notebook_name(dir: &Path, title: &str, current: Option<&Path>
                 .filter(|n| Some(n) != own.as_ref())
                 .collect()
         })
-        .unwrap_or_default();
-    kritzel_core::library::notebook_file_name(title, |name| taken.contains(&name.to_lowercase()))
+        .unwrap_or_default()
 }
 
 /// See [`App::names_files_by_title`].
@@ -179,47 +185,12 @@ enum HeadAction {
     TogglePin(String),
     Group(String),
     Library,
-    NewNote(Option<bool>),
-    NewGroup,
-    ImportPdf,
-    ImportOther(crate::library::OtherImport),
-    QuickNote,
+    New(New),
     Ribbon(Ribbon),
     #[cfg(not(target_arch = "wasm32"))]
     Locations,
     #[cfg(not(target_arch = "wasm32"))]
     SelectLocation(Option<String>),
-}
-
-/// Row of the subject list in the header bar menu: as tall as the other menu entries (tablet 48 dp), name left-aligned
-/// like them, the active subject semibold in accent color with a dot on the right.
-#[cfg(not(target_arch = "wasm32"))]
-fn fach_row(ui: &mut egui::Ui, th: &Theme, active: bool, name: &str) -> egui::Response {
-    let height = if cfg!(target_os = "android") {
-        48.0
-    } else {
-        32.0
-    };
-    let (r, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
-    if resp.hovered() || resp.is_pointer_button_down_on() {
-        ui.painter()
-            .rect_filled(r, CornerRadius::same(6), th.hover());
-    }
-    if active {
-        ui.painter()
-            .circle_filled(pos2(r.right() - 12.0, r.center().y), 3.5, th.acc);
-    }
-    // Aligned with the other menu entries (inner padding 12 like `theme::menu_style`).
-    let (text, _) = truncate(ui, name, r.width() - 36.0, 14.0);
-    ui.painter().text(
-        pos2(r.left() + 12.0, r.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        font(14.0, if active { W::Semi } else { W::Regular }),
-        if active { th.acc } else { th.ink },
-    );
-    resp
 }
 
 pub(super) fn truncate(ui: &egui::Ui, text: &str, max: f32, size: f32) -> (String, f32) {
@@ -285,6 +256,12 @@ impl App {
                 self.tab_group = ed.file.meta.folder.clone();
             }
         }
+        if let (Some(note), Some(folder)) = (&self.note, self.note_folder())
+            && self.tab_synced.as_deref() != Some(note.path.as_path())
+        {
+            self.tab_synced = Some(note.path.clone());
+            self.tab_group = folder;
+        }
         let rect = ui.max_rect();
         let full = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_HEIGHT));
         ui.painter().rect_filled(full, 0.0, th.head);
@@ -318,7 +295,7 @@ impl App {
                     self.open(&first.path);
                 } else {
                     self.close_editor();
-                    if self.editor.is_none() {
+                    if !self.document_open() {
                         self.lib.browse_folder(&folder);
                     }
                 }
@@ -336,6 +313,7 @@ impl App {
             }
             Some(HeadAction::TogglePin(id)) => {
                 kritzel_core::tab_groups::toggle_pinned(&mut self.cfg.settings.pinned_tabs, &id);
+                self.navigation.reorder();
                 if let Err(error) = self.cfg.save() {
                     self.toast(error);
                 }
@@ -345,31 +323,16 @@ impl App {
                 let changed = self.edit_notebook_meta(&path, |meta, now| {
                     Ok(kritzel_core::library::move_to_folder(meta, &folder, now))
                 });
-                if changed
-                    && self.editor.as_ref().and_then(|ed| ed.path.as_deref())
-                        == Some(path.as_path())
-                {
+                if changed && self.open_path() == Some(path.as_path()) {
                     self.tab_group = folder;
                 }
             }
             Some(HeadAction::Library) => self.close_editor(),
-            Some(HeadAction::NewNote(endless)) => {
+            Some(HeadAction::New(new)) => {
+                let ctx = ui.ctx().clone();
                 let folder = self.tab_group.clone();
-                self.new_note_in(false, endless, &folder);
+                self.create(&ctx, new, &folder, true);
             }
-            Some(HeadAction::ImportPdf) => {
-                let ctx = ui.ctx().clone();
-                self.start_pdf_import(&ctx);
-            }
-            Some(HeadAction::ImportOther(kind)) => {
-                let ctx = ui.ctx().clone();
-                self.start_other_import(kind, &ctx);
-            }
-            Some(HeadAction::NewGroup) => {
-                let parent = self.tab_group.clone();
-                self.open_folder_dialog(&parent, true);
-            }
-            Some(HeadAction::QuickNote) => self.new_note(true, None),
             Some(HeadAction::Ribbon(ribbon)) => {
                 self.ribbon = ribbon;
                 if let Some(ed) = &mut self.editor {
@@ -398,7 +361,7 @@ impl App {
     /// The Kritzel logo in the title bar: close the notebook and show the library at its top level.
     pub(super) fn go_home(&mut self) {
         self.close_editor();
-        if self.editor.is_none() {
+        if !self.document_open() {
             self.lib.browse_folder("");
         }
     }
@@ -561,7 +524,15 @@ impl App {
         act
     }
 
-    fn trash_tab(&mut self, path: &Path, id: &str) -> Result<(), String> {
+    pub(super) fn trash_tab(&mut self, path: &Path, id: &str) -> Result<(), String> {
+        if self.note.as_ref().is_some_and(|note| note.path == path) {
+            self.set_notebook_trashed(id, true)?;
+            self.classic_tab_forget(path);
+            self.retire_note();
+            self.tab_synced = None;
+            self.lib.browse_folder(&self.tab_group);
+            return Ok(());
+        }
         let open = self
             .editor
             .as_mut()
@@ -591,6 +562,10 @@ impl App {
 
     /// Renames a notebook. In a subject storage location the file is then named like the notebook too.
     pub(super) fn rename_notebook(&mut self, path: &Path, title: &str) {
+        if markdown::is_markdown(path) {
+            self.rename_note(path, title);
+            return;
+        }
         let changed = self.edit_notebook_meta(path, |meta, now| {
             kritzel_core::library::rename(meta, title, now)
         });
@@ -649,6 +624,9 @@ impl App {
         path: &Path,
         edit: impl FnOnce(&mut DocMeta, i64) -> Result<bool, String>,
     ) -> Result<bool, String> {
+        if markdown::is_markdown(path) {
+            return self.change_note_meta(path, edit);
+        }
         let now = now_ms();
         match self
             .editor
@@ -670,6 +648,68 @@ impl App {
                 Ok(changed)
             }),
         }
+    }
+
+    /// Menu "Neu" for the level the tabs show.
+    pub(super) fn new_menu(&self, hints: bool) -> NewMenu<'static> {
+        NewMenu {
+            endless: self.cfg.settings.new_notes_endless,
+            folder: "",
+            new_folder: Some("Neue Gruppe"),
+            hints,
+            quick: true,
+        }
+    }
+
+    /// Menu behind the subject name: to the library, to another subject, then everything new.
+    fn subject_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        th: &Theme,
+        menu: NewMenu<'_>,
+    ) -> Option<HeadAction> {
+        use crate::i18n::t;
+        use crate::new_menu::{Extra, caption, row};
+        let mut act = None;
+        let icons = &mut self.icons;
+        if row(
+            ui,
+            th,
+            icons,
+            "r_lib",
+            t("Bibliothek öffnen"),
+            Extra::default(),
+        )
+        .clicked()
+        {
+            act = Some(HeadAction::Library);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            caption(ui, th, t("Fach wechseln"));
+            let active = self.cfg.locations.active.as_deref();
+            let mut subjects = Vec::new();
+            if self.cfg.root.is_some() {
+                subjects.push((None, t("Hauptordner")));
+            }
+            for location in &self.cfg.locations.entries {
+                subjects.push((Some(location.id.as_str()), location.name.as_str()));
+            }
+            for (id, name) in subjects {
+                let extra = Extra {
+                    on: active == id,
+                    ..Default::default()
+                };
+                if row(ui, th, icons, "lib_folder", name, extra).clicked() {
+                    act = Some(HeadAction::SelectLocation(id.map(str::to_owned)));
+                }
+            }
+            let label = t("Fächer verwalten …");
+            if row(ui, th, icons, "r_gear", label, Extra::default()).clicked() {
+                act = Some(HeadAction::Locations);
+            }
+        }
+        menu.show(ui, th, icons).map(HeadAction::New).or(act)
     }
 
     fn head_row(&mut self, ui: &mut egui::Ui, bar: Rect, th: &Theme) -> Option<HeadAction> {
@@ -739,76 +779,18 @@ impl App {
             "r_chev",
             th.ink.gamma_multiply(0.8),
         );
-        egui::Popup::menu(&resp).app_menu().show(|ui| {
-            ui.set_min_width(230.0);
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                ui.label(
-                    egui::RichText::new(crate::i18n::t("FÄCHER"))
-                        .color(th.muted)
-                        .font(font(10.5, W::Semi)),
-                );
-                let active = self.cfg.locations.active.as_deref();
-                // Compact list at menu height, active subject with a dot; sorting only under "Fächer verwalten …"
-                // (manage subjects).
-                if self.cfg.root.is_some()
-                    && fach_row(ui, th, active.is_none(), "Bisheriger Kritzel-Ordner").clicked()
-                {
-                    act = Some(HeadAction::SelectLocation(None));
-                    ui.close();
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(280.0)
-                    .show(ui, |ui| {
-                        for location in &self.cfg.locations.entries {
-                            if fach_row(
-                                ui,
-                                th,
-                                active == Some(location.id.as_str()),
-                                &location.name,
-                            )
-                            .clicked()
-                            {
-                                act = Some(HeadAction::SelectLocation(Some(location.id.clone())));
-                                ui.close();
-                            }
-                        }
-                    });
-                if ui.button(crate::i18n::t("Fächer verwalten …")).clicked() {
-                    act = Some(HeadAction::Locations);
-                    ui.close();
-                }
-                ui.separator();
-            }
-            if ui.button(crate::i18n::t("Bibliothek öffnen")).clicked() {
-                act = Some(HeadAction::Library);
-                ui.close();
-            }
-            ui.separator();
-            if ui.button(crate::i18n::t("Neues Heft")).clicked() {
-                act = Some(HeadAction::NewNote(Some(false)));
-                ui.close();
-            }
-            if ui.button(crate::i18n::t("Neues Endlosheft")).clicked() {
-                act = Some(HeadAction::NewNote(Some(true)));
-                ui.close();
-            }
-            if ui.button(crate::i18n::t("Schnelle Notiz")).clicked() {
-                act = Some(HeadAction::QuickNote);
-                ui.close();
-            }
-            if ui.button(crate::i18n::t("PDF öffnen …")).clicked() {
-                act = Some(HeadAction::ImportPdf);
-                ui.close();
-            }
-            if let Some(kind) = crate::library::other_imports_menu(ui) {
-                act = Some(HeadAction::ImportOther(kind));
-            }
-            if ui.button(crate::i18n::t("Neue Gruppe …")).clicked() {
-                act = Some(HeadAction::NewGroup);
-                ui.close();
-            }
-        });
+        let menu = self.new_menu(false);
+        egui::Popup::menu(&resp)
+            .app_menu()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                crate::new_menu::scrolling(ui, 270.0, |ui| {
+                    if let Some(action) = self.subject_menu(ui, th, menu) {
+                        act = Some(action);
+                        ui.close();
+                    }
+                });
+            });
         // ---------------- Sections on the right
         let editor_open = self.editor.is_some();
         let mut right = bar.right() - 6.0;
@@ -949,60 +931,11 @@ impl App {
             if response.clicked() && !self.editor.as_ref().is_some_and(Editor::drawing) {
                 self.navigation.toggle();
             }
-            let left = toggle.right() + 6.0;
-            let avail = right - left;
-            if let Some(ed) = &self.editor
-                && avail > 48.0
-            {
-                let meta = &ed.file.meta;
-                let path = ed
-                    .path
-                    .as_ref()
-                    .filter(|path| path.parent() == self.lib.data_dir());
-                let icon_width = if path.is_some() { 24.0 } else { 0.0 };
-                let text = egui::WidgetText::from(meta.title.as_str()).into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    avail - icon_width - 8.0,
-                    font(13.0, W::Semi),
-                );
-                let end = left + text.size().x + 8.0;
-                ui.painter()
-                    .galley(pos2(left, cy - text.size().y / 2.0), text, th.ink);
-                if let Some(path) = path {
-                    let manage =
-                        Rect::from_min_size(pos2(end, bar.top()), vec2(icon_width, bar.height()));
-                    let response = ui
-                        .interact(
-                            manage,
-                            ui.scope_id().with("navigation_section_menu"),
-                            egui::Sense::click(),
-                        )
-                        .on_hover_text(crate::i18n::t("Heft verwalten"));
-                    self.icons
-                        .paint(ui.painter(), manage.center(), 16.0, "r_more", th.muted);
-                    let tab = egui::Popup::menu(&response).app_menu();
-                    if tab.is_open() || response.clicked() {
-                        let entry = crate::library::TabEntry {
-                            path: path.clone(),
-                            id: meta.id.clone(),
-                            title: meta.title.clone(),
-                            color: kritzel_core::library::tab_color(meta),
-                            placeholder: false,
-                        };
-                        tab.show(|ui| {
-                            if let Some(action) = self.tab_menu(ui, th, &entry) {
-                                act = Some(action);
-                                ui.close();
-                            }
-                        });
-                    }
-                }
-                crate::title_bar::add_caption_rect(Rect::from_min_max(
-                    pos2(end + icon_width, bar.top()),
-                    pos2(right, bar.bottom()),
-                ));
-            }
+            // The sections list names the open notebook and offers its menu: the header stays free to move the window.
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(toggle.right() + 6.0, bar.top()),
+                pos2(right, bar.bottom()),
+            ));
             return act;
         }
         let avail = (right - left).max(0.0);
@@ -1024,7 +957,7 @@ impl App {
             .opening
             .as_ref()
             .map(|o| o.path.clone())
-            .or_else(|| self.editor.as_ref().and_then(|ed| ed.path.clone()));
+            .or_else(|| self.open_path().map(Path::to_path_buf));
         let active = tabs.iter().position(|t| Some(&t.path) == current.as_ref());
         let measured: Vec<(String, f32)> = tabs
             .iter()
@@ -1258,6 +1191,7 @@ impl App {
                         );
                         if order != self.cfg.settings.tab_order {
                             self.cfg.settings.tab_order = order;
+                            self.navigation.reorder();
                             if let Err(error) = self.cfg.save() {
                                 self.toast(error);
                             }
@@ -1277,9 +1211,10 @@ impl App {
                     tip: &str,
                     icons: &mut crate::icons::Icons| {
             let r = Rect::from_min_size(pos2(x, cy - PILL_H / 2.0), vec2(UTIL_W, PILL_H));
-            let resp = ui
-                .interact(r, ui.scope_id().with(id), egui::Sense::click())
-                .on_hover_text(crate::i18n::tx(tip));
+            let mut resp = ui.interact(r, ui.scope_id().with(id), egui::Sense::click());
+            if !tip.is_empty() {
+                resp = resp.on_hover_text(crate::i18n::tx(tip));
+            }
             ui.painter().rect_filled(
                 r,
                 CornerRadius::same(14),
@@ -1349,16 +1284,20 @@ impl App {
             });
             x += UTIL_W + 3.0;
         }
-        let resp = util(
-            ui,
-            x,
-            "head_add",
-            "r_plus",
-            "Neues Heft in dieser Ebene",
-            &mut self.icons,
-        );
+        // Plain click: the default from the settings. Everything else is in the menu (right click, resting pointer).
+        let resp = util(ui, x, "head_add", "r_plus", "", &mut self.icons);
+        let label = crate::i18n::t("Neu");
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         if resp.clicked() {
-            act = Some(HeadAction::NewNote(None));
+            act = Some(HeadAction::New(New::Default));
+        }
+        let place = self.tab_group.clone();
+        let menu = NewMenu {
+            folder: &place,
+            ..self.new_menu(true)
+        };
+        if let Some(new) = plus_menu(&resp, th, &mut self.icons, menu) {
+            act = Some(HeadAction::New(new));
         }
         x += UTIL_W + 3.0;
         if !overflow {
@@ -1410,61 +1349,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Draw the subject list in the header bar menu windowlessly: `cargo test -p kritzel-desktop --lib
-    /// fach_menu_snapshot -- --ignored`, image `target/onenote-qa/faecher-menue.png`.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    #[ignore]
-    fn fach_menu_snapshot() {
-        use crate::qa_render;
-        let th = &Theme::DARK;
-        let ctx = egui::Context::default();
-        crate::theme::install_fonts(&ctx);
-        th.apply(&ctx);
-        let (w, h) = (320.0, 480.0);
-        let mut output = None;
-        for frame in 0..3 {
-            if let Some(out) = output.as_mut() {
-                qa_render::upload(out);
-            }
-            output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
-                egui::Area::new(egui::Id::unique("qa_fach_menu"))
-                    .fixed_pos(pos2(12.0, 12.0))
-                    .show(ui.ctx(), |ui| {
-                        crate::theme::menu_style(ui.style_mut());
-                        egui::Frame::menu(ui.style()).show(ui, |ui| {
-                            ui.set_min_width(230.0);
-                            ui.label(
-                                egui::RichText::new("FÄCHER")
-                                    .color(th.muted)
-                                    .font(font(10.5, W::Semi)),
-                            );
-                            fach_row(ui, th, false, "Bisheriger Kritzel-Ordner");
-                            for (i, name) in [
-                                "01_Physik2",
-                                "02_Mathe3b",
-                                "03_Advanced_Programming",
-                                "05_Statistical_Data_Analysis",
-                                "08_PREN",
-                            ]
-                            .iter()
-                            .enumerate()
-                            {
-                                fach_row(ui, th, i == 0, name);
-                            }
-                            let _ = ui.button("Fächer verwalten …");
-                            ui.separator();
-                            let _ = ui.button("Bibliothek öffnen");
-                            ui.separator();
-                            let _ = ui.button("Neues Heft");
-                            let _ = ui.button("OneNote importieren …");
-                        });
-                    });
-            }));
-        }
-        qa_render::save(&ctx, output.unwrap(), w, h, "faecher-menue");
-    }
 
     #[test]
     fn same_document_id_and_filename_in_two_locations_do_not_share_views() {

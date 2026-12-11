@@ -460,6 +460,10 @@ impl Editor {
                 if j == self.page && self.inline_table.as_ref().is_some_and(|t| t.id == id) {
                     continue;
                 }
+                // Card being written: its editor draws it (`editor_note_card.rs`).
+                if j == self.page && self.cards.hides(id) {
+                    continue;
+                }
                 if below {
                     if under.len() == under_previous {
                         under_prefix = Some(under_key.clone());

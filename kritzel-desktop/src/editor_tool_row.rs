@@ -111,7 +111,9 @@ pub(super) fn line_preview(
             let mut x = a.x;
             while x < b.x {
                 p.line_segment([pos2(x, a.y), pos2((x + 8.0).min(b.x), a.y)], stroke);
-                p.circle_filled(pos2(x + 12.0, a.y), (width / 2.0).max(1.0), color);
+                if x + 12.0 <= b.x {
+                    p.circle_filled(pos2(x + 12.0, a.y), (width / 2.0).max(1.0), color);
+                }
                 x += 17.0;
             }
         }
@@ -1750,10 +1752,11 @@ impl Editor {
         }
         cy += 46.0;
         // Line 2: colors spread over the width.
-        let n = self.palette.len().max(1) as f32;
+        // The text boxes' palette (the pens' unless chosen otherwise in the settings).
+        let n = self.text_palette.len().max(1) as f32;
         let pitch = w / n;
-        for index in 0..self.palette.len() {
-            let c = self.palette[index];
+        for index in 0..self.text_palette.len() {
+            let c = self.text_palette[index];
             let ctr = pos2(x0 + pitch * (index as f32 + 0.5), cy);
             let resp = ui.interact(
                 Rect::from_center_size(ctr, vec2(pitch.min(34.0), BTN)),

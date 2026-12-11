@@ -131,7 +131,7 @@ impl Editor {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 keep = ui.button(crate::i18n::t("Übernehmen")).clicked();
-                resume = ui.button(crate::i18n::t("Weiter")).clicked();
+                resume = ui.button(crate::i18n::t("Fortsetzen")).clicked();
                 discard = ui
                     .button(egui::RichText::new(crate::i18n::t("Verwerfen")).color(th.err))
                     .clicked();

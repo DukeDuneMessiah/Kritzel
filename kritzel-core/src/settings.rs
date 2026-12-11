@@ -52,6 +52,20 @@ fn pen_bindings<'de, D: Deserializer<'de>>(
 /// Shapes, ruler and the main magnet control are pinned by default.
 pub const DEFAULT_RIBBON_DRAW_TOOLS: u16 = 0b111;
 
+/// How the notebook or PDF alongside is read, independent of the main notebook (menu in its header bar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SplitView {
+    /// Pages below each other (`Some(true)`) or one at a time; `None` follows the main notebook.
+    pub scroll: Option<bool>,
+    /// Pinching and Ctrl + wheel only move the page.
+    pub lock_zoom: bool,
+    /// Moves up and down only.
+    pub lock_sideways: bool,
+    /// Alongside on the left instead of on the right.
+    pub on_left: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -304,6 +318,12 @@ pub struct Settings {
     /// PDFs that are opened directly alongside start read-only (only view, highlight, clip).
     #[serde(rename = "pdfReadOnly")]
     pub pdf_read_only: bool,
+    /// Reading options of the notebook or PDF alongside.
+    #[serde(rename = "splitView")]
+    pub split_view: SplitView,
+    /// Page of a Markdown note: "edit", "read" or "both" next to each other.
+    #[serde(rename = "markdownView")]
+    pub markdown_view: String,
     /// Pressing the mouse on PDF text with a pen selects the text instead of drawing (like a PDF viewer; the
     /// pen still draws). User request 2026-11-19.
     #[serde(rename = "mouseSelectsPdfText")]
@@ -328,6 +348,9 @@ pub struct Settings {
     pub one_note_layout: bool,
     #[serde(rename = "showNotebookNavigation")]
     pub show_notebook_navigation: bool,
+    /// The list of pages beside the sections of the navigation.
+    #[serde(rename = "navigationPages")]
+    pub navigation_pages: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -380,6 +403,9 @@ pub struct Settings {
     pub marker_square: bool,
     #[serde(rename = "lastWidth")]
     pub last_width: f64,
+    /// Line style of the last pen (0 solid … 3 dash-dot), so a dotted pen is still the chosen one after a restart.
+    #[serde(rename = "lastDash")]
+    pub last_dash: i64,
     #[serde(rename = "lastCoverColor")]
     pub last_cover_color: i32,
     #[serde(rename = "coverStyle")]
@@ -467,13 +493,17 @@ pub struct Settings {
     /// `palette_index`. `None` = the pens' palette. Extra field of the shared UI. See [`crate::palette`].
     #[serde(rename = "markerPalette", skip_serializing_if = "Option::is_none")]
     pub marker_palette_index: Option<i32>,
+    /// Palette of the text boxes (user wish 2026-12-11), numbered like `palette_index`. `None` = the pens' palette.
+    /// Extra field of the shared UI. See [`crate::palette`].
+    #[serde(rename = "textPalette", skip_serializing_if = "Option::is_none")]
+    pub text_palette_index: Option<i32>,
     /// Palette of the folder colors (user wish 2026-12-10), numbered like `palette_index`. `None` = the built-in
     /// folder colors. Only the display changes, the stored folder colors stay. See [`crate::folders::base_rgb`].
     #[serde(rename = "folderPalette", skip_serializing_if = "Option::is_none")]
     pub folder_palette_index: Option<i32>,
-    /// "Verschiedene Paletten": marker and folders use their own palettes. Off: the marker uses the pens' palette and
-    /// folders the built-in colors; the choices stay stored for the next time. `None` (never switched) = on if the
-    /// marker already has its own palette. See [`Settings::separate_palettes`].
+    /// "Verschiedene Paletten": marker, text boxes and folders use their own palettes. Off: marker and text boxes use
+    /// the pens' palette and folders the built-in colors; the choices stay stored for the next time. `None` (never
+    /// switched) = on if the marker already has its own palette. See [`Settings::separate_palettes`].
     #[serde(rename = "separatePalettes", skip_serializing_if = "Option::is_none")]
     pub separate_palettes_on: Option<bool>,
     /// All custom palettes with names (extra field of the shared UI). Empty = only `custom_colors` as "Eigene".
@@ -583,6 +613,8 @@ impl Default for Settings {
             clip_stays: true,
             screen_clip_hotkey: true,
             pdf_read_only: false,
+            split_view: SplitView::default(),
+            markdown_view: "both".into(),
             mouse_selects_pdf_text: true,
             marker_pdf_text: false,
             marker_merge: false,
@@ -592,6 +624,7 @@ impl Default for Settings {
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
             show_notebook_navigation: false,
+            navigation_pages: true,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),
@@ -615,6 +648,7 @@ impl Default for Settings {
             quick_hint_day: 0,
             marker_square: false,
             last_width: 2.0,
+            last_dash: 0,
             last_cover_color: 0xFF2F6BFFu32 as i32,
             cover_style: 2,
             last_eraser_pixel: false,
@@ -653,6 +687,7 @@ impl Default for Settings {
             custom_colors: vec![],
             extra_colors: vec![],
             marker_palette_index: None,
+            text_palette_index: None,
             folder_palette_index: None,
             separate_palettes_on: None,
             custom_palettes: vec![],

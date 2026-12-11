@@ -8,8 +8,7 @@ impl Editor {
     pub(super) fn modes_on(&self) -> usize {
         let tablet = cfg!(target_os = "android");
         [
-            // Math mode takes the hold over, so it only counts while math mode is off.
-            self.shape_recognition && !tablet && !self.math_mode,
+            self.shape_recognition && !tablet,
             self.math_mode,
             self.schematic_mode,
             self.snap_enabled,
@@ -40,22 +39,21 @@ impl Editor {
                 let tablet = cfg!(target_os = "android");
                 // Drawing: how the pen input is read.
                 if !tablet {
-                    // Math mode takes over what the hold would turn into: show that instead of a lying switch.
-                    let blocked = self.math_mode.then_some(
-                        "Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten",
-                    );
-                    if pointer::menu_toggle_ex(
+                    let hold = pointer::menu_toggle(
                         ui,
                         icons,
                         th,
                         "r_hold",
                         "Form beim Halten",
                         self.shape_recognition,
-                        blocked,
-                        0.0,
-                    )
-                    .clicked()
-                    {
+                    );
+                    // Math mode keeps the signs of a calculation as ink: say so where it would surprise.
+                    let hold = if self.math_mode {
+                        hold.on_hover_text(crate::i18n::t(super::ribbon::HOLD_IN_MATH))
+                    } else {
+                        hold
+                    };
+                    if hold.clicked() {
                         act = Some(EdAction::ShapeRecognition(!self.shape_recognition));
                     }
                     if pointer::menu_toggle(
@@ -263,6 +261,9 @@ mod tests {
         ed.math_mode = true;
         ed.snap_enabled = true;
         assert_eq!(ed.modes_on(), 2);
+        // Holding works in math mode too (large shapes), so both count.
+        ed.shape_recognition = true;
+        assert_eq!(ed.modes_on(), 3);
         // One button with its own key; the four mode buttons and the two view toggles left the row.
         assert!(RAIL_ORDER.contains(&17));
         for gone in [8, 10, 12, 13, 15, 16] {

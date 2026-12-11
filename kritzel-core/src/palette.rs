@@ -125,7 +125,7 @@ impl Settings {
             .then(|| ((index - CUSTOM_INDEX) as usize).min(self.custom_palettes().len() - 1))
     }
 
-    /// Different palettes for pens, marker and folders switched on (see `separatePalettes`).
+    /// Different palettes for pens, marker, text boxes and folders switched on (see `separatePalettes`).
     pub fn separate_palettes(&self) -> bool {
         self.separate_palettes_on
             .unwrap_or(self.marker_palette_index.is_some())
@@ -141,6 +141,16 @@ impl Settings {
     pub fn marker_palette(&self) -> i32 {
         self.effective_marker_palette()
             .unwrap_or(self.palette_index)
+    }
+
+    /// The text boxes' own palette as it applies now: `None` while they use the pens' (also with the switch off).
+    pub fn effective_text_palette(&self) -> Option<i32> {
+        self.text_palette_index.filter(|_| self.separate_palettes())
+    }
+
+    /// Colors of the text boxes' palette (the pens' when they have none of their own).
+    pub fn text_palette_colors(&self) -> Vec<u32> {
+        self.palette_colors_of(self.effective_text_palette().unwrap_or(self.palette_index))
     }
 
     /// Colors of the folder palette as they apply now; `None` = the built-in folder colors (also with the switch off).
@@ -408,6 +418,7 @@ impl Settings {
         }
         let selected = self.custom_slot();
         let marker = self.marker_palette_index.and_then(|i| self.slot_of(i));
+        let text = self.text_palette_index.and_then(|i| self.slot_of(i));
         let folders = self.folder_palette_index.and_then(|i| self.slot_of(i));
         if self.custom_palettes.len() == 1 {
             self.custom_palettes[0] = CustomPalette {
@@ -422,10 +433,11 @@ impl Settings {
             Some(s) if s > slot => self.palette_index -= 1,
             _ => {}
         }
-        // The marker's own palette moves along; if it was the deleted one, the marker follows the pens again.
-        // The same for the folders' palette: deleted, they go back to the built-in colors.
+        // The marker's own palette moves along; if it was the deleted one, the marker follows the pens again (the
+        // text boxes too). The same for the folders' palette: deleted, they go back to the built-in colors.
         for (own, index) in [
             (marker, &mut self.marker_palette_index),
+            (text, &mut self.text_palette_index),
             (folders, &mut self.folder_palette_index),
         ] {
             match own {
@@ -763,6 +775,36 @@ pub fn command_json(settings_json: &str, request_json: &str) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_boxes_follow_the_pens_until_they_get_their_own_palette() {
+        let mut s = Settings {
+            palette_index: 2,
+            ..Default::default()
+        };
+        assert_eq!(s.text_palette_colors(), ALL[2].colors);
+        s.text_palette_index = Some(5);
+        s.separate_palettes_on = Some(true);
+        assert_eq!(s.text_palette_colors(), ALL[5].colors);
+        assert_eq!(
+            s.marker_palette_colors(),
+            ALL[2].colors,
+            "the marker keeps the pens'"
+        );
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["textPalette"], 5);
+        // Switched off, the text boxes use the pens' palette again; the choice stays stored.
+        s.separate_palettes_on = Some(false);
+        assert_eq!(s.text_palette_colors(), ALL[2].colors);
+        assert_eq!(s.text_palette_index, Some(5));
+        // A deleted custom palette of the text boxes: they follow the pens again.
+        s.separate_palettes_on = Some(true);
+        let slot = s.new_custom_palette("Text", &[0xFF00_00FF]).unwrap();
+        s.text_palette_index = Some(CUSTOM_INDEX + slot as i32);
+        s.new_custom_palette("Other", &[0xFF00_FF00]).unwrap();
+        assert!(s.delete_custom_palette(slot));
+        assert_eq!(s.text_palette_index, None);
+    }
+
     #[test]
     fn the_marker_follows_the_pens_until_it_gets_its_own_palette() {
         let mut s = Settings {

@@ -364,6 +364,11 @@ impl Editor {
     }
 
     pub(super) fn pan_view(&mut self, delta: Vec2) {
+        let delta = if self.lock_sideways {
+            vec2(0.0, delta.y)
+        } else {
+            delta
+        };
         if self.page_ref().endless == Some(true)
             && self.canvas_mode() == CanvasMode::OneNote
             && self.offset.max_elem().max((self.offset + delta).max_elem()) > 0.0
@@ -494,13 +499,16 @@ impl Editor {
         {
             return;
         }
-        let (scroll, zd, hover) = ui.input(|i| {
+        let (scroll, mut zd, hover) = ui.input(|i| {
             (
                 i.smooth_scroll_delta(),
                 i.zoom_delta(),
                 i.pointer.hover_pos(),
             )
         });
+        if self.lock_zoom {
+            zd = 1.0;
+        }
         if zd != 1.0
             || scroll != Vec2::ZERO
             || multi.is_some_and(|touch| touch.translation_delta != Vec2::ZERO)

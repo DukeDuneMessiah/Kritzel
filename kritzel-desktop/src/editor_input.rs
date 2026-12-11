@@ -243,6 +243,10 @@ impl Editor {
         if self.inline_table.is_some() && self.inline_table_pointer(x, y) {
             return false;
         }
+        // A card being written ends with a press beside it (on it, `may_start_at` already said no).
+        if self.cards.writing() {
+            self.finish_note_card();
+        }
         // Open text box: box and bar handle themselves; next to it the box ends and the press acts as usual
         // (select something else, a selection rectangle, a new box with the text tool).
         // With the pen in the text tool, only the release commits the old box (then the new one is created).
@@ -783,7 +787,9 @@ impl Editor {
                     self.sel.clear();
                     self.sel_bar = None;
                 }
-                if s.src == Source::Touch {
+                // A finger tap marks where pasted content lands, but not while reading a PDF (GitHub issue 2: "the
+                // text cursor blinks after a tap"); there the menu of a long press pastes at the finger.
+                if s.src == Source::Touch && !self.has_pdf_background() {
                     self.set_caret(x as f64, y as f64);
                 }
                 self.link_tap = Some((x, y));

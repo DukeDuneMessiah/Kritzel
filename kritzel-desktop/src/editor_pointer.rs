@@ -25,10 +25,15 @@ pub(super) struct RectSelect {
     keep: Vec<String>,
 }
 
+/// Seconds an insertion caret blinks before it stays on.
+const CARET_BLINK_S: f64 = 10.0;
+
 pub(super) struct Caret {
     page: String,
     x: f64,
     y: f64,
+    /// Time of the first frame that showed it.
+    since: std::cell::Cell<Option<f64>>,
 }
 
 pub(super) struct CanvasMenu {
@@ -224,6 +229,7 @@ impl Editor {
                 page: self.page_ref().id.clone(),
                 x,
                 y,
+                since: Default::default(),
             });
         }
     }
@@ -498,10 +504,10 @@ impl Editor {
         if self.selects_part() {
             return None;
         }
-        // Only tables selected: tables are not rotated.
+        // Tables, charts and Markdown cards are not rotated.
         let only_tables = self.elements().iter().all(|e| {
             !e.id().is_some_and(|id| self.sel.iter().any(|s| s == id))
-                || matches!(e, Element::Image(i) if kritzel_core::linked_table::is_table(i))
+                || matches!(e, Element::Image(i) if kritzel_core::linked_table::keeps_shape(i))
         });
         if only_tables {
             return None;
@@ -1236,14 +1242,23 @@ impl Editor {
         }
         // Insertion caret, blinking
         if let Some((x, y)) = self.caret_point() {
-            let t = ui.input(|i| i.time);
-            if (t * 2.0).floor() as i64 % 2 == 0 {
+            let now = ui.input(|i| i.time);
+            let t = self.pointer.caret.as_ref().map_or(0.0, |caret| {
+                let since = caret.since.get().unwrap_or(now);
+                caret.since.set(Some(since));
+                now - since
+            });
+            // It stops blinking after a while and stays visible: an endless blink redraws the window all day.
+            let blinking = t < CARET_BLINK_S;
+            if !blinking || (t * 2.0).floor() as i64 % 2 == 0 {
                 let top = view.to_screen(x as f32, y as f32);
                 let h = (22.0 * view.zoom).clamp(12.0, 60.0);
                 painter.line_segment([top, top + vec2(0.0, h)], Stroke::new(1.6, th.acc));
             }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(500));
+            if blinking {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(500));
+            }
         }
     }
 }

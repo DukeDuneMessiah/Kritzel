@@ -104,9 +104,21 @@ pub fn from_setting(value: &str) -> Lang {
 /// Language of the operating system or browser. German if it is German or not set ("C"), as before; a language
 /// without a catalog gets English.
 pub fn system() -> Lang {
-    let code = system_code().unwrap_or_default().to_ascii_lowercase();
+    from_system_code(system_code().as_deref(), UNSET)
+}
+
+/// Language when the system does not name one: German on the desktop, as before (a bare "C" locale). Android always
+/// has a language, so there it only happens when the query failed, and English is understood by more people.
+const UNSET: Lang = if cfg!(target_os = "android") {
+    Lang::EN
+} else {
+    Lang::DE
+};
+
+fn from_system_code(code: Option<&str>, unset: Lang) -> Lang {
+    let code = code.unwrap_or_default().to_ascii_lowercase();
     if code.is_empty() || code == "c" || code.starts_with("c.") || code == "posix" {
-        return Lang::DE;
+        return unset;
     }
     Lang::by_code(&code).unwrap_or(Lang::EN)
 }
@@ -125,7 +137,13 @@ fn system_code() -> Option<String> {
     (n > 1).then(|| String::from_utf16_lossy(&buf[..(n - 1) as usize]))
 }
 
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+/// Android sets none of the environment variables below; without this, "Automatic" was always German there.
+#[cfg(target_os = "android")]
+fn system_code() -> Option<String> {
+    crate::dialoge::system_language()
+}
+
+#[cfg(not(any(windows, target_arch = "wasm32", target_os = "android")))]
 fn system_code() -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
         .iter()
@@ -444,6 +462,35 @@ mod tests {
         assert_eq!(Lang::by_code("de-CH"), Some(Lang::DE));
         assert_eq!(Lang::by_code("xx"), None);
         assert!(catalog(Lang::DE).is_none(), "Deutsch ist der Text im Code");
+    }
+
+    #[test]
+    fn the_system_language_decides_and_a_missing_one_uses_the_platform_default() {
+        assert_eq!(from_system_code(Some("de-CH"), Lang::EN), Lang::DE);
+        assert_eq!(from_system_code(Some("en-US"), Lang::DE), Lang::EN);
+        assert_eq!(from_system_code(Some("pt-BR"), Lang::DE), Lang::EN);
+        for unset in [None, Some(""), Some("C"), Some("C.UTF-8"), Some("POSIX")] {
+            assert_eq!(from_system_code(unset, Lang::DE), Lang::DE);
+            assert_eq!(from_system_code(unset, Lang::EN), Lang::EN);
+        }
+    }
+
+    /// A second entry silently replaced the first one everywhere ("Weiter" became "Resume" in every dialog).
+    #[test]
+    fn no_text_has_two_different_translations() {
+        for language in LANGUAGES {
+            let mut seen = HashMap::new();
+            for (de, to) in language
+                .source
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .filter_map(|line| line.split_once('\t'))
+            {
+                if let Some(first) = seen.insert(de, to) {
+                    assert_eq!(first, to, "{}: two translations for {de:?}", language.code);
+                }
+            }
+        }
     }
 
     #[test]

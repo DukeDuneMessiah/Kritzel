@@ -59,6 +59,18 @@ impl BookText {
         }
     }
 
+    /// A text without pages (Markdown note).
+    pub fn plain(text: String) -> Self {
+        Self {
+            pages: vec![PageText {
+                id: String::new(),
+                text: vec![(TextKind::Note, None, text)],
+            }],
+            #[cfg(feature = "pdf")]
+            sources: Vec::new(),
+        }
+    }
+
     pub fn notes(file: &KritzelFile) -> Self {
         let pages =
             file.meta

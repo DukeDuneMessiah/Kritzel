@@ -14,7 +14,8 @@ the "Exportieren als …" (export as) dialog.
 | SVG | `.svg` | no | yes, one file per page | `interchange/svg/` | `svg` |
 | InkML (W3C) | `.inkml` | yes | yes | `interchange/inkml/` | `inkml` |
 | PNG | `.png` | no | yes, one picture per page, drawn by the app as on screen (not in the browser) | `kritzel-desktop`: `pdf_export.rs` (`png`), listed by `export_as_dialog.rs` | – |
-| PDF, incl. editable Goodnotes PDF export | `.pdf` | yes (handwriting from `/Ink` annotations, notes as comments) | own dialog "Als PDF exportieren" (`pdf_export`) | `interchange/pdf.rs` (adapter around `assets::pdf_notebook`) | `pdf` |
+| Goodnotes | `.goodnotes`, folders | yes: PDF pages and paper templates, pen and highlighter ink with widths, shapes with fill, pictures, text boxes, infinite boards as endless pages, page order and deleted/erased content; whole folder trees in the OneNote dialog (`onenote_import.rs`, `Kind::Goodnotes`). Not yet: comments, template colors | no | `interchange/goodnotes/` (format notes in `mod.rs`) | `goodnotes` |
+| PDF, incl. editable Goodnotes PDF export | `.pdf`, folders | yes (handwriting from `/Ink` annotations, notes as comments, `/FreeText` as editable text boxes); whole folder trees via "PDF-Ordner importieren …" (`onenote_import.rs`, `Kind::Pdf`) | own dialog "Als PDF exportieren" (`pdf_export`) | `interchange/pdf.rs` (adapter around `assets::pdf_notebook`) | `pdf` |
 | OneNote | `.one`, `.onetoc2`, folders | yes, own dialog (`onenote_import.rs`) | no | `onenote/` | `onenote` |
 
 ### Planned
@@ -26,7 +27,6 @@ are never committed; tests use small files we make ourselves.
 |---|---|---|---|
 | Rnote | `.rnote` | import | gzip JSON whose schema changes between versions; check the version |
 | Saber | `.sbn2`, `.sbn` | import | open-source notes app (Android, Linux); BSON/JSON, assets in sidecar files |
-| Goodnotes | `.goodnotes` | import | ZIP with protobuf records and LZ4-compressed points, undocumented |
 | Supernote, Notability | `.note` | import | both use `.note`; told apart by content (Supernote: `noteSN_FILE_VER_`, Notability: ZIP with `Session.plist`) |
 | reMarkable, OpenBoard, tldraw | `.rmdoc`, `.ubz`, `.tldr` | import | later |
 
