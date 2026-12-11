@@ -49,6 +49,9 @@ fn pen_bindings<'de, D: Deserializer<'de>>(
         v => serde_json::from_value(v).unwrap_or_default(),
     }))
 }
+/// Shapes, ruler and the main magnet control are pinned by default.
+pub const DEFAULT_RIBBON_DRAW_TOOLS: u16 = 0b111;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -126,6 +129,8 @@ pub struct Settings {
     /// Show compact text labels under ribbon/toolbar icons to help learn what each icon does (GitHub #2(11)).
     #[serde(rename = "showIconLabels")]
     pub show_icon_labels: bool,
+    #[serde(rename = "ribbonDrawTools")]
+    pub ribbon_draw_tools: u16,
     /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
     /// UI; the legacy Android app shows the smooth stroke and keeps the field.
     #[serde(rename = "inkStyle")]
@@ -321,6 +326,8 @@ pub struct Settings {
     /// installations; saved configs keep their stored `oneNoteLayout` value.
     #[serde(rename = "oneNoteLayout")]
     pub one_note_layout: bool,
+    #[serde(rename = "showNotebookNavigation")]
+    pub show_notebook_navigation: bool,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -518,6 +525,7 @@ impl Default for Settings {
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
+            ribbon_draw_tools: DEFAULT_RIBBON_DRAW_TOOLS,
             ink_style: "subtle".into(),
             ink_end_dot: true,
             double_tip_toggle: true,
@@ -587,6 +595,7 @@ impl Default for Settings {
             dark_mode: 0,
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
+            show_notebook_navigation: false,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),

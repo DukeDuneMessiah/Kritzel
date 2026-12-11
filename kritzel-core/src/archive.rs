@@ -235,10 +235,64 @@ impl KritzelFile {
         Ok(index)
     }
 
+    /// Inserts a blank endless canvas beside the other pages of an endless notebook.
+    pub fn insert_canvas_page(
+        &mut self,
+        index: usize,
+        id: &str,
+        like: &PageRef,
+    ) -> Result<usize, String> {
+        if like.endless != Some(true) {
+            return Err("Die Vorlage ist keine Endlosfläche.".into());
+        }
+        if !crate::model::valid_archive_id(id)
+            || self.meta.pages.iter().any(|page| page.id == id)
+            || self.pages.contains_key(id)
+        {
+            return Err("Ungültige oder bereits verwendete Seitenkennung.".into());
+        }
+        let mut page = crate::endless::new_page(id.into());
+        page.tpl.clone_from(&like.tpl);
+        let mut data = self.endless_data()?;
+        let previous = data
+            .stored_config(&like.id)
+            .unwrap_or_else(|| crate::endless::Config {
+                bg: like.tpl.clone(),
+                ..Default::default()
+            });
+        data.set_config(
+            id,
+            crate::endless::Config {
+                bg: previous.bg,
+                paper: previous.paper,
+                ..Default::default()
+            },
+        )?;
+        let endless = data.write()?;
+        let index = index.min(self.meta.pages.len());
+        self.meta.pages.insert(index, page);
+        self.pages.insert(id.into(), Page::default());
+        self.set_entry("endless.json", endless);
+        Ok(index)
+    }
+
     /// Deletes a paper page like the legacy Android `DocStore.deletePage`: the last page stays, the content is not
     /// destroyed but set aside in the notebook as `pages/<id>.json.geloescht`. The page's covers are dropped.
     /// Returns the number of the page that should be current afterwards.
     pub fn delete_paper_page(&mut self, id: &str) -> Result<usize, String> {
+        if self
+            .meta
+            .pages
+            .iter()
+            .any(|page| page.id == id && page.endless == Some(true))
+        {
+            return Err("Eine Endlosfläche lässt sich nicht als Seite löschen.".into());
+        }
+        self.delete_page(id)
+    }
+
+    /// Deletes a page of either kind. Canvas settings stay keyed by ID for undo and backup.
+    pub fn delete_page(&mut self, id: &str) -> Result<usize, String> {
         if self.meta.pages.len() <= 1 {
             return Err("Die letzte Seite eines Hefts bleibt bestehen.".into());
         }
@@ -248,9 +302,6 @@ impl KritzelFile {
             .iter()
             .position(|page| page.id == id)
             .ok_or("Seite nicht gefunden.")?;
-        if self.meta.pages[index].endless == Some(true) {
-            return Err("Eine Endlosfläche lässt sich nicht als Seite löschen.".into());
-        }
         let content = self.pages.get(id).cloned().unwrap_or_default();
         let backup = serde_json::to_vec(&content).map_err(|e| e.to_string())?;
         let mut study = None;

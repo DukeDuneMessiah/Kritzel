@@ -908,6 +908,107 @@ impl App {
         }
         // ---------------- Tabs in between
         let left = fach.right() + 8.0;
+        if self.uses_notebook_navigation() {
+            // Match the header height on Android so the toggle has a 48 dp touch target.
+            let width = if cfg!(target_os = "android") {
+                HEAD_HEIGHT
+            } else {
+                30.0
+            };
+            let toggle = Rect::from_min_size(pos2(left, bar.top()), vec2(width, bar.height()));
+            let expanded = self.navigation.is_expanded();
+            let label = crate::i18n::t(if expanded {
+                "Navigation ausblenden"
+            } else {
+                "Navigation anzeigen"
+            });
+            let response = ui.interact(
+                toggle,
+                ui.scope_id().with("notebook_navigation_toggle"),
+                egui::Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), expanded, label)
+            });
+            let response = response.on_hover_text(label);
+            if expanded || response.hovered() || response.has_focus() {
+                ui.painter().rect_filled(
+                    toggle.shrink2(vec2(2.0, 4.0)),
+                    6.0,
+                    if expanded { th.accc } else { th.hover() },
+                );
+            }
+            let center = toggle.center();
+            let panel = Rect::from_center_size(center, vec2(16.0, 14.0));
+            let stroke = Stroke::new(1.25, if expanded { th.acc } else { th.ink });
+            ui.painter()
+                .rect_stroke(panel, 3.0, stroke, egui::StrokeKind::Inside);
+            ui.painter().line_segment(
+                [
+                    pos2(panel.left() + 5.5, panel.top() + 1.0),
+                    pos2(panel.left() + 5.5, panel.bottom() - 1.0),
+                ],
+                stroke,
+            );
+            if response.clicked() && !self.editor.as_ref().is_some_and(Editor::drawing) {
+                self.navigation.toggle();
+            }
+            let left = toggle.right() + 6.0;
+            let avail = right - left;
+            if let Some(ed) = &self.editor
+                && avail > 48.0
+            {
+                let meta = &ed.file.meta;
+                let path = ed
+                    .path
+                    .as_ref()
+                    .filter(|path| path.parent() == self.lib.data_dir());
+                let icon_width = if path.is_some() { 24.0 } else { 0.0 };
+                let text = egui::WidgetText::from(meta.title.as_str()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    avail - icon_width - 8.0,
+                    font(13.0, W::Semi),
+                );
+                let end = left + text.size().x + 8.0;
+                ui.painter()
+                    .galley(pos2(left, cy - text.size().y / 2.0), text, th.ink);
+                if let Some(path) = path {
+                    let manage =
+                        Rect::from_min_size(pos2(end, bar.top()), vec2(icon_width, bar.height()));
+                    let response = ui
+                        .interact(
+                            manage,
+                            ui.scope_id().with("navigation_section_menu"),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text(crate::i18n::t("Heft verwalten"));
+                    self.icons
+                        .paint(ui.painter(), manage.center(), 16.0, "r_more", th.muted);
+                    let tab = egui::Popup::menu(&response).app_menu();
+                    if tab.is_open() || response.clicked() {
+                        let entry = crate::library::TabEntry {
+                            path: path.clone(),
+                            id: meta.id.clone(),
+                            title: meta.title.clone(),
+                            color: kritzel_core::library::tab_color(meta),
+                            placeholder: false,
+                        };
+                        tab.show(|ui| {
+                            if let Some(action) = self.tab_menu(ui, th, &entry) {
+                                act = Some(action);
+                                ui.close();
+                            }
+                        });
+                    }
+                }
+                crate::title_bar::add_caption_rect(Rect::from_min_max(
+                    pos2(end + icon_width, bar.top()),
+                    pos2(right, bar.bottom()),
+                ));
+            }
+            return act;
+        }
         let avail = (right - left).max(0.0);
         let (tabs, groups) = self.lib.tab_model(&self.tab_group);
         // Own order from dragging (`tabOrder`), pinned tabs always stay first, new notebooks at the end.

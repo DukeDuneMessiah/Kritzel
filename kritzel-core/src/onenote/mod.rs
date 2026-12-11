@@ -716,10 +716,38 @@ fn source_id(index: usize) -> String {
 
 /// A OneNote page as a new endless notebook in OneNote mode.
 pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built, String> {
+    build_pages(std::slice::from_ref(page), now, opts, &|| false)?
+        .ok_or_else(|| "Import abgebrochen.".into())
+}
+
+/// Import a section as one notebook with a separate endless canvas for each source page.
+/// Cancellation between pages leaves no partial notebook to save.
+pub fn build_section(
+    section: &Section,
+    now: i64,
+    opts: &BuildOptions,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Built>, String> {
+    build_pages(&section.pages, now, opts, cancelled)
+}
+
+fn build_pages(
+    pages: &[OnePage],
+    now: i64,
+    opts: &BuildOptions,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Built>, String> {
     if !crate::model::valid_archive_id(&opts.id) {
         return Err("Ungültige Heftkennung.".into());
     }
-    let created = if page.created > 0 { page.created } else { now };
+    if pages.is_empty() {
+        return Err("Der OneNote-Abschnitt enthält keine Seiten.".into());
+    }
+    let created = pages
+        .iter()
+        .filter_map(|page| (page.created > 0).then_some(page.created))
+        .min()
+        .unwrap_or(now);
     let mut extra = Extra::new();
     extra.insert("version".into(), 1.into());
     extra.insert("endlessCanvasMode".into(), "oneNote".into());
@@ -731,26 +759,56 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
         created,
         modified: now,
         sources: vec![],
-        pages: vec![crate::endless::new_page("p1".into())],
+        pages: vec![],
         extra,
     });
-    // Blank paper like a OneNote page (endless surfaces are otherwise squared).
-    file.meta.pages[0].tpl = "BLANK".into();
     let mut endless = crate::endless::EndlessData::default();
-    endless.set_config(
-        "p1",
-        crate::endless::Config {
-            bg: "BLANK".into(),
-            ..Default::default()
-        },
-    )?;
+    let mut ids = Ids(0);
+    let mut stats = Stats::default();
+    for (index, page) in pages.iter().enumerate() {
+        if cancelled() {
+            return Ok(None);
+        }
+        let id = format!("p{}", index + 1);
+        let mut page_ref = crate::endless::new_page(id.clone());
+        page_ref.tpl = "BLANK".into();
+        page_ref.set_title(&page.title);
+        let depth = page.level.saturating_sub(1).max(0);
+        if depth > 0 {
+            page_ref
+                .extra
+                .insert("navigationDepth".into(), depth.into());
+        }
+        endless.set_config(
+            &id,
+            crate::endless::Config {
+                bg: "BLANK".into(),
+                ..Default::default()
+            },
+        )?;
+        let (content, page_stats) = build_content(&mut file, page, &mut ids, opts)?;
+        file.pages.insert(id, content);
+        file.meta.pages.push(page_ref);
+        stats.add(&page_stats);
+    }
+    if cancelled() {
+        return Ok(None);
+    }
     file.set_entry("endless.json", endless.write()?);
+    Ok(Some(Built { file, stats }))
+}
+
+fn build_content(
+    file: &mut KritzelFile,
+    page: &OnePage,
+    ids: &mut Ids,
+    opts: &BuildOptions,
+) -> Result<(crate::model::Page, Stats), String> {
     let mut stats = Stats {
         skipped: page.skipped.clone(),
         ..Default::default()
     };
     let mut elements: Vec<Element> = Vec::new();
-    let mut ids = Ids(0);
 
     // Original PDFs that printouts point to: store them once under `sources/`.
     let mut sources: Vec<(String, String)> = Vec::new(); // (file name, ID)
@@ -766,7 +824,7 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
             continue;
         }
         if let Some(data) = page.file(pdf).filter(|d| d.starts_with(b"%PDF-")) {
-            let id = source_id(sources.len());
+            let id = source_id(file.meta.sources.len());
             file.set_entry(&format!("sources/{id}.pdf"), data.to_vec());
             file.meta.sources.push(id.clone());
             sources.push((pdf.clone(), id));
@@ -847,7 +905,7 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
                 }
                 let id = ids.next(if source.is_some() { "pdf" } else { "img" });
                 push_image(
-                    &mut file,
+                    file,
                     &mut elements,
                     id,
                     ext,
@@ -889,7 +947,7 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
                     );
                     file.set_entry(&src, data);
                     push_image(
-                        &mut file,
+                        file,
                         &mut elements,
                         id,
                         "png",
@@ -909,22 +967,14 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
                     stats.skip_n("Excel-Datei ohne Daten", 1);
                     continue;
                 };
-                match push_spreadsheet(
-                    &mut file,
-                    &mut elements,
-                    &mut ids,
-                    opts,
-                    name,
-                    data,
-                    (*x, *y),
-                ) {
+                match push_spreadsheet(file, &mut elements, ids, opts, name, data, (*x, *y)) {
                     Ok((t, c)) => {
                         stats.tables += t;
                         stats.charts += c;
                     }
                     Err(_) => {
                         // Unreadable: keep it at least as an attachment.
-                        push_attachment(&mut file, &mut elements, &mut ids, name, data, (*x, *y));
+                        push_attachment(file, &mut elements, ids, name, data, (*x, *y));
                         stats.attachments += 1;
                     }
                 }
@@ -934,7 +984,7 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
                 if let Some((_, id)) = sources.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
                     attachment_label(
                         &mut elements,
-                        &mut ids,
+                        ids,
                         name,
                         format!("sources/{id}.pdf"),
                         (*x, *y),
@@ -946,13 +996,16 @@ pub fn build_page(page: &OnePage, now: i64, opts: &BuildOptions) -> Result<Built
                     stats.skip_n("Anhang ohne Daten", 1);
                     continue;
                 };
-                push_attachment(&mut file, &mut elements, &mut ids, name, data, (*x, *y));
+                push_attachment(file, &mut elements, ids, name, data, (*x, *y));
                 stats.attachments += 1;
             }
         }
     }
-    file.pages.get_mut("p1").ok_or("Seite fehlt.")?.elements = elements;
-    Ok(Built { file, stats })
+    let content = crate::model::Page {
+        elements,
+        ..Default::default()
+    };
+    Ok((content, stats))
 }
 
 /// Redraws PDF printouts sharply from the original PDF, like [`crate::assets::render_pdf_images`]
@@ -1124,12 +1177,11 @@ pub enum Structure {
 
 /// Library folder of a notebook. `target` = chosen target folder, `dirs` = subfolders of the source relative to the
 /// chosen folder (e.g. `["Theorie"]`), `root` = name of the chosen folder if it should be created as its own
-/// folder, `section` = section name if a section has several pages (then its own folder).
+/// folder.
 pub fn target_folder(
     target: &str,
     root: Option<&str>,
     dirs: &[&str],
-    section: Option<&str>,
     structure: Structure,
 ) -> String {
     let mut parts: Vec<String> = target
@@ -1142,27 +1194,7 @@ pub fn target_folder(
         parts.extend(root.map(Into::into));
         parts.extend(dirs.iter().map(|d| (*d).into()));
     }
-    parts.extend(section.map(Into::into));
     crate::library::normalize_folder(&parts.join("/"))
-}
-
-/// Title of a notebook (project decision, 2026-11-16): what counts is the name of the OneNote section (tab), not
-/// the page title that OneNote often takes from the PDF for a PDF printout. A section with one page is named
-/// like the section. If it has several pages, it becomes a folder with its name, and the notebooks inside are named
-/// like the pages (without page titles "Abschnitt – Seite n", section – page n).
-pub fn notebook_title(section: &str, page: &OnePage, index: usize, pages: usize) -> String {
-    let section = section.trim();
-    if pages <= 1 && !section.is_empty() {
-        return section.to_string();
-    }
-    let title = page.title.trim();
-    if !title.is_empty() {
-        title.to_string()
-    } else if section.is_empty() {
-        format!("Seite {}", index + 1)
-    } else {
-        format!("{section} – Seite {}", index + 1)
-    }
 }
 
 /// Artificial OneNote page for tests and the example notebook: two printout pages of a PDF as background, red and

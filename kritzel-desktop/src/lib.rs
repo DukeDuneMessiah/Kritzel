@@ -51,6 +51,7 @@ mod nextcloud_ablage;
 mod nextcloud_client_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod nextcloud_host;
+mod notebook_navigation;
 mod notebook_tabs;
 #[cfg(not(target_arch = "wasm32"))]
 mod onedrive_host;
@@ -429,6 +430,7 @@ struct App {
     tab_group: String,
     /// Notebook `tab_group` was last aligned to.
     tab_synced: Option<PathBuf>,
+    navigation: notebook_navigation::Navigation,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
     /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
@@ -508,6 +510,7 @@ impl App {
             || self.export_dialog.is_some()
             || self.location_dialog_open()
             || self.lib.dialog_open()
+            || self.navigation.modal_open()
             || self.editor.as_ref().is_some_and(Editor::back_pending);
         if overlay {
             for pressed in [true, false] {
@@ -587,6 +590,13 @@ impl App {
             self.dirty_since = Some(Instant::now());
             self.toast(error);
         }
+    }
+
+    fn uses_notebook_navigation(&self) -> bool {
+        self.cfg.settings.one_note_layout
+            && self.cfg.settings.show_notebook_navigation
+            && self.full_view.is_none()
+            && self.editor.as_ref().is_some_and(Editor::navigation_visible)
     }
 
     /// Is a PDF output running or its save location being chosen?
@@ -694,6 +704,7 @@ impl App {
             screen_clip: Default::default(),
             tab_group: String::new(),
             tab_synced: None,
+            navigation: Default::default(),
             tab_edit: None,
             tab_drag: None,
             icons: Default::default(),
@@ -1241,7 +1252,7 @@ impl App {
                 return;
             }
         };
-        let id = format!("{:x}", now_ms());
+        let id = self.fresh_notebook_id();
         let mut extra = serde_json::Map::new();
         extra.insert("version".into(), 1.into());
         if quick {
@@ -1928,6 +1939,19 @@ impl eframe::App for App {
         if self.settings_open || self.location_dialog_open() {
             ui.disable();
         }
+        let navigation_was_modal = self.navigation.modal_open();
+        let mut navigation_body;
+        let ui = if self.uses_notebook_navigation() && self.navigation.is_expanded() {
+            navigation_body = self.notebook_navigation_ui(ui, &th);
+            &mut navigation_body
+        } else {
+            if let Some(ed) = &mut self.editor {
+                ed.navigation_pages = false;
+            }
+            self.navigation.dismiss_modal();
+            ui
+        };
+        let navigation_modal = navigation_was_modal || self.navigation.modal_open();
         let exporting = self.exporting();
         let mut full_view_request = None;
         if let Some(ed) = self.editor.as_mut() {
@@ -2007,6 +2031,7 @@ impl eframe::App for App {
             ed.hover_opacity = self.cfg.settings.hover_opacity;
             ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
+            ed.ribbon_draw_tools = self.cfg.settings.ribbon_draw_tools;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -2042,11 +2067,12 @@ impl eframe::App for App {
             // Raw pen input bypasses egui: block it while a dialog is open, while another notebook is loading,
             // or while a mouse/touch press on the custom frame's resize edge is active.
             ed.input_blocked = self.settings_open
+                || navigation_modal
                 || self.opening.is_some()
                 || self.onenote_import.is_some()
                 || (resize_edge
                     && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_down()));
-            if !self.settings_open {
+            if !self.settings_open && !navigation_modal {
                 back = ed.shortcuts(&ctx);
             }
             #[cfg(not(target_arch = "wasm32"))]

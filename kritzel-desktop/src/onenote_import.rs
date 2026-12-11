@@ -162,8 +162,7 @@ impl Kind {
     fn preview_hint(self) -> &'static str {
         match self {
             Kind::OneNote => {
-                "Jede OneNote-Seite wird ein Endlosheft. Hat ein Abschnitt mehrere Seiten, kommen sie in einen \
-                 Ordner mit seinem Namen."
+                "Jeder Abschnitt wird ein Kritzel-Heft. Die OneNote-Seiten bleiben darin als eigene Endlosseiten erhalten."
             }
             Kind::Goodnotes => {
                 "Jedes Notizbuch wird ein Heft mit seinen Seiten; ein unendliches Whiteboard wird eine Endlosseite."
@@ -591,7 +590,7 @@ impl Choice {
                 && !same(name, base.rsplit('/').next().unwrap_or(""))
                 && !same(name, &dir_name)
         });
-        onenote::target_folder(&base, root, &dirs, None, self.structure)
+        onenote::target_folder(&base, root, &dirs, self.structure)
     }
 }
 
@@ -1073,7 +1072,7 @@ impl App {
         let kind = choice.kind;
         // IDs like `fresh_notebook_id`, reserved in advance for all notebooks of the import.
         let first_id = now_ms().max(self.last_new_id + 1);
-        self.last_new_id = first_id + jobs.len() as i64 * 256;
+        self.last_new_id = first_id + jobs.len() as i64 - 1;
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
@@ -1083,7 +1082,6 @@ impl App {
                 let _ = tx.send(msg);
                 repaint.request_repaint();
             };
-            let mut next_id = first_id;
             let mut stats = onenote::Stats::default();
             let total = jobs.len();
             for (index, job) in jobs.into_iter().enumerate() {
@@ -1103,8 +1101,8 @@ impl App {
                 };
                 if kind != Kind::OneNote {
                     // One Goodnotes notebook or PDF → one Kritzel notebook in the folder of its source folder.
-                    let id = format!("{next_id:x}");
-                    next_id += 1;
+                    // One reserved ID per file, like the OneNote sections below.
+                    let id = format!("{:x}", first_id + index as i64);
                     let (format, ext) = match kind {
                         Kind::Pdf => ("pdf", "pdf"),
                         _ => ("goodnotes", "goodnotes"),
@@ -1149,71 +1147,57 @@ impl App {
                         continue;
                     }
                 };
-                // From here on the tab name from OneNote (notebook and folder name).
-                let short = section.name.clone();
-                let pages = section.pages.len();
-                for (i, page) in section.pages.iter().enumerate() {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let title = onenote::notebook_title(&short, page, i, pages);
-                    // Several pages: own folder named after the section (Kritzel folder or file folder).
-                    let (folder, dir) = match (pages > 1, files) {
-                        (true, false) => (
-                            kritzel_core::library::normalize_folder(&format!(
-                                "{}/{short}",
-                                job.folder
-                            )),
-                            job.dir.clone(),
-                        ),
-                        (true, true) => (String::new(), job.dir.join(&short)),
-                        (false, _) => (job.folder.clone(), job.dir.clone()),
+                let title = section.name.clone();
+                let id = format!("{:x}", first_id + index as i64);
+                let progress = |done: usize, total: usize| {
+                    send(Msg::Pages { done, total });
+                };
+                let built = onenote::build_section(
+                    &section,
+                    now_ms(),
+                    &onenote::BuildOptions {
+                        id: id.clone(),
+                        title: title.clone(),
+                        folder: job.folder.clone(),
+                        draw: &crate::editor::rasterize_core,
+                        sharp_pdf: sharp,
+                        progress: &progress,
+                    },
+                    &|| stop.load(Ordering::Relaxed),
+                );
+                let result = built.and_then(|built| {
+                    let Some(built) = built else {
+                        return Ok(None);
                     };
-                    let id = format!("{next_id:x}");
-                    next_id += 1;
-                    let progress = |done: usize, total: usize| {
-                        send(Msg::Pages { done, total });
-                    };
-                    let built = onenote::build_page(
-                        page,
-                        now_ms(),
-                        &onenote::BuildOptions {
-                            id: id.clone(),
-                            title: title.clone(),
-                            folder: folder.clone(),
-                            draw: &|r| crate::editor::rasterize_core(r),
-                            sharp_pdf: sharp,
-                            progress: &progress,
-                        },
-                    );
-                    let result = built.and_then(|built| {
-                        if files {
-                            host::fs::create_dir_all(&dir)
-                                .map_err(|e| format!("{}: {e}", dir.display()))?;
-                        }
-                        let path = if by_title {
-                            dir.join(crate::notebook_tabs::free_notebook_name(&dir, &title, None))
-                        } else {
-                            dir.join(format!("{id}.kritzel"))
-                        };
-                        host::save_notebook(&built.file, &path)?;
-                        Ok((path, built.stats))
-                    });
-                    match result {
-                        Ok((path, page_stats)) => {
-                            stats.add(&page_stats);
-                            send(Msg::Saved {
-                                title,
-                                path,
-                                folder,
-                                summary: page_stats.summary(),
-                            });
-                        }
-                        Err(error) => send(Msg::Failed {
-                            name: format!("{} ({title})", job.name),
-                            error,
-                        }),
+                    if files {
+                        host::fs::create_dir_all(&job.dir)
+                            .map_err(|e| format!("{}: {e}", job.dir.display()))?;
                     }
+                    let path = if by_title {
+                        job.dir.join(crate::notebook_tabs::free_notebook_name(
+                            &job.dir, &title, None,
+                        ))
+                    } else {
+                        job.dir.join(format!("{id}.kritzel"))
+                    };
+                    host::save_notebook(&built.file, &path)?;
+                    Ok(Some((path, built.stats)))
+                });
+                match result {
+                    Ok(Some((path, section_stats))) => {
+                        stats.add(&section_stats);
+                        send(Msg::Saved {
+                            title,
+                            path,
+                            folder: job.folder,
+                            summary: section_stats.summary(),
+                        });
+                    }
+                    Ok(None) => break,
+                    Err(error) => send(Msg::Failed {
+                        name: job.name,
+                        error,
+                    }),
                 }
             }
             send(Msg::Done(stats));
@@ -2252,6 +2236,43 @@ mod tests {
         eprintln!("{}: {}", path.display(), built.stats.summary());
     }
 
+    /// Generates a notebook with multiple named, independently editable canvases.
+    #[test]
+    #[ignore]
+    fn example_notebook_navigation() {
+        let mut overview = onenote::sample_page();
+        overview.title = "Übersicht".into();
+        let mut exercises = onenote::sample_page();
+        exercises.title = "Übungen".into();
+        exercises.level = 2;
+        let review = onenote::OnePage {
+            title: "Zusammenfassung".into(),
+            ..Default::default()
+        };
+        let section = onenote::Section {
+            name: "Beispiel Abschnittsnavigation".into(),
+            pages: vec![overview, exercises, review],
+            ..Default::default()
+        };
+        let built = onenote::build_section(
+            &section,
+            1_763_200_000_000,
+            &onenote::BuildOptions {
+                id: "beispiel-abschnittsnavigation".into(),
+                title: section.name.clone(),
+                folder: "Beispielnotizbuch/Grundlagen".into(),
+                draw: &crate::editor::rasterize_core,
+                sharp_pdf: true,
+                progress: &|_, _| {},
+            },
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/onenote-import");
+        host::save_notebook(&built.file, &dir.join(format!("{}.kritzel", section.name))).unwrap();
+    }
+
     /// Convert a real section with the desktop services (tables and charts drawn):
     /// `KRITZEL_ONENOTE_FILE=<abschnitt.one> cargo test -p kritzel-desktop --release --lib onenote_real_import --
     /// --ignored`, result under `target/onenote-lab/out-desktop/`.
@@ -2266,24 +2287,24 @@ mod tests {
         let section = onenote::read::read_section(&std::fs::read(&path).unwrap(), &name).unwrap();
         let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/onenote-lab/out-desktop");
         std::fs::create_dir_all(&out).unwrap();
-        for (i, page) in section.pages.iter().enumerate() {
-            let built = onenote::build_page(
-                page,
-                now_ms(),
-                &onenote::BuildOptions {
-                    id: format!("qa{i}"),
-                    title: onenote::notebook_title(&section.name, page, i, section.pages.len()),
-                    folder: String::new(),
-                    draw: &|r| crate::editor::rasterize_core(r),
-                    sharp_pdf: true,
-                    progress: &|_, _| {},
-                },
-            )
-            .unwrap();
-            let target = out.join(format!("{name}-{i}.kritzel"));
-            host::save_notebook(&built.file, &target).unwrap();
-            eprintln!("{}: {}", target.display(), built.stats.summary());
-        }
+        let built = onenote::build_section(
+            &section,
+            now_ms(),
+            &onenote::BuildOptions {
+                id: "qa-section".into(),
+                title: section.name.clone(),
+                folder: String::new(),
+                draw: &crate::editor::rasterize_core,
+                sharp_pdf: true,
+                progress: &|_, _| {},
+            },
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
+        let target = out.join(format!("{name}.kritzel"));
+        host::save_notebook(&built.file, &target).unwrap();
+        eprintln!("{}: {}", target.display(), built.stats.summary());
     }
 
     /// Measure tab switching (UI thread): read the notebook, build the editor, draw the first frames.

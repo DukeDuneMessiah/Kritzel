@@ -219,6 +219,7 @@ pub struct Library {
     #[cfg(not(target_arch = "wasm32"))]
     subject_counts_rx: Option<std::sync::mpsc::Receiver<HashMap<Option<String>, usize>>>,
     entries: Vec<Entry>,
+    pub(super) navigation_revision: u64,
     trashed: Vec<Entry>,
     info: LibraryInfo,
     colors: folders::Entries,
@@ -369,6 +370,12 @@ impl Library {
         (tabs, groups)
     }
 
+    pub(super) fn has_quick_notes(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.meta.folder == QUICK_FOLDER)
+    }
+
     /// All folders of the storage location (without archive and quick notes), alphabetically, for "In Gruppe
     /// verschieben" (move to group).
     pub fn all_folders(&self) -> Vec<String> {
@@ -466,6 +473,7 @@ impl Library {
             #[cfg(not(target_arch = "wasm32"))]
             subject_counts_rx: None,
             entries: vec![],
+            navigation_revision: 0,
             trashed: vec![],
             info: LibraryInfo::default(),
             colors: Default::default(),
@@ -956,6 +964,7 @@ impl Library {
 
     /// Reload the folder (only `doc.json` of each file, like the web app).
     pub fn scan(&mut self) {
+        self.navigation_revision += 1;
         self.entries.clear();
         self.trashed.clear();
         self.thumbs.clear();
@@ -3763,6 +3772,7 @@ impl Library {
             .iter_mut()
             .find(|entry| entry.meta.id == meta.id)
         {
+            self.navigation_revision += 1;
             entry.meta.clone_from(meta);
             self.thumbs.remove(&meta.id);
             self.pdf_thumbs.remove(&meta.id);
@@ -3782,6 +3792,7 @@ impl Library {
         let info = parse_library(&text).ok_or("Papierkorb konnte nicht gelesen werden.")?;
         write_atomic(&path, text)?;
         self.info.trashed = info.trashed;
+        self.navigation_revision += 1;
         let entries = std::mem::take(&mut self.entries);
         let removed = std::mem::take(&mut self.trashed);
         for entry in entries.into_iter().chain(removed) {

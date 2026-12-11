@@ -299,27 +299,15 @@ fn fremde_bildformate_werden_gemeldet_nicht_eingefuegt() {
 #[test]
 fn ordner_nach_wahl_der_struktur() {
     assert_eq!(
-        target_folder(
-            "Studium",
-            Some("Physik2"),
-            &["Theorie"],
-            None,
-            Structure::Keep
-        ),
+        target_folder("Studium", Some("Physik2"), &["Theorie"], Structure::Keep),
         "Studium/Physik2/Theorie"
     );
     assert_eq!(
-        target_folder("", None, &["Theorie"], Some("Woche 1"), Structure::Keep),
-        "Theorie/Woche 1"
+        target_folder("", None, &["Theorie"], Structure::Keep),
+        "Theorie"
     );
     assert_eq!(
-        target_folder(
-            "Studium/",
-            Some("Physik2"),
-            &["Theorie"],
-            None,
-            Structure::Flat
-        ),
+        target_folder("Studium/", Some("Physik2"), &["Theorie"], Structure::Flat),
         "Studium"
     );
 }
@@ -335,16 +323,61 @@ fn natuerliche_reihenfolge_und_abschnittsdateien() {
 }
 
 #[test]
-fn titel_aus_seite_oder_abschnitt() {
-    let mut page = OnePage::default();
-    assert_eq!(notebook_title("01", &page, 0, 1), "01");
-    assert_eq!(notebook_title("01", &page, 1, 3), "01 – Seite 2");
-    // The tab name wins over the page title from the PDF.
-    page.title = " ELO2 - SW01 ".into();
-    assert_eq!(notebook_title("01", &page, 0, 1), "01");
-    // Several pages: a folder with the section name, notebooks named after the page titles.
-    assert_eq!(notebook_title("01", &page, 0, 2), "ELO2 - SW01");
-    assert_eq!(notebook_title("", &page, 0, 1), "ELO2 - SW01");
+fn section_keeps_named_canvases_and_separates_their_resources() {
+    let mut first = sample_page();
+    first.title = " Overview ".into();
+    let mut second = sample_page();
+    second.title = "Review".into();
+    second.level = 2;
+    let section = Section {
+        name: "Workshop".into(),
+        pages: vec![first, second, OnePage::default()],
+        ..Default::default()
+    };
+    let options = BuildOptions {
+        id: "workshop".into(),
+        title: section.name.clone(),
+        folder: "Notebook/Exercises".into(),
+        draw: &draw,
+        sharp_pdf: false,
+        progress: &|_, _| {},
+    };
+    let built = build_section(&section, 0, &options, &|| false)
+        .unwrap()
+        .unwrap();
+    let file = KritzelFile::read(&built.file.write().unwrap()).unwrap();
+    assert_eq!(file.meta.title, "Workshop");
+    assert_eq!(file.meta.folder, "Notebook/Exercises");
+    let titles: Vec<_> = file.meta.pages.iter().map(|page| page.title()).collect();
+    assert_eq!(titles, [Some("Overview"), Some("Review"), None]);
+    assert_eq!(file.meta.pages[1].navigation_depth(), 1);
+    assert!(file
+        .meta
+        .pages
+        .iter()
+        .all(|page| page.endless == Some(true)));
+    assert_eq!(file.endless_data().unwrap().config("p2").bg, "BLANK");
+    assert_eq!(built.stats.pdf_pages, 4);
+    assert_eq!(file.meta.sources.len(), 2);
+    for (id, source) in [("p1", "one1"), ("p2", "one2")] {
+        let image = file.pages[id]
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Image(image) if image.extra.contains_key("src") => Some(image),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(image.extra["src"], source);
+        assert!(file.entry(&format!("images/{}", image.file)).is_some());
+        assert!(file.entry(&format!("sources/{source}.pdf")).is_some());
+    }
+    let cancelled = std::cell::Cell::new(false);
+    assert!(
+        build_section(&section, 0, &options, &|| cancelled.replace(true))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -153,6 +153,7 @@ mod task_picker;
 mod zoom;
 pub(crate) use math::math_demo;
 pub use ribbon::Ribbon;
+pub(crate) use ribbon::draw_toolbar_settings;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
 #[path = "editor_print_frames.rs"]
@@ -425,6 +426,7 @@ pub struct Editor {
     pub hold_animation: bool,
     /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
     pub show_icon_labels: bool,
+    pub ribbon_draw_tools: u16,
     pub triple_tip: bool,
     pub tap_action: String,
     /// Clip mode stays on until it is triggered again (setting `clipStays`).
@@ -725,6 +727,7 @@ pub struct Editor {
     pub(super) inset_left: f32,
     inset_seen: bool,
     show_pages: bool,
+    pub(super) navigation_pages: bool,
     /// Page bar: scroll position of the previews and the running press (scroll, reorder or tap).
     strip_scroll: f32,
     strip_press: Option<StripPress>,
@@ -1051,6 +1054,7 @@ impl Editor {
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
+            ribbon_draw_tools: kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS,
             triple_tip: true,
             tap_action: "ERASER".into(),
             clip_stays: true,
@@ -1240,6 +1244,7 @@ impl Editor {
             inset_left: 0.0,
             inset_seen: false,
             show_pages: true,
+            navigation_pages: false,
             strip_scroll: 0.0,
             strip_press: None,
             strip_tracker: Default::default(),
@@ -1668,6 +1673,36 @@ impl Editor {
             .inspect_err(|_| self.dirty = true)
     }
 
+    pub(super) fn navigation_visible(&self) -> bool {
+        self.presentation.is_none()
+    }
+
+    pub(super) fn open_navigation_page(&mut self, index: usize) {
+        self.split.active = false;
+        self.go_aligned(index, scroll::Align::Top);
+    }
+
+    pub(super) fn add_navigation_page(&mut self) -> Option<usize> {
+        self.split.active = false;
+        let like = self.page_ref().clone();
+        self.insert_page(self.after_row(), &like, like.endless == Some(true))
+    }
+
+    pub(super) fn rename_navigation_page(&mut self, id: &str, title: &str) {
+        if let Some(page) = self.file.meta.pages.iter().position(|page| page.id == id)
+            && self.file.meta.pages[page].title().unwrap_or_default() != title.trim()
+        {
+            self.record_pages(&[]);
+            self.file.meta.pages[page].set_title(title);
+            self.dirty = true;
+        }
+    }
+
+    pub(super) fn request_navigation_delete(&mut self, index: usize) {
+        self.open_navigation_page(index);
+        self.delete_page_prompt = true;
+    }
+
     fn go(&mut self, i: usize) {
         self.finish_pending_dot();
         self.cancel_object_touch();
@@ -1722,7 +1757,11 @@ impl Editor {
 
     /// New paper page at `index` modeled on `like` (format, template, spacing, paper color), with undo.
     pub(super) fn insert_page_like(&mut self, index: usize, like: &PageRef) -> Option<usize> {
-        if !self.can_add_paper_pages() {
+        self.insert_page(index, like, false)
+    }
+
+    fn insert_page(&mut self, index: usize, like: &PageRef, canvas: bool) -> Option<usize> {
+        if !canvas && !self.can_add_paper_pages() {
             return None;
         }
         self.finish_pending_dot();
@@ -1735,7 +1774,12 @@ impl Editor {
         self.next_id += 1;
         let id = format!("p{}-{}", now_ms(), self.next_id);
         self.record_pages(&[]);
-        match self.file.insert_blank_page(index, &id, like) {
+        let inserted = if canvas {
+            self.file.insert_canvas_page(index, &id, like)
+        } else {
+            self.file.insert_blank_page(index, &id, like)
+        };
+        match inserted {
             Ok(at) => {
                 self.dirty = true;
                 self.go_aligned(at, scroll::Align::Top);
@@ -1848,7 +1892,11 @@ impl Editor {
         let classic = !self.one_note_layout && !present;
         let floating = classic && !self.is_endless_page();
         // OneNote view: sheet flush below the ribbon, unless the page bar is open.
-        let strip_open = self.show_pages && !self.is_endless_page() && !present && !full_view;
+        let strip_open = self.show_pages
+            && !self.navigation_pages
+            && !self.is_endless_page()
+            && !present
+            && !full_view;
         let full_bar = full_view.then(|| self.full_view_rect(ui, full));
         let mut x = below.left()
             + if present || (self.one_note_layout && !strip_open) {
@@ -2140,7 +2188,7 @@ impl Editor {
         if self.export_pages.is_some() && act.is_none() {
             act = Some(EdAction::ExportPdf);
         }
-        if std::mem::take(&mut self.strip_repaint) && self.show_pages && !self.is_endless_page() {
+        if std::mem::take(&mut self.strip_repaint) && strip_open {
             // Canvas input runs after the sidebar. Give its previews one pass
             // after a completed edit, including on an otherwise idle display.
             ui.ctx()
@@ -5107,9 +5155,6 @@ impl Editor {
     }
 
     fn delete_current_page(&mut self) -> Result<(), String> {
-        if !self.can_add_paper_pages() {
-            return Err("Im Endlosheft gibt es keine Seiten zum Löschen.".into());
-        }
         self.finish_pending_dot();
         self.finish_erase();
         self.finish_text();
@@ -5147,7 +5192,7 @@ impl Editor {
             .iter()
             .position(|p| p.id == id)
             .unwrap_or(0);
-        let next = match self.file.delete_paper_page(&id) {
+        let next = match self.file.delete_page(&id) {
             Ok(next) => next,
             Err(error) => {
                 self.page_undo.pop();

@@ -1129,7 +1129,7 @@ Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ we
 Wie das System	Like the system
 Hell	Light
 Dunkel	Dark
-Ribbon-Ansicht: Hefte als Tabs, darunter eine Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: notebooks as tabs, below them a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
 Ribbon-Ansicht	Ribbon view
 Gleiche Grösse	Same size
 Vorschau der Hefte	Notebook previews
@@ -1996,7 +1996,7 @@ Handschrift, PDF-Ausdrucke, Bilder, Text, Links und Excel-Tabellen werden zu nor
 Was importieren?	What to import?
 OneNote speichert Ausdrucke nur mit 96 dpi. Liegt die PDF im Abschnitt, zeichnet Kritzel die Seiten neu, so scharf wie beim PDF-Import. Ohne Häkchen geht es schneller, die Seiten sind aber unscharf.	OneNote stores printouts at only 96 dpi. If the PDF is in the section, Kritzel redraws the pages as sharp as a PDF import. Without the check mark it is faster, but the pages are blurry.
 Bibliothek {}	Library {}
-Jede OneNote-Seite wird ein Endlosheft. Hat ein Abschnitt mehrere Seiten, kommen sie in einen Ordner mit seinem Namen.	Every OneNote page becomes an endless notebook. If a section has several pages, they go into a folder with its name.
+Jeder Abschnitt wird ein Kritzel-Heft. Die OneNote-Seiten bleiben darin als eigene Endlosseiten erhalten.	Each section becomes a Kritzel notebook, with a separate infinite page for each OneNote page.
 Importieren	Import
 Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen die Regel kritzel-desktop/tools/70-kritzel-stift.rules.	Wacom pen: {} is not readable ({}). The pen buttons and the shortest pen path need the rule kritzel-desktop/tools/70-kritzel-stift.rules.
 {} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Ordner“, nicht in der Bibliothek	{} · real subfolders, visible in the file manager and under “Open alongside › Folder”, not in the library
@@ -2631,3 +2631,18 @@ Zwei Finger: rückgängig. Drei Finger: wiederholen.	Two fingers: undo. Three fi
 Nach oben kopiert, nach unten fügt ein. Lenovo nutzt das oft für Screenshots.	Up copies, down pastes. Lenovo often uses this for screenshots.
 Stifte, Marker, Textfelder und Ordner bekommen je eine eigene Palette. Aus: Marker und Textfelder nehmen die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker, text boxes and folders each get a palette of their own. Off: marker and text boxes use the pens' palette, folders keep their colors.
 Farben beim Schreiben von Text und in der Leiste eines Textfelds.	Colors when writing text and in the bar of a text box.
+Notizbuch-Navigation	Notebook navigation
+Wähle zwischen Heft-Tabs oben und einer Seitenleiste mit Abschnittsgruppen und Seiten.	Choose top notebook tabs or a sidebar with section groups and pages.
+Navigation anzeigen	Show navigation
+Navigation ausblenden	Hide navigation
+Neuer Abschnitt	New section
+Seitentitel ändern	Rename page
+Der OneNote-Abschnitt enthält keine Seiten.	The OneNote section contains no pages.
+Die Vorlage ist keine Endlosfläche.	The template is not an infinite canvas.
+Abschnitte	Sections
+Heft-Tabs	Notebook tabs
+Abschnitte und Seiten	Sections and pages
+Werkzeuge im Zeichnen-Ribbon	Draw ribbon tools
+Wähle die Werkzeuge für die Leiste. Die übrigen findest du unter «Weitere Befehle» (⋯).	Choose the tools for the toolbar. Find the others under More commands (⋯).
+Standardbelegung wiederherstellen	Restore default tools
+Werkzeuge auswählen	Choose tools

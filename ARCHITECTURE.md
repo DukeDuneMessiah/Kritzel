@@ -107,6 +107,8 @@ Workflow for a new feature:
 
 - **v1 (today):** `.kritzel` = ZIP with `doc.json`, `pages/<id>.json`, `images/*`, `study.json`, `endless.json`.
   - Unknown fields (in elements, pages, `doc.json`) and unknown files in the ZIP are preserved on save.
+  - Page entries can have an optional `title` and `navigationDepth` for the page list. OneNote sections can contain
+    multiple endless pages, with canvas settings keyed by page ID in `endless.json`.
   - If `doc.json` / `pages/<id>.json` is missing or broken, the `.bak` file is read.
   - A comment page is an ordinary entry of `doc.json` `pages` with `"attachedTo": "<page id>"` (`page_attach`): it
     belongs to that page by id, not by position, is shown beside it and does not count as a page of its own. Saving,
@@ -130,12 +132,13 @@ Conflicts are resolved **per element**, not per file:
 
 ## 5. User interface
 
-- **Two views; a new installation starts in the classic view** (existing settings keep their view). The OneNote view: header bar with pill tabs for notebooks and user-defined tab groups of the
+- **Two views; a new installation starts in the Ribbon view** (existing settings keep their view). The OneNote view: header bar with pill tabs for notebooks and user-defined tab groups of the
   active storage location, the fixed subject folder switcher on the left, at the same height as the window buttons. Below it
   a ribbon with the sections Draw, Insert, Page, Learn (`notebook_tabs.rs`, `editor_ribbon.rs`, prototype in
   `docs/referenzen/Wunschlayout_Mocku_zum_testen/`). Every action has one unique place there; the available actions depend on
   the notebook mode. The **classic view** keeps the compact floating bars (tablet-style layout). Wire every feature into
-  **both** views and show what is still missing greyed out. The browser draws the header inside the app.
+  **both** views and show what is still missing greyed out. The Ribbon view can replace horizontal notebook tabs with a section tree
+  and page list. Both use the same library folders and notebook files. The browser draws the header inside the app.
 - **Own title bar (Windows, Linux):** the window has no system frame; `title_bar.rs` draws the Kritzel logo (back to the
   library), the tabs and minimize/maximize/close in one row, empty space moves the window, the edges resize it. The OneNote
   view shows all notebooks of the folder as tabs, the classic view only the opened ones with × and `+` (`classic_tabs.rs`,
