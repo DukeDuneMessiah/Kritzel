@@ -43,7 +43,8 @@ blank-paper infinite canvases in OneNote mode (`endlessCanvasMode: oneNote`), wi
 indentation. PDF printouts remain on the canvas where OneNote placed them.
 
 In Ribbon view, select **Settings › Appearance › Notebook navigation › Sections and pages** to replace the horizontal
-notebook tabs with the section tree and page list alongside the editor. An imported notebook's folder is the top-level group, nested section groups are subfolders,
+notebook tabs with the section tree and page list alongside the editor. The sidebar icon next to the library picker
+shows or hides both lists. An imported notebook's folder is the top-level group, nested section groups are subfolders,
 and each section is a Kritzel file. The page list can open, add, rename, reorder and delete pages. Importing again creates
 new Kritzel files alongside existing imports.
 

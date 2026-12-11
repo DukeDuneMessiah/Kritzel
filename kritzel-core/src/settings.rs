@@ -49,6 +49,9 @@ fn pen_bindings<'de, D: Deserializer<'de>>(
         v => serde_json::from_value(v).unwrap_or_default(),
     }))
 }
+/// Shapes, ruler and the main magnet control are pinned by default.
+pub const DEFAULT_RIBBON_DRAW_TOOLS: u16 = 0b111;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -126,6 +129,8 @@ pub struct Settings {
     /// Show compact text labels under ribbon/toolbar icons to help learn what each icon does (GitHub #2(11)).
     #[serde(rename = "showIconLabels")]
     pub show_icon_labels: bool,
+    #[serde(rename = "ribbonDrawTools")]
+    pub ribbon_draw_tools: u16,
     /// Pen effects (`ink_style`): `"off"`, `"subtle"` (default) or `"strong"`. Extra field of the shared
     /// UI; the legacy Android app shows the smooth stroke and keeps the field.
     #[serde(rename = "inkStyle")]
@@ -516,6 +521,7 @@ impl Default for Settings {
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
+            ribbon_draw_tools: DEFAULT_RIBBON_DRAW_TOOLS,
             ink_style: "subtle".into(),
             ink_end_dot: true,
             double_tip_toggle: true,

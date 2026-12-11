@@ -123,6 +123,63 @@ pub(super) enum Cmd {
     FocusTimer,
 }
 
+// Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
+const DRAW_TOOLS: [Cmd; 14] = [
+    Cmd::Shapes,
+    Cmd::Ruler,
+    Cmd::Snap,
+    Cmd::SnapAngle,
+    Cmd::SnapObjects,
+    Cmd::SnapResize,
+    Cmd::Guides,
+    Cmd::Grid,
+    Cmd::Laser,
+    Cmd::Hold,
+    Cmd::ScribbleErase,
+    Cmd::Math,
+    Cmd::Stylus,
+    Cmd::Schematic,
+];
+const DRAW_TOOL_MASK: u16 = (1 << DRAW_TOOLS.len()) - 1;
+
+const DRAW_GEOMETRY_MASK: u16 = (1 << 9) - 1;
+
+fn draw_tools() -> impl Iterator<Item = (u16, Cmd)> {
+    DRAW_TOOLS
+        .into_iter()
+        .enumerate()
+        .map(|(index, cmd)| (1 << index, cmd))
+}
+
+pub(crate) fn draw_toolbar_settings(ui: &mut Ui, pinned: &mut u16) {
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        28.0
+    };
+    ui.horizontal_wrapped(|ui| {
+        for (bit, cmd) in draw_tools() {
+            let mut visible = *pinned & bit != 0;
+            let label = crate::i18n::t(cmd.info().label);
+            if ui
+                .add_sized([48.0, height], egui::Checkbox::new(&mut visible, label))
+                .changed()
+            {
+                *pinned ^= bit;
+            }
+        }
+    });
+    if ui
+        .add_sized(
+            [48.0, height],
+            egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen")),
+        )
+        .clicked()
+    {
+        *pinned = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
+    }
+}
+
 pub(super) struct Info {
     pub icon: &'static str,
     pub label: &'static str,
@@ -306,7 +363,12 @@ pub(super) struct RowFit {
 
 /// Fits the groups into `avail`: first the rear groups lose their labels, then pens are
 /// trimmed (at least three), then groups move from the back into the overflow. The pen group stays.
-pub(super) fn fit_groups(groups: &[GroupWidth], avail: f32, pens_total: usize) -> RowFit {
+pub(super) fn fit_groups(
+    groups: &[GroupWidth],
+    avail: f32,
+    pens_total: usize,
+    always_more: bool,
+) -> RowFit {
     let total = |compact_from: usize, pens: usize, shown: usize| -> f32 {
         let mut w = 0.0;
         for (i, g) in groups[..shown].iter().enumerate() {
@@ -325,7 +387,7 @@ pub(super) fn fit_groups(groups: &[GroupWidth], avail: f32, pens_total: usize) -
                 }
             }
         }
-        if shown < groups.len() {
+        if always_more || shown < groups.len() {
             w += SEP + BTN;
         }
         w
@@ -385,21 +447,28 @@ impl Editor {
         let cmds = |list: &[Cmd]| list.iter().map(|&c| Item::Cmd(c)).collect::<Vec<_>>();
         let a = self.active();
         match self.ribbon {
-            Ribbon::Draw => vec![
-                vec![Item::Pens],
-                cmds(&[
-                    Shapes,
-                    Ruler,
-                    Snap,
-                    SnapAngle,
-                    SnapObjects,
-                    SnapResize,
-                    Guides,
-                    Grid,
-                    Laser,
-                ]),
-                cmds(&[Hold, ScribbleErase, Math, Schematic, Stylus]),
-            ],
+            Ribbon::Draw => {
+                let mut groups = vec![vec![Item::Pens]];
+                let mut geometry = Vec::new();
+                let mut aids = Vec::new();
+                for (bit, cmd) in draw_tools() {
+                    if self.ribbon_draw_tools & bit == 0 {
+                        continue;
+                    }
+                    let group = if bit & DRAW_GEOMETRY_MASK != 0 {
+                        &mut geometry
+                    } else {
+                        &mut aids
+                    };
+                    group.push(Item::Cmd(cmd));
+                }
+                groups.extend(
+                    [geometry, aids]
+                        .into_iter()
+                        .filter(|group| !group.is_empty()),
+                );
+                groups
+            }
             Ribbon::Insert => vec![
                 cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
@@ -433,7 +502,11 @@ impl Editor {
                 view.extend([Fit, Comments]);
                 let mut groups = vec![paper, cmds(&pages)];
                 if a.has_page_navigation() {
-                    groups.push(cmds(&[Overview, Sidebar]));
+                    groups.push(if self.navigation_pages {
+                        cmds(&[Overview])
+                    } else {
+                        cmds(&[Overview, Sidebar])
+                    });
                 }
                 groups.push(cmds(&view));
                 groups
@@ -2903,8 +2976,10 @@ impl Editor {
                 pens: g.contains(&Item::Pens),
             })
             .collect();
-        let reserve = if extra.is_empty() { 0.0 } else { SEP + BTN };
-        let fit = fit_groups(&widths, mid.width() - reserve, pens_total);
+        let draw_hidden = self.ribbon == Ribbon::Draw
+            && self.ribbon_draw_tools & DRAW_TOOL_MASK != DRAW_TOOL_MASK;
+        let always_more = draw_hidden || !extra.is_empty();
+        let fit = fit_groups(&widths, mid.width(), pens_total, always_more);
         let cy = mid.center().y;
         let mut x = mid.left();
         for (gi, group) in groups.iter().enumerate().take(fit.shown) {
@@ -2927,8 +3002,7 @@ impl Editor {
                 x = nx;
             }
         }
-        let hidden: Vec<Item> = groups[fit.shown..].iter().flatten().copied().collect();
-        if !hidden.is_empty() || !extra.is_empty() {
+        if fit.shown < groups.len() || always_more {
             x = Self::separator(ui, x, cy, th);
             let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
             let resp = ui
@@ -2940,9 +3014,15 @@ impl Editor {
             }
             icons.paint(ui.painter(), rect.center(), 20.0, "r_more", th.ink);
             egui::Popup::menu(&resp).app_menu().show(|ui| {
-                for item in hidden
+                let pinned = self.ribbon_draw_tools;
+                let unpinned = draw_tools()
+                    .filter(|(bit, _)| draw_hidden && pinned & *bit == 0)
+                    .map(|(_, cmd)| Item::Cmd(cmd));
+                for item in groups[fit.shown..]
                     .iter()
+                    .flatten()
                     .copied()
+                    .chain(unpinned)
                     .chain(extra.iter().map(|&c| Item::Cmd(c)))
                 {
                     let a = self.overflow_entry(ui, item, th);
@@ -3757,7 +3837,7 @@ mod tests {
         ];
         let all = 120.0 + 13.0 * CELL + SEP + 160.0 + SEP + 90.0;
         assert_eq!(
-            fit_groups(&groups, all + 1.0, 13),
+            fit_groups(&groups, all + 1.0, 13, false),
             RowFit {
                 compact_from: 3,
                 pens: 13,
@@ -3766,7 +3846,7 @@ mod tests {
         );
         // First the last group loses its label, the middle one keeps its own.
         assert_eq!(
-            fit_groups(&groups, all - 5.0, 13),
+            fit_groups(&groups, all - 5.0, 13, false),
             RowFit {
                 compact_from: 2,
                 pens: 13,
@@ -3774,7 +3854,7 @@ mod tests {
             }
         );
         assert_eq!(
-            fit_groups(&groups, all - 20.0, 13),
+            fit_groups(&groups, all - 20.0, 13, false),
             RowFit {
                 compact_from: 1,
                 pens: 13,
@@ -3785,6 +3865,7 @@ mod tests {
             &groups,
             120.0 + 6.0 * CELL + PEN_MORE + SEP + 80.0 + SEP + 80.0,
             13,
+            false,
         );
         assert_eq!((fit.compact_from, fit.pens, fit.shown), (0, 6, 3));
     }
@@ -3796,7 +3877,12 @@ mod tests {
             g(160.0, 80.0, false),
             g(90.0, 80.0, false),
         ];
-        let fit = fit_groups(&groups, 120.0 + 3.0 * CELL + PEN_MORE + SEP + BTN, 13);
+        let fit = fit_groups(
+            &groups,
+            120.0 + 3.0 * CELL + PEN_MORE + SEP + BTN,
+            13,
+            false,
+        );
         assert_eq!(
             fit,
             RowFit {
@@ -3806,7 +3892,12 @@ mod tests {
             }
         );
         // Without a pen group, all groups may move into the overflow.
-        let fit = fit_groups(&[g(200.0, 150.0, false), g(200.0, 150.0, false)], 60.0, 0);
+        let fit = fit_groups(
+            &[g(200.0, 150.0, false), g(200.0, 150.0, false)],
+            60.0,
+            0,
+            false,
+        );
         assert_eq!(fit.shown, 0);
     }
 

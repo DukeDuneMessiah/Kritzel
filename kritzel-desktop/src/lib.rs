@@ -1941,7 +1941,7 @@ impl eframe::App for App {
         }
         let navigation_was_modal = self.navigation.modal_open();
         let mut navigation_body;
-        let ui = if self.uses_notebook_navigation() {
+        let ui = if self.uses_notebook_navigation() && self.navigation.is_expanded() {
             navigation_body = self.notebook_navigation_ui(ui, &th);
             &mut navigation_body
         } else {
@@ -2031,6 +2031,7 @@ impl eframe::App for App {
             ed.hover_opacity = self.cfg.settings.hover_opacity;
             ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
+            ed.ribbon_draw_tools = self.cfg.settings.ribbon_draw_tools;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));

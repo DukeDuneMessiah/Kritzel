@@ -31,6 +31,14 @@ pub(super) struct Navigation {
 }
 
 impl Navigation {
+    pub(super) fn is_expanded(&self) -> bool {
+        !self.collapsed
+    }
+
+    pub(super) fn toggle(&mut self) {
+        self.collapsed = !self.collapsed;
+    }
+
     pub(super) fn modal_open(&self) -> bool {
         self.rename.is_some()
     }
@@ -426,44 +434,24 @@ fn region(ui: &mut Ui, rect: Rect, fill: Color32, id: &'static str) -> Ui {
 impl App {
     pub(super) fn notebook_navigation_ui(&mut self, ui: &mut Ui, th: &Theme) -> Ui {
         let full = ui.max_rect();
-        let compact = full.width() < 820.0;
-        // Keep generous touch targets on the tablet, even in the compact layout.
+        let compact = full.width() < 640.0;
+        // Keep 48 dp touch targets on the tablet.
         let row = if cfg!(target_os = "android") {
             48.0
         } else {
-            32.0
+            28.0
         };
         let mut body = full;
         let mut area = full;
-        if compact || self.navigation.collapsed {
-            let header = Rect::from_min_size(full.min, vec2(full.width(), row + 12.0));
-            let mut toggle = region(ui, header, th.head, "navigation_toggle");
-            if toggle
-                .add_sized(
-                    [toggle.available_width(), row],
-                    egui::Button::new(t(if self.navigation.collapsed {
-                        "Navigation anzeigen"
-                    } else {
-                        "Navigation ausblenden"
-                    })),
-                )
-                .clicked()
-            {
-                self.navigation.collapsed = !self.navigation.collapsed;
-            }
-            area.min.y = header.bottom();
-            body.min.y = header.bottom();
+        if compact {
+            area.max.y = area.top() + area.height() * 0.36;
+            body.min.y = area.bottom();
+        } else {
+            area.max.x = area.left() + (full.width() * 0.34).min(340.0);
+            body.min.x = area.right();
         }
-        let expanded = !self.navigation.collapsed;
         let mut action = None;
-        if expanded {
-            if compact {
-                area.max.y = area.top() + area.height() * 0.43;
-                body.min.y = area.bottom();
-            } else {
-                area.max.x = area.left() + (full.width() * 0.42).min(400.0);
-                body.min.x = area.right();
-            }
+        {
             let division = area.left() + area.width() * 0.53;
             let sections = Rect::from_min_max(area.min, pos2(division, area.bottom()));
             let pages = Rect::from_min_max(pos2(division, area.top()), area.max);
@@ -473,32 +461,17 @@ impl App {
                 .expect("navigation is only shown in the editor");
             self.navigation.sync(&self.lib, &ed.file.meta.folder);
             let mut section_ui = region(ui, sections, th.surface, "navigation_sections");
-            section_ui.horizontal(|ui| {
-                let width = if compact {
-                    ui.available_width()
-                } else {
-                    ui.available_width() - row - ui.spacing().item_spacing.x
-                };
-                let menu = ui.add_sized(
-                    [width.max(1.0), row],
-                    egui::Button::new(t("Abschnitte")).truncate(),
-                );
-                egui::Popup::menu(&menu).app_menu().show(|ui| {
-                    if menu_item(ui, row, "Bibliothek öffnen") {
-                        action = Some(SectionAction::Library);
-                        ui.close();
-                    }
-                    if let Some(chosen) = group_menu(ui, &ed.file.meta.folder, row) {
-                        action = Some(chosen);
-                    }
-                });
-                if !compact
-                    && ui
-                        .add_sized([row, row], egui::Button::new("‹"))
-                        .on_hover_text(t("Navigation ausblenden"))
-                        .clicked()
-                {
-                    self.navigation.collapsed = true;
+            let menu = section_ui.add_sized(
+                [section_ui.available_width(), row],
+                egui::Button::new(t("Abschnitte")).truncate(),
+            );
+            egui::Popup::menu(&menu).app_menu().show(|ui| {
+                if menu_item(ui, row, "Bibliothek öffnen") {
+                    action = Some(SectionAction::Library);
+                    ui.close();
+                }
+                if let Some(chosen) = group_menu(ui, &ed.file.meta.folder, row) {
+                    action = Some(chosen);
                 }
             });
             if let Some(chosen) =
@@ -516,7 +489,7 @@ impl App {
             }
         }
         if let Some(ed) = &mut self.editor {
-            ed.navigation_pages = expanded;
+            ed.navigation_pages = true;
         }
         match action {
             Some(SectionAction::Open(path)) => self.open(&path),

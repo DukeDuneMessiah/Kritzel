@@ -153,6 +153,7 @@ mod task_picker;
 mod zoom;
 pub(crate) use math::math_demo;
 pub use ribbon::Ribbon;
+pub(crate) use ribbon::draw_toolbar_settings;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
 #[path = "editor_print_frames.rs"]
@@ -425,6 +426,7 @@ pub struct Editor {
     pub hold_animation: bool,
     /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
     pub show_icon_labels: bool,
+    pub ribbon_draw_tools: u16,
     pub triple_tip: bool,
     pub tap_action: String,
     /// Clip mode stays on until it is triggered again (setting `clipStays`).
@@ -1048,6 +1050,7 @@ impl Editor {
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
+            ribbon_draw_tools: kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS,
             triple_tip: true,
             tap_action: "ERASER".into(),
             clip_stays: true,

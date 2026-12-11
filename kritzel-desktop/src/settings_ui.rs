@@ -1341,6 +1341,11 @@ fn render_section(
                     );
                 }
                 if s.one_note_layout {
+                    c.stacked(
+                        "Werkzeuge im Zeichnen-Ribbon",
+                        Some("Wähle die Werkzeuge für die Leiste. Die übrigen findest du unter «Weitere Befehle» (⋯)."),
+                        |ui| crate::editor::draw_toolbar_settings(ui, &mut s.ribbon_draw_tools),
+                    );
                     c.switch(
                         &mut s.show_icon_labels,
                         "Beschriftungen unter Symbolen",
