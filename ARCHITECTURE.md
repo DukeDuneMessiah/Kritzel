@@ -42,10 +42,11 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
   preserved. Encrypted PDFs are not written. **Take over as notebook** imports the PDF as a standalone notebook into the
   Kritzel subfolder, and the menu of a directly opened PDF saves it together with the notes as a notebook. In the browser,
   which has no file paths, import is the way. **Importing** a PDF as a notebook (`assets::pdf_notebook`) turns handwriting
-  stored as `/Ink` annotations (editable Goodnotes export, Acrobat, PDFium) into editable strokes and drops exactly those
-  annotations from the background PDF in an appended update (`pdf_ink`), so nothing is drawn twice. Sticky notes and
-  highlights with a note become comments the same way (`pdf_notes`), which also writes comments back out as PDF notes
-  on export and when saving into an opened PDF. A single page far
+  stored as `/Ink` annotations (editable Goodnotes export, Acrobat, PDFium, Firefox, Edge) into editable strokes and drops
+  exactly those annotations from the background PDF in an appended update (`pdf_ink`), so nothing is drawn twice;
+  highlighters are recognized by transparency, by `/IT /InkHighlight` or by multiply blending. Sticky notes and
+  highlights with a note become comments and free text boxes (`/FreeText`) editable text boxes the same way
+  (`pdf_notes`), which also writes comments back out as PDF notes on export and when saving into an opened PDF. A single page far
   larger than A3 without a paper format (Goodnotes "Infinite Space") becomes an endless notebook instead. Opening a PDF directly
   leaves its annotations untouched.
 - **Other apps' formats** (`kritzel_core::interchange`, [docs/FORMATS.md](docs/FORMATS.md)): every foreign format is

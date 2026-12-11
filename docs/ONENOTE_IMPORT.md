@@ -5,11 +5,13 @@ in Kritzel. The goal is that the notebook looks like the page in OneNote.
 
 ## Usage
 
-Library "Neu" › **OneNote importieren …** (import OneNote; classic and tablet menu), in the OneNote view in the header bar menu.
-The dialog (`kritzel-desktop/src/onenote_import.rs`) guides through two steps:
+Library "Neu" › "Andere Dateitypen importieren" › **OneNote importieren** (import OneNote; classic and tablet menu), in the
+OneNote view in the header bar menu. The dialog (`kritzel-desktop/src/onenote_import.rs`) is shared with "Goodnotes importieren"
+and "PDF-Ordner importieren" (`Kind`: the file type, texts and converter differ, the steps are the same, see
+[FORMATS.md](FORMATS.md)). It guides through two steps:
 
-1. **What to import?** "Abschnitte wählen …" (choose sections; `.one`, also `Notizbuch öffnen.onetoc2` = whole folder) or "Ganzen
-   Ordner wählen …" (choose whole folder). Files and folders can also be dragged into the library or the open dialog. The list
+1. **What to import?** "Abschnitte wählen" (choose sections; `.one`, also `Notizbuch öffnen.onetoc2` = whole folder) or "Ganzen
+   Ordner wählen" (choose whole folder). Files and folders can also be dragged into the library or the open dialog. The list
    shows, per folder, all sections including section groups (subfolders) with size and check mark. The OneNote recycle bin
    (`OneNote_RecycleBin`) is deselected and only appears with its own check mark.
 2. **Where to?** First the **subject** (all linked subjects and the previous Kritzel folder, not just the open one), then the

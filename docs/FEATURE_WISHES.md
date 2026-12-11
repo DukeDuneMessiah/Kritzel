@@ -231,7 +231,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     and export as `.xopp` (background PDF as `<file>.xopp.bg.pdf`).
   - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages, and for everything the format
     cannot hold the user chooses "Umwandeln" (convert) or "Weglassen" (leave out).
-  - Import menus and the file picker's detection come from the registry; the Goodnotes PDF import is one of its entries.
+  - Import menus and the file picker's detection come from the registry (planned formats are listed greyed out).
   - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
   - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
@@ -244,7 +244,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     template colors.
   - **PDF import, 2026-12-11**: free text boxes (`/FreeText`, Goodnotes text boxes in an editable export) become
     editable Kritzel text boxes (size from the appearance as drawn, box width, color) and leave the background
-    (`pdf_notes`). "PDF-Ordner importieren …" (PC) takes whole folder trees of PDFs into the same dialog as OneNote and
+    (`pdf_notes`). "PDF-Ordner importieren" (PC) takes whole folder trees of PDFs into the same dialog as OneNote and
     Goodnotes; subfolders become Kritzel folders. Highlighters keep Kritzel's marker look (decided).
   - **Library menus, 2026-12-11**: "Notizbuch mit Papierseiten" opens the template dialog (it replaces "Notizbuch
     mit Vorlage"); no "…" in the Neu and import menus; "Goodnotes-PDF importieren" removed (it was "PDF öffnen");
@@ -254,13 +254,15 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     strokes covering the text); Edge's typewriter text boxes keep size and color. Xournal++: the fill note only for
     strokes that enclose an area (highlighters carry `fill` by default). Xournal++'s own PDF export is flattened
     (no annotations): import the `.xopp` to keep it editable.
-  - Next: Rnote and Saber import, `.note` (Supernote, Notability) once sample files are available.
+  - Next: the open items in `docs/FORMATS.md` ("Open items": Goodnotes comments and connectors, picker for a missing
+    Xournal++ background PDF, Xournal++ fills), then Rnote and Saber import, `.note` (Supernote, Notability) and SVG
+    import once sample files are available.
 
 ## User wishes of 2026-11-23
 
 - **Goodnotes import** (F15): editable Goodnotes PDF exports keep their handwriting as editable strokes (core `pdf_ink`:
   `/Ink` annotations become strokes and leave the background PDF; also Acrobat/PDFium exports). Entry "Goodnotes
-  importieren …"; reading `.goodnotes` files directly (zip with protobuf, LZ4-compressed points) is the next step.
+  importieren …"; reading `.goodnotes` files directly (zip with protobuf, LZ4-compressed points) is the next step. (Done 2026-12-11, see above.)
 - **Goodnotes "Infinite Space" becomes an endless notebook**: Goodnotes exports it as one page cropped to the written
   area (e.g. 3052 × 2597 pt). A single page clearly larger than A3 that matches no paper format
   (`assets::is_canvas_export`) is imported as an endless canvas with the page as a locked background image (4096 px, so
