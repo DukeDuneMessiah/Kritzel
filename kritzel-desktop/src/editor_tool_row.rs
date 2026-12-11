@@ -237,6 +237,7 @@ impl Editor {
         }) else {
             self.tool_row_rect = None;
             self.row_menu = None;
+            self.row_menu_rect = None;
             return;
         };
         let modern = self.row_modern;
@@ -813,6 +814,9 @@ impl Editor {
     /// The open menu of the row, below its button.
     fn row_menus(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons, row: Row) {
         let Some(menu) = self.row_menu else {
+            // A menu closed by its own button or a tool change: its area must not keep blocking the pen
+            // (user report 2026-12-11: an invisible spot below the row where no stroke could start).
+            self.row_menu_rect = None;
             return;
         };
         let modern = self.row_modern;
@@ -2314,6 +2318,41 @@ mod tests {
         ed.open_text(100.0, 100.0);
         frame_with(&mut ed, &ctx, vec![], vec![]);
         assert!(ed.tool_row_rect.is_none());
+    }
+
+    /// User report 2026-12-11: an invisible area below the row where the pen could not start (white hover dot), the
+    /// size of a closed menu. A menu closed by its own button (or a tool change) must not keep blocking the pen.
+    #[test]
+    fn a_closed_row_menu_no_longer_blocks_the_pen() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.goodnotes = true;
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let row = ed.tool_row_rect.expect("row shown with a pen");
+        ed.row_menu = Some(RowMenu::Slot);
+        ed.row_menu_anchor = row.center_bottom();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let menu = ed.row_menu_rect.expect("open menu blocks the pen");
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.float_rects.contains(&menu));
+        // Closed like a second click on its button does (no press outside, no Esc).
+        ed.row_menu = None;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.row_menu_rect.is_none());
+        assert!(
+            !ed.float_rects.iter().any(|r| r.contains(menu.center())),
+            "nothing invisible is left where the menu was"
+        );
+        // Same when the row hides while a menu is open (settings, study bar, …).
+        ed.row_menu = Some(RowMenu::Slot);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.row_menu_rect.is_some());
+        ed.input_blocked = true;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.input_blocked = false;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.row_menu_rect.is_none());
     }
 
     #[test]
