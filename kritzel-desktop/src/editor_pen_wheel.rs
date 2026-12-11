@@ -189,7 +189,12 @@ impl Editor {
         let elapsed = now - arm.since;
         if elapsed < delay {
             // Redraw at a low rate for the progress ring only once it is visible.
-            let ring_from = delay - RING_LEAD_MS / 1000.0;
+            // Without the hold animation only the opening itself needs a wake-up.
+            let ring_from = if self.hold_animation {
+                delay - RING_LEAD_MS / 1000.0
+            } else {
+                delay
+            };
             let wait = if elapsed >= ring_from {
                 (delay - elapsed).min(0.05)
             } else {
@@ -292,7 +297,9 @@ impl Editor {
     /// Progress ring while waiting, the wheel once it is open. Drawn on a foreground layer, not into the canvas.
     pub(super) fn paint_pen_wheel(&mut self, ui: &Ui) {
         let accent = Color32::from_rgb(66, 133, 244);
-        if let Some(arm) = &self.pointer.wheel_arm {
+        if let Some(arm) = &self.pointer.wheel_arm
+            && self.hold_animation
+        {
             let now = ui.input(|i| i.time);
             let delay = self.pen_wheel_delay_ms() as f64 / 1000.0;
             let elapsed = now - arm.since;

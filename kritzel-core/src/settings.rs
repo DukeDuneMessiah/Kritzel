@@ -119,6 +119,10 @@ pub struct Settings {
     /// Hovering pen: opacity of the hover dot and tool icon in percent (15–100, default 100).
     #[serde(rename = "hoverOpacity")]
     pub hover_opacity: u8,
+    /// Progress ring at the pen tip while holding (shape recognition, pen wheel). Off: holding works the same,
+    /// only the ring is not drawn (user wish 2026-12-11).
+    #[serde(rename = "holdAnimation")]
+    pub hold_animation: bool,
     /// Show compact text labels under ribbon/toolbar icons to help learn what each icon does (GitHub #2(11)).
     #[serde(rename = "showIconLabels")]
     pub show_icon_labels: bool,
@@ -508,6 +512,7 @@ impl Default for Settings {
             hover_marker: true,
             hover_dot: true,
             hover_opacity: 100,
+            hold_animation: true,
             show_icon_labels: false,
             ink_style: "subtle".into(),
             ink_end_dot: true,

@@ -2005,6 +2005,7 @@ impl eframe::App for App {
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;
             ed.hover_opacity = self.cfg.settings.hover_opacity;
+            ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,

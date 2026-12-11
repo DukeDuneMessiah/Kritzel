@@ -215,6 +215,8 @@ pub(crate) fn header_tool_icon(key: &str) -> &'static str {
 const PALETTE: [u32; 9] = kritzel_core::palette::STANDARD;
 /// Margin above a page fitted to the width (as in the app); none in the full view.
 const PAGE_TOP_MARGIN: f32 = 16.0;
+/// egui memory key of the desktop stylus hover position (`PenInput::hover_pos`), set once per frame.
+const STYLUS_HOVER_ID: &str = "kritzel_stylus_hover";
 /// Page bar: hold still this long, then the finger or mouse drags the page (like an Android long press).
 const STRIP_HOLD_S: f64 = 0.4;
 /// Reorder a favorite: hold still this long, then drag; before that, dragging scrolls the list.
@@ -419,6 +421,8 @@ pub struct Editor {
     pub hover_dot: bool,
     /// Opacity of the hovering pen indicator in percent (15–100, setting `hoverOpacity`).
     pub hover_opacity: u8,
+    /// Progress ring at the pen tip while holding (setting `holdAnimation`).
+    pub hold_animation: bool,
     /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
     pub show_icon_labels: bool,
     pub triple_tip: bool,
@@ -763,6 +767,11 @@ pub struct Editor {
     export_confirmed: bool,
     /// Hovering pen (screen point) while it is over the screen (Android); pasted content lands here.
     pen_hover: Option<Pos2>,
+    /// Where the hover marker (ring and tool icon) is drawn this frame: `pen_hover` on Android, the hovering
+    /// stylus on the desktop. Kept apart from `pen_hover` so desktop hover changes neither palm rejection nor pasting.
+    hover_tip: Option<Pos2>,
+    /// The hover ring under the pen tip was drawn this frame; the stylus cursor dot then stays away.
+    hover_ring_shown: bool,
     pub finger_undo: bool,
     pub finger_clipboard: bool,
     finger_track: Option<FingerTrack>,
@@ -1036,6 +1045,7 @@ impl Editor {
             hover_marker: true,
             hover_dot: true,
             hover_opacity: 100,
+            hold_animation: true,
             show_icon_labels: false,
             triple_tip: true,
             tap_action: "ERASER".into(),
@@ -1249,6 +1259,8 @@ impl Editor {
             frame_edit: None,
             export_confirmed: false,
             pen_hover: None,
+            hover_tip: None,
+            hover_ring_shown: false,
             finger_undo: true,
             finger_clipboard: false,
             finger_track: None,
@@ -1431,6 +1443,19 @@ impl Editor {
                 }))
                 && !self.float_rects.iter().any(|r| r.contains(pos));
         if over_canvas && (tip_eraser || self.shortcut_eraser || self.tool == Tool::Eraser) {
+            return None;
+        }
+        // Over the sheet the dot belongs to the "ink dot under the pen" setting (`hoverDot`): switched off it is
+        // not drawn, and where the hover ring already marks the tip a second dot would only cover it.
+        if over_canvas
+            && (!self.hover_dot
+                || self.hover_ring_shown
+                || self
+                    .split
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.hover_ring_shown))
+        {
             return None;
         }
         Some(if over_canvas {
@@ -1728,6 +1753,10 @@ impl Editor {
         pen: &PenFrame,
         peninput: &PenInput,
     ) -> Option<EdAction> {
+        // Desktop stylus hover for the hover marker of every pane (split view included); Android uses `pen_hover`.
+        let stylus_hover = peninput.hover_pos();
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique(STYLUS_HOVER_ID), stylus_hover));
         let act = self.editor_ui(ui, th, icons, pen, peninput.eraser || self.shortcut_eraser);
         self.route_export(act)
     }
@@ -3585,7 +3614,7 @@ impl Editor {
     }
 
     /// Hovering pen (user request, 2026-11-11): small, semi-transparent icon of the tool next to the
-    /// pen tip, only while the pen hovers (on the tablet; on the PC the mouse pointer shows the position).
+    /// pen tip, only while the pen hovers (tablet and PC stylus; a mouse keeps its own pointer).
     pub(super) fn paint_hover_marker(
         &mut self,
         ui: &Ui,
@@ -3593,8 +3622,9 @@ impl Editor {
         _th: &Theme,
         pen_eraser: bool,
     ) {
+        self.hover_ring_shown = false;
         let Some(pos) = self
-            .pen_hover
+            .hover_tip
             .filter(|_| self.hover_marker || self.hover_dot)
         else {
             return;
@@ -3660,6 +3690,7 @@ impl Editor {
                 Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
             );
             painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
+            self.hover_ring_shown = true;
         }
         if !self.hover_marker {
             return;
@@ -5231,6 +5262,14 @@ impl Editor {
                         && !self.float_rects.iter().any(|r| r.contains(*pos))
                 })
                 .map(|(pos, _)| pos)
+        });
+        self.hover_tip = self.pen_hover.or_else(|| {
+            ui.ctx()
+                .data(|d| d.get_temp::<Option<Pos2>>(egui::Id::unique(STYLUS_HOVER_ID)))
+                .flatten()
+                .filter(|pos| {
+                    rect.contains(*pos) && !self.float_rects.iter().any(|r| r.contains(*pos))
+                })
         });
         let stylus_active = Self::stylus_touch_active(ui, pen);
         if self.pen_hover.is_some() || stylus_active {

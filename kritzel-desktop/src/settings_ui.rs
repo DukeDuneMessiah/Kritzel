@@ -1766,6 +1766,13 @@ fn render_section(
                         "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
                     ),
                 );
+                c.switch(
+                    &mut s.hold_animation,
+                    "Halte-Animation anzeigen",
+                    Some(
+                        "Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.",
+                    ),
+                );
                 if s.hover_marker || s.hover_dot {
                     let mut pct = s.hover_opacity.clamp(15, 100);
                     c.row(

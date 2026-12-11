@@ -807,6 +807,7 @@ impl Split {
             ed.hover_marker = primary.hover_marker;
             ed.hover_dot = primary.hover_dot;
             ed.hover_opacity = primary.hover_opacity;
+            ed.hold_animation = primary.hold_animation;
             ed.text_font = primary.text_font;
             ed.triple_tip = primary.triple_tip;
             ed.tap_action.clone_from(&primary.tap_action);
