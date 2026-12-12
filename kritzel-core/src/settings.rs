@@ -135,12 +135,20 @@ pub struct Settings {
     pub side_button_eraser: bool,
     /// Hovering pen: small, semi-transparent symbol of the tool (pen, eraser, lasso) next to the
     /// pen tip (extra field of the shared UI; the legacy Android app keeps it as an unknown field).
-    #[serde(rename = "hoverMarker")]
+    /// Stored as `hoverToolIcon` since 2026-12-12: on the PC it is off by default (user wish: only the dot while
+    /// hovering, as before the icon came to the PC stylus); the old key `hoverMarker` defaulted to on everywhere and
+    /// is no longer read, so existing PC installations start without the icon again. The tablet keeps it on.
+    #[serde(rename = "hoverToolIcon")]
     pub hover_marker: bool,
     /// Hovering pen: the small ring (ink dot) under the pen tip where the stroke will begin (user wish 2026-12-01:
     /// can be turned off).
     #[serde(rename = "hoverDot")]
     pub hover_dot: bool,
+    /// Hovering pen: look of the marker under the tip (user wish 2026-12-10, "custom hover pointer styles"):
+    /// `ring` (ring in stroke width with a center dot, the default), `dot` (only a small dot) or `cross`
+    /// (thin crosshair). Unknown values count as `ring`.
+    #[serde(rename = "hoverStyle")]
+    pub hover_style: String,
     /// Hovering pen: opacity of the hover dot and tool icon in percent (15–100, default 100).
     #[serde(rename = "hoverOpacity")]
     pub hover_opacity: u8,
@@ -564,8 +572,9 @@ impl Default for Settings {
             math_mode: false,
             schematic_mode: false,
             side_button_eraser: true,
-            hover_marker: true,
+            hover_marker: cfg!(target_os = "android"),
             hover_dot: true,
+            hover_style: "ring".into(),
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,

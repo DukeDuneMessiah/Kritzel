@@ -576,7 +576,8 @@ Tracked for future work (from GitHub #2):
 - **Flood-fill / paint bucket tool** for closed ink shapes and diagrams.
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
-- **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity).
+- **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity). **Done 2026-12-12:**
+  "Form des Tintenpunkts" (`hoverStyle`: ring, dot, crosshair) under Schreiben › Schwebender Stift.
 
 ## 2026-12-11: Second round of feedback (GitHub #2)
 
@@ -639,7 +640,9 @@ line recognition without changing how short formula strokes are handled.
 - Consider optional presentation frames on endless canvases. Straightening handwriting exists ("Handschrift
   ausrichten" in the selection bar). **Done 2026-12-12:** a held angle with two long legs becomes an angle, close to
   90° a right angle (not in math mode, where it is the sign ∠).
-- Make the continuous page view easier to discover when adding paper pages ("Blättern oder Scrollen").
+- Make the continuous page view easier to discover when adding paper pages ("Blättern oder Scrollen"). **Done
+  2026-12-12:** for eight seconds after "Neue Seite" in the flip view a pill "Seiten untereinander scrollen" above it
+  switches to scrolling.
 - **Done 2026-12-12:** all settings export to a `.kritzel-settings` file and import back ("Ablage und Sicherung" ›
   "Einstellungen übertragen"), without open tabs, folders and accounts. Undo goes on across page switches (the history
   was cleared on every switch, in the continuous view while scrolling), at most 1000 steps.
@@ -704,3 +707,16 @@ Checked on the tablet reports again; four reported problems were still open in v
   too.
 - **Bar at the chosen tape** (tape tool): Duplizieren, Kopieren, Ausschneiden, Löschen, in the look of the selection
   bar. Copy, cut and paste (also Ctrl+C/X/V) work on the chosen tape and keep the tape tool.
+
+## 2026-12-12: Hovering pen and Nextcloud files on demand on Linux
+
+- **Only the dot while hovering:** since the tool icon came to the PC stylus (2026-12-11) a pen icon hovered next to
+  the ink dot. On the PC the icon is off by default again (stored as `hoverToolIcon`; the old `hoverMarker` is no longer
+  read, so existing installations lose it once); "Werkzeugsymbol an der Stiftspitze" turns it back on. The tablet keeps it.
+- **Nextcloud client as Flatpak** was not detected: its settings live in
+  `~/.var/app/com.nextcloud.desktopclient.nextcloud/config/Nextcloud/`. Kritzel now looks there too.
+- **Files on demand in the `xattr` mode** of the Linux client (real file name, attribute `user.nextcloud.hydrate_exec`)
+  are recognized as "Nur in der Nextcloud" instead of being opened as an empty notebook; tapping asks the client to
+  download them. `suffix` placeholders are now requested by both names (with and without `.nextcloud`).
+- **Nextcloud storage locations:** `.geloescht/` keeps deleted files for 30 days, then removes them at the end of a sync.
+- Not checked yet with a running client in `xattr` mode (this machine syncs with files on demand off).

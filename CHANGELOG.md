@@ -9,11 +9,15 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 
 - **Angles from holding:** draw two straight legs and hold; a corner close to 90° becomes an exact right angle. In
   Math mode an angle stays handwriting (∠).
+- **Shape of the ink dot** while the pen hovers: ring (shows the stroke width), dot only or crosshair.
 - **Settings to a file and back** under Storage and backup › Transfer settings, for example before reinstalling.
   Open tabs, folders and accounts stay as they are on each device.
 
 ### Improved
 
+- After adding a page in the flip view, a button above "New page" switches to scrolling the pages one below the other
+  for a few seconds.
+- Nextcloud storage locations remove files that were deleted in Nextcloud for good after 30 days.
 - **Undo goes on across pages.** Switching pages (or scrolling past one in the continuous view) no longer clears the
   history; undo shows the page it changes. Page operations and ink are undone in the order they happened.
 
@@ -27,6 +31,10 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - PDF alongside: with "move up and down only" the page keeps fitting when the window gets wider or narrower.
 - Tablet: no tooltips over the tools at all.
 - Missing English texts (custom color label and three more).
+- Hovering pen on the PC: only the ink dot again, without the tool icon next to it (it can be switched back on under
+  Settings › Writing › Hovering pen).
+- Nextcloud: the Flatpak desktop client on Linux is detected, and files on demand of its `xattr` mode show as "only in
+  Nextcloud" and download when opened.
 
 ## v0.4.3
 

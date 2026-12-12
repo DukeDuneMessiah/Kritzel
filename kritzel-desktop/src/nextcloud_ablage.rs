@@ -21,6 +21,8 @@ use std::time::Duration;
 const ROOT_KEY: &str = ".";
 /// Files stored here that were deleted in Nextcloud (instead of deleting them right away).
 const DELETED_DIR: &str = ".geloescht";
+/// Files in `.geloescht/` are removed for good after this many days (counted from when the sync put them there).
+const DELETED_KEEP_DAYS: u64 = 30;
 
 fn base_dir() -> Option<PathBuf> {
     crate::config_path().and_then(|p| p.parent().map(|d| d.join("nextcloud-ablagen")))
@@ -528,6 +530,11 @@ pub fn sync(
                     }
                     let _ = std::fs::remove_file(&target);
                     std::fs::rename(&local, &target).map_err(|e| e.to_string())?;
+                    // The file keeps its old modification time; stamp the moment of deletion so that the clean-up
+                    // counts the 30 days from here.
+                    if let Ok(file) = std::fs::File::options().write(true).open(&target) {
+                        let _ = file.set_modified(std::time::SystemTime::now());
+                    }
                     known.entries.remove(&rel);
                     report.deleted_local += 1;
                 }
@@ -574,6 +581,7 @@ pub fn sync(
         known.entries.remove(ROOT_KEY);
     }
     save_snapshot(&location.id, &known);
+    purge_deleted(&root.join(DELETED_DIR), DELETED_KEEP_DAYS);
     (hooks.progress)(total, total, "");
     debug_log(&format!(
         "Nextcloud-Ablage {}: {} Schritte, {} Fehler",
@@ -582,6 +590,50 @@ pub fn sync(
         report.failed.len()
     ));
     Ok(report)
+}
+
+/// Removes what has been in `.geloescht/` for longer than `days` (by modification time, which the sync sets when it
+/// moves a file there), then empty folders. Runs in the sync thread, never in a frame.
+fn purge_deleted(dir: &Path, days: u64) {
+    let Some(limit) =
+        std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(days * 24 * 3600))
+    else {
+        return;
+    };
+    fn walk(dir: &Path, limit: std::time::SystemTime) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                walk(&path, limit);
+                let _ = std::fs::remove_dir(&path);
+            } else if meta.modified().is_ok_and(|m| m < limit) && moved_before(&meta, limit) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    walk(dir, limit);
+}
+
+/// Unix: moving a file into `.geloescht/` sets its status change time, even where stamping the modification time
+/// failed (a read-only file). Such a file only goes once that move is old enough as well.
+#[cfg(unix)]
+fn moved_before(meta: &std::fs::Metadata, limit: std::time::SystemTime) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let limit = limit
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    meta.ctime() < limit
+}
+
+#[cfg(not(unix))]
+fn moved_before(_meta: &std::fs::Metadata, _limit: std::time::SystemTime) -> bool {
+    true
 }
 
 /// Remove the bookmarks of an unlinked storage location (the local copy stays).
@@ -740,6 +792,33 @@ mod tests {
         );
         assert_eq!(files["00_Kritzel/a.kritzel"].size, 3);
         assert!(files["00_Kritzel"].folder);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleted_files_go_after_the_keep_time_and_recent_ones_stay() {
+        let dir = std::env::temp_dir().join(format!("kritzel-ablage-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let old = dir.join("sub/alt.kritzel");
+        let new = dir.join("neu.kritzel");
+        std::fs::write(&old, b"o").unwrap();
+        std::fs::write(&new, b"n").unwrap();
+        let long_ago =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        std::fs::create_dir_all(dir.join("leer")).unwrap();
+        purge_deleted(&dir, 30);
+        // On Unix the move into `.geloescht/` (here: the creation) is recent, so even an old modification time does
+        // not let the file go yet; elsewhere the stamped modification time alone decides.
+        assert_eq!(old.exists(), cfg!(unix));
+        assert!(!dir.join("leer").exists(), "empty folders go");
+        assert!(new.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

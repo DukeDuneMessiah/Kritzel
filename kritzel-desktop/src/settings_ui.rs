@@ -2159,6 +2159,18 @@ fn render_section(
                         opacity,
                     );
                 });
+                if s.hover_dot {
+                    c.choice(
+                        &mut s.hover_style,
+                        &[
+                            ("ring".to_string(), "Ring"),
+                            ("dot".to_string(), "Punkt"),
+                            ("cross".to_string(), "Fadenkreuz"),
+                        ],
+                        "Form des Tintenpunkts",
+                        Some("Ring: zeigt auch die Strichbreite. Punkt: nur ein kleiner Punkt an der Spitze. Fadenkreuz: dünne Linien zum genauen Zielen."),
+                    );
+                }
                 if s.hover_marker || s.hover_dot {
                     let mut pct = s.hover_opacity.clamp(15, 100);
                     c.row(
