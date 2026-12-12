@@ -2540,10 +2540,10 @@ als Seiten pro Druckrahmen bzw. um den Inhalt	as one page per print frame, or ar
 umgewandelt	converted
 weggelassen	left out
 nicht möglich, weggelassen	not possible, left out
-Umwandeln ({})	Convert ({})
+Wird umgewandelt: {}	Converted: {}
 Weglassen	Leave out
 Format	Format
-Was das Format nicht kennt	What the format cannot hold
+Standard aus: Das Bild zeigt, was unter dem Klebeband steht.	Off by default: the image shows what is under the tape.
 Exportieren als …	Export as …
 Exportieren als	Export as
 Das Heft im Format einer anderen App speichern. Was das Format nicht kennt, wird umgewandelt oder weggelassen.	Save the notebook in another app's format. What the format cannot hold is converted or left out.

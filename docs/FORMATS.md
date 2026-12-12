@@ -51,8 +51,9 @@ The import menus list Rnote, Saber, Supernote, Notability and reMarkable greyed 
      the tablet return `None`, so report what is missing instead of failing.
 4. **Implement `Exporter`** if the format can be written:
    - `support(content)` says for each `Content` kind whether the format keeps it (`Native`), can convert it
-     (`Convert("als …")`) or cannot hold it (`Unsupported`). The export dialog shows the non-native kinds and the user
-     chooses "Umwandeln" (convert) or "Weglassen" (leave out).
+     (`Convert("als …")`) or cannot hold it (`Unsupported`); `Content::Handwriting` is always `Native`. The export
+     dialog lists every kind on the chosen pages with a switch (off = `Handling::Drop`, also for native kinds), shows
+     what a kind is converted into, and marks what the format cannot hold.
    - Several files (one per page, companions) go into `Exported::files`; `ExportedFile::name_for` names them after
      the file the user chose (`-2` before the extension for pages, `.bg.pdf` appended for companions).
    - `export` calls `flatten::flatten`, which applies those choices once for all formats (shapes → strokes, charts →

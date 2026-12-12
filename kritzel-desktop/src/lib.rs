@@ -382,15 +382,9 @@ struct App {
     /// Open export dialog (pages, format, contents).
     export_dialog: Option<export_dialog::ExportDialog>,
     /// "Exportieren als …" (export as, `export_as_dialog`): the open dialog, the choices made in this session (format,
-    /// what to do with content the format cannot hold), the pending save location and the job writing the files.
+    /// contents, PNG options), the pending save location and the job writing the files.
     export_as: Option<export_as_dialog::ExportAsDialog>,
-    export_as_choice: (
-        Option<&'static str>,
-        std::collections::BTreeMap<
-            kritzel_core::interchange::Content,
-            kritzel_core::interchange::Handling,
-        >,
-    ),
+    export_as_choice: export_as_dialog::Remembered,
     #[cfg(not(target_arch = "wasm32"))]
     export_as_target: Option<(
         std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
@@ -2532,12 +2526,11 @@ impl eframe::App for App {
                     }
                 }
                 Some(EdAction::ExportAs) if self.export_as.is_none() => {
-                    let (format, handling) = &self.export_as_choice;
                     self.export_as = export_as_dialog::ExportAsDialog::new(
                         &ed.file,
                         ed.current_page_index(),
-                        handling.clone(),
-                        *format,
+                        &self.export_as_choice,
+                        &self.cfg.settings.pdf_export,
                     );
                     if self.export_as.is_none() {
                         msg = Some("Kein Exportformat verfügbar.".into());
@@ -2657,8 +2650,7 @@ impl eframe::App for App {
             match outcome {
                 Some(export_as_dialog::Outcome::Export(mut request)) => {
                     self.export_as = None;
-                    self.export_as_choice =
-                        (Some(request.format), request.options.handling.clone());
+                    self.export_as_choice = request.remembered();
                     request.options.glyphs = Some(kritzel_core::diagram::Glyphs::from_json(
                         &self.cfg.settings.glyph_json,
                     ));
@@ -2731,11 +2723,7 @@ impl eframe::App for App {
                     if path.extension().is_none() {
                         path.set_extension("png");
                     }
-                    let options = kritzel_core::pdf_export::ExportOptions {
-                        vector: false,
-                        dpi: request.dpi,
-                        ..self.cfg.settings.pdf_export.clone()
-                    };
+                    let options = request.png.clone();
                     let pages: Vec<usize> = if request.options.pages.is_empty() {
                         (0..ed.file.meta.pages.len()).collect()
                     } else {

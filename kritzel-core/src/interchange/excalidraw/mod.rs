@@ -82,9 +82,11 @@ impl Exporter for Excalidraw {
 
     fn support(&self, content: Content) -> Support {
         match content {
-            Content::Texts | Content::Images | Content::Shapes | Content::EndlessPages => {
-                Support::Native
-            }
+            Content::Handwriting
+            | Content::Texts
+            | Content::Images
+            | Content::Shapes
+            | Content::EndlessPages => Support::Native,
             Content::TextFormatting => {
                 Support::Convert("als einfacher Text mit Schrift und Ausrichtung")
             }

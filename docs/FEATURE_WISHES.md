@@ -229,8 +229,9 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   per format, `NotebookBuilder` for importers, `flatten` for exporters), described in `docs/FORMATS.md`.
   - **Xournal++** `.xopp`/`.xoj`: import (PDF background beside the file, pressure widths, highlighter, text, images)
     and export as `.xopp` (background PDF as `<file>.xopp.bg.pdf`).
-  - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages, and for everything the format
-    cannot hold the user chooses "Umwandeln" (convert) or "Weglassen" (leave out).
+  - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages (all, current, odd, even, range
+    as in the PDF export), and a switch per kind of content on those pages (what stays, what is converted into what,
+    what the format cannot hold).
   - Import menus and the file picker's detection come from the registry (planned formats are listed greyed out).
   - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).

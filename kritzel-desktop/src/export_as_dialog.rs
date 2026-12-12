@@ -1,16 +1,18 @@
 //! Dialog "Exportieren als …" (export as): writes the notebook in another app's format. The formats come from the
-//! core registry (`kritzel_core::interchange::exporters`), so a new exporter appears here without a change. For every
-//! kind of content on the chosen pages that the format cannot hold natively, the user decides whether it is converted
-//! (as the format says, e.g. shapes as strokes) or left out. The conversions live in the core
-//! (`interchange::flatten`); here only the choices are made. The location comes from the system file dialog after
-//! "Exportieren …".
+//! core registry (`kritzel_core::interchange::exporters`), so a new exporter appears here without a change. Pages are
+//! chosen as in the PDF export (all, current, odd, even or a range like "1-4, 6-8, 12"). The section "Inhalt" lists
+//! every kind of content on the chosen pages with a switch: what stays as it is, what the format converts (and into
+//! what) and what it cannot hold. The conversions live in the core (`interchange::flatten`); here only the choices are
+//! made. The location comes from the system file dialog after "Exportieren …".
 //!
 //! PNG is listed here too, but is not a core exporter: its pages are drawn by the app's own renderer, exactly as on
-//! screen (`pdf_export::PdfExport` with `png`). The browser has no image output yet, so it does not offer PNG.
+//! screen (`pdf_export::PdfExport` with `png`), so it offers the PDF export's content switches. The browser has no
+//! image output yet, so it does not offer PNG.
 
 use crate::theme::{Theme, W, font};
 use eframe::egui::{self, RichText};
 use kritzel_core::interchange::{self, Content, ExportOptions, Exporter, Handling, Support};
+use kritzel_core::pdf_export::{self, PageChoice, parse_page_ranges};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Id of the PNG entry (drawn by the app, not by a core exporter).
@@ -23,6 +25,10 @@ const HAS_PNG: bool = cfg!(not(target_arch = "wasm32"));
 enum Pages {
     All,
     Current,
+    Odd,
+    Even,
+    /// Typed like in a printer dialog: "1-4, 6-8, 12".
+    Range,
 }
 
 /// What the dialog returns at the end.
@@ -31,10 +37,28 @@ pub struct ExportAsRequest {
     /// Exporter id (`FormatInfo::id`) or [`PNG`].
     pub format: &'static str,
     pub options: ExportOptions,
-    /// Resolution of PNG pages (dots per inch).
-    pub dpi: u32,
+    /// Contents and resolution of PNG pages (the PDF export's raster options).
+    pub png: pdf_export::ExportOptions,
     /// File name without extension.
     pub name: String,
+}
+
+/// Choices kept for the next "Exportieren als" in this session.
+#[derive(Clone, Debug, Default)]
+pub struct Remembered {
+    pub format: Option<&'static str>,
+    pub handling: BTreeMap<Content, Handling>,
+    pub png: Option<pdf_export::ExportOptions>,
+}
+
+impl ExportAsRequest {
+    pub fn remembered(&self) -> Remembered {
+        Remembered {
+            format: Some(self.format),
+            handling: self.options.handling.clone(),
+            png: Some(self.png.clone()),
+        }
+    }
 }
 
 pub enum Outcome {
@@ -45,27 +69,33 @@ pub enum Outcome {
 pub struct ExportAsDialog {
     format: &'static str,
     pages: Pages,
+    /// Range as typed, page numbers from 1 as in the page bar ("1-4, 6-8, 12").
+    range: String,
     name: String,
-    /// Rows of the notebook: each page with its comment pages (`kritzel_core::page_attach::rows`).
+    /// Rows of the notebook: each page with its comment pages (`kritzel_core::page_attach::rows`). The choice counts
+    /// rows (page numbers as shown).
     rows: Vec<Vec<usize>>,
     /// Row of the current page.
     current: usize,
-    /// Kinds of content on all pages and on the current row (computed once when opening, never per frame).
-    present_all: BTreeSet<Content>,
-    present_current: BTreeSet<Content>,
+    /// Kinds of content per page (computed once when opening, never per frame).
+    present: Vec<BTreeSet<Content>>,
     pub handling: BTreeMap<Content, Handling>,
-    dpi: u32,
+    /// Comment pages beside a page go along after it.
+    attached: bool,
+    png: pdf_export::ExportOptions,
 }
 
 impl ExportAsDialog {
-    /// `None` if this build has no exporter.
+    /// `None` if this build has no exporter. `png` holds the PDF export's settings, used for PNG unless this session
+    /// remembered other choices.
     pub fn new(
         file: &kritzel_core::KritzelFile,
         current_page: usize,
-        handling: BTreeMap<Content, Handling>,
-        last_format: Option<&str>,
+        remembered: &Remembered,
+        png: &pdf_export::ExportOptions,
     ) -> Option<Self> {
         let exporters = interchange::exporters();
+        let last_format = remembered.format;
         let format = match last_format {
             Some(PNG) if HAS_PNG => PNG,
             _ => {
@@ -82,24 +112,31 @@ impl ExportAsDialog {
             .position(|row| row.contains(&current_page))
             .unwrap_or(0);
         let name = kritzel_core::library::clean_name(&file.meta.title);
-        let present_current = rows
-            .get(current)
-            .map(|row| interchange::flatten::present(file, row))
-            .unwrap_or_default();
+        let present = (0..file.meta.pages.len())
+            .map(|i| interchange::flatten::present(file, &[i]))
+            .collect();
+        let png = remembered
+            .png
+            .clone()
+            .unwrap_or_else(|| pdf_export::ExportOptions {
+                vector: false,
+                ..png.clone()
+            });
         Some(Self {
             format,
             pages: Pages::All,
+            range: String::new(),
             name: if name.is_empty() {
                 "Kritzel".into()
             } else {
                 name
             },
-            present_all: interchange::flatten::present(file, &[]),
-            present_current,
+            present,
             rows,
             current,
-            handling,
-            dpi: 200,
+            handling: remembered.handling.clone(),
+            attached: png.attached_pages,
+            png,
         })
     }
 
@@ -107,30 +144,58 @@ impl ExportAsDialog {
         interchange::exporter(self.format)
     }
 
-    fn indices(&self) -> Vec<usize> {
-        match self.pages {
-            Pages::All => Vec::new(),
-            Pages::Current => self.rows.get(self.current).cloned().unwrap_or_default(),
-        }
+    /// The notebook has comment pages: the dialog offers to leave them out.
+    fn has_attached(&self) -> bool {
+        self.rows.iter().any(|r| r.len() > 1)
     }
 
-    /// Kinds of content on the chosen pages that the format cannot keep as they are.
-    fn losses(&self) -> Vec<(Content, Support)> {
+    /// Chosen page numbers (rows, from 0), or why the typed range is not valid.
+    fn chosen(&self) -> Result<Vec<usize>, String> {
+        let count = self.rows.len();
+        let choice = match self.pages {
+            Pages::All => PageChoice::All,
+            Pages::Current => PageChoice::One(self.current),
+            Pages::Odd => PageChoice::Odd,
+            Pages::Even => PageChoice::Even,
+            Pages::Range => return parse_page_ranges(&self.range, count),
+        };
+        Ok(choice.indices(count))
+    }
+
+    /// Chosen pages (indices from 0), each followed by its comment pages if they go along.
+    fn indices(&self) -> Vec<usize> {
+        kritzel_core::page_attach::export_order(
+            &self.rows,
+            &self.chosen().unwrap_or_default(),
+            self.attached,
+        )
+    }
+
+    /// Kinds of content on the chosen pages, each with what the format does with it. Formatting is left out where
+    /// text boxes do not go along at all.
+    fn contents(&self, pages: &[usize]) -> Vec<(Content, Support)> {
         let Some(exporter) = self.exporter() else {
             return Vec::new();
         };
-        let present = match self.pages {
-            Pages::All => &self.present_all,
-            Pages::Current => &self.present_current,
-        };
-        let no_text = exporter.support(Content::Texts) == Support::Unsupported;
+        let mut present = BTreeSet::new();
+        for page in pages {
+            if let Some(kinds) = self.present.get(*page) {
+                present.extend(kinds.iter().copied());
+            }
+        }
+        let texts = interchange::flatten::mode(
+            exporter.support(Content::Texts),
+            self.handling(Content::Texts),
+        ) != interchange::flatten::Mode::Drop;
         present
-            .iter()
-            // Formatting does not matter where text boxes cannot be kept at all.
-            .filter(|&&c| !(no_text && c == Content::TextFormatting))
-            .map(|&c| (c, exporter.support(c)))
-            .filter(|(_, s)| *s != Support::Native)
+            .into_iter()
+            .filter(|&c| texts || c != Content::TextFormatting)
+            .map(|c| (c, exporter.support(c)))
             .collect()
+    }
+
+    fn handling(&self, content: Content) -> Handling {
+        self.handling.get(&content).copied().unwrap_or_default()
     }
 
     fn request(&self) -> ExportAsRequest {
@@ -142,7 +207,11 @@ impl ExportAsDialog {
                 handling: self.handling.clone(),
                 glyphs: None,
             },
-            dpi: self.dpi,
+            png: pdf_export::ExportOptions {
+                vector: false,
+                attached_pages: self.attached,
+                ..self.png.clone()
+            },
             name: if name.is_empty() {
                 "Kritzel".into()
             } else {
@@ -156,7 +225,9 @@ impl ExportAsDialog {
         let mut outcome = None;
         let width = (ctx.content_rect().width() - 56.0).clamp(300.0, 640.0);
         let height = (ctx.content_rect().height() - 220.0).max(160.0);
-        let losses = self.losses();
+        let pages = self.indices();
+        let contents = self.contents(&pages);
+        let png = self.format == PNG;
         let modal = egui::Modal::new(egui::Id::unique("kritzel_export_as_dialog"))
             .frame(
                 egui::Frame::new()
@@ -185,7 +256,7 @@ impl ExportAsDialog {
                     .max_height(height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        let mut labels: Vec<(&'static str, String)> = interchange::exporters()
+                        let mut formats: Vec<(&'static str, String)> = interchange::exporters()
                             .iter()
                             .map(|e| {
                                 let info = e.info();
@@ -193,16 +264,42 @@ impl ExportAsDialog {
                             })
                             .collect();
                         if HAS_PNG {
-                            labels.push((PNG, "PNG (.png)".into()));
+                            formats.push((PNG, "PNG (.png)".into()));
                         }
-                        let options: Vec<(&'static str, &str)> =
-                            labels.iter().map(|(id, l)| (*id, l.as_str())).collect();
                         let hint = match self.format {
                             PNG => Some("Ein Bild pro Seite, genau wie auf dem Bildschirm"),
                             _ => self.exporter().map(|e| e.info().hint),
                         };
                         section(ui, "Datei", th, |c| {
-                            c.choice(&mut self.format, &options, "Format", hint);
+                            // Chips that wrap: the formats do not fit beside each other in one segmented row.
+                            let format = &mut self.format;
+                            c.stacked("Format", hint, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                    for (id, label) in &formats {
+                                        if crate::widgets::chip(ui, th, *format == *id, label).clicked() {
+                                            *format = id;
+                                        }
+                                    }
+                                });
+                            });
+                            if png {
+                                let labels: Vec<String> = pdf_export::DPI_CHOICES
+                                    .iter()
+                                    .map(|(dpi, label)| format!("{label} {dpi}"))
+                                    .collect();
+                                let options: Vec<(u32, &str)> = pdf_export::DPI_CHOICES
+                                    .iter()
+                                    .zip(&labels)
+                                    .map(|((dpi, _), label)| (*dpi, label.as_str()))
+                                    .collect();
+                                c.choice(
+                                    &mut self.png.dpi,
+                                    &options,
+                                    "Bildqualität",
+                                    Some("Punkte je Zoll; höher ist schärfer und grösser."),
+                                );
+                            }
                             let name = &mut self.name;
                             c.row("Dateiname", Some("Ohne Endung; sie kommt dazu."), |ui| {
                                 ui.add(
@@ -214,65 +311,121 @@ impl ExportAsDialog {
                         });
                         let all = format!("Alle ({})", self.rows.len());
                         let current = format!("Aktuelle ({})", self.current + 1);
-                        let png = self.format == PNG;
+                        let range_error = self.chosen().err();
                         section(ui, "Seiten", th, |c| {
+                            let before = self.pages;
                             c.choice(
                                 &mut self.pages,
-                                &[(Pages::All, all.as_str()), (Pages::Current, current.as_str())],
+                                &[
+                                    (Pages::All, all.as_str()),
+                                    (Pages::Current, current.as_str()),
+                                    (Pages::Odd, "Ungerade"),
+                                    (Pages::Even, "Gerade"),
+                                    (Pages::Range, "Bereich"),
+                                ],
                                 "Welche Seiten",
                                 None,
                             );
-                            if png {
-                                let labels: Vec<String> = kritzel_core::pdf_export::DPI_CHOICES
-                                    .iter()
-                                    .map(|(dpi, label)| format!("{label} {dpi}"))
-                                    .collect();
-                                let options: Vec<(u32, &str)> = kritzel_core::pdf_export::DPI_CHOICES
-                                    .iter()
-                                    .zip(&labels)
-                                    .map(|((dpi, _), label)| (*dpi, label.as_str()))
-                                    .collect();
-                                c.choice(
-                                    &mut self.dpi,
-                                    &options,
-                                    "Bildqualität",
-                                    Some("Punkte je Zoll; höher ist schärfer und grösser."),
-                                );
+                            if self.pages == Pages::Range {
+                                if before != Pages::Range && self.range.trim().is_empty() {
+                                    // Start from the current page, like a printer dialog.
+                                    self.range = (self.current + 1).to_string();
+                                }
+                                let help = range_error
+                                    .as_deref()
+                                    .unwrap_or("Einzelne Seiten und Bereiche, z. B. 1-4, 6-8, 12");
+                                let range = &mut self.range;
+                                c.row("Seitenzahlen", Some(help), |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(range)
+                                            .desired_width(200.0)
+                                            .hint_text(crate::i18n::t("1-4, 6-8, 12")),
+                                    );
+                                });
                             }
                         });
-                        if !losses.is_empty() {
-                            section(ui, "Was das Format nicht kennt", th, |c| {
-                                for (content, support) in &losses {
-                                    match support {
-                                        Support::Convert(how) => {
-                                            let convert = format!("Umwandeln ({})", crate::i18n::tr(how));
-                                            let mut value =
-                                                self.handling.get(content).copied().unwrap_or_default();
-                                            c.choice(
-                                                &mut value,
-                                                &[
-                                                    (Handling::Convert, convert.as_str()),
-                                                    (Handling::Drop, "Weglassen"),
-                                                ],
+                        let has_attached = self.has_attached();
+                        if png {
+                            section(ui, "Inhalt", th, |c| {
+                                let o = &mut self.png;
+                                c.switch(&mut o.drawings, "Handschrift, Formen und Diagramme", None);
+                                c.switch(&mut o.text, "Textfelder", None);
+                                c.switch(&mut o.images, "Bilder und Tabellen", None);
+                                c.switch(
+                                    &mut o.template,
+                                    "Seitenvorlage",
+                                    Some("Linien, Karos und Punkte; die Papierfarbe bleibt."),
+                                );
+                                c.switch(&mut o.pdf_backgrounds, "PDF-Hintergründe", None);
+                                c.switch(&mut o.comments, "Kommentare", None);
+                                if has_attached {
+                                    c.switch(
+                                        &mut self.attached,
+                                        "Angehängte Seiten",
+                                        Some("Kommentarseiten neben einer Seite kommen nach ihrer Seite."),
+                                    );
+                                }
+                                c.switch(
+                                    &mut o.covers,
+                                    "Lernabdeckungen (Klebeband)",
+                                    Some("Standard aus: Das Bild zeigt, was unter dem Klebeband steht."),
+                                );
+                            });
+                        } else if !contents.is_empty() || has_attached {
+                            section(ui, "Inhalt", th, |c| {
+                                for (content, support) in &contents {
+                                    let help = match support {
+                                        Support::Native => None,
+                                        // German; the row translates it, with `how` as a label of its own.
+                                        Support::Convert(how) => Some(format!("Wird umgewandelt: {how}")),
+                                        Support::Unsupported => {
+                                            c.row(
                                                 content.label(),
-                                                None,
+                                                Some("Dieses Format kann das nicht speichern; es wird weggelassen."),
+                                                |_| {},
                                             );
-                                            self.handling.insert(*content, value);
+                                            continue;
                                         }
-                                        _ => c.row(
-                                            content.label(),
-                                            Some("Dieses Format kann das nicht speichern; es wird weggelassen."),
-                                            |_| {},
-                                        ),
-                                    }
+                                    };
+                                    let mut on = self.handling(*content) != Handling::Drop;
+                                    c.switch(&mut on, content.label(), help.as_deref());
+                                    self.handling.insert(
+                                        *content,
+                                        if on { Handling::Convert } else { Handling::Drop },
+                                    );
+                                }
+                                if has_attached {
+                                    c.switch(
+                                        &mut self.attached,
+                                        "Angehängte Seiten",
+                                        Some("Kommentarseiten neben einer Seite kommen nach ihrer Seite."),
+                                    );
                                 }
                             });
                         }
                     });
+                let n = pages.len();
+                let kind = match self.format {
+                    PNG => "PNG",
+                    _ => self.exporter().map_or("", |e| e.info().name),
+                };
                 ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(match n {
+                            0 if self.pages == Pages::Range && !self.range.trim().is_empty() => {
+                                crate::i18n::t("Bereich prüfen").to_string()
+                            }
+                            0 => crate::i18n::t("Keine Seite gewählt").to_string(),
+                            1 => crate::i18n::trs(format!("1 Seite · {kind}")),
+                            n => crate::i18n::trs(format!("{n} Seiten · {kind}")),
+                        })
+                        .font(font(13.0, W::Medium))
+                        .color(th.muted),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let export = ui
-                            .add(
+                            .add_enabled(
+                                n > 0,
                                 egui::Button::new(
                                     RichText::new(crate::i18n::t("Exportieren …"))
                                         .font(font(14.0, W::Semi))
@@ -327,48 +480,92 @@ mod tests {
         file
     }
 
+    fn dialog(
+        file: &kritzel_core::KritzelFile,
+        current: usize,
+        format: Option<&'static str>,
+    ) -> Option<ExportAsDialog> {
+        let remembered = Remembered {
+            format,
+            ..Default::default()
+        };
+        ExportAsDialog::new(file, current, &remembered, &Default::default())
+    }
+
+    fn kinds(d: &ExportAsDialog) -> Vec<Content> {
+        d.contents(&d.indices()).iter().map(|(c, _)| *c).collect()
+    }
+
     #[test]
-    fn lists_only_what_the_chosen_pages_lose() {
+    fn lists_what_the_chosen_pages_hold() {
         let file = notebook();
-        let mut d = ExportAsDialog::new(&file, 0, BTreeMap::new(), None).unwrap();
+        let mut d = dialog(&file, 0, None).unwrap();
         assert_eq!(d.format, "xournalpp");
         assert_eq!(
-            d.losses().iter().map(|(c, _)| *c).collect::<Vec<_>>(),
-            [Content::Shapes]
+            d.contents(&d.indices()),
+            [(Content::Shapes, Support::Convert("als Striche"))]
         );
         d.pages = Pages::Current;
-        assert!(d.losses().is_empty(), "the first page has no shape");
+        assert!(kinds(&d).is_empty(), "the first page has no shape");
         assert_eq!(d.request().options.pages, [0]);
         assert!(!d.request().name.contains(':'));
     }
 
     #[test]
-    fn png_is_offered_and_loses_nothing() {
+    fn pages_are_chosen_as_in_the_pdf_export() {
         let file = notebook();
-        let d = ExportAsDialog::new(&file, 0, BTreeMap::new(), Some(PNG)).unwrap();
-        assert_eq!(d.format, PNG);
-        assert!(d.losses().is_empty());
-        assert_eq!(d.request().dpi, 200);
+        let mut d = dialog(&file, 1, None).unwrap();
+        assert_eq!(d.indices(), [0, 1]);
+        d.pages = Pages::Odd;
+        assert_eq!(d.indices(), [0]);
+        d.pages = Pages::Even;
+        assert_eq!(d.indices(), [1]);
+        d.pages = Pages::Current;
+        assert_eq!(d.indices(), [1]);
+        d.pages = Pages::Range;
+        d.range = "2".into();
+        assert_eq!(d.request().options.pages, [1]);
+        assert_eq!(kinds(&d), [Content::Shapes]);
+        d.range = "9".into();
+        assert!(d.indices().is_empty() && d.chosen().is_err(), "no page 9");
     }
 
     #[test]
-    fn handwriting_formats_skip_formatting_when_text_cannot_stay() {
+    fn png_is_offered_with_the_pdf_content_switches() {
+        let file = notebook();
+        let mut d = dialog(&file, 0, Some(PNG)).unwrap();
+        assert_eq!(d.format, PNG);
+        d.png.text = false;
+        let request = d.request();
+        assert_eq!(request.png.dpi, 200);
+        assert!(!request.png.vector && !request.png.text);
+        let again =
+            ExportAsDialog::new(&file, 0, &request.remembered(), &Default::default()).unwrap();
+        assert!(!again.png.text, "remembered for the next export");
+    }
+
+    #[test]
+    fn formatting_is_listed_only_while_text_boxes_go_along() {
         let mut file = notebook();
         let text: kritzel_core::model::Element = serde_json::from_str(
             r#"{"t":"x","id":"t","text":"ab","x":0,"y":0,"size":12,"c":-16777216,"rt":[{"s":"a","b":1},{"s":"b"}]}"#,
         )
         .unwrap();
         file.pages.get_mut("a").unwrap().elements.push(text);
-        let d = ExportAsDialog::new(&file, 0, BTreeMap::new(), Some("inkml")).unwrap();
-        let kinds: Vec<Content> = d.losses().iter().map(|(c, _)| *c).collect();
-        assert!(kinds.contains(&Content::Texts));
-        assert!(!kinds.contains(&Content::TextFormatting));
+        let d = dialog(&file, 0, Some("inkml")).unwrap();
+        let listed = d.contents(&d.indices());
+        assert!(listed.contains(&(Content::Texts, Support::Unsupported)));
+        assert!(!kinds(&d).contains(&Content::TextFormatting));
+        let mut d = dialog(&file, 0, Some("xournalpp")).unwrap();
+        assert!(kinds(&d).contains(&Content::TextFormatting));
+        d.handling.insert(Content::Texts, Handling::Drop);
+        assert!(!kinds(&d).contains(&Content::TextFormatting));
     }
 
     #[test]
     fn the_choice_reaches_the_export() {
         let file = notebook();
-        let mut d = ExportAsDialog::new(&file, 1, BTreeMap::new(), Some("xournalpp")).unwrap();
+        let mut d = dialog(&file, 1, Some("xournalpp")).unwrap();
         d.handling.insert(Content::Shapes, Handling::Drop);
         let request = d.request();
         let exporter = interchange::exporter(request.format).unwrap();
@@ -380,5 +577,86 @@ mod tests {
                 .iter()
                 .any(|n| n == "Formen: weggelassen")
         );
+    }
+
+    #[test]
+    fn the_dialog_draws_in_every_format_and_escape_cancels() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let file = notebook();
+        let mut d = dialog(&file, 0, None).unwrap();
+        let run = |events: Vec<egui::Event>, d: &mut ExportAsDialog| {
+            let mut result = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| result = d.ui(ui.ctx(), &Theme::LIGHT),
+            );
+            out.textures_delta.clear();
+            result
+        };
+        let mut formats: Vec<&'static str> = interchange::exporters()
+            .iter()
+            .map(|e| e.info().id)
+            .collect();
+        if HAS_PNG {
+            formats.push(PNG);
+        }
+        for format in formats {
+            d.format = format;
+            assert!(run(vec![], &mut d).is_none(), "stays open");
+        }
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(matches!(run(vec![escape], &mut d), Some(Outcome::Cancel)));
+    }
+
+    /// Windowless as images, one per format: `cargo test -p kritzel-desktop --lib export_as_dialog_render --
+    /// --ignored`, results `target/onenote-qa/export-as-<format>.png`.
+    #[test]
+    #[ignore]
+    fn export_as_dialog_render() {
+        use crate::qa_render;
+        let mut file = notebook();
+        let text: kritzel_core::model::Element = serde_json::from_str(
+            r#"{"t":"x","id":"t","text":"ab","x":0,"y":0,"size":12,"c":-16777216,"rt":[{"s":"a","b":1},{"s":"b"}]}"#,
+        )
+        .unwrap();
+        file.pages.get_mut("a").unwrap().elements.push(text);
+        let mut formats: Vec<&'static str> = interchange::exporters()
+            .iter()
+            .map(|e| e.info().id)
+            .collect();
+        formats.push(PNG);
+        for format in formats {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            Theme::DARK.apply(&ctx);
+            let mut d = dialog(&file, 0, Some(format)).unwrap();
+            let mut output = None;
+            for frame in 0..6 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(960.0, 1000.0, frame), |ui| {
+                    egui::CentralPanel::default().show(ui, |_| {});
+                    let _ = d.ui(ui.ctx(), &Theme::DARK);
+                }));
+            }
+            qa_render::save(
+                &ctx,
+                output.unwrap(),
+                960.0,
+                1000.0,
+                &format!("export-as-{format}"),
+            );
+        }
     }
 }

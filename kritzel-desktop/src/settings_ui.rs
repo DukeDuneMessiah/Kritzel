@@ -529,14 +529,8 @@ pub(crate) fn paint_toggle(ui: &egui::Ui, th: &Theme, center: egui::Pos2, id: eg
     );
 }
 
-/// Segments side by side, one is selected.
-pub(crate) fn segmented<T: PartialEq + Clone>(
-    ui: &mut egui::Ui,
-    th: &Theme,
-    value: &mut T,
-    options: &[(T, &str)],
-) -> bool {
-    let widths: Vec<f32> = options
+fn segment_widths<T>(ui: &egui::Ui, th: &Theme, options: &[(T, &str)]) -> Vec<f32> {
+    options
         .iter()
         .map(|(_, label)| {
             ui.painter()
@@ -545,7 +539,22 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
                 .x
                 + 24.
         })
-        .collect();
+        .collect()
+}
+
+/// Width of a [`segmented`] control with these options.
+fn segmented_width<T>(ui: &egui::Ui, th: &Theme, options: &[(T, &str)]) -> f32 {
+    segment_widths(ui, th, options).iter().sum::<f32>() + 2. * (options.len() as f32 + 1.)
+}
+
+/// Segments side by side, one is selected.
+pub(crate) fn segmented<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let widths = segment_widths(ui, th, options);
     let total = widths.iter().sum::<f32>() + 2. * (options.len() as f32 + 1.);
     let height = ui.spacing().interact_size.y.max(32.);
     let (outer, base) = ui.allocate_exact_size(vec2(total, height), egui::Sense::hover());
@@ -588,6 +597,17 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
     changed
 }
 
+/// Where a card row puts its control.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Right of the text in a wide card, below it in a narrow one.
+    Auto,
+    /// A small control of this width: always on the right.
+    Right(f32),
+    /// A control of this width: on the right as long as the text keeps enough room, otherwise below it.
+    Fit(f32),
+}
+
 /// Card with a heading. A thin line separates the rows inside.
 pub(crate) struct Card<'a> {
     ui: &'a mut egui::Ui,
@@ -614,15 +634,15 @@ impl Card<'_> {
         help: Option<&str>,
         control: impl FnOnce(&mut egui::Ui),
     ) {
-        self.row_sized(title, help, None, control);
+        self.row_sized(title, help, Place::Auto, control);
     }
 
-    /// Like `row`; with `control_w` a small control stays on the right even in a narrow window.
+    /// Like `row`, with the control placed as `place` says.
     fn row_sized(
         &mut self,
         title: &str,
         help: Option<&str>,
-        control_w: Option<f32>,
+        place: Place,
         control: impl FnOnce(&mut egui::Ui),
     ) {
         if search::row(self.ui, title, help) {
@@ -632,11 +652,15 @@ impl Card<'_> {
         let th = self.th;
         let ui = &mut *self.ui;
         let width = ui.available_width();
-        let beside = control_w.is_some() || width >= 560.;
-        let text_w = match control_w {
-            Some(w) => (width - w - 16.).max(80.),
-            None if beside => (width - 340.).max(width * 0.5).max(200.),
-            None => width,
+        let wide = width >= 560.;
+        let text_w = (width - 340.).max(width * 0.5).max(200.);
+        let (beside, text_w) = match place {
+            Place::Right(w) => (true, (width - w - 16.).max(80.)),
+            Place::Auto if wide => (true, text_w),
+            // A wider control takes room from the text; below the text once that would get too narrow (a long
+            // explanation was drawn over by the control before).
+            Place::Fit(w) if wide && width - w - 16. >= 180. => (true, text_w.min(width - w - 16.)),
+            _ => (false, width),
         };
         let title_g =
             ui.painter()
@@ -684,7 +708,7 @@ impl Card<'_> {
 
     pub(crate) fn switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
         let th = self.th;
-        self.row_sized(title, help, Some(46.), |ui| {
+        self.row_sized(title, help, Place::Right(46.), |ui| {
             toggle(ui, th, value, title);
         });
     }
@@ -786,7 +810,8 @@ impl Card<'_> {
         help: Option<&str>,
     ) {
         let th = self.th;
-        self.row(title, help, |ui| {
+        let w = segmented_width(self.ui, th, options);
+        self.row_sized(title, help, Place::Fit(w), |ui| {
             segmented(ui, th, value, options);
         });
     }

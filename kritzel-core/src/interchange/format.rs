@@ -148,10 +148,13 @@ pub trait Importer: Sync {
     fn import(&self, input: ImportInput<'_>, context: ImportContext) -> Result<Imported, String>;
 }
 
-/// Kinds of content a target format may not be able to hold. The export dialog lists those the chosen format does
-/// not support natively and lets the user decide per kind ([`Handling`]).
+/// Kinds of content an export can take along. The export dialog lists those on the chosen pages: the user may leave
+/// any of them out, and the chosen format says per kind whether it keeps it, converts it or cannot hold it
+/// ([`Support`], [`Handling`]). The order is the dialog's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Content {
+    /// Pen, pencil and highlighter strokes. Every format holds them.
+    Handwriting,
     /// Text boxes as such (formats that hold only handwriting cannot keep them).
     Texts,
     /// Pictures.
@@ -175,7 +178,8 @@ pub enum Content {
 }
 
 impl Content {
-    pub const ALL: [Content; 10] = [
+    pub const ALL: [Content; 11] = [
+        Content::Handwriting,
         Content::Texts,
         Content::Images,
         Content::Shapes,
@@ -191,6 +195,7 @@ impl Content {
     /// German UI label, translated by the UI.
     pub fn label(self) -> &'static str {
         match self {
+            Content::Handwriting => "Handschrift",
             Content::Texts => "Textfelder",
             Content::Images => "Bilder",
             Content::Shapes => "Formen",
@@ -216,13 +221,13 @@ pub enum Support {
     Unsupported,
 }
 
-/// The user's choice for content the format cannot hold natively.
+/// The user's choice per kind of content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Handling {
-    /// Convert it as the format's [`Support::Convert`] says.
+    /// Take it along: as it is where the format holds it, otherwise converted as its [`Support::Convert`] says.
     #[default]
     Convert,
-    /// Leave it out.
+    /// Leave it out, also where the format could hold it.
     Drop,
 }
 
@@ -231,7 +236,7 @@ pub enum Handling {
 pub struct ExportOptions {
     /// Page indices from 0 in notebook order; empty means all pages.
     pub pages: Vec<usize>,
-    /// Per content kind; kinds missing here are converted ([`Handling::Convert`]).
+    /// Per content kind; kinds missing here are taken along ([`Handling::Convert`]).
     pub handling: BTreeMap<Content, Handling>,
     /// Digits and letters for charts (`diagram::Glyphs`); without them charts lose their labels.
     pub glyphs: Option<crate::diagram::Glyphs>,

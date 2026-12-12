@@ -68,7 +68,7 @@ impl Exporter for InkMl {
     fn support(&self, content: Content) -> Support {
         match content {
             Content::Shapes | Content::Charts => Support::Convert("als Striche"),
-            Content::EndlessPages => Support::Native,
+            Content::Handwriting | Content::EndlessPages => Support::Native,
             _ => Support::Unsupported,
         }
     }
