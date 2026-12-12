@@ -3,6 +3,7 @@ use super::*;
 use crate::host;
 use crate::library::Entry;
 use crate::theme::AppMenu;
+use kritzel_core::settings::SplitView;
 #[path = "editor_split_picker.rs"]
 mod picker;
 #[cfg(test)]
@@ -39,12 +40,16 @@ pub(super) struct Split {
     ratio: f32,
     /// Right half hidden; notebook/PDF stay open, a tab at the edge brings them back.
     pub hidden: bool,
+    /// Reading options (setting `splitView`), see [`Editor::set_split_view`].
+    pub view: SplitView,
 }
 
 /// Height of the header bar above the right half (name, status, buttons).
 const HEAD_H: f32 = 44.0;
 /// Width of the tab at the right edge while the right half is hidden.
 const TAB_W: f32 = 32.0;
+/// Button of the header bar that opens the menu "Leseansicht".
+const VIEW_BUTTON: usize = 6;
 /// Divider width between the halves.
 const GAP: f32 = 8.0;
 
@@ -74,6 +79,7 @@ struct Tools {
     pen_color: u32,
     hl_color: u32,
     pen_w: f64,
+    pen_dash: i64,
     hl_w: f64,
     text_size: f64,
     text_color: u32,
@@ -91,6 +97,7 @@ impl Tools {
             pen_color: ed.pen_color,
             hl_color: ed.hl_color,
             pen_w: ed.pen_w,
+            pen_dash: ed.pen_dash,
             hl_w: ed.hl_w,
             text_size: ed.text_size,
             text_color: ed.text_color,
@@ -110,6 +117,7 @@ impl Tools {
         ed.pen_color = self.pen_color;
         ed.hl_color = self.hl_color;
         ed.pen_w = self.pen_w;
+        ed.pen_dash = self.pen_dash;
         ed.hl_w = self.hl_w;
         ed.text_size = self.text_size;
         ed.text_color = self.text_color;
@@ -144,6 +152,27 @@ impl Editor {
         self.split.editor = Some(Box::new(right));
         self.split.hidden = hidden;
         self.split.set_ratio(ratio);
+    }
+
+    /// How far the notebook starts right of `rect` (the canvas): 0 unless the document alongside is on the left.
+    /// The floating bars of the classic view belong to the notebook and move along.
+    pub(super) fn notebook_start(&self, rect: Rect) -> f32 {
+        if !self.split.open || !self.split.view.on_left {
+            0.0
+        } else if self.split.hidden && self.split.editor.is_some() {
+            TAB_W
+        } else {
+            self.split.split_x(rect) + GAP / 2.0 - rect.left()
+        }
+    }
+
+    /// Takes the reading options of the half alongside over from the settings.
+    pub fn set_split_view(&mut self, view: SplitView) {
+        if self.split.view.on_left != view.on_left && self.split.ratio > 0.0 {
+            // `ratio` is the share of the left half: the document keeps its width when it changes sides.
+            self.split.ratio = 1.0 - self.split.ratio;
+        }
+        self.split.view = view;
     }
 
     pub fn toggle_split(&mut self, docs: Vec<Entry>) -> Result<(), String> {
@@ -370,18 +399,26 @@ impl Split {
         ed: &mut Editor,
         ui: &mut Ui,
         head: Rect,
+        view: &mut SplitView,
         th: &Theme,
         icons: &mut Icons,
     ) -> (Option<PdfBadgeAction>, Option<usize>) {
         let overlay = cfg!(target_os = "android");
+        // The arrow points to the edge behind which the half disappears.
+        let hide = if view.on_left { "r_chevl" } else { "r_chevr" };
         if overlay {
             // Android like the legacy Android app and like the study bar: semi-transparent surface, radius 24, icons
             // above the labels, at the top right on the notebook instead of its own header bar.
             let items = [
                 (0, "m_undo", "Rückgängig (rechts)"),
                 (1, "m_redo", "Wiederholen (rechts)"),
+                (
+                    VIEW_BUTTON,
+                    "r_more",
+                    "Leseansicht: fortlaufend, Sperren, Seite",
+                ),
                 (2, "m_refresh", "Anderes Heft oder andere PDF wählen"),
-                (3, "r_chevr", "Ausblenden (bleibt geöffnet)"),
+                (3, hide, "Ausblenden (bleibt geöffnet)"),
                 (4, "m_close", "Zweites Heft schliessen"),
             ];
             let mut pressed = None;
@@ -404,7 +441,7 @@ impl Split {
                                         || (i == 1 && (ed.redo.is_empty() || ed.read_only));
                                     let (r, _) =
                                         ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
-                                    if Editor::icon_btn(
+                                    let resp = Editor::icon_btn(
                                         ui,
                                         r.center(),
                                         icon,
@@ -412,10 +449,10 @@ impl Split {
                                         disabled,
                                         th,
                                         icons,
-                                    )
-                                    .clicked()
-                                        && !disabled
-                                    {
+                                    );
+                                    if i == VIEW_BUTTON {
+                                        Self::view_menu(ed, &resp, view, th, icons);
+                                    } else if resp.clicked() && !disabled {
                                         pressed = Some(i);
                                     }
                                 }
@@ -434,27 +471,32 @@ impl Split {
         let buttons = [
             (0, "m_undo", "Rückgängig (rechts)"),
             (1, "m_redo", "Wiederholen (rechts)"),
+            (
+                VIEW_BUTTON,
+                "r_more",
+                "Leseansicht: fortlaufend, Sperren, Seite",
+            ),
             (2, "m_refresh", "Anderes Heft oder andere PDF wählen"),
-            (3, "r_chevr", "Ausblenden (bleibt geöffnet)"),
+            (3, hide, "Ausblenden (bleibt geöffnet)"),
             (4, "m_close", "Zweites Heft schliessen"),
         ];
         let mut pressed = None;
         let first = head.right() - 22.0 - (buttons.len() - 1) as f32 * 38.0;
-        for (i, icon, title) in buttons {
+        for (slot, (i, icon, title)) in buttons.into_iter().enumerate() {
             let disabled = (i == 0 && (ed.undo.is_empty() || ed.read_only))
                 || (i == 1 && (ed.redo.is_empty() || ed.read_only));
-            if Editor::icon_btn(
+            let resp = Editor::icon_btn(
                 ui,
-                pos2(first + i as f32 * 38.0, head.center().y),
+                pos2(first + slot as f32 * 38.0, head.center().y),
                 icon,
                 title,
                 disabled,
                 th,
                 icons,
-            )
-            .clicked()
-                && !disabled
-            {
+            );
+            if i == VIEW_BUTTON {
+                Self::view_menu(ed, &resp, view, th, icons);
+            } else if resp.clicked() && !disabled {
                 pressed = Some(i);
             }
         }
@@ -617,6 +659,44 @@ impl Split {
         (act, pressed)
     }
 
+    /// Menu "Leseansicht": how the document alongside is read (GitHub issue 2).
+    fn view_menu(
+        ed: &Editor,
+        button: &egui::Response,
+        view: &mut SplitView,
+        th: &Theme,
+        icons: &mut Icons,
+    ) {
+        egui::Popup::menu(button)
+            .app_menu()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui: &mut Ui| {
+                ui.set_width(276.0);
+                super::pointer::menu_caption(ui, th, "Leseansicht");
+                let mut toggle = |ui: &mut Ui, icon, label, on| {
+                    super::pointer::menu_toggle(ui, icons, th, icon, label, on).clicked()
+                };
+                let scroll = view.scroll.unwrap_or(ed.scroll_pages);
+                if toggle(ui, "r_scroll", "Seiten fortlaufend scrollen", scroll) {
+                    view.scroll = Some(!scroll);
+                }
+                if toggle(ui, "r_lock", "Zoom sperren", view.lock_zoom) {
+                    view.lock_zoom = !view.lock_zoom;
+                }
+                if toggle(
+                    ui,
+                    "r_down",
+                    "Nur senkrecht verschieben",
+                    view.lock_sideways,
+                ) {
+                    view.lock_sideways = !view.lock_sideways;
+                }
+                if toggle(ui, "r_split", "Links statt rechts anzeigen", view.on_left) {
+                    view.on_left = !view.on_left;
+                }
+            });
+    }
+
     /// Tab at the right edge while the right half is hidden. Returns `true` when it is shown again.
     fn show_tab(&self, ui: &mut Ui, tab: Rect, th: &Theme, icons: &mut Icons) -> bool {
         let resp = ui
@@ -633,14 +713,22 @@ impl Split {
             },
         );
         p.line_segment(
-            [tab.left_top(), tab.left_bottom()],
+            if self.view.on_left {
+                [tab.right_top(), tab.right_bottom()]
+            } else {
+                [tab.left_top(), tab.left_bottom()]
+            },
             Stroke::new(0.5, th.line2),
         );
         icons.paint(
             p,
             pos2(tab.center().x, tab.top() + 24.0),
             20.0,
-            "r_chevl",
+            if self.view.on_left {
+                "r_chevr"
+            } else {
+                "r_chevl"
+            },
             th.ink,
         );
         let pdf = self
@@ -688,6 +776,15 @@ impl Split {
         done
     }
 
+    /// Share of the left half.
+    fn share(&self) -> f32 {
+        if self.ratio > 0.0 { self.ratio } else { 0.5 }
+    }
+
+    fn split_x(&self, rect: Rect) -> f32 {
+        (rect.left() + rect.width() * self.share()).round()
+    }
+
     pub fn ui(
         &mut self,
         primary: &mut Editor,
@@ -704,8 +801,19 @@ impl Split {
             return Ok(None);
         }
         if self.hidden && self.editor.is_some() {
-            let main = Rect::from_min_max(rect.min, pos2(rect.right() - TAB_W, rect.bottom()));
-            let tab = Rect::from_min_max(pos2(main.right(), rect.top()), rect.max);
+            let (main, tab) = if self.view.on_left {
+                let edge = rect.left() + TAB_W;
+                (
+                    Rect::from_min_max(pos2(edge, rect.top()), rect.max),
+                    Rect::from_min_max(rect.min, pos2(edge, rect.bottom())),
+                )
+            } else {
+                let edge = rect.right() - TAB_W;
+                (
+                    Rect::from_min_max(rect.min, pos2(edge, rect.bottom())),
+                    Rect::from_min_max(pos2(edge, rect.top()), rect.max),
+                )
+            };
             self.active = false;
             primary.canvas_ui(ui, main, th, icons, pen, eraser, allow);
             if self.show_tab(ui, tab, th, icons) {
@@ -714,14 +822,18 @@ impl Split {
             }
             return Ok(None);
         }
-        let ratio = if self.ratio > 0.0 { self.ratio } else { 0.5 };
-        let split_x = (rect.left() + rect.width() * ratio).round();
-        let left = Rect::from_min_max(rect.min, pos2(split_x - GAP / 2.0, rect.bottom()));
-        let pane = Rect::from_min_max(pos2(split_x + GAP / 2.0, rect.top()), rect.max);
+        let share = self.share();
+        let split_x = self.split_x(rect);
         let gap = Rect::from_min_max(
-            pos2(left.right(), rect.top()),
-            pos2(pane.left(), rect.bottom()),
+            pos2(split_x - GAP / 2.0, rect.top()),
+            pos2(split_x + GAP / 2.0, rect.bottom()),
         );
+        // `main` is the notebook with its tools, `pane` the document alongside (right, or left by choice).
+        let mut main = Rect::from_min_max(rect.min, gap.left_bottom());
+        let mut pane = Rect::from_min_max(gap.right_top(), rect.max);
+        if self.view.on_left {
+            std::mem::swap(&mut main, &mut pane);
+        }
         if self.divider(ui, rect, gap, th) {
             // After dragging, refit both pages and center them.
             primary.fit_pending = true;
@@ -732,8 +844,8 @@ impl Split {
         let head = if cfg!(target_os = "android") {
             // Small bar at the top right on the notebook (here only to intercept stroke starts).
             Rect::from_min_size(
-                pos2(pane.right() - 6.0 - 206.0, pane.top() + 6.0),
-                vec2(206.0, 46.0),
+                pos2(pane.right() - 6.0 - 244.0, pane.top() + 6.0),
+                vec2(244.0, 46.0),
             )
         } else {
             Rect::from_min_max(pane.min, pos2(pane.right(), pane.top() + HEAD_H))
@@ -748,7 +860,7 @@ impl Split {
                 if pane.contains(sample.pos) && self.editor.is_some() {
                     primary.finish_text();
                     self.active = true;
-                } else if left.contains(sample.pos) {
+                } else if main.contains(sample.pos) {
                     if let Some(ed) = &mut self.editor {
                         ed.finish_text();
                     }
@@ -763,7 +875,7 @@ impl Split {
             }
             self.last_tools = Some(tools);
         }
-        primary.canvas_ui(ui, left, th, icons, pen, eraser, allow);
+        primary.canvas_ui(ui, main, th, icons, pen, eraser, allow);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("split_right").max_rect(pane));
         child.set_clip_rect(pane);
         if let Some(ed) = &mut self.editor {
@@ -776,7 +888,9 @@ impl Split {
             ed.stylus_only = primary.stylus_only;
             ed.finger_undo = primary.finger_undo;
             ed.finger_clipboard = primary.finger_clipboard;
-            ed.scroll_pages = primary.scroll_pages;
+            ed.scroll_pages = self.view.scroll.unwrap_or(primary.scroll_pages);
+            ed.lock_zoom = self.view.lock_zoom;
+            ed.lock_sideways = self.view.lock_sideways;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
             ed.scribble_erase = primary.scribble_erase;
@@ -826,7 +940,18 @@ impl Split {
                 near: pen.near,
             };
             ed.canvas_ui(&mut child, right, th, icons, &filtered, eraser, allow);
-            let (badge_action, pressed) = Self::pane_header(ed, &mut child, head, th, icons);
+            let mut view = self.view;
+            let (badge_action, pressed) =
+                Self::pane_header(ed, &mut child, head, &mut view, th, icons);
+            if view != self.view {
+                if view.on_left != self.view.on_left {
+                    self.ratio = 1.0 - share;
+                    primary.fit_pending = true;
+                    ed.fit_pending = true;
+                }
+                self.view = view;
+                return Ok(Some(EdAction::SplitView(view)));
+            }
             let mut change = false;
             let mut close = false;
             match pressed {
@@ -902,7 +1027,7 @@ impl Split {
         }
         if self.editor.is_some() {
             // Like the legacy Android app's `FocusFrame`: 3 dp, corners 6.
-            let active = if self.active { pane } else { left };
+            let active = if self.active { pane } else { main };
             ui.painter().rect_stroke(
                 active,
                 CornerRadius::same(6),

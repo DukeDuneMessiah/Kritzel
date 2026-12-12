@@ -1146,3 +1146,127 @@ mod tests {
         assert_eq!(recognize_shape(&oval).unwrap().kind, "ELLIPSE");
     }
 }
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+    use std::f64::consts::TAU;
+
+    /// Small deterministic generator, so a failure is reproducible.
+    struct Rng(u64);
+    impl Rng {
+        fn unit(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.unit()
+        }
+    }
+
+    /// A shape drawn by hand on a tablet and then held: wobbly outline, start and end that miss each other by up to
+    /// 8 % of the outline, 60–240 reports per second and a trembling pen during the hold time.
+    /// Returns the points, the report rate and the number of points before the pen rests.
+    fn held(kind: &str, rng: &mut Rng) -> (Vec<f64>, f64, usize) {
+        let size = rng.range(45.0, 220.0);
+        let aspect = rng.range(0.6, 1.0);
+        let corners: Option<Vec<Point>> = match kind {
+            "RECT" => Some(vec![[0.0, 0.0], [0.0, aspect], [1.0, aspect], [1.0, 0.0]]),
+            "POLY" => Some(vec![[0.5, 0.0], [0.0, aspect], [1.0, aspect]]),
+            _ => None,
+        };
+        let close = rng.range(0.96, 1.06);
+        let phase = rng.range(0.0, TAU);
+        let at = |t: f64| -> Point {
+            match &corners {
+                Some(c) => {
+                    let sides: Vec<f64> = (0..c.len())
+                        .map(|i| distance(c[i], c[(i + 1) % c.len()]))
+                        .collect();
+                    let mut rest = t.rem_euclid(1.0) * sides.iter().sum::<f64>();
+                    for (i, side) in sides.iter().enumerate() {
+                        if rest <= *side {
+                            let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                            let f = rest / side;
+                            return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+                        }
+                        rest -= side;
+                    }
+                    c[0]
+                }
+                None => {
+                    let a = phase + TAU * t;
+                    [0.5 + 0.5 * a.cos(), 0.5 + 0.5 * aspect * a.sin()]
+                }
+            }
+        };
+        let hz = [60.0, 120.0, 240.0][(rng.unit() * 3.0) as usize % 3];
+        let moving = (rng.range(0.5, 1.3) * hz) as usize;
+        let (w1, w2) = (rng.range(0.0, TAU), rng.range(0.0, TAU));
+        let wobble = rng.range(0.004, 0.018) * size;
+        let mut points = Vec::new();
+        for i in 0..=moving {
+            let t = i as f64 / moving as f64 * close;
+            let [x, y] = at(t);
+            points.extend([
+                x * size + wobble * (9.0 * t + w1).sin() + rng.range(-0.2, 0.2),
+                y * size + wobble * (7.0 * t + w2).cos() + rng.range(-0.2, 0.2),
+                0.5,
+            ]);
+        }
+        // Holding still: the pen trembles and creeps around the place where it stopped.
+        let n = points.len();
+        let (cx, cy) = (points[n - 3], points[n - 2]);
+        let tremble = rng.range(0.3, 3.5);
+        let (mut x, mut y) = (0.0f64, 0.0f64);
+        for _ in 0..(rng.range(0.6, 1.0) * hz) as usize {
+            x = (x + rng.range(-1.0, 1.0)).clamp(-tremble, tremble);
+            y = (y + rng.range(-1.0, 1.0)).clamp(-tremble, tremble);
+            points.extend([cx + x, cy + y, 0.5]);
+        }
+        (points, hz, n / 3)
+    }
+
+    /// The whole way like in the editor: the wait starts with the last real movement, the shape appears while the pen
+    /// still trembles. Nearly every attempt has to work, otherwise the feature feels broken.
+    #[test]
+    fn held_closed_shapes_are_recognized_despite_a_trembling_pen() {
+        const RUNS: usize = 600;
+        for kind in ["ELLIPSE", "RECT", "POLY"] {
+            for math in [None, Some(crate::shape_hold::MathRules::default())] {
+                let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+                let (mut right, mut early, mut tried) = (0usize, 0usize, 0usize);
+                while tried < RUNS {
+                    let (points, hz, rests) = held(kind, &mut rng);
+                    let size = |axis: usize| {
+                        let values = || points.iter().skip(axis).step_by(3).copied();
+                        values().fold(f64::MIN, f64::max) - values().fold(f64::MAX, f64::min)
+                    };
+                    // Math mode leaves everything as large as handwriting alone.
+                    if math.is_some() && size(0).min(size(1)) < 60.0 {
+                        continue;
+                    }
+                    tried += 1;
+                    let mut hold = crate::shape_hold::ShapeHold::default();
+                    hold.set_math(math);
+                    for (i, p) in points.as_chunks::<3>().0.iter().enumerate() {
+                        let now = (i as f64 * 1000.0 / hz) as u64;
+                        hold.moved(now, p[0], p[1]);
+                        if let Some(found) = hold.tick(now, &points[..(i + 1) * 3]) {
+                            early += usize::from(i < rests);
+                            right += usize::from(found.shapes()[0].kind == kind);
+                            break;
+                        }
+                    }
+                }
+                assert!(
+                    right * 100 >= RUNS * 97 && early == 0,
+                    "{kind}, math {}: {right} of {RUNS}, {early} while drawing",
+                    math.is_some()
+                );
+            }
+        }
+    }
+}

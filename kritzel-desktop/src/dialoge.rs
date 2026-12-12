@@ -255,6 +255,32 @@ pub fn save_file(
     Some(PathBuf::from(path))
 }
 
+/// Android: language tag of the system (or of the per-app language), e.g. `en-US`.
+#[cfg(target_os = "android")]
+pub fn system_language() -> Option<String> {
+    let helper = JAVA_HELPER.get()?;
+    let mut env = helper.vm.attach_current_thread().ok()?;
+    let result = (|| -> Result<String, jni::errors::Error> {
+        let locale = env
+            .call_static_method(
+                "java/util/Locale",
+                "getDefault",
+                "()Ljava/util/Locale;",
+                &[],
+            )?
+            .l()?;
+        let tag = env
+            .call_method(&locale, "toLanguageTag", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let tag: String = env.get_string(&jni::objects::JString::from(tag))?.into();
+        Ok(tag)
+    })();
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    result.ok()
+}
+
 /// Android: put text on the system clipboard (`ClipboardManager.setPrimaryClip`), purely via JNI from Rust.
 /// Android rejects very large texts (binder limit around 1 MB); then only the app-internal copy remains.
 #[cfg(target_os = "android")]

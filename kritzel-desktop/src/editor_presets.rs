@@ -21,6 +21,11 @@ impl Editor {
         if s.last_width.is_finite() && s.last_width > 0. {
             self.pen_w = s.last_width;
         }
+        self.pen_dash = if (0..=3).contains(&s.last_dash) {
+            s.last_dash
+        } else {
+            0
+        };
         self.eraser_pixel = s.last_eraser_pixel;
         self.marker_pdf_text = s.marker_pdf_text;
         self.marker_merge = s.marker_merge;
@@ -318,6 +323,7 @@ impl Editor {
         s.fav_hint_seen = self.fav_hint_seen;
         changed |= s.last_color != self.pen_color as i32
             || s.last_width != self.pen_w
+            || s.last_dash != self.pen_dash
             || s.last_eraser_pixel != self.eraser_pixel
             || s.eraser_radius != self.eraser_radius
             || s.preset_set != self.preset_set as i32;
@@ -345,6 +351,7 @@ impl Editor {
         }
         s.last_color = self.pen_color as i32;
         s.last_width = self.pen_w;
+        s.last_dash = self.pen_dash;
         s.last_eraser_pixel = self.eraser_pixel;
         s.eraser_radius = self.eraser_radius;
         s.preset_set = self.preset_set as i32;
@@ -372,20 +379,21 @@ impl Editor {
             Tool::Pen(pen) => pen,
             _ => self.shape_pen,
         };
-        Preset {
+        let marker = pen == "HIGHLIGHTER";
+        let mut preset = Preset {
             kind: pen.into(),
-            color: if pen == "HIGHLIGHTER" {
+            color: if marker {
                 self.hl_color
             } else {
                 self.pen_color
             } as i32,
-            width: if pen == "HIGHLIGHTER" {
-                self.hl_w
-            } else {
-                self.pen_w
-            },
+            width: if marker { self.hl_w } else { self.pen_w },
             extra: Default::default(),
+        };
+        if !marker {
+            preset.set_dash(self.pen_dash);
         }
+        preset
     }
     pub(super) fn apply_preset(&mut self, preset: Preset) {
         if let Some(pen) = preset.pen() {
@@ -396,6 +404,7 @@ impl Editor {
             } else {
                 self.pen_color = preset.color as u32;
                 self.pen_w = preset.width;
+                self.pen_dash = preset.dash();
             }
         }
     }
@@ -715,6 +724,34 @@ mod preference_update_tests {
         assert!(!ed.store_preferences(&mut after).unwrap());
         assert!(!ed.dirty);
         assert!(ed.undo.is_empty());
+    }
+
+    /// GitHub issue 2: "if i select dotted lines on one pen, every pen will be dotted".
+    #[test]
+    fn a_dotted_pen_does_not_make_the_others_dotted() {
+        use super::super::test_util::editor_pages;
+        let mut ed = editor_pages(1, Tool::Pen("FOUNTAIN"));
+        ed.sync_favorites(&Settings::default());
+        let mut dotted = ed.presets[1].clone();
+        dotted.set_dash(2);
+        ed.edit_presets(pen_presets::Command::Replace(1, dotted.clone()));
+        ed.apply_preset(dotted.clone());
+        assert_eq!(ed.pen_dash, 2);
+        assert!(ed.current_preset().matches(&ed.presets[1]));
+        ed.apply_preset(ed.presets[2].clone());
+        assert_eq!(ed.pen_dash, 0, "the next pen is solid again");
+        // The marker has no line style; the pen keeps its own meanwhile.
+        ed.apply_preset(ed.presets[1].clone());
+        ed.apply_preset(ed.presets[12].clone());
+        assert_eq!(ed.current_preset().dash(), 0);
+        ed.apply_preset(ed.presets[1].clone());
+        assert_eq!(ed.pen_dash, 2);
+        // Still the chosen pen after a restart.
+        let mut settings = Settings::default();
+        ed.store_preferences(&mut settings).unwrap();
+        let mut again = editor_pages(1, Tool::Hand);
+        again.restore_preferences(&settings);
+        assert_eq!(again.pen_dash, 2);
     }
 
     #[test]

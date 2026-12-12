@@ -303,6 +303,7 @@ impl Editor {
     }
 
     pub(super) fn finish_text(&mut self) {
+        self.finish_note_card();
         let Some(mut draft) = self.text_edit.take() else {
             return;
         };

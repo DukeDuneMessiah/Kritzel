@@ -1548,7 +1548,7 @@ fn render_section(
                     c.stacked(
                         "Werkzeuge im Zeichnen-Ribbon",
                         Some("Wähle die Werkzeuge für die Leiste. Die übrigen findest du unter «Weitere Befehle» (⋯)."),
-                        |ui| crate::editor::draw_toolbar_settings(ui, &mut s.ribbon_draw_tools),
+                        |ui| crate::editor::draw_toolbar_settings(ui, th, icons, &mut s.ribbon_draw_tools),
                     );
                     c.switch(
                         &mut s.show_icon_labels,
@@ -3460,6 +3460,52 @@ mod tests {
             1088.0,
             "einstellungen-bilder",
         );
+    }
+
+    /// The Ribbon view's part of "Allgemein" with the tool chips: `cargo test -p kritzel-desktop --lib
+    /// ribbon_tools_snapshot -- --ignored`.
+    #[test]
+    #[ignore]
+    fn ribbon_tools_snapshot() {
+        use crate::qa_render;
+        for (dark, name) in [
+            (true, "einstellungen-ribbon-dunkel"),
+            (false, "einstellungen-ribbon-hell"),
+        ] {
+            let th = if dark { Theme::DARK } else { Theme::LIGHT };
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            th.apply(&ctx);
+            let mut settings = Settings {
+                one_note_layout: true,
+                ..Default::default()
+            };
+            let mut state = PageState::default();
+            let info = Info {
+                backend: String::new(),
+                last_signal: String::new(),
+                press_gap: None,
+                root: String::new(),
+                error: None,
+                crash_log: None,
+                browser: false,
+                view: None,
+            };
+            let mut icons = crate::icons::Icons::default();
+            let mut output = None;
+            let (w, h) = (1280.0, 1800.0);
+            for frame in 0..3 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                    egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
+                        render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                    });
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), w, h, name);
+        }
     }
 
     /// Windowless capture of all sections: `cargo test -p kritzel-desktop --lib snapshots -- --ignored`.

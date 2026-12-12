@@ -184,7 +184,7 @@ fn sized_arrow_paths(
 }
 
 /// Math shapes in the shapes menu, see [`crate::math_shapes`] (frame from three points, typeset rendering).
-pub const MATH_KINDS: [(&str, &str); 9] = crate::math_shapes::MENU;
+pub const MATH_KINDS: [(&str, &str); 12] = crate::math_shapes::MENU;
 
 /// Quick note-taking symbols in the shapes menu (check, cross, bullet, important, question, arrow bullet).
 pub const SYMBOL_KINDS: [(&str, &str); 6] = crate::math_shapes::SYMBOLS;
@@ -414,6 +414,10 @@ fn continuous_arrow(paths: Vec<Vec<[f64; 2]>>) -> Vec<f64> {
 
 /// Outline of a shape as x, y, pressure (triples).
 pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
+    shape_points_at_scale(k, c, width, 1.0)
+}
+
+fn shape_points_at_scale(k: &str, c: &[f64], width: f64, scale: f64) -> Vec<f64> {
     let at = |i: usize| c.get(i).copied().unwrap_or(0.0);
     let closed = |mut a: Vec<f64>| {
         if a.len() >= 2 {
@@ -449,9 +453,13 @@ pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
         }
         "ELLIPSE" => {
             let (ux, uy, vx, vy) = (at(2) - at(0), at(3) - at(1), at(4) - at(0), at(5) - at(1));
-            (0..=96)
+            let radius = ux.hypot(uy) + vx.hypot(vy);
+            let steps = ((2.0 * PI * (radius * scale / 2.0).sqrt()).ceil() as usize)
+                .clamp(96, 4096)
+                .next_multiple_of(4);
+            (0..=steps)
                 .flat_map(|i| {
-                    let a = 2.0 * PI * i as f64 / 96.0;
+                    let a = 2.0 * PI * i as f64 / steps as f64;
                     let (sn, cs) = a.sin_cos();
                     [at(0) + ux * cs + vx * sn, at(1) + uy * cs + vy * sn]
                 })
@@ -464,7 +472,12 @@ pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
         // Center lines and fill corners: frame and tapping cover the whole typeset symbol.
         k if is_math_shape(k) => crate::math_shapes::glyph(k, c, width)
             .map(|g| {
-                let fill = g.polygons();
+                let fill = if g.contours.is_empty() {
+                    g.polygons()
+                } else {
+                    // Closed outlines cover the bounds without triangulating for hit testing.
+                    g.contours
+                };
                 g.lines
                     .into_iter()
                     .chain(fill)
@@ -483,6 +496,19 @@ pub fn shape_points(k: &str, c: &[f64], width: f64) -> Vec<f64> {
 }
 
 pub fn shape_outline(shape: &Shape) -> Vec<f64> {
+    shape_outline_at_scale(shape, 1.0)
+}
+
+/// Sample smooth shapes at the required output scale (pixels per page point); storage is unchanged.
+pub fn shape_outline_at_scale(shape: &Shape, scale: f64) -> Vec<f64> {
+    if let Some(sine) = crate::shapes::smooth_sine(shape, scale) {
+        return sine
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|&[x, y]| [x, y, 0.5])
+            .collect();
+    }
     if stored_head(shape).is_some() {
         if let Some(paths) = paths_of(shape) {
             let xy = if shape.k == "CURVE_ARROW" {
@@ -498,7 +524,7 @@ pub fn shape_outline(shape: &Shape) -> Vec<f64> {
                 .collect();
         }
     }
-    let sharp = shape_points(&shape.k, &shape.p, shape.w);
+    let sharp = shape_points_at_scale(&shape.k, &shape.p, shape.w, scale);
     if !shape
         .extra
         .get("roundCorners")
@@ -523,8 +549,9 @@ pub fn shape_outline(shape: &Shape) -> Vec<f64> {
             return sharp;
         }
         // Quadratic arc with tangents along the original edges.
-        for step in 0..=6 {
-            let t = step as f64 / 6.0;
+        let steps = ((cut * scale).sqrt().ceil() as usize).clamp(6, 128);
+        for step in 0..=steps {
+            let t = step as f64 / steps as f64;
             let p = (1.0 - t).powi(2) * cut / a;
             let q = t.powi(2) * cut / b;
             output.extend([

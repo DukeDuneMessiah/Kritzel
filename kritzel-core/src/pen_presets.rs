@@ -21,6 +21,23 @@ impl Preset {
         self.kind == other.kind
             && self.color == other.color
             && (self.width - other.width).abs() < 0.05
+            && self.dash() == other.dash()
+    }
+    /// Line style of this pen: 0 solid, 1 dashed, 2 dotted, 3 dash-dot (like `Stroke::d`). Markers are always solid.
+    pub fn dash(&self) -> i64 {
+        self.extra
+            .get(DASH_KEY)
+            .and_then(|v| v.as_i64())
+            .filter(|d| (1..=3).contains(d) && self.kind != "HIGHLIGHTER")
+            .unwrap_or(0)
+    }
+    /// Solid is the default and not stored, so pens without a line style look the same in older apps.
+    pub fn set_dash(&mut self, dash: i64) {
+        if (1..=3).contains(&dash) {
+            self.extra.insert(DASH_KEY.into(), dash.into());
+        } else {
+            self.extra.remove(DASH_KEY);
+        }
     }
 }
 pub fn pen_kind(kind: &str) -> Option<&'static str> {
@@ -109,7 +126,13 @@ pub fn apply(presets: &mut Vec<Preset>, command: Command) -> Result<bool, String
         Command::Add(p) => return add(presets, p),
         Command::Replace(i, mut p) if i < presets.len() => {
             validate(std::slice::from_ref(&p))?;
-            p.extra.extend(presets[i].extra.clone());
+            // Fields of newer apps survive; the ones known here come from the edited pen, also when it dropped them
+            // (a cleared name, back to a solid line).
+            for (key, value) in &presets[i].extra {
+                if ![NAME_KEY, DASH_KEY].contains(&key.as_str()) {
+                    p.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
             if presets[i] == p {
                 return Ok(false);
             }
@@ -270,6 +293,41 @@ mod command_tests {
         assert!(apply(&mut presets, Command::Remove(2)).unwrap());
         assert_eq!(presets.len(), 12);
     }
+
+    /// GitHub issue 2: the line style belongs to one pen, not to all of them.
+    #[test]
+    fn line_style_and_name_belong_to_the_edited_pen_and_can_be_taken_back() {
+        let mut presets = defaults();
+        let mut dotted = presets[1].clone();
+        dotted.set_dash(2);
+        set_preset_name(&mut dotted, "Punkte");
+        assert!(apply(&mut presets, Command::Replace(1, dotted.clone())).unwrap());
+        assert_eq!(presets[1].dash(), 2);
+        assert!(presets
+            .iter()
+            .enumerate()
+            .all(|(i, p)| i == 1 || p.dash() == 0));
+        // Same kind, color and width, but another line style: a pen of its own.
+        assert!(!presets[1].matches(&defaults()[1]));
+        assert!(add(&mut presets, defaults()[1].clone()).unwrap());
+        // Rename, then back to solid and nameless.
+        set_preset_name(&mut dotted, "Raster");
+        assert!(apply(&mut presets, Command::Replace(1, dotted.clone())).unwrap());
+        assert_eq!(preset_name(&presets[1]), Some("Raster"));
+        let shared = import_json(&export_json(&presets)).unwrap();
+        assert_eq!(shared, presets);
+        dotted.set_dash(0);
+        set_preset_name(&mut dotted, "");
+        assert!(apply(&mut presets, Command::Replace(1, dotted)).unwrap());
+        assert_eq!(presets[1], defaults()[1]);
+        // Out of range values and markers are solid.
+        let mut marker = defaults()[12].clone();
+        marker.set_dash(1);
+        assert_eq!(marker.dash(), 0);
+        marker.kind = "PENCIL".into();
+        marker.set_dash(9);
+        assert_eq!(marker.dash(), 0);
+    }
 }
 
 /// Bridge contract for Android/iOS and other hosts; rules stay in the typed core.
@@ -344,6 +402,8 @@ const LOOK_MAX_NAME: usize = 40;
 const LOOK_MAX_WIDTH: f64 = 100.0;
 /// Key of the name in `Preset::extra`.
 pub const NAME_KEY: &str = "n";
+/// Key of the line style in `Preset::extra` ([`Preset::dash`]).
+pub const DASH_KEY: &str = "d";
 
 /// Name of a pen, if it has one.
 pub fn preset_name(p: &Preset) -> Option<&str> {
@@ -376,7 +436,7 @@ fn clean_name(raw: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The set as exchange JSON (version, pens with k/c/w and optional name n).
+/// The set as exchange JSON (version, pens with k/c/w, optional name n and line style d).
 pub fn export_json(presets: &[Preset]) -> String {
     let list: Vec<serde_json::Value> = presets
         .iter()
@@ -388,6 +448,9 @@ pub fn export_json(presets: &[Preset]) -> String {
             o.insert("w".into(), p.width.into());
             if let Some(name) = preset_name(p).and_then(clean_name) {
                 o.insert(NAME_KEY.into(), name.into());
+            }
+            if p.dash() != 0 {
+                o.insert(DASH_KEY.into(), p.dash().into());
             }
             o.into()
         })
@@ -455,13 +518,15 @@ pub fn import_json(json: &str) -> Result<Vec<Preset>, String> {
         {
             extra.insert(NAME_KEY.into(), name.into());
         }
-        out.push(Preset {
+        let mut preset = Preset {
             kind: kind.into(),
             // Colors may come as Android ARGB (negative) or as an unsigned number.
             color: color as u32 as i32,
             width,
             extra,
-        });
+        };
+        preset.set_dash(item.get(DASH_KEY).and_then(|v| v.as_i64()).unwrap_or(0));
+        out.push(preset);
     }
     validate(&out)?;
     Ok(out)

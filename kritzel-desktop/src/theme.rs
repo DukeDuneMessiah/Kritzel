@@ -98,8 +98,8 @@ impl Theme {
         Stroke::new(0.5, self.line2)
     }
 
-    /// egui base settings matching the theme.
-    pub fn apply(&self, ctx: &egui::Context) {
+    /// egui colors and shapes matching the theme.
+    pub fn visuals(&self) -> egui::Visuals {
         let mut v = if self.dark {
             egui::Visuals::dark()
         } else {
@@ -138,10 +138,21 @@ impl Theme {
         v.widgets.hovered.bg_stroke = Stroke::NONE;
         v.widgets.open.weak_bg_fill = self.accc;
         v.widgets.active.weak_bg_fill = self.accc.gamma_multiply(1.15);
-        ctx.set_visuals(v);
+        v
+    }
+
+    /// egui base settings matching the theme.
+    pub fn apply(&self, ctx: &egui::Context) {
+        ctx.set_visuals(self.visuals());
         // Otherwise egui requests pass after pass over buttons with a tooltip until the pointer rests.
         // The wait after the last motion still applies, just with a timer instead of a loop.
-        ctx.all_styles_mut(|style| style.interaction.show_tooltips_only_when_still = false);
+        ctx.all_styles_mut(|style| {
+            style.interaction.show_tooltips_only_when_still = false;
+            // Touch: egui 0.37 lets every scroll area be dragged past its edge (up to a whole area away) and spring
+            // back. In pen windows, pen bars and menus a tap or short swipe then threw the content around (GitHub
+            // issue 2). Scrolling keeps coasting, but ends at the edge like everywhere else on Android and Windows.
+            style.spacing.scroll.kinetic.rubber_band = false;
+        });
     }
 }
 

@@ -22,6 +22,9 @@ history, other branches, tags, remotes and local-only data (recordings, notes). 
 - **Branches: `dev` for work, `main` for releases.** New features and fixes are committed and pushed to `dev` first (directly
   or via feature branches merged into `dev`). Every few days `dev` is merged into `main` as an official release (then tag
   `vX.Y.Z` and push that single tag by name). Commit directly to `main` only for release/hygiene fixes.
+- **Releases get notes.** Before tagging, add a section `## vX.Y.Z` to `CHANGELOG.md` with what is new, improved and
+  fixed, in plain words for users. The release workflow publishes that section as the text of the GitHub release
+  (without a section it falls back to GitHub's list of commits).
 - Check before every push: `git remote -v` shows only this repository, `git log --oneline` builds on its `origin/main` or
   `origin/dev`, `git status` shows nothing from `privat/`, `trainingsdaten/`, `.claude/` or raw recordings,
   `git log --format='%an <%ae> %cn <%ce>' origin/dev..HEAD | sort -u` shows only your own `noreply` identity, and

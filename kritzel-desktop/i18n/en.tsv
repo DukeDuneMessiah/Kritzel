@@ -25,17 +25,17 @@ Textmarker	Highlighter
 Speichern fehlgeschlagen: {}	Saving failed: {}
 Speichern im Hintergrund abgebrochen.	Saving in the background was cancelled.
 Zurück	Back
-Endlosfläche	Endless canvas
+Endlosfläche	Infinite canvas
 Seite {} von {}	Page {} of {}
 {} (nochmal tippen: Pinsel, Kalligrafiefeder, Buntstift, Kugelschreiber (echt))	{} (tap again: brush, calligraphy nib, colored pencil, true ballpoint)
 Farbe und Dicke	Color and width
-Endlosblatt – Ansicht und Inhalt	Endless page – view and content
+Endlosblatt – Ansicht und Inhalt	Infinite page – view and content
 Seiten: Scrollen (zu Blättern wechseln)	Pages: scrolling (switch to flipping)
 Seiten: Blättern (zu Scrollen wechseln)	Pages: flipping (switch to scrolling)
 Seiten	Pages
 Teilen und exportieren	Share and export
 Bild einfügen	Insert image
-Zum Ursprung des Endlosblatts	Back to the origin of the endless page
+Zum Ursprung des Endlosblatts	Back to the origin of the infinite page
 Seite einpassen	Fit page
 Kommentar einfügen	Insert comment
 Suchen	Search
@@ -91,7 +91,7 @@ Eigene Paletten, Import und Export: Einstellungen → Farben.	Own palettes, impo
 Seite {} von {} löschen?	Delete page {} of {}?
 Der Inhalt bleibt als Sicherung im Heft, lässt sich hier aber nicht rückgängig machen.	The content stays in the notebook as a backup, but this cannot be undone here.
 Löschen	Delete
-Im Endlosheft gibt es keine Seiten zum Löschen.	The endless notebook has no pages to delete.
+Im Endlosheft gibt es keine Seiten zum Löschen.	The infinite canvas has no pages to delete.
 Zum Ausrichten nur Handschrift auswählen.	To straighten, select only handwriting.
 Die Auswahl hat sich geändert. Bitte erneut ausrichten.	The selection has changed. Please straighten again.
 Keine eindeutige Schreiblinie. Den Winkel kannst du von Hand einstellen.	No clear writing line. You can set the angle by hand.
@@ -259,7 +259,7 @@ Es gibt keine eigenen Vorlagen.	There are no own templates.
 Leer	Blank
 Neue Seite: {}	New page: {}
 Diese Seite hat keine gültige Vorschaugrösse.	This page has no valid preview size.
-Diese Seite hat keinen PDF-Hintergrund. Im Endlosheft zuerst zu einer PDF-Seite scrollen.	This page has no PDF background. In the endless notebook, scroll to a PDF page first.
+Diese Seite hat keinen PDF-Hintergrund. Im Endlosheft zuerst zu einer PDF-Seite scrollen.	This page has no PDF background. On the infinite canvas, scroll to a PDF page first.
 Ausschnitt kopiert. Rechtsklick oder langes Halten an der Zielstelle, dann Einfügen.	Clip copied. Right-click or long-press at the target, then paste.
 Das PDF-Heft wurde geschlossen.	The PDF notebook was closed.
 Ziehe einen Rahmen um den gewünschten Inhalt.	Drag a frame around the content you want.
@@ -292,7 +292,7 @@ Präsentation beenden	End presentation
 Du hast während der Präsentation gezeichnet. Sollen die Zeichnungen übernommen werden?	You drew during the presentation. Keep the drawings?
 Beschädigtes Favoriten-Set: Originaldaten bleiben erhalten.	Damaged favorites set: the original data is kept.
 Diesen Stift gibt es schon (oder die Liste ist voll).	This pen already exists (or the list is full).
-Ausgaberahmen gibt es nur auf der Endlosfläche.	Output frames exist only on the endless canvas.
+Ausgaberahmen gibt es nur auf der Endlosfläche.	Output frames exist only on the infinite canvas.
 Seitenaufteilung: Rahmen am Rand oder an der Nummer verschieben, an den Ecken in der Grösse ändern.	Page layout: move frames at their edge or number, resize them at the corners.
 Auf der Fläche ist noch nichts zum Drucken.	There is nothing to print on the canvas yet.
 A4 hoch	A4 portrait
@@ -346,7 +346,7 @@ Seite nach oben	Move page up
 Seite nach unten	Move page down
 Blättern oder Scrollen	Flip or scroll
 Zum Ursprung	To the origin
-Endlos-Modus	Endless mode
+Endlos-Modus	Infinite mode
 Seite aufdecken	Reveal page
 Heft aufdecken	Reveal notebook
 Alles zudecken	Cover everything
@@ -363,7 +363,7 @@ A5 hoch	A5 portrait
 A5 quer	A5 landscape
 {} · kommt	{} · coming
 Seitenformat je Seite umstellen kommt noch (F14).	Changing the page format per page is coming (F14).
-Zu Endlosblatt umstellen	Convert to endless page
+Zu Endlosblatt umstellen	Convert to infinite page
 Geht bei einer einzelnen Papierseite ohne PDF.	Works for a single paper page without PDF.
 Alle Richtungen	All directions
 Linie	Line
@@ -380,7 +380,7 @@ Auf dunklem Papier werden Linien und Punkte hell.	On dark paper, lines and dots 
 Vollansicht beenden (Esc)	Exit full view (Esc)
 Vollansicht: nur die Seite, die Stifte schweben oben	Full view: only the page, the pens float at the top
 Weitere Vorlagen, Papierfarbe und Abstand	More templates, paper color and spacing
-Weitere Vorlagen gibt es für Papierseiten. Endlosflächen haben Leer, Liniert, Kariert und Gepunktet.	More templates exist for paper pages. Endless canvases have blank, lined, squared and dotted.
+Weitere Vorlagen gibt es für Papierseiten. Endlosflächen haben Leer, Liniert, Kariert und Gepunktet.	More templates exist for paper pages. Infinite canvases have blank, lined, squared and dotted.
 {} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.	{} · {} pt. Tap again to open the properties, drag to reorder.
 Radierer · {}. Nochmal tippen öffnet Modus und Grösse.	Eraser · {}. Tap again to open mode and size.
 Dieses Set ist voll (16 Stifte).	This set is full (16 pens).
@@ -660,17 +660,16 @@ Alle Hefte	All notebooks
 Neu	New
 PDF öffnen …	Open PDF …
 OneNote importieren …	Import OneNote …
+Notizbuch mit Vorlage …	Notebook from template …
 Notizbuch nach App-Standard	Notebook with the app default
 Notizbuch mit Papierseiten	Notebook with paper pages
 PDF öffnen	Open PDF
 {} importieren	Import {}
 Kommt bald	Coming soon
 PDF als neues Heft anlegen; Handschrift, Notizen und Textfelder aus Goodnotes, Firefox, Edge und anderen werden bearbeitbar	Create a notebook from a PDF; handwriting, notes and text boxes from Goodnotes, Firefox, Edge and others become editable
-Notizbuch mit Vorlage …	Notebook with template …
 Vorlage, Papierfarbe, Abstand und Seitenformat wählen	Choose template, paper color, spacing and page format
 PDF als neues Heft anlegen	Create a new notebook from a PDF
 OneNote-Abschnitte (.one) oder ganze Notizbücher als Hefte übernehmen	Take over OneNote sections (.one) or whole notebooks as notebooks
-Neuer Ordner …	New folder …
 Der Papierkorb ist leer.	The trash is empty.
 Keine Favoriten. Wähle ein Heft und tippe auf den Stern, oder halte einen Ordner gedrückt und wähle „Zu Favoriten“.	No favorites. Choose a notebook and tap the star, or long-press a folder and choose “To favorites”.
 Hier liegen deine schnellen Notizen, bis du sie sortierst. Tippe auf „Schnelle Notiz“, schreib los und räume später auf.	Your quick notes stay here until you sort them. Tap “Quick note”, start writing and tidy up later.
@@ -740,8 +739,6 @@ Ordner „{}“ gelöscht.	Folder “{}” deleted.
 Heft konnte nicht gelesen werden: {}	The notebook could not be read: {}
 Heft speichern	Save notebook
 Kritzel-Heft	Kritzel notebook
-Heft heruntergeladen.	Notebook downloaded.
-Heft gespeichert: {}	Notebook saved: {}
 Nicht angelegt: {}	Not created: {}
 An „{}“ angehängt (jetzt {} Seiten). Die Notiz liegt im Papierkorb.	Appended to “{}” (now {} pages). The note is in the trash.
 Anhängen nicht möglich: {}	Appending not possible: {}
@@ -846,11 +843,9 @@ Datei konnte nicht umbenannt werden: {}	The file could not be renamed: {}
 Fach wechseln, Bibliothek, neues Heft	Switch subject, library, new notebook
 Fächer verwalten …	Manage subjects …
 Bibliothek öffnen	Open library
-Neue Gruppe …	New group …
 Bereich wählen	Choose section
 Zurück zur übergeordneten Ebene	Back to the parent level
 Weitere Tabs und Gruppen	More tabs and groups
-Neues Heft in dieser Ebene	New notebook on this level
 Keine Verbindung: {}	No connection: {}
 Keine Verbindung	No connection
 Microsoft lehnt die Anmeldung mit Code ab. In Azure (App-Registrierung › Authentifizierung) einmalig „Öffentliche Clientflows zulassen“ auf Ja stellen, dann erneut versuchen. Dieselbe App-ID wie in Android Alt ist richtig.	Microsoft rejects signing in with a code. In Azure (app registration › Authentication) set “Allow public client flows” to Yes once, then try again. The same app ID as in Android Alt is correct.
@@ -863,7 +858,7 @@ keine	none
 Anmeldung speichern: {}	Saving the sign-in: {}
 Nicht bei OneDrive angemeldet.	Not signed in to OneDrive.
 Kein Ordner für den Merkzettel.	No folder for the note.
-Endlos	Endless
+Endlos	Infinite
 neu	new
 {} in der Cloud nicht lesbar	{} not readable in the cloud
 Gelöschte Hefte in der Cloud entfernen …	Removing deleted notebooks in the cloud …
@@ -990,7 +985,7 @@ Einzelne Notizbücher	Single notebooks
 Notizbücher einzeln wählen	Choose notebooks one by one
 Ordnerstruktur übernehmen (Goodnotes-Ordner werden Kritzel-Ordner)	Keep the folder structure (Goodnotes folders become Kritzel folders)
 Ordnerstruktur übernehmen (Goodnotes-Ordner werden Unterordner)	Keep the folder structure (Goodnotes folders become subfolders)
-Jedes Notizbuch wird ein Heft mit seinen Seiten; ein unendliches Whiteboard wird eine Endlosseite.	Each notebook becomes a Kritzel notebook with its pages; an infinite whiteboard becomes an endless page.
+Jedes Notizbuch wird ein Heft mit seinen Seiten; ein unendliches Whiteboard wird eine Endlosseite.	Each notebook becomes a Kritzel notebook with its pages; an infinite whiteboard becomes an infinite page.
 Goodnotes wird importiert …	Importing Goodnotes …
 Notizbuch {} von {}	Notebook {} of {}
 Goodnotes-Notizbücher wählen	Choose Goodnotes notebooks
@@ -1116,13 +1111,13 @@ Palette importieren	Import palette
 Zurück (Esc)	Back (Esc)
 Oben links fest	Pinned top-left
 Oben links fest: oben und links begrenzt, rechts und unten offen.	Pinned top-left: bounded at the top and left, open to the right and bottom.
-Endlosheft (oben links fest)	Endless notebook (pinned top-left)
-Neue Hefte als Endlosheft anlegen	Create new notebooks as endless notebooks
+Endlosheft (oben links fest)	Infinite canvas (pinned top-left)
+Neue Hefte als Endlosheft anlegen	Create new notebooks as infinite canvases
 Gilt für „Neues Heft“ in der Bibliothek.	Applies to “New notebook” in the library.
-Standard für Endlosflächen	Default for endless canvases
+Standard für Endlosflächen	Default for infinite canvases
 Dieses Heft	This notebook
 Weicht nur für das geöffnete Heft vom Standard ab.	Differs from the default only for the open notebook.
-Papierseite als Endlosblatt weiterführen	Continue the paper page as an endless page
+Papierseite als Endlosblatt weiterführen	Continue the paper page as an infinite page
 Dieses Heft hat genau eine Papierseite ohne PDF.	This notebook has exactly one paper page without PDF.
 Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ wechselt mit dem Betriebssystem.	Dark is easy on the eyes in the evening, light looks like paper. “Like the system” follows the operating system.
 Wie das System	Like the system
@@ -1224,7 +1219,7 @@ In Fachablagen heisst die Datei wie das Heft, z. B. Serie 3.kritzel, auch nach d
 Anmelden und abgleichen	Sign in and sync
 Über das Wolkensymbol in der Bibliothek, mit OneDrive oder Nextcloud. Der Abgleich legt die Hefte in „Kritzel/_data“ ab (bei Nextcloud im gewählten Ordner).	Via the cloud icon in the library, with OneDrive or Nextcloud. The sync puts the notebooks into “Kritzel/_data” (with Nextcloud in the chosen folder).
 Fertige PDFs in der Cloud	Finished PDFs in the cloud
-Mit Ordnern: wie in Android Alt Kritzel/<Fach>/<Titel>.pdf. Flach: alle direkt in „Kritzel“. Nur Hefte ohne PDF-Hintergrund oder Endlosfläche; die übrigen behalten ihre PDF aus Android Alt.	With folders: as in Android Alt Kritzel/<subject>/<title>.pdf. Flat: all directly in “Kritzel”. Only notebooks without a PDF background or endless canvas; the others keep their PDF from Android Alt.
+Mit Ordnern: wie in Android Alt Kritzel/<Fach>/<Titel>.pdf. Flach: alle direkt in „Kritzel“. Nur Hefte ohne PDF-Hintergrund oder Endlosfläche; die übrigen behalten ihre PDF aus Android Alt.	With folders: as in Android Alt Kritzel/<subject>/<title>.pdf. Flat: all directly in “Kritzel”. Only notebooks without a PDF background or infinite canvas; the others keep their PDF from Android Alt.
 Mit Ordnern	With folders
 Sicherung wöchentlich in die Cloud legen	Put a weekly backup into the cloud
 Ein ZIP aller Hefte im Ordner Kritzel/_backup (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB.	A ZIP of all notebooks in the folder Kritzel/_backup (the last three stay). That is a lot of data: several hundred MB with many notebooks.
@@ -1274,7 +1269,7 @@ Kein Browserdokument	No browser document
 In diesem Heft können keine Papierseiten dupliziert werden.	Paper pages cannot be duplicated in this notebook.
 Ungültige oder bereits verwendete Seitenkennung.	Invalid or already used page ID.
 Seite nicht gefunden.	Page not found.
-Eine Endlosfläche lässt sich nicht als Seite löschen.	An endless canvas cannot be deleted as a page.
+Eine Endlosfläche lässt sich nicht als Seite löschen.	An infinite canvas cannot be deleted as a page.
 Das Bild hat kein unterstütztes Format oder eine ungültige Grösse.	The image has an unsupported format or an invalid size.
 Die Seitengrösse ist ungültig.	The page size is invalid.
 Diese Bildkennung ist bereits vorhanden.	This image ID already exists.
@@ -1338,11 +1333,11 @@ Ungültige Abdeckungsgeste oder Seitengrösse.	Invalid cover gesture or page siz
 Ungültige Stiftposition.	Invalid pen position.
 Bitte das Diagramm zuerst gerade drehen (0°), dann geht dies.	Please straighten the chart first (0°), then this works.
 Einrasten geht nur bei x/y-Diagrammen mit Zahlen.	Snapping only works for x/y charts with numbers.
-Nur ein Heft mit einer einzelnen Seite ohne PDF kann zum Endlosheft werden.	Only a notebook with a single page without PDF can become an endless notebook.
+Nur ein Heft mit einer einzelnen Seite ohne PDF kann zum Endlosheft werden.	Only a notebook with a single page without PDF can become an infinite canvas.
 Tafelgrün	Chalkboard green
 Ungültige Papierfarbe.	Invalid paper color.
-Ungültige Endlosblatt-Einstellungen.	Invalid endless page settings.
-Beschädigte Endlosblatt-Seite.	Damaged endless page.
+Ungültige Endlosblatt-Einstellungen.	Invalid infinite page settings.
+Beschädigte Endlosblatt-Seite.	Damaged infinite page.
 Beschädigte Rahmenliste.	Damaged frame list.
 Ungültiger Rahmen.	Invalid frame.
 Ungültige Radierparameter.	Invalid eraser parameters.
@@ -1420,7 +1415,7 @@ Kein Speicherplatz mehr in der Nextcloud.	No storage space left in Nextcloud.
 Keine Verbindung: Das Zertifikat der Nextcloud wird nicht anerkannt (selbst signiert?). Kritzel braucht ein gültiges Zertifikat, z. B. von Let's Encrypt. ({})	No connection: the Nextcloud certificate is not accepted (self-signed?). Kritzel needs a valid certificate, e.g. from Let's Encrypt. ({})
 Keine Seiten gewählt.	No pages chosen.
 Keine Hefte zum Zusammenfügen.	No notebooks to merge.
-Endloshefte lassen sich nicht zusammenfügen.	Endless notebooks cannot be merged.
+Endloshefte lassen sich nicht zusammenfügen.	Infinite canvases cannot be merged.
 Die Hefte haben keine Seiten.	The notebooks have no pages.
 Ein Heft lässt sich nicht an sich selbst anhängen.	A notebook cannot be appended to itself.
 Die Notiz hat keine Seiten.	The note has no pages.
@@ -1454,12 +1449,12 @@ Kritzel liest OneNote-Abschnitte nur aus dem Speicher.	Kritzel reads OneNote sec
 Bild ohne Daten	Image without data
 Link auf Datei oder OneNote-Seite (als Text übernommen)	Link to a file or OneNote page (taken over as text)
 Die Seite gibt es in diesem Heft nicht mehr.	The page no longer exists in this notebook.
-Den Hintergrund einer Endlosfläche stellst du in den Zeicheneinstellungen ein.	You set the background of an endless canvas in the drawing settings.
+Den Hintergrund einer Endlosfläche stellst du in den Zeicheneinstellungen ein.	You set the background of an infinite canvas in the drawing settings.
 Ungültiger Linienabstand.	Invalid line spacing.
 Ungültiges Seitenformat.	Invalid page format.
-Die Papierfarbe einer Endlosfläche steht in den Endlos-Einstellungen.	The paper color of an endless canvas is in the endless settings.
+Die Papierfarbe einer Endlosfläche steht in den Endlos-Einstellungen.	The paper color of an infinite canvas is in the infinite canvas settings.
 Die Vorlage braucht einen Namen.	The template needs a name.
-Eine Endlosfläche lässt sich nicht als Seitenvorlage speichern.	An endless canvas cannot be saved as a page template.
+Eine Endlosfläche lässt sich nicht als Seitenvorlage speichern.	An infinite canvas cannot be saved as a page template.
 Seite ist kein Objekt.	The page is not an object.
 Vorlage ist kein Objekt.	The template is not an object.
 Vorlage ohne Namen.	Template without a name.
@@ -1486,7 +1481,7 @@ Ungültiger PDF-Ausschnitt.	Invalid PDF clip.
 Der PDF-Ausschnitt ist zu klein.	The PDF clip is too small.
 Der PDF-Ausschnitt konnte nicht gerendert werden.	The PDF clip could not be rendered.
 Im PDF-Ausschnitt ist kein sichtbarer Inhalt.	There is no visible content in the PDF clip.
-Endlosflächen gehen als Bild.	Endless canvases go out as images.
+Endlosflächen gehen als Bild.	Infinite canvases go out as images.
 Seiten mit PDF-Hintergrund gehen als Bild.	Pages with a PDF background go out as images.
 Die PDF ist verschlüsselt; Kritzel kann nicht in sie schreiben.	The PDF is encrypted; Kritzel cannot write into it.
 Vektor-Export gilt nur für Papierseiten ohne PDF-Hintergrund.	Vector export works only for paper pages without a PDF background.
@@ -1679,9 +1674,7 @@ Abgleich {}/{}	Sync {}/{}
 Kritzel · Rust-Webvorschau	Kritzel · Rust web preview
 Adaptive Vorhersage bis {} ms (F7 weniger, F8 mehr)	Adaptive prediction up to {} ms (F7 less, F8 more)
 Download fehlgeschlagen: {}	Download failed: {}
-Neues Endlosheft	New endless notebook
 Neuer Unterordner	New subfolder
-Neuer Unterordner …	New subfolder …
 Auswahl beenden	End selection
 Oberste Ebene	Top level
 Korrigierte Kopie anlegen	Create corrected copy
@@ -1743,7 +1736,7 @@ Ink lab · Aufnahme	Ink lab · recording
 Ausschnitt abgebrochen.	Clip cancelled.
 Antippen: nochmal zeigen	Tap: show again
 Dezent: langsam etwas breiter, Tintenpunkt am Anfang	Subtle: slowly a bit wider, ink dot at the start
-Freies Endlosheft	Free endless notebook
+Freies Endlosheft	Infinite canvas (free)
 Seitentaste 1	Side button 1
 Seitentaste 2	Side button 2
 Angelerntes Signal	Learned signal
@@ -1836,8 +1829,8 @@ Duplizieren	Duplicate
 Durchgestrichen	Strikethrough
 Durchgezogen	Solid
 Ebene	Level
-Endlosblatt	Endless canvas
-Endlosheft	Endless notebook
+Endlosblatt	Infinite canvas
+Endlosheft	Infinite canvas
 Entf	Del
 Entfernen	Remove
 Entsperren	Unlock
@@ -2063,8 +2056,10 @@ Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Krei
 Haltezeit	Hold time
 Kurz	Short
 Lang	Long
+Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Formen entstehen.	How long the pen has to rest. Long helps if shapes appear by accident while writing.
+Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile.	Lines snap in 45° steps (0°, 45°, 90° …), shapes snap to other shapes, with guide lines. Off: everything is completely free, also when dragging a held shape. Also available through the magnet in the tool row.
+Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	Screen points: how close a point or edge has to be to snap.
 Lang hilft, wenn beim Schreiben versehentlich Formen entstehen.	Long helps if shapes appear by accident while writing.
-Name (optional)	Name (optional)
 ↶ Handschrift behalten	↶ Keep handwriting
 Kurzbefehl Strg+Alt+K	Shortcut Ctrl+Alt+K
 Startet einen Bildschirmausschnitt aus jedem Programm, solange Kritzel läuft. Rahmen mit dem Stift ziehen; der Ausschnitt kommt so gross wie am Bildschirm ins offene Heft.	Starts a screen clip from any program while Kritzel is running. Drag a frame with the pen; the clip goes into the open notebook at the size it had on screen.
@@ -2136,7 +2131,7 @@ Führungslinien beim Ausrichten	Guide lines when aligning
 Einrasten: Führungslinien	Snapping: guide lines
 Zuerst den Magnet einschalten	Switch the magnet on first
 Einrasten (Magnet) ist aus. Zuerst den Magnet einschalten.	Snapping (magnet) is off. Switch the magnet on first.
-Mit Mathe-Modus aus: dort entstehen nur Mathe-Zeichen beim Halten	Off while math mode is on: holding only creates math signs there
+Form beim Halten: Im Mathe-Modus nur grosse Formen, lange Pfeile und Mathe-Zeichen. Linien und kleine Zeichen bleiben Handschrift.	Hold to shape: in math mode only large shapes, long arrows and math signs. Lines and small signs stay handwriting.
 Mathe-Funktionen …	Math functions …
 Ansicht	View
 Seiten-Menü	Page menu
@@ -2366,7 +2361,6 @@ lang gestrichelt	long dashed
 Unterstrichen	Underline
 FARBE	COLOR
 IN GRUPPE VERSCHIEBEN	MOVE TO GROUP
-FÄCHER	SUBJECTS
 EINFÜGEN	INSERT
 bis 	to 
 OneDrive-Konto	OneDrive account
@@ -2397,7 +2391,6 @@ Dieses Ziel lässt sich im Browser nicht öffnen.	This target cannot be opened i
 Fächer	Subjects
 Zurück zu allen Fächern	Back to all subjects
 Fach verknüpfen	Link subject
-Ausschnitt	Clip
 PDF-Ausschnitt (Vorschau) …	PDF clip (preview) …
 Ausschnitt: Rahmen über PDF oder Notizen ziehen (Rechtsklick: PDF-Vorschau)	Clip: drag a frame over a PDF or notes (right-click: PDF preview)
 Ausschnitt: Rahmen über PDF oder Notizen ziehen — kopiert automatisch den passenden Inhalt	Clip: drag a frame over a PDF or notes — automatically copies the matching content
@@ -2408,7 +2401,7 @@ Nichts zum Rückgängig machen.	Nothing to undo.
 Nichts zum Wiederholen.	Nothing to redo.
 Nur verfügbar, wenn auf dieser Seite eine PDF liegt.	Only available when this page contains a PDF.
 In diesem Heft können keine PDF-Seiten eingefügt werden.	PDF pages cannot be inserted in this notebook.
-Nur auf Papierseiten verfügbar, nicht im Endlosheft.	Only available on paper pages, not in an endless notebook.
+Nur auf Papierseiten verfügbar, nicht im Endlosheft.	Only available on paper pages, not on an infinite canvas.
 Kommentarseiten sind nur neben einer Papier- oder PDF-Seite möglich.	Comment pages can only be added next to a paper or PDF page.
 Dies ist bereits die erste Seite.	This is already the first page.
 Dies ist bereits die letzte Seite.	This is already the last page.
@@ -2428,25 +2421,38 @@ Fragezeichen	Question mark
 Pfeilpunkt	Arrow bullet
 Beschriftungen unter Symbolen	Labels under icons
 Zeigt kurze Namen unter den Werkzeug-Symbolen in der Ribbon-Leiste (hilfreich zum Kennenlernen).	Shows short names under icon buttons in the ribbon (helpful while learning the icons).
-Vor	Redo
+Rückg.	Undo
+Wiederh.	Redo
+Laser	Laser
+Vollbild	Full
+Kritzeln	Scribble
+Winkel	Angle
+Objekte	Objects
+Linien	Guides
+PDF	PDF
+Textwahl	Select
+Alle Komm.	Comments
+Blatt	Sheet
+Komm.-Seite	Comm. page
+Zeigen	Show
+Ursprung	Origin
+Seite zeigen	Show page
+Heft zeigen	Show all
+Zudecken	Cover all
+Aufgabe	Task
 Hand	Hand
-Suchen	Search
 Teilen	Split
 Export	Export
 Optionen	Settings
 Halten	Hold
 Schalt.	Circuit
 Magnet	Snap
-Raster	Grid
 Nur Stift	Pen only
-Screen	Clip
-Seiten	Pages
+Screen	Screen
 Leiste	Sidebar
 Einpass.	Fit
-Komm.	Notes
+Komm.	Comment
 Dupl.	Dup.
-Hoch	Up
-Runter	Down
 Tab anheften	Pin tab
 Tab lösen	Unpin tab
 Fokus-Timer	Focus timer
@@ -2461,7 +2467,7 @@ Langer Fokus (45 Min)	Long focus (45 min)
 Pause	Break
 Pause (5 Min)	Break (5 min)
 Pausieren	Pause
-Weiter	Resume
+Fortsetzen	Resume
 +5 Minuten	+5 minutes
 Timer stoppen	Stop timer
 Pause vorbei — weiter geht's!	Break is over — back to work!
@@ -2487,8 +2493,7 @@ Sehr früh	Very early
 Früh	Early
 Streng	Strict
 Auslösen beim Kritzeln	Scribble sensitivity
-Nach vorne	Move to front
-Nach hinten	Move to back
+Ab wie vielen Richtungswechseln über Tinte radiert wird. „Sehr früh“ oder „Früh“ greift schon nach kurzem Durchstreichen.	How many direction reversals over ink trigger erasing. “Very early” or “Early” erases after a shorter scratch-out.
 Wähle eine Kategorie, um die Reihenfolge zu ändern.	Choose a category to change the order.
 Markierung	Marker
 Symbole an den Enden und auf der Leitung	Symbols at the ends and along the wire
@@ -2522,7 +2527,7 @@ PDF als Heft übernehmen; Handschrift aus Anmerkungen wird editierbar	Take over 
 Textformatierung	Text formatting
 Verknüpfte Tabellen	Linked tables
 Papiervorlagen	Paper templates
-Endlosseiten	Endless pages
+Endlosseiten	Infinite pages
 als Striche	as strokes
 als einfacher Text	as plain text
 als Textfeld mit Nummer	as a text box with its number
@@ -2575,7 +2580,7 @@ Gedrehte Bilder wurden ungedreht exportiert.	Rotated images were exported withou
 Excalidraw-Zeichnungen (.excalidraw, auch aus Obsidian) mit Freihand, Formen, Pfeilen, Text und Bildern	Excalidraw drawings (.excalidraw, also from Obsidian) with free-hand strokes, shapes, arrows, text and images
 als einfacher Text mit Schrift und Ausrichtung	as plain text with font and alignment
 als Blatt in der Papierfarbe, ohne Linien	as a sheet in the paper color, without lines
-Rahmen gibt es nur auf Endlosseiten; sie wurden übersprungen.	Frames exist only on endless pages; they were skipped.
+Rahmen gibt es nur auf Endlosseiten; sie wurden übersprungen.	Frames exist only on infinite pages; they were skipped.
 Die Zeichnung in der Obsidian-Notiz ist beschädigt.	The drawing in the Obsidian note is damaged.
 In der Obsidian-Notiz fehlt die Excalidraw-Zeichnung.	The Obsidian note contains no Excalidraw drawing.
 Die Excalidraw-Datei ist beschädigt: {}	The Excalidraw file is damaged: {}
@@ -2634,7 +2639,6 @@ Notizbuch-Navigation	Notebook navigation
 Wähle zwischen Heft-Tabs oben und einer Seitenleiste mit Abschnittsgruppen und Seiten.	Choose top notebook tabs or a sidebar with section groups and pages.
 Navigation anzeigen	Show navigation
 Navigation ausblenden	Hide navigation
-Neuer Abschnitt	New section
 Seitentitel ändern	Rename page
 Der OneNote-Abschnitt enthält keine Seiten.	The OneNote section contains no pages.
 Die Vorlage ist keine Endlosfläche.	The template is not an infinite canvas.
@@ -2645,6 +2649,120 @@ Werkzeuge im Zeichnen-Ribbon	Draw ribbon tools
 Wähle die Werkzeuge für die Leiste. Die übrigen findest du unter «Weitere Befehle» (⋯).	Choose the tools for the toolbar. Find the others under More commands (⋯).
 Standardbelegung wiederherstellen	Restore default tools
 Werkzeuge auswählen	Choose tools
+Dateizugriff abgebrochen.	File access cancelled.
+Die Markdown-Datei ist kein gültiger UTF-8-Text.	The Markdown file is not valid UTF-8 text.
+Markdown-Datei speichern	Save Markdown file
+Markdown-Notiz	Markdown note
+Markdown öffnen	Open Markdown
+Ungespeichert	Unsaved
+Leseansicht	Reading view
+Leseansicht: fortlaufend, Sperren, Seite	Reading view: continuous, locks, side
+Seiten fortlaufend scrollen	Scroll pages continuously
+Zoom sperren	Lock zoom
+Nur senkrecht verschieben	Move up and down only
+Links statt rechts anzeigen	Show on the left instead of the right
+Markdown	Markdown
+Die Datei ist zu groß für eine Markdown-Notiz (höchstens 4 MB).	The file is too large for a Markdown note (at most 4 MB).
+Weitere Aktionen	More actions
+Als Datei speichern (.md)	Save as file (.md)
+In die Bibliothek kopieren	Copy to library
+Suchen (Strg+F)	Search (Ctrl+F)
+Gliederung	Outline
+Überschriften beginnen mit #.	Headings start with #.
+Lesen	Read
+Beides	Both
+{} Wörter	{} words
+{} Zeichen · {} von {} Aufgaben erledigt	{} characters · {} of {} tasks done
+Zurück zur Bibliothek	Back to library
+Überschrift (Strg+1 bis 3)	Heading (Ctrl+1 to 3)
+Überschrift {}	Heading {}
+Durchgestrichen (Strg+Umschalt+X)	Strikethrough (Ctrl+Shift+X)
+Liste	List
+Nummerierte Liste	Numbered list
+Aufgaben (Strg+Enter hakt ab)	Tasks (Ctrl+Enter ticks off)
+Zitat	Quote
+Code	Code
+Link (Strg+K)	Link (Ctrl+K)
+Trennlinie	Divider
+Ein anderes Programm hat die Datei geändert.	Another program changed the file.
+Nicht gespeichert: {}	Not saved: {}
+Meinen Text behalten	Keep my text
+Beides behalten	Keep both
+Erneut versuchen	Try again
+Suchen …	Search …
+Keine Treffer	No matches
+Vorheriger Treffer	Previous match
+Nächster Treffer	Next match
+Suche schließen	Close search
+Schreib los. # macht eine Überschrift, - eine Liste.	Start writing. # makes a heading, - a list.
+Noch kein Text.	No text yet.
+Notiz nicht gespeichert: {}	Note not saved: {}
+Aus einer Notiz öffnen sich nur Webadressen und Markdown-Dateien.	A note only opens web addresses and Markdown files.
+Neue Notiz	New note
+Datei konnte nicht gelesen werden.	The file could not be read.
+Die Notiz liegt nicht in der Bibliothek.	The note is not in the library.
+Notiz konnte nicht gelesen werden: {}	The note could not be read: {}
+Bild im Internet: {}	Image on the web: {}
+Bild nicht gefunden: {}	Image not found: {}
+Bild wird geladen …	Loading image …
+Schmal	Narrow
+Breit	Wide
+Ganze Notiz	Whole note
+Markdown-Karte nicht gefunden.	Markdown card not found.
+Die Datei ist zu groß für eine Karte (höchstens 512 KB).	The file is too large for a card (at most 512 KB).
+Der Text ist zu lang für eine Karte (höchstens 512 KB).	The text is too long for a card (at most 512 KB).
+Neue Markdown-Karte …	New Markdown card …
+Markdown-Datei einfügen	Insert Markdown file
+Markdown-Karte	Markdown card
+Datei nicht erreichbar, Änderungen bleiben im Heft	File out of reach, changes stay in the notebook
+Die Datei hat inzwischen einen anderen Stand.	The file has changed in the meantime.
+Text der Datei nehmen	Use the text of the file
+Datei überschreiben	Overwrite file
+Als Seite öffnen	Open as page
+Notiz aus der Bibliothek	Note from the library
+In der Bibliothek liegt noch keine Markdown-Notiz.	There is no Markdown note in the library yet.
+Markdown bearbeiten	Edit Markdown
+Datei gespeichert: {}	File saved: {}
+Datei heruntergeladen.	File downloaded.
+Das Bild ist keine Markdown-Notiz.	The image is not a Markdown note.
+Notiz nicht gefunden.	Note not found.
+Die Mediendatei konnte nicht heruntergeladen werden.	The media file could not be downloaded.
+Neu in {}	New in {}
+Notizbuch mit Seiten	Notebook with pages
+Unbegrenzt, wächst beim Schreiben mit	Unlimited, grows as you write
+Papierseiten in A4 zum Blättern	A4 paper pages to flip through
+Papier, Farbe und Seitenformat wählen	Choose paper, color and page format
+Nur tippen, gespeichert als Textdatei (.md)	Typed text, saved as a text file (.md)
+Sofort losschreiben, später einsortieren	Start writing now, sort it later
+Öffnen und importieren	Open and import
+Fach wechseln	Switch subject
+Hauptordner	Main folder
+Gerendert	Rendered
+Den Text schreiben	Write the text
+Text und Ergebnis nebeneinander	Text and result side by side
+So sieht die Karte aus	What the card looks like
+Karte einstellen	Card options
+Breite der Karte	Width of the card
+Auf der Karte steht	The card shows
+Dein Text steht auf der Karte im Heft.	Your text is on the card in the notebook.
+Neue Markdown-Karte	New Markdown card
+Eine .md-Datei von irgendwo bearbeiten	Edit an .md file from anywhere
+Seite gelöscht. Strg+Z holt sie zurück.	Page deleted. Ctrl+Z brings it back.
+Andere Gruppe	Another group
+Die Hefte kommen eine Ebene höher	Its notebooks move up one level
+Gruppe auflösen	Dissolve group
+Strg+Z holt sie zurück	Ctrl+Z brings it back
+Seitenliste ausblenden	Hide page list
+Seitenliste einblenden	Show page list
+Einrasten: Führungslinien (Alle, Mitten, Aus)	Snap: guide lines (all, centers, off)
+Update verfügbar	Update available
+Später	Later
+Doppelintegral	Double integral
+Dreifachintegral	Triple integral
+Doppelringintegral	Double contour integral
+Doppel-∫	Double ∫
+Dreifach-∫	Triple ∫
+Doppelring	Double ring
 Kategorie für den nächsten gespeicherten Baustein	Category for the next saved snippet
 Kategorie	Category
 Name der Kategorie	Category name

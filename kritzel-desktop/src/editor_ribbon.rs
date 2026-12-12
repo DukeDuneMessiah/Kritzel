@@ -25,6 +25,10 @@ const PEN_MORE: f32 = 22.0;
 /// Below this window width, search, view and settings move into the overflow.
 const COLLAPSE_RIGHT: f32 = 900.0;
 const DUPLICATE_PEN: &str = "Diesen Stift gibt es schon im Set. Ändere Art, Farbe oder Dicke.";
+/// Line styles in the order of `Stroke::d`.
+const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
+/// What holding still does while math mode is on.
+pub(super) const HOLD_IN_MATH: &str = "Form beim Halten: Im Mathe-Modus nur grosse Formen, lange Pfeile und Mathe-Zeichen. Linien und kleine Zeichen bleiben Handschrift.";
 const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
 pub(super) const KINDS: [(&str, &str); 8] = [
     ("FOUNTAIN", "Füller"),
@@ -96,6 +100,7 @@ pub(super) enum Cmd {
     Blocks,
     Table,
     Diagram,
+    Markdown,
     Format,
     Paper,
     AddPage,
@@ -151,33 +156,69 @@ fn draw_tools() -> impl Iterator<Item = (u16, Cmd)> {
         .map(|(index, cmd)| (1 << index, cmd))
 }
 
-pub(crate) fn draw_toolbar_settings(ui: &mut Ui, pinned: &mut u16) {
+/// Choice of the tools in the Draw ribbon (settings): one chip per tool with its icon, as in the ribbon.
+pub(crate) fn draw_toolbar_settings(ui: &mut Ui, th: &Theme, icons: &mut Icons, pinned: &mut u16) {
     let height = if cfg!(target_os = "android") {
         48.0
     } else {
-        28.0
+        34.0
     };
-    ui.collapsing(crate::i18n::t("Werkzeuge auswählen"), |ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for (bit, cmd) in draw_tools() {
-            let mut visible = *pinned & bit != 0;
-            let label = crate::i18n::t(cmd.info().label);
-            if ui
-                .add_sized([48.0, height], egui::Checkbox::new(&mut visible, label))
-                .changed()
-            {
+            let info = cmd.info();
+            // The settings name the tool; how it switches is in its tooltip in the ribbon.
+            let label = crate::i18n::t(info.label);
+            let label = label.split(" (").next().unwrap_or(label);
+            let on = *pinned & bit != 0;
+            let color = if on { th.acc } else { th.ink };
+            let text = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), font(13.0, W::Medium), color);
+            let size = vec2(12.0 + 18.0 + 8.0 + text.size().x + 14.0, height);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, label)
+            });
+            let fill = if on {
+                th.accc
+            } else if response.hovered() {
+                th.hover()
+            } else {
+                Color32::TRANSPARENT
+            };
+            let edge = Stroke::new(1.0, if on { th.acc } else { th.line2 });
+            let p = ui.painter();
+            p.rect(
+                rect,
+                CornerRadius::same((height / 2.0) as u8),
+                fill,
+                edge,
+                egui::StrokeKind::Inside,
+            );
+            let icon = if on { th.acc } else { th.muted };
+            icons.paint(
+                p,
+                pos2(rect.left() + 21.0, rect.center().y),
+                18.0,
+                info.icon,
+                icon,
+            );
+            let at = pos2(rect.left() + 38.0, rect.center().y - text.size().y / 2.0);
+            p.galley(at, text, color);
+            if response.clicked() {
                 *pinned ^= bit;
             }
         }
-        if ui
-            .add_sized(
-                [48.0, height],
-                egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen")),
-            )
-            .clicked()
-        {
+    });
+    if *pinned != kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS {
+        ui.add_space(2.0);
+        let reset = egui::Button::new(crate::i18n::t("Standardbelegung wiederherstellen"))
+            .min_size(vec2(0.0, height));
+        if ui.add(reset).clicked() {
             *pinned = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
         }
-    });
+    }
 }
 
 pub(super) struct Info {
@@ -238,6 +279,7 @@ impl Cmd {
             Self::Blocks => ("r_block", "Baustein", true, false),
             Self::Table => ("r_table", "Tabelle", true, true),
             Self::Diagram => ("r_diagram", "Diagramm", true, false),
+            Self::Markdown => ("a_description", "Markdown", true, true),
             Self::Format => ("r_format", "Endlosblatt", true, true),
             Self::Paper => ("r_palette", "Papierfarbe", true, true),
             Self::AddPage => ("r_addpage", "Neue Seite", true, false),
@@ -314,35 +356,76 @@ impl RibbonState {
     }
 }
 
-/// Compact label for icon-only ribbon buttons when `show_icon_labels` is on.
-fn short_icon_label(label: &'static str) -> &'static str {
-    match label {
-        "Rückgängig" => "Zurück",
-        "Wiederholen" => "Vor",
-        "Handwerkzeug" => "Hand",
-        "Im Heft suchen" => "Suchen",
-        "Zweites Heft daneben" => "Teilen",
-        "Teilen und exportieren" => "Export",
-        "Einstellungen" => "Optionen",
-        "Form beim Halten" => "Halten",
-        "Mathe-Modus" => "Mathe",
-        "Schaltplan-Modus" => "Schalt.",
-        "Einrasten (Magnet)" => "Magnet",
-        "Raster auf Linien" => "Raster",
-        "Nur der Stift zeichnet" => "Nur Stift",
-        "Bildschirmausschnitt aus anderem Programm" => "Screen",
-        "Seitenübersicht" => "Seiten",
-        "Seitenleiste" => "Leiste",
-        "Blättern oder Scrollen" => "Blättern",
-        "Seite einpassen" => "Einpass.",
-        "Kommentare anzeigen" => "Komm.",
-        "Seite duplizieren" => "Dupl.",
-        "Seite löschen" => "Löschen",
-        "Seite nach oben" => "Hoch",
-        "Seite nach unten" => "Runter",
-        "Seite aus Vorlage …" => "Vorlage",
-        _ => label,
+/// Compact label under the icon when `show_icon_labels` is on. Every command whose name is longer than one short word
+/// has one here; the full name stays in the tooltip.
+fn short_icon_label(cmd: Cmd) -> &'static str {
+    match cmd {
+        Cmd::Undo => "Rückg.",
+        Cmd::Redo => "Wiederh.",
+        Cmd::Hand => "Hand",
+        Cmd::Laser => "Laser",
+        Cmd::Search => "Suchen",
+        Cmd::Split => "Teilen",
+        Cmd::Full => "Vollbild",
+        Cmd::Share => "Export",
+        Cmd::Settings => "Optionen",
+        Cmd::Hold => "Halten",
+        Cmd::ScribbleErase => "Kritzeln",
+        Cmd::Math => "Mathe",
+        Cmd::Schematic => "Schalt.",
+        Cmd::Snap => "Magnet",
+        Cmd::SnapAngle => "Winkel",
+        Cmd::SnapObjects => "Objekte",
+        Cmd::SnapResize => "Grösse",
+        Cmd::Guides => "Linien",
+        Cmd::Grid => "Raster",
+        Cmd::Stylus => "Nur Stift",
+        Cmd::MediaClip => "Medien",
+        Cmd::PdfPages => "PDF",
+        Cmd::ScreenClip => "Screen",
+        Cmd::PdfSelect => "Textwahl",
+        Cmd::Comment => "Komm.",
+        Cmd::CommentList => "Alle Komm.",
+        Cmd::Format => "Blatt",
+        Cmd::Paper => "Papier",
+        Cmd::AddPage => "Neu",
+        Cmd::PageFromTemplate => "Vorlage",
+        Cmd::CommentPage => "Komm.-Seite",
+        Cmd::DupPage => "Dupl.",
+        Cmd::DelPage => "Löschen",
+        Cmd::PageUp => "Nach oben",
+        Cmd::PageDown => "Nach unten",
+        Cmd::Overview => "Seiten",
+        Cmd::Sidebar => "Leiste",
+        Cmd::ViewMode => "Blättern",
+        Cmd::Fit => "Einpass.",
+        Cmd::Comments => "Zeigen",
+        Cmd::Origin => "Ursprung",
+        Cmd::ShowAll => "Inhalt",
+        Cmd::EndlessMode => "Endlos",
+        Cmd::OutFrame => "Ausgabe",
+        Cmd::RevealPage => "Seite zeigen",
+        Cmd::RevealAll => "Heft zeigen",
+        Cmd::HideAll => "Zudecken",
+        Cmd::TaskSolution => "Aufgabe",
+        Cmd::FocusTimer => "Fokus",
+        Cmd::Lasso
+        | Cmd::Text
+        | Cmd::Shapes
+        | Cmd::Ruler
+        | Cmd::Image
+        | Cmd::Snip
+        | Cmd::Blocks
+        | Cmd::Table
+        | Cmd::Diagram
+        | Cmd::Markdown
+        | Cmd::Cover
+        | Cmd::StudyMode => cmd.info().label,
     }
+}
+
+fn micro_font() -> egui::FontId {
+    font(8.5, W::Medium)
 }
 
 /// Widths of a group for fitting.
@@ -472,7 +555,7 @@ impl Editor {
             Ribbon::Insert => vec![
                 cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
-                cmds(&[Table, Diagram]),
+                cmds(&[Table, Diagram, Markdown]),
             ],
             Ribbon::Page if a.is_endless_page() => {
                 let mut groups = vec![
@@ -704,6 +787,10 @@ impl Editor {
             Cmd::Image => self.active_mut().pick_image(ctx).map(|()| None),
             Cmd::MediaClip => self.active_mut().pick_media_clip(ctx).map(|()| None),
             Cmd::Table => self.active_mut().pick_table(ctx).map(|()| None),
+            Cmd::Markdown => {
+                self.active_mut().new_note_card();
+                Ok(None)
+            }
             Cmd::PdfPages => self.active_mut().pick_pdf(ctx).map(|()| None),
             Cmd::Snip => {
                 use super::quick_clip::ClipMode;
@@ -764,10 +851,7 @@ impl Editor {
             }
             Cmd::ViewMode => {
                 let scroll = !self.scroll_pages;
-                self.scroll_pages = scroll;
-                if let Some(right) = &mut self.split.editor {
-                    right.scroll_pages = scroll;
-                }
+                self.set_scroll_pages(scroll);
                 Ok(Some(EdAction::PageView(scroll)))
             }
             Cmd::Fit | Cmd::Origin => {
@@ -1091,11 +1175,26 @@ impl Editor {
             .x
     }
 
-    fn cmd_width(ui: &Ui, cmd: Cmd, labeled: bool) -> f32 {
+    /// Width of the small label under an icon.
+    fn micro_label_width(ui: &Ui, cmd: Cmd) -> f32 {
+        ui.painter()
+            .layout_no_wrap(
+                crate::i18n::tx(short_icon_label(cmd)),
+                micro_font(),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+    }
+
+    fn cmd_width(&self, ui: &Ui, cmd: Cmd, labeled: bool) -> f32 {
         let info = cmd.info();
         let chevron = if info.menu { 12.0 } else { 0.0 };
         if labeled && info.labeled {
             8.0 + 20.0 + 7.0 + Self::label_width(ui, info.label) + 8.0 + chevron
+        } else if self.show_icon_labels {
+            // The label needs its own room: with a fixed width neighbouring labels ran into each other.
+            (BTN + chevron).max(Self::micro_label_width(ui, cmd) + 8.0)
         } else {
             BTN + chevron
         }
@@ -1134,7 +1233,7 @@ impl Editor {
 
     fn item_width(&self, ui: &Ui, item: Item, labeled: bool) -> f32 {
         match item {
-            Item::Cmd(cmd) => Self::cmd_width(ui, cmd, labeled),
+            Item::Cmd(cmd) => self.cmd_width(ui, cmd, labeled),
             Item::Background => Self::background_width(ui, labeled),
             // Eraser, plus with set arrow, spacing and pill; the pens themselves are counted by `fit_groups`.
             Item::Pens => CELL + 30.0 + 18.0 + 6.0 + self.pill_width(ui),
@@ -1194,6 +1293,8 @@ impl Editor {
             crate::i18n::t("Kommentar: Stelle antippen oder über Text bzw. Bereich ziehen").into()
         } else if cmd == Cmd::CommentList {
             crate::i18n::t("Alle Kommentare des Hefts anzeigen").into()
+        } else if cmd == Cmd::Hold && self.math_mode {
+            crate::i18n::t(HOLD_IN_MATH).into()
         } else if cmd == Cmd::PdfSelect {
             crate::i18n::t("Text markieren: PDF-Text mit Stift oder Maus auswählen").into()
         } else {
@@ -1238,19 +1339,21 @@ impl Editor {
         let cy = rect.center().y;
         let show_label = labeled && info.labeled;
         let micro_label = !show_label && self.show_icon_labels;
-        let ix = if show_label || info.menu {
+        let ix = if show_label {
             rect.left() + 18.0
+        } else if info.menu {
+            // Icon and arrow stay centered together when a label makes the button wider.
+            rect.center().x - 6.0
         } else {
             rect.center().x
         };
         if micro_label {
             icons.paint(p, pos2(ix, cy - 5.5), 17.0, icon, fg);
-            let short = short_icon_label(info.label);
             p.text(
-                pos2(rect.center().x, rect.bottom() - 4.5),
+                pos2(rect.center().x, rect.bottom() - 5.5),
                 Align2::CENTER_CENTER,
-                crate::i18n::tx(short),
-                font(8.5, W::Medium),
+                crate::i18n::tx(short_icon_label(cmd)),
+                micro_font(),
                 fg.gamma_multiply(0.85),
             );
         } else {
@@ -1266,13 +1369,12 @@ impl Editor {
             );
         }
         if info.menu {
-            icons.paint(
-                p,
-                pos2(rect.right() - 11.0, cy),
-                12.0,
-                "r_chev",
-                fg.gamma_multiply(0.8),
-            );
+            let (ax, ay) = if micro_label {
+                (ix + 18.0, cy - 5.5)
+            } else {
+                (rect.right() - 11.0, cy)
+            };
+            icons.paint(p, pos2(ax, ay), 12.0, "r_chev", fg.gamma_multiply(0.8));
         }
         resp
     }
@@ -1288,7 +1390,7 @@ impl Editor {
         th: &Theme,
         icons: &mut Icons,
     ) -> (f32, Option<EdAction>) {
-        let w = Self::cmd_width(ui, cmd, labeled);
+        let w = self.cmd_width(ui, cmd, labeled);
         let h = if self.show_icon_labels && !(labeled && cmd.info().labeled) {
             42.0
         } else {
@@ -1403,6 +1505,11 @@ impl Editor {
                 egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| self.table_items(ui, th));
+            }
+            Cmd::Markdown => {
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| act = self.note_items(ui));
             }
             // Unified smart clip: click starts frame clip (auto-detects PDF vs notes); right-click offers PDF preview dialog when a PDF is present.
             Cmd::Snip => {
@@ -1701,6 +1808,21 @@ impl Editor {
         resp
     }
 
+    /// Short dashed or dotted line at the foot of a pen that does not draw solid lines.
+    fn dash_mark(p: &egui::Painter, cell: Rect, preset: &Preset, th: &Theme) {
+        if preset.dash() != 0 {
+            let y = cell.bottom() - 5.5;
+            super::tool_row::line_preview(
+                p,
+                pos2(cell.left() + 8.0, y),
+                pos2(cell.right() - 8.0, y),
+                1.5,
+                preset.dash(),
+                th.ink,
+            );
+        }
+    }
+
     fn preset_tip(preset: &Preset) -> String {
         let kind = KINDS
             .iter()
@@ -1710,8 +1832,12 @@ impl Editor {
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map_or(String::new(), |n| format!("{n}: "));
+        let style = match preset.dash() {
+            0 => String::new(),
+            dash => format!(", {}", crate::i18n::t(DASH_NAMES[dash as usize])),
+        };
         crate::i18n::trs(format!(
-            "{name}{kind} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
+            "{name}{kind}{style} · {} pt. Nochmal tippen öffnet die Eigenschaften, ziehen sortiert.",
             fmt_w(preset.width)
         ))
     }
@@ -1831,6 +1957,7 @@ impl Editor {
                 th,
                 Sense::click_and_drag(),
             );
+            Self::dash_mark(ui.painter(), cell, &preset, th);
             if resp.drag_started() {
                 self.ribbon_state.drag = Some(index);
             }
@@ -1918,6 +2045,7 @@ impl Editor {
                             preset.width,
                             th.dark,
                         );
+                        Self::dash_mark(&p, cell, preset, th);
                         if resp.clicked() {
                             chosen = Some(index);
                             ui.close();
@@ -2107,7 +2235,6 @@ impl Editor {
         let pen_palette = self.tool_palette(false).to_vec();
         let mut mixed = None;
         let count = self.presets.len();
-        let mut dash = self.pen_dash;
         let mut marker_pdf_text = self.marker_pdf_text;
         let mut marker_merge = self.marker_merge;
         // New Android app: while the on-screen keyboard is active for a text field inside the pen
@@ -2142,8 +2269,13 @@ impl Editor {
             let max_height = if android_kbd {
                 (content.height() * 0.45).max(160.0)
             } else {
-                (content.height() - 24.0).max(120.0)
+                // The room below the pen (frame and gap taken off); when that is little, the window moves up.
+                (content.bottom() - anchor.bottom() - 36.0)
+                    .max(420.0)
+                    .min((content.height() - 24.0).max(120.0))
             };
+            // Without this a popup ends at egui's default height (400) and scrolls although there is room.
+            ui.set_max_height(max_height);
             egui::ScrollArea::vertical()
                 .max_height(max_height)
                 .show(ui, |ui| {
@@ -2428,13 +2560,10 @@ impl Editor {
                         heading(ui, "Strichart");
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            for (k, name) in ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"]
-                                .iter()
-                                .enumerate()
-                            {
+                            for (k, name) in DASH_NAMES.iter().enumerate() {
                                 let (r, resp) =
                                     ui.allocate_exact_size(vec2(73.0, 36.0), Sense::click());
-                                let on = dash == k as i64;
+                                let on = d.dash() == k as i64;
                                 if on {
                                     ui.painter().rect_filled(r, CornerRadius::same(10), th.accc);
                                 } else if resp.hovered() {
@@ -2449,8 +2578,9 @@ impl Editor {
                                     k as i64,
                                     if on { th.acc } else { th.ink },
                                 );
-                                if resp.on_hover_text(crate::i18n::tx(name)).clicked() {
-                                    dash = k as i64;
+                                if resp.on_hover_text(crate::i18n::tx(name)).clicked() && !on {
+                                    d.set_dash(k as i64);
+                                    changed = true;
                                 }
                             }
                         });
@@ -2547,7 +2677,29 @@ impl Editor {
                             )
                         })
                         .collect();
-                    for (i, seg) in pts.windows(2).enumerate() {
+                    let stroke = Stroke::new((d.width as f32).clamp(0.6, 22.0), color);
+                    let w = stroke.width;
+                    match d.dash() {
+                        0 => {}
+                        2 => ui.painter().extend(Shape::dotted_line(
+                            &pts,
+                            color,
+                            (w * 2.2).max(4.0),
+                            (w / 2.0).max(1.0),
+                        )),
+                        dash => {
+                            let (dashes, gaps) = if dash == 1 {
+                                (vec![6.0 + w * 2.0], vec![4.0 + w * 1.5])
+                            } else {
+                                (vec![8.0 + w * 2.0, w.max(1.5)], vec![3.0 + w * 1.5; 2])
+                            };
+                            ui.painter().extend(Shape::dashed_line_with_offset(
+                                &pts, stroke, &dashes, &gaps, 0.0,
+                            ));
+                        }
+                    }
+                    let solid = if d.dash() == 0 { &pts[..] } else { &[] };
+                    for (i, seg) in solid.windows(2).enumerate() {
                         let t = i as f32 / 48.0;
                         let pressure = match d.kind.as_str() {
                             "FOUNTAIN" => 0.45 + 0.9 * (t * 5.2).sin().abs(),
@@ -2649,7 +2801,6 @@ impl Editor {
                     });
                 });
         });
-        self.pen_dash = dash;
         if marker_pdf_text != self.marker_pdf_text {
             self.set_marker_pdf_text(marker_pdf_text);
         }
@@ -2838,7 +2989,7 @@ impl Editor {
                 .map(|g| {
                     SEP + g
                         .iter()
-                        .map(|&cmd| Self::cmd_width(ui, cmd, false) + GAP)
+                        .map(|&cmd| self.cmd_width(ui, cmd, false) + GAP)
                         .sum::<f32>()
                 })
                 .sum::<f32>()
@@ -3116,6 +3267,11 @@ impl Editor {
             Cmd::Table => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| self.table_items(ui, th));
             }
+            Cmd::Markdown => {
+                ui.menu_button(crate::i18n::tx(info.label), |ui| {
+                    act = self.note_items(ui);
+                });
+            }
             _ => {
                 let text = if self.cmd_pressed(cmd) {
                     egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
@@ -3272,6 +3428,75 @@ mod tests {
     /// Left edge of the section middle: undo, redo | hand, lasso, text |.
     fn middle_left() -> f32 {
         4.0 + 2.0 * (BTN + GAP) + SEP + 3.0 * (BTN + GAP) + SEP
+    }
+
+    /// Every command with "labels under icons" keeps its label inside its own button, next to the neighbours and inside
+    /// the window (GitHub issue 2: "some of the ribbon captions are overlapping").
+    #[test]
+    fn icon_labels_do_not_overlap_in_any_section_or_width() {
+        fn labels(shapes: &[egui::Shape], out: &mut Vec<(String, Rect)>) {
+            for shape in shapes {
+                match shape {
+                    egui::Shape::Vec(list) => labels(list, out),
+                    egui::Shape::Text(text)
+                        if text
+                            .galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|s| s.format.font_id.size)
+                            == Some(micro_font().size) =>
+                    {
+                        out.push((
+                            text.galley.text().to_owned(),
+                            text.galley.rect.translate(text.pos.to_vec2()),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (mut ed, ctx) = onenote_editor();
+        ed.show_icon_labels = true;
+        ed.ribbon_draw_tools = DRAW_TOOL_MASK;
+        for ribbon in Ribbon::ALL {
+            ed.ribbon = ribbon;
+            for width in [420.0, 700.0, 899.0, 901.0, 1100.0, 1340.0, 1700.0, 2400.0] {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ed.editor_ui(
+                            ui,
+                            &Theme::DARK,
+                            &mut Icons::default(),
+                            &PenFrame {
+                                samples: vec![],
+                                near: false,
+                            },
+                            false,
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+                let mut found = Vec::new();
+                for clipped in &out.shapes {
+                    labels(std::slice::from_ref(&clipped.shape), &mut found);
+                }
+                assert!(found.len() >= 5, "{ribbon:?} {width}: labels are drawn");
+                found.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+                for pair in found.windows(2) {
+                    assert!(
+                        pair[0].1.right() + 2.0 <= pair[1].1.left(),
+                        "{ribbon:?} {width}: {pair:?}"
+                    );
+                }
+                let last = found.last().unwrap();
+                assert!(last.1.right() <= width, "{ribbon:?} {width}: {last:?}");
+            }
+        }
     }
 
     /// Full view: the page starts flush at the top edge and the floating bar covers the top row; leaving restores
@@ -3712,7 +3937,13 @@ mod tests {
     #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
     fn ribbon_snapshots() {
         use crate::qa_render;
-        let cases: [(&str, bool, f32, Ribbon, bool); 12] = [
+        let cases: [(&str, bool, f32, Ribbon, bool); 17] = [
+            // GitHub issue 2: labels under the icons, in English like in the report.
+            ("labels-draw", false, 1344.0, Ribbon::Draw, false),
+            ("labels-insert", true, 1344.0, Ribbon::Insert, false),
+            ("labels-page", false, 1344.0, Ribbon::Page, false),
+            ("labels-study", false, 1344.0, Ribbon::Study, false),
+            ("labels-dotted-pen", false, 1344.0, Ribbon::Draw, true),
             ("zeichnen-dunkel", true, 1440.0, Ribbon::Draw, false),
             ("zeichnen-hell", false, 1440.0, Ribbon::Draw, false),
             ("stift-eigenschaften", true, 1440.0, Ribbon::Draw, true),
@@ -3734,6 +3965,18 @@ mod tests {
             let (mut ed, _) = onenote_editor();
             ed.ribbon = ribbon;
             ed.tab_color = Some(Color32::from_rgb(0x7A, 0x5A, 0x3C));
+            let labels = name.starts_with("labels-");
+            ed.show_icon_labels = labels;
+            crate::i18n::set(if labels {
+                crate::i18n::Lang::EN
+            } else {
+                crate::i18n::Lang::DE
+            });
+            if labels {
+                ed.presets[1].set_dash(2);
+                ed.presets[3].set_dash(1);
+                ed.presets[4].set_dash(3);
+            }
             ed.apply_preset(ed.presets[1].clone());
             let mixer = name == "stift-farbe-mischen";
             let height = if props { 860.0 } else { 220.0 };

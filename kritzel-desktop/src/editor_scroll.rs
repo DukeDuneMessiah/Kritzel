@@ -32,6 +32,15 @@ impl Editor {
         self.scroll_pages && pages.len() > 1 && self.can_add_paper_pages()
     }
 
+    /// Flip or scroll, for both halves: the general switch also ends a different choice for the half alongside.
+    pub(super) fn set_scroll_pages(&mut self, scroll: bool) {
+        self.scroll_pages = scroll;
+        self.split.view.scroll = None;
+        if let Some(right) = &mut self.split.editor {
+            right.scroll_pages = scroll;
+        }
+    }
+
     /// Toggling possible (for the button): more than one page, not an endless page.
     pub(super) fn scroll_possible(&self) -> bool {
         let pages = &self.file.meta.pages;
@@ -265,7 +274,14 @@ impl Editor {
         let lay = self.doc_layout();
         let before = self.doc_origin(&lay);
         let want = fling.step(dt);
-        self.offset += vec2(want.0 as f32, want.1 as f32);
+        self.offset += vec2(
+            if self.lock_sideways {
+                0.0
+            } else {
+                want.0 as f32
+            },
+            want.1 as f32,
+        );
         self.scroll_clamp(rect);
         let after = self.doc_origin(&lay);
         let moved = ((after.x - before.x) as f64, (after.y - before.y) as f64);

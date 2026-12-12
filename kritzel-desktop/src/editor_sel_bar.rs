@@ -1040,6 +1040,23 @@ impl Editor {
                 }
                 None
             }
+            Item::NoteEdit => {
+                if icon_button(
+                    ui,
+                    &mut self.text_icons,
+                    "a_description",
+                    false,
+                    lk,
+                    "Markdown bearbeiten",
+                )
+                .clicked()
+                    && let Some(id) = self.sel.first().cloned()
+                    && let Err(error) = self.edit_note_card(&id)
+                {
+                    self.pending_toast = Some(error);
+                }
+                None
+            }
             Item::ClipBackground => {
                 self.clip_background_button(ui, lk);
                 None

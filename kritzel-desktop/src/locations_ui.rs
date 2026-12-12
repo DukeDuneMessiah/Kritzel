@@ -503,8 +503,8 @@ impl App {
         let next_active = locations.active().ok().flatten();
         let switching = self.cfg.locations.active != locations.active;
         let refresh = switching || active != next_active;
-        if switching && let Some(editor) = &mut self.editor {
-            editor.save()?;
+        if switching {
+            self.save_documents()?;
         }
         let previous = std::mem::replace(&mut self.cfg.locations, locations);
         if let Err(error) = self.cfg.save() {

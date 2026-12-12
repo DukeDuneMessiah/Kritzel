@@ -117,6 +117,54 @@ pub fn sine_periods(shape: &Shape) -> Option<u32> {
     same.then_some(n)
 }
 
+/// Resample a stored sine from its affine basis. Its polyline stays in the file for older readers
+/// and for edits that change the path itself. Scaling, rotating and mirroring preserve the basis.
+pub(crate) fn smooth_sine(shape: &Shape, scale: f64) -> Option<Vec<f64>> {
+    let periods = shape.extra.get(SINE_KEY)?.as_u64()?;
+    let points = shape.p.as_chunks::<2>().0;
+    if shape.k != "CURVE"
+        || points.len() != 65
+        || !(1..=u64::from(SINE_MAX_PERIODS)).contains(&periods)
+    {
+        return None;
+    }
+    let [x, y] = points[0];
+    let [dx, dy] = [points[64][0] - x, points[64][1] - y];
+    let omega = std::f64::consts::TAU * periods as f64;
+    let mut amplitude = [0.0, 0.0];
+    for (index, &[px, py]) in points.iter().enumerate() {
+        let t = index as f64 / 64.0;
+        let wave = (omega * t).sin();
+        amplitude[0] += wave * (px - x - dx * t) / 32.0;
+        amplitude[1] += wave * (py - y - dy * t) / 32.0;
+    }
+    let magnitude = amplitude[0].hypot(amplitude[1]);
+    let sample = |t: f64| {
+        let wave = (omega * t).sin();
+        [
+            x + dx * t + amplitude[0] * wave,
+            y + dy * t + amplitude[1] * wave,
+        ]
+    };
+    let steps = (omega * (magnitude * scale / 2.0).sqrt()).ceil() as usize;
+    if steps <= 64 {
+        return None;
+    }
+    let tolerance = 0.025 + 0.001 * dx.hypot(dy).max(magnitude);
+    if points.iter().enumerate().any(|(index, &[px, py])| {
+        let [a, b] = sample(index as f64 / 64.0);
+        !(px - a).hypot(py - b).is_finite() || (px - a).hypot(py - b) > tolerance
+    }) {
+        return None;
+    }
+    let steps = steps.min(4096);
+    Some(
+        (0..=steps)
+            .flat_map(|index| sample(index as f64 / steps as f64))
+            .collect(),
+    )
+}
+
 /// Gives a sine shape another number of periods; its frame (position and size) stays. False when it is not an
 /// adjustable sine or the number is out of range.
 pub fn set_sine_periods(shape: &mut Shape, periods: u32) -> bool {
@@ -284,6 +332,98 @@ mod tests {
         sine.extra.insert(SINE_KEY.into(), 5.into());
         sine.p[11] += 9.0;
         assert_eq!(sine_periods(&sine), None);
+    }
+
+    #[test]
+    fn sine_and_ellipse_gain_detail_at_high_zoom_and_edited_sines_keep_their_path() {
+        let make = |kind| match shape_from_drag(
+            kind,
+            (10.0, 40.0),
+            (210.0, 100.0),
+            "shape",
+            "BALLPOINT",
+            0,
+            2.0,
+        ) {
+            Some(Element::Shape(shape)) => shape,
+            _ => panic!("missing {kind}"),
+        };
+        let mut sine = make("SINE");
+        for pair in sine.p.as_chunks_mut::<2>().0 {
+            *pair = [400.0 - pair[1] * 3.0, pair[0] * 2.0];
+        }
+        let normal = crate::geom::shape_outline_at_scale(&sine, 1.0);
+        let enlarged = crate::geom::shape_outline_at_scale(&sine, 100.0);
+        assert!(enlarged.len() > normal.len());
+        assert_eq!(enlarged[..2], sine.p[..2]);
+        sine.p[11] += 20.0;
+        assert_eq!(
+            crate::geom::shape_outline_at_scale(&sine, 100.0).len(),
+            65 * 3
+        );
+        let ellipse = make("ELLIPSE");
+        assert!(
+            crate::geom::shape_outline_at_scale(&ellipse, 100.0).len()
+                > crate::geom::shape_outline(&ellipse).len()
+        );
+    }
+
+    #[test]
+    #[ignore = "writes the example notebook"]
+    fn example_notebook_scalable_shapes() {
+        use crate::KritzelFile;
+        use serde_json::{from_value, json};
+        use std::{fs, path::Path};
+        let meta = from_value(json!({
+            "id": "beispiel-formen-zoom",
+            "title": "Beispiel: Formen beim Zoomen",
+            "pages": [{"id":"p1","w":595,"h":842,"tpl":"GRID"}]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        let page = file.pages.get_mut("p1").unwrap();
+        page.elements.push(
+            from_value(json!({
+                "t":"x","id":"title","text":"Formen vergrössern und hineinzoomen",
+                "x":40,"y":28,"size":22,"c":-14540254
+            }))
+            .unwrap(),
+        );
+        for (index, (kind, x, y, width, height)) in [
+            ("SINE", 45., 86., 500., 144.),
+            ("SUM", 45., 285., 105., 110.),
+            ("PRODUCT", 211., 285., 105., 110.),
+            ("STAR", 420., 285., 105., 110.),
+            ("INTEGRAL", 60., 450., 52., 130.),
+            ("IINT", 181., 450., 75., 130.),
+            ("IIINT", 311., 450., 100., 130.),
+            ("OINT", 462., 450., 65., 130.),
+            ("OIINT", 69., 657., 84., 130.),
+            ("ELLIPSE", 234., 657., 270., 130.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            page.elements.push(
+                shape_from_drag(
+                    kind,
+                    (x, y),
+                    (x + width, y + height),
+                    &format!("shape-{index}"),
+                    "BALLPOINT",
+                    -14540254,
+                    2.5,
+                )
+                .unwrap(),
+            );
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/formen-zoom");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Beispiel Formen beim Zoomen.kritzel"),
+            file.write().unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]

@@ -7,6 +7,7 @@ src/editor_comments.rs	1
 src/editor_diagram.rs	15
 src/editor_header_dialogs.rs	9
 src/editor_math.rs	7
+src/editor_note_card.rs	7
 src/editor_page_templates.rs	2
 src/editor_pdf_clip.rs	2
 src/editor_pen_sets.rs	7
@@ -20,9 +21,8 @@ src/editor_text_toolbar.rs	8
 src/editor_tools.rs	4
 src/editor_zoom.rs	2
 src/lib.rs	3
-src/library.rs	39
-src/notebook_navigation.rs	1
-src/notebook_tabs.rs	10
+src/library.rs	37
+src/markdown.rs	3
 src/onenote_import.rs	9
 src/pen.rs	2
 src/settings_ui.rs	17

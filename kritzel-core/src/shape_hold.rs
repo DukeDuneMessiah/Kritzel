@@ -158,11 +158,66 @@ impl Adjustment {
     }
 }
 
+/// The pen may wander this far (screen points) from where the wait began.
+const REST_RADIUS: f64 = 8.0;
+/// Writing inside that circle is not resting: after more than `REST_STEPS` moves of `REST_STEP` points each the wait
+/// starts again. Small handwriting otherwise counted as a resting pen.
+const REST_STEP: f64 = 4.0;
+const REST_STEPS: u8 = 4;
+/// Share of a new position in the smoothed one: the jitter of a resting pen is not movement.
+const REST_SMOOTH: f64 = 0.25;
+
+/// What a held stroke may become in math mode, where most strokes are signs of a calculation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MathRules {
+    /// Round, square, curly brackets and absolute value bars stay ink.
+    pub no_brackets: bool,
+}
+
+impl MathRules {
+    /// Sizes in screen points: clearly larger than handwriting, so a "0", a "Δ" or an implication arrow stays ink.
+    const CLOSED_MIN: f64 = 56.0;
+    const ARROW_MIN: f64 = 90.0;
+
+    /// Math signs (integral, sum, root …) always; of the other shapes only large closed ones and long arrows, which
+    /// nobody writes as part of a formula. Lines stay ink: a held fraction bar has to remain a fraction bar.
+    fn allows(self, found: &Recognition, ink: &[f64]) -> bool {
+        let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for point in ink.as_chunks::<3>().0 {
+            for axis in 0..2 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        let (w, h) = (max[0] - min[0], max[1] - min[1]);
+        found.shapes().iter().all(|shape| {
+            if crate::geom::is_math_shape(shape.kind) {
+                return !(self.no_brackets
+                    && ["PAREN", "BRACKET", "BRACE", "ABS"]
+                        .iter()
+                        .any(|name| shape.kind.starts_with(name)));
+            }
+            match shape.kind {
+                "ARROW" | "DOUBLE_ARROW" | "CURVE_ARROW" => w.hypot(h) >= Self::ARROW_MIN,
+                "LINE" | "ARC" | "CURVE" => false,
+                _ => w.min(h) >= Self::CLOSED_MIN,
+            }
+        })
+    }
+}
+
 pub struct ShapeHold {
     anchor: Option<[f64; 2]>,
     pending: Option<u64>,
     snapped: bool,
     delay_ms: u64,
+    math: Option<MathRules>,
+    /// Smoothed position, last counted position and number of counted moves since the wait began.
+    smooth: [f64; 2],
+    step: [f64; 2],
+    steps: u8,
+    /// Whether the stroke would become a shape now ([`Self::promising`]); asked at most once per wait.
+    promising: Option<bool>,
 }
 
 impl Default for ShapeHold {
@@ -172,6 +227,11 @@ impl Default for ShapeHold {
             pending: None,
             snapped: false,
             delay_ms: DEFAULT_HOLD_MS,
+            math: None,
+            smooth: [0.0; 2],
+            step: [0.0; 2],
+            steps: 0,
+            promising: None,
         }
     }
 }
@@ -180,6 +240,11 @@ impl ShapeHold {
     /// Hold time before the stroke becomes a shape (setting "Haltezeit").
     pub fn set_delay_ms(&mut self, ms: u64) {
         self.delay_ms = clamp_hold_ms(ms);
+    }
+
+    /// Math mode: which shapes may still come from holding (`None` = math mode is off, all of them).
+    pub fn set_math(&mut self, rules: Option<MathRules>) {
+        self.math = rules;
     }
 
     /// Start and length of the running wait, for the progress ring: (start_ms, deadline_ms).
@@ -193,10 +258,45 @@ impl ShapeHold {
             return;
         }
         // Input in logical screen points, independent of the page zoom.
-        if self.anchor.is_none_or(|[a, b]| (x - a).hypot(y - b) > 8.0) {
-            self.anchor = Some([x, y]);
-            self.pending = Some(now_ms.saturating_add(self.delay_ms));
+        if self
+            .anchor
+            .is_none_or(|[a, b]| (x - a).hypot(y - b) > REST_RADIUS)
+        {
+            self.start_wait(now_ms, [x, y]);
+            return;
         }
+        // Once the wait is over (nothing recognized) only real movement starts another one, not a trembling pen.
+        if self.pending.is_none() {
+            return;
+        }
+        self.smooth[0] += (x - self.smooth[0]) * REST_SMOOTH;
+        self.smooth[1] += (y - self.smooth[1]) * REST_SMOOTH;
+        let [a, b] = self.step;
+        if (self.smooth[0] - a).hypot(self.smooth[1] - b) > REST_STEP {
+            self.step = self.smooth;
+            self.steps += 1;
+            if self.steps > REST_STEPS {
+                self.start_wait(now_ms, [x, y]);
+            }
+        }
+    }
+
+    fn start_wait(&mut self, now_ms: u64, at: [f64; 2]) {
+        self.anchor = Some(at);
+        self.pending = Some(now_ms.saturating_add(self.delay_ms));
+        (self.smooth, self.step, self.steps) = (at, at, 0);
+        self.promising = None;
+    }
+
+    /// Whether the stroke as it is now would become a shape, for the progress ring: it must not announce something
+    /// that will not come. Recognizes at most once per wait.
+    pub fn promising(&mut self, points: &[f64], zoom: f64) -> bool {
+        if let Some(known) = self.promising {
+            return known;
+        }
+        let found = self.recognize_at_zoom(points, zoom).is_some();
+        self.promising = Some(found);
+        found
     }
 
     pub fn deadline(&self) -> Option<u64> {
@@ -211,13 +311,23 @@ impl ShapeHold {
     /// units of about one screen point, so the page points are scaled to screen size first and the result scaled back.
     /// Small shapes drawn deep inside the page are recognized like large ones.
     pub fn tick_at_zoom(&mut self, now_ms: u64, points: &[f64], zoom: f64) -> Option<Recognition> {
+        if now_ms < self.pending? {
+            return None;
+        }
+        self.pending = None;
+        let recognized = self.recognize_at_zoom(points, zoom);
+        self.snapped = recognized.is_some();
+        recognized
+    }
+
+    fn recognize_at_zoom(&self, points: &[f64], zoom: f64) -> Option<Recognition> {
         let scale = if zoom.is_finite() && zoom > 0.0 {
             zoom.clamp(0.05, 200.0)
         } else {
             1.0
         };
         if (scale - 1.0).abs() < 1e-9 {
-            return self.tick_page(now_ms, points);
+            return self.recognize(points);
         }
         let scaled: Vec<f64> = points
             .iter()
@@ -225,7 +335,7 @@ impl ShapeHold {
             .map(|(i, v)| if i % 3 == 2 { *v } else { v * scale })
             .collect();
         let back = |shape: &mut RecognizedShape| shape.points.iter_mut().for_each(|v| *v /= scale);
-        let mut recognized = self.tick_page(now_ms, &scaled)?;
+        let mut recognized = self.recognize(&scaled)?;
         match &mut recognized {
             Recognition::Shape(shape) => back(shape),
             Recognition::Polyline(lines) => lines.iter_mut().for_each(back),
@@ -233,29 +343,24 @@ impl ShapeHold {
         Some(recognized)
     }
 
-    fn tick_page(&mut self, now_ms: u64, points: &[f64]) -> Option<Recognition> {
-        let deadline = self.pending?;
-        if now_ms < deadline {
-            return None;
-        }
-        self.pending = None;
+    fn recognize(&self, points: &[f64]) -> Option<Recognition> {
         // 4 points (12 floats) suffice for fast straight strokes on 60 Hz tablets while rejecting taps.
         if points.len() < 12 {
             return None;
         }
         // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
         // Only known shapes are recognized; arbitrary open angles and polylines stay ink.
-        let recognized = crate::math_symbols::recognize_math(points)
+        crate::math_symbols::recognize_math(points)
             .or_else(|| recognize_shape(points))
-            .map(Recognition::Shape);
-        self.snapped = recognized.is_some();
-        recognized
+            .map(Recognition::Shape)
+            .filter(|found| self.math.is_none_or(|rules| rules.allows(found, points)))
     }
 
     pub fn cancel(&mut self) {
-        // Keep the configured hold time across strokes.
+        // Keep the settings across strokes.
         *self = Self {
             delay_ms: self.delay_ms,
+            math: self.math,
             ..Self::default()
         };
     }
@@ -323,6 +428,87 @@ mod tests {
         assert_eq!(hold.deadline(), Some(1180));
         hold.cancel();
         assert!(hold.tick(1180, &points).is_none());
+    }
+
+    fn ellipse(w: f64, h: f64) -> Vec<f64> {
+        (0..=60)
+            .flat_map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 60.0;
+                [w / 2.0 * a.cos(), h / 2.0 * a.sin(), 0.5]
+            })
+            .collect()
+    }
+
+    /// GitHub issue 2: with math mode on, holding never made a shape and the ring started over and over.
+    #[test]
+    fn math_mode_keeps_signs_as_ink_but_large_shapes_still_come_from_holding() {
+        let held = |points: &[f64], math: bool| {
+            let mut hold = ShapeHold::default();
+            hold.set_math(math.then(MathRules::default));
+            hold.moved(0, 0.0, 0.0);
+            let promised = hold.promising(points, 1.0);
+            let found = hold.tick(380, points);
+            assert_eq!(promised, found.is_some(), "the ring announces the result");
+            found.map(|found| found.shapes()[0].kind)
+        };
+        let rect = ink(&[[0., 0.], [120., 0.], [120., 80.], [0., 80.], [0., 0.]]);
+        for (points, kind) in [(ellipse(140.0, 100.0), "ELLIPSE"), (rect, "RECT")] {
+            assert_eq!(held(&points, false), Some(kind));
+            assert_eq!(held(&points, true), Some(kind));
+        }
+        // Digits, small signs and every straight line (fraction bar, minus) stay ink in math mode only.
+        let fraction_bar = ink(&[[0., 0.], [160., 1.]]);
+        for points in [ellipse(34.0, 52.0), fraction_bar] {
+            assert!(held(&points, false).is_some());
+            assert_eq!(held(&points, true), None);
+        }
+    }
+
+    #[test]
+    fn a_failed_attempt_waits_for_real_movement_instead_of_starting_over() {
+        let zero = ellipse(34.0, 52.0);
+        let mut hold = ShapeHold::default();
+        hold.set_math(Some(MathRules::default()));
+        hold.moved(0, 17.0, 0.0);
+        assert!(hold.tick(380, &zero).is_none());
+        for t in 0..100 {
+            hold.moved(400 + t * 8, 17.0 + (t % 3) as f64, (t % 2) as f64);
+            assert_eq!(hold.deadline(), None, "trembling starts no new ring");
+        }
+        hold.moved(1300, 30.0, 0.0);
+        assert_eq!(hold.deadline(), Some(1680));
+    }
+
+    #[test]
+    fn a_trembling_pen_rests_but_small_writing_inside_the_circle_does_not() {
+        // Rest: 240 Hz with one point of noise and a slow tremor.
+        let mut hold = ShapeHold::default();
+        let mut seed = 7_u64;
+        let mut noise = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1_u64 << 31) as f64 * 2.0 - 1.0
+        };
+        hold.moved(0, 100.0, 100.0);
+        for i in 1..90_u64 {
+            let t = i as f64 / 240.0;
+            let tremor = (t * 10.0 * std::f64::consts::TAU).sin();
+            hold.moved(i * 4, 100.0 + tremor + noise(), 100.0 + tremor + noise());
+        }
+        assert_eq!(hold.deadline(), Some(380));
+        // Writing: a letter of 12 points, two strokes per 100 ms, never leaves the circle.
+        let mut hold = ShapeHold::default();
+        hold.moved(0, 100.0, 100.0);
+        for i in 1..200_u64 {
+            let a = i as f64 * 0.16;
+            hold.moved(i * 4, 100.0 + 6.0 * a.sin(), 100.0 + 5.0 * (a * 0.7).sin());
+            assert!(
+                hold.tick(i * 4, &ellipse(60.0, 60.0)).is_none(),
+                "still writing at {} ms",
+                i * 4
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,1235 @@
+//! Markdown as plain text: the editing rules of the Markdown page (formatting, lists, tasks), outline, statistics and
+//! the spans for coloring the source. The text stays exactly what is in the file, nothing is reformatted.
+//!
+//! Positions of cursor and selection are counted in characters like in the text field; spans are byte ranges.
+
+use std::ops::Range;
+
+/// What a button or shortcut does with the selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    /// Heading level 1 to 6; the same level again makes normal text of it.
+    Heading(u8),
+    Bullets,
+    Numbers,
+    Tasks,
+    Quote,
+    CodeBlock,
+    Link,
+    Table,
+    Rule,
+}
+
+/// Text after a command, with the new selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub text: String,
+    pub selection: Range<usize>,
+}
+
+fn byte_at(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map_or(text.len(), |(at, _)| at)
+}
+
+fn chars(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// Byte range as a character selection.
+fn selection(text: &str, bytes: Range<usize>) -> Range<usize> {
+    let start = chars(&text[..bytes.start]);
+    start..start + chars(&text[bytes])
+}
+
+fn replaced(text: &str, range: Range<usize>, new: &str) -> String {
+    let mut out = String::with_capacity(text.len() + new.len());
+    out.push_str(&text[..range.start]);
+    out.push_str(new);
+    out.push_str(&text[range.end..]);
+    out
+}
+
+/// Beginning of a list entry, a quote or a heading, split from the content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Marker {
+    Heading(u8),
+    Bullet(char),
+    Number(u64, char),
+    /// Task with its bullet; checked?
+    Task(char, bool),
+    Quote,
+}
+
+/// Indentation in bytes, marker and start of the content of a line (without line break).
+fn marker(line: &str) -> (usize, Option<(Marker, usize)>) {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let rest = &line[indent..];
+    let bytes = rest.as_bytes();
+    // A marker is followed by a space, or it stands alone on the line.
+    let after = |len: usize| match bytes.get(len) {
+        None => Some(len),
+        Some(b' ' | b'\t') => Some(len + 1),
+        _ => None,
+    };
+    let found = match bytes.first() {
+        Some(b'#') => {
+            let level = rest.len() - rest.trim_start_matches('#').len();
+            (level <= 6)
+                .then(|| after(level))
+                .flatten()
+                .map(|end| (Marker::Heading(level as u8), end))
+        }
+        Some(b'>') => Some((Marker::Quote, after(1).unwrap_or(1))),
+        Some(b @ (b'-' | b'*' | b'+')) => after(1).map(|end| {
+            let bullet = *b as char;
+            let task = &rest.as_bytes()[end..];
+            let checked = match task.get(..3) {
+                Some(b"[ ]") => Some(false),
+                Some(b"[x]" | b"[X]") => Some(true),
+                _ => None,
+            };
+            match checked {
+                Some(checked) if matches!(task.get(3), None | Some(b' ')) => {
+                    (Marker::Task(bullet, checked), (end + 4).min(rest.len()))
+                }
+                _ => (Marker::Bullet(bullet), end),
+            }
+        }),
+        Some(b'0'..=b'9') => {
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            match bytes.get(digits) {
+                Some(b @ (b'.' | b')')) if digits <= 9 => after(digits + 1).map(|end| {
+                    let number = rest[..digits].parse().unwrap_or(1);
+                    (Marker::Number(number, *b as char), end)
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    (indent, found.map(|(m, end)| (m, indent + end)))
+}
+
+/// Start and end (without line break) of every line as byte ranges.
+fn lines(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut start = 0;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let end = text[start..].find('\n').map(|at| start + at);
+        let line = start..end.unwrap_or(text.len());
+        match end {
+            Some(end) => start = end + 1,
+            None => done = true,
+        }
+        Some(line)
+    })
+}
+
+/// Opens or closes a fenced code block: the fence character and its length.
+fn fence(line: &str) -> Option<(char, usize)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let c = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let len = rest.len() - rest.trim_start_matches(c).len();
+    (len >= 3 && !(c == '`' && rest[len..].contains('`'))).then_some((c, len))
+}
+
+/// Follows fenced code blocks from line to line.
+#[derive(Default)]
+struct Fences(Option<(char, usize)>);
+
+impl Fences {
+    /// Does this line belong to a code block (the fences included)?
+    fn step(&mut self, line: &str) -> bool {
+        match (self.0, fence(line)) {
+            (None, found @ Some(_)) => {
+                self.0 = found;
+                true
+            }
+            (None, None) => false,
+            (Some((open, len)), Some((c, n))) if c == open && n >= len => {
+                if line.trim().chars().all(|x| x == c) {
+                    self.0 = None;
+                }
+                true
+            }
+            (Some(_), _) => true,
+        }
+    }
+}
+
+fn in_code_block(text: &str, at: usize) -> bool {
+    let mut fences = Fences::default();
+    for line in lines(text) {
+        let code = fences.step(&text[line.clone()]);
+        if line.end >= at {
+            return code;
+        }
+    }
+    false
+}
+
+/// Applies `format` to the selection `sel` (characters).
+pub fn apply(text: &str, sel: Range<usize>, format: Format) -> Edit {
+    let (from, to) = (sel.start.min(sel.end), sel.start.max(sel.end));
+    let range = byte_at(text, from)..byte_at(text, to);
+    match format {
+        Format::Bold => inline(text, range, "**"),
+        Format::Italic => inline(text, range, "*"),
+        Format::Strike => inline(text, range, "~~"),
+        Format::Code => inline(text, range, "`"),
+        Format::Heading(level) => prefix(text, range, Prefix::Heading(level.clamp(1, 6))),
+        Format::Bullets => prefix(text, range, Prefix::Bullets),
+        Format::Numbers => prefix(text, range, Prefix::Numbers),
+        Format::Tasks => prefix(text, range, Prefix::Tasks),
+        Format::Quote => prefix(text, range, Prefix::Quote),
+        Format::Link => link(text, range),
+        Format::CodeBlock => {
+            let inner = text[range.clone()].trim_end_matches('\n');
+            // The fence is longer than every run of backticks inside.
+            let longest = inner.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+            let fence = "`".repeat(longest.max(2) + 1);
+            let body = format!("{fence}\n{inner}\n{fence}");
+            let at = fence.len() + 1;
+            block(text, range, &body, at..at + inner.len())
+        }
+        Format::Rule => {
+            let end = range.end;
+            block(text, end..end, "---\n", 4..4)
+        }
+        Format::Table => {
+            let end = range.end;
+            block(
+                text,
+                end..end,
+                "| Spalte 1 | Spalte 2 |\n| --- | --- |\n|  |  |",
+                2..10,
+            )
+        }
+    }
+}
+
+/// Replaces `range` by a block that stands on its own lines with a blank line around it. `inside`: selection in it.
+fn block(text: &str, range: Range<usize>, body: &str, inside: Range<usize>) -> Edit {
+    let before = &text[..range.start];
+    let lead = if before.is_empty() || before.ends_with("\n\n") {
+        ""
+    } else if before.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let after = &text[range.end..];
+    let tail = if after.is_empty()
+        || after.starts_with("\n\n")
+        || body.ends_with('\n') && after.starts_with('\n')
+    {
+        ""
+    } else if after.starts_with('\n') || body.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let at = range.start + lead.len();
+    let out = replaced(text, range, &format!("{lead}{body}{tail}"));
+    let selection = selection(&out, at + inside.start..at + inside.end);
+    Edit {
+        text: out,
+        selection,
+    }
+}
+
+fn link(text: &str, range: Range<usize>) -> Edit {
+    let chosen = &text[range.clone()];
+    let url = ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| chosen.starts_with(scheme))
+        && !chosen.contains(char::is_whitespace);
+    // The part still missing is selected: the text of a pasted address, otherwise the address.
+    let (new, inside) = if url {
+        (format!("[Text]({chosen})"), 1..5)
+    } else {
+        let label = if chosen.is_empty() { "Text" } else { chosen };
+        let at = label.len() + 3;
+        (format!("[{label}](https://)"), at..at + 8)
+    };
+    let start = range.start;
+    let out = replaced(text, range, &new);
+    let selection = selection(&out, start + inside.start..start + inside.end);
+    Edit {
+        text: out,
+        selection,
+    }
+}
+
+/// Number of `c` directly before and after `range`.
+fn around(text: &str, range: &Range<usize>, c: char) -> usize {
+    let before = &text[..range.start];
+    let after = &text[range.end..];
+    let left = before.len() - before.trim_end_matches(c).len();
+    let right = after.len() - after.trim_start_matches(c).len();
+    left.min(right)
+}
+
+/// Does a run of `count` markers contain `mark`? `***` is bold and italic at once.
+fn contains_mark(mark: &str, count: usize) -> bool {
+    match mark {
+        "*" => count % 2 == 1,
+        _ => count >= mark.len(),
+    }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '\'' | '’' | '-')
+}
+
+/// Puts `mark` around the selection or takes it away again.
+fn inline(text: &str, range: Range<usize>, mark: &str) -> Edit {
+    let chosen = &text[range.clone()];
+    if chosen.contains('\n') {
+        return inline_lines(text, range, mark);
+    }
+    let c = mark.chars().next().unwrap_or('*');
+    if chosen.trim().is_empty() {
+        let at = range.start;
+        let here = at..at;
+        // Between two markers that are still empty: take them away.
+        if contains_mark(mark, around(text, &here, c)) {
+            let out = replaced(text, at - mark.len()..at + mark.len(), "");
+            let at = chars(&out[..at - mark.len()]);
+            return Edit {
+                text: out,
+                selection: at..at,
+            };
+        }
+        let start = text[..at]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_word(*c))
+            .last()
+            .map_or(at, |(i, _)| i);
+        let end = at
+            + text[at..]
+                .chars()
+                .take_while(|c| is_word(*c))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        if start < end {
+            // The cursor is in a word: format the word and keep the cursor where it was.
+            let cursor = chars(&text[..at]);
+            let edit = wrap(text, start..end, mark, c);
+            let cursor = if edit.text.len() > text.len() {
+                cursor + mark.len()
+            } else {
+                cursor - mark.len()
+            };
+            return Edit {
+                text: edit.text,
+                selection: cursor..cursor,
+            };
+        }
+        let out = replaced(text, here, &format!("{mark}{mark}"));
+        let cursor = chars(&out[..at]) + mark.len();
+        return Edit {
+            text: out,
+            selection: cursor..cursor,
+        };
+    }
+    // Spaces at the edges stay outside, otherwise the markers do not work.
+    let start = range.start + (chosen.len() - chosen.trim_start().len());
+    let end = range.end - (chosen.len() - chosen.trim_end().len());
+    wrap(text, start..end, mark, c)
+}
+
+fn wrap(text: &str, range: Range<usize>, mark: &str, c: char) -> Edit {
+    let n = mark.len();
+    if contains_mark(mark, around(text, &range, c)) {
+        let out = replaced(text, range.start - n..range.end + n, &text[range.clone()]);
+        let selection = selection(&out, range.start - n..range.end - n);
+        return Edit {
+            text: out,
+            selection,
+        };
+    }
+    let chosen = &text[range.clone()];
+    let left = chosen.len() - chosen.trim_start_matches(c).len();
+    let right = chosen.len() - chosen.trim_end_matches(c).len();
+    if chosen.len() > 2 * n && contains_mark(mark, left.min(right)) {
+        let inner = chosen[n..chosen.len() - n].to_owned();
+        let out = replaced(text, range.clone(), &inner);
+        let selection = selection(&out, range.start..range.start + inner.len());
+        return Edit {
+            text: out,
+            selection,
+        };
+    }
+    let out = replaced(text, range.clone(), &format!("{mark}{chosen}{mark}"));
+    let selection = selection(&out, range.start + n..range.end + n);
+    Edit {
+        text: out,
+        selection,
+    }
+}
+
+/// Emphasis does not reach over paragraphs and list entries: every line gets its own markers.
+fn inline_lines(text: &str, range: Range<usize>, mark: &str) -> Edit {
+    let c = mark.chars().next().unwrap_or('*');
+    let n = mark.len();
+    let parts: Vec<Range<usize>> = lines(text)
+        .filter_map(|line| {
+            let content = marker(&text[line.clone()]).1.map_or(0, |(_, end)| end);
+            let start = (line.start + content).max(range.start);
+            let end = line.end.min(range.end);
+            let part = text.get(start..end)?;
+            let trimmed = part.trim();
+            let start = start + (part.len() - part.trim_start().len());
+            (!trimmed.is_empty()).then(|| start..start + trimmed.len())
+        })
+        .collect();
+    let marked = |part: &Range<usize>| {
+        let t = &text[part.clone()];
+        let left = t.len() - t.trim_start_matches(c).len();
+        let right = t.len() - t.trim_end_matches(c).len();
+        t.len() > 2 * n && contains_mark(mark, left.min(right))
+    };
+    let remove = !parts.is_empty() && parts.iter().all(marked);
+    let mut out = String::with_capacity(text.len() + parts.len() * 2 * n);
+    let mut at = 0;
+    for part in &parts {
+        out.push_str(&text[at..part.start]);
+        let t = &text[part.clone()];
+        if remove {
+            out.push_str(&t[n..t.len() - n]);
+        } else if marked(part) {
+            out.push_str(t);
+        } else {
+            out.push_str(mark);
+            out.push_str(t);
+            out.push_str(mark);
+        }
+        at = part.end;
+    }
+    let tail = text.len() - range.end.max(at);
+    out.push_str(&text[at..]);
+    let end = out.len() - tail;
+    let selection = selection(&out, range.start..end);
+    Edit {
+        text: out,
+        selection,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Prefix {
+    Heading(u8),
+    Bullets,
+    Numbers,
+    Tasks,
+    Quote,
+}
+
+/// Lines touched by `range`.
+fn touched(text: &str, range: &Range<usize>) -> Range<usize> {
+    let start = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    // A selection that ends at the start of a line does not include that line.
+    let last = if range.end > range.start && text[..range.end].ends_with('\n') {
+        range.end - 1
+    } else {
+        range.end
+    };
+    let end = text[last..].find('\n').map_or(text.len(), |at| last + at);
+    start..end
+}
+
+fn prefix(text: &str, range: Range<usize>, want: Prefix) -> Edit {
+    let area = touched(text, &range);
+    let rows: Vec<&str> = text[area.clone()].split('\n').collect();
+    let alone = rows.len() == 1;
+    let used = |row: &str| alone || !row.trim().is_empty();
+    let has = |row: &str| {
+        matches!(
+            (want, marker(row).1.map(|(m, _)| m)),
+            (Prefix::Bullets, Some(Marker::Bullet(_)))
+                | (Prefix::Numbers, Some(Marker::Number(..)))
+                | (Prefix::Tasks, Some(Marker::Task(..)))
+                | (Prefix::Quote, Some(Marker::Quote))
+        ) || matches!((want, marker(row).1), (Prefix::Heading(l), Some((Marker::Heading(h), _))) if l == h)
+    };
+    let remove = rows.iter().filter(|r| used(r)).all(|r| has(r));
+    let mut number = 0;
+    let mut out = String::new();
+    // Where the cursor of an empty selection goes: it keeps its distance to the end of the line.
+    let from_end = area.end.saturating_sub(range.end);
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if !used(row) {
+            out.push_str(row);
+            continue;
+        }
+        let (indent, found) = marker(row);
+        let content = match (want, found) {
+            // A quote goes around what is there, the others replace each other.
+            (Prefix::Quote, Some((Marker::Quote, end))) => &row[end..],
+            (Prefix::Quote, _) => &row[indent..],
+            (_, Some((Marker::Quote, _))) | (_, None) => &row[indent..],
+            (_, Some((_, end))) => &row[end..],
+        };
+        // Headings are never indented, otherwise they turn into code.
+        if !matches!(want, Prefix::Heading(_)) {
+            out.push_str(&row[..indent]);
+        }
+        if !remove {
+            match want {
+                Prefix::Heading(level) => {
+                    out.push_str(&"#".repeat(level.into()));
+                    out.push(' ');
+                }
+                Prefix::Bullets => out.push_str("- "),
+                Prefix::Numbers => {
+                    number += 1;
+                    out.push_str(&format!("{number}. "));
+                }
+                Prefix::Tasks => match found {
+                    Some((Marker::Task(_, true), _)) => out.push_str("- [x] "),
+                    _ => out.push_str("- [ ] "),
+                },
+                Prefix::Quote => out.push_str("> "),
+            }
+        }
+        out.push_str(content);
+    }
+    let new = replaced(text, area.clone(), &out);
+    let bytes = if range.is_empty() {
+        let first = out.len() - out.trim_start().len();
+        let at = area.start + out.len().saturating_sub(from_end).max(first);
+        let at = floor_char(&new, at);
+        at..at
+    } else {
+        area.start..area.start + out.len()
+    };
+    let selection = selection(&new, bytes);
+    Edit {
+        text: new,
+        selection,
+    }
+}
+
+fn floor_char(text: &str, mut at: usize) -> usize {
+    at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Enter in a list or quote: the next line continues it; on an empty entry the list ends. `None`: normal line break.
+pub fn enter(text: &str, cursor: usize) -> Option<Edit> {
+    let at = byte_at(text, cursor);
+    let line = touched(text, &(at..at));
+    let row = &text[line.clone()];
+    let (indent, found) = marker(row);
+    let (kind, content) = found?;
+    if matches!(kind, Marker::Heading(_)) || at < line.start + content || in_code_block(text, at) {
+        return None;
+    }
+    if row[content..].trim().is_empty() {
+        let out = replaced(text, line.clone(), "");
+        let at = chars(&out[..line.start]);
+        return Some(Edit {
+            text: out,
+            selection: at..at,
+        });
+    }
+    let next = match kind {
+        Marker::Heading(_) => return None,
+        Marker::Bullet(c) => format!("{c} "),
+        Marker::Number(n, c) => format!("{}{c} ", n + 1),
+        Marker::Task(c, _) => format!("{c} [ ] "),
+        Marker::Quote => "> ".into(),
+    };
+    let new = format!("\n{}{next}", &row[..indent]);
+    let out = replaced(text, at..at, &new);
+    let cursor = cursor + chars(&new);
+    Some(Edit {
+        text: out,
+        selection: cursor..cursor,
+    })
+}
+
+/// Tab (`back` = Shift+Tab): moves list entries and selected lines in or out, otherwise inserts spaces.
+pub fn indent(text: &str, sel: Range<usize>, back: bool) -> Edit {
+    let (from, to) = (sel.start.min(sel.end), sel.start.max(sel.end));
+    let range = byte_at(text, from)..byte_at(text, to);
+    let area = touched(text, &range);
+    let rows: Vec<&str> = text[area.clone()].split('\n').collect();
+    let width = |row: &str| match marker(row).1 {
+        // The text of the entry above decides how far a nested entry must be in.
+        Some((Marker::Number(n, _), _)) => n.to_string().len() + 2,
+        _ => 2,
+    };
+    let list = |row: &&str| {
+        matches!(
+            marker(row).1,
+            Some((Marker::Bullet(_) | Marker::Number(..) | Marker::Task(..), _))
+        )
+    };
+    if !back && rows.len() == 1 && !rows.iter().any(list) {
+        let out = replaced(text, range.clone(), "    ");
+        let at = from + 4;
+        return Edit {
+            text: out,
+            selection: at..at,
+        };
+    }
+    let mut out = String::new();
+    let mut first = 0i64;
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let step = width(row);
+        let before = out.len() as i64;
+        if back {
+            let spaces = row.len() - row.trim_start_matches(' ').len();
+            let cut = if row.starts_with('\t') {
+                1
+            } else {
+                spaces.min(step)
+            };
+            out.push_str(&row[cut..]);
+        } else if row.trim().is_empty() {
+            out.push_str(row);
+        } else {
+            out.push_str(&" ".repeat(step));
+            out.push_str(row);
+        }
+        if i == 0 {
+            first = out.len() as i64 - before - row.len() as i64;
+        }
+    }
+    let new = replaced(text, area.clone(), &out);
+    let bytes = if range.is_empty() {
+        let at = (range.start as i64 + first).max(area.start as i64) as usize;
+        at..at
+    } else {
+        area.start..area.start + out.len()
+    };
+    let selection = selection(&new, bytes);
+    Edit {
+        text: new,
+        selection,
+    }
+}
+
+/// Checks or unchecks the task in the line of `cursor` (characters). `None`: no task there.
+pub fn toggle_task(text: &str, cursor: usize) -> Option<String> {
+    let at = byte_at(text, cursor);
+    let line = touched(text, &(at..at));
+    let (_, found) = marker(&text[line.clone()]);
+    let Some((Marker::Task(_, checked), _)) = found else {
+        return None;
+    };
+    let bracket = line.start + text[line].find('[')? + 1;
+    Some(replaced(
+        text,
+        bracket..bracket + 1,
+        if checked { " " } else { "x" },
+    ))
+}
+
+/// Heading for the outline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    pub level: u8,
+    pub title: String,
+    /// Position of its line in characters.
+    pub at: usize,
+}
+
+pub fn outline(text: &str) -> Vec<Heading> {
+    let mut fences = Fences::default();
+    let mut out = Vec::new();
+    let (mut at, mut counted) = (0, 0);
+    for line in lines(text) {
+        let row = &text[line.clone()];
+        if fences.step(row) {
+            continue;
+        }
+        let (indent, found) = marker(row);
+        if let (0..=3, Some((Marker::Heading(level), end))) = (indent, found) {
+            at += chars(&text[counted..line.start]);
+            counted = line.start;
+            out.push(Heading {
+                level,
+                title: plain(row[end..].trim().trim_end_matches('#').trim_end()),
+                at,
+            });
+        }
+    }
+    out
+}
+
+/// Numbers for the status line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub words: usize,
+    pub chars: usize,
+    pub tasks: usize,
+    pub done: usize,
+}
+
+pub fn stats(text: &str) -> Stats {
+    let mut stats = Stats {
+        chars: chars(text),
+        ..Default::default()
+    };
+    let mut fences = Fences::default();
+    for line in lines(text) {
+        let row = &text[line];
+        stats.words += row
+            .split_whitespace()
+            .filter(|word| word.chars().any(char::is_alphanumeric))
+            .count();
+        if fences.step(row) {
+            continue;
+        }
+        if let Some((Marker::Task(_, checked), _)) = marker(row).1 {
+            stats.words -= usize::from(checked);
+            stats.tasks += 1;
+            stats.done += usize::from(checked);
+        }
+    }
+    stats
+}
+
+/// Kind of a piece of source text, for its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Text,
+    /// Text of a heading with its level.
+    Heading(u8),
+    Strong,
+    Emphasis,
+    Strike,
+    Code,
+    Quote,
+    Link,
+    /// Text of a checked task.
+    Done,
+    /// Characters that only format (`#`, `**`, `-` …).
+    Mark,
+}
+
+/// The whole text as consecutive spans (byte ranges, no gaps).
+pub fn highlight(text: &str) -> Vec<(Range<usize>, Kind)> {
+    let mut out: Vec<(Range<usize>, Kind)> = Vec::new();
+    let mut fences = Fences::default();
+    for line in lines(text) {
+        let row = &text[line.clone()];
+        // The line break belongs to its line, so the spans leave no gap.
+        let next = (line.end + 1).min(text.len());
+        if fences.step(row) {
+            let kind = if fence(row).is_some() {
+                Kind::Mark
+            } else {
+                Kind::Code
+            };
+            push(&mut out, line.start..next, kind);
+            continue;
+        }
+        let (_, found) = marker(row);
+        let content = found.map_or(0, |(_, end)| end);
+        push(&mut out, line.start..line.start + content, Kind::Mark);
+        let base = match found.map(|(m, _)| m) {
+            Some(Marker::Heading(level)) => Kind::Heading(level),
+            Some(Marker::Quote) => Kind::Quote,
+            Some(Marker::Task(_, true)) => Kind::Done,
+            _ => Kind::Text,
+        };
+        if found.is_none() && is_rule(row) {
+            push(&mut out, line.start..line.end, Kind::Mark);
+        } else {
+            spans(text, line.start + content..line.end, base, &mut out);
+        }
+        push(&mut out, line.end..next, base);
+    }
+    out
+}
+
+fn push(out: &mut Vec<(Range<usize>, Kind)>, range: Range<usize>, kind: Kind) {
+    if range.is_empty() {
+        return;
+    }
+    match out.last_mut() {
+        Some((last, k)) if *k == kind && last.end == range.start => last.end = range.end,
+        _ => out.push((range, kind)),
+    }
+}
+
+fn is_rule(row: &str) -> bool {
+    let t = row.trim();
+    t.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|c| t.chars().all(|x| x == *c || x == ' ') && t.matches(*c).count() >= 3)
+}
+
+/// Emphasis, code and links within one line.
+fn spans(text: &str, range: Range<usize>, base: Kind, out: &mut Vec<(Range<usize>, Kind)>) {
+    let end = range.end;
+    let mut at = range.start;
+    let mut plain = at;
+    while at < end {
+        let rest = &text[at..end];
+        let Some(c) = rest.chars().next() else { break };
+        if c == '\\' {
+            at += c.len_utf8() + rest[1..].chars().next().map_or(0, char::len_utf8);
+            continue;
+        }
+        let found = match c {
+            '`' => {
+                let n = rest.len() - rest.trim_start_matches('`').len();
+                closing_code(&rest[n..], n).map(|len| (n, len, n, Kind::Code))
+            }
+            '*' | '_' => {
+                let n = (rest.len() - rest.trim_start_matches(c).len()).min(3);
+                // `snake_case` is not emphasis.
+                let word = c == '_' && text[range.start..at].ends_with(char::is_alphanumeric);
+                let open = !word && rest[n..].starts_with(|x: char| !x.is_whitespace());
+                let mark = &rest[..n];
+                open.then(|| closing(&rest[n..], mark))
+                    .flatten()
+                    .map(|len| {
+                        let kind = if n == 1 { Kind::Emphasis } else { Kind::Strong };
+                        (n, len, n, kind)
+                    })
+            }
+            '~' if rest.starts_with("~~") => {
+                closing(&rest[2..], "~~").map(|len| (2, len, 2, Kind::Strike))
+            }
+            '[' => rest.find("](").and_then(|close| {
+                let tail = &rest[close + 2..];
+                (!rest[1..close].contains('['))
+                    .then(|| tail.find(')'))
+                    .flatten()
+                    .map(|paren| (1, close - 1, paren + 3, Kind::Link))
+            }),
+            'h' if (rest.starts_with("https://") || rest.starts_with("http://"))
+                && !text[range.start..at].ends_with(char::is_alphanumeric) =>
+            {
+                let len = rest
+                    .find(|x: char| x.is_whitespace() || matches!(x, '<' | '>' | ')'))
+                    .unwrap_or(rest.len());
+                Some((0, len, 0, Kind::Link))
+            }
+            _ => None,
+        };
+        let Some((open, len, close, kind)) = found else {
+            at += if matches!(c, '*' | '_' | '`') {
+                rest.len() - rest.trim_start_matches(c).len()
+            } else {
+                c.len_utf8()
+            };
+            continue;
+        };
+        push(out, plain..at, base);
+        push(out, at..at + open, Kind::Mark);
+        push(out, at + open..at + open + len, kind);
+        push(out, at + open + len..at + open + len + close, Kind::Mark);
+        at += open + len + close;
+        plain = at;
+    }
+    push(out, plain..end, base);
+}
+
+/// Length of the content up to a closing run of exactly `n` backticks.
+fn closing_code(rest: &str, n: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = rest[at..].find('`') {
+        let start = at + found;
+        let run = rest[start..].len() - rest[start..].trim_start_matches('`').len();
+        if run == n {
+            return (start > 0).then_some(start);
+        }
+        at = start + run;
+    }
+    None
+}
+
+/// Length of the content up to the closing `mark`, which must not follow a space.
+fn closing(rest: &str, mark: &str) -> Option<usize> {
+    let c = mark.chars().next()?;
+    let mut at = 0;
+    while let Some(found) = rest[at..].find(mark) {
+        let start = at + found;
+        let run = rest[start..].len() - rest[start..].trim_start_matches(c).len();
+        let after = rest[start + run..].chars().next();
+        let glued = c == '_' && after.is_some_and(char::is_alphanumeric);
+        if start > 0 && !rest[..start].ends_with(char::is_whitespace) && run >= mark.len() && !glued
+        {
+            // A longer run closes inner emphasis first; the outer marker is its end.
+            return Some(start + run - mark.len());
+        }
+        at = start + run;
+    }
+    None
+}
+
+/// Text without inline markers, for outline and previews.
+pub fn plain(line: &str) -> String {
+    let mut out = Vec::new();
+    spans(line, 0..line.len(), Kind::Text, &mut out);
+    let text: String = out
+        .into_iter()
+        .filter(|(_, kind)| *kind != Kind::Mark)
+        .map(|(range, _)| &line[range])
+        .collect();
+    text.trim().to_owned()
+}
+
+/// A line of the small preview on a library card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewLine {
+    pub kind: PreviewKind,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    Heading(u8),
+    Text,
+    Bullet,
+    Number(u64),
+    Task(bool),
+    Quote,
+    Code,
+    Rule,
+}
+
+/// The first `max` lines with content, without the Markdown characters.
+pub fn preview(text: &str, max: usize) -> Vec<PreviewLine> {
+    let mut out = Vec::new();
+    let mut fences = Fences::default();
+    for line in lines(text) {
+        if out.len() >= max {
+            break;
+        }
+        let row = text[line].trim_end_matches('\r');
+        if fences.step(row) {
+            if fence(row).is_none() && !row.trim().is_empty() {
+                out.push(PreviewLine {
+                    kind: PreviewKind::Code,
+                    text: row.to_owned(),
+                });
+            }
+            continue;
+        }
+        if row.trim().is_empty() {
+            continue;
+        }
+        let (_, found) = marker(row);
+        let (kind, content) = match found {
+            None if is_rule(row) => (PreviewKind::Rule, row.len()),
+            None => (PreviewKind::Text, 0),
+            Some((Marker::Heading(level), end)) => (PreviewKind::Heading(level), end),
+            Some((Marker::Bullet(_), end)) => (PreviewKind::Bullet, end),
+            Some((Marker::Number(n, _), end)) => (PreviewKind::Number(n), end),
+            Some((Marker::Task(_, checked), end)) => (PreviewKind::Task(checked), end),
+            Some((Marker::Quote, end)) => (PreviewKind::Quote, end),
+        };
+        out.push(PreviewLine {
+            kind,
+            text: plain(&row[content..]),
+        });
+    }
+    out
+}
+
+/// All places of `query` in character positions, without regard to case.
+pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
+    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let query: Vec<char> = query.chars().map(fold).collect();
+    let text: Vec<char> = text.chars().map(fold).collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while !query.is_empty() && at + query.len() <= text.len() {
+        if text[at..at + query.len()] == query[..] {
+            out.push(at..at + query.len());
+            at += query.len();
+        } else {
+            at += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `|` marks the cursor, `<`…`>` the selection.
+    fn parse(marked: &str) -> (String, Range<usize>) {
+        if let Some(at) = marked.find('|') {
+            let at = chars(&marked[..at]);
+            return (marked.replacen('|', "", 1), at..at);
+        }
+        let start = chars(&marked[..marked.find('⟨').unwrap()]);
+        let end = chars(&marked[..marked.find('⟩').unwrap()]) - 1;
+        (marked.replace(['⟨', '⟩'], ""), start..end)
+    }
+
+    fn show(edit: &Edit) -> String {
+        let mut out: Vec<char> = edit.text.chars().collect();
+        if edit.selection.is_empty() {
+            out.insert(edit.selection.start, '|');
+        } else {
+            out.insert(edit.selection.end, '⟩');
+            out.insert(edit.selection.start, '⟨');
+        }
+        out.into_iter().collect()
+    }
+
+    #[track_caller]
+    fn check(before: &str, format: Format, after: &str) {
+        let (text, sel) = parse(before);
+        assert_eq!(show(&apply(&text, sel, format)), after);
+    }
+
+    #[test]
+    fn inline_formats_switch_on_and_off() {
+        check("ein ⟨großes⟩ Wort", Format::Bold, "ein **⟨großes⟩** Wort");
+        check("ein **⟨großes⟩** Wort", Format::Bold, "ein ⟨großes⟩ Wort");
+        check("ein ⟨**großes**⟩ Wort", Format::Bold, "ein ⟨großes⟩ Wort");
+        check("ein gro|ßes Wort", Format::Italic, "ein *gro|ßes* Wort");
+        check("ein *gro|ßes* Wort", Format::Italic, "ein gro|ßes Wort");
+        check("leer | hier", Format::Strike, "leer ~~|~~ hier");
+        check("leer ~~|~~ hier", Format::Strike, "leer | hier");
+        check("⟨ Rand ⟩", Format::Code, " `⟨Rand⟩` ");
+    }
+
+    #[test]
+    fn bold_and_italic_combine_and_separate() {
+        check("**⟨fett⟩**", Format::Italic, "***⟨fett⟩***");
+        check("***⟨fett⟩***", Format::Italic, "**⟨fett⟩**");
+        check("***⟨fett⟩***", Format::Bold, "*⟨fett⟩*");
+        check("*⟨kursiv⟩*", Format::Bold, "***⟨kursiv⟩***");
+    }
+
+    #[test]
+    fn several_lines_get_their_own_markers() {
+        check(
+            "⟨- eins\n\n- zwei⟩",
+            Format::Bold,
+            "⟨- **eins**\n\n- **zwei**⟩",
+        );
+        check("⟨- **eins**\n- **zwei**⟩", Format::Bold, "⟨- eins\n- zwei⟩");
+    }
+
+    #[test]
+    fn line_formats_replace_each_other_and_toggle() {
+        check("Tit|el", Format::Heading(2), "## Tit|el");
+        check("## Tit|el", Format::Heading(2), "Tit|el");
+        check("## Tit|el", Format::Heading(1), "# Tit|el");
+        check(
+            "⟨eins\nzwei\n\ndrei⟩",
+            Format::Numbers,
+            "⟨1. eins\n2. zwei\n\n3. drei⟩",
+        );
+        check(
+            "⟨1. eins\n2. zwei⟩",
+            Format::Tasks,
+            "⟨- [ ] eins\n- [ ] zwei⟩",
+        );
+        check(
+            "⟨- [x] eins\nzwei⟩",
+            Format::Tasks,
+            "⟨- [x] eins\n- [ ] zwei⟩",
+        );
+        check("⟨- [x] eins\n- [ ] zwei⟩", Format::Tasks, "⟨eins\nzwei⟩");
+        check("  - in|nen", Format::Numbers, "  1. in|nen");
+        check("- Pu|nkt", Format::Quote, "> - Pu|nkt");
+        check("|", Format::Bullets, "- |");
+        check("über|\nunten", Format::Bullets, "- über|\nunten");
+    }
+
+    #[test]
+    fn blocks_stand_on_their_own_lines() {
+        check("Text|", Format::Rule, "Text\n\n---\n|");
+        check(
+            "a\n⟨let x;⟩\nb",
+            Format::CodeBlock,
+            "a\n\n```\n⟨let x;⟩\n```\n\nb",
+        );
+        check("⟨a ``` b⟩", Format::CodeBlock, "````\n⟨a ``` b⟩\n````");
+        let table = apply("", 0..0, Format::Table);
+        assert!(table.text.starts_with("| Spalte 1 | Spalte 2 |\n| --- |"));
+        assert_eq!(table.selection, 2..10);
+        check("⟨Kritzel⟩", Format::Link, "[Kritzel](⟨https://⟩)");
+        check("⟨https://a.ch/x⟩", Format::Link, "[⟨Text⟩](https://a.ch/x)");
+    }
+
+    #[track_caller]
+    fn check_enter(before: &str, after: Option<&str>) {
+        let (text, sel) = parse(before);
+        assert_eq!(enter(&text, sel.start).as_ref().map(show).as_deref(), after);
+    }
+
+    #[test]
+    fn enter_continues_lists_and_ends_them_on_an_empty_entry() {
+        check_enter("- eins|", Some("- eins\n- |"));
+        check_enter("  * eins|", Some("  * eins\n  * |"));
+        check_enter("9. neun|", Some("9. neun\n10. |"));
+        check_enter("- [x] fertig|", Some("- [x] fertig\n- [ ] |"));
+        check_enter("> Zi|tat", Some("> Zi\n> |tat"));
+        check_enter("- eins\n- |", Some("- eins\n|"));
+        check_enter("- [ ] |", Some("|"));
+        check_enter("Absatz|", None);
+        check_enter("# Titel|", None);
+        check_enter("|- eins", None);
+        check_enter("```\n- code|\n```", None);
+    }
+
+    #[test]
+    fn tab_nests_list_entries() {
+        let tab = |before: &str, back: bool| {
+            let (text, sel) = parse(before);
+            show(&indent(&text, sel, back))
+        };
+        assert_eq!(tab("- a\n- b|", false), "- a\n  - b|");
+        assert_eq!(tab("- a\n  - b|", true), "- a\n- b|");
+        assert_eq!(tab("1. a\n2. b|", false), "1. a\n   2. b|");
+        assert_eq!(tab("⟨- a\n- b⟩", false), "⟨  - a\n  - b⟩");
+        assert_eq!(tab("Te|xt", false), "Te    |xt");
+        assert_eq!(tab("Te|xt", true), "Te|xt");
+    }
+
+    #[test]
+    fn tasks_are_checked_in_place() {
+        let text = "Liste\n- [ ] ä eins\n- [x] zwei";
+        let once = toggle_task(text, 9).unwrap();
+        assert_eq!(once, "Liste\n- [x] ä eins\n- [x] zwei");
+        assert_eq!(toggle_task(&once, 9).unwrap(), text);
+        assert_eq!(toggle_task(text, 2), None);
+    }
+
+    #[test]
+    fn outline_and_statistics_skip_code() {
+        let text =
+            "# Über **uns**\n\n```sh\n# kein Titel\n```\n## Zwei ##\n- [x] a\n- [ ] b c\n#kein";
+        let titles: Vec<_> = outline(text)
+            .into_iter()
+            .map(|h| (h.level, h.title, h.at))
+            .collect();
+        assert_eq!(titles, [(1, "Über uns".into(), 0), (2, "Zwei".into(), 39)]);
+        assert_eq!(text.chars().skip(39).take(2).collect::<String>(), "##");
+        let stats = stats("- [x] eins zwei\n- [ ] drei – vier\n");
+        assert_eq!((stats.words, stats.tasks, stats.done), (4, 2, 1));
+    }
+
+    #[test]
+    fn highlighting_covers_the_text_without_gaps() {
+        let text = "# Ü **f**\r\ntext *k* `c` snake_case_x [L](https://a) https://b.ch\n\n> Zitat\n- [x] ok\n```\n**nicht**\n```\n***beides*** 2 * 3 * 4 \\*x\\*\n---";
+        let spans = highlight(text);
+        let mut at = 0;
+        for (range, _) in &spans {
+            assert_eq!(range.start, at);
+            assert!(text.is_char_boundary(range.end));
+            at = range.end;
+        }
+        assert_eq!(at, text.len());
+        let of = |kind: Kind| -> Vec<&str> {
+            spans
+                .iter()
+                .filter(|(_, k)| *k == kind)
+                .map(|(r, _)| &text[r.clone()])
+                .collect()
+        };
+        assert_eq!(of(Kind::Strong), ["f", "beides"]);
+        assert_eq!(of(Kind::Emphasis), ["k"]);
+        assert_eq!(of(Kind::Code), ["c", "**nicht**\n"]);
+        assert_eq!(of(Kind::Link), ["L", "https://b.ch"]);
+        assert_eq!(of(Kind::Done), ["ok\n"]);
+        assert!(highlight("").is_empty());
+    }
+
+    #[test]
+    fn no_input_panics() {
+        // Every command at every position of awkward text.
+        let text = "*ä* **\n- \n1) 🙂\n>\n``` `\n~~x\n\t- [ ]\r\n[a](b\\";
+        let n = chars(text);
+        highlight(text);
+        preview(text, 99);
+        for a in 0..=n {
+            enter(text, a);
+            toggle_task(text, a);
+            highlight(&text[..byte_at(text, a)]);
+            for b in a..=n {
+                for format in [
+                    Format::Bold,
+                    Format::Italic,
+                    Format::Strike,
+                    Format::Code,
+                    Format::Heading(3),
+                    Format::Bullets,
+                    Format::Numbers,
+                    Format::Tasks,
+                    Format::Quote,
+                    Format::CodeBlock,
+                    Format::Link,
+                    Format::Table,
+                    Format::Rule,
+                ] {
+                    let edit = apply(text, a..b, format);
+                    assert!(
+                        edit.selection.end <= chars(&edit.text),
+                        "{format:?} {a} {b}"
+                    );
+                }
+                for back in [false, true] {
+                    let edit = indent(text, a..b, back);
+                    assert!(edit.selection.end <= chars(&edit.text));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_preview_shows_content_without_markers() {
+        let lines = preview(
+            "\n# **Titel**\n\n- [x] fertig\n3. drei\n```\nx = 1\n```\n> so\n",
+            9,
+        );
+        let got: Vec<_> = lines.iter().map(|l| (l.kind, l.text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (PreviewKind::Heading(1), "Titel"),
+                (PreviewKind::Task(true), "fertig"),
+                (PreviewKind::Number(3), "drei"),
+                (PreviewKind::Code, "x = 1"),
+                (PreviewKind::Quote, "so"),
+            ]
+        );
+        assert_eq!(preview("a\nb\nc", 2).len(), 2);
+    }
+
+    #[test]
+    fn find_ignores_case_and_counts_characters() {
+        assert_eq!(find("Ä über ÜBER", "über"), [2..6, 7..11]);
+        assert_eq!(find("aaa", "aa"), vec![Range { start: 0, end: 2 }]);
+        assert!(find("a", "").is_empty() && find("a", "ab").is_empty());
+    }
+}

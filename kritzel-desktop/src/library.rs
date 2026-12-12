@@ -2,6 +2,7 @@
 //! Android screenshot catalog). Data and rules (conflict copies, trash, folder colors) come from `kritzel-core`.
 
 use crate::icons::Icons;
+use crate::new_menu::{self, New, NewMenu};
 use crate::render;
 use crate::theme::AppMenu;
 use crate::theme::{Theme, W, font};
@@ -12,6 +13,7 @@ use eframe::egui::{
 use kritzel_core::folders;
 use kritzel_core::library::{FileEntry, LibraryInfo, conflict_kinds, dedupe, parse_library};
 use kritzel_core::library_sort::SortOrder;
+use kritzel_core::markdown_files;
 use kritzel_core::model::{DocMeta, Element, PageRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -52,8 +54,8 @@ fn placeholder_entry(path: PathBuf, name: &str) -> Entry {
         .map_or(0, |d| d.as_millis() as i64);
     let title = name
         .trim_end_matches(kritzel_core::nextcloud_client::PLACEHOLDER_SUFFIX)
-        .trim_end_matches(".kritzel")
-        .to_owned();
+        .trim_end_matches(".kritzel");
+    let title = markdown_files::title(title).to_owned();
     Entry {
         path,
         meta: DocMeta {
@@ -133,8 +135,6 @@ pub enum Action {
     /// Rename a notebook, move it into a folder, move it to the trash or restore it.
     Rename(PathBuf, String),
     Move(PathBuf, String),
-    /// "Neuer Ordner" (new folder) or "Neuer Unterordner" (new subfolder) in the current level.
-    NewFolder,
     /// Rename a folder (path, new name), move it (path, new parent folder) or delete it.
     FolderRename(String, String),
     FolderMove(String, String),
@@ -162,14 +162,8 @@ pub enum Action {
     ExportArchive(PathBuf),
     /// Bulk action on the selection (Android selection bar).
     Selection(SelectionAction),
-    /// Choose a PDF and create it as a new notebook in the current level (Android "PDF öffnen …", open PDF).
-    ImportPdf,
-    /// Import from another app ("Andere Dateitypen importieren", import other file types).
-    ImportOther(OtherImport),
-    NewNote(Option<bool>),
-    /// New notebook with template picker ("Neues Notizbuch" dialog, the default on the tablet).
-    NewNoteChooser,
-    QuickNote,
+    /// Create, open or import something in the current level (menu "Neu").
+    New(New),
     PickRoot,
     Locations,
     Refresh,
@@ -207,6 +201,8 @@ struct Thumb {
 }
 
 pub struct Library {
+    #[cfg(not(target_arch = "wasm32"))]
+    release_update: crate::release_update::Update,
     directory: Option<PathBuf>,
     location: Option<String>,
     /// All linked subjects/locations (plus default folder if set). Empty or len <= 1 keeps the single-folder view.
@@ -232,6 +228,10 @@ pub struct Library {
     query: String,
     search_open: bool,
     thumbs: HashMap<String, Option<Thumb>>,
+    /// Folders, marks and trash of the Markdown notes (`_markdown.json`).
+    notes: markdown_files::Index,
+    /// Beginning of each note shown as a card.
+    note_thumbs: HashMap<String, Vec<kritzel_core::markdown::PreviewLine>>,
     /// State of the cloud icon (OneDrive sign-in).
     #[cfg(not(target_arch = "wasm32"))]
     cloud: crate::onedrive_ui::CloudState,
@@ -288,6 +288,8 @@ pub struct Library {
     pub status: String,
     /// Preview in document format instead of equally sized cards (setting `libraryPreview`).
     pub preview_format: bool,
+    /// The plain "new notebook" is an endless one (setting), marked in the menu "Neu".
+    pub new_endless: bool,
     /// Order of notebooks and folders (setting `librarySort`).
     pub sort: SortOrder,
 }
@@ -402,7 +404,7 @@ impl Library {
         let mut docs: Vec<_> = self
             .entries
             .iter()
-            .filter(|e| e.meta.id != exclude)
+            .filter(|e| e.meta.id != exclude && !markdown_files::is_note(&e.meta.id))
             .cloned()
             .collect();
         docs.sort_by_key(|e| std::cmp::Reverse(self.used(&e.meta)));
@@ -464,6 +466,8 @@ impl Library {
     pub fn new() -> Self {
         let (pdf_tx, pdf_rx) = std::sync::mpsc::channel();
         Library {
+            #[cfg(not(target_arch = "wasm32"))]
+            release_update: Default::default(),
             directory: None,
             location: None,
             subjects: Vec::new(),
@@ -484,6 +488,8 @@ impl Library {
             confirm_purge: false,
             query: String::new(),
             search_open: false,
+            notes: Default::default(),
+            note_thumbs: HashMap::new(),
             thumbs: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             cloud: Default::default(),
@@ -517,6 +523,7 @@ impl Library {
             pdf_rx,
             status: String::new(),
             preview_format: false,
+            new_endless: false,
             sort: SortOrder::default(),
         }
     }
@@ -722,6 +729,10 @@ impl Library {
 
     /// Like `SyncManager.docStatus` in the legacy Android app: 0 = OneDrive off, 1 = synced, 2 = waiting for sync.
     fn doc_status(&self, meta: &DocMeta) -> u8 {
+        // The OneDrive sync only knows notebooks.
+        if markdown_files::is_note(&meta.id) {
+            return 0;
+        }
         self.sync
             .as_deref()
             .map_or(0, |sync| sync_status(sync, meta))
@@ -903,6 +914,7 @@ impl Library {
                                 .and_then(|text| parse_library(&text))
                                 .map(|info| info.trashed)
                                 .unwrap_or_default();
+                        let notes = read_notes(&dir);
                         let count = rd
                             .flatten()
                             .filter(|entry| {
@@ -912,6 +924,8 @@ impl Library {
                                 };
                                 if let Some(stem) = name.strip_suffix(".kritzel") {
                                     !name.starts_with('.') && !trashed.contains(stem)
+                                } else if markdown_files::is_note(name) {
+                                    notes.trashed(name).is_none()
                                 } else {
                                     name.ends_with(".kritzel.nextcloud")
                                 }
@@ -968,11 +982,14 @@ impl Library {
         self.entries.clear();
         self.trashed.clear();
         self.thumbs.clear();
+        self.note_thumbs.clear();
         self.pdf_thumbs.clear();
         self.status.clear();
         let Some(dir) = self.directory.as_ref() else {
             return;
         };
+        self.notes = read_notes(dir);
+        let mut notes: Vec<(PathBuf, String)> = vec![];
         let mut files: Vec<(PathBuf, FileEntry)> = vec![];
         let mut unreadable: Vec<String> = vec![];
         #[allow(unused_mut)]
@@ -983,10 +1000,16 @@ impl Library {
                 let name = e.file_name().to_string_lossy().to_string();
                 // Do not read on-demand files of the Nextcloud client: that would download them here within the frame.
                 #[cfg(not(target_arch = "wasm32"))]
-                if (name.ends_with(".kritzel") || name.ends_with(".kritzel.nextcloud"))
+                if (name.ends_with(".kritzel")
+                    || markdown_files::is_note(name.trim_end_matches(".nextcloud"))
+                    || name.ends_with(".kritzel.nextcloud"))
                     && crate::nextcloud_client_host::is_dehydrated(&p, &name)
                 {
                     placeholders.push(placeholder_entry(p, &name));
+                    continue;
+                }
+                if markdown_files::is_note(&name) {
+                    notes.push((p, name));
                     continue;
                 }
                 if !name.ends_with(".kritzel") {
@@ -1028,6 +1051,19 @@ impl Library {
                 self.entries.push(e);
             }
         }
+        for (path, name) in notes {
+            let entry = Entry {
+                meta: self.notes.meta(&name, crate::host::modified_ms(&path)),
+                path,
+                copies: vec![],
+                placeholder: false,
+            };
+            if self.notes.trashed(&name).is_some() {
+                self.trashed.push(entry);
+            } else {
+                self.entries.push(entry);
+            }
+        }
         self.entries.extend(placeholders);
         // Android widget: fill once per start, so it is not empty before the first open.
         #[cfg(target_os = "android")]
@@ -1051,6 +1087,11 @@ impl Library {
                 .and_then(|f| std::fs::read_to_string(f).ok())
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
+        }
+        for entry in &self.trashed {
+            if let Some(at) = self.notes.trashed(&entry.meta.id) {
+                self.trash_since.insert(entry.meta.id.clone(), at);
+            }
         }
         // Unreadable files (for example an empty archive from the legacy Android app): the notice skips notebooks in
         // the trash, reports the others once per file and session (not every time a notebook is left).
@@ -1168,6 +1209,16 @@ impl Library {
     }
 
     fn thumb(&mut self, ctx: &egui::Context, e: &Entry) {
+        if markdown_files::is_note(&e.meta.id) {
+            self.note_thumbs
+                .entry(e.meta.id.clone())
+                .or_insert_with(|| {
+                    // The beginning is enough for a card and costs the same for every note.
+                    let start = crate::host::read_start(&e.path, 4096).unwrap_or_default();
+                    kritzel_core::markdown::preview(&String::from_utf8_lossy(&start), 14)
+                });
+            return;
+        }
         if self.thumbs.contains_key(&e.meta.id) {
             return;
         }
@@ -1552,6 +1603,11 @@ impl Library {
             );
         }
         let mut y = bar.bottom();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let update_area = Rect::from_min_max(pos2(full.left() + 16.0, y), full.max);
+            y += self.release_update.show(ui, update_area);
+        }
 
         if subjects_overview {
             let body = Rect::from_min_max(pos2(full.left(), y), full.max);
@@ -1813,108 +1869,36 @@ impl Library {
             th.onacc,
         );
         let new = ui.interact(fr, ui.scope_id().with("fab-new"), Sense::click());
-        let android_menu = cfg!(target_os = "android");
-        egui::Popup::menu(&new).app_menu().show(|ui| {
-            // Tablet like the legacy Android app: DropdownMenu with icon, 48 dp rows ("Neues Notizbuch" opens the
-            // dialog).
-            if android_menu {
-                ui.set_width(180.0);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if fab_row(ui, icons, th, "mi_Edit", "Neues Notizbuch").clicked() {
-                    act = Some(Action::NewNote(Some(false)));
-                    ui.close();
-                }
-                // The endless notebook exists on the tablet too (created immediately, without the paper format dialog).
-                if fab_row(ui, icons, th, "mi_Edit", "Neues Endlosheft").clicked() {
-                    act = Some(Action::NewNote(Some(true)));
-                    ui.close();
-                }
-                if fab_row(ui, icons, th, "a_pictureAsPdf", "PDF öffnen").clicked() {
-                    act = Some(Action::ImportPdf);
-                    ui.close();
-                }
-                // Submenus open on hover; on the tablet the row unfolds the importers below it instead.
-                let open_id = egui::Id::unique("fab-other-imports");
-                let open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-                if fab_row(ui, icons, th, "lib_folder", OTHER_IMPORTS).clicked() {
-                    ui.data_mut(|d| d.insert_temp(open_id, !open));
-                }
-                if open {
-                    for kind in OtherImport::all() {
-                        ui.horizontal(|ui| {
-                            ui.add_space(24.0);
-                            if !kind.ready() {
-                                fab_row_off(ui, icons, th, kind.icon(), &kind.label());
-                                return;
-                            }
-                            if fab_row(ui, icons, th, kind.icon(), &kind.label()).clicked() {
-                                act = Some(Action::ImportOther(kind));
-                                ui.data_mut(|d| d.insert_temp(open_id, false));
-                                ui.close();
-                            }
-                        });
-                    }
-                }
-                if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
-                    let label = if self.folder.is_empty() {
-                        "Neuer Ordner"
-                    } else {
-                        "Neuer Unterordner"
-                    };
-                    if fab_row(ui, icons, th, "mi_CreateNewFolder", label).clicked() {
-                        act = Some(Action::NewFolder);
-                        ui.close();
-                    }
-                }
-                return;
-            }
-            if ui
-                .button(crate::i18n::t("Notizbuch nach App-Standard"))
-                .clicked()
-            {
-                act = Some(Action::NewNote(None));
-                ui.close();
-            }
-            // One entry for paper notebooks (user request 2026-12-11): the dialog chooses template, paper color,
-            // spacing and format, preset to a lined page.
-            if ui
-                .button(crate::i18n::t("Notizbuch mit Papierseiten"))
-                .on_hover_text(crate::i18n::t(
-                    "Vorlage, Papierfarbe, Abstand und Seitenformat wählen",
-                ))
-                .clicked()
-            {
-                act = Some(Action::NewNoteChooser);
-                ui.close();
-            }
-            if ui.button(crate::i18n::t("Endlosheft")).clicked() {
-                act = Some(Action::NewNote(Some(true)));
-                ui.close();
-            }
-            if ui
-                .button(crate::i18n::t("PDF öffnen"))
-                .on_hover_text(crate::i18n::t(PDF_HINT))
-                .clicked()
-            {
-                act = Some(Action::ImportPdf);
-                ui.close();
-            }
-            if let Some(kind) = other_imports_menu(ui) {
-                act = Some(Action::ImportOther(kind));
-            }
-            if !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER {
-                ui.separator();
-                let label = if self.folder.is_empty() {
-                    "Neuer Ordner"
-                } else {
-                    "Neuer Unterordner"
-                };
-                if ui.button(crate::i18n::tx(label)).clicked() {
-                    act = Some(Action::NewFolder);
-                    ui.close();
-                }
-            }
+        new.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), crate::i18n::t("Neu"))
         });
+        let folder = !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER;
+        let place = if folder {
+            self.folder.clone()
+        } else {
+            String::new()
+        };
+        let menu = NewMenu {
+            endless: self.new_endless,
+            folder: &place,
+            new_folder: folder.then_some(if self.folder.is_empty() {
+                "Neuer Ordner"
+            } else {
+                "Neuer Unterordner"
+            }),
+            hints: true,
+            quick: false,
+        };
+        egui::Popup::menu(&new)
+            .app_menu()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                new_menu::scrolling(ui, NewMenu::WIDTH, |ui| {
+                    if let Some(new) = menu.show(ui, th, icons) {
+                        act = Some(Action::New(new));
+                    }
+                });
+            });
         let qw = p
             .layout_no_wrap("Schnelle Notiz".into(), font(15.0, W::Semi), th.ink)
             .size()
@@ -1951,7 +1935,7 @@ impl Library {
             .interact(qr, ui.scope_id().with("fab-quick"), Sense::click())
             .clicked()
         {
-            act = Some(Action::QuickNote);
+            act = Some(Action::New(New::Quick));
         }
         act
     }
@@ -2462,6 +2446,7 @@ impl Library {
         let folders: Vec<String> = self.selected_folders.iter().cloned().collect();
         let only_docs = folders.is_empty();
         let only_folders = docs.is_empty();
+        let notes = docs.iter().any(|e| markdown_files::is_note(&e.meta.id));
         let all_archived = folders.iter().all(|f| self.restores_from_archive(f));
         let targets = self.all_folders();
         let count = docs.len() + folders.len();
@@ -2486,7 +2471,10 @@ impl Library {
                 .color(th.ink),
         );
         ui.add_space(16.0);
-        if only_docs && docs.len() >= 2 && ui.button(crate::i18n::t("Zusammenfügen …")).clicked()
+        if only_docs
+            && !notes
+            && docs.len() >= 2
+            && ui.button(crate::i18n::t("Zusammenfügen …")).clicked()
         {
             self.merge_title = Some(String::new());
         }
@@ -3035,6 +3023,14 @@ impl Library {
                 th.muted,
             );
         }
+        let note = markdown_files::is_note(&e.meta.id);
+        if let Some(lines) = self.note_thumbs.get(&e.meta.id) {
+            paint_note(
+                &p.with_clip_rect(thumb.intersect(ui.clip_rect())),
+                thumb,
+                lines,
+            );
+        }
         if let Some(Some(t)) = self.thumbs.get(&e.meta.id) {
             let (pw, ph) = (t.page.w.max(1.0) as f32, t.page.h.max(1.0) as f32);
             // Same size: page fit to width (cut off at the bottom). Document format: whole page, centered.
@@ -3117,7 +3113,11 @@ impl Library {
             icons.paint(p, c, 18.0, "g_quick", th.muted);
         }
         // bottom left: page count as a light pill
-        let n = e.meta.pages.len().to_string();
+        let n = if note {
+            "Markdown".to_owned()
+        } else {
+            e.meta.pages.len().to_string()
+        };
         let tw = p
             .layout_no_wrap(n.clone(), font(13.0, W::Medium), th.muted)
             .size()
@@ -3341,7 +3341,11 @@ impl Library {
                 ui.painter(),
                 row.left_center() + vec2(24.0, 0.0),
                 20.0,
-                "g_bookClosed",
+                if markdown_files::is_note(&e.meta.id) {
+                    "a_description"
+                } else {
+                    "g_bookClosed"
+                },
                 color,
             );
             let detail = if self.in_trash {
@@ -3433,6 +3437,7 @@ impl Library {
             self.rename = Some((e.meta.id.clone(), e.meta.title.clone()));
         }
         let mut act = None;
+        let is_note = markdown_files::is_note(&e.meta.id);
         // Nextcloud client: conflict files in this group, sharing via the client, on-demand download.
         #[cfg(not(target_arch = "wasm32"))]
         let (client_conflicts, shareable): (Vec<PathBuf>, bool) = {
@@ -3440,9 +3445,10 @@ impl Library {
             let conflicts = std::iter::once(e.path.clone())
                 .chain(e.copies.iter().filter_map(|n| dir.map(|d| d.join(n))))
                 .filter(|p| {
-                    p.file_name().is_some_and(|n| {
-                        kritzel_core::nextcloud_client::is_conflict_file(&n.to_string_lossy())
-                    })
+                    !is_note
+                        && p.file_name().is_some_and(|n| {
+                            kritzel_core::nextcloud_client::is_conflict_file(&n.to_string_lossy())
+                        })
                 })
                 .collect();
             (conflicts, self.client_state(&e.path).is_some())
@@ -3639,7 +3645,12 @@ impl Library {
                     act = Some(Action::Duplicate(e.path.clone()));
                     ui.close();
                 }
-                if ui.button(crate::i18n::t("Als Datei speichern (.kritzel) …")).clicked() {
+                let save_as = if is_note {
+                    "Als Datei speichern (.md)"
+                } else {
+                    "Als Datei speichern (.kritzel) …"
+                };
+                if ui.button(crate::i18n::tx(save_as)).clicked() {
                     act = Some(Action::ExportArchive(e.path.clone()));
                     ui.close();
                 }
@@ -3676,6 +3687,7 @@ impl Library {
             .iter()
             .filter(|e| e.meta.id != note_id && e.meta.folder != QUICK_FOLDER)
             .filter(|e| !e.meta.pages.iter().any(|p| p.endless == Some(true)))
+            .filter(|e| !markdown_files::is_note(&e.meta.id))
             .collect();
         list.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
         list.into_iter()
@@ -3736,7 +3748,16 @@ impl Library {
             crate::host::fs::remove_file(&e.path)
                 .map_err(|error| format!("„{}“ nicht gelöscht: {error}", e.meta.title))?;
         }
-        let ids: Vec<&str> = victims.iter().map(|e| e.meta.id.as_str()).collect();
+        self.edit_notes(|index| {
+            for e in &victims {
+                index.forget(&e.meta.id);
+            }
+        })?;
+        let ids: Vec<&str> = victims
+            .iter()
+            .map(|e| e.meta.id.as_str())
+            .filter(|id| !markdown_files::is_note(id))
+            .collect();
         self.edit_library_file(|t| kritzel_core::library::forget_trashed(t, &ids))?;
         // The next OneDrive sync deletes them there too and tells the other devices (otherwise they would come back).
         #[cfg(not(target_arch = "wasm32"))]
@@ -3781,22 +3802,28 @@ impl Library {
 
     /// Move a notebook to the trash or restore it (`_library.json`, format shared with web and Android).
     pub fn set_trashed(&mut self, id: &str, trashed: bool) -> Result<(), String> {
-        let dir = self.directory.as_ref().ok_or("Keine Ablage gewählt.")?;
-        let path = dir.join("_library.json");
-        let old = match crate::host::fs::read_to_string(&path) {
-            Ok(text) => Some(text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.to_string()),
-        };
-        let text = kritzel_core::library::set_trashed(old.as_deref(), id, trashed)?;
-        let info = parse_library(&text).ok_or("Papierkorb konnte nicht gelesen werden.")?;
-        write_atomic(&path, text)?;
-        self.info.trashed = info.trashed;
+        if markdown_files::is_note(id) {
+            self.edit_notes(|index| index.set_trashed(id, trashed, now_ms()))?;
+        } else {
+            let dir = self.directory.as_ref().ok_or("Keine Ablage gewählt.")?;
+            let path = dir.join("_library.json");
+            let old = match crate::host::fs::read_to_string(&path) {
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.to_string()),
+            };
+            let text = kritzel_core::library::set_trashed(old.as_deref(), id, trashed)?;
+            let info = parse_library(&text).ok_or("Papierkorb konnte nicht gelesen werden.")?;
+            write_atomic(&path, text)?;
+            self.info.trashed = info.trashed;
+        }
         self.navigation_revision += 1;
         let entries = std::mem::take(&mut self.entries);
         let removed = std::mem::take(&mut self.trashed);
         for entry in entries.into_iter().chain(removed) {
-            if self.info.trashed.contains(&entry.meta.id) {
+            if self.info.trashed.contains(&entry.meta.id)
+                || self.notes.trashed(&entry.meta.id).is_some()
+            {
                 self.trashed.push(entry);
             } else {
                 self.entries.push(entry);
@@ -3810,6 +3837,73 @@ impl Library {
             self.trash_since.remove(id);
         }
         Ok(())
+    }
+
+    /// All Markdown notes outside of the trash for a list: title, folder, file.
+    pub fn note_list(&self) -> Vec<(String, String, PathBuf)> {
+        let mut notes: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| markdown_files::is_note(&e.meta.id) && !e.placeholder)
+            .map(|e| (e.meta.title.clone(), e.meta.folder.clone(), e.path.clone()))
+            .collect();
+        notes.sort_by_key(|(title, ..)| title.to_lowercase());
+        notes
+    }
+
+    /// Changes what the library knows about its Markdown notes (`_markdown.json`).
+    pub fn edit_notes(
+        &mut self,
+        edit: impl FnOnce(&mut markdown_files::Index),
+    ) -> Result<(), String> {
+        let dir = self.directory.clone().ok_or("Keine Ablage gewählt.")?;
+        let old = read_notes(&dir);
+        let mut index = old.clone();
+        edit(&mut index);
+        if index != old {
+            write_atomic(&dir.join(markdown_files::INDEX), index.to_text()?)?;
+        }
+        self.notes = index;
+        Ok(())
+    }
+
+    /// The file of a note was just written: new date and new card, without reading the folder again.
+    pub fn note_written(&mut self, path: &std::path::Path) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.path == path) {
+            let modified = crate::host::modified_ms(path);
+            entry.meta = self.notes.meta(&entry.meta.id, modified);
+            self.note_thumbs.remove(&entry.meta.id);
+            self.navigation_revision += 1;
+        }
+    }
+
+    /// A renamed note keeps its place in "Zuletzt geöffnet".
+    pub fn renamed_note(&mut self, from: &str, to: &str) {
+        if let Some(at) = self.opened_local.remove(from) {
+            self.opened_local.insert(to.to_owned(), at);
+        }
+    }
+
+    /// Deletes notes whose 30 days in the trash are over. Returns their number.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn expire_notes(&mut self) -> usize {
+        let expired = self.notes.expired(now_ms());
+        let Some(dir) = self.directory.clone().filter(|_| !expired.is_empty()) else {
+            return 0;
+        };
+        let gone: Vec<&String> = expired
+            .iter()
+            .filter(|name| {
+                let path = dir.join(name);
+                std::fs::remove_file(&path).is_ok() || !path.exists()
+            })
+            .collect();
+        let _ = self.edit_notes(|index| {
+            for name in &gone {
+                index.forget(name);
+            }
+        });
+        gone.len()
     }
 
     /// All folders of the storage location, including archived and empty ones, alphabetically.
@@ -3935,6 +4029,97 @@ impl Library {
 }
 
 /// Write to a side file first, then rename, so an abort does not leave the file half empty.
+fn read_notes(dir: &std::path::Path) -> markdown_files::Index {
+    crate::host::fs::read_to_string(dir.join(markdown_files::INDEX))
+        .map(|text| markdown_files::Index::parse(&text))
+        .unwrap_or_default()
+}
+
+/// Beginning of a note on its card: dark text on the white sheet, like the pages of the notebooks.
+fn paint_note(p: &egui::Painter, sheet: Rect, lines: &[kritzel_core::markdown::PreviewLine]) {
+    use kritzel_core::markdown::PreviewKind as K;
+    let (ink, muted) = (
+        Color32::from_rgb(0x1F, 0x23, 0x28),
+        Color32::from_rgb(0x59, 0x63, 0x6E),
+    );
+    let left = sheet.left() + 12.0;
+    let mut y = sheet.top() + 12.0;
+    for line in lines {
+        // The pill in the lower corner stays free.
+        let room = sheet.bottom() - 38.0 - y;
+        if room < 10.0 {
+            break;
+        }
+        let (size, weight, color, indent) = match line.kind {
+            K::Heading(_) => (13.0, W::Semi, ink, 0.0),
+            K::Bullet | K::Number(_) | K::Task(_) => (10.5, W::Regular, ink, 11.0),
+            K::Quote => (10.5, W::Regular, muted, 8.0),
+            K::Code => (9.5, W::Regular, muted, 4.0),
+            K::Text => (10.5, W::Regular, ink, 0.0),
+            K::Rule => {
+                p.hline(
+                    left..=sheet.right() - 12.0,
+                    y + 4.0,
+                    Stroke::new(1.0, Color32::from_gray(210)),
+                );
+                y += 9.0;
+                continue;
+            }
+        };
+        let font_id = if line.kind == K::Code {
+            egui::FontId::monospace(size)
+        } else {
+            font(size, weight)
+        };
+        let mut job = egui::text::LayoutJob::simple(
+            line.text.clone(),
+            font_id,
+            color,
+            sheet.right() - left - indent - 12.0,
+        );
+        job.wrap.max_rows = ((room / (size * 1.25)) as usize).max(1);
+        let galley = p.layout_job(job);
+        let center = pos2(left + 4.0, y + size * 0.65);
+        match line.kind {
+            K::Bullet => {
+                p.circle_filled(center, 1.6, muted);
+            }
+            K::Number(n) => {
+                p.text(
+                    pos2(left, y),
+                    Align2::LEFT_TOP,
+                    format!("{n}."),
+                    font(size, weight),
+                    muted,
+                );
+            }
+            K::Task(done) => {
+                let sign = Rect::from_center_size(center, vec2(7.0, 7.0));
+                let round = CornerRadius::same(2);
+                if done {
+                    p.rect_filled(sign, round, muted);
+                } else {
+                    let line = Stroke::new(1.0, muted);
+                    p.rect_stroke(sign, round, line, StrokeKind::Inside);
+                }
+            }
+            K::Quote => {
+                let bar = Rect::from_min_size(pos2(left, y), vec2(2.0, galley.size().y));
+                p.rect_filled(bar, CornerRadius::same(1), Color32::from_gray(200));
+            }
+            _ => {}
+        }
+        let height = galley.size().y;
+        p.galley(pos2(left + indent, y), galley, color);
+        y += height
+            + if matches!(line.kind, K::Heading(_)) {
+                5.0
+            } else {
+                3.0
+            };
+    }
+}
+
 fn write_atomic(path: &std::path::Path, text: String) -> Result<(), String> {
     let name = path
         .file_name()
@@ -4626,7 +4811,6 @@ mod trash_tests {
     }
 }
 
-/// Row of the "Neu" menu like the legacy Android app's `DropdownMenuItem`: icon (24 dp), text 17 sp, 48 dp high.
 /// Importers for files from other apps, shown together as "Andere Dateitypen importieren" (import other file types)
 /// in the library's "Neu" (new) menu and in the subject menu of the header bar. Apart from OneNote, which has its own
 /// dialog, the entries come from the core's format registry (`kritzel_core::interchange::importers`): a new format
@@ -4705,7 +4889,7 @@ impl OtherImport {
         }
     }
 
-    fn icon(self) -> &'static str {
+    pub fn icon(self) -> &'static str {
         match self {
             Self::OneNote | Self::Planned(_) => "lib_folder",
             Self::PdfFolder => "a_pictureAsPdf",
@@ -4715,49 +4899,7 @@ impl OtherImport {
     }
 }
 
-/// Submenu "Andere Dateitypen importieren" with all importers; returns the chosen one.
-pub fn other_imports_menu(ui: &mut Ui) -> Option<OtherImport> {
-    let mut chosen = None;
-    ui.menu_button(crate::i18n::t(OTHER_IMPORTS), |ui| {
-        for kind in OtherImport::all() {
-            if !kind.ready() {
-                ui.add_enabled(false, egui::Button::new(crate::i18n::tx(&kind.label())))
-                    .on_disabled_hover_text(crate::i18n::t(kind.hint()));
-                continue;
-            }
-            if ui
-                .button(crate::i18n::tx(&kind.label()))
-                .on_hover_text(crate::i18n::t(kind.hint()))
-                .clicked()
-            {
-                chosen = Some(kind);
-                ui.close();
-            }
-        }
-    });
-    chosen
-}
-
-/// [`fab_row`] for an entry that cannot be chosen yet: greyed out, without hover.
-fn fab_row_off(ui: &mut Ui, icons: &mut Icons, th: &Theme, icon: &'static str, label: &str) {
-    let (r, _) = ui.allocate_exact_size(vec2(180.0, 48.0), Sense::hover());
-    let faded = th.muted.gamma_multiply(0.5);
-    icons.paint(
-        ui.painter(),
-        pos2(r.left() + 28.0, r.center().y),
-        24.0,
-        icon,
-        faded,
-    );
-    ui.painter().text(
-        pos2(r.left() + 52.0, r.center().y),
-        Align2::LEFT_CENTER,
-        crate::i18n::tx(label),
-        font(15.0, W::Medium),
-        faded,
-    );
-}
-
+/// Row of a menu like the legacy Android app's `DropdownMenuItem`: icon (24 dp), text 17 sp, 48 dp high.
 fn fab_row(
     ui: &mut Ui,
     icons: &mut Icons,

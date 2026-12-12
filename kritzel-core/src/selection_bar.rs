@@ -53,6 +53,8 @@ pub enum Item {
     DiagramValues,
     /// Edit a linked table directly.
     TableEdit,
+    /// Edit a Markdown card.
+    NoteEdit,
     /// Clip (PDF clip, copy frame, task): remove or show the background again (`clip`).
     ClipBackground,
     /// Lock images: directly in the bar instead of in the "Mehr" (more) menu (bug list 2026-11-12).
@@ -148,6 +150,8 @@ pub struct Summary {
     pub images: usize,
     /// Images that show a linked table (also counted in `images`).
     pub tables: usize,
+    /// Of the images, Markdown cards.
+    pub notes: usize,
     /// Images that show a chart from a table (also counted in `images`).
     pub charts: usize,
     /// Clips with a stored original (switchable background, also counted in `images`).
@@ -193,6 +197,9 @@ impl Summary {
                     s.images += 1;
                     if crate::linked_table::is_table(image) {
                         s.tables += 1;
+                    }
+                    if crate::markdown_card::is_note(image) {
+                        s.notes += 1;
                     }
                     if crate::chart::is_chart(image) {
                         s.charts += 1;
@@ -319,15 +326,20 @@ fn objects(s: Summary) -> Layout {
     if unlocked && s.count == 1 && s.tables == 1 {
         specific.push(vec![Entry::on(Item::TableEdit)]);
     }
+    if unlocked && s.count == 1 && s.notes == 1 {
+        specific.push(vec![Entry::on(Item::NoteEdit)]);
+    }
+    // Drawn from data, not pictures of their own.
+    let drawn = s.tables + s.charts + s.notes;
     // A single image: toggle the background if the original is stored, otherwise grayed out (ordinary
     // image or a clip from an older notebook; the UI shows the hint, core `clip::unavailable_reason`).
     // A locked clip keeps the button: tasks are locked when they go into the notebook, and the lock pins position and
     // size, not the rendering. A locked ordinary image, like everything locked, gets nothing specific.
-    if s.count == 1 && s.images == 1 && s.tables + s.charts == 0 && (unlocked || s.clips == 1) {
+    if s.count == 1 && s.images == 1 && drawn == 0 && (unlocked || s.clips == 1) {
         specific.push(vec![Entry::on(Item::ClipBackground)]);
     }
     // Only images: "Sperren" (lock) right in the bar (an unlocked image).
-    let lock_in_bar = unlocked && s.images > 0 && s.all(s.images) && s.tables + s.charts == 0;
+    let lock_in_bar = unlocked && s.images > 0 && s.all(s.images) && drawn == 0;
     if lock_in_bar {
         specific.push(vec![Entry::on(Item::LockObject)]);
     }
@@ -629,7 +641,8 @@ mod tests {
             {"t":"i","id":"clip","file":"a.png","x":0,"y":0,"w":10,"h":10,"clipOriginal":"o.png","clipClear":true},
             {"t":"i","id":"task","file":"b.png","x":0,"y":0,"w":10,"h":10,"lk":true,"clipOriginal":"p.png"},
             {"t":"i","id":"photo","file":"c.png","x":0,"y":0,"w":10,"h":10},
-            {"t":"i","id":"tab","file":"t.png","x":0,"y":0,"w":10,"h":10,"table":{"path":"a.csv"}}
+            {"t":"i","id":"tab","file":"t.png","x":0,"y":0,"w":10,"h":10,"table":{"path":"a.csv"}},
+            {"t":"i","id":"note","file":"n.png","x":0,"y":0,"w":10,"h":10,"markdown":{"text":"a","w":280}}
         ]"#;
         let pick = |ids: &[&str]| {
             let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
@@ -646,6 +659,7 @@ mod tests {
         // An ordinary image can also remove its background (it becomes the original itself).
         assert_eq!(pick(&["photo"]), [on, lock]);
         assert_eq!(pick(&["tab"]), [Entry::on(Item::TableEdit)]);
+        assert_eq!(pick(&["note"]), [Entry::on(Item::NoteEdit)]);
         assert_eq!(
             pick(&["clip", "photo"]),
             [lock],

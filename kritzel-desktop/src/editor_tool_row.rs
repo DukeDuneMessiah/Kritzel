@@ -111,7 +111,9 @@ pub(super) fn line_preview(
             let mut x = a.x;
             while x < b.x {
                 p.line_segment([pos2(x, a.y), pos2((x + 8.0).min(b.x), a.y)], stroke);
-                p.circle_filled(pos2(x + 12.0, a.y), (width / 2.0).max(1.0), color);
+                if x + 12.0 <= b.x {
+                    p.circle_filled(pos2(x + 12.0, a.y), (width / 2.0).max(1.0), color);
+                }
                 x += 17.0;
             }
         }
