@@ -41,6 +41,8 @@ pub(super) struct CanvasMenu {
     page: String,
     x: f64,
     y: f64,
+    /// Endless canvas: the menu shows the background templates and paper colors instead of its entries.
+    pub(super) background: bool,
 }
 
 pub(super) struct PressHold {
@@ -942,6 +944,7 @@ impl Editor {
             page: self.page_ref().id.clone(),
             x,
             y,
+            background: false,
         });
     }
 
@@ -981,44 +984,73 @@ impl Editor {
             self.pointer.menu = None;
             return None;
         }
-        let (screen, x, y) = (menu.screen, menu.x, menu.y);
+        let (screen, x, y, background) = (menu.screen, menu.x, menu.y, menu.background);
+        let endless = self.is_endless_page();
+        // Pages imported from a PDF have the PDF as their background: there is nothing to choose there.
+        let pdf_page = self.page_ref().extra.contains_key("src");
+        let any = !self.elements().is_empty();
+        let paper = if background && endless {
+            let config = self.endless_config();
+            Some((config.bg.clone(), config.paper))
+        } else {
+            None
+        };
         let mut choice = None;
+        let mut paper_change = None;
+        let mut back = false;
         let area = egui::Area::new(ui.scope_id().with("canvas_menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen + vec2(4.0, 4.0))
             .constrain(true)
             .show(ui.ctx(), |ui| {
                 menu_frame(ui, th).show(ui, |ui| {
-                    let endless = self.is_endless_page();
-                    let any = !self.elements().is_empty();
-                    let (can_undo, can_redo) = (self.can_undo(), self.can_redo());
-                    // Compact (user request 2026-11-19): the four general actions as a row of icons at the top
-                    // (keyboard shortcuts in the tooltip), below them what can be inserted at this spot. The menu
-                    // is only as wide as its longest entry.
-                    let quick = [
+                    if let Some((bg, paper)) = &paper {
+                        // "Hintergrund …" on an endless canvas: its templates and paper colors right here (as in the
+                        // header bar's "Endlosblatt" menu), with a row back to the entries.
+                        ui.set_width(super::view::paper_picker_width(ui));
+                        back = menu_row(
+                            ui,
+                            &mut self.text_icons,
+                            th,
+                            "a_chevronLeft",
+                            "Zurück",
+                            "",
+                            true,
+                        )
+                        .clicked();
+                        menu_separator(ui, th);
+                        paper_change = super::view::endless_paper_picker(ui, th, bg, *paper);
+                        return;
+                    }
+                    // Compact (user request 2026-11-19, trimmed 2026-12-12): general actions as a row of icons at the
+                    // top (name and keyboard shortcut in the tooltip), below them what can be inserted at this spot
+                    // and the page background. Undo/redo, date and task left the menu: they are in the bars.
+                    // The image and the screen clip sit up here too, so the row is full again.
+                    let mut quick = vec![
                         // Always possible: the system clipboard may also have content.
                         (0, "mi_ContentPaste", "Einfügen", "Strg+V", true),
-                        (7, "r_undo", "Rückgängig", "Strg+Z", can_undo),
-                        (8, "r_redo", "Wiederholen", "Strg+Y", can_redo),
-                        (4, "r_lasso", "Alles auswählen", "Strg+A", any),
+                        (2, "r_image", "Bild einfügen", "", true),
                     ];
-                    // Order like the legacy Android app's menu, followed by the functions that only exist here.
+                    if SCREEN_CLIP {
+                        quick.push((10, "r_screenclip", "Bildschirmausschnitt", "", true));
+                    }
+                    quick.push((4, "r_lasso", "Alles auswählen", "Strg+A", any));
                     // "PDF" only where it can be inserted at a spot (endless notebook).
                     let rows: Vec<(usize, &'static str, &'static str)> = [
                         (6, "a_addComment", "Kommentar"),
                         (1, "r_text", "Text schreiben"),
-                        (9, "r_calendar", "Datum"),
-                        (5, "r_task", "Aufgabe …"),
-                        (2, "r_image", "Bild …"),
                         (3, "r_pdf", "PDF …"),
-                        (10, "r_screenclip", "Bildschirmausschnitt …"),
                     ]
                     .into_iter()
                     .filter(|(index, ..)| *index != 3 || endless)
-                    .filter(|(index, ..)| *index != 10 || SCREEN_CLIP)
                     .collect();
-                    let width = menu_width(ui, rows.iter().map(|r| (r.2, "")))
-                        .max(quick.len() as f32 * (QUICK_W + 2.0));
+                    let width = menu_width(
+                        ui,
+                        rows.iter()
+                            .map(|r| (r.2, ""))
+                            .chain([("Hintergrund …", "")]),
+                    )
+                    .max(quick.len() as f32 * (QUICK_W + 2.0));
                     ui.set_width(width);
                     if let Some(index) =
                         quick_row(ui, &mut self.text_icons, th, "canvas_quick", &quick)
@@ -1032,6 +1064,22 @@ impl Editor {
                             choice = Some(index);
                         }
                     }
+                    if !pdf_page {
+                        menu_separator(ui, th);
+                        if menu_row(
+                            ui,
+                            &mut self.text_icons,
+                            th,
+                            "a_gridView",
+                            "Hintergrund …",
+                            "",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            choice = Some(11);
+                        }
+                    }
                 });
             });
         let outside = ui.input(|i| {
@@ -1041,10 +1089,25 @@ impl Editor {
                     .is_some_and(|p| !area.response.rect.contains(p))
         });
         let mut act = None;
-        let mut open_task = false;
-        let mut screen_clip = false;
+        if let Some((bg, paper)) = paper_change
+            && let Err(error) = self.set_endless_paper(bg, paper)
+        {
+            act = Some(EdAction::Toast(error));
+        }
+        if back && let Some(menu) = &mut self.pointer.menu {
+            menu.background = false;
+        }
+        // Background: an endless canvas switches the menu to its templates, a paper page opens the dialog.
+        if choice == Some(11) && endless {
+            if let Some(menu) = &mut self.pointer.menu {
+                menu.background = true;
+            }
+            return act;
+        }
         if let Some(choice) = choice {
-            self.set_caret(x, y);
+            if choice != 11 {
+                self.set_caret(x, y);
+            }
             let result = match choice {
                 0 => {
                     self.pending_paste_at = Some((x, y));
@@ -1057,25 +1120,16 @@ impl Editor {
                 }
                 2 => self.pick_image(ui.ctx()),
                 3 => self.pick_pdf(ui.ctx()),
-                5 => {
-                    open_task = true;
-                    Ok(())
-                }
                 6 => {
                     self.add_comment_at([x, y]);
                     Ok(())
                 }
-                7 => {
-                    self.do_undo();
-                    Ok(())
-                }
-                8 => {
-                    self.do_redo();
-                    Ok(())
-                }
-                9 => self.insert_date(),
                 10 => {
-                    screen_clip = true;
+                    act = Some(EdAction::ScreenClip);
+                    Ok(())
+                }
+                11 => {
+                    self.open_background_dialog();
                     Ok(())
                 }
                 _ => {
@@ -1088,12 +1142,8 @@ impl Editor {
                     Ok(())
                 }
             };
-            act = result.err().map(EdAction::Toast);
-            if open_task {
-                act = Some(EdAction::TaskPicker);
-            }
-            if screen_clip {
-                act = Some(EdAction::ScreenClip);
+            if let Err(error) = result {
+                act = Some(EdAction::Toast(error));
             }
         }
         if choice.is_some() || outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -1877,6 +1927,177 @@ mod tests {
         ed.secondary_click(pos2(150.0, 150.0), 150.0, 150.0, 1.0);
         assert!(ed.object_context.is_some());
         assert_eq!(ed.sel, ["a"]);
+    }
+
+    /// Screen rectangle of the open canvas menu (the only foreground area in these tests).
+    fn canvas_menu_rect(ctx: &egui::Context) -> Rect {
+        ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|layer| layer.order == egui::Order::Foreground)
+                .find_map(|layer| m.area_rect(layer.id))
+        })
+        .expect("Kontextmenü sichtbar")
+    }
+
+    /// Mouse click with egui events (the menu is an egui area, not the canvas).
+    fn menu_click(ed: &mut Editor, ctx: &egui::Context, pos: Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            ed,
+            ctx,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            vec![],
+        );
+        frame_with(ed, ctx, vec![button(false)], vec![]);
+    }
+
+    /// Opens the canvas menu and draws it twice (the area knows its size from the second frame on).
+    fn open_menu(ed: &mut Editor, ctx: &egui::Context) -> Rect {
+        ed.secondary_click(pos2(300.0, 200.0), 300.0, 200.0, 1.0);
+        frame_with(ed, ctx, vec![], vec![]);
+        frame_with(ed, ctx, vec![], vec![]);
+        canvas_menu_rect(ctx)
+    }
+
+    /// User request 2026-12-12: the screen clip is an icon in the top row of the canvas menu, and the menu passes it
+    /// on to the app (before, the editor dropped every action but a toast, so the screen clip did nothing).
+    #[test]
+    fn screen_clip_icon_in_the_canvas_menu_reaches_the_app() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let menu = open_menu(&mut ed, &ctx);
+        // Top row: paste, image, screen clip, select all; the screen clip is the second icon from the right.
+        let icon_w = (menu.width() - 12.0 - 3.0 * 2.0) / 4.0;
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(
+                menu.right() - 6.0 - icon_w - 2.0 - icon_w / 2.0,
+                menu.top() + 6.0 + 17.0,
+            ),
+        );
+        assert!(
+            matches!(ed.pending_action, Some(EdAction::ScreenClip)),
+            "Bildschirmausschnitt geht an die App"
+        );
+        assert!(ed.pointer.menu.is_none(), "Menü schliesst sich");
+    }
+
+    /// "Hintergrund …" (last row): a paper page opens the page background dialog, an endless canvas shows its
+    /// templates and paper colors in the menu itself.
+    #[test]
+    fn background_row_opens_the_dialog_on_paper_and_the_templates_on_an_endless_canvas() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut ed = images();
+        let menu = open_menu(&mut ed, &ctx);
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(menu.center().x, menu.bottom() - 6.0 - 16.0),
+        );
+        assert!(ed.media.bg_dialog.is_some(), "Seitenhintergrund offen");
+        assert!(ed.pointer.menu.is_none());
+
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let menu = open_menu(&mut ed, &ctx);
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(menu.center().x, menu.bottom() - 6.0 - 16.0),
+        );
+        assert!(
+            ed.media.bg_dialog.is_none(),
+            "kein Dialog auf der Endlosfläche"
+        );
+        assert!(
+            ed.pointer.menu.as_ref().is_some_and(|m| m.background),
+            "Menü zeigt die Vorlagen"
+        );
+        // The last chip of the template row ("Gepunktet") changes the canvas right away; the menu stays open.
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let menu = canvas_menu_rect(&ctx);
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(
+                menu.left() + 6.0 + 8.0 + 3.0 * 60.0 + 28.0,
+                menu.top() + 6.0 + 32.0 + 9.0 + 20.0 + 2.0 + 14.0,
+            ),
+        );
+        assert_eq!(ed.endless_config().bg, "DOTS");
+        assert!(
+            ed.pointer.menu.is_some(),
+            "Menü bleibt für weitere Wahl offen"
+        );
+    }
+
+    /// User request 2026-12-12: resting the mouse on an icon of the top row shows its name as a tooltip.
+    #[test]
+    fn icons_in_the_canvas_menu_show_a_tooltip() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ed.secondary_click(pos2(300.0, 200.0), 300.0, 200.0, 1.0);
+        frame_at(&mut ed, &ctx, 1.0, vec![], vec![]);
+        frame_at(&mut ed, &ctx, 1.05, vec![], vec![]);
+        let menu = canvas_menu_rect(&ctx);
+        let icon = pos2(menu.left() + 6.0 + 10.0, menu.top() + 6.0 + 17.0);
+        frame_at(
+            &mut ed,
+            &ctx,
+            1.1,
+            vec![egui::Event::PointerMoved(icon)],
+            vec![],
+        );
+        let mut shown = false;
+        for t in (1200..=2600).step_by(100) {
+            frame_at(&mut ed, &ctx, t as f64 / 1000.0, vec![], vec![]);
+            shown |= ctx.memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .iter()
+                    .any(|layer| layer.order == egui::Order::Tooltip)
+            });
+        }
+        assert!(shown, "Tooltip erscheint");
+    }
+
+    /// A page imported from a PDF keeps its PDF as background: the menu has no "Hintergrund …" row there.
+    #[test]
+    fn pdf_pages_have_no_background_row() {
+        let height = |src: bool| {
+            let mut ed = images();
+            if src {
+                let id = ed.page_ref().id.clone();
+                ed.file
+                    .meta
+                    .pages
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .unwrap()
+                    .extra
+                    .insert("src".into(), serde_json::json!("a.pdf"));
+            }
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            open_menu(&mut ed, &ctx).height()
+        };
+        assert!(height(true) + 32.0 < height(false));
     }
 
     /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring

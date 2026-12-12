@@ -5545,8 +5545,14 @@ impl Editor {
         self.comment_ui(ui, th, pen, pen_eraser);
         self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
-        if let Some(EdAction::Toast(error)) = self.canvas_menu_ui(ui, th) {
-            self.pending_toast = Some(error);
+        // Every action of the canvas menu goes to the app; screen clip used to be dropped here and did nothing.
+        match self.canvas_menu_ui(ui, th) {
+            Some(EdAction::Toast(error)) => self.pending_toast = Some(error),
+            Some(action) => {
+                self.pending_action = Some(action);
+                ui.ctx().request_repaint();
+            }
+            None => {}
         }
     }
 
