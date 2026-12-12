@@ -2853,3 +2853,26 @@ Rahmen {} / {}	Frame {} / {}
 Vorheriger Rahmen	Previous frame
 Nächster Rahmen	Next frame
 Dunkel anzeigen	Show dark
+Git-Repository klonen	Clone a Git repository
+Adresse des Repositorys (HTTPS oder SSH). Die Anmeldung kommt von Git selbst, über den Anmeldehelfer oder einen SSH-Schlüssel. Das Repository wird als neues Fach verknüpft; beim Schließen eines Heftes speichert, holt und lädt Kritzel.	Address of the repository (HTTPS or SSH). Signing in is left to Git itself, through its credential helper or an SSH key. The repository is linked as a new subject; when a notebook is closed, Kritzel commits, pulls and pushes.
+Wird geklont …	Cloning …
+Klonen	Clone
+Klonen …	Clone …
+Bitte eine Adresse eingeben.	Please enter an address.
+Kein Ordner für das Repository gefunden.	No folder found for the repository.
+Git-Abgleich läuft …	Git sync running …
+Git-Repository	Git repository
+Die Hefte liegen im Git-Repository {}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt.	The notebooks are in the Git repository {}. When a notebook is closed, Kritzel commits the changes, pulls and pushes; a notebook changed on both sides is merged stroke by stroke.
+Liegt der Ordner der Hefte in einem Git-Repository, gleicht Kritzel ihn darüber ab. Oder ein Repository klonen und als Fach verknüpfen.	If the notebook folder is in a Git repository, Kritzel syncs it through Git. Or clone a repository and link it as a subject.
+In Git gespeichert	Saved in Git
+In Git gespeichert, noch nicht hochgeladen	Saved in Git, not pushed yet
+Geändert, wird beim Schließen in Git gespeichert	Changed, saved in Git when closed
+Konflikt in Git: bitte im Repository lösen	Conflict in Git: please resolve it in the repository
+Git „{}“: {}	Git “{}”: {}
+Git ist auf diesem Gerät nicht installiert.	Git is not installed on this device.
+Der Ordner liegt in keinem Git-Repository.	The folder is not in a Git repository.
+Im Repository ist ein Zusammenführen offen. Bitte zuerst in Git abschließen.	A merge is in progress in the repository. Please finish it in Git first.
+Holen fehlgeschlagen: {}	Pull failed: {}
+Hochladen fehlgeschlagen: {}	Push failed: {}
+Die Adresse nennt kein Repository.	The address does not name a repository.
+„{}“ gibt es in diesem Ordner schon.	“{}” already exists in this folder.

@@ -551,7 +551,17 @@ Done 2026-12-12:
 - Cards and list show the state of each file with an explanation: synced, waiting to sync, only in the cloud
   (downloaded when opened), and the states of the Nextcloud desktop client.
 
-Planned for Git (not started):
+**Done 2026-12-13 (desktop):** a notebook folder inside a Git working tree is a Git storage location. When a notebook
+or note is closed (or "Jetzt abgleichen" in Settings › Storage and backup) Kritzel commits the changed files of that
+folder, fetches, merges and pushes with the system `git` in a background thread (`git_ablage.rs`, rules in
+`kritzel_core::git_store`). A notebook changed on both sides is merged element by element with the merge base; what
+cannot be merged cleanly stays as "ours" and "theirs" becomes a conflict copy the library resolves; other files keep
+"ours" with a conflict copy next to them. Cards show "In Git gespeichert", "noch nicht hochgeladen", "Geändert" and
+"Konflikt". "Klonen …" clones a repository beside the Kritzel folder (`Kritzel-Git/`) and links it as a subject. No
+credentials in Kritzel: Git's credential helper or SSH agent, never a prompt. Still open: history of a notebook
+(`git log`), `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
+
+Planned for Git (first plan):
 - **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per
   storage location, commit on save in the background (never on the UI thread, see `PERFORMANCE_RULES.md`), pull and
   push on the existing sync triggers, credentials only through the system's Git credential helper or SSH agent.

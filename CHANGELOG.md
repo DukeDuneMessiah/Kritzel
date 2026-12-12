@@ -10,6 +10,11 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **Presenting an infinite canvas frame by frame** (like Prezi): when the canvas has output frames (Share › print
   preview), the presentation shows them one after another in their order. The view glides from frame to frame and
   draws back on the way between distant ones. Arrow keys, space and Page Up/Down or the ‹ › at the bottom step.
+- **Git as a storage location** (desktop): if your notebook folder is in a Git repository, Kritzel saves the
+  changes as a commit when you close a notebook, pulls and pushes. A notebook changed on two devices is merged
+  stroke by stroke; what cannot be merged stays as a conflict copy. Cards show whether a file is saved, pushed or
+  changed. Settings › Storage and backup can sync now or clone a repository as a new subject. Signing in is left to
+  Git (credential helper or SSH key).
 - **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
   and ink turn light, colors keep their hue and highlighters stay bright.
 

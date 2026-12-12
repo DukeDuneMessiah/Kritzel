@@ -309,6 +309,8 @@ pub struct Library {
     cloud_name: Option<&'static str>,
     #[cfg(not(target_arch = "wasm32"))]
     client: ClientView,
+    /// State of each file in a Git storage location (`git_ablage`), by absolute path; empty without Git.
+    git_states: std::collections::HashMap<PathBuf, kritzel_core::git_store::GitState>,
     /// OneDrive sync status per notebook (`None`: not connected), for the clouds on cards and the header bar.
     sync: Option<std::sync::Arc<kritzel_core::sync_state::SyncState>>,
     /// Notebooks this device has opened (ID → ms), for "Zuletzt geöffnet" (recently opened) (`recent.json`).
@@ -577,6 +579,7 @@ impl Library {
             cloud_name: None,
             #[cfg(not(target_arch = "wasm32"))]
             client: ClientView::default(),
+            git_states: Default::default(),
             sync: None,
             opened_local: load_recent(),
             sync_status: None,
@@ -803,6 +806,14 @@ impl Library {
         }
     }
 
+    /// States of the files of a Git storage location after its sync.
+    pub fn set_git_states(
+        &mut self,
+        states: std::collections::HashMap<PathBuf, kritzel_core::git_store::GitState>,
+    ) {
+        self.git_states = states;
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_sync(&mut self, sync: Option<std::sync::Arc<kritzel_core::sync_state::SyncState>>) {
         self.sync = sync;
@@ -846,6 +857,27 @@ impl Library {
                 ));
             }
             _ => {}
+        }
+        if let Some(state) = self.git_states.get(&e.path) {
+            use kritzel_core::git_store::GitState;
+            return Some(match state {
+                GitState::Clean => ("a_cloudDone", SYNCED, "In Git gespeichert"),
+                GitState::Unpushed => (
+                    "a_cloudUpload",
+                    th.acc,
+                    "In Git gespeichert, noch nicht hochgeladen",
+                ),
+                GitState::Changed => (
+                    "a_cloudUpload",
+                    th.muted,
+                    "Geändert, wird beim Schließen in Git gespeichert",
+                ),
+                GitState::Conflict => (
+                    "lib_warn",
+                    th.err,
+                    "Konflikt in Git: bitte im Repository lösen",
+                ),
+            });
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1111,6 +1143,7 @@ impl Library {
 
     pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
         if self.directory != directory || self.location != name {
+            self.git_states.clear();
             self.directory = directory;
             self.location = name;
             self.folder.clear();

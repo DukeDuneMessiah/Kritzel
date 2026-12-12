@@ -49,6 +49,10 @@ mod native_present_linux;
 mod native_wet;
 mod widgets;
 // Nextcloud sync (WebDAV): not in the browser, where CORS blocks the calls (`docs/NEXTCLOUD.md`).
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod git_ablage;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod git_ui;
 mod new_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod nextcloud_ablage;
@@ -363,6 +367,18 @@ struct App {
     /// frame.
     #[cfg(not(target_arch = "wasm32"))]
     ablage: nextcloud_ablage::AblageSync,
+    /// Sync of a notebook folder that lies in a Git repository (desktop only).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git: git_ablage::GitSync,
+    /// A Git sync is wanted as soon as no notebook or note is open.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_due: bool,
+    /// Dialog "Git-Repository klonen".
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_clone: Option<git_ui::GitClone>,
+    /// Notebook folder and the Git repository it lies in (looked up once per folder).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_root_for: Option<(PathBuf, Option<PathBuf>)>,
     #[cfg(not(target_arch = "wasm32"))]
     ablage_due: bool,
     /// The trash has already been checked for expired notebooks (30 days) in this session.
@@ -693,6 +709,14 @@ impl App {
             onedrive: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             ablage: Default::default(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git: Default::default(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_due: false,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_clone: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_root_for: None,
             #[cfg(not(target_arch = "wasm32"))]
             ablage_due: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -898,6 +922,40 @@ impl App {
                 "„{}“ liegt in der Nextcloud: bitte anmelden (Wolkensymbol › Nextcloud).",
                 location.name
             )),
+        }
+    }
+
+    /// Git storage location: sync once no notebook or note is open (never touches an open file), then show the result.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn git_sync_step(&mut self, ctx: &egui::Context) {
+        if self.git_due && self.editor.is_none() && self.note.is_none() && !self.git.running() {
+            self.git_due = false;
+            if let Some(dir) = self.lib.data_dir()
+                && git_ablage::repo_root(dir).is_some()
+            {
+                self.git.start(ctx, dir.to_path_buf());
+            }
+        }
+        let Some((dir, result)) = self.git.poll() else {
+            return;
+        };
+        let name = dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        match result {
+            Ok(report) => {
+                if self.lib.data_dir() == Some(dir.as_path()) {
+                    self.lib
+                        .set_git_states(git_ablage::absolute_states(&dir, &report));
+                    if report.changed_local() {
+                        self.lib.scan();
+                    }
+                }
+                if let Some(text) = report.summary(&name) {
+                    self.toast(text);
+                }
+            }
+            Err(error) => self.toast(format!("Git „{name}“: {error}")),
         }
     }
 
@@ -1836,9 +1894,15 @@ impl eframe::App for App {
                 None => self.editor.as_ref().and_then(|ed| ed.path.as_deref()),
             });
             if std::mem::take(&mut self.ablage_due) {
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.git_due = true;
+                }
                 self.start_ablage_sync(&ctx);
             }
             self.poll_ablage_sync();
+            #[cfg(not(target_os = "android"))]
+            self.git_sync_step(&ctx);
             let sync_status = self.onedrive.status().or(self.ablage.status());
             self.lib.set_sync_status(sync_status);
             // Notebook opened while sync is running: say briefly that it is paused (otherwise one wonders).
@@ -3077,6 +3141,8 @@ impl eframe::App for App {
         self.folder_dialog_ui(&ctx, &th);
         self.missing_companion_ui(&ctx, &th);
         self.solve_dialog_ui(&ctx, &th);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.git_clone_ui(&ctx, &th);
         self.onenote_import_ui(&ctx, &th);
         self.new_notebook_dialog_ui(&ctx, &th);
         self.quick_leave_ui(&ctx, &th);

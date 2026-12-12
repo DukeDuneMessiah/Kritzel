@@ -69,6 +69,9 @@ struct Info {
     view: Option<editor::CanvasOptions>,
     /// Connected cloud provider (OneDrive, Nextcloud), `None` without one.
     cloud: Option<&'static str>,
+    /// Git: `Some(None)` on the desktop without a repository, `Some(Some(root))` with one; `None` where Git is not
+    /// offered (Android, browser).
+    git: Option<Option<String>>,
 }
 #[derive(Default)]
 struct PageResult {
@@ -88,6 +91,9 @@ struct PageResult {
     export_looks: Option<(String, String)>,
     /// "Cloud-Abgleich": open the cloud window (sign-in, sync, conflicts).
     open_cloud: bool,
+    /// Git: sync now, or open the clone dialog.
+    git_sync: bool,
+    git_clone: bool,
     /// All settings: choose a file to take over, or save them (file name, content).
     import_settings: bool,
     export_settings: Option<(String, String)>,
@@ -147,6 +153,10 @@ impl App {
             browser: cfg!(target_arch = "wasm32"),
             view: self.editor.as_ref().map(Editor::canvas_options),
             cloud: self.lib.cloud_provider(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git: Some(self.git_root().map(|root| root.display().to_string())),
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            git: None,
         };
         let mut state = PageState {
             section: self.settings_section,
@@ -227,6 +237,18 @@ impl App {
         }
         if let Some((name, text)) = actions.export_looks {
             self.export_looks(ctx, name, text);
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            if actions.git_sync {
+                self.git_due = true;
+                self.toast("Git-Abgleich läuft …");
+            }
+            if actions.git_clone {
+                self.settings_open = false;
+                search::clear(ctx);
+                self.open_git_clone();
+            }
         }
         if actions.open_cloud {
             // The cloud window lies under the settings page: close it, the window opens over the library or notebook.
@@ -2661,6 +2683,7 @@ fn render_section(
                     );
                 });
                 let mut open_cloud = false;
+                let (mut git_sync, mut git_clone) = (false, false);
                 card(ui, "Sicherung und Cloud", th, result, |c| {
                     // Set up here and in the library (user wish 2026-12-12: only the cloud symbol of the library led
                     // there, nobody looks for it in the library).
@@ -2687,6 +2710,32 @@ fn render_section(
                             .clicked();
                         },
                     );
+                    if let Some(git) = &info.git {
+                        let detail = match git {
+                            Some(root) => crate::i18n::trs(format!(
+                                "Die Hefte liegen im Git-Repository {root}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt."
+                            )),
+                            None => crate::i18n::t("Liegt der Ordner der Hefte in einem Git-Repository, gleicht Kritzel ihn darüber ab. Oder ein Repository klonen und als Fach verknüpfen.").to_string(),
+                        };
+                        c.row("Git-Repository", Some(&detail), |ui| {
+                            let kind = crate::widgets::Kind::Secondary;
+                            if git.is_some() {
+                                git_sync = crate::widgets::button(
+                                    ui,
+                                    th,
+                                    icons,
+                                    kind,
+                                    Some("r_sync"),
+                                    "Jetzt abgleichen",
+                                    true,
+                                )
+                                .clicked();
+                            }
+                            git_clone =
+                                crate::widgets::button(ui, th, icons, kind, None, "Klonen …", true)
+                                    .clicked();
+                        });
+                    }
                     c.row(
                         "Fertige PDFs in der Cloud",
                         Some("Mit Ordnern: wie in Android Alt Kritzel/<Fach>/<Titel>.pdf. Flach: alle direkt in „Kritzel“. Nur Hefte ohne PDF-Hintergrund oder Endlosfläche; die übrigen behalten ihre PDF aus Android Alt."),
@@ -2717,6 +2766,8 @@ fn render_section(
                 result.pick_root = pick;
                 result.open_locations = locations;
                 result.open_cloud = open_cloud;
+                result.git_sync = git_sync;
+                result.git_clone = git_clone;
             }
             let (mut import, mut export) = (false, false);
             card(ui, "Einstellungen übertragen", th, result, |c| {
@@ -3799,6 +3850,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: None,
         };
         let mut icons = crate::icons::Icons::default();
         let mut output = None;
@@ -3846,6 +3898,7 @@ mod tests {
                 browser: false,
                 view: None,
                 cloud: None,
+                git: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -3930,6 +3983,7 @@ mod tests {
                     browser: false,
                     view: None,
                     cloud: None,
+                    git: Some(Some("/home/k/Notizen".into())),
                 };
                 let mut icons = crate::icons::Icons::default();
                 let mut output = None;
@@ -4004,6 +4058,7 @@ mod tests {
                 browser: false,
                 view: None,
                 cloud: None,
+                git: None,
             };
             let mut icons = crate::icons::Icons::default();
             let height = 4064.;
@@ -4084,6 +4139,7 @@ mod tests {
                 browser: false,
                 view: None,
                 cloud: None,
+                git: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -4197,6 +4253,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: None,
         };
         let mut icons = crate::icons::Icons::default();
         for events in steps {
@@ -4424,6 +4481,7 @@ mod tests {
                     browser: false,
                     view: None,
                     cloud: None,
+                    git: None,
                 };
                 let mut result = PageResult::default();
                 let mut output = ctx.run_ui(
@@ -4486,6 +4544,7 @@ mod tests {
             error: None,
             view: None,
             cloud: None,
+            git: None,
         };
         let mut icons = crate::icons::Icons::default();
         let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {

@@ -418,7 +418,7 @@ impl App {
     }
 
     /// Links the chosen subject folder with the configured subfolder (default `00_Kritzel`).
-    fn link_location(
+    pub(super) fn link_location(
         &mut self,
         mut locations: NotebookLocations,
         parent: PathBuf,

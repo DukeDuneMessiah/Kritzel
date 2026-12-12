@@ -29,6 +29,7 @@ pub mod file_browser;
 pub mod folder_sync;
 pub mod folders;
 pub mod geom;
+pub mod git_store;
 pub mod history;
 pub mod ink_alignment;
 pub mod ink_geometry;

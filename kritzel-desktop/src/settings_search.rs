@@ -274,6 +274,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: Some(None),
         };
         let mut search = Search::default();
         let mut out = ctx.run_ui(
@@ -375,6 +376,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: Some(None),
         };
         let mut t = 0.0;
         let mut run = |events: Vec<egui::Event>| {
