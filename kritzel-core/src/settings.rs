@@ -408,6 +408,7 @@ pub struct Settings {
     pub last_dash: i64,
     #[serde(rename = "lastCoverColor")]
     pub last_cover_color: i32,
+    /// Look of the tape: 0 washi, 1 plain, 2 marker tape, 3 dotted (2026-12-12). Older apps draw 3 like a marker tape.
     #[serde(rename = "coverStyle")]
     pub cover_style: i32,
     #[serde(rename = "lastEraserPixel")]

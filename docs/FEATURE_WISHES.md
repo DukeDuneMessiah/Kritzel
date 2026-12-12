@@ -615,3 +615,15 @@ Tracked for future work:
 - **Study bar**: no "Schreiben" button (it was a second writing mode without controls). "Seite zu" / "Seite auf" is one
   toggle and "Heft zu" / "Heft auf" (notebooks with several pages) another; both show the state and switch icon and
   label. "Stil" only in the tape bar. A new "Abdeckband" button before "Beenden" goes back to the tape.
+
+## 2026-12-12: Tape and study mode, second round
+
+- **Study bar**: the "Aufdecken" button is gone; its icon stands left of the count ("0 von 1 aufgedeckt") and shows the
+  mode.
+- **Tape on another page**: a chosen tape keeps its page current while the pointer passes over other pages (the pen on
+  its way to the tape bar used to let go of it, so its color could not be changed).
+- **Finger**: a tap beside the tapes lets go of the chosen one; a swipe still pans.
+- **Fingers that draw** ("Nur der Stift zeichnet" off): a second finger soon after the first turns the stroke into a
+  pinch that zooms and moves the page (the bit drawn before is dropped).
+- **Keyboard**: Delete and Backspace remove the chosen tape.
+- **Dotted tape**: a fourth tape look "Gepunktet" (white polka dots) in the tape bar's style menu.

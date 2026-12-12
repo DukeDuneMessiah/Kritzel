@@ -392,7 +392,11 @@ impl Editor {
                 self.pan_from = Some(s.pos);
                 if study_navigation {
                     self.study.nav_tap = Some(TextTap::new(s.pos));
-                } else if self.show_comments || self.tool == Tool::Hand || !self.sel.is_empty() {
+                } else if self.show_comments
+                    || self.tool == Tool::Hand
+                    || !self.sel.is_empty()
+                    || self.study.selected.is_some()
+                {
                     self.hand_tap = Some(TextTap::new(s.pos));
                 }
                 self.fling_tracker.push(
@@ -493,6 +497,7 @@ impl Editor {
         self.cancel_shape_hold();
         self.live = Some(vec![round2(x as f64), round2(y as f64), s.pressure as f64]);
         self.live_src = Some(s.src);
+        self.finger_stroke_at = (s.src == Source::Touch).then(|| ui.input(|i| i.time));
         self.wet_mesh.clear();
         self.wet_layer.reset();
         self.marker_layer.reset();
@@ -806,7 +811,12 @@ impl Editor {
         }
         self.finish_shape(x as f64, y as f64);
         if let Some(tap) = self.hand_tap.take() {
-            if tap.released(s.pos) && cx.rect.contains(s.pos) {
+            let tapped = tap.released(s.pos) && cx.rect.contains(s.pos);
+            if tapped && self.study.covering {
+                // Tape tool: a finger tap beside the tapes lets go of the chosen one, like the pen's tap does (user
+                // wish 2026-12-12); a tap on a tape already went to `start_cover`.
+                self.study.selected = None;
+            } else if tapped {
                 if matches!(s.src, Source::Touch | Source::Stift) {
                     self.sel.clear();
                     self.sel_bar = None;

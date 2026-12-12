@@ -650,6 +650,8 @@ pub struct Editor {
     live: Option<Vec<f64>>,
     /// Who draws the running stroke (`live`): a cancel of another source must not discard it.
     live_src: Option<Source>,
+    /// Start time of a running finger stroke: a second finger soon after turns it into a pinch (`finger_pinch`).
+    finger_stroke_at: Option<f64>,
     wet_mesh: ink::LiveMeshCache,
     wet_layer: render::WetLayer,
     /// Running highlighter as an opaque GPU layer (see `render::MarkerLayer`).
@@ -1220,6 +1222,7 @@ impl Editor {
             fit_pending: true,
             live: None,
             live_src: None,
+            finger_stroke_at: None,
             wet_mesh: ink::LiveMeshCache::default(),
             wet_layer: render::WetLayer::default(),
             marker_layer: render::MarkerLayer::default(),
@@ -5410,9 +5413,10 @@ impl Editor {
         if self.pen_hover.is_some() || stylus_active {
             self.note_pen_sample(ui);
         }
+        let multi = ui.input(|input| input.multi_touch());
+        self.finger_pinch(multi, ui.input(|i| i.time));
         let palm_blocked =
             self.pen_hover.is_some() || stylus_active || self.live.is_some() || self.erasing;
-        let multi = ui.input(|input| input.multi_touch());
         self.finger_gestures(ui, rect, allow_start, palm_blocked, multi);
         let pinch = self.route_pinch(ui, rect, pen, allow_start && !palm_blocked, multi);
         if pinch != Some(object_touch::PinchTarget::Selection)
@@ -5808,7 +5812,12 @@ impl Editor {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                 || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
         }) {
-            self.delete_sel();
+            // A chosen tape goes like the tape bar's "Löschen" (user wish 2026-12-12).
+            if self.study.covering && self.study.selected.is_some() {
+                self.study_action(study::Action::Delete);
+            } else {
+                self.delete_sel();
+            }
         }
         let (redo, undo, fit) = ctx.input_mut(|i| {
             (

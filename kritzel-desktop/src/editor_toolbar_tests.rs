@@ -288,20 +288,26 @@ fn study_bars_snapshot() {
         (0, "abdeckband"),
         (1, "lernmodus-seite-zu"),
         (2, "lernmodus-seite-auf"),
+        (3, "abdeckband-gepunktet"),
+        (4, "lernmodus-gepunktet"),
     ] {
         let mut ed = editor_pages(2, Tool::Pen("FOUNTAIN"));
         ed.sync_favorites(&kritzel_core::settings::Settings::default());
         ed.show_pages = false;
-        for (id, y) in [("a", 160.0), ("b", 220.0)] {
-            ed.add_cover(
-                Cover::from_drag(id.into(), (80.0, y), (380.0, y + 36.0), 0xFF00_66FF).unwrap(),
-            );
+        // Steps 3 and 4: the dotted tape in pastel colors, while editing and covered in study mode.
+        let dotted = step >= 3;
+        for (id, y, pastel) in [("a", 160.0, 0xFFF8_BBD0_u32), ("b", 220.0, 0xFFD1_C4E9)] {
+            let color = if dotted { pastel as i64 } else { 0xFF00_66FF };
+            ed.add_cover(Cover::from_drag(id.into(), (80.0, y), (380.0, y + 36.0), color).unwrap());
+        }
+        if dotted {
+            ed.study.style = 3;
         }
         ed.toggle_cover_tool();
-        if step > 0 {
+        if matches!(step, 1 | 2 | 4) {
             ed.study_action(super::study::Action::Start);
         }
-        if step > 1 {
+        if step == 2 {
             ed.study_action(super::study::Action::RevealPage(true));
         }
         let ctx = context();

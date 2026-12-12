@@ -243,7 +243,26 @@ pub(super) fn finger_tap(
     (short && still && view_still && together).then_some(t.fingers)
 }
 
+/// How soon after a finger starts drawing a second finger still turns the gesture into a pinch.
+const FINGER_PINCH_S: f64 = 0.5;
+
 impl Editor {
+    /// Fingers draw ("Nur der Stift zeichnet" off): a second finger landing soon after the first turns its stroke
+    /// into a pinch that zooms and moves the page (user wish 2026-12-12: fingers could no longer zoom there). The bit
+    /// the first finger drew before is dropped. A second finger later in a long stroke is more likely the hand.
+    pub(super) fn finger_pinch(&mut self, multi: Option<egui::MultiTouchInfo>, now: f64) {
+        if multi.is_some_and(|m| m.num_touches >= 2)
+            && self.live.is_some()
+            && self.live_src == Some(Source::Touch)
+            && self
+                .finger_stroke_at
+                .is_some_and(|start| now - start < FINGER_PINCH_S)
+        {
+            self.cancel_canvas_input();
+            self.finger_stroke_at = None;
+        }
+    }
+
     pub(super) fn cancel_canvas_input(&mut self) {
         self.pointer.hold = None;
         self.pointer.wheel_arm = None;
@@ -725,6 +744,115 @@ mod finger_tap_tests {
             None,
             "held too long"
         );
+    }
+
+    /// User wish 2026-12-12: with "Nur der Stift zeichnet" off the finger draws, but two fingers still zoom and move
+    /// the page. The bit the first finger drew before the second one landed is dropped.
+    #[test]
+    fn a_second_finger_turns_a_finger_stroke_into_a_zoom() {
+        let ctx = egui::Context::default();
+        let mut ed =
+            super::super::test_util::editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.stylus_only = false;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let run = |ed: &mut Editor,
+                   time: f64,
+                   events: Vec<egui::Event>,
+                   samples: Vec<crate::pen::Sample>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.canvas(
+                        ui,
+                        &Theme::LIGHT,
+                        &PenFrame {
+                            samples: samples.clone(),
+                            near: false,
+                        },
+                        false,
+                        true,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+        };
+        let finger = |id: u64, phase: egui::TouchPhase, x: f32| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(id),
+            phase,
+            pos: pos2(x, 300.0),
+            force: None,
+        };
+        let first = |phase: crate::pen::Phase, x: f32| crate::pen::Sample {
+            time_ms: None,
+            captured_at: None,
+            phase,
+            src: Source::Touch,
+            pos: pos2(x, 300.0),
+            pressure: 0.5,
+        };
+        run(&mut ed, 0.0, vec![], vec![]);
+        // One finger draws.
+        run(
+            &mut ed,
+            1.0,
+            vec![
+                egui::Event::PointerMoved(pos2(300.0, 300.0)),
+                finger(1, egui::TouchPhase::Start, 300.0),
+            ],
+            vec![first(crate::pen::Phase::Down, 300.0)],
+        );
+        run(
+            &mut ed,
+            1.02,
+            vec![finger(1, egui::TouchPhase::Move, 305.0)],
+            vec![first(crate::pen::Phase::Move, 305.0)],
+        );
+        assert!(ed.live.is_some(), "the finger draws");
+        // A second finger lands and both spread apart.
+        let zoom = ed.zoom;
+        run(
+            &mut ed,
+            1.05,
+            vec![
+                finger(1, egui::TouchPhase::Move, 305.0),
+                finger(2, egui::TouchPhase::Start, 405.0),
+            ],
+            vec![first(crate::pen::Phase::Move, 305.0)],
+        );
+        let mut time = 1.05;
+        for k in 1..=8 {
+            time += 0.016;
+            let d = k as f32 * 10.0;
+            run(
+                &mut ed,
+                time,
+                vec![
+                    finger(1, egui::TouchPhase::Move, 305.0 - d),
+                    finger(2, egui::TouchPhase::Move, 405.0 + d),
+                ],
+                vec![first(crate::pen::Phase::Move, 305.0 - d)],
+            );
+        }
+        run(
+            &mut ed,
+            time + 0.016,
+            vec![
+                finger(1, egui::TouchPhase::End, 225.0),
+                finger(2, egui::TouchPhase::End, 485.0),
+            ],
+            vec![first(crate::pen::Phase::Up, 225.0)],
+        );
+        run(&mut ed, time + 0.05, vec![], vec![]);
+        assert!(ed.zoom > zoom * 1.3, "zoomed: {zoom} → {}", ed.zoom);
+        assert!(ed.live.is_none());
+        assert!(ed.elements().is_empty(), "the pinch draws nothing");
+        assert!(ed.undo.is_empty());
     }
 
     /// Regression test (GitHub #2(1)): a palm resting/shifting during or right after a stylus stroke

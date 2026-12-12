@@ -12,7 +12,7 @@ pub(super) struct StudyEditor {
     cached: HashMap<String, Vec<Cover>>,
     pub state: StudyState,
     pub covering: bool,
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
     pub drag: Option<(CoverGesture, TextTap)>,
     pub nav_tap: Option<TextTap>,
     pub toolbar: Option<Rect>,
@@ -432,7 +432,17 @@ impl Editor {
                                     self.study.folded = false;
                                 }
                             } else if active {
-                                ui.add_space(6.0);
+                                // The count carries the mode: tapping a cover reveals it (user wish 2026-12-12: the
+                                // "Aufdecken" button only showed that, so its icon now stands left of the count).
+                                let (mark, _) =
+                                    ui.allocate_exact_size(vec2(34.0, 46.0), Sense::hover());
+                                icons.paint(
+                                    ui.painter(),
+                                    mark.center(),
+                                    22.0,
+                                    "mi_TouchApp",
+                                    th.acc,
+                                );
                                 ui.label(
                                     egui::RichText::new(crate::i18n::trs(if total == 0 {
                                         "Keine Abdeckung\nauf dieser Seite".to_string()
@@ -442,18 +452,7 @@ impl Editor {
                                     .font(font(12.5, W::Medium))
                                     .color(th.acc),
                                 );
-                                ui.add_space(6.0);
-                                // Tapping a cover reveals it: the mode of the study bar, always on.
-                                bar_item(
-                                    ui,
-                                    icons,
-                                    th,
-                                    "mi_TouchApp",
-                                    "Aufdecken",
-                                    true,
-                                    true,
-                                    false,
-                                );
+                                ui.add_space(8.0);
                                 let (icon, label) = if page_open {
                                     ("mi_Visibility", "Seite auf")
                                 } else {
@@ -616,9 +615,12 @@ impl Editor {
                                     .app_menu()
                                     .frame(super::pointer::menu_frame(ui, th))
                                     .show(|ui| {
-                                        for (i, label) in
-                                            [(0, "Washi-Tape"), (1, "Schlicht"), (2, "Markerband")]
-                                        {
+                                        for (i, label) in [
+                                            (0, "Washi-Tape"),
+                                            (3, "Gepunktet"),
+                                            (1, "Schlicht"),
+                                            (2, "Markerband"),
+                                        ] {
                                             if super::pointer::menu_choice(
                                                 ui,
                                                 icons,
@@ -781,6 +783,40 @@ pub(super) fn paint_cover(
                             ],
                             Stroke::new(2.6, Color32::from_white_alpha(contrast)),
                         );
+                    }
+                }
+            } else if style == 3 {
+                // Dotted tape (user wish 2026-12-12): white polka dots in staggered rows, anchored to the tape so
+                // they move with it, sized with the zoom; skipped once they would be too small to see.
+                let step = 14.0 * view.zoom;
+                let dot_clip = center.intersect(painter.clip_rect());
+                if step >= 5.0 && dot_clip.is_positive() {
+                    let dots = painter.with_clip_rect(dot_clip);
+                    let (row_h, radius) = (step * 0.866, step * 0.21);
+                    let alpha = if look == Look::Closed { 170 } else { 120 };
+                    let first_row =
+                        ((dot_clip.top() - center.top()) / row_h).floor().max(0.0) as i64;
+                    let last_row = ((dot_clip.bottom() - center.top()) / row_h).ceil() as i64;
+                    let mut left = 4096_i64;
+                    'rows: for row in first_row..=last_row {
+                        let y = center.top() + row_h * (row as f32 + 0.5);
+                        let shift = if row % 2 == 0 { 0.5 } else { 1.0 };
+                        let first = ((dot_clip.left() - center.left()) / step - shift)
+                            .floor()
+                            .max(0.0);
+                        let mut x = center.left() + step * (first + shift);
+                        while x <= dot_clip.right() + radius {
+                            dots.circle_filled(
+                                pos2(x, y),
+                                radius,
+                                Color32::from_white_alpha(alpha),
+                            );
+                            x += step;
+                            left -= 1;
+                            if left == 0 {
+                                break 'rows;
+                            }
+                        }
                     }
                 }
             } else {
@@ -972,6 +1008,112 @@ mod tests {
         assert_eq!((moved.x - first.x, moved.y - first.y), (30.0, 10.0));
         // On empty space: no new tape.
         finger(&mut editor, pos2(420.0, 420.0), pos2(500.0, 480.0));
+        assert_eq!(editor.file.study_data().unwrap().covers("p1").len(), 1);
+    }
+
+    /// User wish 2026-12-12: a finger tap beside the tapes lets go of the chosen one; a swipe still only pans.
+    #[test]
+    fn a_finger_tap_beside_the_tapes_lets_go_of_the_chosen_one() {
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.toggle_cover_tool();
+        drag(&mut editor, &ctx, pos2(175.0, 190.0), pos2(295.0, 260.0));
+        assert!(editor.study.selected.is_some());
+        let (from, to) = (pos2(420.0, 420.0), pos2(500.0, 480.0));
+        frame_with(
+            &mut editor,
+            &ctx,
+            vec![],
+            vec![
+                touch(Phase::Down, from, 300.0),
+                touch(Phase::Move, to, 380.0),
+                touch(Phase::Up, to, 450.0),
+            ],
+        );
+        assert!(
+            editor.study.selected.is_some(),
+            "a swipe keeps the tape chosen"
+        );
+        frame_with(
+            &mut editor,
+            &ctx,
+            vec![],
+            vec![
+                touch(Phase::Down, from, 600.0),
+                touch(Phase::Up, from, 650.0),
+            ],
+        );
+        assert!(editor.study.selected.is_none(), "a tap lets go of it");
+        assert!(editor.study.covering, "the tape tool stays on");
+    }
+
+    /// Visual check of the four tape looks (washi, dotted, plain, marker tape) while editing, covered and revealed.
+    /// `cargo test -p kritzel-desktop --lib tape_styles_snapshot -- --ignored` → `target/onenote-qa/abdeckband-stile.png`
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn tape_styles_snapshot() {
+        use crate::qa_render;
+        let (w, h) = (896.0, 560.0);
+        let ctx = egui::Context::default();
+        let colors = [0xFFF8_BBD0_u32, 0xFFD1_C4E9, 0xFFB3_E5FC, 0xFFFF_E0B2];
+        let mut output: Option<egui::FullOutput> = None;
+        for i in 0..3 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, i), |ui| {
+                let painter = ui.painter();
+                painter.rect_filled(ui.max_rect(), 0.0, Color32::WHITE);
+                let view = View {
+                    origin: pos2(0.0, 0.0),
+                    zoom: 1.0,
+                };
+                for (row, style) in [0, 3, 1, 2].into_iter().enumerate() {
+                    for (col, look) in [Look::Edit, Look::Closed, Look::Open]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let (x, y) = (30.0 + col as f64 * 290.0, 30.0 + row as f64 * 130.0);
+                        let color = colors[(row + col) % colors.len()] as i64;
+                        let cover = Cover::from_drag(
+                            format!("{row}{col}"),
+                            (x, y),
+                            (x + 250.0, y + 80.0),
+                            color,
+                        )
+                        .unwrap();
+                        paint_cover(painter, view, &cover, look, style, false, &Theme::LIGHT);
+                    }
+                }
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "abdeckband-stile");
+    }
+
+    /// User wish 2026-12-12: Delete or Backspace removes the chosen tape, one undo step.
+    #[test]
+    fn delete_and_backspace_remove_the_chosen_tape() {
+        use super::super::test_util::key;
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.toggle_cover_tool();
+        for k in [egui::Key::Delete, egui::Key::Backspace] {
+            drag(&mut editor, &ctx, pos2(175.0, 190.0), pos2(295.0, 260.0));
+            assert_eq!(editor.file.study_data().unwrap().covers("p1").len(), 1);
+            frame_with(
+                &mut editor,
+                &ctx,
+                vec![key(k, egui::Modifiers::NONE)],
+                vec![],
+            );
+            assert!(
+                editor.file.study_data().unwrap().covers("p1").is_empty(),
+                "{k:?} removes the tape"
+            );
+            assert!(editor.study.selected.is_none());
+        }
+        editor.do_undo();
         assert_eq!(editor.file.study_data().unwrap().covers("p1").len(), 1);
     }
 
