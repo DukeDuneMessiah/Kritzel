@@ -704,3 +704,11 @@ Checked on the tablet reports again; four reported problems were still open in v
   too.
 - **Bar at the chosen tape** (tape tool): Duplizieren, Kopieren, Ausschneiden, Löschen, in the look of the selection
   bar. Copy, cut and paste (also Ctrl+C/X/V) work on the chosen tape and keep the tape tool.
+
+## 2026-12-12: Comment palette
+
+- **Comments get a palette of their own** like pens, marker, text boxes, tape and folders: with "Verschiedene
+  Paletten" on, Einstellungen › Farben › Paletten has a "Kommentare" row (setting `commentPalette`). Everyone starts with
+  "Kommentarfarben (Standard)", the eight built-in comment colors; with the switch off comments keep them too. A
+  comment's color menu then offers the chosen palette's colors (up to 16, eight per row), and each of them can be named
+  there like before (the names are categories in every notebook). Stored comment colors never change.

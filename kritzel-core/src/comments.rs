@@ -6,6 +6,11 @@ pub const WIDTH: f64 = 420.0;
 pub const HEIGHT: f64 = 300.0;
 pub const MARKER_RADIUS: f64 = 14.0;
 pub const DEFAULT_COLOR: i64 = 0xffffb300_u32 as i32 as i64;
+/// Built-in comment colors (ARGB): the color menu of a comment offers them unless another palette is chosen for
+/// comments in the settings (setting `commentPalette`, see [`crate::settings::Settings::comment_palette_colors`]).
+pub const PALETTE: [u32; 8] = [
+    0xFFFFB300, 0xFFFB8C00, 0xFFE53935, 0xFFEC407A, 0xFF8E24AA, 0xFF1E88E5, 0xFF43A047, 0xFF757575,
+];
 /// Smallest and largest writing sheet of a comment (page points); it can be dragged larger (user request 2026-11-23).
 pub const MIN_SIZE: [f64; 2] = [200.0, 120.0];
 pub const MAX_SIZE: [f64; 2] = [1200.0, 1600.0];

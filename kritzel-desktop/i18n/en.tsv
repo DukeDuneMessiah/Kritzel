@@ -2323,6 +2323,8 @@ Wie Stift	Same as pens
 Paletten	Palettes
 Verschiedene Paletten	Different palettes
 Ordnerfarben (Standard)	Folder colors (standard)
+Kommentarfarben (Standard)	Comment colors (standard)
+Farben im Farbmenü eines Kommentars. Benennen kannst du jede Farbe dort, z. B. „Frage“.	Colors in a comment's color menu. You can name any color there, e.g. “Question”.
 Nur die Anzeige: Die Ordnerfarben bleiben gespeichert, andere Geräte zeigen ihre eigene Palette.	Display only: the folder colors stay stored, other devices show their own palette.
 Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben.	The marker can have a palette of its own, for example with lighter colors.
 Eigene Farben	Own colors
@@ -2634,7 +2636,7 @@ Bleibt an: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt. Ein Rahm
 Zweimal kurz mit der Spitze tippen löst die gewählte Aktion aus.	Tapping twice quickly with the tip triggers the chosen action.
 Zwei Finger: rückgängig. Drei Finger: wiederholen.	Two fingers: undo. Three fingers: redo.
 Nach oben kopiert, nach unten fügt ein. Lenovo nutzt das oft für Screenshots.	Up copies, down pastes. Lenovo often uses this for screenshots.
-Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker, text boxes, tape and folders each get a palette of their own. Off: marker, text boxes and tape use the pens' palette, folders keep their colors.
+Stifte, Marker, Textfelder, Abdeckband, Ordner und Kommentare bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner und Kommentare behalten ihre Farben.	Pens, marker, text boxes, tape, folders and comments each get a palette of their own. Off: marker, text boxes and tape use the pens' palette, folders and comments keep their colors.
 Farben beim Schreiben von Text und in der Leiste eines Textfelds.	Colors when writing text and in the bar of a text box.
 Farben des Klebebands, mit dem du im Lernmodus abdeckst.	Colors of the tape you cover things with in study mode.
 Notizbuch-Navigation	Notebook navigation

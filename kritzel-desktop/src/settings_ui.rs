@@ -2888,7 +2888,7 @@ fn palette_section(
         c.switch(
             &mut separate,
             "Verschiedene Paletten",
-            Some("Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
+            Some("Stifte, Marker, Textfelder, Abdeckband, Ordner und Kommentare bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner und Kommentare behalten ihre Farben."),
         );
         if separate != s.separate_palettes() {
             s.separate_palettes_on = Some(separate);
@@ -2968,6 +2968,24 @@ fn palette_section(
                     &choices,
                 ) {
                     s.folder_palette_index = index;
+                }
+            },
+        );
+        // Comments (user wish 2026-12-12): everyone starts with the built-in comment colors. Names for colors are
+        // given in a comment's color menu, also for the colors of a palette chosen here.
+        c.row(
+            "Kommentare",
+            Some("Farben im Farbmenü eines Kommentars. Benennen kannst du jede Farbe dort, z. B. „Frage“."),
+            |ui| {
+                if let Some(index) = crate::color_picker::palette_picker(
+                    ui,
+                    th,
+                    "comments",
+                    s.comment_palette_index,
+                    Some(("Kommentarfarben (Standard)", &kritzel_core::comments::PALETTE)),
+                    &choices,
+                ) {
+                    s.comment_palette_index = index;
                 }
             },
         );

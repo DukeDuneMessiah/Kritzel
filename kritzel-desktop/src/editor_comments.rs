@@ -953,6 +953,8 @@ impl Editor {
         let icons = &mut self.text_icons;
         let named = comments::named_colors(&self.color_names);
         let names = &self.color_names;
+        // Built-in comment colors or the palette chosen for comments in the settings.
+        let palette = &self.comment_palette;
         let mut rename: Option<(u32, String)> = None;
         let Some(draft) = &mut self.comment else {
             return;
@@ -1100,17 +1102,11 @@ impl Editor {
                                 if !named.is_empty() {
                                     ui.separator();
                                 }
+                                // The palette's colors, at most 8 in a row (a custom palette holds up to 16).
+                                for row in palette.chunks(8) {
                                 ui.horizontal(|ui| {
-                                    for rgb in [
-                                        0xFFB300u32,
-                                        0xFB8C00,
-                                        0xE53935,
-                                        0xEC407A,
-                                        0x8E24AA,
-                                        0x1E88E5,
-                                        0x43A047,
-                                        0x757575,
-                                    ] {
+                                    for &argb in row {
+                                        let rgb = argb & 0xFF_FFFF;
                                         let col = Color32::from_rgb(
                                             (rgb >> 16) as u8,
                                             (rgb >> 8) as u8,
@@ -1134,6 +1130,7 @@ impl Editor {
                                         }
                                     }
                                 });
+                                }
                                 // Name of the chosen color: it then counts as a category in every notebook.
                                 ui.separator();
                                 if draft.name_for != Some(draft.color) {
@@ -1502,6 +1499,57 @@ mod tests {
                 "tool {i}"
             );
         }
+    }
+
+    /// User wish 2026-12-12: with "Verschiedene Paletten" the color menu offers the palette chosen for comments;
+    /// without a choice (or with the switch off) the built-in comment colors.
+    #[test]
+    fn the_color_menu_offers_the_comment_palette_from_the_settings() {
+        use kritzel_core::palette::CUSTOM_INDEX;
+        let mut settings = kritzel_core::settings::Settings::default();
+        let slot = settings
+            .new_custom_palette("Kategorien", &[0xFF12_3456, 0xFF00_A0FF])
+            .unwrap();
+        settings.palette_index = 0;
+        settings.separate_palettes_on = Some(true);
+        let offered = |settings: &kritzel_core::settings::Settings| {
+            let (mut ed, ctx) = open_sheet();
+            ed.sync_favorites(settings);
+            PROBE.with(|p| p.borrow_mut().clear());
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            let at = PROBE.with(|p| p.borrow()["color"].center());
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(at)], vec![]);
+            frame_with(&mut ed, &ctx, vec![button(true)], vec![]);
+            frame_with(&mut ed, &ctx, vec![button(false)], vec![]);
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            let mut keys: Vec<String> = PROBE.with(|p| {
+                p.borrow()
+                    .keys()
+                    .filter_map(|k| k.strip_prefix("palette ").map(str::to_owned))
+                    .collect()
+            });
+            keys.sort();
+            keys
+        };
+        let built_in: Vec<String> = {
+            let mut v: Vec<String> = comments::PALETTE
+                .iter()
+                .map(|c| format!("{:06X}", c & 0xFF_FFFF))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(offered(&settings), built_in, "everyone starts with these");
+        settings.comment_palette_index = Some(CUSTOM_INDEX + slot as i32);
+        assert_eq!(offered(&settings), ["00A0FF", "123456"]);
+        settings.separate_palettes_on = Some(false);
+        assert_eq!(offered(&settings), built_in, "switch off");
     }
 
     #[test]

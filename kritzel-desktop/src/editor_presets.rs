@@ -65,6 +65,7 @@ impl Editor {
             || self.hl_palette_index != s.effective_marker_palette()
             || self.text_palette_index != s.effective_text_palette()
             || self.tape_palette_index != s.effective_tape_palette()
+            || self.comment_palette_index != s.effective_comment_palette()
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
@@ -76,6 +77,8 @@ impl Editor {
             self.text_palette_index = s.effective_text_palette();
             self.tape_palette = s.tape_palette_colors();
             self.tape_palette_index = s.effective_tape_palette();
+            self.comment_palette = s.comment_palette_colors();
+            self.comment_palette_index = s.effective_comment_palette();
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);

@@ -520,6 +520,10 @@ pub struct Editor {
     tape_palette_index: Option<i32>,
     tape_palette: Vec<u32>,
     pending_tape_palette: Option<Option<i32>>,
+    /// Palette of the comment colors (setting `commentPalette`, user wish 2026-12-12): its own number or `None` for
+    /// the built-in comment colors; `comment_palette` holds the colors the comment's color menu offers.
+    comment_palette_index: Option<i32>,
+    comment_palette: Vec<u32>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
     pending_hl_palette: Option<Option<i32>>,
@@ -1173,6 +1177,8 @@ impl Editor {
             tape_palette_index: None,
             tape_palette: PALETTE.to_vec(),
             pending_tape_palette: None,
+            comment_palette_index: None,
+            comment_palette: kritzel_core::comments::PALETTE.to_vec(),
             pending_palette: None,
             pending_hl_palette: None,
             pending_custom_color: None,

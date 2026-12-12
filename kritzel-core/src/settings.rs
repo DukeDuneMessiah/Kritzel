@@ -517,8 +517,13 @@ pub struct Settings {
     /// folder colors. Only the display changes, the stored folder colors stay. See [`crate::folders::base_rgb`].
     #[serde(rename = "folderPalette", skip_serializing_if = "Option::is_none")]
     pub folder_palette_index: Option<i32>,
-    /// "Verschiedene Paletten": marker, text boxes, tape and folders use their own palettes. Off: marker, text boxes
-    /// and tape use the pens' palette and folders the built-in colors; the choices stay stored for the next time. `None` (never
+    /// Palette of the comment colors (user wish 2026-12-12), numbered like `palette_index`. `None` = the built-in
+    /// comment colors ([`crate::comments::PALETTE`]). Stored comment colors stay as they are. See [`crate::palette`].
+    #[serde(rename = "commentPalette", skip_serializing_if = "Option::is_none")]
+    pub comment_palette_index: Option<i32>,
+    /// "Verschiedene Paletten": marker, text boxes, tape, folders and comments use their own palettes. Off: marker,
+    /// text boxes and tape use the pens' palette, folders and comments their built-in colors; the choices stay stored
+    /// for the next time. `None` (never
     /// switched) = on if the marker already has its own palette. See [`Settings::separate_palettes`].
     #[serde(rename = "separatePalettes", skip_serializing_if = "Option::is_none")]
     pub separate_palettes_on: Option<bool>,
@@ -709,6 +714,7 @@ impl Default for Settings {
             text_palette_index: None,
             tape_palette_index: None,
             folder_palette_index: None,
+            comment_palette_index: None,
             separate_palettes_on: None,
             custom_palettes: vec![],
             pen_bindings: None,
