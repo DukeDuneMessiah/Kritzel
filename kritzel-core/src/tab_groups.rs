@@ -136,6 +136,43 @@ pub fn move_tab(
     (tabs.clone(), groups.clone()) != before
 }
 
+/// Moves all tabs of group `group` as one block into the gap before position `gap` (0 = before the first tab,
+/// `tabs.len()` = at the end; counted in `tabs` as they are). A gap inside another group moves on to the end of that
+/// group, so groups are never split. `false` if nothing changed (user wish 2026-11-30: drag a whole group by its
+/// label).
+pub fn move_group(
+    tabs: &mut Vec<String>,
+    groups: &mut Vec<TabGroup>,
+    group: usize,
+    gap: usize,
+) -> bool {
+    let Some(members) = groups.get(group).map(|g| g.tabs.clone()) else {
+        return false;
+    };
+    if gap > tabs.len() || members.is_empty() {
+        return false;
+    }
+    let is_member = |t: &String| members.contains(t);
+    let rest: Vec<String> = tabs.iter().filter(|t| !is_member(t)).cloned().collect();
+    let block: Vec<String> = tabs.iter().filter(|t| is_member(t)).cloned().collect();
+    let mut at = tabs[..gap].iter().filter(|t| !is_member(t)).count();
+    while at > 0 && at < rest.len() {
+        match (group_of(groups, &rest[at - 1]), group_of(groups, &rest[at])) {
+            (Some(a), Some(b)) if a == b => at += 1,
+            _ => break,
+        }
+    }
+    let mut order = rest[..at].to_vec();
+    order.extend(block);
+    order.extend_from_slice(&rest[at..]);
+    if order == *tabs {
+        return false;
+    }
+    *tabs = order;
+    normalize(tabs, groups);
+    true
+}
+
 /// Drops tab `from` onto tab `target`: it joins the target's group, or both form a new group (with `id`, `name`
 /// and `color`). The dropped tab lands right after the target. Returns the index of the group.
 pub fn group_onto(
@@ -324,6 +361,35 @@ mod tests {
         assert_eq!(g.len(), 2, "the group without open tabs disappears");
         assert_eq!(line(&g[0].tabs), "b d");
         assert_eq!(line(&g[1].tabs), "e", "a tab belongs to one group only");
+    }
+
+    #[test]
+    fn a_group_moves_as_a_block_and_never_splits_another() {
+        let mut t = tabs("a b c d e f");
+        let mut g = vec![group("x", "b c"), group("y", "e f")];
+        // To the front.
+        assert!(move_group(&mut t, &mut g, 0, 0));
+        assert_eq!(line(&t), "b c a d e f");
+        // To the end.
+        let end = t.len();
+        assert!(move_group(&mut t, &mut g, 0, end));
+        assert_eq!(line(&t), "a d e f b c");
+        // Into the middle of group y (before f): lands after y instead.
+        let before_f = t.iter().position(|x| x == "f").unwrap();
+        assert!(
+            !move_group(&mut t, &mut g, 0, before_f),
+            "inside y means after y, where x already is"
+        );
+        assert!(move_group(&mut t, &mut g, 1, 0));
+        assert_eq!(line(&t), "e f a d b c");
+        let inside_y = 1;
+        assert!(move_group(&mut t, &mut g, 0, inside_y));
+        assert_eq!(line(&t), "e f b c a d", "x goes behind y, y stays whole");
+        assert_eq!(line(&g[0].tabs), "b c");
+        assert_eq!(line(&g[1].tabs), "e f");
+        // Into its own span: nothing changes.
+        assert!(!move_group(&mut t, &mut g, 0, 3));
+        assert!(!move_group(&mut t, &mut g, 5, 0), "no such group");
     }
 
     #[test]

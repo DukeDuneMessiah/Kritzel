@@ -19,6 +19,7 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   for a few seconds.
 - Nextcloud storage locations remove files that were deleted in Nextcloud for good after 30 days.
 - Importing a Xournal++ file whose background PDF is missing asks for the PDF instead of only saying so.
+- In the classic view a tab group can be dragged by its label to another place, with all its tabs.
 - **Undo goes on across pages.** Switching pages (or scrolling past one in the continuous view) no longer clears the
   history; undo shows the page it changes. Page operations and ink are undone in the order they happened.
 

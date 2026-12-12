@@ -42,6 +42,11 @@ pub(super) enum ClassicTabAction {
         tab: PathBuf,
         before: Option<PathBuf>,
     },
+    /// A whole group dragged by its label into the gap before `before` (`None` = after the last tab).
+    MoveGroup {
+        group: String,
+        before: Option<PathBuf>,
+    },
     /// Dropped onto another tab: both in one group.
     GroupOnto {
         tab: PathBuf,
@@ -85,6 +90,43 @@ fn visible(count: usize, active: Option<usize>, room: f32) -> (Vec<usize>, f32) 
         shown.sort_unstable();
     }
     (shown, TAB_MIN)
+}
+
+/// A small chip hanging below-right of the pointer while a tab or a group is dragged, so the gap or the target tab
+/// stays visible.
+fn drag_ghost(ui: &egui::Ui, th: &Theme, p: egui::Pos2, label: &str, color: Color32) {
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font(12.5, W::Medium), th.ink)
+        .size()
+        .x;
+    let ghost = Rect::from_min_size(p + vec2(12.0, 10.0), vec2((text_w + 34.0).min(260.0), 28.0));
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        ui.scope_id().with("classic_tab_ghost"),
+    ));
+    painter.rect_filled(
+        ghost.translate(vec2(0.0, 2.0)),
+        CornerRadius::same(8),
+        Color32::from_black_alpha(40),
+    );
+    painter.rect_filled(ghost, CornerRadius::same(8), th.surface);
+    painter.rect_stroke(
+        ghost,
+        CornerRadius::same(8),
+        Stroke::new(1.0, th.line2),
+        egui::StrokeKind::Inside,
+    );
+    painter.circle_filled(pos2(ghost.left() + 14.0, ghost.center().y), 4.0, color);
+    let (text, _) = truncate(ui, label, ghost.width() - 30.0, 12.5);
+    painter.text(
+        pos2(ghost.left() + 24.0, ghost.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font(12.5, W::Medium),
+        th.ink,
+    );
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
 }
 
 /// Where a dragged tab would land.
@@ -293,6 +335,19 @@ impl App {
                     from,
                     gap,
                 ) {
+                    self.save_classic_tabs();
+                }
+            }
+            ClassicTabAction::MoveGroup { group, before } => {
+                let Some(g) = self.group_index(&group) else {
+                    return;
+                };
+                let settings = &mut self.cfg.settings;
+                let gap = before
+                    .and_then(|b| index_of(settings, &b))
+                    .unwrap_or(settings.open_tabs.len());
+                if tab_groups::move_group(&mut settings.open_tabs, &mut settings.tab_groups, g, gap)
+                {
                     self.save_classic_tabs();
                 }
             }
@@ -593,21 +648,47 @@ impl App {
                 tab_rects.get(gap).map(|(i, _)| tabs[*i].clone()),
             ))
         };
+        // A group dragged by its label: the gap between tabs it would move to (tabs of its own are skipped).
+        let group_gap = |g: usize, p: egui::Pos2| -> Option<Option<PathBuf>> {
+            let rects: Vec<Rect> = tab_rects.iter().map(|(_, r)| *r).collect();
+            let (gap, _) =
+                crate::drag_order::drop_in_line(&rects, rect.expand2(vec2(40.0, 16.0)), p, false)?;
+            Some(
+                tab_rects[gap.min(tab_rects.len())..]
+                    .iter()
+                    .find(|(i, _)| group_of(*i) != Some(g))
+                    .map(|(i, _)| tabs[*i].clone()),
+            )
+        };
         let mut dragging = None;
+        let mut dragging_group = None;
         for (slot, r) in &slots {
             match slot {
                 Slot::Label(g) => {
                     let group = &groups[*g];
                     let id = ui.scope_id().with(("classic_tab_group", &group.id));
                     let count = members(*g);
-                    let response =
-                        ui.interact(*r, id, egui::Sense::click())
-                            .on_hover_text(crate::i18n::t(if group.collapsed {
-                                "Gruppe aufklappen"
-                            } else {
-                                "Gruppe zuklappen"
-                            }));
+                    // Click: collapse or expand; drag: move the whole group (user wish 2026-11-30).
+                    let response = ui
+                        .interact(*r, id, egui::Sense::click_and_drag())
+                        .on_hover_text(crate::i18n::t(if group.collapsed {
+                            "Gruppe aufklappen · ziehen verschiebt sie"
+                        } else {
+                            "Gruppe zuklappen · ziehen verschiebt sie"
+                        }));
                     let color = rgb(group.color);
+                    if response.dragged() {
+                        dragging_group = Some((*g, group_label(group, count), color));
+                    }
+                    if response.drag_stopped()
+                        && let Some(p) = pointer
+                        && let Some(before) = group_gap(*g, p)
+                    {
+                        act = Some(ClassicTabAction::MoveGroup {
+                            group: group.id.clone(),
+                            before,
+                        });
+                    }
                     ui.painter().rect_filled(
                         *r,
                         CornerRadius::same(7),
@@ -815,39 +896,31 @@ impl App {
             } else {
                 title.clone()
             };
-            let text_w = ui
-                .painter()
-                .layout_no_wrap(label.clone(), font(12.5, W::Medium), th.ink)
-                .size()
-                .x;
-            let ghost =
-                Rect::from_min_size(p + vec2(12.0, 10.0), vec2((text_w + 34.0).min(260.0), 28.0));
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                egui::Order::Tooltip,
-                ui.scope_id().with("classic_tab_ghost"),
-            ));
-            painter.rect_filled(
-                ghost.translate(vec2(0.0, 2.0)),
-                CornerRadius::same(8),
-                Color32::from_black_alpha(40),
-            );
-            painter.rect_filled(ghost, CornerRadius::same(8), th.surface);
-            painter.rect_stroke(
-                ghost,
-                CornerRadius::same(8),
-                Stroke::new(1.0, th.line2),
-                egui::StrokeKind::Inside,
-            );
-            painter.circle_filled(pos2(ghost.left() + 14.0, ghost.center().y), 4.0, color);
-            let (text, _) = truncate(ui, &label, ghost.width() - 30.0, 12.5);
-            painter.text(
-                pos2(ghost.left() + 24.0, ghost.center().y),
-                Align2::LEFT_CENTER,
-                text,
-                font(12.5, W::Medium),
-                th.ink,
-            );
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            drag_ghost(ui, th, p, &label, color);
+        }
+        if let (Some((g, label, color)), Some(p)) = (dragging_group, pointer) {
+            if let Some(before) = group_gap(g, p) {
+                let marker = match before.and_then(|b| {
+                    tab_rects
+                        .iter()
+                        .find(|(i, _)| tabs[*i] == b)
+                        .map(|(_, r)| *r)
+                }) {
+                    Some(r) => r.left() - 1.0,
+                    None => tab_rects
+                        .last()
+                        .map_or(rect.left(), |(_, r)| r.right() + 1.0),
+                };
+                ui.painter().rect_filled(
+                    Rect::from_center_size(
+                        pos2(marker, rect.center().y + 3.0),
+                        vec2(3.0, rect.height() - 14.0),
+                    ),
+                    CornerRadius::same(2),
+                    th.acc,
+                );
+            }
+            drag_ghost(ui, th, p, &label, color);
         }
         // The rest in a menu, if not all fit (tabs of a collapsed group come back with its label).
         if shown.len() < candidates.len() {
@@ -1275,6 +1348,43 @@ mod tests {
             .collect()
     }
 
+    /// A group dragged by its label moves with all its tabs and is saved like a tab move.
+    #[test]
+    fn a_group_dragged_by_its_label_moves_with_all_its_tabs() {
+        let (mut app, root, paths) = classic_app("drag-whole-group");
+        for path in &paths {
+            app.open_wait(path);
+        }
+        let ctx = egui::Context::default();
+        app.apply_classic_tab_action(
+            &ctx,
+            ClassicTabAction::GroupOnto {
+                tab: paths[1].clone(),
+                onto: paths[0].clone(),
+            },
+        );
+        assert_eq!(tab_lines(&app), ["nb1", "nb2", "nb3", "nb4"]);
+        let id = app.cfg.settings.tab_groups[0].id.clone();
+        app.apply_classic_tab_action(
+            &ctx,
+            ClassicTabAction::MoveGroup {
+                group: id.clone(),
+                before: None,
+            },
+        );
+        assert_eq!(tab_lines(&app), ["nb3", "nb4", "nb1", "nb2"]);
+        app.apply_classic_tab_action(
+            &ctx,
+            ClassicTabAction::MoveGroup {
+                group: id,
+                before: Some(paths[3].clone()),
+            },
+        );
+        assert_eq!(tab_lines(&app), ["nb3", "nb1", "nb2", "nb4"]);
+        assert_eq!(group_lines(&app)[0].1, ["nb1", "nb2"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn dragging_moves_tabs_dropping_onto_one_groups_and_a_group_closes_at_once() {
         let (mut app, root, paths) = classic_app("drag-groups");
@@ -1438,6 +1548,11 @@ mod tests {
             (
                 "klassische-tabs-gruppe",
                 Some((pos2(300.0, 22.0), pos2(800.0, 22.0))),
+            ),
+            // The label "Mathe" dragged behind the last tab: the whole group moves (marker and chip).
+            (
+                "klassische-tabs-gruppe-ziehen",
+                Some((pos2(128.0, 22.0), pos2(895.0, 22.0))),
             ),
         ] {
             let (mut app, root, paths) = classic_app(name);

@@ -382,7 +382,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Classic tabs: drag, groups, group by folder** (`classic_tabs.rs`, core `tab_groups`, setting `tabGroups`): drag to
   move; drop onto a tab to group (or join its group); group label to collapse, its menu to rename, recolor, ungroup or
   close all; right-click for close others / to the right, group by top or exact folder, show in folder; Ctrl+Tab,
-  Ctrl+Shift+Tab, Ctrl+W. Not yet: dragging a whole group by its label.
+  Ctrl+Shift+Tab, Ctrl+W. Since 2026-12-12 a whole group is dragged by its label (`tab_groups::move_group`).
 - **Bug: tapping a commented text box opened the comment** instead of the box. Only comments on PDF text open from their
   highlight; a text box's comment opens from its badge or with "Kommentieren" in the text bar (which opens the existing
   comment). Highlights and badges move with a box while it is moved or edited, and a new comment shows its highlight
@@ -744,3 +744,5 @@ written back). Cards are limited to 512 KB.
 - **Missing Xournal++ background PDF:** importing one `.xopp`/`.xoj` whose PDF is neither inside nor beside it opens
   "Hintergrund-PDF fehlt" with "PDF wählen …" (the import runs again in the background with the chosen file for that
   name) and "Ohne Hintergrund". Core: `interchange::Report::missing`.
+- **Classic tabs, drag a whole group:** the group label is a drag handle; the group moves as one block and never
+  splits another group (a gap inside one moves behind it). Click still collapses/expands.
