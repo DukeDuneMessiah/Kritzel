@@ -245,6 +245,8 @@ impl Editor {
         let modern = self.row_modern;
         let row_h = if modern { ROW_H_MODERN } else { ROW_H };
         self.row_labels.clear();
+        // The menus take the app's theme and derive the row's look themselves (their switches keep the accent).
+        let base_theme = *th;
         let row_theme = self.row_theme(th);
         let th = &row_theme;
         // Width of the row from its parts (drawn centered).
@@ -370,7 +372,7 @@ impl Editor {
                     Row::Laser => self.row_laser(ui, &p, th, x, cy),
                 }
             });
-        self.row_menus(ui, th, icons, row);
+        self.row_menus(ui, &base_theme, icons, row);
     }
 
     fn row_pens(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) -> f32 {
@@ -2433,6 +2435,12 @@ mod tests {
             ("text-modern", Tool::Text, None),
             ("text-dunkel-modern", Tool::Text, None),
             ("laser-dunkel-modern", Tool::Laser, None),
+            // User report 2026-12-12: the switches have to be blue when on, also in the modern look.
+            (
+                "radierer-erweitert-dunkel-modern",
+                Tool::Eraser,
+                Some(RowMenu::EraserAdvanced),
+            ),
             // Narrow windows with the page bar open: the row folds instead of covering the side columns.
             ("stift-schmal", Tool::Pen("FOUNTAIN"), None),
             ("stift-eng", Tool::Pen("FOUNTAIN"), Some(RowMenu::PenKind)),

@@ -1410,7 +1410,7 @@ pub(super) fn menu_toggle_ex(
     let (r, resp) = ui.allocate_exact_size(
         vec2(
             ui.available_width()
-                .max(row_width(ui, label, "") + 40.0 + indent),
+                .max(row_width(ui, label, "") + 52.0 + indent),
             34.0,
         ),
         if blocked.is_some() {
@@ -1438,22 +1438,20 @@ pub(super) fn menu_toggle_ex(
         font(13.0, W::Medium),
         th.ink.gamma_multiply(fade),
     );
-    // Switch: track and knob, accent color when on.
-    let track = Rect::from_center_size(pos2(r.right() - 26.0, r.center().y), vec2(30.0, 18.0));
-    ui.painter().rect_filled(
-        track,
-        CornerRadius::same(9),
-        if on { th.acc } else { th.line2 }.gamma_multiply(fade),
-    );
-    let knob = if on {
-        track.right() - 9.0
-    } else {
-        track.left() + 9.0
+    // Switch: the same pill as on the settings page (accent when on, sliding knob).
+    let switch_th = Theme {
+        acc: th.acc.gamma_multiply(fade),
+        line2: th.line2.gamma_multiply(fade),
+        onacc: th.onacc.gamma_multiply(fade),
+        surface: th.surface.gamma_multiply(fade),
+        ..*th
     };
-    ui.painter().circle_filled(
-        pos2(knob, track.center().y),
-        7.0,
-        Color32::WHITE.gamma_multiply(fade),
+    crate::settings_ui::paint_toggle(
+        ui,
+        &switch_th,
+        pos2(r.right() - 29.0, r.center().y),
+        resp.id,
+        on,
     );
     match blocked {
         Some(why) => resp.on_hover_text(crate::i18n::tx(why)),
