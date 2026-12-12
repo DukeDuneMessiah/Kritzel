@@ -683,6 +683,7 @@ pub struct Editor {
     eraser_dynamics: kritzel_core::eraser_dynamics::EraserDynamics,
     fit_zoom: f32,
     pan_from: Option<Pos2>,
+    pan_touch: bool,
     /// Lasso: outline in page points, selection, dragging the selection (last point), selection bar.
     lasso: Option<Vec<f64>>,
     sel: Vec<String>,
@@ -1250,6 +1251,7 @@ impl Editor {
             eraser_dynamics: Default::default(),
             fit_zoom: 1.0,
             pan_from: None,
+            pan_touch: false,
             lasso: None,
             sel: vec![],
             drag_sel: None,
@@ -5426,15 +5428,38 @@ impl Editor {
         if self.pen_hover.is_some() || stylus_active {
             self.note_pen_sample(ui);
         }
-        let multi = ui.input(|input| input.multi_touch());
-        self.finger_pinch(multi, ui.input(|i| i.time));
-        let palm_blocked =
-            self.pen_hover.is_some() || stylus_active || self.live.is_some() || self.erasing;
-        self.finger_gestures(ui, rect, allow_start, palm_blocked, multi);
+        let (multi, touching) = ui.input(|input| (input.multi_touch(), input.any_touches()));
+        let pen_owns_canvas = stylus_active
+            || self.pen_hover.is_some()
+            || (self.live.is_some() && self.live_src == Some(Source::Stift));
+        let palm_blocked = self.pointer.block_palm_touch(
+            touching,
+            pen_owns_canvas
+                || (cfg!(target_os = "android") && touching && self.palm_likely_within(ui, 0.25)),
+        );
+        if palm_blocked {
+            if self.pan_touch {
+                self.pan_from = None;
+                self.pan_touch = false;
+                self.hand_tap = None;
+                self.fling_tracker.clear();
+            }
+            self.fling = None;
+        } else {
+            self.finger_pinch(multi, now);
+        }
+        self.finger_gestures(
+            ui,
+            rect,
+            allow_start,
+            palm_blocked || self.live.is_some() || self.erasing,
+            multi,
+        );
         let pinch = self.route_pinch(ui, rect, pen, allow_start && !palm_blocked, multi);
         if pinch != Some(object_touch::PinchTarget::Selection)
             && !popup_open
-            && (multi.is_none() || allow_start && ui.is_enabled() && !self.input_blocked)
+            && (multi.is_none()
+                || !palm_blocked && allow_start && ui.is_enabled() && !self.input_blocked)
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
@@ -5451,7 +5476,9 @@ impl Editor {
                     .then(|| i.pointer.hover_pos())
                     .flatten()
             });
-            self.follow_scroll(rect, hover);
+            if !palm_blocked || !touching {
+                self.follow_scroll(rect, hover);
+            }
         }
         let (pw, ph) = (self.page_ref().w as f32, self.page_ref().h as f32);
         let view = self.view(rect);
@@ -5474,7 +5501,7 @@ impl Editor {
             tip_time,
         };
 
-        let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some());
+        let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
         self.paint_pen_wheel(ui);

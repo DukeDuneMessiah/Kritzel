@@ -135,6 +135,7 @@ pub(super) struct Pointer {
     pub pinch: Option<SelPinch>,
     /// Time of the last pen sample: if the hand rests while writing, that is not a hold.
     pub pen_at: Option<f64>,
+    palm_touch: bool,
     /// Pen wheel: waiting for the dwell time, and the open wheel (`editor_pen_wheel.rs`).
     pub wheel_arm: Option<super::pen_wheel::WheelArm>,
     pub wheel: Option<super::pen_wheel::PenWheel>,
@@ -142,6 +143,15 @@ pub(super) struct Pointer {
 
 /// A side handle of the selection frame: (axis, handle, point on the opposite side).
 type SideHandle = (usize, (f64, f64), (f64, f64));
+
+impl Pointer {
+    /// Keep rejecting a palm until all of its contacts lift, including the final release event.
+    pub(super) fn block_palm_touch(&mut self, touching: bool, pen_owns_canvas: bool) -> bool {
+        let reject = self.palm_touch || pen_owns_canvas;
+        self.palm_touch = touching && reject;
+        reject
+    }
+}
 
 /// The four side handles of a frame.
 fn side_handles(b: geom::Bounds) -> [SideHandle; 4] {

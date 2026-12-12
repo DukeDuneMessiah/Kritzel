@@ -28,7 +28,7 @@ const DUPLICATE_PEN: &str = "Diesen Stift gibt es schon im Set. Ändere Art, Far
 /// Line styles in the order of `Stroke::d`.
 const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 /// What holding still does while math mode is on.
-pub(super) const HOLD_IN_MATH: &str = "Form beim Halten: Im Mathe-Modus nur grosse Formen, lange Pfeile und Mathe-Zeichen. Linien und kleine Zeichen bleiben Handschrift.";
+pub(super) const HOLD_IN_MATH: &str = "Form beim Halten: Im Mathe-Modus werden grosse Formen, lange Linien, Pfeile und Mathe-Zeichen erkannt. Kurze Formelstriche bleiben Handschrift.";
 const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
 pub(super) const KINDS: [(&str, &str); 8] = [
     ("FOUNTAIN", "Füller"),

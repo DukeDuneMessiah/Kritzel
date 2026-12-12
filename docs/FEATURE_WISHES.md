@@ -586,7 +586,7 @@ Done for v0.4.0:
 - **Draw ribbon tools in the settings**: chips with icons instead of checkboxes squeezed into 48 points.
 
 Tracked for future work:
-- **Search in the settings**, which also finds settings added later (build the index from the setting rows).
+- **Search in the settings** is implemented in v0.4.3. The index comes from the existing setting rows and groups.
 - **Math and science first**: calculation features for math, physics, chemistry, engineering, statistics,
   economics and IT get priority among new features.
 - **Exam practice**: generate or import questions of written exams (SAT, GRE, GMAT, IELTS, TOEFL), timed practice and
@@ -594,6 +594,12 @@ Tracked for future work:
 - Keep the shapes organized by use; check with the tester whether the new grid is enough.
 
 ## 2026-12-12: Feedback on v0.4.2 (GitHub #2)
+
+The pen styles recording shows an existing blue patterned line turn solid around 21.7 s, then change color as
+another line is completed. The math cleanup could consume old patterned ink and give generated geometry a solid
+style. It now excludes patterned ink. The same recording shows the subject-button tooltip over the toolbar, and
+the line-hold recording shows long lines with small hooks while the pen settles. Fixed the tooltip and expanded
+line recognition without changing how short formula strokes are handled.
 
 - Consider optional presentation frames on endless canvases, straightening lines of handwriting, and a right-angle shape.
 - Make the continuous page view easier to discover when adding paper pages.

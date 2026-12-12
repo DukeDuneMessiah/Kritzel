@@ -2780,3 +2780,8 @@ Kritzel fügt eine Kopie ins Heft ein. Spätere Änderungen an der Originaldatei
 Datei auswählen …	Choose file…
 Markdown-Datei konnte nicht eingefügt werden.	The Markdown file could not be inserted.
 Seite gewechselt. Bitte Markdown erneut einfügen.	The page changed. Please insert the Markdown again.
+Einstellungen suchen …	Search settings…
+Suche leeren	Clear search
+Keine passenden Einstellungen.	No matching settings.
+Form beim Halten: Im Mathe-Modus werden grosse Formen, lange Linien, Pfeile und Mathe-Zeichen erkannt. Kurze Formelstriche bleiben Handschrift.	Hold to shape: math mode recognises large shapes, long lines, arrows and math signs. Short strokes in formulas stay as handwriting.
+Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen.	Smooths solid lines after lift-off. Patterned lines keep their original spacing.

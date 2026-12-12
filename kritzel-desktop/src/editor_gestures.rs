@@ -1005,6 +1005,69 @@ mod cancel_tests {
             .count()
     }
 
+    #[test]
+    fn palm_move_and_release_cannot_supply_pen_points_or_finish_the_stroke() {
+        for stylus_only in [false, true] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+            ed.stylus_only = stylus_only;
+            ed.pen_dash = 2;
+            ed.double_tip = false;
+            ed.triple_tip = false;
+            ed.zoom = 1.0;
+            ed.offset = Vec2::ZERO;
+            frame_with(
+                &mut ed,
+                &ctx,
+                vec![],
+                vec![pen(Phase::Down, pos2(180., 220.))],
+            );
+            let view = ed.offset;
+            let before = ed.live.clone();
+            frame_with(
+                &mut ed,
+                &ctx,
+                vec![],
+                vec![
+                    touch(Phase::Down, pos2(540., 450.), 0.0),
+                    touch(Phase::Move, pos2(570., 510.), 0.0),
+                    touch(Phase::Up, pos2(570., 510.), 0.0),
+                ],
+            );
+            assert_eq!(ed.live, before);
+            assert_eq!(ed.offset, view);
+            frame_with(
+                &mut ed,
+                &ctx,
+                vec![],
+                vec![pen(Phase::Move, pos2(210., 220.))],
+            );
+            frame_with(
+                &mut ed,
+                &ctx,
+                vec![],
+                vec![pen(Phase::Up, pos2(210., 220.))],
+            );
+            let [Element::Stroke(stroke)] = ed.elements() else {
+                panic!("one pen stroke expected");
+            };
+            assert_eq!(stroke.d, Some(2));
+            assert_eq!(stroke.p.len(), 6);
+        }
+    }
+
+    #[test]
+    fn a_resting_palm_stays_blocked_after_the_pen_lifts_until_the_whole_touch_ends() {
+        let mut pointer = super::super::pointer::Pointer::default();
+        assert!(!pointer.block_palm_touch(false, false));
+        assert!(pointer.block_palm_touch(true, true));
+        assert!(pointer.block_palm_touch(true, false));
+        assert!(pointer.block_palm_touch(true, false));
+        assert!(pointer.block_palm_touch(false, false));
+        assert!(!pointer.block_palm_touch(true, false));
+    }
+
     /// Bug 2026-11-19: written ink sometimes vanished when the view was moved right after writing.
     #[test]
     fn a_cancel_never_throws_away_written_pen_ink() {

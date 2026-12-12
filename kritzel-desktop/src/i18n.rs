@@ -326,6 +326,11 @@ pub fn t(text: &'static str) -> &'static str {
     exact(lang, text).unwrap_or(text)
 }
 
+/// English labels are also useful as search terms with another UI language selected.
+pub(crate) fn english(text: &str) -> &str {
+    exact(Lang::EN, text).unwrap_or(text)
+}
+
 /// Any text shown in the interface, also put together at runtime.
 pub fn tr(text: &str) -> Cow<'_, str> {
     let lang = lang();
