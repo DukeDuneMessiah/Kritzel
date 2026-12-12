@@ -10,6 +10,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **Presenting an infinite canvas frame by frame** (like Prezi): when the canvas has output frames (Share › print
   preview), the presentation shows them one after another in their order. The view glides from frame to frame and
   draws back on the way between distant ones. Arrow keys, space and Page Up/Down or the ‹ › at the bottom step.
+- **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
+  and ink turn light, colors keep their hue and highlighters stay bright.
 
 ### Improved
 

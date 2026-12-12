@@ -64,6 +64,8 @@ pub struct SplitView {
     pub lock_sideways: bool,
     /// Alongside on the left instead of on the right.
     pub on_left: bool,
+    /// Dark reading view: paper, PDF pages and ink with their lightness turned over (`paper::night`).
+    pub dark: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

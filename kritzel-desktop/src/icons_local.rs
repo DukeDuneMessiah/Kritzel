@@ -37,7 +37,7 @@ macro_rules! sv20 {
 
 /// Names of the icons in the OneNote ribbon.
 #[cfg(test)]
-pub const RIBBON: [&str; 72] = [
+pub const RIBBON: [&str; 73] = [
     "r_undo",
     "r_redo",
     "r_hand",
@@ -110,6 +110,7 @@ pub const RIBBON: [&str; 72] = [
     "r_calendar",
     "r_screenclip",
     "r_print",
+    "r_moon",
 ];
 
 pub fn svg(name: &str) -> Option<&'static str> {
@@ -453,6 +454,9 @@ pub fn svg(name: &str) -> Option<&'static str> {
         "r_rotate" => {
             sv20!(r#"<path d="M15.500 6.500A6.800 6.800 0 1 0 16.800 10M16 3v3.800h-3.800"/>"#)
         }
+        "r_moon" => sv20!(
+            r#"<path d="M15.500 12.300A6.500 6.500 0 1 1 7.700 4.500a5 5 0 0 0 7.800 7.800z"/>"#
+        ),
         "r_lock" => sv20!(r#"<path d="M5 9h10v8H5zM7 9V6.500a3 3 0 0 1 6 0V9"/>"#),
         "r_more" => sv20!(r#"<path d="M4.500 10h.01M10 10h.01M15.500 10h.01"/>"#),
         "r_frame" => sv20!(r#"<path d="M3 3h14v14H3z"/>"#),

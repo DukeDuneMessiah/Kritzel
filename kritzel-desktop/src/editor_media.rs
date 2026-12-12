@@ -157,6 +157,11 @@ impl Default for Media {
     }
 }
 impl Media {
+    /// Drops the sharp PDF clips (they are made again for the page in view).
+    pub(super) fn forget_details(&mut self) {
+        self.details.clear();
+    }
+
     pub fn has_dialog(&self) -> bool {
         self.overview
     }
@@ -1056,7 +1061,11 @@ impl Editor {
     ) {
         while let Ok((key, result)) = self.media.rx.try_recv() {
             self.media.pending.remove(&key);
-            let texture = result.ok().map(|r| {
+            let night = self.night;
+            let texture = result.ok().map(|mut r| {
+                if night {
+                    kritzel_core::paper::night_rgba(&mut r.rgba);
+                }
                 ctx.load_texture(
                     &key,
                     egui::ColorImage::from_rgba_unmultiplied([r.width, r.height], &r.rgba),
@@ -1185,8 +1194,11 @@ impl Editor {
             // Waiting for idle: request one frame afterwards (no loop; if the user keeps writing, frames come anyway).
             ctx.request_repaint_after(quiet_left);
         } else if let Some((key, spec, result)) = self.media.detail_ready.take()
-            && let Ok(r) = result
+            && let Ok(mut r) = result
         {
+            if self.night {
+                kritzel_core::paper::night_rgba(&mut r.rgba);
+            }
             let texture = ctx.load_texture(
                 format!("{key}:detail"),
                 egui::ColorImage::from_rgba_unmultiplied([r.width, r.height], &r.rgba),

@@ -118,6 +118,13 @@ impl Editor {
         cx: &CanvasFrame,
     ) {
         self.under_slots = None;
+        if self.night != self.night_drawn {
+            self.night_drawn = self.night;
+            self.textures.retain(|key, _| !key.starts_with("pdf:"));
+            self.media.forget_details();
+            self.strip_cache.clear();
+            self.invalidate_shapes();
+        }
         if cx.endless {
             let view = cx.view;
             let to_screen = move |x, y| view.to_screen(x, y);
@@ -129,9 +136,7 @@ impl Editor {
             if paper.is_positive() {
                 let painter = painter.with_clip_rect(paper);
                 let color = self.endless_config().paper;
-                let fill = color.map_or(Color32::WHITE, |c| {
-                    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
-                });
+                let fill = self.paper_shown(paper_fill(color));
                 painter.rect_filled(paper, CornerRadius::ZERO, fill);
                 self.pdf_background(ui.ctx(), &painter, &self.page_ref().clone(), cx.rect, false);
                 // Endless canvas: markers above the paper, below template and ink.
@@ -165,10 +170,18 @@ impl Editor {
                 Color32::from_black_alpha(if th.dark { 90 } else { 28 }),
             );
             let color = kritzel_core::page_template::paper(page);
-            painter.rect_filled(page_rect, CornerRadius::ZERO, paper_fill(color));
+            painter.rect_filled(
+                page_rect,
+                CornerRadius::ZERO,
+                self.paper_shown(paper_fill(color)),
+            );
             // PDF pages: white background under the transparent PDF image, also on colored paper.
             if page.extra.contains_key("src") && color.is_some() {
-                painter.rect_filled(page_rect, CornerRadius::ZERO, Color32::WHITE);
+                painter.rect_filled(
+                    page_rect,
+                    CornerRadius::ZERO,
+                    self.paper_shown(Color32::WHITE),
+                );
             }
         }
         self.under_slots = Some((painter.add(Shape::Noop), painter.add(Shape::Noop)));
@@ -1393,6 +1406,18 @@ impl Editor {
             ) as f32
                 * zoom;
             painter.circle_stroke(pos, radius, Stroke::new(1.5, th.acc));
+        }
+    }
+}
+
+impl Editor {
+    /// Paper as shown: in the dark reading view with turned-over lightness.
+    pub(super) fn paper_shown(&self, fill: Color32) -> Color32 {
+        if self.night {
+            let [r, g, b] = kritzel_core::paper::night([fill.r(), fill.g(), fill.b()]);
+            Color32::from_rgb(r, g, b)
+        } else {
+            fill
         }
     }
 }

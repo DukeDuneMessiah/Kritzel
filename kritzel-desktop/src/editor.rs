@@ -985,6 +985,10 @@ pub struct Editor {
     /// Notebook or PDF alongside: pinching and Ctrl + wheel do not zoom, the page only moves up and down.
     lock_zoom: bool,
     lock_sideways: bool,
+    /// Dark reading view of the document alongside: paper, PDF pages and ink with turned-over lightness.
+    pub(super) night: bool,
+    /// `night` as the caches were built (a change throws away PDF images and laid-out ink).
+    night_drawn: bool,
     /// Canvas width in the last frame, for [`Self::keep_sideways_framing`].
     sideways_width: Option<f32>,
     /// Writing sheet in a comment: zoom at which the sheet fills its box (100 %), set by the comment window.
@@ -1188,6 +1192,8 @@ impl Editor {
             view_locked: false,
             lock_zoom: false,
             lock_sideways: false,
+            night: false,
+            night_drawn: false,
             sideways_width: None,
             locked_view: None,
             comment_color: kritzel_core::comments::DEFAULT_COLOR as i32,

@@ -742,6 +742,9 @@ impl Split {
                 if toggle(ui, "r_split", "Links statt rechts anzeigen", view.on_left) {
                     view.on_left = !view.on_left;
                 }
+                if toggle(ui, "r_moon", "Dunkel anzeigen", view.dark) {
+                    view.dark = !view.dark;
+                }
             });
     }
 
@@ -942,6 +945,7 @@ impl Split {
             ed.scroll_pages = self.view.scroll.unwrap_or(primary.scroll_pages);
             ed.lock_zoom = self.view.lock_zoom;
             ed.lock_sideways = self.view.lock_sideways;
+            ed.night = self.view.dark;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
             ed.scribble_erase = primary.scribble_erase;
@@ -994,7 +998,9 @@ impl Split {
                     .collect(),
                 near: pen.near,
             };
+            let day = crate::ink::set_night(ed.night);
             ed.canvas_ui(&mut child, right, th, icons, &filtered, eraser, allow);
+            crate::ink::set_night(day);
             // A tape palette chosen in this pane's tape bar is stored by the main editor (`store_preferences`).
             if let Some(index) = ed.pending_tape_palette.take() {
                 primary.choose_tape_palette(index);

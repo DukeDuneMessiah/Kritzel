@@ -424,6 +424,7 @@ fn the_reading_view_swaps_sides_and_locks_zoom_and_sideways_movement() {
             lock_zoom: true,
             lock_sideways: true,
             on_left: true,
+            dark: true,
         },
         ..Default::default()
     };
@@ -436,8 +437,14 @@ fn the_reading_view_swaps_sides_and_locks_zoom_and_sideways_movement() {
         "document on the left: {pane:?} {notebook:?}"
     );
     let ed = split.editor.as_mut().unwrap();
-    assert!(ed.scroll_pages && ed.lock_zoom && ed.lock_sideways);
-    assert!(!main.scroll_pages && !main.lock_zoom, "only the document");
+    assert!(ed.scroll_pages && ed.lock_zoom && ed.lock_sideways && ed.night);
+    assert!(
+        !main.scroll_pages && !main.lock_zoom && !main.night,
+        "only the document"
+    );
+    // The dark ink is switched on only while the document draws.
+    assert_eq!(crate::ink::color(-16777216, "PEN"), Color32::BLACK);
+    assert_eq!(ed.paper_shown(Color32::WHITE), Color32::from_gray(0x1E));
     let before = ed.offset;
     ed.pan_view(vec2(40.0, -30.0));
     assert_eq!(ed.offset - before, vec2(0.0, -30.0));
@@ -507,19 +514,36 @@ fn the_general_view_switch_applies_to_both_halves_again() {
 fn reading_view_snapshots() {
     use crate::qa_render;
     let (w, h) = (1184.0, 640.0);
-    for (name, th, on_left) in [
-        ("leseansicht-rechts", Theme::LIGHT, false),
-        ("leseansicht-links", Theme::DARK, true),
+    for (name, th, on_left, dark) in [
+        ("leseansicht-rechts", Theme::LIGHT, false, false),
+        ("leseansicht-links", Theme::DARK, true, false),
+        ("leseansicht-dunkel", Theme::LIGHT, false, true),
     ] {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         th.apply(&ctx);
         let mut main = editor("Mitschrift");
         main.split.open = true;
-        main.split.editor = Some(Box::new(editor("Skript")));
+        let mut script = editor("Skript");
+        if dark {
+            let wave: Vec<f64> = (0..40)
+                .flat_map(|i| {
+                    let x = 60.0 + f64::from(i) * 12.0;
+                    [x, 220.0 + (f64::from(i) * 0.6).sin() * 14.0, 0.5]
+                })
+                .collect();
+            *script.elements_mut() = vec![
+                serde_json::from_value(serde_json::json!({"t":"x","id":"t","text":"Kapitel 3: Wellen","x":60,"y":80,"size":30,"c":-16777216})).unwrap(),
+                serde_json::from_value(serde_json::json!({"t":"x","id":"u","text":"Notizen in Schwarz werden hell, Farben bleiben.","x":60,"y":140,"size":16,"c":-12566464})).unwrap(),
+                serde_json::from_value(serde_json::json!({"t":"s","id":"w","pen":"BALLPOINT","c":-16765546,"w":3,"p":wave})).unwrap(),
+                serde_json::from_value(serde_json::json!({"t":"s","id":"m","pen":"HIGHLIGHTER","c":-256,"w":18,"p":[60.0,300.0,0.5,360.0,300.0,0.5]})).unwrap(),
+            ];
+        }
+        main.split.editor = Some(Box::new(script));
         main.set_split_view(SplitView {
             on_left,
             lock_zoom: true,
+            dark,
             ..Default::default()
         });
         let mut icons = Icons::default();
