@@ -32,6 +32,8 @@ pub(super) struct CanvasFrame {
     pub page_h: f32,
     pub endless: bool,
     pub allow_start: bool,
+    /// An open comment: a press on the page beside it only pans or draws a clip frame.
+    pub pan_only: bool,
     pub pen_eraser: bool,
     pub tip_time: u64,
 }

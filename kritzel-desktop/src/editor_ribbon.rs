@@ -3557,6 +3557,63 @@ mod tests {
         }
     }
 
+    /// User report 2026-12-12: with a comment open, the ribbon's screen clip still reaches the app (it then lands on
+    /// the sheet, `insert_screen_clip`).
+    #[test]
+    fn the_screen_clip_reaches_the_app_while_a_comment_is_open() {
+        fn find(shapes: &[egui::Shape], label: &str) -> Option<Rect> {
+            shapes.iter().find_map(|shape| match shape {
+                egui::Shape::Vec(list) => find(list, label),
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+        }
+        let (mut ed, ctx) = onenote_editor();
+        crate::i18n::set(crate::i18n::Lang::DE);
+        ed.show_icon_labels = true;
+        ed.ribbon = Ribbon::Insert;
+        ed.add_comment_at_center();
+        assert!(ed.comment.is_some());
+        let mut at = None;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 700.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &Theme::DARK,
+                        &mut Icons::default(),
+                        &PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            at = out.shapes.iter().find_map(|c| {
+                find(
+                    std::slice::from_ref(&c.shape),
+                    short_icon_label(Cmd::ScreenClip),
+                )
+            });
+        }
+        let label = at.expect("screen clip button shown");
+        let act = click(&mut ed, &ctx, 1440.0, label.center() - vec2(0.0, 14.0));
+        assert!(
+            matches!(act, Some(EdAction::ScreenClip)),
+            "{:?}",
+            act.is_some()
+        );
+        assert!(ed.comment.is_some(), "the comment stays open");
+    }
+
     /// Full view: the page starts flush at the top edge and the floating bar covers the top row; leaving restores
     /// the 16 pt margin (user report 2026-11-20: a row of background color at the top).
     #[test]

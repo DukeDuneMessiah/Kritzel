@@ -139,6 +139,7 @@ impl Editor {
         };
         let link_id = draft.input_id.with("link");
         let mut act = Actions::default();
+        let comments = !self.view_locked;
         let area = egui::Area::new(draft.input_id.with("toolbar"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -152,6 +153,7 @@ impl Editor {
                         ui.spacing_mut().item_spacing.x = 1.0;
                         bar(
                             ui, icons, &d, th, lk, &palette, page_scale, link_id, &mut act,
+                            comments,
                         );
                     });
                 });
@@ -222,11 +224,16 @@ fn bar(
     page_scale: f64,
     link_id: egui::Id,
     act: &mut Actions,
+    comments: bool,
 ) {
     let mk = Look::menu(th);
-    let layout = selection_bar::layout(Subject::Text {
+    let mut layout = selection_bar::layout(Subject::Text {
         fixed_width: d.format.width.is_some(),
     });
+    // On a comment's writing sheet: no comment inside the comment.
+    if !comments {
+        super::sel_bar::without_comments(&mut layout);
+    }
     for (index, group) in layout.specific.iter().enumerate() {
         if index > 0 {
             separator(ui, lk);

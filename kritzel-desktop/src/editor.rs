@@ -1971,7 +1971,7 @@ impl Editor {
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
             || self.alignment.is_some()
-            || self.comment.is_some()
+            // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).
             || self.split.editor.as_ref().is_some_and(|right| {
                 right.alignment.is_some()
                     || right.comment.is_some()
@@ -5448,16 +5448,24 @@ impl Editor {
         self.study_toolbar(ui, th, rect, ui.is_enabled() && !self.input_blocked);
         self.tape_bar(ui, rect, ui.is_enabled() && !self.input_blocked);
         let popup_open = self.has_open_popup(ui.ctx());
-        let allow_start = allow_start
+        let free = allow_start
             && self.alignment.is_none()
-            && self.comment.is_none()
             && self.object_context.is_none()
             && self.pointer.menu.is_none()
             && !popup_open;
-        if !allow_start {
+        let allow_start = free && self.comment.is_none();
+        // An open comment (user wish 2026-12-12): the page behind can still be panned, zoomed and scrolled and a clip
+        // frame drawn on it; nothing else starts there. Not while the sheet shows a dialog or menu of its own.
+        let pan_only = free
+            && self
+                .comment
+                .as_ref()
+                .is_some_and(|draft| draft.allows_page_panning());
+        if !allow_start && !pan_only {
             self.pan_from = None;
         }
         if !allow_start
+            && !pan_only
             && (self.drawing()
                 || self.erasing
                 || self.lasso.is_some()
@@ -5547,7 +5555,10 @@ impl Editor {
         if pinch != Some(object_touch::PinchTarget::Selection)
             && !popup_open
             && (multi.is_none()
-                || !palm_blocked && allow_start && ui.is_enabled() && !self.input_blocked)
+                || !palm_blocked
+                    && (allow_start || pan_only)
+                    && ui.is_enabled()
+                    && !self.input_blocked)
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
@@ -5585,6 +5596,7 @@ impl Editor {
             page_h: ph,
             endless,
             allow_start,
+            pan_only,
             pen_eraser,
             tip_time,
         };

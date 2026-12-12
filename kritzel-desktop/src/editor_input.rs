@@ -134,6 +134,15 @@ impl Editor {
             }
             let counted = match s.phase {
                 Phase::Down if self.may_start_at(s.pos, &cx) => self.pen_down(ui, s, x, y, &cx),
+                Phase::Down if self.may_pan_beside_comment(s.pos, &cx) => {
+                    // A clip frame on the page, e.g. to paste it into the comment; otherwise pan.
+                    if !cx.pen_eraser && self.begin_quick_clip(x, y) {
+                        self.tip_begin(cx.tip_time, s);
+                    } else {
+                        self.read_only_down(ui, s, &cx);
+                    }
+                    true
+                }
                 Phase::Down => true,
                 Phase::Move => self.pen_move(ui, s, x, y),
                 Phase::Cancel => {
@@ -174,6 +183,15 @@ impl Editor {
             pressure: pressure as f32,
         };
         self.pen_up(ui, &lift, x as f32, y as f32, cx);
+    }
+
+    /// An open comment: a press on the page beside its sheet (and the sheet's bars) pans the page or draws a clip
+    /// frame (user wish 2026-12-12).
+    fn may_pan_beside_comment(&self, pos: Pos2, cx: &CanvasFrame) -> bool {
+        cx.pan_only
+            && cx.rect.contains(pos)
+            && !self.nav_blocks(cx.rect, pos)
+            && !self.comment.as_ref().is_some_and(|draft| draft.covers(pos))
     }
 
     /// Pen down only in the canvas, not on the selection bar and not on the navigation at the bottom right.

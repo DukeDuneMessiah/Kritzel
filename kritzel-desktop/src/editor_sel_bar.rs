@@ -324,13 +324,26 @@ fn parse_percent(text: &str) -> Option<f64> {
         .then_some(percent)
 }
 
+/// A comment's writing sheet offers no comment of its own (user wish 2026-12-12): "Kommentieren" goes from a bar.
+pub(super) fn without_comments(layout: &mut selection_bar::Layout) {
+    layout.more.retain(|e| e.item != MoreItem::Comment);
+    for group in &mut layout.specific {
+        group.retain(|e| e.item != Item::TextComment);
+    }
+    layout.specific.retain(|group| !group.is_empty());
+}
+
 impl Editor {
     /// Layout of the bar for the current selection.
     pub(super) fn sel_layout(&self) -> selection_bar::Layout {
         let tapes = self.sel_covers().len();
-        selection_bar::layout(Subject::Objects(
+        let mut layout = selection_bar::layout(Subject::Objects(
             Summary::of(self.elements(), &self.sel).with_tapes(tapes),
-        ))
+        ));
+        if self.view_locked {
+            without_comments(&mut layout);
+        }
+        layout
     }
 
     /// Color, width and pen of the first selected ink (stroke or shape), if any.

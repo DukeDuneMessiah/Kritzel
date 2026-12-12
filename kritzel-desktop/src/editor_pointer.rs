@@ -1115,7 +1115,8 @@ impl Editor {
         ];
         // "PDF" only where it can be inserted at a spot (endless notebook), the screen clip only on the desktop.
         let rows = [
-            (A::Comment, "a_addComment", "Kommentar", true),
+            // Not on a comment's writing sheet: no comment inside the comment (user wish 2026-12-12).
+            (A::Comment, "a_addComment", "Kommentar", !self.view_locked),
             (A::Text, "r_text", "Text schreiben", true),
             (
                 A::ScreenClip,

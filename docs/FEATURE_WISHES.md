@@ -729,3 +729,17 @@ Checked on the tablet reports again; four reported problems were still open in v
 - **Header**: "Erledigt" is a small check toggle left of the trash.
 - Fixed: the sheet showed only blank paper while being resized; hover dot and tool preview on the sheet follow the
   settings.
+
+## 2026-12-12: Comment sheet, second round
+
+- **Page behind**: with a comment open, the page can still be panned, scrolled and zoomed (pen, finger, mouse,
+  wheel); nothing is drawn on it. Once the comment's marker has left the window, the comment is saved and closes;
+  switching pages closes it too.
+- **Pen button**: a lasso (or shape, eraser) held on the pen button works on the sheet and returns to the pen.
+- **Clip frame**: works on the sheet and on the page behind; the clip lands on the shared clipboard and can be pasted
+  into the comment.
+- **Sheet menu**: long press or right click on the sheet opens its menu (paste, clip, screen clip, …). It used to stay
+  invisible and block the sheet.
+- **Header**: the "⋯" menu is gone ("Verschieben" is no longer needed); a cross between the trash and "Fertig" closes
+  without the changes of this edit.
+- No comment inside a comment: the sheet's bars and menu offer no "Kommentar"/"Kommentieren".

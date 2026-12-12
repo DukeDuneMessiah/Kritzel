@@ -21,6 +21,14 @@ pub(super) struct CommentDraft {
     view: Option<[f64; 2]>,
     /// Screen rectangle of the sheet window in the last frame: a pinch there zooms the sheet, not the page.
     sheet_rect: Option<Rect>,
+    /// The toolbar's tool and pen last handed to the sheet: handed over again only when they change, so a tool held
+    /// with the pen button stays on the sheet until it is released.
+    seen_tool: Option<(Tool, kritzel_core::pen_presets::Preset)>,
+    /// The clip mode last seen on the page and the sheet: whichever changes it (pen button, ribbon, the sheet's menu)
+    /// sets it for both, so a frame can be drawn on the sheet or on the page behind.
+    seen_clip: super::quick_clip::ClipMode,
+    /// The marker was on screen since opening: once the page is scrolled so that it is gone, the comment closes.
+    marker_seen: bool,
     /// Size of the writing sheet in page points (`comments::sheet_size`), changed with the handle.
     size: [f64; 2],
     /// Number of this opening: the sheet starts next to its marker each time and can then be dragged anywhere.
@@ -75,6 +83,25 @@ impl CommentDraft {
     /// Screen rectangle of the open sheet window (last frame).
     pub(super) fn sheet_rect(&self) -> Option<Rect> {
         self.sheet_rect
+    }
+
+    /// The sheet window or one of its bars lies at this screen point (a press there is not for the page behind).
+    pub(super) fn covers(&self, pos: Pos2) -> bool {
+        self.sheet_rect.is_some_and(|r| r.contains(pos))
+            || self.ink.sel_bar.is_some_and(|r| r.contains(pos))
+            || self
+                .ink
+                .text_edit
+                .as_ref()
+                .and_then(|d| d.toolbar_rect)
+                .is_some_and(|r| r.contains(pos))
+    }
+
+    /// The page behind may be panned: the sheet shows no dialog or menu of its own.
+    pub(super) fn allows_page_panning(&self) -> bool {
+        !self.ink.media.has_dialog()
+            && self.ink.pointer.menu.is_none()
+            && self.ink.size_dialog.is_none()
     }
 
     /// Id of the open comment (tests).
@@ -175,7 +202,6 @@ enum Finish {
     Save,
     Cancel,
     Delete,
-    Move,
 }
 
 impl Editor {
@@ -780,6 +806,9 @@ impl Editor {
             pan: Vec2::ZERO,
             view: None,
             sheet_rect: None,
+            seen_tool: None,
+            seen_clip: super::quick_clip::ClipMode::Off,
+            marker_seen: false,
         });
         self.select_comment_anchor();
     }
@@ -863,7 +892,6 @@ impl Editor {
         if draft.marker.col.unwrap_or(comments::DEFAULT_COLOR) as i32 != color {
             draft.marker.col = Some(color as i64);
         }
-        let id = draft.marker.id.clone();
         let next = comments::finish(
             self.elements(),
             draft.original.as_ref(),
@@ -879,10 +907,6 @@ impl Editor {
                 self.comment_preferences(true, color);
             }
         }
-        if action == Finish::Move && self.elements().iter().any(|e| e.id() == Some(id.as_str())) {
-            self.select_tool(Tool::Lasso);
-            self.sel = vec![id];
-        }
         Ok(())
     }
 
@@ -892,6 +916,7 @@ impl Editor {
     /// the notebook.
     fn sync_comment_tools(&mut self) {
         let tool = self.tool;
+        let clip = self.clip_mode;
         let preset = self.current_preset();
         let eraser = (
             self.eraser_radius,
@@ -968,13 +993,25 @@ impl Editor {
             ink.math.no_implies,
             ink.math.no_brackets,
         ] = math_off;
-        match tool {
-            Tool::Pen(_) if draft.ink.tool != tool || draft.ink.current_preset() != preset => {
-                draft.ink.apply_preset(preset);
+        if draft.seen_tool.as_ref() != Some(&(tool, preset.clone())) {
+            draft.seen_tool = Some((tool, preset.clone()));
+            draft.ink.held_tool = None;
+            draft.ink.held_tool_return = None;
+            match tool {
+                Tool::Pen(_) => draft.ink.apply_preset(preset),
+                other => draft.ink.select_tool(other),
             }
-            Tool::Pen(_) => {}
-            other if draft.ink.tool != other => draft.ink.select_tool(other),
-            _ => {}
+        }
+        // A lasso held with the pen button goes back once its selection is gone.
+        draft.ink.settle_held_tool();
+        // Clip mode both ways (page toolbar or pen button → sheet, the sheet's menu or a finished clip → page).
+        let mut page_clip = None;
+        if clip != draft.seen_clip {
+            draft.ink.clip_mode = clip;
+            draft.seen_clip = clip;
+        } else if draft.ink.clip_mode != clip {
+            draft.seen_clip = draft.ink.clip_mode;
+            page_clip = Some(draft.ink.clip_mode);
         }
         (
             draft.ink.eraser_radius,
@@ -982,6 +1019,12 @@ impl Editor {
             draft.ink.eraser_speed_grow,
             draft.ink.eraser_erases_text,
         ) = eraser;
+        if let Some(mode) = page_clip {
+            self.clip_mode = mode;
+            if let Some(right) = &mut self.split.editor {
+                right.clip_mode = mode;
+            }
+        }
     }
 
     /// Keys and clipboard on the open comment's sheet, as on the page (user wish 2026-12-12: the sheet works like a
@@ -1002,6 +1045,8 @@ impl Editor {
                 }
             }
             ink.clipboard_shortcuts(ctx);
+            // A clip frame drawn on the sheet: onto the shared clipboard.
+            ink.collect_quick_clips(ctx);
             if !ctx.egui_wants_keyboard_input() && ink.text_edit.is_none() {
                 let (delete, redo, undo) = ctx.input_mut(|i| {
                     (
@@ -1133,6 +1178,8 @@ impl Editor {
         let Some(draft) = &mut self.comment else {
             return;
         };
+        // Esc closes what is open on the sheet first (its menu, a dialog, a text box being written), then the comment.
+        let sheet_busy = !draft.allows_page_panning() || draft.ink.text_edit.is_some();
         let id = comment_sheet_id(&self.file.meta.id, draft.opening);
         // Tablet: 48 dp targets.
         let touch = cfg!(target_os = "android");
@@ -1176,6 +1223,8 @@ impl Editor {
         );
         // Next to the marker, on the side with room, inside the canvas.
         let marker = view.to_screen(marker_point[0] as f32, marker_point[1] as f32);
+        // Scrolled away from the comment (user wish 2026-12-12): once its marker has left the window, it closes.
+        let marker_visible = canvas.contains(marker);
         let mut at = pos2(marker.x + 28.0, marker.y - 24.0);
         if at.x + card.x > canvas.right() - 8.0 {
             at.x = marker.x - 28.0 - card.x;
@@ -1378,6 +1427,20 @@ impl Editor {
                                     if done.clicked() {
                                         result = Some(Finish::Save);
                                     }
+                                    // Close without the changes of this edit (user wish 2026-12-12: instead of the
+                                    // "⋯" menu with "Änderungen verwerfen").
+                                    let discard = crate::widgets::icon_button(
+                                        ui,
+                                        th,
+                                        icons,
+                                        "mi_Close",
+                                        false,
+                                        "Änderungen verwerfen",
+                                    );
+                                    probe(|| "discard".into(), discard.rect);
+                                    if discard.clicked() {
+                                        result = Some(Finish::Cancel);
+                                    }
                                     let (r, resp) = ui
                                         .allocate_exact_size(vec2(button, button), Sense::click());
                                     icons.paint(
@@ -1411,28 +1474,6 @@ impl Editor {
                                     if tick.clicked() {
                                         draft.done = !draft.done;
                                     }
-                                    let more = ui
-                                        .add(egui::Button::new("⋯").min_size(vec2(button, button)))
-                                        .on_hover_text(crate::i18n::t("Weitere"));
-                                    egui::Popup::menu(&more).app_menu().show(|ui| {
-                                        if ui
-                                            .add_enabled(
-                                                draft.original.is_some(),
-                                                egui::Button::new(crate::i18n::t("Verschieben")),
-                                            )
-                                            .clicked()
-                                        {
-                                            result = Some(Finish::Move);
-                                            ui.close();
-                                        }
-                                        if ui
-                                            .button(crate::i18n::t("Änderungen verwerfen"))
-                                            .clicked()
-                                        {
-                                            result = Some(Finish::Cancel);
-                                            ui.close();
-                                        }
-                                    });
                                 },
                             );
                         });
@@ -1494,6 +1535,13 @@ impl Editor {
                         }
                         // A lasso selection on the sheet gets its bar as on the page (user wish 2026-12-12).
                         draft.ink.selection_bar_ui(ui, th);
+                        // The sheet's own canvas menu (long press, right click): paste, clip, screen clip, … Not
+                        // drawn, its open state used to block every input on the sheet.
+                        match draft.ink.canvas_menu_ui(ui, th) {
+                            Some(EdAction::Toast(error)) => draft.ink.pending_toast = Some(error),
+                            Some(action) => draft.ink.pending_action = Some(action),
+                            None => {}
+                        }
                         // The sheet's background dialog (header button, ribbon "Hintergrund" / "Papier").
                         if let Some(EdAction::Toast(error)) = draft.ink.media_dialogs(ui, th) {
                             draft.ink.pending_toast = Some(error);
@@ -1581,6 +1629,10 @@ impl Editor {
         if let Some(error) = draft.ink.pending_toast.take() {
             self.pending_toast = Some(error);
         }
+        // App actions from the sheet's menus (screen clip, …) go to the app like the page's.
+        if let Some(action) = draft.ink.pending_action.take() {
+            self.pending_action = Some(action);
+        }
         if let Some((rgb, name)) = rename.take() {
             self.name_comment_color(rgb, &name);
         }
@@ -1588,7 +1640,21 @@ impl Editor {
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && !egui::Popup::is_any_open(&ctx)
         {
-            result = Some(Finish::Save);
+            if sheet_busy {
+                if let Some(draft) = &mut self.comment {
+                    draft.ink.pointer.menu = None;
+                    draft.ink.finish_text();
+                }
+            } else {
+                result = Some(Finish::Save);
+            }
+        }
+        if let Some(draft) = &mut self.comment {
+            if marker_visible {
+                draft.marker_seen = true;
+            } else if draft.marker_seen && result.is_none() {
+                result = Some(Finish::Save);
+            }
         }
         if let Some(action) = result
             && let Err(error) = self.finish_comment(action)
@@ -1603,26 +1669,39 @@ impl Editor {
         held: Option<bool>,
     ) -> Option<Result<(), String>> {
         let draft = self.active_mut().comment.as_mut()?;
-        Some(
-            if matches!(
-                id,
-                "ERASER" | "LAST_TOOL" | "UNDO" | "REDO" | "PRESET_NEXT" | "PRESET_PREV"
-            ) {
-                draft.ink.pen_action(id, held)
-            } else {
-                Ok(())
-            },
-        )
+        let ink = &mut draft.ink;
+        match (id, held) {
+            // Held (pen button down and up): the tool works on the sheet while held (user report 2026-12-12: the
+            // lasso on the pen button did nothing in a comment).
+            ("LASSO" | "SHAPE" | "ERASER", Some(_)) => Some(ink.pen_action(id, held)),
+            ("UNDO" | "REDO", None) => Some(ink.pen_action(id, held)),
+            // Copy, cut and paste on the sheet, with the page's clipboard (`comment_sheet_shortcuts`).
+            ("COPY", None) => {
+                ink.pending_clipboard = Some(super::clipboard::ClipboardAction::Copy);
+                Some(Ok(()))
+            }
+            ("CUT", None) => {
+                ink.pending_clipboard = Some(super::clipboard::ClipboardAction::Cut);
+                Some(Ok(()))
+            }
+            ("PASTE", None) => {
+                ink.pending_clipboard = Some(super::clipboard::ClipboardAction::Paste);
+                Some(Ok(()))
+            }
+            // Switching tools, the clip mode and paging act on the page's toolbar as usual; the sheet takes the
+            // tool over (`sync_comment_tools`).
+            _ => None,
+        }
     }
 
     pub(super) fn release_comment_pen_hold(&mut self) {
         if let Some(draft) = &mut self.comment {
-            draft.ink.shortcut_eraser = false;
+            draft.ink.release_pen_hold();
         }
         if let Some(right) = &mut self.split.editor
             && let Some(draft) = &mut right.comment
         {
-            draft.ink.shortcut_eraser = false;
+            draft.ink.release_pen_hold();
         }
     }
 }
@@ -2912,5 +2991,273 @@ Zwei"
         // Reopened, the sheet has the picture again.
         assert!(ed.open_comment_at(120.0, 140.0));
         assert!(ed.comment.as_ref().unwrap().ink.file.entry(&name).is_some());
+    }
+
+    /// User report 2026-12-12: the lasso held on the pen button works on the sheet and returns to the pen.
+    #[test]
+    fn the_lasso_held_on_the_pen_button_works_on_the_sheet() {
+        let (mut ed, ctx) = open_sheet();
+        ed.pen_action("LASSO", Some(true)).unwrap();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(
+            ed.comment.as_ref().unwrap().ink.tool == Tool::Lasso,
+            "held: lasso on the sheet"
+        );
+        assert!(ed.tool == Tool::Pen("BALLPOINT"), "the page keeps its pen");
+        ed.pen_action("LASSO", Some(false)).unwrap();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.comment.as_ref().unwrap().ink.tool == Tool::Pen("BALLPOINT"));
+        // A tool chosen on the toolbar still reaches the sheet.
+        ed.select_tool(Tool::Text);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.comment.as_ref().unwrap().ink.tool == Tool::Text);
+    }
+
+    /// User wish 2026-12-12: with a comment open the page behind can be panned; once the comment's marker has left
+    /// the window, the comment is saved and closed.
+    #[test]
+    fn the_page_behind_pans_and_the_comment_closes_when_its_marker_is_gone() {
+        let (mut ed, ctx) = open_sheet();
+        ed.comment.as_mut().unwrap().text = "Neu".into();
+        let canvas = ed.canvas_rect.unwrap();
+        let start = canvas.left_bottom() + vec2(30.0, -40.0);
+        assert!(!ed.comment.as_ref().unwrap().covers(start));
+        let drag = |ed: &mut Editor, dy: f32| {
+            frame_with(ed, &ctx, vec![], vec![pen(Phase::Down, start)]);
+            for k in 1..=4 {
+                frame_with(
+                    ed,
+                    &ctx,
+                    vec![],
+                    vec![pen(Phase::Move, start + vec2(0.0, dy * k as f32 / 4.0))],
+                );
+            }
+            frame_with(
+                ed,
+                &ctx,
+                vec![],
+                vec![pen(Phase::Up, start + vec2(0.0, dy))],
+            );
+            frame_with(ed, &ctx, vec![], vec![]);
+        };
+        let before = ed.offset;
+        drag(&mut ed, -40.0);
+        assert!(
+            ed.offset.y < before.y - 20.0,
+            "panned: {:?} -> {:?}",
+            before,
+            ed.offset
+        );
+        assert!(ed.comment.is_some(), "still open while its marker shows");
+        assert!(
+            ed.elements()
+                .iter()
+                .all(|e| !matches!(e, Element::Stroke(_))),
+            "no ink on the page"
+        );
+        drag(&mut ed, -400.0);
+        assert!(
+            ed.comment.is_none(),
+            "closed once the marker left the window"
+        );
+        assert!(
+            matches!(ed.elements(), [Element::Comment(c)] if c.text.as_deref() == Some("Neu")),
+            "and saved"
+        );
+    }
+
+    /// User wish 2026-12-12: the "⋯" menu is gone; the cross beside "Fertig" closes without the changes.
+    #[test]
+    fn the_cross_discards_the_changes_of_this_edit() {
+        let (mut ed, ctx) = open_sheet();
+        ed.comment.as_mut().unwrap().text = "Verworfen".into();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let cross = PROBE.with(|p| p.borrow()["discard"]);
+        click_at(&mut ed, &ctx, cross.center());
+        assert!(ed.comment.is_none());
+        assert!(matches!(ed.elements(), [Element::Comment(c)] if c.text.as_deref() == Some("Alt")));
+    }
+
+    /// User wish 2026-12-12: the clip frame works on the sheet and on the page behind; either clip lands on the
+    /// shared clipboard, ready to paste into the comment.
+    #[test]
+    fn the_clip_frame_works_on_the_sheet_and_on_the_page_behind() {
+        use super::super::quick_clip::ClipMode;
+        let mut ed = editor_with(
+            serde_json::json!([
+                {"t":"c","id":"note","x":40,"y":30,"n":1,"text":"Alt"},
+                {"t":"s","id":"page-ink","c":-16777216,"w":2,"pen":"BALLPOINT","p":[480,470,1,540,490,1]}
+            ]),
+            Tool::Pen("BALLPOINT"),
+        );
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.open_comment_at(40.0, 30.0));
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        // A stroke on the sheet.
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        let a = sheet.left_top() + vec2(60.0, 60.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, a),
+                pen(Phase::Move, a + vec2(30.0, 8.0)),
+                pen(Phase::Up, a + vec2(31.0, 8.0)),
+            ],
+        );
+        let frame_drag = |ed: &mut Editor, from: Pos2, to: Pos2| {
+            frame_with(ed, &ctx, vec![], vec![pen(Phase::Down, from)]);
+            frame_with(
+                ed,
+                &ctx,
+                vec![],
+                vec![pen(Phase::Move, (from + to.to_vec2()) / 2.0)],
+            );
+            frame_with(ed, &ctx, vec![], vec![pen(Phase::Up, to)]);
+            for _ in 0..3 {
+                frame_with(ed, &ctx, vec![], vec![]);
+            }
+        };
+        // On the sheet: the clip mode chosen on the page reaches it.
+        ed.set_clip_mode(ClipMode::Once);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(ed.comment.as_ref().unwrap().ink.clip_mode, ClipMode::Once);
+        frame_drag(&mut ed, a - vec2(20.0, 20.0), a + vec2(60.0, 40.0));
+        assert_eq!(
+            ed.comment.as_ref().unwrap().ink.elements().len(),
+            1,
+            "no ink drawn"
+        );
+        let copied = ed.clipboard.as_ref().expect("clip on the clipboard");
+        assert_eq!(copied.elements.len(), 1);
+        assert_eq!(
+            ed.clip_mode,
+            ClipMode::Off,
+            "once: off again on the page too"
+        );
+        // On the page behind, beside the sheet.
+        ed.set_clip_mode(ClipMode::Once);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let view = ed.view(ed.canvas_rect.unwrap());
+        let (l, t) = (view.to_screen(460.0, 455.0), view.to_screen(560.0, 505.0));
+        let canvas = ed.canvas_rect.unwrap();
+        assert!(
+            canvas.contains(l) && canvas.contains(t),
+            "{canvas:?} {l:?} {t:?}"
+        );
+        let draft = ed.comment.as_ref().unwrap();
+        assert!(
+            !draft.covers(l) && !draft.covers(t),
+            "{:?}",
+            draft.sheet_rect()
+        );
+        frame_drag(&mut ed, l, t);
+        // The page's clips are collected in `editor_ui` (not run by these test frames).
+        ed.collect_quick_clips(&ctx);
+        assert!(ed.comment.is_some(), "the comment stays open");
+        let copied = ed.clipboard.as_ref().unwrap();
+        assert!(
+            matches!(copied.elements.as_slice(), [Element::Stroke(s)] if s.id == "page-ink"),
+            "{:?}",
+            copied.elements
+        );
+        // Pasted into the comment (Ctrl+V with the pointer over the sheet).
+        let over = sheet.center();
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(over)], vec![]);
+        ed.comment.as_mut().unwrap().ink.pending_clipboard =
+            Some(super::super::clipboard::ClipboardAction::Paste);
+        for _ in 0..4 {
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+        }
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::Paste(String::new())],
+            vec![],
+        );
+        for _ in 0..3 {
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+        }
+        assert_eq!(
+            ed.comment.as_ref().unwrap().ink.elements().len(),
+            2,
+            "pasted on the sheet"
+        );
+    }
+
+    /// User wish 2026-12-12: no comment inside a comment; the sheet's own menu (right click) shows.
+    #[test]
+    fn the_sheet_offers_no_comment_and_its_menu_opens() {
+        let (mut ed, ctx) = open_sheet();
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        let a = sheet.left_top() + vec2(60.0, 60.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, a),
+                pen(Phase::Move, a + vec2(30.0, 8.0)),
+                pen(Phase::Up, a + vec2(31.0, 8.0)),
+            ],
+        );
+        {
+            let ink = &mut ed.comment.as_mut().unwrap().ink;
+            ink.sel = vec![ink.elements()[0].id().unwrap().to_owned()];
+            let layout = ink.sel_layout();
+            assert!(
+                layout
+                    .more
+                    .iter()
+                    .all(|e| e.item != kritzel_core::selection_bar::MoreItem::Comment)
+            );
+        }
+        assert!(ed.sel.is_empty(), "the page is untouched");
+        // Right click on the sheet: its canvas menu opens (it used to stay invisible and block the sheet).
+        let at = sheet.center() + vec2(0.0, 40.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(at)], vec![]);
+        frame_with(&mut ed, &ctx, vec![button(true)], vec![]);
+        frame_with(&mut ed, &ctx, vec![button(false)], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(
+            ed.comment.as_ref().unwrap().ink.pointer.menu.is_some(),
+            "menu state on the sheet"
+        );
+        fn has_text(shapes: &[egui::Shape], text: &str) -> bool {
+            shapes.iter().any(|shape| match shape {
+                egui::Shape::Vec(list) => has_text(list, text),
+                egui::Shape::Text(t) => t.galley.text() == text,
+                _ => false,
+            })
+        }
+        let out = frame_with(&mut ed, &ctx, vec![], vec![]);
+        let paste = crate::i18n::tx("Text schreiben");
+        let shown = out
+            .shapes
+            .iter()
+            .any(|c| has_text(std::slice::from_ref(&c.shape), &paste));
+        assert!(shown, "and shown");
+        // Esc closes the menu, not the comment.
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![super::super::test_util::key(
+                egui::Key::Escape,
+                Default::default(),
+            )],
+            vec![],
+        );
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.comment.is_some());
     }
 }
