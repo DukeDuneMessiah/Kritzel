@@ -823,6 +823,11 @@ impl Editor {
         };
         let modern = self.row_modern;
         let row_theme = self.row_theme(th);
+        // Switches stay blue when on, also in the modern look (user report 2026-12-12: grey read as "off").
+        let switch_theme = Theme {
+            acc: th.acc,
+            ..row_theme
+        };
         let th = &row_theme;
         let glass = if th.dark {
             Color32::from_rgba_unmultiplied(0x1E, 0x1F, 0x24, 235)
@@ -846,10 +851,10 @@ impl Editor {
                     RowMenu::PaletteColor => self.palette_color_menu(ui, th, row),
                     RowMenu::PaletteChoice => self.palette_choice_menu(ui, th, row),
                     RowMenu::EraserMode => self.eraser_mode_menu(ui, th, icons),
-                    RowMenu::EraserAdvanced => self.eraser_advanced_menu(ui, th, icons),
+                    RowMenu::EraserAdvanced => self.eraser_advanced_menu(ui, &switch_theme, icons),
                     RowMenu::ShapeStyle => self.shape_style_menu(ui, th),
                     RowMenu::LassoShape => self.lasso_shape_menu(ui, th, icons),
-                    RowMenu::LassoFilter => self.lasso_filter_menu(ui, th, icons),
+                    RowMenu::LassoFilter => self.lasso_filter_menu(ui, &switch_theme, icons),
                     RowMenu::LassoHow => self.lasso_how_menu(ui, th, icons),
                     RowMenu::TextFont => self.text_font_menu(ui, th, icons),
                     RowMenu::TextDefaults => self.text_defaults_menu(ui, th, icons),
