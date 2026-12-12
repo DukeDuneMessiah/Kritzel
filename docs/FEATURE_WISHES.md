@@ -535,7 +535,12 @@ choosing the Draw ribbon tools in the settings ("Draw ribbon tools" chips). Done
 entry with its icon and a switch for on/off, in the interface language (a missing "✓" glyph and an untranslated
 prefix had mixed languages and boxes).
 
-Plan: long press or drag a row out of the menu; while dragging, the bar shows the drop position between its groups;
+**Done 2026-12-13:** a Draw tool row in "Weitere Befehle" can be dragged onto the bar (it is pinned, the bar is
+outlined while it would take it); a pinned tool button dragged off the bar goes back into the menu. A ghost under the
+pointer names the tool and what releasing does. Both write `ribbonDrawTools` like the chips in the settings. The
+tools keep their fixed places in the bar (no own order yet). `editor_ribbon.rs` (`tool_drag_step`).
+
+Plan (first draft): long press or drag a row out of the menu; while dragging, the bar shows the drop position between its groups;
 dropping sets the bit in `ribbonDrawTools` and the order; dragging a bar button into the menu (or off the bar) unpins
 it. Touch: long press starts the drag (48 dp targets). Keep it cheap: no work per frame unless a drag is running.
 

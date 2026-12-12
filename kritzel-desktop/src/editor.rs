@@ -396,6 +396,8 @@ pub enum EdAction {
     SplitView(kritzel_core::settings::SplitView),
     /// Setting "Nur der Stift zeichnet" (only the pen draws) from the ribbon.
     StylusOnly(bool),
+    /// Tools pinned in the Draw ribbon (`ribbonDrawTools`), changed by dragging between the bar and its menu.
+    RibbonDrawTools(u16),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
     ShapeRecognition(bool),
     /// Setting "Kritzeln zum Radieren" (scribble to erase) from the modes or the ribbon.

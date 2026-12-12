@@ -16,6 +16,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   changed. Settings › Storage and backup can sync now or clone a repository as a new subject. Signing in is left to
   Git (credential helper or SSH key). "Earlier versions …" in a notebook's menu brings an older version from the
   history beside it as a copy that you can keep or drop.
+- **Drag tools into the Draw ribbon:** drag a tool from "⋯" (More commands) onto the bar to keep it there, or drag
+  a tool off the bar to put it back into the menu.
 - **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
   and ink turn light, colors keep their hue and highlighters stay bright.
 

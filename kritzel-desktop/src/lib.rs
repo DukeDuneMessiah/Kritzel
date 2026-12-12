@@ -2470,6 +2470,13 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::RibbonDrawTools(tools)) => {
+                    self.cfg.settings.ribbon_draw_tools = tools;
+                    ed.ribbon_draw_tools = tools;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
                 Some(EdAction::StylusOnly(on)) => {
                     self.cfg.settings.stylus_only = on;
                     ed.stylus_only = on;

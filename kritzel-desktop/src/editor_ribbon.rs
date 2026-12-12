@@ -375,6 +375,16 @@ pub(super) struct RibbonState {
     props_seq: u64,
     /// Dragged pen (index in the set).
     drag: Option<usize>,
+    /// A Draw tool dragged between "Weitere Befehle" and the bar: the tool and whether it goes into the bar
+    /// (`true`, from the menu) or out of it (`false`, from the bar).
+    tool_drag: Option<(Cmd, bool)>,
+    /// Where the bar lay in the last frame (drop target).
+    bar: Option<Rect>,
+}
+
+/// Bit of a Draw tool in `ribbonDrawTools`; `None` for other commands.
+fn draw_tool_bit(cmd: Cmd) -> Option<u16> {
+    draw_tools().find(|(_, c)| *c == cmd).map(|(bit, _)| bit)
 }
 
 impl RibbonState {
@@ -1430,6 +1440,13 @@ impl Editor {
         };
         let rect = Rect::from_min_size(pos2(x, cy - h / 2.0), vec2(w, h));
         let resp = self.cmd_button(ui, rect, cmd, labeled, th, icons);
+        // A pinned Draw tool can be dragged out of the bar (back into "Weitere Befehle").
+        if self.ribbon == Ribbon::Draw && draw_tool_bit(cmd).is_some() {
+            let drag = ui.interact(rect, resp.id.with("tool_drag"), Sense::drag());
+            if drag.drag_started() {
+                self.ribbon_state.tool_drag = Some((cmd, false));
+            }
+        }
         let mut act = None;
         match cmd {
             Cmd::Shapes => {
@@ -3247,7 +3264,95 @@ impl Editor {
                 }
             });
         }
+        self.ribbon_state.bar = Some(mid);
+        if let Some(a) = self.tool_drag_step(ui, mid, th, icons) {
+            act = Some(a);
+        }
         act
+    }
+
+    /// A Draw tool on its way between "Weitere Befehle" and the bar: a ghost under the pointer, the bar outlined when
+    /// it would take the tool, and on release the new set of pinned tools. Nothing runs without a drag.
+    fn tool_drag_step(
+        &mut self,
+        ui: &Ui,
+        bar: Rect,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<EdAction> {
+        let (cmd, pin) = self.ribbon_state.tool_drag?;
+        let bit = draw_tool_bit(cmd)?;
+        let pointer = ui.ctx().pointer_latest_pos();
+        let over_bar = pointer.is_some_and(|p| bar.contains(p));
+        let drops = if pin { over_bar } else { !over_bar };
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.ribbon_state.tool_drag = None;
+            if !drops {
+                return None;
+            }
+            let tools = if pin {
+                self.ribbon_draw_tools | bit
+            } else {
+                self.ribbon_draw_tools & !bit
+            };
+            self.ribbon_draw_tools = tools;
+            egui::Popup::close_all(ui.ctx());
+            return Some(EdAction::RibbonDrawTools(tools));
+        }
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("ribbon_tool_drag"),
+        ));
+        if pin && over_bar {
+            painter.rect_stroke(
+                bar.shrink(2.0),
+                CornerRadius::same(8),
+                Stroke::new(2.0, th.acc),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let p = pointer?;
+        let info = cmd.info();
+        let hint = match (pin, drops) {
+            (true, true) => "Loslassen: in die Leiste",
+            (true, false) => "In die Leiste ziehen",
+            (false, true) => "Loslassen: aus der Leiste nehmen",
+            (false, false) => "Aus der Leiste ziehen",
+        };
+        let label = painter.layout_no_wrap(
+            crate::i18n::tx(info.label).to_string(),
+            font(13.0, W::Semi),
+            th.ink,
+        );
+        let note = painter.layout_no_wrap(
+            crate::i18n::tx(hint).to_string(),
+            font(11.5, W::Medium),
+            if drops { th.acc } else { th.muted },
+        );
+        let w = 10.0 + 20.0 + 8.0 + label.size().x.max(note.size().x) + 12.0;
+        let r = Rect::from_min_size(p + vec2(14.0, 10.0), vec2(w, 46.0));
+        painter.rect_filled(
+            r.translate(vec2(0.0, 3.0)),
+            CornerRadius::same(10),
+            Color32::from_black_alpha(40),
+        );
+        painter.rect_filled(r, CornerRadius::same(10), th.surface);
+        painter.rect_stroke(
+            r,
+            CornerRadius::same(10),
+            Stroke::new(1.0, if drops { th.acc } else { th.line2 }),
+            egui::StrokeKind::Inside,
+        );
+        icons.paint(
+            &painter,
+            pos2(r.left() + 20.0, r.center().y),
+            20.0,
+            info.icon,
+            th.ink,
+        );
+        painter.galley(pos2(r.left() + 38.0, r.top() + 6.0), label, th.ink);
+        painter.galley(pos2(r.left() + 38.0, r.top() + 26.0), note, th.muted);
+        None
     }
 
     fn overflow_entry(&mut self, ui: &mut Ui, item: Item, th: &Theme) -> Option<EdAction> {
@@ -3337,6 +3442,13 @@ impl Editor {
                     }
                 };
                 self.text_icons = icons;
+                // A Draw tool in this menu can be dragged into the bar (`tool_drag_step`).
+                if self.ribbon == Ribbon::Draw && draw_tool_bit(cmd).is_some() {
+                    let drag = ui.interact(resp.rect, resp.id.with("tool_drag"), Sense::drag());
+                    if drag.drag_started() {
+                        self.ribbon_state.tool_drag = Some((cmd, true));
+                    }
+                }
                 if enabled && resp.clicked() {
                     act = self.run_cmd(cmd, ui.ctx());
                     // A switch stays in its menu so several can be set in a row; a command closes it.
@@ -3490,6 +3602,113 @@ mod tests {
 
     /// Every command with "labels under icons" keeps its label inside its own button, next to the neighbours and inside
     /// the window (GitHub issue 2: "some of the ribbon captions are overlapping").
+    /// User wish 2026-12-12: a tool dragged from "Weitere Befehle" into the bar is pinned there, a tool dragged out
+    /// of the bar goes back into the menu; both end up in the setting `ribbonDrawTools`.
+    #[test]
+    fn draw_tools_are_pinned_and_unpinned_by_dragging() {
+        let (mut ed, ctx) = onenote_editor();
+        ed.ribbon = Ribbon::Draw;
+        let start = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
+        ed.ribbon_draw_tools = start;
+        frame(&mut ed, &ctx, 1400.0, vec![]);
+        let bar = ed.ribbon_state.bar.expect("ribbon drawn");
+        let drop = |ed: &mut Editor, cmd: Cmd, pin: bool, at: Pos2| {
+            ed.ribbon_state.tool_drag = Some((cmd, pin));
+            let press = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            };
+            frame(ed, &ctx, 1400.0, vec![egui::Event::PointerMoved(at), press]);
+            assert!(
+                ed.ribbon_state.tool_drag.is_some(),
+                "still dragging while held"
+            );
+            let release = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            };
+            frame(ed, &ctx, 1400.0, vec![release])
+        };
+        let laser = draw_tool_bit(Cmd::Laser).unwrap();
+        let act = drop(&mut ed, Cmd::Laser, true, bar.center());
+        assert!(matches!(act, Some(EdAction::RibbonDrawTools(t)) if t == start | laser));
+        // Dropped beside the bar: nothing changes.
+        let act = drop(
+            &mut ed,
+            Cmd::Grid,
+            true,
+            pos2(bar.center().x, bar.bottom() + 200.0),
+        );
+        assert!(act.is_none());
+        // A pinned tool dragged out of the bar.
+        let ruler = draw_tool_bit(Cmd::Ruler).unwrap();
+        let act = drop(
+            &mut ed,
+            Cmd::Ruler,
+            false,
+            pos2(bar.center().x, bar.bottom() + 200.0),
+        );
+        assert!(matches!(act, Some(EdAction::RibbonDrawTools(t)) if t == (start | laser) & !ruler));
+        assert!(ed.ribbon_state.tool_drag.is_none());
+    }
+
+    /// Picture of a tool being dragged from the menu into the bar: `cargo test -p kritzel-desktop --lib
+    /// ribbon_tool_drag_snapshot -- --ignored`, `target/onenote-qa/ribbon-werkzeug-ziehen.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn ribbon_tool_drag_snapshot() {
+        use crate::qa_render;
+        let (mut ed, ctx) = onenote_editor();
+        ed.ribbon = Ribbon::Draw;
+        ed.ribbon_draw_tools = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
+        let th = Theme::LIGHT;
+        th.apply(&ctx);
+        let mut icons = Icons::default();
+        let mut output = None;
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            let mut input = qa_render::input(1024.0, 320.0, frame);
+            if let Some(bar) = ed.ribbon_state.bar {
+                let at = pos2(bar.center().x + 80.0, bar.center().y);
+                ed.ribbon_state.tool_drag = Some((Cmd::Grid, true));
+                input.events.push(egui::Event::PointerMoved(at));
+                if frame == 2 {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            output = Some(ctx.run_ui(input, |ui| {
+                ed.editor_ui(
+                    ui,
+                    &th,
+                    &mut icons,
+                    &PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            1024.0,
+            320.0,
+            "ribbon-werkzeug-ziehen",
+        );
+    }
+
     #[test]
     fn icon_labels_do_not_overlap_in_any_section_or_width() {
         fn labels(shapes: &[egui::Shape], out: &mut Vec<(String, Rect)>) {
