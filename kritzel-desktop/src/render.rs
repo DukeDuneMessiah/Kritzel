@@ -1653,6 +1653,30 @@ fn math_glyph(
 ) -> Shape {
     const SAUM: f32 = 0.8;
     let at = |p: [f64; 2]| to_screen(p[0] as f32, p[1] as f32);
+    if !glyph.contours.is_empty() {
+        let contours = glyph
+            .contours
+            .iter()
+            .map(|contour| {
+                contour
+                    .iter()
+                    .map(|&p| {
+                        let p = at(p);
+                        [p.x, p.y]
+                    })
+                    .collect()
+            })
+            .collect();
+        let mesh = kritzel_core::math_shapes::operator_mesh(contours, SAUM);
+        return Shape::mesh(ink::core_mesh(
+            kritzel_core::ink_geometry::Geometry {
+                positions: mesh.positions,
+                coverage: mesh.opacities,
+                indices: mesh.indices,
+            },
+            color,
+        ));
+    }
     let mut mesh = egui::Mesh::default();
     for (left, right) in &glyph.strips {
         let n = left.len().min(right.len());

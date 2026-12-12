@@ -184,7 +184,7 @@ fn sized_arrow_paths(
 }
 
 /// Math shapes in the shapes menu, see [`crate::math_shapes`] (frame from three points, typeset rendering).
-pub const MATH_KINDS: [(&str, &str); 9] = crate::math_shapes::MENU;
+pub const MATH_KINDS: [(&str, &str); 12] = crate::math_shapes::MENU;
 
 /// Quick note-taking symbols in the shapes menu (check, cross, bullet, important, question, arrow bullet).
 pub const SYMBOL_KINDS: [(&str, &str); 6] = crate::math_shapes::SYMBOLS;
@@ -472,7 +472,12 @@ fn shape_points_at_scale(k: &str, c: &[f64], width: f64, scale: f64) -> Vec<f64>
         // Center lines and fill corners: frame and tapping cover the whole typeset symbol.
         k if is_math_shape(k) => crate::math_shapes::glyph(k, c, width)
             .map(|g| {
-                let fill = g.polygons();
+                let fill = if g.contours.is_empty() {
+                    g.polygons()
+                } else {
+                    // Closed outlines cover the bounds without triangulating for hit testing.
+                    g.contours
+                };
                 g.lines
                     .into_iter()
                     .chain(fill)

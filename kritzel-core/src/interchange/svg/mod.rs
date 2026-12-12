@@ -318,6 +318,39 @@ fn shape(out: &mut String, s: &Shape) {
     let width = (s.w * f64::from(width_factor(&s.pen, 0.5))).max(0.2);
     // Math symbols as typeset: filled areas.
     if s.pen != "HIGHLIGHTER" {
+        if let Some(path) = crate::math_shapes::operator_outline(&s.k, &s.p) {
+            use crate::math_shapes::OperatorPath;
+            let mut d = String::new();
+            for command in path {
+                match command {
+                    OperatorPath::Move([x, y]) => {
+                        let _ = write!(d, "M{} {}", num(x), num(y));
+                    }
+                    OperatorPath::Line([x, y]) => {
+                        let _ = write!(d, "L{} {}", num(x), num(y));
+                    }
+                    OperatorPath::Cubic([ax, ay], [bx, by], [x, y]) => {
+                        let _ = write!(
+                            d,
+                            "C{} {} {} {} {} {}",
+                            num(ax),
+                            num(ay),
+                            num(bx),
+                            num(by),
+                            num(x),
+                            num(y)
+                        );
+                    }
+                    OperatorPath::Close => d.push('Z'),
+                }
+            }
+            let _ = writeln!(
+                out,
+                r#"<path d="{d}" fill="{color}"{}/>"#,
+                opacity_attr("fill-opacity", alpha)
+            );
+            return;
+        }
         if let Some(polygons) = crate::geom::math_fill(&s.k, &s.p, s.w) {
             for poly in polygons.iter().filter(|p| p.len() >= 3) {
                 let _ = writeln!(

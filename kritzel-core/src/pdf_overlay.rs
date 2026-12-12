@@ -1811,6 +1811,40 @@ fn shape(o: &mut Overlay, s: &Shape) {
     if s.pen == "HIGHLIGHTER" {
         alpha *= crate::marker::ALPHA as f64;
     }
+    let operator = (s.pen != "HIGHLIGHTER")
+        .then(|| crate::math_shapes::operator_outline(&s.k, &s.p))
+        .flatten();
+    if let Some(path) = operator {
+        use crate::math_shapes::OperatorPath;
+        o.content.push_str("q\n");
+        set_alpha(o, alpha);
+        color_op(o, rgb, "rg");
+        for command in path {
+            match command {
+                OperatorPath::Move([x, y]) => {
+                    let _ = writeln!(o.content, "{} {} m", fmt(x), fmt(y));
+                }
+                OperatorPath::Line([x, y]) => {
+                    let _ = writeln!(o.content, "{} {} l", fmt(x), fmt(y));
+                }
+                OperatorPath::Cubic([ax, ay], [bx, by], [x, y]) => {
+                    let _ = writeln!(
+                        o.content,
+                        "{} {} {} {} {} {} c",
+                        fmt(ax),
+                        fmt(ay),
+                        fmt(bx),
+                        fmt(by),
+                        fmt(x),
+                        fmt(y)
+                    );
+                }
+                OperatorPath::Close => o.content.push_str("h\n"),
+            }
+        }
+        o.content.push_str("f\nQ\n");
+        return;
+    }
     let width = (s.w * width_factor(&s.pen, 0.5) as f64).max(0.2);
     let paths = crate::geom::paths_of(s).unwrap_or_else(|| {
         vec![crate::geom::shape_outline_at_scale(s, 8.0)

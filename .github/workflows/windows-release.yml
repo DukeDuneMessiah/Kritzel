@@ -29,6 +29,8 @@ jobs:
           $resource = Join-Path $env:RUNNER_TEMP 'kritzel-icon.res'
           Push-Location kritzel-desktop/windows
           try {
+            magick -background none ../assets/icon.svg -define icon:auto-resize=256,128,96,64,48,40,32,24,20,16 kritzel.ico
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & $rc.FullName /nologo /fo $resource kritzel.rc
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }

@@ -454,7 +454,7 @@ fn flatten(coverage: &Mesh, feather: f32) -> Option<Mesh> {
 
 /// Soft edge: every outer edge (used by only one triangle) gets a strip outward,
 /// fully opaque inside, transparent outside.
-fn add_feather(mesh: &mut Mesh, feather: f32) {
+pub(crate) fn add_feather(mesh: &mut Mesh, feather: f32) {
     use std::collections::HashMap;
     let mut edges: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
     let triangles: Vec<[u32; 3]> = mesh.indices.as_chunks::<3>().0.to_vec();
