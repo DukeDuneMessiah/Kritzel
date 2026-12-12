@@ -738,6 +738,9 @@ const DEVICE_KEYS: &[&str] = &[
     "tabGroups",
     "pinnedTabs",
     "presentMode",
+    // The own or the system title bar is chosen against trouble with one desktop (Wayland, Windows): it belongs to
+    // this machine, not to the person (review 2026-12-12).
+    "systemFrame",
     "odClientId",
     "odAccount",
     "odLastSync",
