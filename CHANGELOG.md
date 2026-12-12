@@ -9,6 +9,7 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 
 - Calmer header in the Ribbon view: the open notebook is a pill lightly tinted in its color, the chosen section a
   light pill; the line in the notebook color stays. The tab menu can sort the tabs by name or date.
+- The open tab no longer shows ⋮: right-click it (or tap it again, or hold it on the tablet) for its menu.
 
 ## v0.5.0
 

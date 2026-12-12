@@ -1067,15 +1067,9 @@ impl App {
         let active = tabs.iter().position(|t| Some(&t.path) == current.as_ref());
         let measured: Vec<(String, f32)> = tabs
             .iter()
-            .enumerate()
-            .map(|(i, t)| {
+            .map(|t| {
                 let (text, w) = truncate(ui, &t.title, TAB_TEXT_MAX, 12.5);
-                let menu = if active == Some(i) {
-                    HEAD_HEIGHT - 4.0
-                } else {
-                    0.0
-                };
-                (text, 10.0 + 8.0 + 7.0 + w + 12.0 + 3.0 + menu)
+                (text, 10.0 + 8.0 + 7.0 + w + 12.0 + 3.0)
             })
             .collect();
         let back_w = if self.tab_group.is_empty() {
@@ -1146,11 +1140,7 @@ impl App {
                 UTIL_W + 3.0
             };
             let width = w.min((right - x - reserved).max(0.0));
-            let min_width = if active == Some(i) {
-                HEAD_HEIGHT + 4.0
-            } else {
-                30.0
-            };
+            let min_width = 30.0;
             if width < min_width {
                 break;
             }
@@ -1166,7 +1156,15 @@ impl App {
                     ui.scope_id().with(("head_tab", &tab.path)),
                     egui::Sense::click_and_drag(),
                 )
-                .on_hover_text(&tab.title);
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    tab.title,
+                    crate::i18n::t(if cfg!(target_os = "android") {
+                        "Lange drücken: Heft verwalten"
+                    } else {
+                        "Rechtsklick: Heft verwalten"
+                    })
+                ));
             if resp.drag_started() {
                 self.tab_drag = Some(tab.id.clone());
                 self.tab_edit = None;
@@ -1206,7 +1204,7 @@ impl App {
             } else {
                 p.circle_filled(pos2(r.left() + 14.0, cy), 4.0, color);
             }
-            let text_right = r.right() - if on { HEAD_HEIGHT } else { 3.0 };
+            let text_right = r.right() - 3.0;
             let title_rect = r.with_max_x(text_right.max(r.left()));
             p.with_clip_rect(p.clip_rect().intersect(title_rect)).text(
                 pos2(r.left() + 25.0, cy),
@@ -1218,18 +1216,9 @@ impl App {
             if resp.clicked() && !on {
                 act = Some(HeadAction::Open(tab.path.clone()));
             }
-            let manage = on && r.width() >= HEAD_HEIGHT && {
-                let button = Rect::from_center_size(
-                    pos2(r.right() - HEAD_HEIGHT / 2.0, cy),
-                    vec2(HEAD_HEIGHT, bar.height()),
-                );
-                let more = ui
-                    .interact(button, resp.id.with("more"), egui::Sense::click())
-                    .on_hover_text(crate::i18n::t("Heft verwalten"));
-                self.icons.paint(p, button.center(), 16.0, "m_more", fg);
-                more.clicked()
-            };
-            let opens = manage || resp.secondary_clicked() || resp.long_touched();
+            // No ⋮ on the open tab (user request 2026-12-12): its menu opens with a right-click, a click on the open
+            // tab itself, or a long touch on the tablet. Not on mere hover: a gliding pen would open it by accident.
+            let opens = (on && resp.clicked()) || resp.secondary_clicked() || resp.long_touched();
             if opens {
                 self.tab_edit = Some(TabEdit {
                     path: tab.path.clone(),

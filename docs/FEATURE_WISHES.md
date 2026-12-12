@@ -799,3 +799,6 @@ written back). Cards are limited to 512 KB.
   `tab_text`, `PILL_R`); a test keeps the text on every tint at 4.5:1 or better.
 - **Sorting the ribbon tabs:** besides dragging, the tab menu offers "Tabs sortieren" (by name, last changed,
   last created); it writes the own order once (`library::sort_tabs`), pinned tabs stay first.
+- **No ⋮ on the open Ribbon tab** (2026-12-12): its menu opens with a right-click, a click on the open tab itself or a
+  long touch (tablet); the tooltip says so. Not on hover, so a gliding pen cannot open it. The tab is narrower, so
+  more tabs fit.
