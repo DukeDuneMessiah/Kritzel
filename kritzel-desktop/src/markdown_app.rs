@@ -191,7 +191,7 @@ impl App {
         self.note = Some(note);
         match act {
             None | Some(Act::Store) => {}
-            Some(Act::Back) => self.close_editor(),
+            Some(Act::Back) => self.leave_document(),
             Some(Act::Settings) => self.settings_open = true,
             Some(Act::Rename(title)) => self.rename_notebook(&path, &title),
             Some(Act::Link(target)) => self.open_note_link(ui.ctx(), &path, &target),

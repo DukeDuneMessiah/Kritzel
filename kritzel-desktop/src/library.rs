@@ -4426,10 +4426,6 @@ pub fn pill(
 }
 
 impl Library {
-    /// Sort button at the right end of the filter chips: current order with an arrow for the direction; opens the
-    /// menu with the four orders (choosing the current one again flips the direction) and both directions. Only the
-    /// arrow when the chips leave no room for the label. Returns the newly chosen order.
-    #[allow(clippy::too_many_arguments)]
     /// Round button with the current way of showing the notebooks; its menu switches between cards and list and
     /// sets the card size.
     #[allow(clippy::too_many_arguments)]
@@ -4503,6 +4499,10 @@ impl Library {
         Some(Action::View(as_list, size))
     }
 
+    /// Sort button at the right end of the filter chips: current order with an arrow for the direction; opens the
+    /// menu with the four orders (choosing the current one again flips the direction) and both directions. Only the
+    /// arrow when the chips leave no room for the label. Returns the newly chosen order.
+    #[allow(clippy::too_many_arguments)]
     fn sort_button(
         &mut self,
         ui: &mut Ui,

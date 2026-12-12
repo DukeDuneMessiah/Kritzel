@@ -410,6 +410,11 @@ impl Note {
         self.revision != self.saved
     }
 
+    /// Was the note changed since it was opened (saved or not)? Reading and scrolling are no change.
+    pub(super) fn changed_since_open(&self) -> bool {
+        self.edited.is_some()
+    }
+
     fn text_id(&self) -> egui::Id {
         egui::Id::unique(("markdown_text", self.serial))
     }

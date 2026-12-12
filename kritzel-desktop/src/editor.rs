@@ -601,6 +601,9 @@ pub struct Editor {
     pub pdf_direct: Option<PathBuf>,
     page: usize,
     pub dirty: bool,
+    /// Changes were saved since the notebook was opened (`dirty` alone resets with every save). Only looking at it
+    /// (scrolling, flipping pages) is no change: see [`Self::changed_since_open`].
+    saved_changes: bool,
     /// If a save is running in the background ([`Self::save_in_background`]), its result arrives here.
     background_save: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     tool: Tool,
@@ -1135,6 +1138,7 @@ impl Editor {
             path,
             page: 0,
             dirty: false,
+            saved_changes: false,
             tip_gestures: Default::default(),
             pending_dot: None,
             pending_text: None,
@@ -1646,6 +1650,11 @@ impl Editor {
 
     /// Saves if there are changes. Errors are returned as text.
     /// A running background save is awaited first, so that an older state never lands last.
+    /// Was anything changed since the notebook was opened, saved or not? Scrolling and flipping pages are no change.
+    pub fn changed_since_open(&self) -> bool {
+        self.dirty || self.saved_changes
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
         // An error there sets `dirty` again; the save here then rewrites the whole state.
         let _ = self.wait_for_background_save();
@@ -1676,6 +1685,7 @@ impl Editor {
         if !page_only {
             self.remember_last_page();
             self.file.meta.modified = now_ms();
+            self.saved_changes = true;
         }
         crate::host::save_notebook(&self.file, &path)
             .map_err(|e| format!("Speichern fehlgeschlagen: {e}"))?;
@@ -1715,6 +1725,7 @@ impl Editor {
         let file = self.file.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.background_save = Some(rx);
+        self.saved_changes = true;
         self.dirty = false;
         crate::host::spawn_job(move || {
             let result = match &target {

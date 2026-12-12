@@ -15,6 +15,98 @@ pub(super) struct TabEdit {
     name: String,
     group: String,
 }
+
+impl TabEdit {
+    /// The inputs of the menu of the tab at `path`, fresh if the menu was last open on another tab.
+    pub(super) fn of<'a>(
+        slot: &'a mut Option<TabEdit>,
+        path: &Path,
+        title: &str,
+    ) -> &'a mut TabEdit {
+        if slot.as_ref().is_none_or(|edit| edit.path != path) {
+            *slot = Some(TabEdit {
+                path: path.to_path_buf(),
+                name: title.to_owned(),
+                group: String::new(),
+            });
+        }
+        slot.as_mut().expect("just set")
+    }
+
+    pub(super) fn name_mut(&mut self) -> &mut String {
+        &mut self.name
+    }
+}
+
+/// What the name and color rows at the top of a tab menu want.
+pub(super) enum NameOrColor {
+    Rename(String),
+    /// `None`: back to the automatic color from the notebook's ID.
+    Color(Option<u32>),
+}
+
+/// Name field and color swatches of a tab menu, in the header bar's and the classic view's tab menu alike. `color`
+/// is the notebook's own tab color (`None` = automatic).
+pub(super) fn name_and_color_rows(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    icons: &mut crate::icons::Icons,
+    name: &mut String,
+    title: &str,
+    color: Option<u32>,
+) -> Option<NameOrColor> {
+    use crate::editor::{menu_caption, menu_choice};
+    use crate::widgets;
+    let mut act = None;
+    menu_caption(ui, th, "Name");
+    widgets::row(ui, |ui| {
+        ui.add_space(4.0);
+        let renamed = name.trim() != title && !name.trim().is_empty();
+        let field = widgets::text_field(ui, th, name, "Name", 160.0);
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (widgets::button(
+            ui,
+            th,
+            icons,
+            widgets::Kind::Secondary,
+            None,
+            "Übernehmen",
+            renamed,
+        )
+        .clicked()
+            || enter)
+            && renamed
+        {
+            act = Some(NameOrColor::Rename(name.clone()));
+        }
+    });
+    ui.add_space(4.0);
+    menu_caption(ui, th, "Farbe");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        ui.add_space(4.0);
+        for value in TAB_COLORS {
+            let (r, response) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::click());
+            let p = ui.painter();
+            p.circle_filled(r.center(), 11.0, rgb(value));
+            p.circle_stroke(r.center(), 11.0, Stroke::new(0.5, th.line2));
+            if color == Some(value) {
+                p.circle_stroke(r.center(), 13.5, Stroke::new(2.5, th.acc));
+            } else if response.hovered() {
+                p.circle_stroke(r.center(), 13.0, Stroke::new(1.5, th.line2));
+            }
+            if response.clicked() {
+                act = Some(NameOrColor::Color(Some(value)));
+            }
+        }
+    });
+    if menu_choice(ui, icons, th, "Automatische Farbe", color.is_none()).clicked()
+        && color.is_some()
+    {
+        act = Some(NameOrColor::Color(None));
+    }
+    act
+}
 use eframe::egui::Pos2;
 
 /// Height of the header bar (also of the own title bar, `title_bar`).
@@ -360,7 +452,7 @@ impl App {
 
     /// The Kritzel logo in the title bar: close the notebook and show the library at its top level.
     pub(super) fn go_home(&mut self) {
-        self.close_editor();
+        self.leave_document();
         if !self.document_open() {
             self.lib.browse_folder("");
         }
@@ -410,68 +502,19 @@ impl App {
             return None;
         }
         let folders = self.lib.all_folders();
-        let edit = self.tab_edit.get_or_insert_with(|| TabEdit {
-            path: tab.path.clone(),
-            name: tab.title.clone(),
-            group: String::new(),
-        });
-        if edit.path != tab.path {
-            *edit = TabEdit {
-                path: tab.path.clone(),
-                name: tab.title.clone(),
-                group: String::new(),
-            };
-        }
+        let edit = TabEdit::of(&mut self.tab_edit, &tab.path, &tab.title);
         let icons = &mut self.icons;
         let mut act = None;
         ui.set_width(280.0);
         ui.spacing_mut().item_spacing.y = 0.0;
-        menu_caption(ui, th, "Name");
-        widgets::row(ui, |ui| {
-            ui.add_space(4.0);
-            let renamed = edit.name.trim() != tab.title && !edit.name.trim().is_empty();
-            let field = widgets::text_field(ui, th, &mut edit.name, "Name", 160.0);
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (widgets::button(
-                ui,
-                th,
-                icons,
-                widgets::Kind::Secondary,
-                None,
-                "Übernehmen",
-                renamed,
-            )
-            .clicked()
-                || enter)
-                && renamed
-            {
-                act = Some(HeadAction::Rename(tab.path.clone(), edit.name.clone()));
+        match name_and_color_rows(ui, th, icons, &mut edit.name, &tab.title, tab.color) {
+            Some(NameOrColor::Rename(name)) => {
+                act = Some(HeadAction::Rename(tab.path.clone(), name))
             }
-        });
-        ui.add_space(4.0);
-        menu_caption(ui, th, "Farbe");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            ui.add_space(4.0);
-            for value in TAB_COLORS {
-                let (r, response) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::click());
-                let p = ui.painter();
-                p.circle_filled(r.center(), 11.0, rgb(value));
-                p.circle_stroke(r.center(), 11.0, Stroke::new(0.5, th.line2));
-                if tab.color == Some(value) {
-                    p.circle_stroke(r.center(), 13.5, Stroke::new(2.5, th.acc));
-                } else if response.hovered() {
-                    p.circle_stroke(r.center(), 13.0, Stroke::new(1.5, th.line2));
-                }
-                if response.clicked() {
-                    act = Some(HeadAction::Color(tab.path.clone(), Some(value)));
-                }
+            Some(NameOrColor::Color(color)) => {
+                act = Some(HeadAction::Color(tab.path.clone(), color))
             }
-        });
-        if menu_choice(ui, icons, th, "Automatische Farbe", tab.color.is_none()).clicked()
-            && tab.color.is_some()
-        {
-            act = Some(HeadAction::Color(tab.path.clone(), None));
+            None => {}
         }
         menu_separator(ui, th);
         menu_caption(ui, th, "In Gruppe verschieben");

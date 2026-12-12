@@ -453,6 +453,8 @@ struct App {
     touches: std::collections::HashSet<u64>,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
+    /// Classic tab that the open document got only now (it had none before), see `App::leave_document`.
+    fresh_classic_tab: Option<PathBuf>,
     /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
     tab_drag: Option<String>,
     icons: icons::Icons,
@@ -742,6 +744,7 @@ impl App {
             note_focus: true,
             touches: Default::default(),
             tab_edit: None,
+            fresh_classic_tab: None,
             tab_drag: None,
             icons: Default::default(),
             pen,
@@ -966,11 +969,18 @@ impl App {
             self.pen_router.cancel();
             ed.attach_alongside_pdf(&mut self.alongside_pdf);
             self.editor = Some(ed);
+            // Its tab may have been closed meanwhile (closed with ×, or left unused): it gets one again.
+            if !self.cfg.settings.one_note_layout {
+                self.classic_tab_opened(path);
+            }
             return;
         }
         if self.resume_note(path) {
             self.opening = None;
             self.pen_router.cancel();
+            if !self.cfg.settings.one_note_layout && path.parent() == self.lib.data_dir() {
+                self.classic_tab_opened(path);
+            }
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3051,7 +3061,7 @@ impl eframe::App for App {
         }
         if back {
             self.set_full_view(&ctx, false);
-            self.close_editor();
+            self.leave_document();
         }
         if preferences_changed {
             if let Err(error) = self.cfg.save() {
