@@ -1374,16 +1374,10 @@ impl Editor {
         } else {
             "Fokus-Timer (25 Min)"
         };
-        let sections: Vec<MenuSection> = vec![
-            (
-                "TEILEN UND ANZEIGEN",
-                vec![
-                    (16, "a_viewColumn", "Zweites Heft daneben …", true),
-                    (13, "a_pictureAsPdf", "Als PDF exportieren …", true),
-                    (26, "mi_Share", "Seite als Bild teilen", true),
-                    (23, "mi_Slideshow", "Präsentation", true),
-                ],
-            ),
+        // "Zweites Heft daneben" (second notebook) and "Präsentation" are in the view menu of the header bar, PDF export
+        // and "Seite als Bild teilen" (share page as image) under its share button (user request 2026-12-12). The tablet
+        // has no share button in the header bar: there they stay here (see below).
+        let mut sections: Vec<MenuSection> = vec![
             // Everything about pages (background, paper color, selecting, PDF pages, templates, comment pages,
             // deleting, overview, table of contents) is in the page sidebar since 2026-11-24 (`editor_page_panel`).
             // The endless canvas has no sidebar: PDF pages stay here for it.
@@ -1435,9 +1429,9 @@ impl Editor {
                         },
                         true,
                     ),
-                    // Not in the header bar on the tablet: flipping or scrolling the pages.
+                    // Only on the tablet, where the header bar has no flip/scroll button (the PC has it there).
                     (
-                        17,
+                        35,
                         if scrolling { "v_scroll" } else { "v_flip" },
                         if scrolling {
                             "Seiten: Blättern statt Scrollen"
@@ -1449,6 +1443,18 @@ impl Editor {
                 ],
             ),
         ];
+        if cfg!(target_os = "android") {
+            sections.insert(
+                0,
+                (
+                    "TEILEN",
+                    vec![
+                        (13, "a_pictureAsPdf", "Als PDF exportieren …", true),
+                        (26, "mi_Share", "Seite als Bild teilen", true),
+                    ],
+                ),
+            );
+        }
         egui::Popup::from_response(response)
             .open_bool(&mut self.media.menu)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -1483,6 +1489,9 @@ impl Editor {
                         if *id == 1 && !*enabled {
                             continue;
                         }
+                        if *id == 35 && !cfg!(target_os = "android") {
+                            continue;
+                        }
                         if menu_row(ui, icons, th, icon, title, *enabled) && *id != 0 {
                             action = *id;
                             ui.close();
@@ -1491,9 +1500,6 @@ impl Editor {
                 }
             });
         self.media.menu_section = section;
-        if action == 16 {
-            return Some(EdAction::Split);
-        }
         if action == 28 {
             return Some(EdAction::Settings);
         }
@@ -1502,10 +1508,6 @@ impl Editor {
         }
         if action == 25 {
             self.active_mut().open_extract_dialog();
-            return None;
-        }
-        if action == 23 {
-            self.active_mut().start_presentation();
             return None;
         }
         if action == 22 {
@@ -1549,7 +1551,7 @@ impl Editor {
         if action == 19 {
             return Some(EdAction::ShowComments(!comments_shown));
         }
-        if action == 17 {
+        if action == 35 {
             let scroll = !self.active().scroll_mode();
             self.set_scroll_pages(scroll);
             return Some(EdAction::PageView(scroll));
@@ -2411,7 +2413,7 @@ mod menu_number_tests {
     fn media_menu_action_numbers_are_unique() {
         let source = include_str!("editor_media.rs");
         let start = source
-            .find("let sections: Vec<MenuSection> = vec![")
+            .find("let mut sections: Vec<MenuSection> = vec![")
             .unwrap();
         let end = start
             + source[start..]
@@ -2421,9 +2423,19 @@ mod menu_number_tests {
                 )
                 .unwrap_or(4000);
         let mut seen = std::collections::BTreeMap::new();
+        // A row that rustfmt split over several lines starts with a lone "(" and has its number on the next line:
+        // 17 was used by both "Diagramm einfügen" and such a row (flip/scroll), so the diagram toggled the page view.
+        let mut split_row = false;
         for line in source[start..end].lines() {
             let line = line.trim_start();
-            let Some(rest) = line.strip_prefix('(') else {
+            let rest = if std::mem::take(&mut split_row) {
+                line
+            } else if line == "(" {
+                split_row = true;
+                continue;
+            } else if let Some(rest) = line.strip_prefix('(') {
+                rest
+            } else {
                 continue;
             };
             let Some((number, tail)) = rest.split_once(',') else {

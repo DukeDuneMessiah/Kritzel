@@ -2773,16 +2773,17 @@ impl Editor {
         } else {
             ("r_flip", "Seiten: Blättern (zu Scrollen wechseln)")
         };
-        // Icons in outline style like the tools on the left. Settings, page overview and "Zweites Heft daneben" (second
-        // notebook alongside) are in the ⋮ menu (project decision, 2026-11-16): the row was too crowded.
+        // Icons in outline style like the tools on the left, listed from the right. Page overview is in the ⋮ menu,
+        // "Zweites Heft daneben" (second notebook alongside) and the presentation in the view menu (project decisions
+        // 2026-11-16 and 2026-12-12): the row was too crowded.
         let actions: [(&'static str, &str); 10] = [
             ("r_more", "Mehr"),
+            // Settings are important enough for their own button (user request 2026-11-24), right next to ⋮
+            // (2026-12-12); "Seite einpassen" moved to the zoom at the bottom right.
+            ("r_gear", "Einstellungen"),
             ("r_side", "Ansicht"),
             ("r_share", "Teilen und exportieren"),
             ("r_image", "Bild einfügen"),
-            // Settings are important enough for their own button (user request 2026-11-24); "Seite einpassen"
-            // moved to the zoom at the bottom right.
-            ("r_gear", "Einstellungen"),
             (view_icon, view_title),
             ("r_comment", "Kommentar einfügen"),
             ("r_search", "Suchen"),
@@ -2802,7 +2803,6 @@ impl Editor {
             // the legacy Android app. "Teilen und exportieren" (share and export, PDF) is only in the ⋮ menu there.
             if (cfg!(target_os = "android") && matches!(icon, "r_flip" | "r_scroll" | "r_share"))
                 || (!scroll_possible && matches!(icon, "r_flip" | "r_scroll"))
-                || (endless && icon == "r_side")
             {
                 continue;
             }
@@ -2846,8 +2846,10 @@ impl Editor {
                     }
                 }
             }
-            if icon == "r_side" {
-                self.view_popup(ui, &response, th, icons);
+            if icon == "r_side"
+                && let Some(action) = self.view_popup(ui, &response, th, icons)
+            {
+                act = Some(action);
             }
             if icon == "r_share" {
                 egui::Popup::menu(&response).app_menu().show(|ui| {

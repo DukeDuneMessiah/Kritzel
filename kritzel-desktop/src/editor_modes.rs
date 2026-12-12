@@ -1,5 +1,6 @@
 //! Classic header bar: the "Modi" button (shape on hold, math mode, magnet, only the pen draws) and the "Ansicht"
-//! menu (page sidebar, saved pens) as switches instead of six separate buttons (user request 2026-11-24).
+//! menu (page sidebar, saved pens) as switches instead of six separate buttons (user request 2026-11-24); the view menu
+//! also opens a second notebook alongside and the presentation (2026-12-12).
 
 use super::*;
 
@@ -196,20 +197,26 @@ impl Editor {
         act
     }
 
-    /// The view menu of the classic header bar: page sidebar and saved pens on or off.
+    /// The view menu of the classic header bar: page sidebar and saved pens on or off, a second notebook alongside and
+    /// the presentation.
     pub(super) fn view_popup(
         &mut self,
         ui: &Ui,
         response: &egui::Response,
         th: &Theme,
         icons: &mut Icons,
-    ) {
+    ) -> Option<EdAction> {
+        let mut act = None;
         egui::Popup::menu(response)
             .app_menu()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .frame(pointer::menu_frame(ui, th))
             .show(|ui: &mut Ui| {
-                ui.set_width(240.0);
+                let width = pointer::menu_width(
+                    ui,
+                    [("Zweites Heft daneben …", ""), ("Lieblingsstifte", "")],
+                );
+                ui.set_width(width.max(240.0));
                 pointer::menu_caption(ui, th, "Ansicht");
                 if !self.active().is_endless_page()
                     && pointer::menu_toggle(
@@ -239,7 +246,29 @@ impl Editor {
                     self.show_favs = !self.show_favs;
                     self.favs_changed = true;
                 }
+                pointer::menu_separator(ui, th);
+                if pointer::menu_row(
+                    ui,
+                    icons,
+                    th,
+                    "a_viewColumn",
+                    "Zweites Heft daneben …",
+                    "",
+                    true,
+                )
+                .clicked()
+                {
+                    act = Some(EdAction::Split);
+                    ui.close();
+                }
+                if pointer::menu_row(ui, icons, th, "mi_Slideshow", "Präsentation", "", true)
+                    .clicked()
+                {
+                    self.active_mut().start_presentation();
+                    ui.close();
+                }
             });
+        act
     }
 }
 
