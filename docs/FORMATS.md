@@ -142,8 +142,9 @@ Files edited in several programs (Firefox, then Edge on top) arrive with all ann
   converted to text (body `11`), template page colors (page field `17`), the text box font.
 - **PDF:** pictures and connector arrows in stamps stay part of the background (not editable); text box fonts and rich
   text formatting are not kept.
-- **Xournal++:** fills of shapes that enclose an area; when the background PDF is missing, no way yet to point the import
-  at it (today: put it beside the file and import again).
+- **Xournal++:** fills of shapes that enclose an area. (Since 2026-12-12 a missing background PDF can be chosen right
+  after importing a single file: the dialog "Hintergrund-PDF fehlt" runs the import again with it; `Report::missing`.
+  With several files at once only the notice remains.)
 - **Folder dialog:** only on the PC (tablet and browser have no folder picker); comments are not counted in the summary.
 - **New formats:** see "Planned" above.
 

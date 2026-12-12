@@ -18,6 +18,7 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - After adding a page in the flip view, a button above "New page" switches to scrolling the pages one below the other
   for a few seconds.
 - Nextcloud storage locations remove files that were deleted in Nextcloud for good after 30 days.
+- Importing a Xournal++ file whose background PDF is missing asks for the PDF instead of only saying so.
 - **Undo goes on across pages.** Switching pages (or scrolling past one in the continuous view) no longer clears the
   history; undo shows the page it changes. Page operations and ink are undone in the order they happened.
 

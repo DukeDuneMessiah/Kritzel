@@ -131,6 +131,11 @@ fn missing_background_pdf_is_reported_not_fatal() {
     assert_eq!(imported.file.meta.pages.len(), 3);
     assert!(imported.file.meta.sources.is_empty());
     assert!(imported.report.notes.iter().any(|n| n.contains("bg.pdf")));
+    assert_eq!(
+        imported.report.missing,
+        ["bg.pdf"],
+        "the UI can ask for it by name"
+    );
 }
 
 #[test]

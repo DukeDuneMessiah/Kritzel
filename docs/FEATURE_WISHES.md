@@ -726,9 +726,9 @@ Checked on the tablet reports again; four reported problems were still open in v
 - **Review of v0.4.4:** settings files no longer carry `systemFrame` (a window frame chosen against trouble with one
   desktop). The canvas menu test of the screen clip pointed one row too low after the merge of two branches.
 - **Looked at, not done in this round:** dark display of PDF pages alongside (the page white, highlighters and sharp
-  detail clips are drawn separately, so inverting the raster alone is not enough), a picker for a missing Xournal++
-  background PDF (needs a structured "missing file" from the importer and a second import pass), dragging tools from
-  "Weitere Befehle" into the ribbon.
+  detail clips are drawn separately, so inverting the raster alone is not enough), dragging tools from "Weitere
+  Befehle" into the ribbon.
+- **Missing Xournal++ background PDF** (FORMATS.md open item): done 2026-12-12, see below.
 
 ### Markdown notes: where they live (question 2026-12-12)
 
@@ -738,3 +738,9 @@ changes and never overwrites them without asking. Only a **card** placed in a no
 notebook's ZIP: either as the card's own text (no file) or, for a linked card, as the last state read from the file
 (so the card still shows on a device without that file; changes from the file replace it, changes on the card are
 written back). Cards are limited to 512 KB.
+
+## 2026-12-12: More wishes, second round
+
+- **Missing Xournal++ background PDF:** importing one `.xopp`/`.xoj` whose PDF is neither inside nor beside it opens
+  "Hintergrund-PDF fehlt" with "PDF wählen …" (the import runs again in the background with the chosen file for that
+  name) and "Ohne Hintergrund". Core: `interchange::Report::missing`.

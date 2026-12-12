@@ -423,6 +423,8 @@ struct App {
     /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
     pdf_import_job:
         Option<std::sync::mpsc::Receiver<(Vec<library_notebooks::PreparedFile>, String)>>,
+    /// "Hintergrund-PDF fehlt" after importing one file (`missing_companion_ui`).
+    missing_companion: Option<library_notebooks::MissingCompanion>,
     /// "Als Datei speichern (.kritzel)" (save as file): pending target choice and the notebook's bytes.
     #[cfg(not(target_arch = "wasm32"))]
     archive_export: Option<library_notebooks::FileExport>,
@@ -726,6 +728,7 @@ impl App {
             import_format: None,
             frame_decorated,
             pdf_import_job: None,
+            missing_companion: None,
             #[cfg(not(target_arch = "wasm32"))]
             archive_export: None,
             ribbon: editor::Ribbon::Draw,
@@ -3064,6 +3067,7 @@ impl eframe::App for App {
         }
         self.poll_palette_files();
         self.folder_dialog_ui(&ctx, &th);
+        self.missing_companion_ui(&ctx, &th);
         self.solve_dialog_ui(&ctx, &th);
         self.onenote_import_ui(&ctx, &th);
         self.new_notebook_dialog_ui(&ctx, &th);
