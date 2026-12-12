@@ -643,7 +643,8 @@ style. It now excludes patterned ink. The same recording shows the subject-butto
 the line-hold recording shows long lines with small hooks while the pen settles. Fixed the tooltip and expanded
 line recognition without changing how short formula strokes are handled.
 
-- Consider optional presentation frames on endless canvases. Straightening handwriting exists ("Handschrift
+- Consider optional presentation frames on endless canvases. **Done 2026-12-12:** the presentation of an endless
+  canvas uses its output frames as slides, moving and drawing back between them (`print_frames::camera_between`). Straightening handwriting exists ("Handschrift
   ausrichten" in the selection bar). **Done 2026-12-12:** a held angle with two long legs becomes an angle, close to
   90° a right angle (not in math mode, where it is the sign ∠).
 - Make the continuous page view easier to discover when adding paper pages ("Blättern oder Scrollen"). **Done

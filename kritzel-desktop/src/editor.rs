@@ -5645,6 +5645,7 @@ impl Editor {
         let endless = self.page_ref().endless == Some(true);
         let fitting = self.fit_pending;
         self.fit_if_pending(rect, pw, endless);
+        self.present_camera(ui, rect);
         if fitting && std::mem::take(&mut self.flip_bottom) && !self.scroll_mode() && !endless {
             // Back to the previous page: show its bottom end (like the legacy Android app's `showPageBottom`).
             let ph = self.page_ref().h as f32 * self.zoom;

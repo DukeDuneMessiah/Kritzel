@@ -301,9 +301,109 @@ pub fn renumber(frames: &mut [Frame]) {
     }
 }
 
+/// Camera of a presentation: zoom and the screen position of the page origin (`offset`), as the editor keeps them.
+pub type Camera = (f64, [f64; 2]);
+
+/// Presentation on an endless canvas ("Prezi"-like, GitHub #2): the output frames are the slides, in their number
+/// order.
+pub fn slides(frames: &[Frame]) -> Vec<Frame> {
+    let mut slides = frames.to_vec();
+    slides.sort_by(|a, b| a.n.total_cmp(&b.n));
+    slides
+}
+
+/// Camera that shows `frame` whole and centered in a viewport of `size`, with `margin` screen points around it.
+pub fn frame_camera(frame: &Frame, size: [f64; 2], margin: f64) -> Camera {
+    let fit = |room: f64, len: f64| (room - 2.0 * margin).max(1.0) / len.max(1.0);
+    let zoom = fit(size[0], frame.w)
+        .min(fit(size[1], frame.h))
+        .clamp(0.1, 8.0);
+    let center = [frame.x + frame.w / 2.0, frame.y + frame.h / 2.0];
+    (
+        zoom,
+        [
+            size[0] / 2.0 - center[0] * zoom,
+            size[1] / 2.0 - center[1] * zoom,
+        ],
+    )
+}
+
+/// The camera on the way from `from` to `frame` at time `t` (0 to 1): eased, the zoom changes evenly in steps of
+/// factors, and between distant frames the camera draws back far enough to show both on the way (the "Prezi" move).
+pub fn camera_between(from: Camera, frame: &Frame, size: [f64; 2], margin: f64, t: f64) -> Camera {
+    let to = frame_camera(frame, size, margin);
+    let t = t.clamp(0.0, 1.0);
+    let e = t * t * (3.0 - 2.0 * t);
+    let center = |(zoom, offset): Camera| {
+        [
+            (size[0] / 2.0 - offset[0]) / zoom,
+            (size[1] / 2.0 - offset[1]) / zoom,
+        ]
+    };
+    let (a, b) = (center(from), center(to));
+    // What both ends show together: the view at the start and the target frame.
+    let seen = [
+        -from.1[0] / from.0,
+        -from.1[1] / from.0,
+        (size[0] - from.1[0]) / from.0,
+        (size[1] - from.1[1]) / from.0,
+    ];
+    let union = Frame {
+        x: seen[0].min(frame.x),
+        y: seen[1].min(frame.y),
+        w: seen[2].max(frame.x + frame.w) - seen[0].min(frame.x),
+        h: seen[3].max(frame.y + frame.h) - seen[1].min(frame.y),
+        ..frame.clone()
+    };
+    let overview = frame_camera(&union, size, margin).0;
+    let dip = (overview / from.0.min(to.0)).min(1.0);
+    let zoom = from.0.powf(1.0 - e) * to.0.powf(e) * dip.powf((std::f64::consts::PI * e).sin());
+    let c = [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e];
+    (
+        zoom,
+        [size[0] / 2.0 - c[0] * zoom, size[1] / 2.0 - c[1] * zoom],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame(n: f64, x: f64, y: f64, w: f64, h: f64) -> Frame {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("f{n}"), "x": x, "y": y, "w": w, "h": h, "n": n
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn slides_follow_the_numbers_and_the_camera_fits_each_frame() {
+        let frames = [
+            frame(2.0, 1000.0, 0.0, 400.0, 300.0),
+            frame(1.0, 0.0, 0.0, 800.0, 600.0),
+        ];
+        let order: Vec<f64> = slides(&frames).iter().map(|f| f.n).collect();
+        assert_eq!(order, [1.0, 2.0]);
+        let size = [1000.0, 600.0];
+        // 800 × 600 in 1000 × 600 with 20 margin: the height decides.
+        let (zoom, offset) = frame_camera(&frames[1], size, 20.0);
+        assert!((zoom - 560.0 / 600.0).abs() < 1e-9);
+        let center_on_screen = [offset[0] + 400.0 * zoom, offset[1] + 300.0 * zoom];
+        assert!(
+            (center_on_screen[0] - 500.0).abs() < 1e-6
+                && (center_on_screen[1] - 300.0).abs() < 1e-6
+        );
+        // The move starts and ends exactly, and draws back in between to show both frames.
+        let start = frame_camera(&frames[1], size, 20.0);
+        let end = frame_camera(&frames[0], size, 20.0);
+        let at = |t| camera_between(start, &frames[0], size, 20.0, t);
+        assert!((at(0.0).0 - start.0).abs() < 1e-9 && (at(0.0).1[0] - start.1[0]).abs() < 1e-6);
+        assert!((at(1.0).0 - end.0).abs() < 1e-9 && (at(1.0).1[0] - end.1[0]).abs() < 1e-6);
+        assert!(
+            at(0.5).0 < start.0.min(end.0),
+            "the camera draws back on the way"
+        );
+    }
 
     fn stroke(id: &str, points: &[(f64, f64)]) -> Element {
         let p: Vec<f64> = points.iter().flat_map(|&(x, y)| [x, y, 0.5]).collect();

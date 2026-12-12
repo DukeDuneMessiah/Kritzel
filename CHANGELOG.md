@@ -5,6 +5,12 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 
 ## Unreleased
 
+### New
+
+- **Presenting an infinite canvas frame by frame** (like Prezi): when the canvas has output frames (Share › print
+  preview), the presentation shows them one after another in their order. The view glides from frame to frame and
+  draws back on the way between distant ones. Arrow keys, space and Page Up/Down or the ‹ › at the bottom step.
+
 ### Improved
 
 - Calmer header in the Ribbon view: the open notebook is a pill lightly tinted in its color, the chosen section a
