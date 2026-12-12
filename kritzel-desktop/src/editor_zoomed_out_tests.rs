@@ -139,3 +139,108 @@ fn zoomed_out_snapshot() {
     snapshot(0.5, "weit-weg-50");
     snapshot(1.0, "weit-weg-100");
 }
+
+/// Hovering pen over handwriting in each marker style, with and without the tool icon (user wish 2026-12-12: only
+/// the dot). `cargo test -p kritzel-desktop --lib hover_style_snapshots -- --ignored`, images
+/// `target/onenote-qa/schweben-*.png`.
+#[test]
+#[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+fn hover_style_snapshots() {
+    use super::HoverStyle;
+    use crate::qa_render;
+    for (style, icon, name) in [
+        (HoverStyle::Ring, false, "schweben-ring"),
+        (HoverStyle::Dot, false, "schweben-punkt"),
+        (HoverStyle::Cross, false, "schweben-fadenkreuz"),
+        (HoverStyle::Ring, true, "schweben-ring-symbol"),
+    ] {
+        let mut ed = notebook();
+        ed.one_note_layout = false;
+        ed.select_tool(Tool::Pen("FOUNTAIN"));
+        ed.hover_style = style;
+        ed.hover_marker = icon;
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut icons = Icons::default();
+        let mut output = None;
+        let tip = egui::pos2(520.0, 300.0);
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            if frame == 1 {
+                ed.fit_pending = false;
+                ed.zoom = 1.5;
+                ed.offset = egui::vec2(220.0, -40.0);
+            }
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("kritzel_pen_hover"),
+                    (tip, f64::from(frame) * 0.25),
+                )
+            });
+            output = Some(ctx.run_ui(qa_render::input(1024.0, 640.0, frame), |ui| {
+                ed.editor_ui(
+                    ui,
+                    &th,
+                    &mut icons,
+                    &PenFrame {
+                        samples: vec![],
+                        near: true,
+                    },
+                    false,
+                );
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 1024.0, 640.0, name);
+        let path = qa_render::dir().join(format!("{name}.png"));
+        image::open(&path)
+            .unwrap()
+            .crop_imm(840, 400, 400, 400)
+            .save(qa_render::dir().join(format!("{name}-nah.png")))
+            .unwrap();
+    }
+}
+
+/// The pill "Seiten untereinander scrollen" above "Neue Seite" right after adding a page in the flip view.
+#[test]
+#[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+fn scroll_hint_snapshot() {
+    use crate::qa_render;
+    let mut ed = notebook();
+    ed.one_note_layout = false;
+    ed.scroll_pages = false;
+    ed.page = ed.file.meta.pages.len() - 1;
+    ed.scroll_hint_since = Some(web_time::Instant::now());
+    let th = Theme::LIGHT;
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    th.apply(&ctx);
+    let mut icons = Icons::default();
+    let mut output = None;
+    for frame in 0..4 {
+        if let Some(out) = output.as_mut() {
+            qa_render::upload(out);
+        }
+        if frame == 1 {
+            ed.fit_pending = false;
+            ed.zoom = 0.6;
+            ed.offset = egui::vec2(300.0, 20.0);
+        }
+        output = Some(ctx.run_ui(qa_render::input(1024.0, 640.0, frame), |ui| {
+            ed.editor_ui(
+                ui,
+                &th,
+                &mut icons,
+                &PenFrame {
+                    samples: vec![],
+                    near: false,
+                },
+                false,
+            );
+        }));
+    }
+    qa_render::save(&ctx, output.unwrap(), 1024.0, 640.0, "scroll-hinweis");
+}

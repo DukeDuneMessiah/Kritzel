@@ -2128,6 +2128,7 @@ fn render_section(
             card(ui, "Schwebender Stift", th, result, |c| {
                 // Three switches side by side, each with a small picture of what it does (user wish 2026-12-11).
                 let opacity = f32::from(s.hover_opacity.clamp(15, 100)) / 100.0;
+                let hover_style = s.hover_style.clone();
                 c.block(|ui| {
                     use crate::settings_preview::{SwitchTile, TilePic, switch_tiles};
                     switch_tiles(
@@ -2146,7 +2147,9 @@ fn render_section(
                                 title: "Tintenpunkt unter dem Stift",
                                 note: "",
                                 help: "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
-                                pic: TilePic::InkDot,
+                                pic: TilePic::InkDot(crate::editor::HoverStyle::from_setting(
+                                    &hover_style,
+                                )),
                             },
                             SwitchTile {
                                 value: &mut s.hold_animation,
@@ -3722,6 +3725,53 @@ mod tests {
             1088.0,
             "einstellungen-bilder",
         );
+    }
+
+    /// The writing section in full height, to look at the hovering pen card with the dot style:
+    /// `cargo test -p kritzel-desktop --lib hovering_pen_settings_snapshot -- --ignored`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn hovering_pen_settings_snapshot() {
+        use crate::qa_render;
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut settings = Settings {
+            hover_style: "dot".into(),
+            ..Default::default()
+        };
+        let mut state = PageState {
+            section: 2,
+            learn: false,
+            palette: Default::default(),
+        };
+        let info = Info {
+            backend: String::new(),
+            last_signal: String::new(),
+            press_gap: None,
+            root: String::new(),
+            error: None,
+            crash_log: None,
+            browser: false,
+            view: None,
+            cloud: None,
+        };
+        let mut icons = crate::icons::Icons::default();
+        let mut output = None;
+        let (w, h) = (1280.0, 4000.0);
+        for frame in 0..3 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
+                    ui.set_min_size(egui::vec2(w, h));
+                    render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                });
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "einstellungen-schweben");
     }
 
     /// The Ribbon view's part of "Allgemein" with the tool chips: `cargo test -p kritzel-desktop --lib

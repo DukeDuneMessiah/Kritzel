@@ -3933,18 +3933,28 @@ impl Editor {
                     painter.circle_filled(pos, 1.8, outline.gamma_multiply(op));
                 }
                 HoverStyle::Cross => {
-                    let arm = (ring + 5.0).max(7.0);
-                    for (a, b) in [
-                        (pos - vec2(arm, 0.0), pos + vec2(arm, 0.0)),
-                        (pos - vec2(0.0, arm), pos + vec2(0.0, arm)),
-                    ] {
-                        painter
-                            .line_segment([a, b], Stroke::new(2.4, paper.gamma_multiply(0.8 * op)));
-                        painter.line_segment(
-                            [a, b],
-                            Stroke::new(1.0, outline.gamma_multiply(0.9 * op)),
-                        );
+                    // Four arms with a gap around the tip (the ink under it stays visible) and a center dot; a
+                    // paper halo keeps them readable on dark ink.
+                    let gap = (ring + 1.5).max(3.0);
+                    let arm = gap + 8.0;
+                    let arms = [
+                        vec2(1.0, 0.0),
+                        vec2(-1.0, 0.0),
+                        vec2(0.0, 1.0),
+                        vec2(0.0, -1.0),
+                    ];
+                    for halo in [true, false] {
+                        let stroke = if halo {
+                            Stroke::new(3.2, paper.gamma_multiply(0.9 * op))
+                        } else {
+                            Stroke::new(1.3, outline.gamma_multiply(op))
+                        };
+                        for dir in arms {
+                            painter.line_segment([pos + dir * gap, pos + dir * arm], stroke);
+                        }
                     }
+                    painter.circle_filled(pos, 1.9, paper.gamma_multiply(0.9 * op));
+                    painter.circle_filled(pos, 1.1, outline.gamma_multiply(op));
                 }
             }
             self.hover_ring_shown = true;
