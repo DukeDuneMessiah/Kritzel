@@ -603,3 +603,15 @@ Tracked for future work:
   category chips, "Mehrere wählen", icon buttons for enlarge and close, the card's right-click menu with icons, and the
   rename, category, connection point and new category dialogs as cards), the selection's "Grösse …" dialog, the wire
   "Markierung" menu (captions and chips) and the fill menu (menu rows, a switch for "Deckend", tool row swatches).
+
+## 2026-12-11: Tape and study mode workflow
+
+- **One header button** for tape and study mode (classic view): it shows the tape, while the study mode is on the study
+  mode (tapping it ends that mode); after leaving either mode it shows the tape again. The separate "Lernmodus" button
+  is gone (`toolbar::TOOLS` has no `study` key any more). The ribbon keeps both commands in its "Lernen" section.
+- **Tape bar**: "Farbe" opens the tape's palette choice ("Wie Stift" or any palette, plus "Farbpalette bearbeiten"). The
+  tape has its own palette like marker, text boxes and folders (setting `tapePalette`, also under Einstellungen ›
+  Farben › Paletten).
+- **Study bar**: no "Schreiben" button (it was a second writing mode without controls). "Seite zu" / "Seite auf" is one
+  toggle and "Heft zu" / "Heft auf" (notebooks with several pages) another; both show the state and switch icon and
+  label. "Stil" only in the tape bar. A new "Abdeckband" button before "Beenden" goes back to the tape.

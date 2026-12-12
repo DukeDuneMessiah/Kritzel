@@ -14,7 +14,6 @@ src/editor_pen_sets.rs	7
 src/editor_presentation.rs	2
 src/editor_print_frames.rs	4
 src/editor_ribbon.rs	3
-src/editor_study.rs	2
 src/editor_table.rs	7
 src/editor_task_picker.rs	3
 src/editor_text_toolbar.rs	8

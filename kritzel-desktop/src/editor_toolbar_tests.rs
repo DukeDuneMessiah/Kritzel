@@ -171,11 +171,11 @@ fn the_header_is_one_row_and_the_rest_sits_behind_the_arrow() {
     assert!(panel.top() >= 56.0 && panel.right() <= 1100.0);
     // No stroke starts on the expanded part.
     assert!(ed.float_rects.contains(&panel));
-    // Moved out: only in the expanded part even with room; study mode (7) is then no longer in the row.
+    // Moved out: only in the expanded part even with room; the blocks (9) are then no longer in the row.
     let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
-    ed.toolbar_more = vec!["study".into()];
+    ed.toolbar_more = vec!["blocks".into()];
     frame(&mut ed, &ctx, 2000., vec![]);
-    assert_eq!(ed.tools_extra, vec![7]);
+    assert_eq!(ed.tools_extra, vec![9]);
     // Everything back in the row: the part collapses.
     ed.tools_open = true;
     ed.toolbar_more.clear();
@@ -187,7 +187,7 @@ fn the_header_is_one_row_and_the_rest_sits_behind_the_arrow() {
 fn dropping_a_dragged_tool_moves_it_between_row_and_folded_part() {
     let ctx = context();
     let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
-    ed.toolbar_more = vec!["study".into()];
+    ed.toolbar_more = vec!["blocks".into()];
     ed.tools_open = true;
     frame(&mut ed, &ctx, 2000., vec![]);
     let (panel, row) = (ed.tools_panel_rect.unwrap(), ed.tools_bar_rect.unwrap());
@@ -219,13 +219,13 @@ fn dropping_a_dragged_tool_moves_it_between_row_and_folded_part() {
     };
     // Lasso (1) into the expanded part.
     match drop(&mut ed, 1, panel.center()) {
-        Some(EdAction::ToolbarMore(list)) => assert_eq!(list, ["lasso", "study"]),
+        Some(EdAction::ToolbarMore(list)) => assert_eq!(list, ["lasso", "blocks"]),
         _ => panic!("Lasso wurde nicht ausgelagert"),
     }
-    // Study mode (7) back into the row.
-    match drop(&mut ed, 7, row.center()) {
+    // The blocks (9) back into the row.
+    match drop(&mut ed, 9, row.center()) {
         Some(EdAction::ToolbarMore(list)) => assert!(list.is_empty()),
-        _ => panic!("Lernmodus wurde nicht zurückgelegt"),
+        _ => panic!("blocks were not put back"),
     }
     // Released outside: nothing changes.
     assert!(drop(&mut ed, 1, pos2(900., 700.)).is_none());
@@ -245,7 +245,7 @@ fn classic_floating_snapshot() {
         let mut ed = editor_pages(2, Tool::Pen("FOUNTAIN"));
         ed.sync_favorites(&kritzel_core::settings::Settings::default());
         ed.show_pages = false;
-        ed.toolbar_more = vec!["study".into(), "blocks".into()];
+        ed.toolbar_more = vec!["cover".into(), "blocks".into()];
         ed.tools_open = true;
         let ctx = context();
         let mut icons = Icons::default();
@@ -272,6 +272,59 @@ fn classic_floating_snapshot() {
             }));
         }
         qa_render::save(&ctx, output.unwrap(), 1088.0, 704.0, name);
+    }
+}
+
+/// Visual check of the one tape/study button in the header bar and of both bars (user wish 2026-12-11): tape bar,
+/// study bar with the page closed, then with the page open.
+/// `cargo test -p kritzel-desktop --lib study_bars_snapshot -- --ignored` (pictures in `target/onenote-qa`).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+fn study_bars_snapshot() {
+    use crate::qa_render;
+    use kritzel_core::study::Cover;
+    for (step, name) in [
+        (0, "abdeckband"),
+        (1, "lernmodus-seite-zu"),
+        (2, "lernmodus-seite-auf"),
+    ] {
+        let mut ed = editor_pages(2, Tool::Pen("FOUNTAIN"));
+        ed.sync_favorites(&kritzel_core::settings::Settings::default());
+        ed.show_pages = false;
+        for (id, y) in [("a", 160.0), ("b", 220.0)] {
+            ed.add_cover(
+                Cover::from_drag(id.into(), (80.0, y), (380.0, y + 36.0), 0xFF00_66FF).unwrap(),
+            );
+        }
+        ed.toggle_cover_tool();
+        if step > 0 {
+            ed.study_action(super::study::Action::Start);
+        }
+        if step > 1 {
+            ed.study_action(super::study::Action::RevealPage(true));
+        }
+        let ctx = context();
+        let mut icons = Icons::default();
+        let mut output: Option<egui::FullOutput> = None;
+        for i in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1760.0, 420.0, i), |ui| {
+                ed.editor_ui(
+                    ui,
+                    &Theme::DARK,
+                    &mut icons,
+                    &PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 1760.0, 420.0, name);
     }
 }
 

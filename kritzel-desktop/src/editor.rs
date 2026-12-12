@@ -200,8 +200,9 @@ use view::{CanvasFrame, View};
 
 /// Highest tool identifier in [`Editor::rail`].
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
-/// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
-const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 7, 9];
+/// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17), tape and study
+/// mode behind one button (6; it shows the study mode while that is on).
+const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
 type CommentMark = (geom::Bounds, Color32, Option<String>);
@@ -485,6 +486,11 @@ pub struct Editor {
     /// `None` for the pens'; `text_palette` holds its colors.
     text_palette_index: Option<i32>,
     text_palette: Vec<u32>,
+    /// Palette of the cover tape (setting `tapePalette`, user wish 2026-12-11), like the text boxes': its own number
+    /// or `None` for the pens'; `tape_palette` holds its colors. Chosen with the tape bar's color button.
+    tape_palette_index: Option<i32>,
+    tape_palette: Vec<u32>,
+    pending_tape_palette: Option<Option<i32>>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
     pending_hl_palette: Option<Option<i32>>,
@@ -1117,6 +1123,9 @@ impl Editor {
             hl_palette: PALETTE.to_vec(),
             text_palette_index: None,
             text_palette: PALETTE.to_vec(),
+            tape_palette_index: None,
+            tape_palette: PALETTE.to_vec(),
+            pending_tape_palette: None,
             pending_palette: None,
             pending_hl_palette: None,
             pending_custom_color: None,
@@ -3095,7 +3104,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 11] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -3118,12 +3127,8 @@ impl Editor {
             "Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet",
             17,
         ),
+        // Tape and study mode share this button; in study mode it shows `a_school` (`Editor::rail`).
         ("ag_cover", "Abdecken (Klebeband): Bereich aufziehen", 6),
-        (
-            "a_school",
-            "Lernmodus: Abdeckungen decken zu, Tippen deckt auf",
-            7,
-        ),
         ("a_extension", "Bausteine (eigene Symbole)", 9),
     ];
 
@@ -3156,9 +3161,14 @@ impl Editor {
         let mut index = 0;
         // In the order of `ids` (the user's header bar order).
         for &want in ids {
-            let Some(&(icon, title, id)) = items.iter().find(|item| item.2 == want) else {
+            let Some(&(mut icon, mut title, id)) = items.iter().find(|item| item.2 == want) else {
                 continue;
             };
+            // Tape and study mode share one button: in study mode it shows the study mode and ends it.
+            let studying = id == 6 && self.active().study.state.active;
+            if studying {
+                (icon, title) = ("a_school", "Lernmodus beenden");
+            }
             if !horizontal && (id == 3 || id == 9) {
                 ui.painter().line_segment(
                     [pos2(cx - 16.0, y - 24.0), pos2(cx + 16.0, y - 24.0)],
@@ -3173,8 +3183,7 @@ impl Editor {
                 18 => self.tool == Tool::Laser,
                 3 => self.tool == Tool::Shape,
                 5 => self.active().ruler.is_some(),
-                6 => self.active().study.covering,
-                7 => self.active().study.state.active,
+                6 => self.active().study.covering || studying,
                 8 => self.show_favs,
                 9 => self.block_gallery.is_some(),
                 10 => self.show_pages,
@@ -3262,11 +3271,7 @@ impl Editor {
                         }
                     }
                     5 => self.active_mut().toggle_ruler(),
-                    6 => self.active_mut().toggle_cover_tool(),
-                    7 => {
-                        let active = self.active_mut();
-                        active.set_study_mode(!active.study.state.active);
-                    }
+                    6 => self.cover_button(),
                     8 => {
                         self.show_favs = !self.show_favs;
                         self.favs_changed = true;

@@ -64,6 +64,7 @@ impl Editor {
         if self.palette_index != s.palette_index
             || self.hl_palette_index != s.effective_marker_palette()
             || self.text_palette_index != s.effective_text_palette()
+            || self.tape_palette_index != s.effective_tape_palette()
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
@@ -73,6 +74,8 @@ impl Editor {
             self.hl_palette_index = s.effective_marker_palette();
             self.text_palette = s.text_palette_colors();
             self.text_palette_index = s.effective_text_palette();
+            self.tape_palette = s.tape_palette_colors();
+            self.tape_palette_index = s.effective_tape_palette();
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);
@@ -173,6 +176,23 @@ impl Editor {
         if self.text_palette_index.is_none() {
             self.text_palette.clone_from(&self.palette);
         }
+        if self.tape_palette_index.is_none() {
+            self.tape_palette.clone_from(&self.palette);
+        }
+    }
+
+    /// Choose the tape's palette in the tape bar (user wish 2026-12-11); `None`: the pens' palette. The chosen tape
+    /// color stays; the bar marks it again once the palette holds it.
+    pub(super) fn choose_tape_palette(&mut self, index: Option<i32>) {
+        let colors = index.and_then(|index| {
+            self.palette_choices
+                .iter()
+                .find(|(i, ..)| *i == index)
+                .map(|(.., colors)| colors.clone())
+        });
+        self.tape_palette = colors.unwrap_or_else(|| self.palette.clone());
+        self.tape_palette_index = index;
+        self.pending_tape_palette = Some(index);
     }
 
     /// Choose the marker's palette (user wish 2026-12-10); `None`: the pens' palette.
@@ -238,6 +258,14 @@ impl Editor {
             changed |= s.effective_marker_palette() != index;
             s.marker_palette_index = index;
             // Choosing an own palette in the marker row switches "Verschiedene Paletten" on.
+            if index.is_some() {
+                s.separate_palettes_on = Some(true);
+            }
+        }
+        if let Some(index) = self.pending_tape_palette.take() {
+            changed |= s.effective_tape_palette() != index;
+            s.tape_palette_index = index;
+            // Like the marker: choosing an own palette for the tape switches "Verschiedene Paletten" on.
             if index.is_some() {
                 s.separate_palettes_on = Some(true);
             }

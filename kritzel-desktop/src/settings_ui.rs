@@ -2720,14 +2720,14 @@ fn palette_section(
             state.slot = slot;
         }
     }
-    // One palette for everything, or own ones for pens, marker, text boxes (user wish 2026-12-11) and folders (user
-    // wish 2026-12-10). Switched off, the choices stay stored for the next time.
+    // One palette for everything, or own ones for pens, marker, text boxes and tape (user wishes 2026-12-11) and
+    // folders (user wish 2026-12-10). Switched off, the choices stay stored for the next time.
     card(ui, "Paletten", th, result, |c| {
         let mut separate = s.separate_palettes();
         c.switch(
             &mut separate,
             "Verschiedene Paletten",
-            Some("Stifte, Marker, Textfelder und Ordner bekommen je eine eigene Palette. Aus: Marker und Textfelder nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
+            Some("Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
         );
         if separate != s.separate_palettes() {
             s.separate_palettes_on = Some(separate);
@@ -2775,6 +2775,22 @@ fn palette_section(
                     &choices,
                 ) {
                     s.text_palette_index = index;
+                }
+            },
+        );
+        c.row(
+            "Abdeckband",
+            Some("Farben des Klebebands, mit dem du im Lernmodus abdeckst."),
+            |ui| {
+                if let Some(index) = crate::color_picker::palette_picker(
+                    ui,
+                    th,
+                    "tape",
+                    s.tape_palette_index,
+                    Some(("Wie Stift", &pens)),
+                    &choices,
+                ) {
+                    s.tape_palette_index = index;
                 }
             },
         );

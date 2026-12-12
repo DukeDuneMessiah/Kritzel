@@ -928,6 +928,8 @@ impl Split {
             ed.clip_stays = primary.clip_stays;
             ed.palette.clone_from(&primary.palette);
             ed.text_palette.clone_from(&primary.text_palette);
+            ed.tape_palette.clone_from(&primary.tape_palette);
+            ed.tape_palette_index = primary.tape_palette_index;
             ed.palette_choices.clone_from(&primary.palette_choices);
             // The header bar lies above the page: no stroke starts there.
             let filtered = PenFrame {
@@ -940,6 +942,10 @@ impl Split {
                 near: pen.near,
             };
             ed.canvas_ui(&mut child, right, th, icons, &filtered, eraser, allow);
+            // A tape palette chosen in this pane's tape bar is stored by the main editor (`store_preferences`).
+            if let Some(index) = ed.pending_tape_palette.take() {
+                primary.choose_tape_palette(index);
+            }
             let mut view = self.view;
             let (badge_action, pressed) =
                 Self::pane_header(ed, &mut child, head, &mut view, th, icons);

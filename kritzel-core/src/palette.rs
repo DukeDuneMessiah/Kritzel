@@ -125,7 +125,7 @@ impl Settings {
             .then(|| ((index - CUSTOM_INDEX) as usize).min(self.custom_palettes().len() - 1))
     }
 
-    /// Different palettes for pens, marker, text boxes and folders switched on (see `separatePalettes`).
+    /// Different palettes for pens, marker, text boxes, tape and folders switched on (see `separatePalettes`).
     pub fn separate_palettes(&self) -> bool {
         self.separate_palettes_on
             .unwrap_or(self.marker_palette_index.is_some())
@@ -151,6 +151,16 @@ impl Settings {
     /// Colors of the text boxes' palette (the pens' when they have none of their own).
     pub fn text_palette_colors(&self) -> Vec<u32> {
         self.palette_colors_of(self.effective_text_palette().unwrap_or(self.palette_index))
+    }
+
+    /// The tape's own palette as it applies now: `None` while it uses the pens' (also with the switch off).
+    pub fn effective_tape_palette(&self) -> Option<i32> {
+        self.tape_palette_index.filter(|_| self.separate_palettes())
+    }
+
+    /// Colors of the tape's palette (the pens' when it has none of its own).
+    pub fn tape_palette_colors(&self) -> Vec<u32> {
+        self.palette_colors_of(self.effective_tape_palette().unwrap_or(self.palette_index))
     }
 
     /// Colors of the folder palette as they apply now; `None` = the built-in folder colors (also with the switch off).
@@ -419,6 +429,7 @@ impl Settings {
         let selected = self.custom_slot();
         let marker = self.marker_palette_index.and_then(|i| self.slot_of(i));
         let text = self.text_palette_index.and_then(|i| self.slot_of(i));
+        let tape = self.tape_palette_index.and_then(|i| self.slot_of(i));
         let folders = self.folder_palette_index.and_then(|i| self.slot_of(i));
         if self.custom_palettes.len() == 1 {
             self.custom_palettes[0] = CustomPalette {
@@ -434,10 +445,12 @@ impl Settings {
             _ => {}
         }
         // The marker's own palette moves along; if it was the deleted one, the marker follows the pens again (the
-        // text boxes too). The same for the folders' palette: deleted, they go back to the built-in colors.
+        // text boxes and the tape too). The same for the folders' palette: deleted, they go back to the built-in
+        // colors.
         for (own, index) in [
             (marker, &mut self.marker_palette_index),
             (text, &mut self.text_palette_index),
+            (tape, &mut self.tape_palette_index),
             (folders, &mut self.folder_palette_index),
         ] {
             match own {
@@ -803,6 +816,35 @@ mod tests {
         s.new_custom_palette("Other", &[0xFF00_FF00]).unwrap();
         assert!(s.delete_custom_palette(slot));
         assert_eq!(s.text_palette_index, None);
+    }
+
+    #[test]
+    fn the_tape_follows_the_pens_until_it_gets_its_own_palette() {
+        let mut s = Settings {
+            palette_index: 2,
+            ..Default::default()
+        };
+        assert_eq!(s.tape_palette_colors(), ALL[2].colors);
+        s.tape_palette_index = Some(6);
+        s.separate_palettes_on = Some(true);
+        assert_eq!(s.tape_palette_colors(), ALL[6].colors);
+        assert_eq!(
+            s.text_palette_colors(),
+            ALL[2].colors,
+            "the text keeps the pens'"
+        );
+        assert_eq!(serde_json::to_value(&s).unwrap()["tapePalette"], 6);
+        // Switched off, the tape uses the pens' palette again; the choice stays stored.
+        s.separate_palettes_on = Some(false);
+        assert_eq!(s.tape_palette_colors(), ALL[2].colors);
+        assert_eq!(s.tape_palette_index, Some(6));
+        // A deleted custom palette of the tape: it follows the pens again; a later one moves along.
+        s.separate_palettes_on = Some(true);
+        let gone = s.new_custom_palette("Tape", &[0xFF00_00FF]).unwrap();
+        s.tape_palette_index = Some(CUSTOM_INDEX + gone as i32);
+        s.new_custom_palette("Other", &[0xFF00_FF00]).unwrap();
+        assert!(s.delete_custom_palette(gone));
+        assert_eq!(s.tape_palette_index, None);
     }
 
     #[test]

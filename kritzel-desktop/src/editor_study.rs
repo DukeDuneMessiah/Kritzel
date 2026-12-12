@@ -17,6 +17,8 @@ pub(super) struct StudyEditor {
     pub nav_tap: Option<TextTap>,
     pub toolbar: Option<Rect>,
     folded: bool,
+    /// Ids of all covers in the notebook for the study bar's notebook toggle; read once, dropped when covers change.
+    notebook_ids: Option<Vec<String>>,
     pub color: i32,
     pub style: i32,
 }
@@ -34,6 +36,7 @@ impl StudyEditor {
             nav_tap: None,
             toolbar: None,
             folded: false,
+            notebook_ids: None,
             color: settings.last_cover_color,
             style: settings.cover_style,
         }
@@ -50,6 +53,22 @@ impl StudyEditor {
     pub(super) fn reload(&mut self, file: &KritzelFile) {
         self.data = file.study_data();
         self.cached.clear();
+        self.notebook_ids = None;
+    }
+
+    /// Covers in the whole notebook and how many of them are revealed. The ids are read once and kept until the
+    /// covers change, so the study bar does not walk the notebook's data in every frame.
+    fn notebook_counts(&mut self) -> (usize, usize) {
+        let ids = self.notebook_ids.get_or_insert_with(|| {
+            self.data
+                .as_ref()
+                .map_or_else(|_| vec![], StudyData::all_ids)
+        });
+        let open = ids
+            .iter()
+            .filter(|id| self.state.revealed.contains(*id))
+            .count();
+        (ids.len(), open)
     }
 
     pub(super) fn cancel_input(&mut self) {
@@ -63,15 +82,23 @@ impl StudyEditor {
     }
 }
 
+/// What the tape bar and the study bar (and the ribbon's study section) ask for.
 pub(super) enum Action {
-    Writing(bool),
     RevealPage(bool),
     RevealNotebook(bool),
     SetColor(i32),
     SetStyle(i32),
+    /// The tape's own palette, `None` = the pens' (user wish 2026-12-11).
+    SetPalette(Option<i32>),
+    EditPalette,
     Delete,
+    /// From the tape bar into the study mode.
     Start,
+    /// Leave the study mode.
     End,
+    /// From the study mode back to the tape (user wish 2026-12-11).
+    Tape,
+    /// Leave the tape.
     Done,
 }
 
@@ -79,6 +106,17 @@ impl Editor {
     pub fn study_preferences(&mut self, color: i32, style: i32) {
         self.study.color = color;
         self.study.style = style;
+    }
+
+    /// The header bar's one button for tape and study mode (user wish 2026-12-11): in study mode it ends the study
+    /// mode, otherwise it switches the tape on or off. Either way the button shows the tape again afterwards.
+    pub(super) fn cover_button(&mut self) {
+        let active = self.active_mut();
+        if active.study.state.active {
+            active.set_study_mode(false);
+        } else {
+            active.toggle_cover_tool();
+        }
     }
 
     pub(super) fn toggle_cover_tool(&mut self) {
@@ -211,6 +249,7 @@ impl Editor {
                 self.file.set_entry(ENTRY, bytes);
                 self.study.data = Ok(data);
                 self.study.cached.remove(&page);
+                self.study.notebook_ids = None;
                 self.endless_edge = None;
                 self.study.selected = selected;
                 self.undo.push(super::PageEdit::Study(previous));
@@ -237,10 +276,6 @@ impl Editor {
     pub(super) fn study_action(&mut self, action: Action) {
         let page = self.page_ref().id.clone();
         match action {
-            Action::Writing(writing) => {
-                self.cancel_canvas_input();
-                self.study.state.writing = writing;
-            }
             Action::RevealPage(reveal) => {
                 if let Ok(data) = &self.study.data {
                     if reveal {
@@ -283,12 +318,21 @@ impl Editor {
                 }
             }
             Action::SetStyle(style) => self.study.style = style,
+            Action::SetPalette(index) => self.choose_tape_palette(index),
+            Action::EditPalette => self.pending_action = Some(EdAction::EditPalette),
             Action::Start => self.set_study_mode(true),
             Action::End => self.set_study_mode(false),
+            Action::Tape => {
+                self.set_study_mode(false);
+                self.toggle_cover_tool();
+            }
             Action::Done => self.toggle_cover_tool(),
         }
     }
 
+    /// Tape bar (while covering) and study bar (in study mode), both in the place of the tool row. User wish
+    /// 2026-12-11: one header button for both; the tape bar chooses the tape's palette and goes into the study mode,
+    /// the study bar has a toggle each for the page and the notebook and goes back to the tape.
     pub(super) fn study_toolbar(&mut self, ui: &Ui, th: &Theme, rect: Rect, allow: bool) {
         self.study.toolbar = None;
         let active = self.study.state.active;
@@ -301,16 +345,29 @@ impl Editor {
             .iter()
             .filter(|c| self.study.state.revealed.contains(&c.id))
             .count();
+        // The toggles show the state: open once every cover is revealed, otherwise closed.
+        let page_open = total > 0 && open == total;
+        let (book_total, book_open) = if active {
+            self.study.notebook_counts()
+        } else {
+            (0, 0)
+        };
+        let book_all_open = book_total > 0 && book_open == book_total;
+        // With a single page (or the endless canvas) the page toggle already covers the notebook.
+        let one_page = self.is_endless_page() || self.file.meta.pages.len() <= 1;
         let mut action = None;
-        let (writing, folded, selected, style, color) = (
-            self.study.state.writing,
+        let (folded, selected, style, color) = (
             self.study.folded,
             self.study.selected.is_some(),
             self.study.style,
             self.study.color,
         );
-        let colors = self.palette.clone();
-        let mut toast = None;
+        let (pens, tape, tape_index, choices) = (
+            &self.palette,
+            &self.tape_palette,
+            self.tape_palette_index,
+            &self.palette_choices,
+        );
         // Goodnotes style: the colors of the tool row (modern: neutral selection).
         let (goodnotes, modern) = (self.goodnotes, self.row_modern);
         let row_theme = if goodnotes { self.row_theme(th) } else { *th };
@@ -359,114 +416,105 @@ impl Editor {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let icons = &mut self.text_icons;
                         ui.horizontal(|ui| {
-                            if active {
-                                if folded {
-                                    if bar_item(
-                                        ui,
-                                        icons,
-                                        th,
-                                        "a_school",
-                                        "Lernmodus",
-                                        true,
-                                        true,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.study.folded = false;
-                                    }
+                            if active && folded {
+                                if bar_item(
+                                    ui,
+                                    icons,
+                                    th,
+                                    "a_school",
+                                    "Lernmodus",
+                                    true,
+                                    true,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    self.study.folded = false;
+                                }
+                            } else if active {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(crate::i18n::trs(if total == 0 {
+                                        "Keine Abdeckung\nauf dieser Seite".to_string()
+                                    } else {
+                                        format!("{open} von {total}\naufgedeckt")
+                                    }))
+                                    .font(font(12.5, W::Medium))
+                                    .color(th.acc),
+                                );
+                                ui.add_space(6.0);
+                                // Tapping a cover reveals it: the mode of the study bar, always on.
+                                bar_item(
+                                    ui,
+                                    icons,
+                                    th,
+                                    "mi_TouchApp",
+                                    "Aufdecken",
+                                    true,
+                                    true,
+                                    false,
+                                );
+                                let (icon, label) = if page_open {
+                                    ("mi_Visibility", "Seite auf")
                                 } else {
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        egui::RichText::new(crate::i18n::trs(if total == 0 {
-                                            "Keine Abdeckung\nauf dieser Seite".to_string()
-                                        } else {
-                                            format!("{open} von {total}\naufgedeckt")
-                                        }))
-                                        .font(font(12.5, W::Medium))
-                                        .color(th.acc),
-                                    );
-                                    ui.add_space(6.0);
+                                    ("mi_VisibilityOff", "Seite zu")
+                                };
+                                if bar_item(ui, icons, th, icon, label, false, total > 0, false)
+                                    .clicked()
+                                {
+                                    action = Some(Action::RevealPage(!page_open));
+                                }
+                                if !one_page {
+                                    let (icon, label) = if book_all_open {
+                                        ("g_bookOpen", "Heft auf")
+                                    } else {
+                                        ("g_bookClosed", "Heft zu")
+                                    };
                                     if bar_item(
                                         ui,
                                         icons,
                                         th,
-                                        "mi_TouchApp",
-                                        "Aufdecken",
-                                        !writing,
-                                        true,
+                                        icon,
+                                        label,
+                                        false,
+                                        book_total > 0,
                                         false,
                                     )
                                     .clicked()
                                     {
-                                        action = Some(Action::Writing(false));
+                                        action = Some(Action::RevealNotebook(!book_all_open));
                                     }
-                                    if bar_item(
-                                        ui,
-                                        icons,
-                                        th,
-                                        "mi_Edit",
-                                        "Schreiben",
-                                        writing,
-                                        true,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some(Action::Writing(true));
-                                    }
-                                    if bar_item(
-                                        ui,
-                                        icons,
-                                        th,
-                                        "mi_VisibilityOff",
-                                        "Seite zu",
-                                        false,
-                                        total > 0,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some(Action::RevealPage(false));
-                                    }
-                                    if bar_item(
-                                        ui,
-                                        icons,
-                                        th,
-                                        "mi_Visibility",
-                                        "Seite auf",
-                                        false,
-                                        total > 0,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some(Action::RevealPage(true));
-                                    }
-                                    let more = bar_item(
-                                        ui,
-                                        icons,
-                                        th,
-                                        "mi_MoreHoriz",
-                                        "Heft",
-                                        false,
-                                        total > 0,
-                                        false,
-                                    );
-                                    egui::Popup::menu(&more).app_menu().show(|ui| {
-                                        for (label, reveal) in [
-                                            ("Alle im Heft abdecken", false),
-                                            ("Alle im Heft aufdecken", true),
-                                        ] {
-                                            if ui.button(crate::i18n::tx(label)).clicked() {
-                                                action = Some(Action::RevealNotebook(reveal));
-                                                ui.close();
-                                            }
-                                        }
-                                    });
+                                }
+                                if bar_item(
+                                    ui,
+                                    icons,
+                                    th,
+                                    "mi_ExpandLess",
+                                    "Zuklappen",
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    self.study.folded = true;
+                                }
+                                if bar_item(
+                                    ui,
+                                    icons,
+                                    th,
+                                    "ag_cover",
+                                    "Abdeckband",
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::Tape);
                                 }
                             } else {
-                                if bar_item(
+                                let palette_button = bar_item(
                                     ui,
                                     icons,
                                     th,
@@ -475,14 +523,66 @@ impl Editor {
                                     false,
                                     true,
                                     false,
-                                )
-                                .clicked()
-                                {
-                                    toast = Some(
-                                        "Paletten wählst du in den Einstellungen unter „Farben“.",
-                                    );
-                                }
-                                for &c in &colors {
+                                );
+                                egui::Popup::menu(&palette_button)
+                                    .app_menu()
+                                    .frame(super::pointer::menu_frame(ui, th))
+                                    .show(|ui| {
+                                        ui.set_width(300.0);
+                                        super::pointer::menu_caption(
+                                            ui,
+                                            th,
+                                            "Palette für Abdeckband",
+                                        );
+                                        egui::ScrollArea::vertical().max_height(360.0).show(
+                                            ui,
+                                            |ui| {
+                                                if crate::color_picker::palette_row(
+                                                    ui,
+                                                    th,
+                                                    "Wie Stift",
+                                                    pens,
+                                                    tape_index.is_none(),
+                                                )
+                                                .clicked()
+                                                {
+                                                    action = Some(Action::SetPalette(None));
+                                                    ui.close();
+                                                }
+                                                for (index, name, colors) in choices {
+                                                    if crate::color_picker::palette_row(
+                                                        ui,
+                                                        th,
+                                                        name,
+                                                        colors,
+                                                        tape_index == Some(*index),
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        action =
+                                                            Some(Action::SetPalette(Some(*index)));
+                                                        ui.close();
+                                                    }
+                                                }
+                                            },
+                                        );
+                                        super::pointer::menu_separator(ui, th);
+                                        if super::pointer::menu_row(
+                                            ui,
+                                            icons,
+                                            th,
+                                            "mi_Palette",
+                                            "Farbpalette bearbeiten",
+                                            "",
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            action = Some(Action::EditPalette);
+                                            ui.close();
+                                        }
+                                    });
+                                for &c in tape {
                                     let (r, resp) =
                                         ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
                                     if (color as u32 | 0xFF00_0000) == c {
@@ -509,48 +609,30 @@ impl Editor {
                                 {
                                     action = Some(Action::Delete);
                                 }
-                            }
-                            if !folded || !active {
+                                // The tape's look; the study mode shows it as chosen here.
                                 let brush =
                                     bar_item(ui, icons, th, "mi_Brush", "Stil", false, true, false);
-                                egui::Popup::menu(&brush).app_menu().show(|ui| {
-                                    for (i, label) in
-                                        [(0, "Washi-Tape"), (1, "Schlicht"), (2, "Markerband")]
-                                    {
-                                        if ui
-                                            .selectable_label(style == i, crate::i18n::tx(label))
-                                            .clicked()
+                                egui::Popup::menu(&brush)
+                                    .app_menu()
+                                    .frame(super::pointer::menu_frame(ui, th))
+                                    .show(|ui| {
+                                        for (i, label) in
+                                            [(0, "Washi-Tape"), (1, "Schlicht"), (2, "Markerband")]
                                         {
-                                            action = Some(Action::SetStyle(i));
-                                            ui.close();
+                                            if super::pointer::menu_choice(
+                                                ui,
+                                                icons,
+                                                th,
+                                                label,
+                                                style == i,
+                                            )
+                                            .clicked()
+                                            {
+                                                action = Some(Action::SetStyle(i));
+                                                ui.close();
+                                            }
                                         }
-                                    }
-                                });
-                            }
-                            if active {
-                                if !folded
-                                    && bar_item(
-                                        ui,
-                                        icons,
-                                        th,
-                                        "mi_ExpandLess",
-                                        "Zuklappen",
-                                        false,
-                                        true,
-                                        false,
-                                    )
-                                    .clicked()
-                                {
-                                    self.study.folded = true;
-                                }
-                                if bar_item(
-                                    ui, icons, th, "mi_Close", "Beenden", false, true, false,
-                                )
-                                .clicked()
-                                {
-                                    action = Some(Action::End);
-                                }
-                            } else {
+                                    });
                                 if bar_item(
                                     ui,
                                     icons,
@@ -565,18 +647,18 @@ impl Editor {
                                 {
                                     action = Some(Action::Start);
                                 }
-                                if bar_item(ui, icons, th, "mi_Check", "Fertig", false, true, false)
-                                    .clicked()
-                                {
-                                    action = Some(Action::Done);
-                                }
+                            }
+                            let (icon, label, leave) = if active {
+                                ("mi_Close", "Beenden", Action::End)
+                            } else {
+                                ("mi_Check", "Fertig", Action::Done)
+                            };
+                            if bar_item(ui, icons, th, icon, label, false, true, false).clicked() {
+                                action = Some(leave);
                             }
                         });
                     });
             });
-        if let Some(text) = toast {
-            self.pending_toast = Some(text.into());
-        }
         self.study.toolbar = Some(bar.response.rect.intersect(rect));
         if let Some(action) = action {
             self.study_action(action);
@@ -894,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn study_taps_and_navigation_do_not_write_and_writing_accepts_stylus() {
+    fn study_taps_and_navigation_do_not_write() {
         let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
         let ctx = egui::Context::default();
         editor.toggle_cover_tool();
@@ -917,15 +999,162 @@ mod tests {
         assert!(editor.study.state.revealed.contains(&id));
         tap(&mut editor);
         assert!(!editor.study.state.revealed.contains(&id));
+        // The study bar has no write mode (user wish 2026-12-11): the pen never writes here.
         drag(&mut editor, &ctx, pos2(400.0, 340.0), pos2(490.0, 355.0));
         assert!(editor.elements().is_empty());
-        editor.study_action(Action::Writing(true));
-        tap(&mut editor);
-        assert!(editor.elements().is_empty());
-        drag(&mut editor, &ctx, pos2(400.0, 340.0), pos2(490.0, 355.0));
-        assert!(matches!(editor.elements(), [Element::Stroke(_)]));
         editor.set_study_mode(false);
         editor.set_study_mode(true);
         assert!(editor.study.state.revealed.is_empty());
+    }
+
+    /// Example notebook for the tape and study mode workflow (user wish 2026-12-11): three pages of questions, the
+    /// answers under tape, so the page and notebook toggles of the study bar can be tried.
+    /// `cargo test -p kritzel-desktop --lib example_notebook_study -- --ignored`, stored under
+    /// `claude/beispiele/lernmodus/`.
+    #[test]
+    #[ignore]
+    fn example_notebook_study() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/lernmodus");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pages = [
+            (
+                "p1",
+                "Hauptstädte",
+                [
+                    ("Frankreich", "Paris"),
+                    ("Italien", "Rom"),
+                    ("Kanada", "Ottawa"),
+                ],
+            ),
+            (
+                "p2",
+                "Rechnen",
+                [("7 · 8", "56"), ("144 : 12", "12"), ("15 % von 80", "12")],
+            ),
+            (
+                "p3",
+                "Englisch",
+                [
+                    ("der Schmetterling", "butterfly"),
+                    ("die Ameise", "ant"),
+                    ("das Eichhörnchen", "squirrel"),
+                ],
+            ),
+        ];
+        let meta_pages: Vec<_> = pages
+            .iter()
+            .map(|(id, ..)| serde_json::json!({"id": id, "w": 595, "h": 842, "tpl": "LINED"}))
+            .collect();
+        let mut file = KritzelFile::new(
+            serde_json::from_value(serde_json::json!({
+                "id": "beispiel-lernmodus",
+                "title": "Beispiel: Lernmodus",
+                "folder": "",
+                "pages": meta_pages,
+            }))
+            .unwrap(),
+        );
+        let ink = -14540254;
+        let text = |id: String, text: &str, x: f64, y: f64, size: f64| serde_json::json!({"t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink});
+        // Tape colors as in the standard palette: blue, green, orange.
+        let colors = [0xFF1E_6BFFu32, 0xFF1F_A35Bu32, 0xFFF0_8A1Eu32];
+        for (n, (page, title, questions)) in pages.iter().enumerate() {
+            let mut elements = vec![text(format!("{page}-t"), title, 60.0, 60.0, 24.0)];
+            for (i, (question, answer)) in questions.iter().enumerate() {
+                let y = 140.0 + i as f64 * 90.0;
+                elements.push(text(format!("{page}-q{i}"), question, 60.0, y, 18.0));
+                elements.push(text(format!("{page}-a{i}"), answer, 320.0, y, 18.0));
+                let cover = Cover::from_drag(
+                    format!("{page}-band{i}"),
+                    (305.0, y - 8.0),
+                    (520.0, y + 34.0),
+                    colors[n] as i32 as i64,
+                )
+                .unwrap();
+                file.put_cover(page, cover).unwrap();
+            }
+            file.pages.entry((*page).into()).or_default().elements =
+                serde_json::from_value(serde_json::Value::Array(elements)).unwrap();
+        }
+        let path = dir.join("Beispiel Lernmodus.kritzel");
+        kritzel_core::storage::save_archive(&file, &path).unwrap();
+        let back = kritzel_core::storage::read_archive(&path).unwrap();
+        assert_eq!(back.meta.pages.len(), 3);
+        assert_eq!(back.study_data().unwrap().all_ids().len(), 9);
+    }
+
+    fn tape(id: &str, at: f64) -> Cover {
+        Cover::from_drag(id.into(), (at, at), (at + 100.0, at + 40.0), 0xFF00_66FF).unwrap()
+    }
+
+    #[test]
+    fn the_notebook_toggle_opens_every_page_and_the_tape_button_leads_back() {
+        let mut editor = super::super::test_util::editor_pages(2, Tool::Pen("BALLPOINT"));
+        editor.add_cover(tape("a", 100.0));
+        editor.page = 1;
+        editor.add_cover(tape("b", 200.0));
+        editor.set_study_mode(true);
+        assert_eq!(editor.study.notebook_counts(), (2, 0));
+        editor.study_action(Action::RevealNotebook(true));
+        assert_eq!(editor.study.notebook_counts(), (2, 2));
+        editor.study_action(Action::RevealNotebook(false));
+        assert_eq!(editor.study.notebook_counts(), (2, 0));
+        // The page toggle stays on its page.
+        editor.study_action(Action::RevealPage(true));
+        assert_eq!(editor.study.notebook_counts(), (2, 1));
+        assert!(editor.study.state.revealed.contains("b"));
+        // Back to the tape: a new strip counts at once.
+        editor.study_action(Action::Tape);
+        assert!(editor.study.covering && !editor.study.state.active);
+        editor.add_cover(tape("c", 300.0));
+        editor.study_action(Action::Start);
+        assert!(editor.study.state.active && !editor.study.covering);
+        assert_eq!(editor.study.notebook_counts(), (3, 0));
+    }
+
+    #[test]
+    fn the_header_button_ends_either_mode_and_starts_the_tape() {
+        // No separate study button any more; the tape keeps its settings key.
+        assert!(!RAIL_ORDER.contains(&7));
+        assert_eq!(rail_key(6), "cover");
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        editor.cover_button();
+        assert!(editor.study.covering);
+        editor.study_action(Action::Start);
+        // In study mode the button ends it; afterwards neither mode is on and the button shows the tape again.
+        editor.cover_button();
+        assert!(!editor.study.covering && !editor.study.state.active);
+        editor.cover_button();
+        assert!(editor.study.covering);
+        editor.cover_button();
+        assert!(!editor.study.covering);
+    }
+
+    #[test]
+    fn the_tape_takes_its_own_palette_and_keeps_it_through_the_settings() {
+        use kritzel_core::palette::ALL;
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let mut settings = kritzel_core::settings::Settings {
+            palette_index: 2,
+            ..Default::default()
+        };
+        editor.sync_favorites(&settings);
+        assert_eq!(editor.tape_palette, ALL[2].colors, "follows the pens");
+        editor.study_action(Action::SetPalette(Some(5)));
+        assert_eq!(editor.tape_palette, ALL[5].colors);
+        editor.store_preferences(&mut settings).unwrap();
+        assert_eq!(settings.tape_palette_index, Some(5));
+        assert!(
+            settings.separate_palettes(),
+            "an own palette switches them on"
+        );
+        // A new pens' palette leaves the tape's alone; "Wie Stift" follows the pens again.
+        editor.choose_palette(3);
+        assert_eq!(editor.tape_palette, ALL[5].colors);
+        editor.study_action(Action::SetPalette(None));
+        assert_eq!(editor.tape_palette, ALL[3].colors);
+        editor.store_preferences(&mut settings).unwrap();
+        assert_eq!(settings.tape_palette_index, None);
     }
 }
