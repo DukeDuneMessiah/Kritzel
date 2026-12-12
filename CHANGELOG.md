@@ -3,6 +3,13 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## Unreleased
+
+### Improved
+
+- Calmer header in the Ribbon view: the open notebook is a pill lightly tinted in its color, the chosen section a
+  light pill; the line in the notebook color stays. The tab menu can sort the tabs by name or date.
+
 ## v0.5.0
 
 ### New

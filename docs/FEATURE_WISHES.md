@@ -792,3 +792,10 @@ written back). Cards are limited to 512 KB.
 - **Markdown footnotes:** `[^name]` becomes a small raised number in the order of the first reference (a link within
   the note), the definitions stand numbered at the end below a rule (`markdown_doc`, `Block::anchor`). A card ignores
   links within its text instead of handing `#…` to the browser.
+- **Ribbon view header, look "H4"** (user choice among sketches, 2026-12-12): the open notebook is a pill tinted in
+  its color (text in ink drawn toward that color) instead of a solid blue pill; the chosen section (Zeichnen, …) is a
+  light pill in the ribbon's color instead of an underline; ▾ and + stand without a circle; the full-width line in
+  the notebook color stays. Rounded rectangles (radius 9) instead of capsules. `notebook_tabs.rs` (`tab_tint`,
+  `tab_text`, `PILL_R`); a test keeps the text on every tint at 4.5:1 or better.
+- **Sorting the ribbon tabs:** besides dragging, the tab menu offers "Tabs sortieren" (by name, last changed,
+  last created); it writes the own order once (`library::sort_tabs`), pinned tabs stay first.
