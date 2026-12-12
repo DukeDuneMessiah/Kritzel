@@ -2767,3 +2767,16 @@ Kategorie für den nächsten gespeicherten Baustein	Category for the next saved 
 Kategorie	Category
 Name der Kategorie	Category name
 In Gruppe verschieben	Move to group
+Tabellen und Diagramme	Tables and charts
+Markdown einfügen …	Insert Markdown…
+Kritzel-Bibliothek	Kritzel library
+Durchsucht die Titel der Markdown-Notizen in dieser Bibliothek. Verknüpfte Karten folgen Änderungen an der Notiz.	Searches Markdown note titles in this library. Linked cards update when the note changes.
+Alle Fächer	All subjects
+Ohne Fach	No subject
+Notiztitel suchen …	Search note titles…
+Keine passenden Markdown-Notizen.	No matching Markdown notes.
+Vom Gerät	From your device
+Kritzel fügt eine Kopie ins Heft ein. Spätere Änderungen an der Originaldatei erscheinen nicht in der Karte.	Kritzel inserts a copy into the notebook. Later edits to the original file won’t appear in the card.
+Datei auswählen …	Choose file…
+Markdown-Datei konnte nicht eingefügt werden.	The Markdown file could not be inserted.
+Seite gewechselt. Bitte Markdown erneut einfügen.	The page changed. Please insert the Markdown again.

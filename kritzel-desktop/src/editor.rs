@@ -188,6 +188,7 @@ mod search;
 mod shape_hold;
 #[path = "editor_split.rs"]
 mod split;
+pub(crate) use split::Split as AlongsidePdf;
 #[path = "editor_study.rs"]
 mod study;
 #[path = "editor_tool_row.rs"]
@@ -2336,13 +2337,12 @@ impl Editor {
         icons: &mut Icons,
     ) -> egui::Response {
         let r = Rect::from_center_size(c, vec2(38.0, 38.0));
-        let resp = ui
-            .interact(
-                r,
-                ui.scope_id().with((icon, title, c.x as i32, c.y as i32)),
-                Sense::click(),
-            )
-            .on_hover_text(crate::i18n::tx(title));
+        let resp = ui.interact(
+            r,
+            ui.scope_id().with((icon, title, c.x as i32, c.y as i32)),
+            Sense::click(),
+        );
+        let resp = Self::toolbar_tooltip(resp, || crate::i18n::tx(title));
         if resp.hovered() && !disabled {
             ui.painter().circle_filled(c, 19.0, th.surface2);
         }
@@ -2358,6 +2358,15 @@ impl Editor {
             },
         );
         resp
+    }
+
+    fn toolbar_tooltip(resp: egui::Response, label: impl FnOnce() -> String) -> egui::Response {
+        if cfg!(target_os = "android") {
+            // A stylus hovering near the tablet toolbar can keep a tooltip over an adjacent tool.
+            resp
+        } else {
+            resp.on_hover_text(label())
+        }
     }
 
     /// SymbolButton 44 dp, radius 12, selected = primaryContainer.
@@ -5545,8 +5554,10 @@ impl Editor {
         self.comment_ui(ui, th, pen, pen_eraser);
         self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
-        if let Some(EdAction::Toast(error)) = self.canvas_menu_ui(ui, th) {
-            self.pending_toast = Some(error);
+        match self.canvas_menu_ui(ui, th) {
+            Some(EdAction::Toast(error)) => self.pending_toast = Some(error),
+            Some(action) => self.pending_action = Some(action),
+            None => {}
         }
     }
 

@@ -26,10 +26,12 @@ pub(super) fn write_into_pdf(pdf: &std::path::Path, file: &KritzelFile) -> Resul
 }
 
 #[derive(Default)]
-pub(super) struct Split {
+pub(crate) struct Split {
     pub open: bool,
     pub editor: Option<Box<Editor>>,
     pub active: bool,
+    /// A PDF opened alongside follows notebook tabs.
+    pdf: bool,
     docs: Vec<Entry>,
     last_tools: Option<Tools>,
     pdf_picker: Option<host::FilePicker>,
@@ -54,6 +56,28 @@ const VIEW_BUTTON: usize = 6;
 const GAP: f32 = 8.0;
 
 impl Split {
+    pub(crate) fn save(&mut self) -> Result<(), String> {
+        if let Some(editor) = &mut self.editor {
+            editor.save()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn poll_save(&mut self, ctx: &egui::Context) -> Option<String> {
+        let editor = self.editor.as_mut()?;
+        let error = editor.poll_background_save();
+        if error.is_none()
+            && editor.dirty
+            && let Err(error) = editor.save_in_background()
+        {
+            return Some(error);
+        }
+        if editor.saving_in_background() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        error
+    }
+
     #[cfg(test)]
     pub(super) fn set_ratio(&mut self, ratio: f32) {
         self.ratio = ratio;
@@ -148,10 +172,30 @@ impl Editor {
     ) {
         let mut right = Editor::new(file, None);
         right.pdf_direct = Some(pdf);
+        self.split.pdf = true;
         self.split.open = true;
         self.split.editor = Some(Box::new(right));
         self.split.hidden = hidden;
         self.split.set_ratio(ratio);
+    }
+
+    pub(crate) fn take_alongside_pdf(&mut self) -> Option<Split> {
+        if !self.split.pdf || self.split.editor.is_none() {
+            return None;
+        }
+        let mut split = std::mem::take(&mut self.split);
+        split.active = false;
+        split.last_tools = None;
+        Some(split)
+    }
+
+    pub(crate) fn attach_alongside_pdf(&mut self, saved: &mut Option<Split>) {
+        if self.split.editor.is_none()
+            && let Some(split) = saved.take()
+        {
+            self.split = split;
+            self.fit_pending = true;
+        }
     }
 
     /// How far the notebook starts right of `rect` (the canvas): 0 unless the document alongside is on the left.
@@ -205,6 +249,7 @@ impl Editor {
             right.save()?;
         }
         self.split.editor = None;
+        self.split.pdf = false;
         self.split.active = false;
         self.split.last_tools = None;
         self.split.open = true;
@@ -304,6 +349,7 @@ impl Editor {
         self.split.editor = None;
         self.split.open = true;
         self.split.install(file, Some(path), tools);
+        self.split.pdf = true;
         self.split.active = true;
         self.fit_pending = true;
         Ok(())
@@ -358,6 +404,7 @@ impl Split {
         let mut editor = Editor::new(file, path);
         tools.apply(&mut editor);
         self.editor = Some(Box::new(editor));
+        self.pdf = false;
         self.last_tools = Some(tools);
         self.active = false;
         self.pdf_picker = None;
@@ -387,6 +434,7 @@ impl Split {
             .map_err(|e| format!("PDF konnte nicht geöffnet werden: {e}"))?;
         self.open = true;
         self.install(file, None, tools);
+        self.pdf = true;
         if let Some(right) = &mut self.editor {
             right.pdf_direct = Some(path);
             right.set_read_only(read_only);
@@ -835,9 +883,12 @@ impl Split {
             std::mem::swap(&mut main, &mut pane);
         }
         if self.divider(ui, rect, gap, th) {
-            // After dragging, refit both pages and center them.
+            // Refit the notebook. Preserve the document's reading position if a lock is active.
             primary.fit_pending = true;
-            if let Some(ed) = &mut self.editor {
+            if let Some(ed) = &mut self.editor
+                && !self.view.lock_sideways
+                && !self.view.lock_zoom
+            {
                 ed.fit_pending = true;
             }
         }

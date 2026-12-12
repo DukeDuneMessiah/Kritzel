@@ -25,6 +25,17 @@ The APK is built without Gradle (Android SDK/NDK required; javac → d8 → `cla
 takes long (about two hours on a laptop), incremental builds about six minutes in release. `kritzel-desktop` also checks for
 `aarch64-linux-android` and `x86_64-linux-android` with `cargo check`.
 
+## Updates from GitHub Releases
+
+Release tags `vX.Y.Z` set the APK's version name and increasing version code. To install updates over an existing
+APK, GitHub Actions must sign every release with the same key. Store the release keystore as
+`ANDROID_KEYSTORE_BASE64` in the repository's Actions secrets, with `ANDROID_KEY_ALIAS`,
+`ANDROID_KEYSTORE_PASS` and `ANDROID_KEY_PASS`. Keep a private backup of that key. Without those settings,
+the APK is signed with a temporary debug key and Android can reject it as an update.
+
+Users switching from an APK signed with a different key should export a backup of their notebooks before uninstalling
+the older APK. Android does not accept the new signature in place of the installed one.
+
 ## Lifecycle
 
 The activity handles all configuration changes itself (`configChanges` in the manifest, including attaching a keyboard,

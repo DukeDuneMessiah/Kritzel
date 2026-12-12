@@ -344,10 +344,6 @@ impl ShapeHold {
     }
 
     fn recognize(&self, points: &[f64]) -> Option<Recognition> {
-        // 4 points (12 floats) suffice for fast straight strokes on 60 Hz tablets while rejecting taps.
-        if points.len() < 12 {
-            return None;
-        }
         // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
         // Only known shapes are recognized; arbitrary open angles and polylines stay ink.
         crate::math_symbols::recognize_math(points)
@@ -405,6 +401,21 @@ mod tests {
             "{:?}",
             found.points
         );
+    }
+
+    #[test]
+    fn three_reports_are_enough_for_a_long_straight_held_line() {
+        let held = |points: &[f64], math: bool| {
+            let mut hold = ShapeHold::default();
+            hold.set_math(math.then(MathRules::default));
+            hold.moved(0, 0.0, 0.0);
+            hold.tick(380, points).map(|found| found.shapes()[0].kind)
+        };
+        let fast_line = [0., 0., 0.5, 19., 1., 0.5, 41., 2., 0.5];
+        let checkmark = [0., 11., 0.5, 6., 20., 0.5, 23., 0., 0.5];
+        assert_eq!(held(&fast_line, false), Some("LINE"));
+        assert_eq!(held(&checkmark, false), None);
+        assert_eq!(held(&fast_line, true), None);
     }
 
     #[test]

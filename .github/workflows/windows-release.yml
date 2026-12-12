@@ -132,8 +132,10 @@ jobs:
         run: |
           mkdir -p release
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore")
             export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          else
+            echo "::warning::Android signing secrets are missing. This APK uses a runner-generated debug key and cannot update an APK with a different certificate."
           fi
           OUT_APK="release/kritzel-android-arm64.apk" bash kritzel-android/build-apk.sh
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"

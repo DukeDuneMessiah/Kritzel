@@ -243,7 +243,10 @@ fn root(points: &[Point], (l, t, r, b): (f64, f64, f64, f64)) -> Option<Recogniz
         ],
     )?;
     let (start, foot, peak, end) = (found[0], found[1], found[2], found[3]);
-    let over = end[0] - peak[0] >= 0.3 * w && (end[1] - peak[1]).abs() < 0.25 * h;
+    // A tick can flatten a little at the end of its upstroke. A root needs a distinct overbar.
+    let bar_width = end[0] - peak[0];
+    let bar_rise = (end[1] - peak[1]).abs();
+    let over = bar_width >= 0.3 * w && bar_rise <= 0.30 * bar_width + 0.03 * h;
     (over && foot[0] < peak[0] && foot[1] > start[1] + 0.15 * h).then_some(())?;
     frame("ROOT", (l, t, r, b))
 }
@@ -308,6 +311,12 @@ mod tests {
             );
             assert!((bounds.r - (100.0 + w)).abs() < 4.0 && (bounds.b - (200.0 + h)).abs() < 4.0);
         }
+    }
+
+    #[test]
+    fn a_checkmark_with_a_rising_tail_is_not_a_root() {
+        let tick = polyline(&[[0., 12.], [12., 40.], [29., 8.], [46., 1.]]);
+        assert_ne!(recognize_math(&tick).map(|s| s.kind), Some("ROOT"));
     }
 
     /// User feedback, 2026-11-09: brackets turned into single lines when holding.

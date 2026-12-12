@@ -520,12 +520,18 @@ impl Editor {
             let anchor = multi
                 .map(|touch| touch.center_pos - touch.translation_delta)
                 .or(hover);
-            let a = anchor.unwrap_or(rect.center()) - rect.min;
+            let mut a = anchor.unwrap_or(rect.center()) - rect.min;
+            if self.lock_sideways {
+                a.x = rect.width() * 0.5;
+            }
             let nz = (self.zoom * zd).clamp(0.1, 8.0);
             self.offset = a - (a - self.offset) * (nz / self.zoom);
             self.zoom = nz;
             if let Some(touch) = multi {
-                self.offset += touch.translation_delta;
+                self.offset.y += touch.translation_delta.y;
+                if !self.lock_sideways {
+                    self.offset.x += touch.translation_delta.x;
+                }
             }
             if self.page_ref().endless == Some(true) && self.canvas_mode() == CanvasMode::OneNote {
                 let (x, y) = self.endless_edge().clamp_offset(

@@ -33,6 +33,33 @@ fn draw(
     output.textures_delta.clear();
 }
 #[test]
+fn alongside_pdf_follows_a_different_notebook_without_reopening() {
+    let mut original = editor("original");
+    let mut next = editor("next");
+    original.split.open = true;
+    original.split.pdf = true;
+    original.split.view.lock_sideways = true;
+    original.split.editor = Some(Box::new(editor("document")));
+    let document = original.split.editor.as_mut().unwrap();
+    let identity = std::ptr::from_ref(document.as_ref());
+    document.zoom = 1.7;
+    document.offset = vec2(-30.0, -150.0);
+    original.split.active = true;
+
+    let mut transfer = original.take_alongside_pdf();
+    next.attach_alongside_pdf(&mut transfer);
+
+    assert!(original.split.editor.is_none());
+    assert!(transfer.is_none());
+    assert!(!next.split.active);
+    assert!(next.split.view.lock_sideways);
+    let document = next.split.editor.as_deref().unwrap();
+    assert_eq!(std::ptr::from_ref(document), identity);
+    assert_eq!(document.zoom, 1.7);
+    assert_eq!(document.offset, vec2(-30.0, -150.0));
+}
+
+#[test]
 fn split_routes_a_crossing_stroke_to_one_notebook_and_uses_shared_tools() {
     use crate::pen::Sample;
     let mut main = editor("left");

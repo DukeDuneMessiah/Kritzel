@@ -593,6 +593,13 @@ Tracked for future work:
   answers shown afterwards; or user-made templates, or questions taken from PDFs of past exams.
 - Keep the shapes organized by use; check with the tester whether the new grid is enough.
 
+## 2026-12-12: Feedback on v0.4.2 (GitHub #2)
+
+- Consider optional presentation frames on endless canvases, straightening lines of handwriting, and a right-angle shape.
+- Make the continuous page view easier to discover when adding paper pages.
+- Include personal preferences in a restorable backup, and consider a larger undo history with a memory limit.
+- Follow up on the unspecified mixed-language settings chips and pen style quirks when the affected controls are known.
+
 ## 2026-12-11: One look for menus and dialogs
 
 - Menus and dialogs of newer features kept coming out in egui's default look (small, very round buttons, plain text

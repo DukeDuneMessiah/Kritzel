@@ -115,7 +115,33 @@ fn stroke(input: &[f64]) -> Option<(Vec<Point>, f64)> {
     (points.len() >= 4).then_some((points, len))
 }
 
+fn clean_line(first: Point, last: Point) -> RecognizedShape {
+    let [dx, dy] = [(last[0] - first[0]).abs(), (last[1] - first[1]).abs()];
+    let mut end = last;
+    if dy < 0.09 * dx {
+        end[1] = first[1];
+    } else if dx < 0.09 * dy {
+        end[0] = first[0];
+    }
+    shape("LINE", [first, end])
+}
+
 pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
+    // Fast strokes on a low-rate tablet sometimes make it to the hold with just three reports.
+    // Accept only a substantial straight pass, so sparse handwriting cannot become a polygon.
+    if let [x0, y0, _, x1, y1, _, x2, y2, _] = *input {
+        let (first, middle, last) = ([x0, y0], [x1, y1], [x2, y2]);
+        let span = distance(first, last);
+        if input.iter().all(|v| v.is_finite())
+            && span >= 20.0
+            && distance(first, middle).min(distance(middle, last)) >= 2.0
+            && distance(first, middle) + distance(middle, last) <= 1.03 * span
+            && deviation(middle, first, last) <= 0.06 * span
+        {
+            return Some(clean_line(first, last));
+        }
+        return None;
+    }
     let (points, len) = stroke(input)?;
     let (first, last) = (points[0], *points.last()?);
     let mut min = first;
@@ -157,14 +183,7 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
             // Not straight: a calm bend becomes a clean smooth curve.
             return crate::curve_shapes::recognize_smooth_curve(&points);
         }
-        let [dx, dy] = [(last[0] - first[0]).abs(), (last[1] - first[1]).abs()];
-        let mut end = last;
-        if dy < 0.09 * dx {
-            end[1] = first[1];
-        } else if dx < 0.09 * dy {
-            end[0] = first[0];
-        }
-        return Some(shape("LINE", [first, end]));
+        return Some(clean_line(first, last));
     }
 
     if len < 30.0 || diag < 18.0 {

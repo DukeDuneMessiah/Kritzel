@@ -8,6 +8,10 @@
 //! - Right-click and a long hold with the finger open a menu for inserting at that position.
 
 use super::*;
+use crate::i18n::t;
+use crate::new_menu::{self, Extra};
+use crate::theme::AppMenu;
+use eframe::egui::containers::menu::SubMenu;
 use kritzel_core::selection::{Command, Transform};
 use std::collections::HashSet;
 
@@ -41,6 +45,24 @@ pub(super) struct CanvasMenu {
     page: String,
     x: f64,
     y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Hash)]
+enum CanvasAction {
+    Paste,
+    Undo,
+    Redo,
+    SelectAll,
+    Text,
+    Comment,
+    Date,
+    Task,
+    Image,
+    MediaClip,
+    Pdf,
+    ScreenClip,
+    LinkTable,
+    Diagram,
 }
 
 pub(super) struct PressHold {
@@ -982,124 +1004,160 @@ impl Editor {
             return None;
         }
         let (screen, x, y) = (menu.screen, menu.x, menu.y);
-        let mut choice = None;
-        let area = egui::Area::new(ui.scope_id().with("canvas_menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen + vec2(4.0, 4.0))
-            .constrain(true)
-            .show(ui.ctx(), |ui| {
-                menu_frame(ui, th).show(ui, |ui| {
-                    let endless = self.is_endless_page();
-                    let any = !self.elements().is_empty();
-                    let (can_undo, can_redo) = (self.can_undo(), self.can_redo());
-                    // Compact (user request 2026-11-19): the four general actions as a row of icons at the top
-                    // (keyboard shortcuts in the tooltip), below them what can be inserted at this spot. The menu
-                    // is only as wide as its longest entry.
-                    let quick = [
-                        // Always possible: the system clipboard may also have content.
-                        (0, "mi_ContentPaste", "Einfügen", "Strg+V", true),
-                        (7, "r_undo", "Rückgängig", "Strg+Z", can_undo),
-                        (8, "r_redo", "Wiederholen", "Strg+Y", can_redo),
-                        (4, "r_lasso", "Alles auswählen", "Strg+A", any),
-                    ];
-                    // Order like the legacy Android app's menu, followed by the functions that only exist here.
-                    // "PDF" only where it can be inserted at a spot (endless notebook).
-                    let rows: Vec<(usize, &'static str, &'static str)> = [
-                        (6, "a_addComment", "Kommentar"),
-                        (1, "r_text", "Text schreiben"),
-                        (9, "r_calendar", "Datum"),
-                        (5, "r_task", "Aufgabe …"),
-                        (2, "r_image", "Bild …"),
-                        (3, "r_pdf", "PDF …"),
-                        (10, "r_screenclip", "Bildschirmausschnitt …"),
-                    ]
-                    .into_iter()
-                    .filter(|(index, ..)| *index != 3 || endless)
-                    .filter(|(index, ..)| *index != 10 || SCREEN_CLIP)
-                    .collect();
-                    let width = menu_width(ui, rows.iter().map(|r| (r.2, "")))
-                        .max(quick.len() as f32 * (QUICK_W + 2.0));
-                    ui.set_width(width);
-                    if let Some(index) =
-                        quick_row(ui, &mut self.text_icons, th, "canvas_quick", &quick)
-                    {
-                        choice = Some(index);
-                    }
-                    menu_separator(ui, th);
-                    menu_caption(ui, th, "Hier einfügen");
-                    for (index, icon, label) in rows {
-                        if menu_row(ui, &mut self.text_icons, th, icon, label, "", true).clicked() {
-                            choice = Some(index);
-                        }
-                    }
-                });
-            });
-        let outside = ui.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !area.response.rect.contains(p))
-        });
-        let mut act = None;
-        let mut open_task = false;
-        let mut screen_clip = false;
-        if let Some(choice) = choice {
-            self.set_caret(x, y);
-            let result = match choice {
-                0 => {
-                    self.pending_paste_at = Some((x, y));
-                    Ok(())
-                }
-                1 => {
-                    self.select_tool(Tool::Text);
-                    self.open_text(x, y);
-                    Ok(())
-                }
-                2 => self.pick_image(ui.ctx()),
-                3 => self.pick_pdf(ui.ctx()),
-                5 => {
-                    open_task = true;
-                    Ok(())
-                }
-                6 => {
-                    self.add_comment_at([x, y]);
-                    Ok(())
-                }
-                7 => {
-                    self.do_undo();
-                    Ok(())
-                }
-                8 => {
-                    self.do_redo();
-                    Ok(())
-                }
-                9 => self.insert_date(),
-                10 => {
-                    screen_clip = true;
-                    Ok(())
-                }
-                _ => {
-                    self.sel = self
-                        .elements()
-                        .iter()
-                        .filter(|e| !e.locked())
-                        .filter_map(|e| e.id().map(str::to_owned))
-                        .collect();
-                    Ok(())
-                }
-            };
-            act = result.err().map(EdAction::Toast);
-            if open_task {
-                act = Some(EdAction::TaskPicker);
-            }
-            if screen_clip {
-                act = Some(EdAction::ScreenClip);
-            }
-        }
-        if choice.is_some() || outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        let mut open = true;
+        let choice = egui::Popup::new(
+            ui.scope_id().with("canvas_menu"),
+            ui.ctx().clone(),
+            screen + vec2(4.0, 4.0),
+            ui.layer_id(),
+        )
+        .kind(egui::PopupKind::Menu)
+        .open_bool(&mut open)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .app_menu()
+        .frame(menu_frame(ui, th))
+        .show(|ui| new_menu::scrolling(ui, 256.0, |ui| self.canvas_menu_items(ui, th)))
+        .and_then(|response| response.inner);
+        if !open || choice.is_some() {
             self.pointer.menu = None;
         }
-        act
+        choice.and_then(|choice| self.run_canvas_action(choice, ui.ctx(), x, y))
+    }
+
+    fn canvas_menu_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<CanvasAction> {
+        use CanvasAction as A;
+        let quick = [
+            (A::Paste, "mi_ContentPaste", "Einfügen", "Strg+V", true),
+            (A::Undo, "r_undo", "Rückgängig", "Strg+Z", self.can_undo()),
+            (A::Redo, "r_redo", "Wiederholen", "Strg+Y", self.can_redo()),
+            (
+                A::SelectAll,
+                "r_lasso",
+                "Alles auswählen",
+                "Strg+A",
+                !self.elements().is_empty(),
+            ),
+        ];
+        let media = [
+            (A::Image, "r_image", "Bild …", true),
+            (A::MediaClip, "mi_AttachFile", "Audio / Video", true),
+            (A::Pdf, "r_pdf", "PDF …", self.is_endless_page()),
+            (
+                A::ScreenClip,
+                "r_screenclip",
+                "Bildschirmausschnitt …",
+                SCREEN_CLIP,
+            ),
+        ];
+        let data = [
+            (A::LinkTable, "r_table", "Tabelle verknüpfen", true),
+            (A::Diagram, "r_diagram", "Diagramm", true),
+        ];
+        let icons = &mut self.text_icons;
+        let mut choice = quick_row(ui, icons, th, &quick);
+        menu_separator(ui, th);
+        menu_caption(ui, th, "Hier einfügen");
+        for (action, icon, label) in [
+            (A::Text, "r_text", "Text schreiben"),
+            (A::Comment, "a_addComment", "Kommentar"),
+            (A::Date, "r_calendar", "Datum"),
+            (A::Task, "r_task", "Aufgabe …"),
+        ] {
+            if new_menu::row(ui, th, icons, icon, t(label), Extra::default()).clicked() {
+                choice = Some(action);
+            }
+        }
+        menu_separator(ui, th);
+        for (icon, label, items) in [
+            ("r_image", "Medien", media.as_slice()),
+            ("r_table", "Tabellen und Diagramme", data.as_slice()),
+        ] {
+            let trigger = new_menu::row(
+                ui,
+                th,
+                icons,
+                icon,
+                t(label),
+                Extra {
+                    unfolded: Some(false),
+                    ..Default::default()
+                },
+            );
+            let submenu = SubMenu::new().show(ui, &trigger, |ui| {
+                new_menu::scrolling(ui, 240.0, |ui| {
+                    let mut selected = None;
+                    for &(action, icon, label, visible) in items {
+                        if visible
+                            && new_menu::row(ui, th, icons, icon, t(label), Extra::default())
+                                .clicked()
+                        {
+                            selected = Some(action);
+                            ui.close();
+                        }
+                    }
+                    selected
+                })
+            });
+            if let Some(action) = submenu.and_then(|menu| menu.inner) {
+                choice = Some(action);
+            }
+        }
+        choice
+    }
+
+    fn run_canvas_action(
+        &mut self,
+        action: CanvasAction,
+        ctx: &egui::Context,
+        x: f64,
+        y: f64,
+    ) -> Option<EdAction> {
+        use CanvasAction as A;
+        self.set_caret(x, y);
+        let result = match action {
+            A::Paste => {
+                self.pending_paste_at = Some((x, y));
+                Ok(())
+            }
+            A::Text => {
+                self.select_tool(Tool::Text);
+                self.open_text(x, y);
+                Ok(())
+            }
+            A::Image => self.pick_image(ctx),
+            A::MediaClip => self.pick_media_clip(ctx),
+            A::Pdf => self.pick_pdf(ctx),
+            A::LinkTable => self.pick_table(ctx),
+            A::Diagram => {
+                self.begin_diagram_at(x, y);
+                Ok(())
+            }
+            A::Task => return Some(EdAction::TaskPicker),
+            A::ScreenClip => return Some(EdAction::ScreenClip),
+            A::Comment => {
+                self.add_comment_at([x, y]);
+                Ok(())
+            }
+            A::Undo => {
+                self.do_undo();
+                Ok(())
+            }
+            A::Redo => {
+                self.do_redo();
+                Ok(())
+            }
+            A::Date => self.insert_date(),
+            A::SelectAll => {
+                self.sel = self
+                    .elements()
+                    .iter()
+                    .filter(|e| !e.locked())
+                    .filter_map(|e| e.id().map(str::to_owned))
+                    .collect();
+                Ok(())
+            }
+        };
+        result.err().map(EdAction::Toast)
     }
 
     // ------------------------------------------------------------ Drawing
@@ -1281,8 +1339,6 @@ const SCREEN_CLIP: bool = !cfg!(any(target_arch = "wasm32", target_os = "android
 
 /// Smallest width of a menu on the canvas.
 const MENU_MIN_W: f32 = 132.0;
-/// Width of an icon button in the icon row at the top of a menu ([`quick_row`]).
-pub(super) const QUICK_W: f32 = 38.0;
 
 /// Width of a menu with these rows (label, hint): as wide as its longest entry. Without this, rows that fill
 /// `available_width` would stretch an `egui::Area` to its 600-point default size (user feedback 2026-11-19:
@@ -1320,52 +1376,55 @@ pub(crate) fn menu_caption(ui: &mut Ui, th: &Theme, text: &str) {
     );
 }
 
-/// Row of icon buttons at the top of a menu (paste, undo, …): the label and the keyboard shortcut appear as a
-/// tooltip. Returns the index of the clicked entry.
-pub(super) fn quick_row(
+/// Shortcuts at the top of the canvas menu, also reachable as individually labelled buttons.
+fn quick_row(
     ui: &mut Ui,
     icons: &mut Icons,
     th: &Theme,
-    salt: &str,
-    entries: &[(usize, &'static str, &str, &'static str, bool)],
-) -> Option<usize> {
+    entries: &[(CanvasAction, &'static str, &'static str, &'static str, bool)],
+) -> Option<CanvasAction> {
+    // Use the same 48 dp touch target as the Android menu rows below.
+    let height = if cfg!(target_os = "android") {
+        48.0
+    } else {
+        34.0
+    };
     let mut chosen = None;
-    let n = entries.len().max(1) as f32;
     let gap = 2.0;
+    let n = entries.len() as f32;
     let w = ((ui.available_width() - gap * (n - 1.0)) / n).max(28.0);
-    let top = ui.cursor().min;
-    let (_, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    {
-        for (i, &(index, icon, label, keys, enabled)) in entries.iter().enumerate() {
-            let r = Rect::from_min_size(top + vec2(i as f32 * (w + gap), 0.0), vec2(w, 34.0));
-            let resp = ui.interact(
-                r,
-                ui.scope_id().with((salt, index)),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            let keys = crate::theme::key_hint(keys);
-            let resp = if keys.is_empty() {
-                resp.on_hover_text(crate::i18n::tx(label))
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    for (i, &(action, icon, label, keys, enabled)) in entries.iter().enumerate() {
+        let rect = Rect::from_min_size(row.min + vec2(i as f32 * (w + gap), 0.0), vec2(w, height));
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("canvas_quick", action)),
+            if enabled {
+                Sense::click()
             } else {
-                resp.on_hover_text(crate::i18n::trs(format!("{label} ({keys})")))
-            };
-            if enabled && resp.hovered() {
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(8), th.hover());
-            }
-            let fg = if enabled {
-                th.ink
-            } else {
-                th.ink.gamma_multiply(0.3)
-            };
-            icons.paint(ui.painter(), r.center(), 18.0, icon, fg);
-            if enabled && resp.clicked() {
-                chosen = Some(index);
-            }
+                Sense::hover()
+            },
+        );
+        let label = t(label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        if enabled && (response.hovered() || response.has_focus()) {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(8), th.hover());
+        }
+        let fg = if enabled {
+            th.ink
+        } else {
+            th.ink.gamma_multiply(0.3)
+        };
+        icons.paint(ui.painter(), rect.center(), 18.0, icon, fg);
+        if enabled && response.clicked() {
+            chosen = Some(action);
+        }
+        let keys = crate::theme::key_hint(keys);
+        if keys.is_empty() {
+            response.on_hover_text(label);
+        } else {
+            response.on_hover_text(format!("{label} ({keys})"));
         }
     }
     chosen
@@ -1637,6 +1696,54 @@ mod tests {
     use super::super::test_util::{editor_with, frame_with};
     use super::*;
     use crate::pen::{Phase, Sample};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Windowless GPU capture"]
+    fn canvas_menu_snapshot() {
+        use crate::qa_render;
+        let ctx = egui::Context::default();
+        let th = &Theme::DARK;
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        crate::i18n::set(crate::i18n::from_setting("de"));
+        let mut editor = editor_with(serde_json::json!([]), Tool::Hand);
+        editor.file.meta.pages[0].endless = Some(true);
+        editor.open_canvas_menu(pos2(162.0, 53.0), 20.0, 20.0);
+        let (w, h) = (736.0, 384.0);
+        let mut output = None;
+        for frame in 0..8 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            let mut input = qa_render::input(w, h, frame);
+            if frame == 3 {
+                input
+                    .events
+                    .push(egui::Event::PointerMoved(pos2(215.0, 283.0)));
+            }
+            output = Some(ctx.run_ui(input, |ui| {
+                let p = ui.painter();
+                p.rect_filled(ui.max_rect(), 0.0, Color32::from_gray(249));
+                for x in (0..w as u32).step_by(20) {
+                    p.vline(
+                        x as f32,
+                        ui.max_rect().y_range(),
+                        Stroke::new(1.0, Color32::from_rgb(221, 230, 242)),
+                    );
+                }
+                for y in (0..h as u32).step_by(20) {
+                    p.hline(
+                        ui.max_rect().x_range(),
+                        y as f32,
+                        Stroke::new(1.0, Color32::from_rgb(221, 230, 242)),
+                    );
+                }
+                editor.canvas_menu_ui(ui, th);
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "canvas-context-menu");
+    }
 
     fn mouse(phase: Phase, pos: Pos2) -> Sample {
         Sample {
