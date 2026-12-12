@@ -20,6 +20,27 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use web_time::Instant;
 
+/// Look of the marker under the hovering pen tip (setting `hoverStyle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoverStyle {
+    /// Ring in the width the stroke will get, with a dot in the middle (default).
+    Ring,
+    /// Only a small dot where the stroke begins.
+    Dot,
+    /// Thin crosshair centered on the tip.
+    Cross,
+}
+
+impl HoverStyle {
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "dot" => Self::Dot,
+            "cross" => Self::Cross,
+            _ => Self::Ring,
+        }
+    }
+}
+
 #[path = "editor_table.rs"]
 mod table;
 
@@ -430,6 +451,34 @@ pub(crate) struct NotebookView {
     fit_pending: bool,
 }
 
+impl NotebookView {
+    /// As stored in `reading-views.json`.
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page": self.page,
+            "zoom": round2(self.zoom as f64),
+            "x": round2(self.offset.x as f64),
+            "y": round2(self.offset.y as f64),
+            "fit": self.fit_pending,
+        })
+    }
+
+    pub(crate) fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let number = |key: &str| value.get(key)?.as_f64().filter(|v| v.is_finite());
+        let zoom = number("zoom")? as f32;
+        Some(Self {
+            page: value.get("page")?.as_str()?.to_owned(),
+            // The same bounds as pinch zoom, so a damaged file cannot show an empty screen.
+            zoom: zoom.clamp(0.1, 8.0),
+            offset: vec2(number("x")? as f32, number("y")? as f32),
+            fit_pending: value
+                .get("fit")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+}
+
 pub(crate) struct CanvasOptions {
     pub endless: bool,
     pub can_scroll_pages: bool,
@@ -473,10 +522,12 @@ pub struct Editor {
     pending_text: Option<(f64, f64, u64)>,
     pending_pen_action: Option<String>,
     pub double_tip: bool,
-    /// Icon of the tool for the hovering pen (setting `hoverMarker`).
+    /// Icon of the tool for the hovering pen (setting `hoverToolIcon`; off by default on the PC).
     pub hover_marker: bool,
     /// Ring under the hovering pen tip (setting `hoverDot`).
     pub hover_dot: bool,
+    /// Look of that marker: ring, dot only or crosshair (setting `hoverStyle`).
+    pub hover_style: HoverStyle,
     /// Opacity of the hovering pen indicator in percent (15–100, setting `hoverOpacity`).
     pub hover_opacity: u8,
     /// Progress ring at the pen tip while holding (setting `holdAnimation`).
@@ -993,6 +1044,9 @@ pub struct Editor {
     pending_toast: Option<String>,
     /// Action for the app from a submenu (e.g. snippet gallery from the selection bar).
     pending_action: Option<EdAction>,
+    /// When a paper page was last added by "Neue Seite": the pill "Seiten untereinander scrollen" shows for a few
+    /// seconds after that (flip view only).
+    scroll_hint_since: Option<Instant>,
     canvas_rect: Option<Rect>,
     /// Setting "Seiten im Heft: Scrollen" (pages in notebook: scroll) (`editor_scroll.rs`); the app sets it from the
     /// settings.
@@ -1100,6 +1154,11 @@ impl Editor {
         true
     }
 
+    /// Whether `view` was taken on the page open now (`ReadingViews`).
+    pub(crate) fn is_on_page(&self, view: &NotebookView) -> bool {
+        self.page_ref().id == view.page
+    }
+
     pub(crate) fn restore_notebook_view(&mut self, view: &NotebookView) {
         if let Some(index) = self
             .file
@@ -1149,8 +1208,9 @@ impl Editor {
             pending_text: None,
             pending_pen_action: None,
             double_tip: true,
-            hover_marker: true,
+            hover_marker: cfg!(target_os = "android"),
             hover_dot: true,
+            hover_style: HoverStyle::Ring,
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
@@ -1457,6 +1517,7 @@ impl Editor {
             paste_wait: None,
             pending_toast: None,
             pending_action: None,
+            scroll_hint_since: None,
             canvas_rect: None,
             text_icons: Icons::default(),
             symbol_art: Default::default(),
@@ -1883,7 +1944,9 @@ impl Editor {
 
     /// New page below the current one (like the legacy Android app's `addPage`: position `pageIndex + 1`).
     fn add_page(&mut self) {
-        self.insert_page_at(self.after_row());
+        if self.insert_page_at(self.after_row()).is_some() && !self.scroll_pages {
+            self.scroll_hint_since = Some(Instant::now());
+        }
     }
 
     /// New blank page at position `index` (0 = at the very front), format and paper like the current page (core
@@ -3903,17 +3966,50 @@ impl Editor {
             } else {
                 color
             };
-            painter.circle_stroke(
-                pos,
-                ring + 0.5,
-                Stroke::new(2.0, paper.gamma_multiply(0.8 * op)),
-            );
-            painter.circle_stroke(
-                pos,
-                ring,
-                Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
-            );
-            painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
+            match self.hover_style {
+                HoverStyle::Ring => {
+                    painter.circle_stroke(
+                        pos,
+                        ring + 0.5,
+                        Stroke::new(2.0, paper.gamma_multiply(0.8 * op)),
+                    );
+                    painter.circle_stroke(
+                        pos,
+                        ring,
+                        Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
+                    );
+                    painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
+                }
+                HoverStyle::Dot => {
+                    // A plain dot with a thin paper halo so it stays visible on ink of the same color.
+                    painter.circle_filled(pos, 2.6, paper.gamma_multiply(0.8 * op));
+                    painter.circle_filled(pos, 1.8, outline.gamma_multiply(op));
+                }
+                HoverStyle::Cross => {
+                    // Four arms with a gap around the tip (the ink under it stays visible) and a center dot; a
+                    // paper halo keeps them readable on dark ink.
+                    let gap = (ring + 1.5).max(3.0);
+                    let arm = gap + 8.0;
+                    let arms = [
+                        vec2(1.0, 0.0),
+                        vec2(-1.0, 0.0),
+                        vec2(0.0, 1.0),
+                        vec2(0.0, -1.0),
+                    ];
+                    for halo in [true, false] {
+                        let stroke = if halo {
+                            Stroke::new(3.2, paper.gamma_multiply(0.9 * op))
+                        } else {
+                            Stroke::new(1.3, outline.gamma_multiply(op))
+                        };
+                        for dir in arms {
+                            painter.line_segment([pos + dir * gap, pos + dir * arm], stroke);
+                        }
+                    }
+                    painter.circle_filled(pos, 1.9, paper.gamma_multiply(0.9 * op));
+                    painter.circle_filled(pos, 1.1, outline.gamma_multiply(op));
+                }
+            }
             self.hover_ring_shown = true;
         }
         if !self.hover_marker {
@@ -4620,6 +4716,73 @@ impl Editor {
                 vec2((r.width() - 24.0) * progress, 3.0),
             );
             p.rect_filled(bar, CornerRadius::same(2), th.acc);
+        }
+        self.scroll_view_hint(ui, r, th, icons);
+    }
+
+    /// Feedback 2026-12-12 (GitHub #2): the continuous page view was hard to find when adding paper pages. While
+    /// flipping through a notebook with several pages, a small pill above "Neue Seite" switches to scrolling (the
+    /// same switch as Ansicht › "Blättern oder Scrollen"; the app stores it). Only for a few seconds after a page
+    /// was added there, so it never nags someone who flips on purpose.
+    fn scroll_view_hint(&mut self, ui: &mut Ui, add: Rect, th: &Theme, icons: &mut Icons) {
+        const SHOWN_FOR: f32 = 8.0;
+        let Some(since) = self.scroll_hint_since else {
+            return;
+        };
+        let age = since.elapsed().as_secs_f32();
+        if self.scroll_pages || self.file.meta.pages.len() < 2 || age > SHOWN_FOR {
+            self.scroll_hint_since = None;
+            return;
+        }
+        // One repaint when it is due to go, no frames in between.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32(SHOWN_FOR - age + 0.05));
+        let label = "Seiten untereinander scrollen";
+        let h = if cfg!(target_os = "android") {
+            48.0
+        } else {
+            34.0
+        };
+        let text_w = ui
+            .painter()
+            .layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Medium), th.ink)
+            .size()
+            .x;
+        let r = Rect::from_center_size(
+            pos2(add.center().x, add.top() - 10.0 - h / 2.0),
+            vec2(14.0 + 18.0 + 6.0 + text_w + 14.0, h),
+        );
+        let resp = ui.interact(r, ui.scope_id().with("scrollviewhint"), Sense::click());
+        let resp = Self::toolbar_tooltip(resp, || {
+            crate::i18n::tx("Ansicht: Blättern oder Scrollen").to_string()
+        });
+        let p = ui.painter();
+        let fill = if resp.hovered() {
+            th.surface2
+        } else {
+            th.surface
+        };
+        let radius = CornerRadius::same((h / 2.0) as u8);
+        p.rect_filled(r, radius, fill.gamma_multiply(0.94));
+        p.rect_stroke(r, radius, Stroke::new(1.0, th.line2), StrokeKind::Inside);
+        icons.paint(
+            p,
+            pos2(r.left() + 14.0 + 9.0, r.center().y),
+            18.0,
+            "r_scroll",
+            th.muted,
+        );
+        p.text(
+            pos2(r.left() + 14.0 + 18.0 + 6.0, r.center().y),
+            Align2::LEFT_CENTER,
+            crate::i18n::tx(label),
+            font(13.0, W::Medium),
+            th.ink,
+        );
+        if resp.clicked() {
+            self.scroll_hint_since = None;
+            self.set_scroll_pages(true);
+            self.pending_action = Some(EdAction::PageView(true));
         }
     }
 
@@ -6862,6 +7025,39 @@ mod favorite_drag_tests {
 #[cfg(test)]
 mod last_page_tests {
     use super::*;
+
+    /// Zoom and scroll per notebook on this device (`ReadingViews`) come back after a restart, but only while the
+    /// notebook opens on the page they were taken on.
+    #[test]
+    fn zoom_and_scroll_come_back_only_on_the_page_they_were_taken() {
+        let mut views = crate::reading_views::ReadingViews::default();
+        let mut ed = test_util::editor_pages(3, Tool::Hand);
+        ed.path = Some(PathBuf::from("Heft.kritzel"));
+        ed.file.meta.id = "heft".into();
+        ed.go(2);
+        ed.zoom = 2.5;
+        ed.offset = vec2(-120.0, -840.0);
+        ed.fit_pending = false;
+        views.remember(&ed, false);
+        let reopen = |page: usize| {
+            let mut again = Editor::new(ed.file.clone(), Some(PathBuf::from("Heft.kritzel")));
+            again.go(page);
+            let before = (again.zoom, again.offset);
+            views.restore(&mut again);
+            (before, (again.zoom, again.offset))
+        };
+        // The next app start opens page 3 (`lastPage`): the view comes back.
+        assert_eq!(reopen(2).1, (2.5, vec2(-120.0, -840.0)));
+        // Another device moved on to page 1: its page wins, the view stays as it opens.
+        let (before, after) = reopen(0);
+        assert_eq!(before, after);
+        // A notebook without a file (unsaved) is not remembered.
+        let mut loose = test_util::editor_pages(1, Tool::Hand);
+        loose.file.meta.id = "lose".into();
+        views.remember(&loose, false);
+        assert!(!views.knows("lose"));
+        assert!(NotebookView::from_json(&serde_json::json!({"page": "p", "zoom": "x"})).is_none());
+    }
 
     #[test]
     fn the_last_open_page_is_saved_and_restored_without_touching_modified() {

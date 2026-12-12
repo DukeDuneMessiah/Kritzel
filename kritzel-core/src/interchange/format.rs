@@ -110,11 +110,22 @@ pub struct Report {
     pub counts: BTreeMap<&'static str, usize>,
     /// Notices, German UI text (already complete sentences).
     pub notes: Vec<String>,
+    /// Files the document refers to that were not found (file names without folders, e.g. the background PDF of a
+    /// Xournal++ file). The UI can ask for them and import again with them as companions.
+    pub missing: Vec<String>,
 }
 
 impl Report {
     pub fn count(&mut self, kind: &'static str) {
         *self.counts.entry(kind).or_default() += 1;
+    }
+
+    /// Notes a companion file that was not found, once.
+    pub fn missing_file(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        if !self.missing.contains(&name) {
+            self.missing.push(name);
+        }
     }
 
     /// Adds a notice once (repeated notices from many pages would only be noise).

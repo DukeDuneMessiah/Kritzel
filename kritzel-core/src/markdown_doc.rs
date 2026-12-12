@@ -67,6 +67,8 @@ pub struct Block {
     pub body: Body,
     /// Start in the source in bytes.
     pub at: usize,
+    /// Target of links within the note other than headings: `fn-<name>` on the first block of a footnote.
+    pub anchor: Option<String>,
 }
 
 pub fn plain(spans: &[Span]) -> String {
@@ -193,6 +195,12 @@ struct Builder {
     heading: Option<u8>,
     slugs: HashMap<String, usize>,
     at: usize,
+    /// Footnote number by name, in the order of the first reference.
+    notes: HashMap<String, u64>,
+    /// Footnote being read: its name and the first of its blocks in `out`.
+    note: Option<(String, usize)>,
+    /// Finished footnotes, shown at the end of the note.
+    note_blocks: Vec<(String, Vec<Block>)>,
 }
 
 impl Builder {
@@ -203,7 +211,48 @@ impl Builder {
             marker: self.marker.take(),
             body,
             at: self.at,
+            anchor: None,
         });
+    }
+
+    /// Number of footnote `name` (a new one gets the next number).
+    fn note_number(&mut self, name: &str) -> u64 {
+        let next = self.notes.len() as u64 + 1;
+        *self.notes.entry(name.to_owned()).or_insert(next)
+    }
+
+    /// The footnotes at the end of the note, below a rule, numbered like their references (like GitHub).
+    fn finish(mut self, end: usize) -> Vec<Block> {
+        if self.note_blocks.is_empty() {
+            return self.out;
+        }
+        let mut notes = std::mem::take(&mut self.note_blocks);
+        for (name, _) in &notes {
+            self.note_number(name);
+        }
+        notes.sort_by_key(|(name, _)| self.notes[name]);
+        self.at = end;
+        self.push(Body::Rule);
+        for (name, mut blocks) in notes {
+            let number = self.notes[&name];
+            for block in &mut blocks {
+                block.lists += 1;
+            }
+            if blocks.is_empty() {
+                blocks.push(Block {
+                    lists: 1,
+                    quotes: 0,
+                    marker: None,
+                    body: Body::Text(Vec::new()),
+                    at: end,
+                    anchor: None,
+                });
+            }
+            blocks[0].marker = Some(Marker::Number(number));
+            blocks[0].anchor = Some(footnote_anchor(&name));
+            self.out.extend(blocks);
+        }
+        self.out
     }
 
     /// Ends the running text.
@@ -228,6 +277,11 @@ impl Builder {
         };
         self.push(body);
     }
+}
+
+/// Link target of a footnote within the note.
+fn footnote_anchor(name: &str) -> String {
+    format!("fn-{}", slug(name))
 }
 
 pub fn parse(text: &str) -> Vec<Block> {
@@ -312,7 +366,7 @@ pub fn parse(text: &str) -> Vec<Block> {
                 Tag::MetadataBlock(_) => hidden = true,
                 Tag::FootnoteDefinition(name) => {
                     b.flush();
-                    add(&mut b, &format!("[{name}] "), false);
+                    b.note = Some((name.to_string(), b.out.len()));
                 }
                 Tag::Table(columns) => {
                     align = columns
@@ -388,6 +442,13 @@ pub fn parse(text: &str) -> Vec<Block> {
                 TagEnd::Emphasis => italic -= 1,
                 TagEnd::Strong => bold -= 1,
                 TagEnd::Strikethrough => strike -= 1,
+                TagEnd::FootnoteDefinition => {
+                    b.flush();
+                    if let Some((name, first)) = b.note.take() {
+                        let blocks = b.out.split_off(first.min(b.out.len()));
+                        b.note_blocks.push((name, blocks));
+                    }
+                }
                 TagEnd::Link => link = None,
                 TagEnd::Image => {
                     if let Some((src, alt)) = image.take() {
@@ -428,12 +489,22 @@ pub fn parse(text: &str) -> Vec<Block> {
             },
             Event::SoftBreak if image.is_none() => add(&mut b, " ", false),
             Event::HardBreak if image.is_none() => add(&mut b, "\n", false),
-            Event::FootnoteReference(name) => add(&mut b, &format!("[{name}]"), false),
+            Event::FootnoteReference(name) => {
+                let number = b.note_number(&name);
+                b.spans.push(Span {
+                    text: format!("[{number}]"),
+                    bold: bold > 0,
+                    italic: italic > 0,
+                    strike: strike > 0,
+                    code: false,
+                    link: Some(format!("#{}", footnote_anchor(&name))),
+                });
+            }
             _ => {}
         }
     }
     b.flush();
-    b.out
+    b.finish(text.len())
 }
 
 #[cfg(test)]
@@ -446,6 +517,50 @@ mod tests {
             Body::Code(code) => code.clone(),
             other => format!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn footnotes_are_numbered_links_and_gather_at_the_end() {
+        let blocks = parse(
+            "Erst[^quelle], dann[^a].\n\n[^a]: Zweite.\n\n[^quelle]: Erste mit **fett**.\n\nWeiter.\n",
+        );
+        let Body::Text(spans) = &blocks[0].body else {
+            panic!("first block is text");
+        };
+        let refs: Vec<_> = spans
+            .iter()
+            .filter(|s| s.link.is_some())
+            .map(|s| (s.text.as_str(), s.link.as_deref().unwrap()))
+            .collect();
+        assert_eq!(refs, [("[1]", "#fn-quelle"), ("[2]", "#fn-a")]);
+        assert_eq!(
+            text(&blocks[1]),
+            "Weiter.",
+            "definitions leave the running text"
+        );
+        assert_eq!(blocks[2].body, Body::Rule);
+        let notes: Vec<_> = blocks[3..]
+            .iter()
+            .map(|b| (b.marker.clone(), b.anchor.clone(), b.lists, text(b)))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (
+                    Some(Marker::Number(1)),
+                    Some("fn-quelle".into()),
+                    1,
+                    "Erste mit fett.".into()
+                ),
+                (
+                    Some(Marker::Number(2)),
+                    Some("fn-a".into()),
+                    1,
+                    "Zweite.".into()
+                ),
+            ]
+        );
+        assert!(parse("Ohne Fußnote.").iter().all(|b| b.body != Body::Rule));
     }
 
     #[test]

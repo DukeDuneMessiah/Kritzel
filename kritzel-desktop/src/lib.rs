@@ -63,6 +63,7 @@ mod onedrive_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod onedrive_ui;
 mod onenote_import;
+mod reading_views;
 // In the browser `std::fs` returns nothing: the list of custom templates stays empty there.
 mod page_templates_host;
 mod paper_picker;
@@ -406,6 +407,8 @@ struct App {
     #[cfg(not(target_arch = "wasm32"))]
     pdf_export: Option<pdf_export::PdfExport>,
     notebook_tabs: notebook_tabs::NotebookTabs,
+    /// Zoom and scroll position per notebook on this device, across restarts.
+    reading_views: reading_views::ReadingViews,
     /// Last assigned notebook ID (milliseconds), so quick successive actions never get the same one.
     last_new_id: i64,
     /// Quick notes created in this session: when leaving, the tablet asks "Behalten?" (keep?) (like the legacy Android
@@ -423,6 +426,8 @@ struct App {
     /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
     pdf_import_job:
         Option<std::sync::mpsc::Receiver<(Vec<library_notebooks::PreparedFile>, String)>>,
+    /// "Hintergrund-PDF fehlt" after importing one file (`missing_companion_ui`).
+    missing_companion: Option<library_notebooks::MissingCompanion>,
     /// "Als Datei speichern (.kritzel)" (save as file): pending target choice and the notebook's bytes.
     #[cfg(not(target_arch = "wasm32"))]
     archive_export: Option<library_notebooks::FileExport>,
@@ -720,6 +725,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             pdf_export: None,
             notebook_tabs: Default::default(),
+            reading_views: reading_views::ReadingViews::load(),
             last_new_id: 0,
             fresh_quick: Default::default(),
             quick_leave: None,
@@ -728,6 +734,7 @@ impl App {
             import_format: None,
             frame_decorated,
             pdf_import_job: None,
+            missing_companion: None,
             #[cfg(not(target_arch = "wasm32"))]
             archive_export: None,
             ribbon: editor::Ribbon::Draw,
@@ -1008,6 +1015,7 @@ impl App {
         if let Some(mut current) = self.editor.take() {
             current.release_pen_hold();
             self.notebook_tabs.remember(self.lib.data_dir(), &current);
+            self.reading_views.remember(&current, false);
             if let Err(error) = current.save_in_background() {
                 self.toast(error);
             }
@@ -1111,6 +1119,9 @@ impl App {
                 // Page and view of a notebook come back when returning to its tab, in both views.
                 if let Some(view) = self.notebook_tabs.view(self.lib.data_dir(), path) {
                     ed.restore_notebook_view(view);
+                } else {
+                    // After a restart: zoom and scroll of this device, if the notebook opens on that page.
+                    self.reading_views.restore(&mut ed);
                 }
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
                 if !self.cfg.settings.one_note_layout {
@@ -1292,6 +1303,7 @@ impl App {
                 self.editor = Some(ed);
                 return;
             }
+            self.reading_views.remember(&ed, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
                 self.lib.browse_folder(&ed.file.meta.folder);
@@ -1317,6 +1329,7 @@ impl App {
         if let Some(mut editor) = self.editor.take() {
             self.pen_router.cancel();
             editor.release_pen_hold();
+            self.reading_views.remember(&editor, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &editor);
             }
@@ -2198,6 +2211,7 @@ impl eframe::App for App {
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;
+            ed.hover_style = editor::HoverStyle::from_setting(&self.cfg.settings.hover_style);
             ed.hover_opacity = self.cfg.settings.hover_opacity;
             ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
@@ -3073,6 +3087,7 @@ impl eframe::App for App {
         }
         self.poll_palette_files();
         self.folder_dialog_ui(&ctx, &th);
+        self.missing_companion_ui(&ctx, &th);
         self.solve_dialog_ui(&ctx, &th);
         self.onenote_import_ui(&ctx, &th);
         self.new_notebook_dialog_ui(&ctx, &th);
@@ -3358,6 +3373,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        if let Some(ed) = &self.editor {
+            self.reading_views.remember(ed, true);
+        }
         let _ = self.save_documents();
         // Left notebooks: wait for the running save, write the rest.
         for ed in &mut self.retiring {

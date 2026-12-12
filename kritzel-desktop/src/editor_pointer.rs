@@ -2158,9 +2158,20 @@ mod tests {
         crate::theme::install_fonts(&ctx);
         let menu = open_menu(&mut ed, &ctx);
         // From the bottom (paper page, so no "PDF …"): "Hintergrund …", the separator, "Tabellen und Diagramme",
-        // "Audio / Video", then the screen clip row. Rows are 34 high, 1 apart (`new_menu::scrolling`).
-        let (row, gap) = (34.0, 1.0);
-        let y = menu.bottom() - 6.0 - row - gap - 9.0 - 3.0 * gap - 2.0 * row - row / 2.0;
+        // "Notizen und Bausteine", the separator, "Audio / Video", then the screen clip row. Rows are 34 high, 1
+        // apart (`new_menu::scrolling`), a separator takes 9.
+        let (row, gap, sep) = (34.0, 1.0, 9.0);
+        let y = menu.bottom()
+            - 6.0
+            - row
+            - gap
+            - sep
+            - 3.0 * gap
+            - 2.0 * row
+            - sep
+            - 2.0 * gap
+            - row
+            - row / 2.0;
         menu_click(&mut ed, &ctx, pos2(menu.center().x, y));
         assert!(
             matches!(ed.pending_action, Some(EdAction::ScreenClip)),

@@ -971,6 +971,7 @@ impl Split {
             ed.double_tip = primary.double_tip;
             ed.hover_marker = primary.hover_marker;
             ed.hover_dot = primary.hover_dot;
+            ed.hover_style = primary.hover_style;
             ed.hover_opacity = primary.hover_opacity;
             ed.hold_animation = primary.hold_animation;
             ed.text_font = primary.text_font;

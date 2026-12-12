@@ -89,7 +89,8 @@ notebooks (the window warns if the storage location lives in a path containing "
 Integration with the desktop client (since 2026-11-12, core `nextcloud_client.rs`, host `nextcloud_client_host.rs`):
 
 1. **Detect the client:** `%APPDATA%\Nextcloud\nextcloud.cfg` (Linux `~/.config/Nextcloud/nextcloud.cfg`, macOS
-   `~/Library/Preferences/Nextcloud/`) lists the synchronized folders per account (`Folders`, `Multifolders`,
+   `~/Library/Preferences/Nextcloud/`; the Flatpak client keeps it under
+   `~/.var/app/com.nextcloud.desktopclient.nextcloud/config/Nextcloud/`, its socket stays in `$XDG_RUNTIME_DIR/Nextcloud`) lists the synchronized folders per account (`Folders`, `Multifolders`,
    `FoldersWithPlaceholders` with `localPath`, `targetPath`, `virtualFilesMode`) and the server (`url`, `dav_user`). "Fächer und
    Ablagen" (subjects and storage locations) shows for every storage location whether and where the client syncs it, and
    whether files on demand are on.
@@ -101,7 +102,8 @@ Integration with the desktop client (since 2026-11-12, core `nextcloud_client.rs
    Nextcloud) opens the client's share window (`SHARE:`). Within a frame only a counter is compared; the table is copied on
    change.
 3. **Files on demand:** placeholders (Windows: attribute `RECALL_ON_DATA_ACCESS`/`RECALL_ON_OPEN`/`OFFLINE`; Linux:
-   `Name.kritzel.nextcloud` with 1 byte) are no longer read by the library (that would have downloaded them on the UI thread).
+   `Name.kritzel.nextcloud` with 1 byte in `suffix` mode; in `xattr` mode the real name with the extended attribute
+   `user.nextcloud.hydrate_exec`) are no longer read by the library (that would have downloaded them on the UI thread).
    They appear as a card "Nur in der Nextcloud" (only in Nextcloud) with the title from the file name. Tapping downloads them in
    the background (`MAKE_AVAILABLE_LOCALLY`, under Windows additionally by reading), then the library rescans.
 4. **The client's conflict files** (`Name (conflicted copy [user ]2026-11-11 123456).kritzel`, `(case clash from …)`, old
@@ -118,7 +120,7 @@ Integration with the desktop client (since 2026-11-12, core `nextcloud_client.rs
    `nextcloud-ablagen/<id>.json`): one-sided changes travel; both changed → the Nextcloud version is placed next to it as
    "Name (Konflikt …).ext" (notebooks as a Kritzel conflict copy), then the own one is uploaded; only unchanged files are
    deleted, otherwise the file comes back. What was deleted in the Nextcloud, Kritzel moves locally to `.geloescht/` instead of
-   deleting it; what was deleted here lands in the Nextcloud trash. Uploading only with `If-Match`/`If-None-Match`. An unchanged
+   deleting it (removed for good after 30 days, at the end of a sync); what was deleted here lands in the Nextcloud trash. Uploading only with `If-Match`/`If-None-Match`. An unchanged
    folder costs one request (the folder's ETag), unchanged subfolders are not re-read. Runs when opening the storage location,
    with the circle icon and after closing a notebook; rests while a notebook is open and never touches the open file.
 
@@ -126,8 +128,7 @@ Integration with the desktop client (since 2026-11-12, core `nextcloud_client.rs
    keeps syncing with OneDrive or not at all. "Abmelden" (sign out) in the sync of the Kritzel folder keeps the sign-in for
    storage locations; sign out completely in the Nextcloud tab.
 
-Open: conflicts in subfolders that are a file on one side and a folder on the other are left untouched; `.geloescht/` is not
-cleaned up yet; the folder list while choosing shows no files; switching the Nextcloud account does not re-map existing
+Open: conflicts in subfolders that are a file on one side and a folder on the other are left untouched; the folder list while choosing shows no files; switching the Nextcloud account does not re-map existing
 Nextcloud storage locations (they report "different account").
 
 ## Later: a dedicated Nextcloud app

@@ -249,6 +249,7 @@ impl Reader<'_, '_> {
                 .and_then(|bytes| self.b.pdf_source(bytes).ok());
             if source.is_none() {
                 let shown = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+                self.b.report().missing_file(shown);
                 self.b.report().note(format!(
                     "Die Hintergrund-PDF „{shown}“ wurde nicht gefunden; die Seiten sind ohne Hintergrund. \
                      Lege sie neben die Xournal++-Datei und importiere nochmals."

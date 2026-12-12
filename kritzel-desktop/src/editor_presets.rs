@@ -115,6 +115,7 @@ impl Editor {
         self.double_tip = after.double_tip_toggle;
         self.hover_marker = after.hover_marker;
         self.hover_dot = after.hover_dot;
+        self.hover_style = HoverStyle::from_setting(&after.hover_style);
         self.hold_animation = after.hold_animation;
         if before.ink_style != after.ink_style || before.ink_end_dot != after.ink_end_dot {
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(

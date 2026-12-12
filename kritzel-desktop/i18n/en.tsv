@@ -2830,3 +2830,16 @@ Der Nextcloud-Client meldet einen Fehler	The Nextcloud client reports an error
 Gerade nicht verfügbar	Not available right now
 Hintergrund des Kommentars	Comment background
 Zurück auf 100 %	Back to 100 %
+Form des Tintenpunkts	Shape of the ink dot
+Ring: zeigt auch die Strichbreite. Punkt: nur ein kleiner Punkt an der Spitze. Fadenkreuz: dünne Linien zum genauen Zielen.	Ring: also shows the stroke width. Dot: only a small dot at the tip. Crosshair: thin lines for precise aiming.
+Ring	Ring
+Fadenkreuz	Crosshair
+Seiten untereinander scrollen	Scroll pages one below the other
+Ansicht: Blättern oder Scrollen	View: flip or scroll
+Hintergrund-PDF fehlt	Background PDF missing
+PDF wird ausgewählt …	Choosing the PDF …
+PDF wählen …	Choose PDF …
+Hintergrund-PDF wählen	Choose background PDF
+„{}“ nennt die PDF „{}“ als Hintergrund, sie liegt aber nicht daneben. Wähle die PDF, dann kommen die Seiten mit Hintergrund.	“{}” names the PDF “{}” as its background, but it is not beside it. Choose the PDF and the pages come with their background.
+Gruppe aufklappen · ziehen verschiebt sie	Expand group · drag to move it
+Gruppe zuklappen · ziehen verschiebt sie	Collapse group · drag to move it

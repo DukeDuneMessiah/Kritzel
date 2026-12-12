@@ -148,7 +148,12 @@ fn settings_go_into_a_file_and_back_without_the_entries_of_the_device() {
     mine.language = "en".into();
     mine.open_tabs = vec!["/somewhere/heft.kritzel".into()];
     mine.one_drive_account = "account".into();
+    mine.system_frame = true;
     let file = mine.export_json().unwrap();
+    assert!(
+        !file.contains("systemFrame"),
+        "the window frame stays on its device"
+    );
     assert!(
         !file.contains("somewhere") && !file.contains("\"account\""),
         "{file}"
