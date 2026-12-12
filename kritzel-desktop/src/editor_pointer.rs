@@ -1025,24 +1025,26 @@ impl Editor {
                     // Compact (user request 2026-11-19, trimmed 2026-12-12): general actions as a row of icons at the
                     // top (name and keyboard shortcut in the tooltip), below them what can be inserted at this spot
                     // and the page background. Undo/redo, date and task left the menu: they are in the bars.
-                    // The image and the screen clip sit up here too, so the row is full again.
-                    let mut quick = vec![
+                    // The image and the frame clip (the notebook's "Ausschnitt", used more often than the screen clip)
+                    // sit up here too; the screen clip is a row below.
+                    let quick = [
                         // Always possible: the system clipboard may also have content.
                         (0, "mi_ContentPaste", "Einfügen", "Strg+V", true),
                         (2, "r_image", "Bild einfügen", "", true),
+                        (12, "r_snip", "Ausschnitt mit Rahmen", "", true),
+                        (4, "r_lasso", "Alles auswählen", "Strg+A", any),
                     ];
-                    if SCREEN_CLIP {
-                        quick.push((10, "r_screenclip", "Bildschirmausschnitt", "", true));
-                    }
-                    quick.push((4, "r_lasso", "Alles auswählen", "Strg+A", any));
-                    // "PDF" only where it can be inserted at a spot (endless notebook).
+                    // "PDF" only where it can be inserted at a spot (endless notebook), the screen clip only on the
+                    // desktop.
                     let rows: Vec<(usize, &'static str, &'static str)> = [
                         (6, "a_addComment", "Kommentar"),
                         (1, "r_text", "Text schreiben"),
+                        (10, "r_screenclip", "Bildschirmausschnitt …"),
                         (3, "r_pdf", "PDF …"),
                     ]
                     .into_iter()
                     .filter(|(index, ..)| *index != 3 || endless)
+                    .filter(|(index, ..)| *index != 10 || SCREEN_CLIP)
                     .collect();
                     let width = menu_width(
                         ui,
@@ -1105,7 +1107,7 @@ impl Editor {
             return act;
         }
         if let Some(choice) = choice {
-            if choice != 11 {
+            if choice != 11 && choice != 12 {
                 self.set_caret(x, y);
             }
             let result = match choice {
@@ -1130,6 +1132,11 @@ impl Editor {
                 }
                 11 => {
                     self.open_background_dialog();
+                    Ok(())
+                }
+                // Frame clip: the next frame dragged on the page is copied (as Einfügen › Ausschnitt).
+                12 => {
+                    self.set_clip_mode(super::quick_clip::ClipMode::Once);
                     Ok(())
                 }
                 _ => {
@@ -1966,15 +1973,15 @@ mod tests {
         canvas_menu_rect(ctx)
     }
 
-    /// User request 2026-12-12: the screen clip is an icon in the top row of the canvas menu, and the menu passes it
-    /// on to the app (before, the editor dropped every action but a toast, so the screen clip did nothing).
+    /// User request 2026-12-12: the frame clip is an icon in the top row of the canvas menu and arms the frame for
+    /// the next drag on the page.
     #[test]
-    fn screen_clip_icon_in_the_canvas_menu_reaches_the_app() {
+    fn frame_clip_icon_in_the_canvas_menu_arms_the_frame() {
         let mut ed = images();
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let menu = open_menu(&mut ed, &ctx);
-        // Top row: paste, image, screen clip, select all; the screen clip is the second icon from the right.
+        // Top row: paste, image, frame clip, select all; the frame clip is the second icon from the right.
         let icon_w = (menu.width() - 12.0 - 3.0 * 2.0) / 4.0;
         menu_click(
             &mut ed,
@@ -1984,6 +1991,22 @@ mod tests {
                 menu.top() + 6.0 + 17.0,
             ),
         );
+        assert_eq!(ed.clip_mode, super::super::quick_clip::ClipMode::Once);
+        assert!(ed.pointer.menu.is_none(), "Menü schliesst sich");
+    }
+
+    /// The screen clip is the last row of "Hier einfügen", and the menu passes it on to the app (before, the editor
+    /// dropped every action but a toast, so the screen clip did nothing).
+    #[test]
+    fn screen_clip_row_in_the_canvas_menu_reaches_the_app() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let menu = open_menu(&mut ed, &ctx);
+        // From the bottom: "Hintergrund …", the separator, then the screen clip row.
+        let gap = ctx.global_style().spacing.item_spacing.y;
+        let y = menu.bottom() - 6.0 - 32.0 - gap - 9.0 - gap - 16.0;
+        menu_click(&mut ed, &ctx, pos2(menu.center().x, y));
         assert!(
             matches!(ed.pending_action, Some(EdAction::ScreenClip)),
             "Bildschirmausschnitt geht an die App"

@@ -12,8 +12,8 @@
 //! the screen of others: Spectacle (KDE), GNOME Screenshot, grim + slurp (wlroots), maim (X11), `screencapture`
 //! (macOS).
 //!
-//! On Windows Kritzel does it itself (`screen_clip_windows.rs`): it takes a screenshot of the monitor under the
-//! pointer with GDI, with its own windows excluded from the capture (`WDA_EXCLUDEFROMCAPTURE`, no minimizing), shows
+//! On Windows Kritzel does it itself (`screen_clip_windows.rs`): it takes a screenshot of all monitors (the virtual
+//! desktop) with GDI, with its own windows excluded from the capture (`WDA_EXCLUDEFROMCAPTURE`, no minimizing), shows
 //! it frozen in a borderless window and lets the user drag the frame. The clip goes straight into the notebook. If the
 //! screenshot fails, the Snipping Tool (`ms-screenclip:`) puts the clip on the clipboard instead. Ctrl+Alt+K
 //! (setting `screenClipHotkey`) starts a clip from every program, a second start with `--screen-clip` is handed to
