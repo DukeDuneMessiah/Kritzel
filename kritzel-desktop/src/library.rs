@@ -26,6 +26,8 @@ pub const QUICK_FOLDER: &str = "Schnelle Notizen";
 #[path = "library_select.rs"]
 mod select;
 const RECENT_MAX: usize = 12;
+/// Green of "Neu von anderen" (as the new marks of the change view).
+const INCOMING: Color32 = Color32::from_rgb(0x1F, 0xA2, 0x5E);
 /// Grid like `GridCells.Adaptive(190.dp)` with a 24 dp margin and 20 dp spacing.
 const CELL_MIN: f32 = 190.0;
 const PAD: f32 = 24.0;
@@ -225,6 +227,8 @@ pub enum Action {
     Duplicate(PathBuf),
     /// "Frühere Fassungen …": the Git history of a notebook or note.
     GitHistory(PathBuf),
+    /// "Neu von anderen": show what the last Git syncs brought into this file.
+    GitIncoming(PathBuf),
     /// Save a notebook as a `.kritzel` file ("Save as", exchange with the legacy Android app, PC and other tablets).
     ExportArchive(PathBuf),
     /// Bulk action on the selection (Android selection bar).
@@ -317,6 +321,9 @@ pub struct Library {
     client: ClientView,
     /// State of each file in a Git storage location (`git_ablage`), by absolute path; empty without Git.
     git_states: std::collections::HashMap<PathBuf, kritzel_core::git_store::GitState>,
+    /// "Neu von anderen": files the last Git syncs brought from others, with this device's commit before the first
+    /// of them and when it came (until the change view showed them or the mark was dismissed).
+    git_incoming: std::collections::HashMap<PathBuf, (String, i64)>,
     /// OneDrive sync status per notebook (`None`: not connected), for the clouds on cards and the header bar.
     sync: Option<std::sync::Arc<kritzel_core::sync_state::SyncState>>,
     /// Notebooks this device has opened (ID → ms), for "Zuletzt geöffnet" (recently opened) (`recent.json`).
@@ -586,6 +593,7 @@ impl Library {
             #[cfg(not(target_arch = "wasm32"))]
             client: ClientView::default(),
             git_states: Default::default(),
+            git_incoming: Default::default(),
             sync: None,
             opened_local: load_recent(),
             sync_status: None,
@@ -812,6 +820,26 @@ impl Library {
         }
     }
 
+    /// Marks `paths` as "Neu von anderen" since commit `before`. A file already marked keeps its earlier commit, so
+    /// the view shows everything new since it was last looked at.
+    pub fn add_git_incoming(&mut self, paths: Vec<PathBuf>, before: &str, time: i64) {
+        for path in paths {
+            self.git_incoming
+                .entry(path)
+                .and_modify(|(_, at)| *at = time)
+                .or_insert_with(|| (before.to_string(), time));
+        }
+    }
+
+    pub fn has_git_incoming(&self, path: &std::path::Path) -> bool {
+        self.git_incoming.contains_key(path)
+    }
+
+    /// The mark of `path` (commit before, when), removed: it was looked at or dismissed.
+    pub fn take_git_incoming(&mut self, path: &std::path::Path) -> Option<(String, i64)> {
+        self.git_incoming.remove(path)
+    }
+
     /// States of the files of a Git storage location after its sync.
     pub fn set_git_states(
         &mut self,
@@ -863,6 +891,13 @@ impl Library {
                 ));
             }
             _ => {}
+        }
+        if self.git_incoming.contains_key(&e.path) {
+            return Some((
+                "r_history",
+                INCOMING,
+                "Neu von anderen: im Menü „Neues von anderen ansehen“",
+            ));
         }
         if let Some(state) = self.git_states.get(&e.path) {
             use kritzel_core::git_store::GitState;
@@ -3326,6 +3361,49 @@ impl Library {
             let c = pos2(bx + 13.0, thumb.top() + 19.0);
             p.circle_filled(c, 13.0, badge_bg);
             icons.paint(p, c, 18.0, "g_quick", th.muted);
+            bx += 32.0;
+        }
+        // "Neu von anderen" (Git): a green pill that opens the change view.
+        let mut incoming_clicked = false;
+        if self.git_incoming.contains_key(&e.path) && !self.in_trash && !self.selecting() {
+            let label = crate::i18n::t("Neu von anderen");
+            let tw = p
+                .layout_no_wrap(label.into(), font(12.0, W::Semi), Color32::WHITE)
+                .size()
+                .x;
+            let pill = Rect::from_min_size(
+                pos2(bx, thumb.top() + 6.0),
+                vec2(8.0 + 16.0 + 4.0 + tw + 10.0, 26.0),
+            )
+            .intersect(thumb);
+            let hit = ui
+                .interact(
+                    pill,
+                    ui.scope_id().with(("incoming", &e.path)),
+                    Sense::click(),
+                )
+                .on_hover_text(crate::i18n::t("Im Heft zeigen, was andere geändert haben"));
+            let fill = if hit.hovered() {
+                INCOMING.gamma_multiply(0.85)
+            } else {
+                INCOMING
+            };
+            p.rect_filled(pill, CornerRadius::same(13), fill);
+            icons.paint(
+                p,
+                pill.left_center() + vec2(16.0, 0.0),
+                15.0,
+                "r_history",
+                Color32::WHITE,
+            );
+            p.text(
+                pill.left_center() + vec2(28.0, 0.0),
+                Align2::LEFT_CENTER,
+                label,
+                font(12.0, W::Semi),
+                Color32::WHITE,
+            );
+            incoming_clicked = hit.clicked();
         }
         // bottom left: page count as a light pill
         let n = if note {
@@ -3510,6 +3588,9 @@ impl Library {
             if chosen_dialog.is_some() {
                 self.sel_dialog = chosen_dialog;
             }
+        }
+        if incoming_clicked {
+            return Some(Action::GitIncoming(e.path.clone()));
         }
         self.notebook_row_action(ui, th, icons, e, &resp, None)
     }
@@ -3853,6 +3934,21 @@ impl Library {
                 }
                 if ui.button(crate::i18n::t("Duplizieren")).clicked() {
                     act = Some(Action::Duplicate(e.path.clone()));
+                    ui.close();
+                }
+                if self.git_incoming.contains_key(&e.path)
+                    && crate::editor::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "r_history",
+                        "Neues von anderen ansehen",
+                        "",
+                        true,
+                    )
+                    .clicked()
+                {
+                    act = Some(Action::GitIncoming(e.path.clone()));
                     ui.close();
                 }
                 if self.git_states.contains_key(&e.path)

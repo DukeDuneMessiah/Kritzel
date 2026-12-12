@@ -579,7 +579,11 @@ in that dialog, or "Verlauf" in the notebook (Ribbon Page › view group, classi
 Git), opens the version on its pages with what changed against the version before it: new elements green, changed
 ones amber with their earlier stroke dashed, removed ones as red ghosts; nearby marks form one step, "Änderung 2 / 5"
 (or Space) jumps from step to step with a pulsing ring, ‹ › (or ←/→) go to the older/newer version, the state not yet
-in Git leads. Notes show a line comparison instead (`kritzel_core::changes`). Still open: `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
+in Git leads. Notes show a line comparison instead (`kritzel_core::changes`). **New from others (2026-12-13):** a
+sync that pulls remembers this device's commit before it and the files that came in; their cards get a green pill
+"Neu von anderen" (and the menu entry "Neues von anderen ansehen"), an open notebook a green hint with "Ansehen" and
+×. Ansehen opens the change view of HEAD against that commit, so it shows what the others added; looking or × takes
+the mark off. The marks live in memory until the app closes. Still open: `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
 
 Planned for Git (first plan):
 - **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per

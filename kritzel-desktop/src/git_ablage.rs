@@ -139,17 +139,25 @@ pub fn sync(dir: &Path) -> Result<Report, String> {
         run(&root, &["fetch", "-q"]).map_err(|e| format!("Holen fehlgeschlagen: {e}"))?;
         let (_, behind) = ahead_behind(&root)?;
         if behind > 0 {
-            report.pulled = rules::parse_paths(&run(
+            let names = rules::parse_paths(&run(
                 &root,
                 &["diff", "--name-only", "-z", "HEAD...@{u}", "--", spec],
-            )?)
-            .len();
+            )?);
+            report.pulled = names.len();
+            report.before = run(&root, &["rev-parse", "HEAD"])
+                .ok()
+                .map(|rev| rev.trim().to_string());
+            report.incoming = names;
             if run(&root, &["merge", "--no-edit", "-q", "@{u}"]).is_err() {
                 settle_conflicts(&root, &mut report).inspect_err(|_| {
                     let _ = run(&root, &["merge", "--abort"]);
                 })?;
             }
         }
+        // Only what is still there (a file the others deleted has nothing to show).
+        report
+            .incoming
+            .retain(|rel| !temporary(rel) && root.join(rel).is_file());
         let (ahead, _) = ahead_behind(&root)?;
         if ahead > 0 {
             run(&root, &["push", "-q"]).map_err(|e| format!("Hochladen fehlgeschlagen: {e}"))?;
@@ -407,6 +415,22 @@ impl GitSync {
     }
 }
 
+/// Files from others of a report as absolute paths, for the library's "Neu von anderen".
+pub fn absolute_incoming(dir: &Path, report: &Report) -> Vec<PathBuf> {
+    let Some(root) = repo_root(dir) else {
+        return Vec::new();
+    };
+    report
+        .incoming
+        .iter()
+        .map(|rel| {
+            let mut path = root.clone();
+            path.extend(rel.split('/'));
+            path
+        })
+        .collect()
+}
+
 /// File states of a report as absolute paths, for the cards of the library.
 pub fn absolute_states(dir: &Path, report: &Report) -> HashMap<PathBuf, GitState> {
     let Some(root) = repo_root(dir) else {
@@ -496,6 +520,11 @@ mod tests {
         assert!(second.pushed && second.conflicts.is_empty());
         let back = sync(&dir_a).unwrap();
         assert_eq!(back.pulled, 1);
+        // What B wrote is "new from others" on A, measured against A's commit before the pull.
+        assert_eq!(back.incoming, ["Physik/n.kritzel"]);
+        let before = back.before.clone().expect("commit before the pull");
+        assert_eq!(absolute_incoming(&dir_a, &back), [dir_a.join("n.kritzel")]);
+        assert!(version_bytes(&dir_a.join("n.kritzel"), &before).is_ok());
         let merged =
             kritzel_core::KritzelFile::read(&std::fs::read(dir_a.join("n.kritzel")).unwrap())
                 .unwrap();

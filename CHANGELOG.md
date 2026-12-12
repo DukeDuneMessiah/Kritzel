@@ -19,6 +19,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **See what changed, right in the notebook (desktop, Git):** "History" in the notebook or "View" in "Earlier
   versions" shows a version on its pages: new strokes green, changed ones amber with their earlier shape, removed
   ones as red ghosts. Step from change to change and from version to version; notes show changed lines.
+- **New from others (desktop, Git):** after a sync, notebooks that others changed are marked green in the library
+  and in the open notebook; "View" shows exactly what the others added since your last state.
 - **Compare a conflict copy in the notebook (desktop):** "Compare in the notebook" marks what the other version adds;
   tap to leave something out, then take over the rest into the original.
 - **Merge conflict copies:** "Merge" in a conflict copy's menu keeps the strokes and pages of both versions in the

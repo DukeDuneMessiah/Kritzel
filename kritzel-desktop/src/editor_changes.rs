@@ -580,4 +580,98 @@ impl Editor {
             self.pending_action = Some(EdAction::Changes(step));
         }
     }
+
+    /// "Neu von anderen": a green hint at the top of the page after a Git sync brought changes from others into this
+    /// notebook; "Ansehen" opens the change view, × dismisses it. Nothing is drawn without such changes.
+    pub(super) fn incoming_ui(
+        &mut self,
+        ui: &mut Ui,
+        canvas: Rect,
+        _th: &Theme,
+        icons: &mut Icons,
+    ) {
+        if !self.git_incoming || self.changes.is_some() || self.presentation.is_some() {
+            return;
+        }
+        let touch = cfg!(target_os = "android");
+        let h = if touch { 48.0 } else { 40.0 };
+        let painter = ui.painter();
+        let label = painter.layout_no_wrap(
+            crate::i18n::t("Neu von anderen").to_string(),
+            font(14.0, W::Semi),
+            Color32::WHITE,
+        );
+        let look = painter.layout_no_wrap(
+            crate::i18n::t("Ansehen").to_string(),
+            font(13.0, W::Semi),
+            GREEN,
+        );
+        let look_w = look.size().x + 24.0;
+        let w = 14.0 + 20.0 + 8.0 + label.size().x + 12.0 + look_w + 6.0 + h;
+        let r = Rect::from_center_size(
+            pos2(canvas.center().x, canvas.top() + 14.0 + h / 2.0),
+            vec2(w, h),
+        );
+        painter.rect_filled(
+            r.translate(vec2(0.0, 3.0)),
+            CornerRadius::same(20),
+            Color32::from_black_alpha(36),
+        );
+        painter.rect_filled(r, CornerRadius::same(20), GREEN);
+        icons.paint(
+            painter,
+            pos2(r.left() + 24.0, r.center().y),
+            20.0,
+            "r_history",
+            Color32::WHITE,
+        );
+        painter.galley(
+            pos2(r.left() + 42.0, r.center().y - label.size().y / 2.0),
+            label.clone(),
+            Color32::WHITE,
+        );
+        let look_r = Rect::from_min_size(
+            pos2(r.left() + 42.0 + label.size().x + 12.0, r.top() + 6.0),
+            vec2(look_w, h - 12.0),
+        );
+        let close_r = Rect::from_center_size(pos2(r.right() - h / 2.0, r.center().y), vec2(h, h));
+        let look_hit = ui
+            .interact(look_r, ui.scope_id().with("incoming_look"), Sense::click())
+            .on_hover_text(crate::i18n::t("Im Heft zeigen, was andere geändert haben"));
+        let close_hit = ui
+            .interact(
+                close_r,
+                ui.scope_id().with("incoming_close"),
+                Sense::click(),
+            )
+            .on_hover_text(crate::i18n::t("Hinweis ausblenden"));
+        let painter = ui.painter();
+        let fill = if look_hit.hovered() {
+            Color32::from_gray(235)
+        } else {
+            Color32::WHITE
+        };
+        painter.rect_filled(look_r, CornerRadius::same(((h - 12.0) / 2.0) as u8), fill);
+        painter.galley(
+            pos2(
+                look_r.left() + 12.0,
+                look_r.center().y - look.size().y / 2.0,
+            ),
+            look,
+            GREEN,
+        );
+        icons.paint(
+            painter,
+            close_r.center(),
+            18.0,
+            "r_close",
+            Color32::WHITE.gamma_multiply(if close_hit.hovered() { 1.0 } else { 0.85 }),
+        );
+        self.float_rects.push(r);
+        if look_hit.clicked() {
+            self.pending_action = Some(EdAction::GitIncoming(true));
+        } else if close_hit.clicked() {
+            self.pending_action = Some(EdAction::GitIncoming(false));
+        }
+    }
 }

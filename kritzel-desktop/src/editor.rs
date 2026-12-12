@@ -403,6 +403,8 @@ pub enum EdAction {
     Changes(changes::ChangeStep),
     /// "Verlauf": the versions of this notebook from Git (the app opens `versions_ui.rs`).
     GitHistory,
+    /// "Neu von anderen" › "Ansehen" (`true`) or dismissed with × (`false`).
+    GitIncoming(bool),
     /// Tools pinned in the Draw ribbon (`ribbonDrawTools`), changed by dragging between the bar and its menu.
     RibbonDrawTools(u16),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
@@ -884,6 +886,8 @@ pub struct Editor {
     pub one_note_layout: bool,
     /// The notebook lies in a Git repository: "Verlauf" shows (set by the app, desktop).
     pub git_tracked: bool,
+    /// The last Git sync brought changes from others into this notebook: a green hint offers to show them.
+    pub git_incoming: bool,
     /// Full view (OneNote view): no header bar and ribbon, the pens float at the top edge (`editor_full_view.rs`).
     pub full_view: bool,
     /// Full view as last laid out: the page then starts flush at the top edge instead of 16 pt below it.
@@ -1460,6 +1464,7 @@ impl Editor {
             pen_dash: 0,
             presentation: None,
             git_tracked: false,
+            git_incoming: false,
             changes: None,
             frame_edit: None,
             export_confirmed: false,
@@ -2475,6 +2480,7 @@ impl Editor {
         self.add_page_hold(ui, canvas, th, icons);
         self.presentation_ui(ui, canvas, th, icons);
         self.changes_ui(ui, canvas, th, icons);
+        self.incoming_ui(ui, canvas, th, icons);
     }
 
     /// IconButton 38 dp (top bar).

@@ -963,8 +963,20 @@ impl App {
                         self.lib.scan();
                     }
                 }
+                let incoming = git_ablage::absolute_incoming(&dir, &report);
+                let new_from_others = !incoming.is_empty();
+                if let Some(before) = &report.before {
+                    self.lib.add_git_incoming(incoming, before, now_ms());
+                }
                 if let Some(text) = report.summary(&name) {
-                    self.toast(text);
+                    self.toast(if new_from_others {
+                        format!(
+                            "{text} · {}",
+                            crate::i18n::t("Neues von anderen ist grün markiert")
+                        )
+                    } else {
+                        text
+                    });
                 }
             }
             Err(error) => self.toast(format!("Git „{name}“: {error}")),
@@ -2305,6 +2317,10 @@ impl eframe::App for App {
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
             ed.ribbon_draw_tools = self.cfg.settings.ribbon_draw_tools;
             ed.git_tracked = git_tracked;
+            ed.git_incoming = ed
+                .path
+                .as_deref()
+                .is_some_and(|p| self.lib.has_git_incoming(p));
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -2369,6 +2385,7 @@ impl eframe::App for App {
             let mut pen_looks_export: Option<String> = None;
             let mut open_note: Option<PathBuf> = None;
             let mut open_history: Option<(PathBuf, KritzelFile)> = None;
+            let mut open_incoming: Option<PathBuf> = None;
             match preference_result {
                 Ok(changed) => preferences_changed = changed,
                 Err(error) => msg = Some(error),
@@ -2506,6 +2523,13 @@ impl eframe::App for App {
                 }
                 // Only the change view's own editor shows its bar (`versions_ui.rs`).
                 Some(EdAction::Changes(_)) => {}
+                Some(EdAction::GitIncoming(look)) => {
+                    if look {
+                        open_incoming = ed.path.clone();
+                    } else if let Some(path) = &ed.path {
+                        self.lib.take_git_incoming(path);
+                    }
+                }
                 Some(EdAction::GitHistory) => {
                     if let Err(e) = ed.save_in_background() {
                         msg = Some(e);
@@ -3041,8 +3065,12 @@ impl eframe::App for App {
             if let Some((path, file)) = open_history {
                 self.open_versions(&ctx, path, versions_ui::Target::Index(0), Some(file));
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            if let Some(path) = open_incoming {
+                self.open_incoming(&ctx, path);
+            }
             #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-            let _ = open_history;
+            let _ = (open_history, open_incoming);
         } else if self.note.is_some() {
             let page = ui.max_rect();
             self.note_ui(ui, &th);
@@ -3102,6 +3130,10 @@ impl eframe::App for App {
                 Some(Action::Duplicate(path)) => self.duplicate_notebook(&path),
                 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 Some(Action::GitHistory(path)) => self.open_git_history(&ctx, path),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Action::GitIncoming(path)) => self.open_incoming(&ctx, path),
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+                Some(Action::GitIncoming(_)) => {}
                 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                 Some(Action::GitHistory(_)) => {}
                 Some(Action::ExportArchive(path)) => self.start_archive_export(&ctx, &path),

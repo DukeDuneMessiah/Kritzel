@@ -79,6 +79,8 @@ pub(super) struct VersionView {
     error: Option<String>,
     /// The open editor's state of this notebook: the state not yet in Git, without waiting for its save.
     current: Option<Box<KritzelFile>>,
+    /// "Neu von anderen": one comparison (the state after the sync against this device's before it), no stepping.
+    incoming: bool,
 }
 
 fn is_notebook(path: &Path) -> bool {
@@ -201,7 +203,15 @@ impl VersionView {
 
     fn show(&mut self, loaded: Loaded, settings: &kritzel_core::settings::Settings) {
         let entry = &loaded.entries[loaded.index];
-        let when = Self::when(entry, loaded.index, loaded.entries.len());
+        let incoming = self.incoming;
+        let when = if incoming {
+            crate::i18n::trs(format!(
+                "Neu von anderen  ·  {}",
+                crate::onedrive_host::local_label(entry.time)
+            ))
+        } else {
+            Self::when(entry, loaded.index, loaded.entries.len())
+        };
         let subject = crate::i18n::tx(&entry.subject);
         self.shown = match (loaded.newer, loaded.older) {
             (Content::Notebook(newer), older) => {
@@ -216,9 +226,9 @@ impl VersionView {
                 let mut marks = ChangeMarks::new(changes::diff(&older, &newer));
                 marks.when = when;
                 marks.subject = subject;
-                marks.older = loaded.index + 1 < loaded.entries.len();
-                marks.newer = loaded.index > 0;
-                marks.primary = entry.rev.is_some().then_some("Als Kopie holen");
+                marks.older = !incoming && loaded.index + 1 < loaded.entries.len();
+                marks.newer = !incoming && loaded.index > 0;
+                marks.primary = (!incoming && entry.rev.is_some()).then_some("Als Kopie holen");
                 Shown::Notebook(Box::new(viewer(*newer, marks, settings)))
             }
             (Content::Text(newer), older) => {
@@ -276,6 +286,7 @@ fn conflict_view(
         restoring: None,
         error: None,
         current: None,
+        incoming: false,
     }
 }
 
@@ -313,8 +324,44 @@ impl App {
             restoring: None,
             error: None,
             current: current.map(Box::new),
+            incoming: false,
         };
         view.start(ctx, None, target);
+        self.versions = Some(view);
+    }
+
+    /// "Neu von anderen": what the Git syncs brought into `path` since this device's commit `before`, marked on the
+    /// pages (or lines). Takes the mark off the file.
+    pub(super) fn open_incoming(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let Some((before, time)) = self.lib.take_git_incoming(&path) else {
+            return;
+        };
+        let entries = vec![
+            Entry {
+                rev: Some("HEAD".into()),
+                time,
+                subject: "Verglichen mit deinem Stand vor dem Abgleich".into(),
+            },
+            Entry {
+                rev: Some(before),
+                time,
+                subject: String::new(),
+            },
+        ];
+        let mut view = VersionView {
+            path,
+            mode: Mode::History {
+                entries: Vec::new(),
+                index: 0,
+            },
+            shown: Shown::Nothing,
+            job: None,
+            restoring: None,
+            error: None,
+            current: None,
+            incoming: true,
+        };
+        view.start(ctx, Some(entries), Target::Index(0));
         self.versions = Some(view);
     }
 
@@ -436,6 +483,7 @@ impl App {
                 subject,
             } => {
                 let (older, newer) = match &view.mode {
+                    Mode::History { .. } if view.incoming => (false, false),
                     Mode::History { entries, index } => (*index + 1 < entries.len(), *index > 0),
                     Mode::Conflict { .. } => (false, false),
                 };
@@ -807,6 +855,7 @@ mod tests {
             restoring: None,
             error: None,
             current: None,
+            incoming: false,
         };
         view.show(loaded, settings);
         view
@@ -874,6 +923,138 @@ mod tests {
         let clean = load(&note, None, &Target::Index(0), None).unwrap();
         assert_eq!(clean.entries[0].subject, "drei");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Neu von anderen": a sync marks the file, "Ansehen" compares the state after the sync with this device's
+    /// commit before it, and the mark is gone afterwards.
+    #[test]
+    fn new_changes_from_others_compare_with_the_state_before_the_sync() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/versions-incoming")
+            .join(format!("{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        let note = dir.join("Physik.md");
+        std::fs::write(&note, "# Physik\nmeins\n").unwrap();
+        git(&dir, &["add", "Physik.md"]);
+        git(&dir, &["commit", "-q", "-m", "meins"]);
+        let before = String::from_utf8(
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        std::fs::write(&note, "# Physik\nmeins\nvon Anna\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "von anderen"]);
+        let (mut app, root) = app("versions-incoming-app");
+        app.lib.add_git_incoming(vec![note.clone()], &before, 5);
+        // A later sync keeps the earlier commit: everything since the last look stays marked.
+        app.lib.add_git_incoming(vec![note.clone()], "later", 9);
+        assert!(app.lib.has_git_incoming(&note));
+        let ctx = egui::Context::default();
+        app.open_incoming(&ctx, note.clone());
+        assert!(
+            !app.lib.has_git_incoming(&note),
+            "looked at: the mark is gone"
+        );
+        let view = app.versions.as_mut().expect("change view open");
+        assert!(view.incoming);
+        let loaded = view
+            .job
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(&loaded.newer, Content::Text(t) if t.ends_with("von Anna\n")));
+        assert!(matches!(&loaded.older, Some(Content::Text(t)) if t == "# Physik\nmeins\n"));
+        assert_eq!(loaded.entries[0].time, 9);
+        view.show(loaded, &kritzel_core::settings::Settings::default());
+        assert!(
+            matches!(&view.shown, Shown::Text { lines, .. } if lines.iter().any(|(k, t)| *k == LineKind::Added && t == "von Anna"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Pictures of "Neu von anderen": the library card and the hint in the open notebook. `cargo test -p
+    /// kritzel-desktop --lib incoming_snapshots -- --ignored`, `target/onenote-qa/neu-von-anderen-*.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn incoming_snapshots() {
+        use crate::qa_render;
+        let (mut app, root) = app("versions-incoming-snapshot");
+        let data = root.join("_data");
+        let (_, newer) = versions();
+        let mut paths = Vec::new();
+        for (id, title) in [
+            ("physik", "Physik"),
+            ("mathe", "Mathe"),
+            ("chemie", "Chemie"),
+        ] {
+            let mut file = newer.clone();
+            file.meta.id = id.into();
+            file.meta.title = title.into();
+            let path = data.join(format!("{title}.kritzel"));
+            host::save_notebook(&file, &path).unwrap();
+            paths.push(path);
+        }
+        app.lib.scan();
+        app.lib.add_git_incoming(vec![paths[0].clone()], "abc", 1);
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut output = None;
+        for frame in 0..6 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(960.0, 480.0, frame), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                let _ = app.lib.ui(ui, &th, &mut app.icons, false);
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            960.0,
+            480.0,
+            "neu-von-anderen-bibliothek",
+        );
+
+        let mut ed = Editor::new(newer, None);
+        ed.one_note_layout = true;
+        ed.git_incoming = true;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let pen = crate::pen::PenFrame {
+            samples: vec![],
+            near: false,
+        };
+        let mut output = None;
+        let mut act = None;
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(1024.0, 560.0, frame), |ui| {
+                act = ed
+                    .ui(ui, &th, &mut app.icons, &pen, &app.pen)
+                    .or(act.take());
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 1024.0, 560.0, "neu-von-anderen-heft");
+        assert!(act.is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

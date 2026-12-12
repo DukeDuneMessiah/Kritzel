@@ -275,6 +275,10 @@ pub struct Report {
     pub committed: usize,
     /// Files that came in with the pull.
     pub pulled: usize,
+    /// Files from others that are here after the pull (paths relative to the repository root), and this device's
+    /// commit before it: the change view compares the two to show what the others added.
+    pub incoming: Vec<String>,
+    pub before: Option<String>,
     pub pushed: bool,
     /// Notebooks merged element by element without a conflict.
     pub merged: Vec<String>,
