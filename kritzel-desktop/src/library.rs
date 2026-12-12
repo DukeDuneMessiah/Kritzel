@@ -251,6 +251,8 @@ pub enum ConflictChoice {
     DropCopy,
     /// "Beide behalten" (keep both): only the mark is removed.
     KeepBoth,
+    /// "Zusammenführen" (merge): everything from the copy joins the original, the copy goes to the trash.
+    Merge,
 }
 
 /// What the selection bar does with the selected notebooks (paths) and folders.
@@ -3747,6 +3749,7 @@ impl Library {
                     ui.separator();
                     ui.label(egui::RichText::new(crate::i18n::t("Konfliktkopie")).color(th.muted).small());
                     for (label, choice) in [
+                        ("Zusammenführen", ConflictChoice::Merge),
                         ("Diese Fassung behalten", ConflictChoice::KeepCopy),
                         ("Original behalten", ConflictChoice::DropCopy),
                         ("Beide behalten", ConflictChoice::KeepBoth),

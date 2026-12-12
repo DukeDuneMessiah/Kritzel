@@ -156,9 +156,150 @@ pub fn keep_copy(
     Ok(Kept { current, previous })
 }
 
+/// Result of [`merge_copy`].
+pub struct MergedCopy {
+    /// The original with everything the copy adds, under the original's ID, title and folder.
+    pub file: KritzelFile,
+    /// Elements both versions hold under the same ID with different content: the original's stays in place, the
+    /// copy's comes beside it under a new ID, so nothing is lost.
+    pub doubled: usize,
+}
+
+/// "Zusammenführen" (merge): keeps everything from both versions. There is no merge base for a conflict copy, so
+/// what both hold alike counts as the base: an element or page only one side has is kept (the other side never had
+/// it or deleted it; keeping is the safe choice), different content under one ID keeps both. Title, folder, favorite
+/// and the page order come from the original, pages only the copy has follow their predecessor; unknown archive
+/// entries are united (the original wins on equal names).
+pub fn merge_copy(original: &KritzelFile, copy: &KritzelFile, now: i64) -> MergedCopy {
+    let mut base = KritzelFile::new(copy.meta.clone());
+    base.meta
+        .pages
+        .retain(|p| original.meta.pages.iter().any(|o| o.id == p.id));
+    for r in &base.meta.pages {
+        let (Some(o), Some(c)) = (original.pages.get(&r.id), copy.pages.get(&r.id)) else {
+            continue;
+        };
+        let mut page = c.clone();
+        page.elements.retain(|e| o.elements.contains(e));
+        base.pages.insert(r.id.clone(), page);
+    }
+    let merged = crate::merge::merge_files(&base, original, copy);
+    let mut file = merged.file;
+    let mut doubled = 0;
+    for conflict in &merged.conflicts {
+        let (Some(theirs), Some(page)) = (&conflict.theirs, file.pages.get_mut(&conflict.page))
+        else {
+            continue;
+        };
+        if conflict.ours.is_none() {
+            continue;
+        }
+        let mut twin = theirs.clone();
+        let mut n = 1;
+        let id = loop {
+            let id = format!("{}-k{n}", conflict.id);
+            if !page.elements.iter().any(|e| e.id() == Some(id.as_str())) {
+                break id;
+            }
+            n += 1;
+        };
+        twin.set_id(id);
+        let at = page
+            .elements
+            .iter()
+            .position(|e| e.id() == Some(conflict.id.as_str()))
+            .map_or(page.elements.len(), |i| i + 1);
+        page.elements.insert(at, twin);
+        doubled += 1;
+    }
+    file.meta.id.clone_from(&original.meta.id);
+    file.meta.title.clone_from(&original.meta.title);
+    file.meta.folder.clone_from(&original.meta.folder);
+    file.meta.extra.remove("conflict");
+    file.meta.modified = now.max(file.meta.modified);
+    MergedCopy { file, doubled }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stroke(id: &str, x: f64) -> crate::model::Element {
+        serde_json::from_value(serde_json::json!({
+            "type": "stroke", "id": id, "tool": "PEN", "color": -16777216, "width": 2.0,
+            "pts": [[x, 1.0, 0.5], [x + 5.0, 2.0, 0.5]]
+        }))
+        .unwrap()
+    }
+
+    fn paged(id: &str, title: &str, pages: &[(&str, Vec<crate::model::Element>)]) -> KritzelFile {
+        let refs: Vec<_> = pages
+            .iter()
+            .map(|(p, _)| serde_json::json!({"id": p, "w": 595, "h": 842, "tpl": "BLANK"}))
+            .collect();
+        let mut f = KritzelFile::new(
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": title, "folder": "Mathe", "created": 1, "modified": 5, "pages": refs
+            }))
+            .unwrap(),
+        );
+        for (p, els) in pages {
+            f.pages.insert(
+                (*p).to_string(),
+                crate::model::Page {
+                    elements: els.clone(),
+                    ..Default::default()
+                },
+            );
+        }
+        f
+    }
+
+    #[test]
+    fn merging_a_copy_keeps_everything_from_both_versions() {
+        let original = paged(
+            "o",
+            "Serie 3",
+            &[(
+                "p1",
+                vec![stroke("a", 1.0), stroke("b", 2.0), stroke("same", 3.0)],
+            )],
+        );
+        let mut copy = paged(
+            "c",
+            "Serie 3 (lokal, Konflikt 1.1. 9:00)",
+            &[
+                (
+                    "p1",
+                    vec![stroke("a", 1.0), stroke("c", 4.0), stroke("same", 9.0)],
+                ),
+                ("p2", vec![stroke("d", 5.0)]),
+            ],
+        );
+        copy.meta
+            .extra
+            .insert("conflict".into(), serde_json::json!({"of": "o"}));
+        let merged = merge_copy(&original, &copy, 99);
+        let f = &merged.file;
+        assert_eq!(f.meta.id, "o");
+        assert_eq!(f.meta.title, "Serie 3");
+        assert!(f.meta.extra.get("conflict").is_none());
+        assert_eq!(f.meta.modified, 99);
+        let ids = |page: &str| -> Vec<String> {
+            f.pages[page]
+                .elements
+                .iter()
+                .map(|e| e.id().unwrap().to_string())
+                .collect()
+        };
+        // New elements follow their predecessor in the copy.
+        assert_eq!(ids("p1"), ["a", "c", "b", "same", "same-k1"]);
+        assert_eq!(ids("p2"), ["d"]);
+        assert_eq!(f.pages["p1"].elements[3], stroke("same", 3.0));
+        assert_eq!(merged.doubled, 1);
+        let pages: Vec<&str> = f.meta.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(pages, ["p1", "p2"]);
+    }
 
     fn book(id: &str, title: &str, extra: serde_json::Value) -> KritzelFile {
         let mut v = serde_json::json!({

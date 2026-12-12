@@ -527,6 +527,10 @@ Planned design on top of the existing `.kritzel` v1 format (no v2 format migrati
 - Reuse stable per-element IDs and the existing element-level 3-way merge in `kritzel-core/src/merge.rs` (`base`, `ours`, `theirs`), plus a 2-way ID diff fallback when no local `base` snapshot is available (e.g. external Nextcloud Desktop client conflict files).
 - Highlight elements on the page by provenance: unchanged (normal), only in my version, only in the other version, or modified on both sides.
 - Let the user decide per stroke/element—and in bulk via lasso selection or a one-click "keep all additions from both"—whether to keep mine, keep theirs, keep both, or discard, then save the merged notebook and clean up the conflict copy.
+- **Done 2026-12-13 (one-click part):** "Zusammenführen" in a conflict copy's menu keeps all additions from both
+  (`kritzel_core::conflict::merge_copy`, 2-way: what both hold alike is the base). Elements changed differently on both
+  sides stay twice (the copy's under a new ID), the copy goes to the trash. Works for Kritzel's own, OneDrive/Nextcloud
+  and Git conflict copies. Still open: the per-element view inside the notebook.
 
 ## 2026-12-12: Tools from "Weitere Befehle" into the bar by drag and drop
 

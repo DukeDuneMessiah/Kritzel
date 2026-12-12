@@ -2890,3 +2890,7 @@ Loslassen: in die Leiste	Release: into the bar
 In die Leiste ziehen	Drag into the bar
 Loslassen: aus der Leiste nehmen	Release: take out of the bar
 Aus der Leiste ziehen	Drag out of the bar
+Zusammenführen	Merge
+Zusammengeführt. Die Kopie liegt im Papierkorb.	Merged. The copy is in the trash.
+Zusammengeführt; {} in beiden geänderte Elemente liegen doppelt. Die Kopie liegt im Papierkorb.	Merged; {} elements changed in both are there twice. The copy is in the trash.
+Das Original der Konfliktkopie fehlt.	The original of the conflict copy is missing.

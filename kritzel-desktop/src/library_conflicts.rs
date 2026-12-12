@@ -8,6 +8,7 @@ impl App {
     pub(super) fn resolve_conflict(&mut self, choice: ConflictChoice, path: &Path, copy_id: &str) {
         let result = match choice {
             ConflictChoice::KeepCopy => self.keep_conflict_copy(path, copy_id),
+            ConflictChoice::Merge => self.merge_conflict_copy(path, copy_id),
             ConflictChoice::DropCopy => self
                 .lib
                 .set_trashed(copy_id, true)
@@ -25,6 +26,28 @@ impl App {
             Ok(message) => self.toast(message),
             Err(error) => self.toast(format!("Konflikt nicht geklärt: {error}")),
         }
+    }
+
+    /// "Zusammenführen" (merge): the original gets everything the copy adds (`kritzel_core::conflict::merge_copy`),
+    /// the copy goes to the trash. The original is written first, so a failure loses nothing.
+    fn merge_conflict_copy(&mut self, copy_path: &Path, copy_id: &str) -> Result<String, String> {
+        let (_, original_path) = self
+            .lib
+            .conflict_original(copy_id)
+            .ok_or("Das Heft ist keine Konfliktkopie.")?;
+        let original_path = original_path.ok_or("Das Original der Konfliktkopie fehlt.")?;
+        let copy = self.read_current_notebook(copy_path)?;
+        let original = self.read_current_notebook(&original_path)?;
+        let merged = kritzel_core::conflict::merge_copy(&original, &copy, now_ms());
+        host::save_notebook(&merged.file, &original_path)?;
+        self.lib.scan();
+        self.lib.set_trashed(copy_id, true)?;
+        Ok(match merged.doubled {
+            0 => "Zusammengeführt. Die Kopie liegt im Papierkorb.".into(),
+            n => crate::i18n::trs(format!(
+                "Zusammengeführt; {n} in beiden geänderte Elemente liegen doppelt. Die Kopie liegt im Papierkorb."
+            )),
+        })
     }
 
     /// "Diese Fassung behalten" (keep this version): the copy is saved under the original's ID, the original's previous
@@ -141,6 +164,35 @@ mod tests {
         .unwrap();
         assert!(info.trashed.contains(&previous.id));
         assert!(!copy.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merging_the_copy_adds_its_pages_to_the_original_and_trashes_it() {
+        let (mut app, data, root) = app_in("test-conflict-merge");
+        let original = write(&data, "orig", "Serie 3", serde_json::json!({"fav": true}));
+        let copy = write(
+            &data,
+            "kopie",
+            "Serie 3 (lokal, Konflikt 1.1. 9:00)",
+            serde_json::json!({"conflict": {"of": "orig"}}),
+        );
+        app.lib.set_location(Some(data.clone()), None);
+        app.resolve_conflict(ConflictChoice::Merge, &copy, "kopie");
+        let merged = host::read_notebook_meta(&original).unwrap();
+        assert_eq!(merged.title, "Serie 3");
+        assert_eq!(merged.extra["fav"], true);
+        let pages: Vec<&str> = merged.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            pages,
+            ["kopie-p", "orig-p"],
+            "both pages, the copy's before its successor"
+        );
+        let info = kritzel_core::library::parse_library(
+            &std::fs::read_to_string(data.join("_library.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(info.trashed.contains("kopie") && copy.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
