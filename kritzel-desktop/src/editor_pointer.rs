@@ -63,6 +63,14 @@ enum CanvasAction {
     ScreenClip,
     LinkTable,
     Diagram,
+    /// New Markdown card at the press point.
+    NoteCard,
+    /// Markdown from the library or the device.
+    NoteList,
+    /// Snippet gallery ("Bausteine").
+    Blocks,
+    /// New spreadsheet file (`xlsx` or `csv`) shown as a table here.
+    NewTable(&'static str),
 }
 
 pub(super) struct PressHold {
@@ -1059,8 +1067,26 @@ impl Editor {
                 SCREEN_CLIP,
             ),
         ];
+        // The same things as the Insert ribbon (user wish 2026-12-12: Markdown and snippets were missing here).
+        let notes = [
+            (A::NoteCard, "a_description", "Neue Markdown-Karte", true),
+            (A::NoteList, "r_folder", "Markdown einfügen …", true),
+            (A::Blocks, "r_block", "Baustein …", true),
+        ];
         let data = [
-            (A::LinkTable, "r_table", "Tabelle verknüpfen", true),
+            (A::NewTable("xlsx"), "r_table", "Neue Excel-Tabelle …", true),
+            (
+                A::NewTable("csv"),
+                "a_description",
+                "Neue CSV-Tabelle …",
+                true,
+            ),
+            (
+                A::LinkTable,
+                "r_link",
+                "Vorhandene Datei verknüpfen …",
+                true,
+            ),
             (A::Diagram, "r_diagram", "Diagramm", true),
         ];
         let icons = &mut self.text_icons;
@@ -1079,6 +1105,7 @@ impl Editor {
         }
         menu_separator(ui, th);
         for (icon, label, items) in [
+            ("a_description", "Notizen und Bausteine", notes.as_slice()),
             ("r_image", "Medien", media.as_slice()),
             ("r_table", "Tabellen und Diagramme", data.as_slice()),
         ] {
@@ -1143,6 +1170,16 @@ impl Editor {
                 Ok(())
             }
             A::Task => return Some(EdAction::TaskPicker),
+            A::NoteCard => {
+                self.new_note_card();
+                Ok(())
+            }
+            A::NoteList => return Some(EdAction::NoteList),
+            A::Blocks => return Some(EdAction::BlockGallery),
+            A::NewTable(kind) => {
+                self.new_table(ctx, kind);
+                Ok(())
+            }
             A::ScreenClip => return Some(EdAction::ScreenClip),
             A::Comment => {
                 self.add_comment_at([x, y]);

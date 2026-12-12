@@ -150,6 +150,26 @@ impl Editor {
         }
     }
 
+    /// Whether page `index` can be seen now: the current page or one beside it (comment pages), in the continuous view
+    /// every page with a good part of it in the window.
+    pub(super) fn page_shown(&self, index: usize) -> bool {
+        if index == self.page {
+            return true;
+        }
+        if !self.scroll_mode() {
+            return self.row_of(self.page).contains(&index);
+        }
+        let (Some(rect), Some(page)) = (self.canvas_rect, self.file.meta.pages.get(index)) else {
+            return false;
+        };
+        let lay = self.doc_layout();
+        let (lx, ly) = lay.origin(index);
+        let min = rect.min + self.doc_origin(&lay) + vec2(lx as f32, ly as f32) * self.zoom;
+        let shown = Rect::from_min_size(min, vec2(page.w as f32, page.h as f32) * self.zoom);
+        let seen = shown.intersect(rect);
+        seen.is_positive() && seen.height() >= 0.3 * shown.height().min(rect.height())
+    }
+
     /// Page switch in the continuous view (otherwise like `go`).
     pub(super) fn go_aligned(&mut self, i: usize, align: Align) {
         // Flipping within a row (a page and its comment pages): the view stays, only the current page changes.

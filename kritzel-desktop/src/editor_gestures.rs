@@ -1057,6 +1057,45 @@ mod cancel_tests {
         }
     }
 
+    /// User report 2026-12-12: with the palm on the display while writing the page jumped forward. The hand lands
+    /// first and slides; only when the pen comes close is the contact known as the palm. Its swipe is undone.
+    #[test]
+    fn a_palm_that_landed_before_the_pen_puts_the_view_back_and_cannot_flip_the_page() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.stylus_only = true;
+        ed.double_tip = false;
+        ed.triple_tip = false;
+        ed.zoom = 1.0;
+        ed.offset = Vec2::ZERO;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let view = (ed.offset, ed.zoom, ed.page);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                touch(Phase::Down, pos2(540., 450.), 0.0),
+                touch(Phase::Move, pos2(545., 330.), 0.0),
+                touch(Phase::Move, pos2(550., 200.), 0.0),
+            ],
+        );
+        assert_ne!(
+            ed.offset, view.0,
+            "the hand moved the view before it was known as the palm"
+        );
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![pen(Phase::Down, pos2(180., 220.))],
+        );
+        assert_eq!((ed.offset, ed.zoom, ed.page), view);
+        assert_eq!(ed.flip_over, 0.0);
+        assert!(ed.pan_from.is_none());
+    }
+
     #[test]
     fn a_resting_palm_stays_blocked_after_the_pen_lifts_until_the_whole_touch_ends() {
         let mut pointer = super::super::pointer::Pointer::default();

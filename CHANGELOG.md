@@ -3,6 +3,31 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.4.4
+
+### New
+
+- **Angles from holding:** draw two straight legs and hold; a corner close to 90° becomes an exact right angle. In
+  Math mode an angle stays handwriting (∠).
+- **Settings to a file and back** under Storage and backup › Transfer settings, for example before reinstalling.
+  Open tabs, folders and accounts stay as they are on each device.
+
+### Improved
+
+- **Undo goes on across pages.** Switching pages (or scrolling past one in the continuous view) no longer clears the
+  history; undo shows the page it changes. Page operations and ink are undone in the order they happened.
+
+### Fixed
+
+- Hold to shape: lines are recognized although the resting pen trembles during the hold (circles and rectangles
+  already worked, lines often did not).
+- A quick tick that swings out to the right no longer becomes a root sign.
+- Dotted and dashed pens: dots and dashes no longer crawl along the line while writing.
+- A palm that touches before the pen comes close no longer moves the page or flips to the next one.
+- PDF alongside: with "move up and down only" the page keeps fitting when the window gets wider or narrower.
+- Tablet: no tooltips over the tools at all.
+- Missing English texts (custom color label and three more).
+
 ## v0.4.3
 
 ### New

@@ -90,6 +90,9 @@ impl Editor {
             }
             if s.phase == Phase::Down {
                 self.press_page = None;
+                if s.src == Source::Touch {
+                    self.touch_down_view = Some((self.page, self.offset, self.zoom));
+                }
             }
             // Continuous view: pen or mouse pressed on another page make it current and act there at once (user
             // report 2026-11-23: the pen could not write on another page, a marker there could not be dragged).
@@ -640,7 +643,10 @@ impl Editor {
                     let now = (ui.input(|i| i.time) * 1000.0) as u64;
                     self.hold_point = Some((x as f64, y as f64));
                     self.shape_hold.set_delay_ms(self.hold_delay);
-                    self.shape_hold.moved(now, s.pos.x as f64, s.pos.y as f64);
+                    // With the ink length the hold knows which points the resting pen added (its tremor).
+                    let ink_points = self.live.as_ref().map_or(0, |l| l.len() / 3);
+                    self.shape_hold
+                        .moved_at(now, s.pos.x as f64, s.pos.y as f64, ink_points);
                 }
             } else {
                 self.adjust_held_shapes(x as f64, y as f64);

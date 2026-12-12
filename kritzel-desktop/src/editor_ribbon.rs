@@ -231,6 +231,33 @@ pub(super) struct Info {
 }
 
 impl Cmd {
+    /// Switches something on or off (shown with a switch in the "Weitere Befehle" menu).
+    fn is_switch(self) -> bool {
+        matches!(
+            self,
+            Self::Ruler
+                | Self::Hold
+                | Self::ScribbleErase
+                | Self::Math
+                | Self::Schematic
+                | Self::Snap
+                | Self::SnapAngle
+                | Self::SnapObjects
+                | Self::SnapResize
+                | Self::Guides
+                | Self::Grid
+                | Self::Stylus
+                | Self::Sidebar
+                | Self::Comments
+                | Self::Cover
+                | Self::StudyMode
+                | Self::PdfSelect
+                | Self::CommentList
+                | Self::Full
+                | Self::OutFrame
+        )
+    }
+
     pub(super) fn info(self) -> Info {
         let (icon, label, labeled, menu) = match self {
             Self::Undo => ("r_undo", "Rückgängig", false, false),
@@ -3198,13 +3225,20 @@ impl Editor {
                 let unpinned = draw_tools()
                     .filter(|(bit, _)| draw_hidden && pinned & *bit == 0)
                     .map(|(_, cmd)| Item::Cmd(cmd));
-                for item in groups[fit.shown..]
+                let items: Vec<Item> = groups[fit.shown..]
                     .iter()
                     .flatten()
                     .copied()
                     .chain(unpinned)
                     .chain(extra.iter().map(|&c| Item::Cmd(c)))
-                {
+                    .collect();
+                // One width for all rows, with room for the switches.
+                let labels = items.iter().filter_map(|item| match item {
+                    Item::Cmd(cmd) => Some((cmd.info().label, "")),
+                    _ => None,
+                });
+                ui.set_width(super::pointer::menu_width(ui, labels) + 48.0);
+                for item in items {
                     let a = self.overflow_entry(ui, item, th);
                     if a.is_some() {
                         act = a;
@@ -3275,18 +3309,39 @@ impl Editor {
                 });
             }
             _ => {
-                let text = if self.cmd_pressed(cmd) {
-                    egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
+                // App menu rows with their icon; switches show on/off (user report 2026-12-12: a "✓" the font
+                // lacks showed as a box, and the prefixed text escaped the translation, so switched-on entries stood
+                // in the other language).
+                let enabled = self.cmd_enabled(cmd);
+                let reason = self.cmd_disabled_reason(cmd);
+                let mut icons = std::mem::take(&mut self.text_icons);
+                let resp = if cmd.is_switch() {
+                    super::pointer::menu_toggle_ex(
+                        ui,
+                        &mut icons,
+                        th,
+                        info.icon,
+                        info.label,
+                        self.cmd_pressed(cmd),
+                        (!enabled).then(|| reason.unwrap_or("Gerade nicht verfügbar")),
+                        0.0,
+                    )
                 } else {
-                    egui::RichText::new(crate::i18n::tx(info.label))
+                    let row = super::pointer::menu_row(
+                        ui, &mut icons, th, info.icon, info.label, "", enabled,
+                    );
+                    match reason.filter(|_| !enabled) {
+                        Some(reason) => row.on_disabled_hover_text(crate::i18n::t(reason)),
+                        None => row,
+                    }
                 };
-                let mut btn = ui.add_enabled(self.cmd_enabled(cmd), egui::Button::new(text));
-                if let Some(reason) = self.cmd_disabled_reason(cmd) {
-                    btn = btn.on_disabled_hover_text(crate::i18n::t(reason));
-                }
-                if btn.clicked() {
+                self.text_icons = icons;
+                if enabled && resp.clicked() {
                     act = self.run_cmd(cmd, ui.ctx());
-                    ui.close();
+                    // A switch stays in its menu so several can be set in a row; a command closes it.
+                    if !cmd.is_switch() {
+                        ui.close();
+                    }
                 }
             }
         }

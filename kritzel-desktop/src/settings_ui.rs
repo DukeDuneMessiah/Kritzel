@@ -67,6 +67,8 @@ struct Info {
     crash_log: Option<String>,
     browser: bool,
     view: Option<editor::CanvasOptions>,
+    /// Connected cloud provider (OneDrive, Nextcloud), `None` without one.
+    cloud: Option<&'static str>,
 }
 #[derive(Default)]
 struct PageResult {
@@ -84,6 +86,11 @@ struct PageResult {
     import_looks: bool,
     /// Pen looks: save the current favorites set (file name, content).
     export_looks: Option<(String, String)>,
+    /// "Cloud-Abgleich": open the cloud window (sign-in, sync, conflicts).
+    open_cloud: bool,
+    /// All settings: choose a file to take over, or save them (file name, content).
+    import_settings: bool,
+    export_settings: Option<(String, String)>,
     /// Message for the page (for example if the set is unreadable).
     error: Option<String>,
     #[cfg(test)]
@@ -139,6 +146,7 @@ impl App {
             },
             browser: cfg!(target_arch = "wasm32"),
             view: self.editor.as_ref().map(Editor::canvas_options),
+            cloud: self.lib.cloud_provider(),
         };
         let mut state = PageState {
             section: self.settings_section,
@@ -219,6 +227,26 @@ impl App {
         }
         if let Some((name, text)) = actions.export_looks {
             self.export_looks(ctx, name, text);
+        }
+        if actions.open_cloud {
+            // The cloud window lies under the settings page: close it, the window opens over the library or notebook.
+            self.settings_open = false;
+            search::clear(ctx);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.onedrive.open = true;
+            }
+        }
+        if actions.import_settings && self.settings_import.is_none() {
+            self.settings_import = Some(crate::host::pick_file(
+                ctx,
+                "Einstellungen importieren",
+                ("Kritzel-Einstellungen", &["kritzel-settings", "json"]),
+                None,
+            ));
+        }
+        if let Some((name, text)) = actions.export_settings {
+            self.export_settings(ctx, name, text);
         }
         if let Some(error) = actions.error.take() {
             self.toast(error);
@@ -311,10 +339,13 @@ fn render_page(
             }
         }
         ui.add_space(6.);
-        search.field(ui, th, icons);
-        let searching = search.active();
-        let wide = !searching && ui.available_width() >= 860.;
-        if !wide && !searching {
+        // Wide: the search sits at the top of the category column, which stays while searching (nothing jumps);
+        // narrow: under the title, above the category chips (user wish 2026-12-12: the field hung on its own).
+        let wide = ui.available_width() >= 860.;
+        if !wide {
+            search.field(ui, th, icons);
+        }
+        if !wide && !search.active() {
             egui::ScrollArea::horizontal()
                 .id_salt("settings_categories")
                 .show(ui, |ui| {
@@ -334,10 +365,15 @@ fn render_page(
                     vec2(236., available.y),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
+                        search.field(ui, th, icons);
+                        ui.add_space(8.);
                         ui.spacing_mut().item_spacing.y = 2.;
+                        let searching = search.active();
                         for (i, (label, icon)) in SECTIONS.iter().enumerate() {
-                            if nav_item(ui, th, icons, label, icon, state.section == i).clicked() {
+                            let on = !searching && state.section == i;
+                            if nav_item(ui, th, icons, label, icon, on).clicked() {
                                 state.section = i;
+                                search.clear_query();
                             }
                         }
                     },
@@ -351,6 +387,7 @@ fn render_page(
                 780.
             };
             let width = ui.available_width().clamp(160., max_width);
+            let searching = search.active();
             ui.allocate_ui_with_layout(
                 vec2(width, available.y),
                 egui::Layout::top_down(egui::Align::Min),
@@ -1628,8 +1665,40 @@ fn render_section(
                         },
                     );
                 }
-                // Cards of the classic library only; the OneNote view lists the notebooks without pictures.
-                if !s.one_note_layout {
+                // One library for both views (user wish 2026-12-12): list or cards is a choice of its own.
+                c.row(
+                    "Hefte in der Bibliothek",
+                    Some("Automatisch: Karten mit Vorschau; wer mit der Notizbuch-Navigation arbeitet, sieht eine Liste. Auch über den Ansicht-Knopf neben der Sortierung."),
+                    |ui| {
+                        segmented(
+                            ui,
+                            th,
+                            &mut s.library_layout,
+                            &[
+                                ("auto".to_string(), "Automatisch"),
+                                ("cards".to_string(), "Karten"),
+                                ("list".to_string(), "Liste"),
+                            ],
+                        );
+                    },
+                );
+                if !s.library_list() {
+                    c.row(
+                        "Grösse der Karten",
+                        Some("Klein zeigt mehr Hefte auf einmal, gross mehr von jeder Seite."),
+                        |ui| {
+                            segmented(
+                                ui,
+                                th,
+                                &mut s.library_card_size,
+                                &[
+                                    ("small".to_string(), "Klein"),
+                                    ("medium".to_string(), "Mittel"),
+                                    ("large".to_string(), "Gross"),
+                                ],
+                            );
+                        },
+                    );
                     c.stacked(
                         "Vorschau der Hefte",
                         Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),
@@ -2551,11 +2620,32 @@ fn render_section(
                         Some("In Fachablagen heisst die Datei wie das Heft, z. B. Serie 3.kritzel, auch nach dem Umbenennen. Der bisherige Kritzel-Ordner behält die Kennung, damit Android ihn weiter abgleicht."),
                     );
                 });
+                let mut open_cloud = false;
                 card(ui, "Sicherung und Cloud", th, result, |c| {
+                    // Set up here and in the library (user wish 2026-12-12: only the cloud symbol of the library led
+                    // there, nobody looks for it in the library).
+                    let status = info.cloud.map_or_else(
+                        || crate::i18n::t("Nicht verbunden").to_string(),
+                        |name| crate::i18n::trs(format!("Verbunden mit {name}")),
+                    );
                     c.row(
-                        "Anmelden und abgleichen",
-                        Some("Über das Wolkensymbol in der Bibliothek, mit OneDrive oder Nextcloud. Der Abgleich legt die Hefte in „Kritzel/_data“ ab (bei Nextcloud im gewählten Ordner)."),
-                        |_| {},
+                        "Cloud-Abgleich",
+                        Some(&format!(
+                            "{status}. {}",
+                            crate::i18n::t("Mit OneDrive oder Nextcloud: Anmelden, Abgleich und Konflikte. Auch über das Wolkensymbol in der Bibliothek.")
+                        )),
+                        |ui| {
+                            open_cloud = crate::widgets::button(
+                                ui,
+                                th,
+                                icons,
+                                crate::widgets::Kind::Secondary,
+                                Some("a_cloud"),
+                                if info.cloud.is_some() { "Verwalten …" } else { "Einrichten …" },
+                                true,
+                            )
+                            .clicked();
+                        },
                     );
                     c.row(
                         "Fertige PDFs in der Cloud",
@@ -2586,6 +2676,31 @@ fn render_section(
                 });
                 result.pick_root = pick;
                 result.open_locations = locations;
+                result.open_cloud = open_cloud;
+            }
+            let (mut import, mut export) = (false, false);
+            card(ui, "Einstellungen übertragen", th, result, |c| {
+                c.row(
+                    "Alle Einstellungen",
+                    Some("Als kleine Datei sichern, etwa vor dem Neuinstallieren, oder auf ein anderes Gerät mitnehmen. Geöffnete Tabs, Ordner und Konten bleiben auf jedem Gerät, wie sie sind."),
+                    |ui| {
+                        let kind = crate::widgets::Kind::Secondary;
+                        export = crate::widgets::button(ui, th, icons, kind, None, "Exportieren …", true)
+                            .clicked();
+                        import = crate::widgets::button(ui, th, icons, kind, None, "Importieren …", true)
+                            .clicked();
+                    },
+                );
+            });
+            result.import_settings |= import;
+            if export {
+                match s.export_json() {
+                    Ok(json) => {
+                        result.export_settings =
+                            Some(("Kritzel-Einstellungen.kritzel-settings".to_string(), json));
+                    }
+                    Err(error) => result.error = Some(error),
+                }
             }
         }
         // ---------------- Help
@@ -3300,6 +3415,78 @@ impl App {
         }
     }
 
+    /// All settings: take over a chosen file, write an export to its save location.
+    fn poll_settings_files(&mut self) {
+        if let Some(result) = crate::host::poll_file(&mut self.settings_import) {
+            match result {
+                Ok(Some(file)) => {
+                    let before = self.cfg.settings.clone();
+                    let text = String::from_utf8_lossy(&file.bytes);
+                    match self.cfg.settings.import_json(&text) {
+                        Ok(_) => {
+                            if self.cfg.settings.language != before.language {
+                                crate::i18n::set(crate::i18n::from_setting(
+                                    &self.cfg.settings.language,
+                                ));
+                            }
+                            self.apply_prediction();
+                            if let Some(ed) = &mut self.editor {
+                                ed.apply_settings_options(&before, &self.cfg.settings);
+                            }
+                            self.show_stats = self.cfg.settings.show_perf;
+                            match self.cfg.save() {
+                                Ok(()) => self.toast(crate::i18n::t("Einstellungen übernommen.")),
+                                Err(error) => self.toast(error),
+                            }
+                        }
+                        Err(error) => self.toast(error),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => self.toast(error),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((rx, _)) = &self.settings_export
+            && let Ok(path) = rx.try_recv()
+        {
+            let (_, text) = self.settings_export.take().unwrap();
+            if let Some(path) = path {
+                let path = if path.extension().is_none() {
+                    path.with_extension("kritzel-settings")
+                } else {
+                    path
+                };
+                match crate::host::write_linked(&path, text.as_bytes()) {
+                    Ok(()) => self.toast(format!("Einstellungen gespeichert: {}", path.display())),
+                    Err(error) => self.toast(format!("Einstellungen nicht gespeichert: {error}")),
+                }
+            }
+        }
+    }
+
+    /// Save all settings: on the desktop via the save dialog, in the browser as a download.
+    pub(crate) fn export_settings(&mut self, ctx: &egui::Context, name: String, text: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.settings_export.is_none() {
+            let rx = crate::host::pick_save_path(
+                ctx,
+                "Einstellungen exportieren",
+                name,
+                ("Kritzel-Einstellungen", &["kritzel-settings"]),
+                None,
+            );
+            self.settings_export = Some((rx, text));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            if let Err(error) = crate::web::download(text.as_bytes(), &name) {
+                self.toast(format!("Einstellungen nicht gespeichert: {error:?}"));
+            }
+        }
+    }
+
     /// Save pen looks: on the desktop via the save dialog, in the browser as a download.
     pub(crate) fn export_looks(&mut self, ctx: &egui::Context, name: String, text: String) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -3325,6 +3512,7 @@ impl App {
     /// Fetch the palette file picker (import) and save location (export); also runs when the settings are closed.
     pub(super) fn poll_palette_files(&mut self) {
         self.poll_look_files();
+        self.poll_settings_files();
         if let Some(result) = crate::host::poll_file(&mut self.palette_import) {
             match result {
                 Ok(Some(file)) => {
@@ -3552,6 +3740,7 @@ mod tests {
                 crash_log: None,
                 browser: false,
                 view: None,
+                cloud: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -3635,6 +3824,7 @@ mod tests {
                     crash_log: Some("/home/nutzer/.config/kritzel-desktop/crash.log".into()),
                     browser: false,
                     view: None,
+                    cloud: None,
                 };
                 let mut icons = crate::icons::Icons::default();
                 let mut output = None;
@@ -3708,6 +3898,7 @@ mod tests {
                 crash_log: None,
                 browser: false,
                 view: None,
+                cloud: None,
             };
             let mut icons = crate::icons::Icons::default();
             let height = 4064.;
@@ -3787,6 +3978,7 @@ mod tests {
                 crash_log: None,
                 browser: false,
                 view: None,
+                cloud: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -3899,6 +4091,7 @@ mod tests {
             crash_log: None,
             browser: false,
             view: None,
+            cloud: None,
         };
         let mut icons = crate::icons::Icons::default();
         for events in steps {
@@ -4125,6 +4318,7 @@ mod tests {
                     crash_log: None,
                     browser: false,
                     view: None,
+                    cloud: None,
                 };
                 let mut result = PageResult::default();
                 let mut output = ctx.run_ui(
@@ -4186,6 +4380,7 @@ mod tests {
             browser: false,
             error: None,
             view: None,
+            cloud: None,
         };
         let mut icons = crate::icons::Icons::default();
         let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {

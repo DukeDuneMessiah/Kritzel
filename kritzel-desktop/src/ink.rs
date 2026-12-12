@@ -474,6 +474,9 @@ pub(crate) fn dash_pattern(kind: i64, w: f32) -> Vec<f32> {
     }
 }
 
+/// Pressure whose width a dashed, dotted or dash-dotted stroke gets ([`dashed_stroke_mesh`]).
+const DASH_PRESSURE: f32 = 0.5;
+
 /// Dashed, dotted or dash-dotted stroke in one pass with constant width (the mean of the
 /// pressure width), round caps like the solid line. The pattern runs in page points and grows with zoom.
 #[allow(clippy::too_many_arguments)]
@@ -493,12 +496,10 @@ pub fn dashed_stroke_mesh(
     if raw.len() < 2 {
         return mesh;
     }
-    let factor = raw
-        .iter()
-        .map(|p| width_factor(pen, p[2] as f32))
-        .sum::<f32>()
-        / raw.len() as f32;
-    let w = width as f32 * factor;
+    // Width at medium pressure, not the mean pressure of the points so far: the pattern runs along the arc length,
+    // so with a mean every new point rescaled all dashes and dots behind the pen and they crawled along the line while
+    // writing (user report 2026-12-12, worst with fountain pen and brush, whose width follows the pressure most).
+    let w = width as f32 * width_factor(pen, DASH_PRESSURE);
     let (radius, alpha) =
         kritzel_core::ink_geometry::zoomed_out(w * zoom / 2.0, zoom, min_radius, feather);
     let line: Vec<Pos2> = raw
@@ -865,5 +866,42 @@ mod dash_tests {
             1,
             "Bit 4 (eckige Enden) zählt nicht zur Strichart"
         );
+    }
+
+    /// User report 2026-12-12: the dots of a dotted pen crawled along the line while writing, because the pattern
+    /// followed the mean pressure of all points so far. Points already drawn must stay where they are.
+    #[test]
+    fn dashes_and_dots_behind_the_pen_stay_in_place_while_the_stroke_grows() {
+        let to_screen = |x: f32, y: f32| pos2(x, y);
+        for pen in ["BALLPOINT", "FOUNTAIN", "BRUSH"] {
+            for kind in 1..=3 {
+                // Light touchdown, then firm pressure: the old mean rose with every point.
+                let mut pts = Vec::new();
+                let mut previous: Option<Mesh> = None;
+                for i in 0..=60 {
+                    let pressure = (0.1 + i as f64 / 40.0).min(1.0);
+                    pts.extend([i as f64 * 5.0, 0.0, pressure]);
+                    let mesh = dashed_stroke_mesh(
+                        &pts, pen, -16777216, 3.0, kind, 1.0, to_screen, 0.35, 0.8,
+                    );
+                    if let Some(before) = &previous {
+                        // Everything that lay before the last old point is unchanged.
+                        let end = (i as f32 - 1.0) * 5.0 - 12.0;
+                        let left = |m: &Mesh| -> Vec<(i32, i32)> {
+                            let mut v: Vec<_> = m
+                                .vertices
+                                .iter()
+                                .filter(|v| v.pos.x < end)
+                                .map(|v| ((v.pos.x * 100.0) as i32, (v.pos.y * 100.0) as i32))
+                                .collect();
+                            v.sort_unstable();
+                            v
+                        };
+                        assert_eq!(left(before), left(&mesh), "{pen} {kind} at point {i}");
+                    }
+                    previous = Some(mesh);
+                }
+            }
+        }
     }
 }

@@ -363,6 +363,30 @@ impl Editor {
         }
     }
 
+    /// Reading lock "move up and down only": when the window gets wider or narrower (divider, rotating the tablet,
+    /// split screen) the view scales with it, so the same width of the page stays in view; with the zoom locked too
+    /// the page stays centered. Without this the page stayed where it was, partly outside, and the lock kept it there
+    /// (GitHub #2: the sideways lock "stops working when that window size changed after the lock").
+    pub(super) fn keep_sideways_framing(&mut self, rect: Rect) {
+        let width = rect.width();
+        let before = self.sideways_width.replace(width);
+        if !self.lock_sideways || self.fit_pending {
+            return;
+        }
+        let Some(before) = before.filter(|b| *b > 1.0 && (b - width).abs() > 0.5) else {
+            return;
+        };
+        if self.lock_zoom {
+            self.offset.x += (width - before) / 2.0;
+        } else {
+            let zoom = (self.zoom * width / before).clamp(0.1, 8.0);
+            // Scaled around the top left corner: the line at the top stays the line at the top.
+            self.offset *= zoom / self.zoom;
+            self.zoom = zoom;
+        }
+        self.invalidate_shapes();
+    }
+
     pub(super) fn pan_view(&mut self, delta: Vec2) {
         let delta = if self.lock_sideways {
             vec2(0.0, delta.y)

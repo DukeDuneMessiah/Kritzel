@@ -37,6 +37,10 @@ pub const SINGLES: [(&str, &str); 6] = [
     ("BRACE_R", "Geschweifte Klammer zu"),
 ];
 
+/// Variants that only come from holding, not from the menu: a root whose bar ends in a short downward tick, the way
+/// many people write it (user wish 2026-12-12).
+pub const VARIANTS: [(&str, &str); 1] = [("ROOT_HOOK", "Wurzel mit Haken")];
+
 /// Quick note-taking symbols in the shapes menu, with German names (GitHub #2(10)).
 pub const SYMBOLS: [(&str, &str); 6] = [
     ("CHECK", "Häkchen"),
@@ -50,6 +54,7 @@ pub const SYMBOLS: [(&str, &str); 6] = [
 pub fn is_math(k: &str) -> bool {
     MENU.iter()
         .chain(SINGLES.iter())
+        .chain(VARIANTS.iter())
         .chain(SYMBOLS.iter())
         .any(|(kind, _)| *kind == k)
 }
@@ -304,6 +309,31 @@ fn ribbon(strips: &mut Vec<(Vec<P>, Vec<P>)>, line: &[P], width: impl Fn(f64) ->
     ));
 }
 
+/// Segments of a rounded corner: smooth at any zoom, the same for every size of the frame.
+const CORNER_STEPS: usize = 16;
+
+fn dist(a: P, b: P) -> f64 {
+    (b[0] - a[0]).hypot(b[1] - a[1])
+}
+
+/// Points of a corner at `corner` (coming from `from`, going on to `to`) rounded over the length `r` on both sides.
+fn fillet(from: P, corner: P, to: P, r: f64, steps: usize) -> Vec<P> {
+    let (a, b) = (unit_vec(sub(from, corner)), unit_vec(sub(to, corner)));
+    let start = [corner[0] + a[0] * r, corner[1] + a[1] * r];
+    let end = [corner[0] + b[0] * r, corner[1] + b[1] * r];
+    let steps = steps.max(2);
+    (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let u = 1.0 - t;
+            [
+                u * u * start[0] + 2.0 * u * t * corner[0] + t * t * end[0],
+                u * u * start[1] + 2.0 * u * t * corner[1] + t * t * end[1],
+            ]
+        })
+        .collect()
+}
+
 fn disc_at_scale(out: &mut Vec<Vec<P>>, c: P, r: f64, scale: f64) {
     if r > 0.0 {
         let steps = ((TAU * (r * scale / 2.0).sqrt()).ceil() as usize).clamp(18, 256);
@@ -356,6 +386,34 @@ pub enum OperatorPath {
     Line(P),
     Cubic(P, P, P),
     Close,
+}
+
+/// The integral sign as one silhouette: the upper half (from the stem's right edge through the top teardrop and down
+/// the stem's left edge) and the same half turned by 180° about the center. So the stem is exactly as thick at the
+/// bottom as at the top, strongest in the middle, and both teardrops match (user wish 2026-12-12: the stem was too
+/// chunky in the middle, and a first slimmer draft got thicker at the top than at the bottom).
+fn integral_outline() -> Vec<OperatorPath> {
+    use OperatorPath::{Close, Cubic, Move};
+    const START: P = [0.64, 0.13];
+    const HALF: [[P; 3]; 6] = [
+        // Inner side of the top hook into the teardrop, around it and back over the top.
+        [[0.66, 0.06], [0.78, 0.06], [0.80, 0.081]],
+        [[0.74, 0.078], [0.72, 0.115], [0.77, 0.134]],
+        [[0.84, 0.16], [0.93, 0.124], [0.904, 0.087]],
+        [[0.89, 0.066], [0.86, 0.053], [0.82, 0.045]],
+        [[0.70, -0.005], [0.556, 0.045], [0.515, 0.15]],
+        // The stem's left edge down to the point opposite the start.
+        [[0.45, 0.32], [0.405, 0.65], [0.36, 0.87]],
+    ];
+    let turn = |[x, y]: P| [1.0 - x, 1.0 - y];
+    let mut path = vec![Move(START)];
+    path.extend(HALF.iter().map(|&[a, b, c]| Cubic(a, b, c)));
+    path.extend(
+        HALF.iter()
+            .map(|&[a, b, c]| Cubic(turn(a), turn(b), turn(c))),
+    );
+    path.push(Close);
+    path
 }
 
 fn integral_layout(kind: &str) -> Option<(u8, bool)> {
@@ -443,6 +501,7 @@ pub fn operator_outline(kind: &str, points: &[f64]) -> Option<Vec<OperatorPath>>
     use OperatorPath::{Close, Cubic as C, Line as L, Move as M};
     let f = Frame::new(points)?;
     let (count, ring) = integral_layout(kind).unwrap_or((0, false));
+    let integral;
     let path: &[OperatorPath] = match if count == 0 { kind } else { "INTEGRAL" } {
         // A narrow top bar, a slanted upper diagonal, and a slightly heavier base.
         "SUM" => &[
@@ -490,24 +549,10 @@ pub fn operator_outline(kind: &str, points: &[f64]) -> Option<Vec<OperatorPath>>
             L([0.045, 0.095]),
             Close,
         ],
-        // One continuous silhouette. The tapered spine flows straight into both terminals.
-        "INTEGRAL" => &[
-            M([0.82, 0.045]),
-            C([0.70, -0.005], [0.52, 0.035], [0.46, 0.15]),
-            C([0.41, 0.25], [0.39, 0.36], [0.32, 0.68]),
-            C([0.29, 0.83], [0.27, 0.95], [0.18, 0.95]),
-            C([0.13, 0.95], [0.09, 0.932], [0.09, 0.913]),
-            C([0.19, 0.92], [0.21, 0.875], [0.15, 0.854]),
-            C([0.085, 0.83], [0.027, 0.868], [0.045, 0.912]),
-            C([0.066, 0.976], [0.18, 1.0], [0.28, 0.969]),
-            C([0.42, 0.93], [0.47, 0.78], [0.52, 0.63]),
-            C([0.57, 0.46], [0.61, 0.22], [0.66, 0.13]),
-            C([0.70, 0.035], [0.78, 0.06], [0.80, 0.081]),
-            C([0.74, 0.078], [0.72, 0.115], [0.77, 0.134]),
-            C([0.84, 0.16], [0.93, 0.124], [0.904, 0.087]),
-            C([0.89, 0.066], [0.86, 0.053], [0.82, 0.045]),
-            Close,
-        ],
+        "INTEGRAL" => {
+            integral = integral_outline();
+            &integral
+        }
         _ => return None,
     };
     let map_path = |command, place: &dyn Fn(P) -> P| match command {
@@ -607,21 +652,47 @@ pub fn glyph_at_scale(k: &str, p: &[f64], pen: f64, scale: f64) -> Option<Glyph>
     }
     let (thick, thin) = weights(f.h, pen, 0.075);
     match k {
-        "ROOT" => {
-            // Check mark by height, bar above it to the right edge.
+        "ROOT" | "ROOT_HOOK" => {
+            // Drawn like a pen stroke (user report 2026-12-12: large roots got a heavy wedge with cut-off ends, the
+            // width grew with the height): the pen's width at every size, round ends and joints, only the down
+            // stroke swells a little as in a typeset root. Check mark by height, bar above it to the right edge.
+            let _ = (thick, thin);
+            let line = pen.max(0.6);
+            // The down stroke a little stronger than the rest, as in a typeset root (user wish 2026-12-12).
+            let swell = line * 2.1;
             let cw = (0.34 * f.h).min(f.w);
             let (a, b, c, d, e) = (
-                f.along(0.0, 0.6),
-                f.along(0.2 * cw, 0.5),
-                f.along(0.52 * cw, 1.0),
+                f.along(0.0, 0.62),
+                f.along(0.17 * cw, 0.52),
+                f.along(0.5 * cw, 1.0),
                 f.along(cw, 0.0),
                 f.along(f.w, 0.0),
             );
-            g.lines.push(vec![a, b, c, d, e]);
-            ribbon(&mut g.strips, &[a, b], |t| thin * (0.8 + 0.6 * t));
-            ribbon(&mut g.strips, &[b, c], |_| thick * 0.85);
-            ribbon(&mut g.strips, &[c, d], |_| thin);
-            ribbon(&mut g.strips, &[d, e], |_| thin * 1.1);
+            ribbon(&mut g.strips, &[a, b], |_| line);
+            ribbon(&mut g.strips, &[b, c], |t| {
+                line + (swell - line) * (PI * t).sin().powf(0.6)
+            });
+            // Up stroke, bar and (hooked root) the tick down as one stroke, its corners slightly rounded.
+            let mut path = vec![c];
+            let roof = (0.06 * f.h).min(0.3 * dist(c, d)).min(0.3 * dist(d, e));
+            path.extend(fillet(c, d, e, roof, CORNER_STEPS));
+            let end = if k == "ROOT_HOOK" {
+                // The bar ends in a short tick down.
+                let tick = f.along(f.w, 0.16);
+                let bend = (0.45 * dist(e, tick)).min(0.3 * dist(d, e));
+                path.extend(fillet(d, e, tick, bend, CORNER_STEPS));
+                tick
+            } else {
+                e
+            };
+            path.push(end);
+            ribbon(&mut g.strips, &path, |_| line);
+            for joint in [a, b, c, end] {
+                disc(&mut g.fill, joint, line / 2.0);
+            }
+            let mut center = vec![a, b];
+            center.extend(path);
+            g.lines.push(center);
         }
         "CHECK" => {
             let line = f.map(&[[0.12, 0.54], [0.38, 0.82], [0.88, 0.18]]);
@@ -754,7 +825,7 @@ mod tests {
 
     #[test]
     fn every_symbol_has_filled_strokes_inside_its_frame() {
-        for (kind, _) in MENU.iter().chain(SINGLES.iter()) {
+        for (kind, _) in MENU.iter().chain(SINGLES.iter()).chain(VARIANTS.iter()) {
             let g = glyph(kind, &[100.0, 50.0, 180.0, 50.0, 100.0, 150.0], 2.0).unwrap();
             let polys = g.polygons();
             assert!(!g.lines.is_empty() && !polys.is_empty(), "{kind}");
@@ -777,11 +848,13 @@ mod tests {
         let wide = glyph("ROOT", &[0.0, 0.0, 200.0, 0.0, 0.0, 40.0], 2.0).unwrap();
         // Same check mark, only the bar ends further right.
         let near = |a: P, b: P| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
-        for i in 0..4 {
-            assert!(near(narrow.lines[0][i], wide.lines[0][i]), "Punkt {i}");
+        let (n, w) = (&narrow.lines[0], &wide.lines[0]);
+        assert_eq!(n.len(), w.len());
+        for i in 0..n.len() - 1 {
+            assert!(near(n[i], w[i]), "Punkt {i}");
         }
-        assert!(near(narrow.lines[0][4], [60.0, 0.0]));
-        assert!(near(wide.lines[0][4], [200.0, 0.0]));
+        assert!(near(*n.last().unwrap(), [60.0, 0.0]));
+        assert!(near(*w.last().unwrap(), [200.0, 0.0]));
         // Rotated, it stays the same shape.
         let turned = glyph("ROOT", &[0.0, 0.0, 0.0, 60.0, -40.0, 0.0], 2.0).unwrap();
         for (a, b) in narrow.lines[0].iter().zip(&turned.lines[0]) {
@@ -819,8 +892,29 @@ mod tests {
             // Both resolutions contain the same endpoint of the first cubic. The final sample
             // before the closed contour rejoins its start naturally moves as we add vertices.
             assert!(contour.iter().any(|&[x, y]| {
-                (x - (5.0 + 105.0 * 0.46)).abs() < 1e-9 && (y - (5.0 + 295.0 * 0.15)).abs() < 1e-9
+                (x - (5.0 + 105.0 * 0.80)).abs() < 1e-9 && (y - (5.0 + 295.0 * 0.081)).abs() < 1e-9
             }));
+        }
+    }
+
+    /// The integral is point-symmetric: the stem is as thick at the bottom as at the top (user report 2026-12-12).
+    #[test]
+    fn the_integral_is_the_same_turned_upside_down() {
+        let path = integral_outline();
+        let ends: Vec<P> = path
+            .iter()
+            .filter_map(|cmd| match cmd {
+                OperatorPath::Move(p) | OperatorPath::Cubic(_, _, p) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        let half = (ends.len() - 1) / 2;
+        for i in 0..=half {
+            let (a, b) = (ends[i], ends[i + half]);
+            assert!(
+                (a[0] + b[0] - 1.0).abs() < 1e-12 && (a[1] + b[1] - 1.0).abs() < 1e-12,
+                "{a:?} {b:?}"
+            );
         }
     }
 

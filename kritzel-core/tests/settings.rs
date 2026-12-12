@@ -137,3 +137,65 @@ fn new_text_fields_can_default_to_another_font() {
     let old: Settings = serde_json::from_str("{}").unwrap();
     assert_eq!(old.text_font, "sans");
 }
+
+/// GitHub #2: "Can my custom settings be imported too in data backup?" The settings go into a file and back, but
+/// what belongs to this device (open tabs, account, sync times) neither leaves nor gets overwritten.
+#[test]
+fn settings_go_into_a_file_and_back_without_the_entries_of_the_device() {
+    let mut mine: Settings = serde_json::from_str("{}").unwrap();
+    mine.math_mode = true;
+    mine.hold_delay = 600;
+    mine.language = "en".into();
+    mine.open_tabs = vec!["/somewhere/heft.kritzel".into()];
+    mine.one_drive_account = "account".into();
+    let file = mine.export_json().unwrap();
+    assert!(
+        !file.contains("somewhere") && !file.contains("\"account\""),
+        "{file}"
+    );
+
+    let mut other: Settings = serde_json::from_str("{}").unwrap();
+    other.open_tabs = vec!["/other/tab.kritzel".into()];
+    other.one_drive_account = "other".into();
+    let read = other.import_json(&file).unwrap();
+    assert!(read > 50, "{read}");
+    assert!(other.math_mode);
+    assert_eq!(other.hold_delay, 600);
+    assert_eq!(other.language, "en");
+    assert_eq!(other.open_tabs, ["/other/tab.kritzel"]);
+    assert_eq!(other.one_drive_account, "other");
+
+    let before = other.clone();
+    for broken in [
+        "",
+        "{}",
+        r#"{"kind":"kritzel-pens","settings":{}}"#,
+        r#"{"kind":"kritzel-settings","settings":{"mathMode":"yes"}}"#,
+    ] {
+        assert!(other.import_json(broken).is_err(), "{broken}");
+        assert_eq!(other, before, "nothing changes: {broken}");
+    }
+}
+
+/// One library for both views (user wish 2026-12-12): cards with a preview unless chosen otherwise; those who move
+/// through their notebooks with the notebook navigation get the list by default.
+#[test]
+fn the_library_shows_cards_unless_a_list_is_chosen_or_the_notebook_navigation_is_used() {
+    let mut s: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        (s.library_layout.as_str(), s.library_card_size.as_str()),
+        ("auto", "medium")
+    );
+    for ribbon in [false, true] {
+        s.one_note_layout = ribbon;
+        s.show_notebook_navigation = false;
+        assert!(!s.library_list(), "cards in both views");
+    }
+    s.show_notebook_navigation = true;
+    assert!(s.library_list(), "navigation users get the list");
+    s.library_layout = "cards".into();
+    assert!(!s.library_list());
+    s.library_layout = "list".into();
+    s.show_notebook_navigation = false;
+    assert!(s.library_list());
+}

@@ -2605,6 +2605,7 @@ InkML-Striche ohne X- und Y-Kanal wurden übersprungen.	InkML traces without X a
 Halte-Animation	Hold animation
 Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.	While you hold the pen still, a small circle fills at the tip until the shape or the pen wheel appears. Off: holding works the same, just without the circle.
 Eigene Farbe	Custom color
+EIGENE FARBE	CUSTOM COLOR
 Über Tinte kritzeln radiert sie.	Scribbling over ink erases it.
 Brüche und Wurzeln werden sauber.	Fractions and roots are tidied up.
 Striche werden rechtwinklige Leitungen.	Strokes become right-angled wires.
@@ -2785,3 +2786,40 @@ Suche leeren	Clear search
 Keine passenden Einstellungen.	No matching settings.
 Form beim Halten: Im Mathe-Modus werden grosse Formen, lange Linien, Pfeile und Mathe-Zeichen erkannt. Kurze Formelstriche bleiben Handschrift.	Hold to shape: math mode recognises large shapes, long lines, arrows and math signs. Short strokes in formulas stay as handwriting.
 Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen.	Smooths solid lines after lift-off. Patterned lines keep their original spacing.
+Name (optional)	Name (optional)
+Phase (°)	Phase (°)
+Finger	Finger
+Einstellungen übertragen	Transfer settings
+Alle Einstellungen	All settings
+Als kleine Datei sichern, etwa vor dem Neuinstallieren, oder auf ein anderes Gerät mitnehmen. Geöffnete Tabs, Ordner und Konten bleiben auf jedem Gerät, wie sie sind.	Keep them as a small file, for example before reinstalling, or take them to another device. Open tabs, folders and accounts stay as they are on each device.
+Einstellungen importieren	Import settings
+Einstellungen exportieren	Export settings
+Kritzel-Einstellungen	Kritzel settings
+Einstellungen übernommen.	Settings applied.
+Einstellungen gespeichert: {}	Settings saved: {}
+Einstellungen nicht gespeichert: {}	Settings not saved: {}
+Das ist keine Kritzel-Einstellungsdatei.	This is not a Kritzel settings file.
+Die Einstellungsdatei passt nicht zu dieser Kritzel-Version.	The settings file does not fit this version of Kritzel.
+Notizen und Bausteine	Notes and snippets
+Baustein …	Snippet …
+Hefte in der Bibliothek	Notebooks in the library
+Automatisch: Karten mit Vorschau; wer mit der Notizbuch-Navigation arbeitet, sieht eine Liste. Auch über den Ansicht-Knopf neben der Sortierung.	Automatic: cards with a preview; with the notebook navigation you see a list. Also through the view button beside the sort order.
+Karten	Cards
+Grösse der Karten	Card size
+Klein zeigt mehr Hefte auf einmal, gross mehr von jeder Seite.	Small shows more notebooks at once, large more of each page.
+Ansicht der Bibliothek	Library view
+Karten mit Vorschau	Cards with a preview
+Nicht verbunden	Not connected
+Verbunden mit {}	Connected to {}
+Cloud-Abgleich	Cloud sync
+Mit OneDrive oder Nextcloud: Anmelden, Abgleich und Konflikte. Auch über das Wolkensymbol in der Bibliothek.	With OneDrive or Nextcloud: sign-in, sync and conflicts. Also through the cloud symbol in the library.
+Verwalten …	Manage …
+Einrichten …	Set up …
+Abgeglichen: auf diesem Gerät und in der Cloud	Synced: on this device and in the cloud
+Auf diesem Gerät, wartet auf den Abgleich	On this device, waiting to sync
+Nur in der Cloud: wird beim Öffnen heruntergeladen	Only in the cloud: downloaded when you open it
+Auf diesem Gerät, vom Nextcloud-Client abgeglichen	On this device, synced by the Nextcloud client
+Der Nextcloud-Client gleicht gerade ab	The Nextcloud client is syncing
+Der Nextcloud-Client meldet einen Hinweis	The Nextcloud client reports a notice
+Der Nextcloud-Client meldet einen Fehler	The Nextcloud client reports an error
+Gerade nicht verfügbar	Not available right now

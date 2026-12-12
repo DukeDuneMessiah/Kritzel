@@ -228,11 +228,23 @@ fn root(points: &[Point], (l, t, r, b): (f64, f64, f64, f64)) -> Option<Recogniz
     }
     let xy: Vec<f64> = points.iter().flatten().copied().collect();
     let keep = simplify_indices(&xy, 0.07 * w.max(h)).ok()?;
-    let vertices: Vec<Point> = keep.iter().map(|&i| points[i]).collect();
+    let mut vertices: Vec<Point> = keep.iter().map(|&i| points[i]).collect();
+    let n = |p: Point| ((p[0] - l) / w, (p[1] - t) / h);
+    // Many people end the bar with a short tick down (user wish 2026-12-12): the root keeps that tick.
+    let hook = match vertices.as_slice() {
+        [.., corner, end] => {
+            let (dx, dy) = (end[0] - corner[0], end[1] - corner[1]);
+            let (cx, cy) = n(*corner);
+            cx > 0.8 && cy < 0.3 && dy > 0.06 * h && dy < 0.45 * h && dx.abs() < 0.6 * dy
+        }
+        _ => false,
+    };
+    if hook {
+        vertices.pop();
+    }
     if !(3..=8).contains(&vertices.len()) {
         return None;
     }
-    let n = |p: Point| ((p[0] - l) / w, (p[1] - t) / h);
     let found = in_order(
         &vertices,
         &[
@@ -243,12 +255,14 @@ fn root(points: &[Point], (l, t, r, b): (f64, f64, f64, f64)) -> Option<Recogniz
         ],
     )?;
     let (start, foot, peak, end) = (found[0], found[1], found[2], found[3]);
-    // A tick can flatten a little at the end of its upstroke. A root needs a distinct overbar.
+    // A tick can flatten a little at the end of its upstroke. A root needs a distinct, nearly level overbar: a quick
+    // tick whose upstroke swings out to the right still climbs 20-30 % of that swing (GitHub #2: "the tick sign got
+    // converted into a math root sign"), a written overbar about none.
     let bar_width = end[0] - peak[0];
     let bar_rise = (end[1] - peak[1]).abs();
-    let over = bar_width >= 0.3 * w && bar_rise <= 0.30 * bar_width + 0.03 * h;
+    let over = bar_width >= 0.3 * w && bar_rise <= 0.12 * bar_width + 0.03 * h;
     (over && foot[0] < peak[0] && foot[1] > start[1] + 0.15 * h).then_some(())?;
-    frame("ROOT", (l, t, r, b))
+    frame(if hook { "ROOT_HOOK" } else { "ROOT" }, (l, t, r, b))
 }
 
 #[cfg(test)]
@@ -317,6 +331,71 @@ mod tests {
     fn a_checkmark_with_a_rising_tail_is_not_a_root() {
         let tick = polyline(&[[0., 12.], [12., 40.], [29., 8.], [46., 1.]]);
         assert_ne!(recognize_math(&tick).map(|s| s.kind), Some("ROOT"));
+    }
+
+    /// User wish 2026-12-12: a root written with a short tick down at the end of the bar keeps that tick.
+    #[test]
+    fn a_root_with_a_tick_at_the_end_of_the_bar_becomes_the_hooked_root() {
+        let hooked = polyline(&[
+            [0., 25.],
+            [6., 22.],
+            [14., 40.],
+            [24., 0.],
+            [70., 0.],
+            [70., 8.],
+        ]);
+        assert_eq!(recognize_math(&hooked).map(|s| s.kind), Some("ROOT_HOOK"));
+        let plain = polyline(&[[0., 25.], [6., 22.], [14., 40.], [24., 0.], [70., 0.]]);
+        assert_eq!(recognize_math(&plain).map(|s| s.kind), Some("ROOT"));
+        // A long stroke down at the end is no tick: no root at all.
+        let long = polyline(&[
+            [0., 25.],
+            [6., 22.],
+            [14., 40.],
+            [24., 0.],
+            [70., 0.],
+            [70., 38.],
+        ]);
+        assert_ne!(recognize_math(&long).map(|s| s.kind), Some("ROOT_HOOK"));
+    }
+
+    /// GitHub #2 (v0.4.2): quick ticks that swing out to the right at the top became roots when the pen rested.
+    #[test]
+    fn quick_ticks_swinging_out_to_the_right_stay_ticks_while_roots_with_a_short_bar_stay_roots() {
+        let ticks: [&[[f64; 2]]; 6] = [
+            &[[0., 20.], [12., 40.], [30., 4.], [44., 0.]],
+            &[[0., 20.], [12., 40.], [28., 6.], [48., 2.]],
+            &[[0., 22.], [10., 40.], [24., 5.], [32., 1.], [46., 0.]],
+            &[[0., 25.], [10., 40.], [22., 8.], [30., 2.], [50., 1.]],
+            &[[0., 10.], [12., 40.], [26., 6.], [45., 0.]],
+            &[
+                [0., 18.],
+                [6., 30.],
+                [12., 40.],
+                [20., 25.],
+                [28., 10.],
+                [36., 3.],
+                [48., 0.],
+            ],
+        ];
+        for tick in ticks {
+            assert_ne!(
+                recognize_math(&polyline(tick)).map(|s| s.kind),
+                Some("ROOT"),
+                "{tick:?}"
+            );
+        }
+        for root in [
+            &[[0., 25.], [6., 22.], [14., 40.], [24., 0.], [70., 0.]][..],
+            &[[0., 25.], [14., 40.], [24., 0.], [45., 0.]],
+            &[[0., 25.], [14., 40.], [24., 1.], [60., 3.]],
+        ] {
+            assert_eq!(
+                recognize_math(&polyline(root)).map(|s| s.kind),
+                Some("ROOT"),
+                "{root:?}"
+            );
+        }
     }
 
     /// User feedback, 2026-11-09: brackets turned into single lines when holding.

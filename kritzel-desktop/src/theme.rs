@@ -152,6 +152,12 @@ impl Theme {
             // back. In pen windows, pen bars and menus a tap or short swipe then threw the content around (GitHub
             // issue 2). Scrolling keeps coasting, but ends at the edge like everywhere else on Android and Windows.
             style.spacing.scroll.kinetic.rubber_band = false;
+            // Tablet: no hover tooltips at all. A finger or the pen leaves the pointer resting where it tapped, and
+            // the tooltip of that button then covered the tools next to it (GitHub #2: "this popup hides the eraser",
+            // reported again after single buttons had lost theirs). Names stay readable as labels under the icons.
+            if cfg!(target_os = "android") {
+                style.interaction.tooltip_delay = f32::INFINITY;
+            }
         });
     }
 }

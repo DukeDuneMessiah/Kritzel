@@ -469,6 +469,10 @@ struct App {
     look_import: Option<host::FilePicker>,
     #[cfg(not(target_arch = "wasm32"))]
     look_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
+    /// "Einstellungen importieren" (import settings) file picker and the save location of an export.
+    settings_import: Option<host::FilePicker>,
+    #[cfg(not(target_arch = "wasm32"))]
+    settings_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
     /// "Palette exportieren" (export palette) save location and the content to write.
     #[cfg(not(target_arch = "wasm32"))]
     palette_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
@@ -749,6 +753,9 @@ impl App {
             look_import: None,
             #[cfg(not(target_arch = "wasm32"))]
             look_export: None,
+            settings_import: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            settings_export: None,
             #[cfg(not(target_arch = "wasm32"))]
             palette_export: None,
             learn_pen: false,
@@ -2931,9 +2938,11 @@ impl eframe::App for App {
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
             self.lib.sort =
                 kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
+            self.lib.card_size = library::CardSize::parse(&self.cfg.settings.library_card_size);
+            // One library for both views: cards or list is a choice of its own (`libraryLayout`).
             match self
                 .lib
-                .ui(ui, &th, &mut self.icons, self.cfg.settings.one_note_layout)
+                .ui(ui, &th, &mut self.icons, self.cfg.settings.library_list())
             {
                 Some(Action::Open(p)) => self.open(&p),
                 Some(Action::SelectLocation(id)) => {
@@ -2993,6 +3002,13 @@ impl eframe::App for App {
                     self.pick_root(&ctx);
                 }
                 Some(Action::Settings) => self.settings_open = true,
+                Some(Action::View(list, size)) => {
+                    self.cfg.settings.library_layout = if list { "list" } else { "cards" }.into();
+                    self.cfg.settings.library_card_size = size.key().into();
+                    if let Err(error) = self.cfg.save() {
+                        self.toast(error);
+                    }
+                }
                 Some(Action::Sort(order)) => {
                     self.cfg.settings.library_sort = order.to_setting();
                     if let Err(e) = self.cfg.save() {

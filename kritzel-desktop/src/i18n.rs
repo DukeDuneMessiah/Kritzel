@@ -524,6 +524,98 @@ mod tests {
         );
     }
 
+    /// Every fixed text of the interface has its English entry (AGENTS.md, "Language"; GitHub #2: "in other
+    /// settings chips it's the other language that shows up"). Finds `t("…")`, `tx("…")` and `tr("…")` in the sources.
+    #[test]
+    fn every_fixed_interface_text_has_an_english_entry() {
+        // The same in every language: names, single letters of the text toolbar, placeholders.
+        const NEUTRAL: &[&str] = &[
+            "OK",
+            "Aa",
+            "B",
+            "I",
+            "U",
+            "S",
+            "#RRGGBB",
+            "x / y",
+            "x / y / z",
+            "log",
+            "https://…",
+            "Kritzel",
+            "Auto",
+            "00_Kritzel",
+        ];
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.to_string_lossy().contains("test")
+                {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut missing = Vec::new();
+        for file in files {
+            let code = std::fs::read_to_string(&file).unwrap();
+            let code = code.split("#[cfg(test)]").next().unwrap_or_default();
+            for call in ["t(\"", "tx(\"", "tr(\""] {
+                for (at, _) in code.match_indices(call) {
+                    let before = code[..at].chars().next_back();
+                    if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let mut text = String::new();
+                    let mut chars = code[at + call.len()..].chars();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '"' => break,
+                            '\\' => match chars.next() {
+                                Some('n') => text.push('\n'),
+                                // Line continuation: the line break and the indentation after it are not part of it.
+                                Some('\n') => {
+                                    let rest = chars.as_str().trim_start();
+                                    chars = rest.chars();
+                                }
+                                Some(other) => text.push(other),
+                                None => break,
+                            },
+                            c => text.push(c),
+                        }
+                    }
+                    if NEUTRAL.contains(&text.as_str()) || !text.chars().any(char::is_alphabetic) {
+                        continue;
+                    }
+                    // A line whose English is the German text again ("Finger") is listed but not stored.
+                    let listed = |text: &str| {
+                        LANGUAGES[1]
+                            .source
+                            .lines()
+                            .any(|line| line.split_once('\t').is_some_and(|(de, _)| de == text))
+                    };
+                    if exact(Lang::EN, &text).is_none()
+                        && template(Lang::EN, &text).is_none()
+                        && !listed(&text.replace('\n', "\\n"))
+                    {
+                        missing.push(format!("{}: {text:?}", file.display()));
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "missing in en.tsv:\n{}",
+            missing.join("\n")
+        );
+    }
+
     #[test]
     fn every_catalog_line_is_well_formed() {
         for language in &LANGUAGES[1..] {

@@ -242,9 +242,12 @@ pub(crate) fn text_field(
     width: f32,
 ) -> Response {
     let width = width.min(ui.available_width());
-    let id = ui.next_auto_id();
+    let (r, area) = ui.allocate_exact_size(vec2(width, row_height()), Sense::hover());
+    // The edit needs an id of its own: with the area's id (`next_auto_id` before allocating) both were the same
+    // widget for egui, which dropped the keyboard focus on the first key, so nothing could be typed (user report
+    // 2026-12-12: the settings search took no text; the same for tab names, groups and categories).
+    let id = area.id.with("edit");
     let focused = ui.memory(|m| m.has_focus(id));
-    let (r, _) = ui.allocate_exact_size(vec2(width, row_height()), Sense::hover());
     let field = pill_rect(r);
     ui.painter().rect(
         field,

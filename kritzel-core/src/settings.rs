@@ -88,6 +88,14 @@ pub struct Settings {
     /// (aspect ratio of the first page, the whole page is visible, cards of different heights).
     #[serde(rename = "libraryPreview")]
     pub library_preview: String,
+    /// How the library shows the notebooks: `auto` (default: cards with a preview, a list for those who move
+    /// through their notebooks with the notebook navigation of the Ribbon view), `cards` or `list` (user wish
+    /// 2026-12-12: one library for both views, the way of showing it a choice). See [`Settings::library_list`].
+    #[serde(rename = "libraryLayout")]
+    pub library_layout: String,
+    /// Size of the library cards and their preview: `small`, `medium` (default) or `large` (the size before).
+    #[serde(rename = "libraryCardSize")]
+    pub library_card_size: String,
     /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
     /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
     #[serde(rename = "librarySort")]
@@ -546,6 +554,8 @@ impl Default for Settings {
             stylus_only: true,
             selection_bar_top: true,
             library_preview: "same".into(),
+            library_layout: "auto".into(),
+            library_card_size: "medium".into(),
             library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
@@ -709,7 +719,87 @@ impl Default for Settings {
         }
     }
 }
+/// Kind marker of a settings file ([`Settings::export_json`]).
+pub const SETTINGS_FILE_KIND: &str = "kritzel-settings";
+
+/// Settings that belong to this device, its accounts or its open state: never written to a settings file and never
+/// taken over from one (open tabs are file paths of this device, the account and sync times belong to its sign-in).
+const DEVICE_KEYS: &[&str] = &[
+    "openTabs",
+    "tabGroups",
+    "pinnedTabs",
+    "presentMode",
+    "odClientId",
+    "odAccount",
+    "odLastSync",
+    "lastCloudBackup",
+    "lastBackup",
+    "relayUrl",
+    "pendingOpen",
+    "taskDocId",
+    "taskPage",
+    "quickFolder",
+    "insertedClips",
+    "bugReports",
+    "bugSeq",
+    "inkFakeTime",
+    "quickHintDay",
+];
+
 impl Settings {
+    /// Whether the library lists the notebooks in rows instead of cards with a preview ([`Self::library_layout`]).
+    pub fn library_list(&self) -> bool {
+        match self.library_layout.as_str() {
+            "list" => true,
+            "cards" => false,
+            _ => self.one_note_layout && self.show_notebook_navigation,
+        }
+    }
+
+    /// All settings as a small file to keep or to move to another device (GitHub #2: "Can my custom settings be
+    /// imported too in data backup?"). Without the entries of this device ([`DEVICE_KEYS`]).
+    pub fn export_json(&self) -> Result<String, String> {
+        let mut settings = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        if let Some(map) = settings.as_object_mut() {
+            for key in DEVICE_KEYS {
+                map.remove(*key);
+            }
+        }
+        serde_json::to_string_pretty(&serde_json::json!({
+            "kind": SETTINGS_FILE_KIND,
+            "version": 1,
+            "settings": settings,
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    /// Takes over the settings of a file from [`Self::export_json`]; the entries of this device stay. Returns the
+    /// number of settings read. Nothing changes if the file is not a settings file or a value does not fit.
+    pub fn import_json(&mut self, text: &str) -> Result<usize, String> {
+        const NOT_SETTINGS: &str = "Das ist keine Kritzel-Einstellungsdatei.";
+        let file: Value = serde_json::from_str(text).map_err(|_| NOT_SETTINGS.to_string())?;
+        let incoming = file
+            .get("settings")
+            .and_then(Value::as_object)
+            .filter(|_| file.get("kind").and_then(Value::as_str) == Some(SETTINGS_FILE_KIND))
+            .ok_or_else(|| NOT_SETTINGS.to_string())?;
+        let mut merged = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        let map = merged
+            .as_object_mut()
+            .ok_or_else(|| NOT_SETTINGS.to_string())?;
+        let mut taken = 0;
+        for (key, value) in incoming {
+            if !DEVICE_KEYS.contains(&key.as_str()) {
+                map.insert(key.clone(), value.clone());
+                taken += 1;
+            }
+        }
+        *self = serde_json::from_value(merged).map_err(|_| {
+            "Die Einstellungsdatei passt nicht zu dieser Kritzel-Version.".to_string()
+        })?;
+        Ok(taken)
+    }
+
     /// Whether the own header bar (`toolbarMore`, `toolbarOrder`) applies; see `custom_header_bar`.
     pub fn custom_header(&self) -> bool {
         self.custom_header_bar

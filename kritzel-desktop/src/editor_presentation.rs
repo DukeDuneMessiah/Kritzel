@@ -41,6 +41,7 @@ impl Editor {
             self.file.pages = presentation.base;
             self.undo.clear();
             self.redo.clear();
+            self.history_page = None;
             self.strip_cache.clear();
             self.invalidate_shapes();
             self.dirty = false;

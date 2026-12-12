@@ -561,3 +561,52 @@ fn reading_view_snapshots() {
         qa_render::save(&ctx, output.unwrap(), w, h, name);
     }
 }
+
+/// GitHub #2: the sideways lock of the PDF alongside "stops working when that window size changed after the lock".
+#[test]
+fn a_locked_document_keeps_its_framing_when_the_window_width_changes() {
+    let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 600.0));
+    let mut ed = editor("document");
+    ed.lock_sideways = true;
+    ed.fit_pending = false;
+    ed.zoom = 1.2;
+    ed.offset = vec2(40.0, -300.0);
+    ed.keep_sideways_framing(wide);
+    ed.keep_sideways_framing(narrow);
+    assert!(
+        (ed.zoom - 0.6).abs() < 1e-5,
+        "the same width of the page stays in view"
+    );
+    assert_eq!(
+        ed.offset,
+        vec2(20.0, -150.0),
+        "the line at the top stays at the top"
+    );
+
+    let mut ed = editor("document");
+    ed.lock_sideways = true;
+    ed.lock_zoom = true;
+    ed.fit_pending = false;
+    ed.zoom = 1.2;
+    ed.offset = vec2(40.0, -300.0);
+    ed.keep_sideways_framing(wide);
+    ed.keep_sideways_framing(narrow);
+    assert_eq!(ed.zoom, 1.2);
+    assert_eq!(
+        ed.offset,
+        vec2(-160.0, -300.0),
+        "with the zoom locked the page stays centered"
+    );
+
+    let mut ed = editor("notebook");
+    ed.zoom = 1.2;
+    ed.offset = vec2(40.0, -300.0);
+    ed.keep_sideways_framing(wide);
+    ed.keep_sideways_framing(narrow);
+    assert_eq!(
+        (ed.zoom, ed.offset),
+        (1.2, vec2(40.0, -300.0)),
+        "without the lock nothing changes"
+    );
+}

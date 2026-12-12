@@ -527,6 +527,41 @@ Planned design on top of the existing `.kritzel` v1 format (no v2 format migrati
 - Highlight elements on the page by provenance: unchanged (normal), only in my version, only in the other version, or modified on both sides.
 - Let the user decide per stroke/element—and in bulk via lasso selection or a one-click "keep all additions from both"—whether to keep mine, keep theirs, keep both, or discard, then save the merged notebook and clean up the conflict copy.
 
+## 2026-12-12: Tools from "Weitere Befehle" into the bar by drag and drop
+
+Wish: a tool in the ribbon's "⋯" menu ("Weitere Befehle") can be dragged into the visible bar and back, instead of
+choosing the Draw ribbon tools in the settings ("Draw ribbon tools" chips). Done the same day: the menu shows every
+entry with its icon and a switch for on/off, in the interface language (a missing "✓" glyph and an untranslated
+prefix had mixed languages and boxes).
+
+Plan: long press or drag a row out of the menu; while dragging, the bar shows the drop position between its groups;
+dropping sets the bit in `ribbonDrawTools` and the order; dragging a bar button into the menu (or off the bar) unpins
+it. Touch: long press starts the drag (48 dp targets). Keep it cheap: no work per frame unless a drag is running.
+
+## 2026-12-12: Git as a storage location, sync settings in one place
+
+Wish of the user (2026-12-12): sync belongs into the settings, not only behind the cloud symbol of the library, and
+every notebook shows where its file stands. Later a **Git repository** should be a storage location like OneDrive and
+Nextcloud, with conflicts shown in the notebook.
+
+Done 2026-12-12:
+- Settings › Storage and backup › "Cloud-Abgleich" shows the connection and opens the cloud window (sign-in, sync,
+  conflicts); the cloud symbol of the library stays.
+- Cards and list show the state of each file with an explanation: synced, waiting to sync, only in the cloud
+  (downloaded when opened), and the states of the Nextcloud desktop client.
+
+Planned for Git (not started):
+- **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per
+  storage location, commit on save in the background (never on the UI thread, see `PERFORMANCE_RULES.md`), pull and
+  push on the existing sync triggers, credentials only through the system's Git credential helper or SSH agent.
+- **File states from Git** in the same badges: committed and pushed, changed locally, ahead/behind, conflict.
+- **Conflicts** open the interactive merge view of 2026-12-09 (element-level 3-way merge in `kritzel-core/src/merge.rs`
+  with the merge base from `git merge-base`) instead of text conflict markers inside a `.kritzel` ZIP; a
+  `.gitattributes` entry (`*.kritzel merge=kritzel binary`) routes Git's merge to Kritzel.
+- **History**: versions of a notebook from `git log`, open an older one read-only or restore it (one undo step).
+- Open questions: one repository per subject or per library, large PDFs (Git LFS?), Android without a Git binary
+  (`gitoxide` in Rust as the candidate).
+
 ## 2026-12-10: Community feedback (GitHub #1 & #2)
 
 Implemented right away:
@@ -601,10 +636,32 @@ style. It now excludes patterned ink. The same recording shows the subject-butto
 the line-hold recording shows long lines with small hooks while the pen settles. Fixed the tooltip and expanded
 line recognition without changing how short formula strokes are handled.
 
-- Consider optional presentation frames on endless canvases, straightening lines of handwriting, and a right-angle shape.
-- Make the continuous page view easier to discover when adding paper pages.
-- Include personal preferences in a restorable backup, and consider a larger undo history with a memory limit.
-- Follow up on the unspecified mixed-language settings chips and pen style quirks when the affected controls are known.
+- Consider optional presentation frames on endless canvases. Straightening handwriting exists ("Handschrift
+  ausrichten" in the selection bar). **Done 2026-12-12:** a held angle with two long legs becomes an angle, close to
+  90° a right angle (not in math mode, where it is the sign ∠).
+- Make the continuous page view easier to discover when adding paper pages ("Blättern oder Scrollen").
+- **Done 2026-12-12:** all settings export to a `.kritzel-settings` file and import back ("Ablage und Sicherung" ›
+  "Einstellungen übertragen"), without open tabs, folders and accounts. Undo goes on across page switches (the history
+  was cleared on every switch, in the continuous view while scrolling), at most 1000 steps.
+- Mixed-language settings chips: a test now fails for every fixed text without an English entry (four were missing).
+- Pen style quirks: the dots and dashes of a patterned pen crawled along the line while writing (pattern from the mean
+  pressure); fixed 2026-12-12.
+- Open: read Android's own palm verdict in the patched winit (`MotionEvent.FLAG_CANCELED` on `ACTION_POINTER_UP`,
+  `TOOL_TYPE_PALM`); needs an Android build to verify.
+
+## 2026-12-12: Review of the tablet fixes (v0.4.3)
+
+Checked on the tablet reports again; four reported problems were still open in v0.4.3:
+
+- **Held lines:** the resting pen trembles for the whole hold time (about 2 pt at the S7 FE's density are 0.4 mm). The
+  tremor added path length, so a straight stroke looked bent (`len >= 1.3 * gap`); short lines never became lines,
+  circles and rectangles did not care. The hold now knows where the rest began and leaves those points out.
+- **Tick → root:** a quick tick that swings out to the right passed the overbar rule; a root's overbar must now be
+  nearly level.
+- **Palm before the pen:** a hand landing before the pen came into hover still moved the view and collected the
+  swipe towards the next page; the view is put back.
+- **PDF alongside:** with "move up and down only" a narrower or wider window kept the old horizontal position, and the
+  lock kept the page cut off; the view now scales with the width (centered with the zoom locked).
 
 ## 2026-12-11: One look for menus and dialogs
 

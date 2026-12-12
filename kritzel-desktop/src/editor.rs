@@ -309,6 +309,34 @@ impl From<kritzel_core::history::ElementEdit> for PageEdit {
 }
 
 impl PageEdit {
+    /// The step with the page it belongs to named: a step of "the current page" keeps reaching its page after the
+    /// user moved on (undo history across page switches).
+    fn on_page(self, page: &str) -> Self {
+        match self {
+            Self::Elements(edit) => Self::Other(page.to_owned(), edit),
+            Self::Group(edits) => {
+                Self::Group(edits.into_iter().map(|edit| edit.on_page(page)).collect())
+            }
+            named => named,
+        }
+    }
+
+    /// The one named page this step changes; `None` for steps of the current page, of several pages or of the
+    /// study data.
+    fn page(&self) -> Option<&str> {
+        match self {
+            Self::Other(page, _) => Some(page),
+            Self::Group(edits) => {
+                let first = edits.first()?.page()?;
+                edits[1..]
+                    .iter()
+                    .all(|edit| edit.page() == Some(first))
+                    .then_some(first)
+            }
+            _ => None,
+        }
+    }
+
     fn apply(self, editor: &mut Editor) -> Self {
         match self {
             Self::Elements(edit) => Self::Elements(edit.apply(editor.elements_mut())),
@@ -684,6 +712,9 @@ pub struct Editor {
     fit_zoom: f32,
     pan_from: Option<Pos2>,
     pan_touch: bool,
+    /// Page, view offset and zoom when the last touch contact went down. A contact that turns out to be the palm
+    /// (the pen comes into hover only after the hand landed) puts the view back, so the page does not jump.
+    touch_down_view: Option<(usize, Vec2, f32)>,
     /// Lasso: outline in page points, selection, dragging the selection (last point), selection bar.
     lasso: Option<Vec<f64>>,
     sel: Vec<String>,
@@ -857,6 +888,9 @@ pub struct Editor {
     images: render::ImageLoader,
     undo: Vec<PageEdit>,
     redo: Vec<PageEdit>,
+    /// Id of the page whose steps in `undo`/`redo` are still unnamed (`PageEdit::Elements`); `None`: the current
+    /// page. On a page switch they get its name, so undo goes on across pages (`editor_page_history.rs`).
+    history_page: Option<String>,
     /// Page operations (add, delete, move …), see `editor_page_history.rs`.
     page_undo: Vec<page_history::PageSnap>,
     /// Open table editor.
@@ -893,6 +927,8 @@ pub struct Editor {
     /// Notebook or PDF alongside: pinching and Ctrl + wheel do not zoom, the page only moves up and down.
     lock_zoom: bool,
     lock_sideways: bool,
+    /// Canvas width in the last frame, for [`Self::keep_sideways_framing`].
+    sideways_width: Option<f32>,
     locked_view: Option<(f32, Vec2)>,
     comment_color: i32,
     object_touch: Option<object_touch::TouchDraft>,
@@ -1085,6 +1121,7 @@ impl Editor {
             view_locked: false,
             lock_zoom: false,
             lock_sideways: false,
+            sideways_width: None,
             locked_view: None,
             comment_color: kritzel_core::comments::DEFAULT_COLOR as i32,
             object_touch: None,
@@ -1252,6 +1289,7 @@ impl Editor {
             fit_zoom: 1.0,
             pan_from: None,
             pan_touch: false,
+            touch_down_view: None,
             lasso: None,
             sel: vec![],
             drag_sel: None,
@@ -1358,6 +1396,7 @@ impl Editor {
             images: Default::default(),
             undo: vec![],
             redo: vec![],
+            history_page: None,
             page_undo: vec![],
             table: None,
             cards: Default::default(),
@@ -1474,6 +1513,8 @@ impl Editor {
         self.undo
             .push(kritzel_core::history::ElementEdit::Replace(s).into());
         self.redo.clear();
+        // A new step: no page operation can be redone after it either.
+        self.page_redo.clear();
         self.dirty = true;
     }
 
@@ -1500,6 +1541,7 @@ impl Editor {
         self.undo
             .push(kritzel_core::history::ElementEdit::RemoveSuffix(len).into());
         self.redo.clear();
+        self.page_redo.clear();
         self.dirty = true;
     }
     fn hl(&self) -> bool {
@@ -1792,14 +1834,17 @@ impl Editor {
         self.finish_text();
         // The page left may have been edited: its overflowing ink is found again when needed.
         self.overflow_page_left();
+        // Its steps stay in the history under its name (GitHub #2: undo stopped at every page switch, in the
+        // continuous view already while scrolling past a page).
+        self.name_history_page();
         self.page = i.min(n - 1);
         self.alignment = None;
         self.study.clear_selection();
         self.endless_config = None;
         self.endless_edge = None;
         self.endless_menu_open = false;
-        self.undo.clear();
-        self.redo.clear();
+        self.history_page = Some(self.page_ref().id.clone());
+        self.trim_history();
         self.live = None;
         self.cancel_shape_hold();
         self.shape_draft = None;
@@ -2981,7 +3026,13 @@ impl Editor {
         self.sel.clear();
         self.sel_bar = None;
         self.drag_sel = None;
-        if let Some(s) = self.undo.pop() {
+        // Page operations and element steps in the order they happened.
+        let page_first = self
+            .page_undo
+            .last()
+            .is_some_and(|snap| snap.at >= self.undo.len());
+        if !page_first && let Some(s) = self.undo.pop() {
+            let s = self.show_history_page(s);
             let cur = s.apply(self);
             self.redo.push(cur);
             self.invalidate_shapes();
@@ -3006,7 +3057,12 @@ impl Editor {
         self.sel.clear();
         self.sel_bar = None;
         self.drag_sel = None;
-        if let Some(s) = self.redo.pop() {
+        let page_first = self
+            .page_redo
+            .last()
+            .is_some_and(|snap| snap.at >= self.redo.len());
+        if !page_first && let Some(s) = self.redo.pop() {
+            let s = self.show_history_page(s);
             let cur = s.apply(self);
             self.undo.push(cur);
             self.invalidate_shapes();
@@ -5428,6 +5484,7 @@ impl Editor {
         if self.pen_hover.is_some() || stylus_active {
             self.note_pen_sample(ui);
         }
+        self.keep_sideways_framing(rect);
         let (multi, touching) = ui.input(|input| (input.multi_touch(), input.any_touches()));
         let pen_owns_canvas = stylus_active
             || self.pen_hover.is_some()
@@ -5439,6 +5496,17 @@ impl Editor {
         );
         if palm_blocked {
             if self.pan_touch {
+                if self.pan_from.is_some() {
+                    // The hand landed before the pen came into hover and moved the view a little: put it back and
+                    // forget the swipe towards the next page (otherwise the next finger swipe flips the page).
+                    if let Some((page, offset, zoom)) = self.touch_down_view.take()
+                        && page == self.page
+                    {
+                        self.offset = offset;
+                        self.zoom = zoom;
+                    }
+                    self.flip_over = 0.0;
+                }
                 self.pan_from = None;
                 self.pan_touch = false;
                 self.hand_tap = None;
