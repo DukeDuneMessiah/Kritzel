@@ -3,6 +3,30 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.4.3
+
+### New
+
+- **Search settings** by name or description and jump to the matching group.
+- **Study tape** can hide answers on a page. Reveal an answer when you are ready and cover it again for another round.
+
+### Improved
+
+- The empty-page context menu puts media, tables and charts in side menus.
+- The Markdown picker searches notes by title and subject in the current library. It can also insert an independent
+  copy of a Markdown file selected on the device.
+
+### Fixed
+
+- A resting hand can no longer move the page, send points to a running pen stroke or end that stroke. The tablet's
+  subject-button tooltip no longer covers nearby tools.
+- Dots and dashes stay in place at lift-off. Math cleanup leaves patterned ink alone, including nearby strokes
+  written earlier.
+- Hold to shape accepts sparse straight strokes and lines with a small return at the end. In Math mode, long lines
+  can become shapes while short formula marks stay handwritten.
+- A PDF alongside stays open when switching notebook tabs. Its reading locks are respected when resizing or pinching.
+- GitHub release tags supply the Android app version and version code. In-place updates require a consistent signing key.
+
 ## v0.4.2
 
 ### New

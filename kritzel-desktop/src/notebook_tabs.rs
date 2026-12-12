@@ -759,9 +759,15 @@ impl App {
             12.0 + 18.0 + 8.0 + name_w + 6.0 + 14.0 + 10.0
         };
         let fach = Rect::from_min_size(bar.min, vec2(fach_w, bar.height()));
-        let resp = ui
-            .interact(fach, ui.scope_id().with("head_fach"), egui::Sense::click())
-            .on_hover_text(crate::i18n::t("Fach wechseln, Bibliothek, neues Heft"));
+        let resp = ui.interact(fach, ui.scope_id().with("head_fach"), egui::Sense::click());
+        let label = crate::i18n::t("Fach wechseln, Bibliothek, neues Heft");
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        // A pen hover at the tablet's subject button could place the tooltip over the eraser.
+        let resp = if cfg!(target_os = "android") {
+            resp
+        } else {
+            resp.on_hover_text(label)
+        };
         if resp.hovered() {
             ui.painter()
                 .rect_filled(fach, CornerRadius::ZERO, th.hover());

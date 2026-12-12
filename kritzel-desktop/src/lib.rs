@@ -507,6 +507,8 @@ struct App {
     opening: Option<Opening>,
     /// Left notebooks still saving in the background.
     retiring: Vec<Editor>,
+    /// A PDF alongside stays open while switching between tabs, including a standalone note.
+    alongside_pdf: Option<editor::AlongsidePdf>,
     new_notebook_dialog: Option<library_notebooks::NewNotebookDialog>,
     #[cfg(not(target_arch = "wasm32"))]
     locations_ui: locations_ui::LocationsUi,
@@ -675,6 +677,7 @@ impl App {
             onenote_import: None,
             opening: None,
             retiring: Vec::new(),
+            alongside_pdf: None,
             new_notebook_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             locations_ui: Default::default(),
@@ -924,6 +927,9 @@ impl App {
         if let Some(ed) = &mut self.editor {
             ed.save()?;
         }
+        if let Some(pdf) = &mut self.alongside_pdf {
+            pdf.save()?;
+        }
         self.save_notes_now()
     }
 
@@ -951,6 +957,7 @@ impl App {
             ed.look_at_notes_again();
             self.retire_current();
             self.pen_router.cancel();
+            ed.attach_alongside_pdf(&mut self.alongside_pdf);
             self.editor = Some(ed);
             return;
         }
@@ -986,6 +993,9 @@ impl App {
             self.notebook_tabs.remember(self.lib.data_dir(), &current);
             if let Err(error) = current.save_in_background() {
                 self.toast(error);
+            }
+            if self.alongside_pdf.is_none() {
+                self.alongside_pdf = current.take_alongside_pdf();
             }
             self.retiring.push(current);
         }
@@ -1093,6 +1103,7 @@ impl App {
                 // notebook, see
                 // `Library::mark_opened`).
                 self.lib.mark_opened(&ed.file.meta.id);
+                ed.attach_alongside_pdf(&mut self.alongside_pdf);
                 self.editor = Some(ed);
             }
             Ok(_) => self.toast("Das Heft hat keine Seiten."),
@@ -1103,6 +1114,11 @@ impl App {
     /// Finish saving left notebooks (in the background); release them afterwards.
     fn poll_retiring(&mut self, ctx: &egui::Context) {
         let mut errors = Vec::new();
+        if let Some(pdf) = &mut self.alongside_pdf
+            && let Some(error) = pdf.poll_save(ctx)
+        {
+            errors.push(error);
+        }
         self.retiring.retain_mut(|ed| {
             if let Some(error) = ed.poll_background_save() {
                 errors.push(error);
@@ -1235,6 +1251,13 @@ impl App {
         {
             self.quick_leave = Some(ed.file.meta.id.clone());
             return;
+        }
+        if let Some(pdf) = &mut self.alongside_pdf {
+            if let Err(error) = pdf.save() {
+                self.toast(error);
+                return;
+            }
+            self.alongside_pdf = None;
         }
         self.pen_router.cancel();
         if let Some(folder) = self.note_folder() {
@@ -2465,7 +2488,9 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
-                Some(EdAction::NoteList) => ed.show_note_list(self.lib.note_list()),
+                Some(EdAction::NoteList) => {
+                    ed.show_note_list(self.lib.note_list(), self.lib.current_folder())
+                }
                 Some(EdAction::OpenNote(path)) => open_note = Some(path),
                 Some(EdAction::PageView(scroll)) => {
                     self.cfg.settings.page_view = if scroll { "scroll" } else { "flip" }.into();

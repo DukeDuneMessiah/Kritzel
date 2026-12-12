@@ -57,7 +57,7 @@ impl Editor {
         ui: &Ui,
         pen: &PenFrame,
         cx: &CanvasFrame,
-        pinching: bool,
+        ignore_touch: bool,
     ) -> Option<Instant> {
         // PenInput distinguishes lift-off and cancel. PointerGone alone is
         // not a cancel: egui-winit also sends it after a normal touch end.
@@ -74,7 +74,10 @@ impl Editor {
                     continue;
                 }
             }
-            if (pinching && s.src == Source::Touch)
+            if (ignore_touch && s.src == Source::Touch)
+                || (self.live.is_some()
+                    && self.live_src == Some(Source::Stift)
+                    && s.src != Source::Stift)
                 || self
                     .drag_sel
                     .as_ref()
@@ -360,6 +363,7 @@ impl Editor {
                     && self.link_at(ui.painter(), x as f64, y as f64).is_some()
                 {
                     self.pan_from = Some(s.pos);
+                    self.pan_touch = s.src == Source::Touch;
                     self.hand_tap = Some(TextTap::new(s.pos));
                     self.fling_tracker.push(
                         super::scroll::sample_time_ms(ui, s),
@@ -391,6 +395,7 @@ impl Editor {
                     self.begin_press_hold(ui, Source::Touch, s.pos, x, y);
                 }
                 self.pan_from = Some(s.pos);
+                self.pan_touch = s.src == Source::Touch;
                 if study_navigation {
                     self.study.nav_tap = Some(TextTap::new(s.pos));
                 } else if self.show_comments
@@ -478,6 +483,7 @@ impl Editor {
             self.lasso_touch = s.src == Source::Touch;
         } else if self.tool == Tool::Hand {
             self.pan_from = Some(s.pos);
+            self.pan_touch = s.src == Source::Touch;
             if s.src == Source::Touch {
                 self.fling_tracker.push(
                     super::scroll::sample_time_ms(ui, s),
@@ -947,7 +953,11 @@ impl Editor {
         if let Some(point) = self.smoother.finish() {
             l.extend_from_slice(&point);
         }
-        let _ = kritzel_core::stroke_tools::post_smooth(&mut l, self.smoothing);
+        let dash = crate::ink::dash_kind((!self.hl()).then_some(self.pen_dash));
+        // Arc length sets the pattern phase. Moving the path only on lift-off shifts previously drawn gaps and dots.
+        if dash == 0 {
+            let _ = kritzel_core::stroke_tools::post_smooth(&mut l, self.smoothing);
+        }
         if l.len() == 3 {
             l.extend_from_within(0..3);
         }
@@ -985,7 +995,7 @@ impl Editor {
             c: self.color() as i32 as i64,
             w: self.width(),
             p: l,
-            d: (self.pen_dash != 0 && !self.hl()).then_some(self.pen_dash),
+            d: (dash != 0).then_some(self.pen_dash),
             extra: Default::default(),
         });
         if let Element::Stroke(stroke) = &mut el

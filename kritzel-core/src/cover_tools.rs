@@ -257,10 +257,7 @@ pub fn selection_edit(
     ids: &[String],
     command: &selection::Command,
 ) -> Option<CoverEdit> {
-    let picked: Vec<&Cover> = covers
-        .iter()
-        .filter(|c| ids.contains(&c.id))
-        .collect();
+    let picked: Vec<&Cover> = covers.iter().filter(|c| ids.contains(&c.id)).collect();
     if picked.is_empty() {
         return None;
     }

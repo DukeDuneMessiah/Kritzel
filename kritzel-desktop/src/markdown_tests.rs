@@ -995,7 +995,7 @@ fn note_card_snapshots() {
         ("markdown-karte-text", true, false, "Text"),
         ("markdown-karte-beides", true, true, "Beides"),
         ("markdown-karte-gerendert", false, false, "Gerendert"),
-        ("markdown-karte-liste", true, false, "list"),
+        ("markdown-karte-liste", true, true, "list"),
         ("markdown-karte-neu", false, true, "new"),
     ] {
         let scene = || {
@@ -1014,14 +1014,30 @@ fn note_card_snapshots() {
             host::save_notebook(&file, &data.join("nb1.kritzel")).unwrap();
             b.app.lib.scan();
             b.app.open_wait(&data.join("nb1.kritzel"));
-            let notes = b.app.lib.note_list();
+            let mut notes = b.app.lib.note_list();
+            if what == "list" {
+                notes.retain(|(title, _, _)| title != "Einkauf");
+                for (_, folder, _) in &mut notes {
+                    *folder = "Mathematik".into();
+                }
+                notes.push((
+                    "Formelsammlung".into(),
+                    "Mathematik".into(),
+                    b.file("Formelsammlung.md", text),
+                ));
+                notes.push((
+                    "Mitschrift".into(),
+                    "Physik".into(),
+                    b.file("Mitschrift.md", text),
+                ));
+            }
             let ed = b.editor();
             if what != "new" {
                 ed.import_note(note_file(&path)).unwrap();
             }
             match what {
                 "" => {}
-                "list" => ed.show_note_list(notes),
+                "list" => ed.show_note_list(notes, "Mathematik"),
                 "new" => ed.new_note_card(),
                 _ => {
                     let (id, _) = ed.selected_note_card().unwrap();

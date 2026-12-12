@@ -7,7 +7,7 @@ src/editor_comments.rs	1
 src/editor_diagram.rs	15
 src/editor_header_dialogs.rs	9
 src/editor_math.rs	7
-src/editor_note_card.rs	7
+src/editor_note_card.rs	2
 src/editor_page_templates.rs	2
 src/editor_pdf_clip.rs	2
 src/editor_pen_sets.rs	7

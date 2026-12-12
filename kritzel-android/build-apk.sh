@@ -15,6 +15,23 @@ if [ -z "$JAVA_BIN" ]; then
   fi
 fi
 OUT=target/android-apk; mkdir -p "$OUT"
+# Published APKs share the GitHub release's version, ordered by major, minor and patch.
+VERSION_ARGS=()
+if [ -n "${KRITZEL_VERSION:-}" ]; then
+  if [[ ! "$KRITZEL_VERSION" =~ ^v?([0-9]{1,4})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+    echo "Invalid Android release version: $KRITZEL_VERSION" >&2
+    exit 1
+  fi
+  major=$((10#${BASH_REMATCH[1]}))
+  minor=$((10#${BASH_REMATCH[2]}))
+  patch=$((10#${BASH_REMATCH[3]}))
+  version_code=$((major * 1000000 + minor * 1000 + patch + 2))
+  if [ "$version_code" -gt 2100000000 ]; then
+    echo "Android version code exceeds the Android app store limit." >&2
+    exit 1
+  fi
+  VERSION_ARGS=(--replace-version --version-code "$version_code" --version-name "$major.$minor.$patch")
+fi
 # FAST=1: build with the android-dev profile (without LTO, much faster, for tests on the device).
 if [ "${FAST:-0}" = "1" ]; then PROFILE_ARGS="--profile android-dev"; else PROFILE_ARGS="--release"; fi
 cargo ndk -t arm64-v8a -o "$OUT/jni" build $PROFILE_ARGS -p kritzel-android
@@ -38,7 +55,7 @@ else
   MANIFEST="$OUT/AndroidManifest.xml"
 fi
 "$BT/aapt2" link -o "$OUT/base.apk" "$OUT/res.zip" -I "$LINK_JAR" \
-  --manifest "$MANIFEST" --min-sdk-version 26 --target-sdk-version 35
+  --manifest "$MANIFEST" --min-sdk-version 26 --target-sdk-version 35 "${VERSION_ARGS[@]}"
 # Java helper (system file picker, kritzel-android/java): javac -> d8 -> classes.dex in the APK.
 rm -rf "$OUT/classes" "$OUT/dex"; mkdir -p "$OUT/classes" "$OUT/dex"
 "$JAVA_BIN/javac" --release 11 -cp "$SDK/platforms/android-35/android.jar" -d "$OUT/classes" \

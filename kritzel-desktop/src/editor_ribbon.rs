@@ -28,7 +28,7 @@ const DUPLICATE_PEN: &str = "Diesen Stift gibt es schon im Set. Ändere Art, Far
 /// Line styles in the order of `Stroke::d`.
 const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 /// What holding still does while math mode is on.
-pub(super) const HOLD_IN_MATH: &str = "Form beim Halten: Im Mathe-Modus nur grosse Formen, lange Pfeile und Mathe-Zeichen. Linien und kleine Zeichen bleiben Handschrift.";
+pub(super) const HOLD_IN_MATH: &str = "Form beim Halten: Im Mathe-Modus werden grosse Formen, lange Linien, Pfeile und Mathe-Zeichen erkannt. Kurze Formelstriche bleiben Handschrift.";
 const ERASER_PAD: Color32 = Color32::from_rgb(0x9B, 0x4F, 0xD0);
 pub(super) const KINDS: [(&str, &str); 8] = [
     ("FOUNTAIN", "Füller"),
@@ -1270,44 +1270,48 @@ impl Editor {
         let info = cmd.info();
         let enabled = self.cmd_enabled(cmd);
         let pressed = self.cmd_pressed(cmd);
-        let tip = if let Some(reason) = self.cmd_disabled_reason(cmd) {
-            format!(
-                "{} — {}",
-                crate::i18n::tx(info.label),
-                crate::i18n::t(reason)
-            )
-        } else if cmd == Cmd::Full && self.full_view {
-            crate::i18n::t("Vollansicht beenden (Esc)").into()
-        } else if cmd == Cmd::Full {
-            crate::i18n::t("Vollansicht: nur die Seite, die Stifte schweben oben").into()
-        } else if cmd == Cmd::Snip {
-            if self.active().has_pdf_text_source() {
-                crate::i18n::t(
+        let tip = || {
+            if let Some(reason) = self.cmd_disabled_reason(cmd) {
+                format!(
+                    "{} — {}",
+                    crate::i18n::tx(info.label),
+                    crate::i18n::t(reason)
+                )
+            } else if cmd == Cmd::Full && self.full_view {
+                crate::i18n::t("Vollansicht beenden (Esc)").into()
+            } else if cmd == Cmd::Full {
+                crate::i18n::t("Vollansicht: nur die Seite, die Stifte schweben oben").into()
+            } else if cmd == Cmd::Snip {
+                if self.active().has_pdf_text_source() {
+                    crate::i18n::t(
                     "Ausschnitt: Rahmen über PDF oder Notizen ziehen (Rechtsklick: PDF-Vorschau)",
                 )
                 .into()
+                } else {
+                    crate::i18n::t("Ausschnitt: Rahmen über PDF oder Notizen ziehen — kopiert automatisch den passenden Inhalt").into()
+                }
+            } else if cmd == Cmd::Comment {
+                crate::i18n::t("Kommentar: Stelle antippen oder über Text bzw. Bereich ziehen")
+                    .into()
+            } else if cmd == Cmd::CommentList {
+                crate::i18n::t("Alle Kommentare des Hefts anzeigen").into()
+            } else if cmd == Cmd::Hold && self.math_mode {
+                crate::i18n::t(HOLD_IN_MATH).into()
+            } else if cmd == Cmd::PdfSelect {
+                crate::i18n::t("Text markieren: PDF-Text mit Stift oder Maus auswählen").into()
             } else {
-                crate::i18n::t("Ausschnitt: Rahmen über PDF oder Notizen ziehen — kopiert automatisch den passenden Inhalt").into()
+                crate::i18n::tx(info.label)
             }
-        } else if cmd == Cmd::Comment {
-            crate::i18n::t("Kommentar: Stelle antippen oder über Text bzw. Bereich ziehen").into()
-        } else if cmd == Cmd::CommentList {
-            crate::i18n::t("Alle Kommentare des Hefts anzeigen").into()
-        } else if cmd == Cmd::Hold && self.math_mode {
-            crate::i18n::t(HOLD_IN_MATH).into()
-        } else if cmd == Cmd::PdfSelect {
-            crate::i18n::t("Text markieren: PDF-Text mit Stift oder Maus auswählen").into()
-        } else {
-            crate::i18n::tx(info.label)
         };
         let sense = if enabled {
             Sense::click()
         } else {
             Sense::hover()
         };
-        let resp = ui
-            .interact(rect, ui.scope_id().with(("ribbon", cmd)), sense)
-            .on_hover_text(tip);
+        let resp = Self::toolbar_tooltip(
+            ui.interact(rect, ui.scope_id().with(("ribbon", cmd)), sense),
+            tip,
+        );
         let p = ui.painter();
         if enabled && pressed {
             p.rect(
@@ -1763,9 +1767,7 @@ impl Editor {
         th: &Theme,
         sense: Sense,
     ) -> egui::Response {
-        let resp = ui
-            .interact(cell, id, sense)
-            .on_hover_text(crate::i18n::tx(tip));
+        let resp = Self::toolbar_tooltip(ui.interact(cell, id, sense), || crate::i18n::tx(tip));
         let hovered = resp.hovered() || resp.dragged();
         let target = if resp.dragged() {
             9.0

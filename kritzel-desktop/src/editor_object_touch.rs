@@ -565,6 +565,7 @@ impl Editor {
         if dragging && draft.pan_on_drag && source == Source::Touch {
             // From here on like swiping on empty space: the sheet follows the finger from the touch-down point.
             self.pan_from = Some(draft.screen);
+            self.pan_touch = true;
             return false;
         }
         if dragging && !draft.drag_ids.is_empty() {

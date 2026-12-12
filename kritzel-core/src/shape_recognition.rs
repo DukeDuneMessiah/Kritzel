@@ -115,7 +115,65 @@ fn stroke(input: &[f64]) -> Option<(Vec<Point>, f64)> {
     (points.len() >= 4).then_some((points, len))
 }
 
+fn clean_line(first: Point, last: Point) -> RecognizedShape {
+    let [dx, dy] = [(last[0] - first[0]).abs(), (last[1] - first[1]).abs()];
+    let mut end = last;
+    if dy < 0.09 * dx {
+        end[1] = first[1];
+    } else if dx < 0.09 * dy {
+        end[0] = first[0];
+    }
+    shape("LINE", [first, end])
+}
+
+fn straight_path(points: &[Point], length: f64, first: Point, last: Point) -> bool {
+    let gap = distance(first, last);
+    length < 1.3 * gap
+        && points
+            .iter()
+            .all(|&p| deviation(p, first, last) < (0.10 * gap).max(1.2))
+}
+
+fn straight_shaft_before_rest(
+    points: &[Point],
+    length: f64,
+    first: Point,
+    gap: f64,
+) -> Option<Point> {
+    let (end_index, span) = points
+        .iter()
+        .enumerate()
+        .map(|(i, &point)| (i, distance(first, point)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    if span < 48.0 || span - gap < 1.0 {
+        return None;
+    }
+    let tail: f64 = points[end_index..]
+        .windows(2)
+        .map(|w| distance(w[0], w[1]))
+        .sum();
+    let end = points[end_index];
+    (tail <= (0.10 * span).min(12.0)
+        && straight_path(&points[..=end_index], length - tail, first, end))
+    .then_some(end)
+}
+
 pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
+    // Fast strokes on a low-rate tablet sometimes make it to the hold with just three reports.
+    // Accept only a substantial straight pass, so sparse handwriting cannot become a polygon.
+    if let [x0, y0, _, x1, y1, _, x2, y2, _] = *input {
+        let (first, middle, last) = ([x0, y0], [x1, y1], [x2, y2]);
+        let span = distance(first, last);
+        if input.iter().all(|v| v.is_finite())
+            && span >= 20.0
+            && distance(first, middle).min(distance(middle, last)) >= 2.0
+            && distance(first, middle) + distance(middle, last) <= 1.03 * span
+            && deviation(middle, first, last) <= 0.06 * span
+        {
+            return Some(clean_line(first, last));
+        }
+        return None;
+    }
     let (points, len) = stroke(input)?;
     let (first, last) = (points[0], *points.last()?);
     let mut min = first;
@@ -149,22 +207,15 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
         if gap < 10.0 {
             return None;
         }
-        if len >= 1.3 * gap
-            || points
-                .iter()
-                .any(|&p| deviation(p, first, last) >= (0.10 * gap).max(1.2))
-        {
-            // Not straight: a calm bend becomes a clean smooth curve.
-            return crate::curve_shapes::recognize_smooth_curve(&points);
+        // A small return as the pen settles into the hold can tilt the chord and make a straight
+        // line look curved. Only drop a short tail after a substantial, clearly straight shaft.
+        if let Some(end) = straight_shaft_before_rest(&points, len, first, gap) {
+            return Some(clean_line(first, end));
         }
-        let [dx, dy] = [(last[0] - first[0]).abs(), (last[1] - first[1]).abs()];
-        let mut end = last;
-        if dy < 0.09 * dx {
-            end[1] = first[1];
-        } else if dx < 0.09 * dy {
-            end[0] = first[0];
+        if straight_path(&points, len, first, last) {
+            return Some(clean_line(first, last));
         }
-        return Some(shape("LINE", [first, end]));
+        return crate::curve_shapes::recognize_smooth_curve(&points);
     }
 
     if len < 30.0 || diag < 18.0 {
@@ -962,6 +1013,14 @@ mod tests {
 
     fn pairs(p: &[f64]) -> Vec<Point> {
         p.as_chunks::<2>().0.to_vec()
+    }
+
+    #[test]
+    fn a_long_line_can_end_in_a_small_return_before_the_hold() {
+        let line = ink(&[[0., 0.], [30., -19.], [62., -38.], [98., -62.], [95., -54.]]);
+        let found = recognize_shape(&line).unwrap();
+        assert_eq!(found.kind, "LINE");
+        assert_eq!(found.points, [0., 0., 98., -62.]);
     }
 
     #[test]

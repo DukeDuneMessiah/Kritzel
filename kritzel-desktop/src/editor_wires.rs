@@ -20,8 +20,8 @@ impl Editor {
         let Some(chain) = schematic::wire_from_stroke(&scene, &stroke.p, radius) else {
             return false;
         };
-        let (pen, color) = (self.pen_name(), self.color() as i32 as i64);
-        let width = self.width() * self.page_scale();
+        let (pen, color) = (stroke.pen.as_str(), stroke.c);
+        let width = stroke.w;
         self.next_id += 1;
         let base = format!("w{}-{}", now_ms(), self.next_id);
         let mut added: Vec<Element> = chain
@@ -42,7 +42,12 @@ impl Editor {
         if added.is_empty() {
             return false;
         }
-        added.iter_mut().for_each(schematic::mark_wire);
+        for element in &mut added {
+            if let Element::Shape(shape) = element {
+                shape.d = stroke.d;
+            }
+            schematic::mark_wire(element);
+        }
         self.snapshot();
         self.elements_mut().append(&mut added);
         schematic::tidy_junctions(self.elements_mut());

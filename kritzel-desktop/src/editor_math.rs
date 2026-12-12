@@ -117,13 +117,18 @@ pub(crate) fn math_demo() -> &'static (Vec<Element>, Vec<Element>) {
     })
 }
 
+/// Automatic cleanup works with handwritten ink. A patterned pen is an explicit visual choice.
+fn math_ink(stroke: &kritzel_core::model::Stroke) -> bool {
+    stroke.pen != "HIGHLIGHTER" && crate::ink::dash_kind(stroke.d) == 0
+}
+
 impl Editor {
     /// Does the stroke go through math mode? Then it has been taken over and the caller does nothing more.
     pub(super) fn try_math(&mut self, element: &Element) -> bool {
         let Element::Stroke(s) = element else {
             return false;
         };
-        if !self.math_mode || s.pen == "HIGHLIGHTER" || s.p.len() < 6 {
+        if !self.math_mode || !math_ink(s) || s.p.len() < 6 {
             return false;
         }
         let new = Ink::new(&s.id, pts_f32(&s.p));
@@ -149,9 +154,7 @@ impl Editor {
             .elements()
             .iter()
             .filter_map(|e| match e {
-                Element::Stroke(o) if o.pen != "HIGHLIGHTER" && o.p.len() >= 3 && near(&o.p) => {
-                    Some(o)
-                }
+                Element::Stroke(o) if math_ink(o) && o.p.len() >= 3 && near(&o.p) => Some(o),
                 _ => None,
             })
             .map(|o| Ink::new(&o.id, pts_f32(&o.p)))
@@ -167,8 +170,6 @@ impl Editor {
         let (plan, note) =
             math::process(&new, &ink, &session.bars, &session.roots, &session.locked);
         self.math.note = note;
-        #[cfg(target_os = "android")]
-        self.math_debug_log(&new, &ink, &session, plan.as_ref());
         let Some(plan) = plan else {
             return false;
         };
@@ -189,56 +190,6 @@ impl Editor {
         }
         self.apply_math_plan(s, plan);
         true
-    }
-
-    /// New Android app: one line per stroke that could be a sign (angle, short horizontal stroke) or became one,
-    /// to `Android/data/ch.kritzel.rust/files/math-log.txt`. Only numbers, no writing. For tracing on the
-    /// device with `adb pull`; costs only one comparison when a stroke is lifted.
-    #[cfg(target_os = "android")]
-    fn math_debug_log(
-        &self,
-        new: &Ink,
-        ink: &[Ink],
-        session: &math::Session,
-        plan: Option<&math::Plan>,
-    ) {
-        let chevron = math::chevron(&new.pts);
-        let short_flat = new.r - new.l <= 60.0 && new.b - new.t <= 0.5 * (new.r - new.l) + 3.0;
-        let sign = plan.map(|p| p.sign);
-        if chevron.is_none() && !short_flat && sign.is_none_or(|s| s == math::CompareSign::None) {
-            return;
-        }
-        let Some(dir) = crate::dialoge::ANDROID_ROOT.get().and_then(|p| p.parent()) else {
-            return;
-        };
-        use std::io::Write;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("math-log.txt"))
-        {
-            let _ = writeln!(
-                file,
-                "{stamp} n={} box={:.1},{:.1},{:.1},{:.1} chevron={:?} sign={:?} note={:?} near={} locked={} off=eq{}/cmp{}/imp{}/br{}",
-                new.pts.len() / 3,
-                new.l,
-                new.t,
-                new.r,
-                new.b,
-                chevron.map(|c| (c.right, c.apex)),
-                sign,
-                self.math.note,
-                ink.len(),
-                session.locked.len(),
-                u8::from(self.math.no_equals),
-                u8::from(self.math.no_compare),
-                u8::from(self.math.no_implies),
-                u8::from(self.math.no_brackets),
-            );
-        }
     }
 
     /// Menu on long press (or right-click) on "Mathe": switch functions on and off individually.
@@ -487,6 +438,59 @@ mod tests {
         ed.do_undo();
         assert_eq!(ed.elements().len(), before);
         assert!(!ed.elements().iter().any(|e| matches!(e, Element::Shape(_))));
+    }
+
+    #[test]
+    fn later_solid_and_patterned_strokes_leave_the_previous_patterned_ink_intact() {
+        for old_dash in 1..=3 {
+            for new_dash in 0..=3 {
+                let mut ed = editor();
+                let mut first = bar("patterned", 100.0, 125.0, 100.0);
+                if let Element::Stroke(stroke) = &mut first {
+                    stroke.d = Some(old_dash);
+                    stroke.c = 0xff2166c2_u32 as i32 as i64;
+                }
+                ed.append_element(first.clone());
+                let mut later = bar("later", 101.0, 126.0, 108.0);
+                if let Element::Stroke(stroke) = &mut later {
+                    stroke.d = (new_dash != 0).then_some(new_dash);
+                    stroke.c = 0xfff08d26_u32 as i32 as i64;
+                }
+                assert!(!ed.try_math(&later), "pattern {old_dash}, then {new_dash}");
+                assert_eq!(ed.elements(), &[first]);
+            }
+        }
+
+        // The same strokes, both solid, remain eligible for the equals-sign cleanup.
+        let mut ed = editor();
+        ed.append_element(bar("first", 100.0, 125.0, 100.0));
+        assert!(ed.try_math(&bar("second", 101.0, 126.0, 108.0)));
+    }
+
+    #[test]
+    fn patterned_strokes_keep_the_drawn_points_across_smoothing_and_math_settings() {
+        let points: Vec<f64> = (0..12)
+            .flat_map(|i| [f64::from(i) * 5.0, 120.0 + f64::from(i % 3), 0.5])
+            .collect();
+        for smoothing in 0..=3 {
+            for dash in 1..=3 {
+                for math_mode in [false, true] {
+                    let mut ed = editor();
+                    ed.smoothing = smoothing;
+                    ed.math_mode = math_mode;
+                    ed.pen_dash = dash;
+                    ed.finish_live_stroke(
+                        points.clone(),
+                        kritzel_core::tip_gestures::TapResult::None,
+                    );
+                    let [Element::Stroke(saved)] = ed.elements() else {
+                        panic!("one stroke expected");
+                    };
+                    assert_eq!(saved.d, Some(dash));
+                    assert_eq!(saved.p, points);
+                }
+            }
+        }
     }
 
     #[test]

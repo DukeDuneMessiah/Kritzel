@@ -7,6 +7,8 @@ use super::*;
 use crate::host;
 use crate::i18n::{t, trs, tx};
 use crate::markdown::{Act, Mode, Note, segment, tool};
+use crate::theme::AppMenu;
+use crate::widgets::{self, Kind};
 use kritzel_core::linked_table;
 use kritzel_core::markdown_card::{self as card, NoteLink};
 use kritzel_core::markdown_files as files;
@@ -92,6 +94,7 @@ pub(super) struct Cards {
     edit: Option<Box<CardEdit>>,
     /// Notes of the library to choose from: title, folder, file.
     list: Option<NoteList>,
+    import: Option<NoteImport>,
     /// The files were not looked at since the notebook was opened or the window came back.
     seen: bool,
     refresh: Option<Receiver<Vec<Fresh>>>,
@@ -122,26 +125,55 @@ impl Cards {
     }
 }
 
-#[derive(Default)]
 struct NoteList {
     notes: Vec<(String, String, PathBuf)>,
+    folders: Vec<String>,
+    folder: Option<String>,
     query: String,
 }
 
-/// Dialog with more room at the edges and buttons of one height (the tablet has its own measures).
-fn dialog<R>(ctx: &egui::Context, id: &'static str, add: impl FnOnce(&mut Ui) -> R) -> bool {
-    crate::material::modal(ctx, egui::Id::unique(id), |ui| {
-        if cfg!(target_os = "android") {
-            add(ui);
-            return;
+fn folder_label(folder: Option<&str>) -> &str {
+    match folder {
+        None => t("Alle Fächer"),
+        Some("") => t("Ohne Fach"),
+        Some(name) => name,
+    }
+}
+
+struct NoteImport {
+    page: String,
+    result: Receiver<Result<(NoteLink, Drawn), String>>,
+}
+
+enum NoteSource {
+    Library(PathBuf),
+    Copy(host::PickedFile),
+}
+
+fn prepare_note(source: NoteSource, directory: Option<&Path>) -> Result<(NoteLink, Drawn), String> {
+    let (bytes, path) = match source {
+        NoteSource::Library(path) => {
+            let bytes = host::fs::read(&path).map_err(|error| error.to_string())?;
+            (bytes, Some(path))
         }
-        ui.spacing_mut().interact_size.y = 30.0;
-        ui.spacing_mut().button_padding.x = 12.0;
-        egui::Frame::new()
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, add);
-    })
-    .should_close()
+        NoteSource::Copy(file) => (file.bytes, None),
+    };
+    if bytes.len() > card::MAX_BYTES {
+        return Err("Die Datei ist zu groß für eine Karte (höchstens 512 KB).".into());
+    }
+    let (text, _) = files::decode(&bytes)?;
+    let link = NoteLink {
+        text,
+        rel: path
+            .as_deref()
+            .and_then(|path| linked_table::relative_path(directory?, path)),
+        path: path.map(|path| path.to_string_lossy().into_owned()),
+        section: None,
+        w: card::WIDTHS[1],
+        ahead: false,
+    };
+    let drawn = draw(&link)?;
+    Ok((link, drawn))
 }
 
 /// A card whose text is being written, right at its place on the page.
@@ -506,28 +538,37 @@ impl Editor {
         Ok(())
     }
 
-    /// Puts a chosen file on the page. With a path the card stays linked to it.
-    pub(crate) fn import_note(&mut self, file: host::PickedFile) -> Result<(), String> {
-        if file.bytes.len() > card::MAX_BYTES {
-            return Err("Die Datei ist zu groß für eine Karte (höchstens 512 KB).".into());
-        }
-        let (text, _) = files::decode(&file.bytes)?;
-        let link = NoteLink {
-            text,
-            rel: file
-                .path
-                .as_deref()
-                .and_then(|path| linked_table::relative_path(self.notebook_dir()?, path)),
-            path: file.path.map(|path| path.to_string_lossy().into_owned()),
-            section: None,
-            w: card::WIDTHS[1],
-            ahead: false,
-        };
-        self.insert_note_card(&link)
+    /// Prepare a copy selected through the system picker or dropped onto the notebook.
+    pub(super) fn import_note_copy(&mut self, ctx: &egui::Context, file: host::PickedFile) {
+        self.begin_note_import(ctx, NoteSource::Copy(file));
     }
 
-    fn insert_note_card(&mut self, link: &NoteLink) -> Result<(), String> {
-        let (png, pixels, size) = draw(link)?;
+    fn begin_note_import(&mut self, ctx: &egui::Context, source: NoteSource) {
+        let (send, result) = mpsc::channel();
+        let ctx = ctx.clone();
+        let directory = self.notebook_dir().map(Path::to_path_buf);
+        host::spawn_job(move || {
+            let _ = send.send(prepare_note(source, directory.as_deref()));
+            ctx.request_repaint();
+        });
+        self.cards.import = Some(NoteImport {
+            page: self.page_ref().id.clone(),
+            result,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn import_note(&mut self, file: host::PickedFile) -> Result<(), String> {
+        let source = match file.path.clone() {
+            Some(path) => NoteSource::Library(path),
+            None => NoteSource::Copy(file),
+        };
+        let (link, drawn) = prepare_note(source, self.notebook_dir())?;
+        self.insert_note_card(&link, drawn)
+    }
+
+    fn insert_note_card(&mut self, link: &NoteLink, drawn: Drawn) -> Result<(), String> {
+        let (png, pixels, size) = drawn;
         self.finish_text();
         let old = self.elements().to_vec();
         self.next_id += 1;
@@ -674,32 +715,53 @@ impl Editor {
         self.cards.edit.is_some() || self.cards.list.is_some()
     }
 
-    /// "Notiz aus der Bibliothek": the app knows them, title, folder and file.
-    pub fn show_note_list(&mut self, notes: Vec<(String, String, PathBuf)>) {
-        self.cards.list = Some(NoteList {
+    /// Open the shared Markdown picker on the active pane.
+    pub fn show_note_list(&mut self, notes: Vec<(String, String, PathBuf)>, current_folder: &str) {
+        let mut folders: Vec<_> = notes.iter().map(|(_, folder, _)| folder.clone()).collect();
+        folders.sort_by_cached_key(|folder| (folder.to_lowercase(), folder.clone()));
+        folders.dedup();
+        let folder = folders
+            .iter()
+            .find(|folder| !current_folder.is_empty() && folder.as_str() == current_folder)
+            .cloned();
+        self.active_mut().cards.list = Some(NoteList {
             notes,
+            folders,
+            folder,
             query: String::new(),
         });
     }
 
     /// Menu in both views to put a note on the page.
     pub(super) fn note_items(&mut self, ui: &mut Ui) -> Option<EdAction> {
-        let mut act = None;
-        let ctx = ui.ctx().clone();
-        if ui.button(t("Neue Markdown-Karte")).clicked() {
+        let th = if ui.visuals().dark_mode {
+            Theme::DARK
+        } else {
+            Theme::LIGHT
+        };
+        let icons = &mut self.text_icons;
+        if super::pointer::menu_row(
+            ui,
+            icons,
+            &th,
+            "a_description",
+            "Neue Markdown-Karte",
+            "",
+            true,
+        )
+        .clicked()
+        {
             self.active_mut().new_note_card();
             ui.close();
+            return None;
         }
-        ui.separator();
-        if ui.button(t("Notiz aus der Bibliothek")).clicked() {
-            act = Some(EdAction::NoteList);
+        if super::pointer::menu_row(ui, icons, &th, "r_folder", "Markdown einfügen …", "", true)
+            .clicked()
+        {
             ui.close();
+            return Some(EdAction::NoteList);
         }
-        if ui.button(t("Markdown-Datei einfügen")).clicked() {
-            self.active_mut().pick_note(&ctx);
-            ui.close();
-        }
-        act
+        None
     }
 
     pub(super) fn pick_note(&mut self, ctx: &egui::Context) {
@@ -714,8 +776,31 @@ impl Editor {
 
     /// The list of notes, and a note to open as a page of its own.
     pub(super) fn note_card_ui(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
-        if let Some(action) = self.note_list_ui(ui, th) {
-            return Some(action);
+        self.note_list_ui(ui, th);
+        if !self.drawing()
+            && let Some(import) = &self.cards.import
+        {
+            let result = match import.result.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("Markdown-Datei konnte nicht eingefügt werden.".into()))
+                }
+            };
+            if let Some(result) = result {
+                let same_page = import.page == self.page_ref().id;
+                self.cards.import = None;
+                if !same_page {
+                    return Some(EdAction::Toast(
+                        "Seite gewechselt. Bitte Markdown erneut einfügen.".into(),
+                    ));
+                }
+                if let Err(error) =
+                    result.and_then(|(link, drawn)| self.insert_note_card(&link, drawn))
+                {
+                    return Some(EdAction::Toast(error));
+                }
+            }
         }
         self.cards.open.take().map(EdAction::OpenNote)
     }
@@ -881,75 +966,128 @@ impl Editor {
         }
     }
 
-    fn note_list_ui(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
-        let mut list = self.cards.list.take()?;
+    fn note_list_ui(&mut self, ui: &mut Ui, th: &Theme) {
+        let Some(mut list) = self.cards.list.take() else {
+            return;
+        };
         let mut chosen = None;
-        let mut close = false;
-        let outside = dialog(ui.ctx(), "note_list", |ui| {
-            ui.set_width((ui.ctx().content_rect().width() - 48.0).clamp(220.0, 420.0));
-            ui.heading(t("Notiz aus der Bibliothek"));
-            ui.add_space(6.0);
-            if list.notes.is_empty() {
-                ui.label(
-                    egui::RichText::new(t("In der Bibliothek liegt noch keine Markdown-Notiz."))
-                        .color(th.muted),
+        let mut browse = false;
+        let mut cancel = false;
+        let icons = &mut self.text_icons;
+        let width = (ui.ctx().content_rect().width() - 56.0).clamp(216.0, 500.0);
+        let modal = crate::material::card(
+            ui.ctx(),
+            th,
+            egui::Id::unique("note_list"),
+            width,
+            |ui| {
+                crate::material::card_title(ui, th, "Markdown einfügen …", None);
+                widgets::group_label(ui, th, "Kritzel-Bibliothek");
+                ui.label(egui::RichText::new(t("Durchsucht die Titel der Markdown-Notizen in dieser Bibliothek. Verknüpfte Karten folgen Änderungen an der Notiz.")).color(th.muted));
+                let scope = widgets::dropdown(
+                    ui,
+                    th,
+                    icons,
+                    folder_label(list.folder.as_deref()),
+                    false,
+                    width,
                 );
-            } else {
-                ui.add(
-                    egui::TextEdit::singleline(&mut list.query)
-                        .hint_text(t("Suchen …"))
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(6.0);
-                let query = list.query.trim().to_lowercase();
-                let row = if cfg!(target_os = "android") {
-                    48.0
-                } else {
-                    34.0
-                };
-                egui::ScrollArea::vertical()
-                    .max_height((ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0))
-                    .show(ui, |ui| {
-                        for (title, folder, path) in &list.notes {
-                            if !title.to_lowercase().contains(&query)
-                                && !folder.to_lowercase().contains(&query)
+                egui::Popup::menu(&scope).app_menu().show(|ui| {
+                    crate::new_menu::scrolling(ui, width.min(300.0), |ui| {
+                        for folder in std::iter::once(None)
+                            .chain(list.folders.iter().map(|f| Some(f.as_str())))
+                        {
+                            if widgets::choice_row(
+                                ui,
+                                th,
+                                icons,
+                                folder_label(folder),
+                                list.folder.as_deref() == folder,
+                            )
+                            .clicked()
                             {
-                                continue;
-                            }
-                            let mut button = egui::Button::new(title)
-                                .wrap_mode(egui::TextWrapMode::Truncate)
-                                .min_size(vec2(ui.available_width(), row));
-                            if !folder.is_empty() {
-                                button =
-                                    button.right_text(egui::RichText::new(folder).color(th.muted));
-                            }
-                            if ui.add(button).clicked() {
-                                chosen = Some(path.clone());
+                                list.folder = folder.map(str::to_owned);
+                                ui.close();
                             }
                         }
                     });
-            }
-            ui.add_space(8.0);
-            close = ui.button(t("Abbrechen")).clicked();
-        });
+                });
+                widgets::text_field(
+                    ui,
+                    th,
+                    &mut list.query,
+                    "Notiztitel suchen …",
+                    f32::INFINITY,
+                );
+                let query = list.query.trim().to_lowercase();
+                let filtered: Vec<_> = list
+                    .notes
+                    .iter()
+                    .filter(|(title, folder, _)| {
+                        list.folder
+                            .as_ref()
+                            .is_none_or(|selected| selected == folder)
+                            && (query.is_empty() || title.to_lowercase().contains(&query))
+                    })
+                    .collect();
+                if filtered.is_empty() {
+                    let message = if list.notes.is_empty() {
+                        "In der Bibliothek liegt noch keine Markdown-Notiz."
+                    } else {
+                        "Keine passenden Markdown-Notizen."
+                    };
+                    ui.label(egui::RichText::new(t(message)).color(th.muted));
+                } else {
+                    let row_height = if TOUCH { 48.0 } else { 34.0 };
+                    let max_height =
+                        (ui.ctx().content_rect().height() * 0.28).clamp(row_height, 208.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("note_results")
+                        .max_height(max_height)
+                        .show_rows(ui, row_height, filtered.len(), |ui, range| {
+                            for &(title, folder, path) in &filtered[range] {
+                                let row = widgets::file_row(
+                                    ui,
+                                    th,
+                                    icons,
+                                    title,
+                                    folder_label(Some(folder)),
+                                    row_height,
+                                );
+                                if row.clicked() {
+                                    chosen = Some(path.clone());
+                                }
+                            }
+                        });
+                }
+                ui.add_space(6.0);
+                ui.separator();
+                widgets::group_label(ui, th, "Vom Gerät");
+                ui.label(egui::RichText::new(t("Kritzel fügt eine Kopie ins Heft ein. Spätere Änderungen an der Originaldatei erscheinen nicht in der Karte.")).color(th.muted));
+                ui.horizontal_wrapped(|ui| {
+                    browse = widgets::button(
+                        ui,
+                        th,
+                        icons,
+                        Kind::Primary,
+                        Some("r_folder"),
+                        "Datei auswählen …",
+                        true,
+                    )
+                    .clicked();
+                    cancel =
+                        widgets::button(ui, th, icons, Kind::Secondary, None, "Abbrechen", true)
+                            .clicked();
+                });
+            },
+        );
         if let Some(path) = chosen {
-            let file = host::fs::read(&path).map_err(|e| e.to_string());
-            let result = file.and_then(|bytes| {
-                let name = path
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                self.active_mut().import_note(host::PickedFile {
-                    name,
-                    bytes,
-                    path: Some(path),
-                })
-            });
-            return result.err().map(EdAction::Toast);
-        }
-        if !close && !outside {
+            self.begin_note_import(ui.ctx(), NoteSource::Library(path));
+        } else if browse {
+            self.pick_note(ui.ctx());
+        } else if !cancel && !modal.should_close() {
             self.cards.list = Some(list);
         }
-        None
     }
 
     /// The window has the focus again or the notebook is back on screen: files may have changed.
@@ -1137,6 +1275,18 @@ mod tests {
         edit.note
             .replace_text(&egui::Context::default(), text.into());
         ed.store_note_card(edit, false)
+    }
+
+    #[test]
+    fn file_picker_copy_has_no_source_link() {
+        let file = host::PickedFile {
+            name: "source.md".into(),
+            bytes: b"# Original".to_vec(),
+            path: Some(PathBuf::from("subject/source.md")),
+        };
+        let (link, _) = prepare_note(NoteSource::Copy(file), Some(Path::new("subject"))).unwrap();
+        assert_eq!(link.text, "# Original");
+        assert!(!link.linked());
     }
 
     #[test]
@@ -1330,15 +1480,15 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            ed.insert_note_card(&NoteLink {
+            let link = NoteLink {
                 text,
                 path: None,
                 rel,
                 section,
                 w: card::WIDTHS[0],
                 ahead: false,
-            })
-            .unwrap();
+            };
+            ed.insert_note_card(&link, draw(&link).unwrap()).unwrap();
             let id = ed.sel[0].clone();
             for e in ed.elements_mut() {
                 if let Element::Image(image) = e

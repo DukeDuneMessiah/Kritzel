@@ -1399,8 +1399,7 @@ impl Editor {
                     (15, "r_table", "Neue CSV-Tabelle …", true),
                     (11, "r_table", "Tabelle (Excel/CSV) verknüpfen", true),
                     (33, "a_description", "Neue Markdown-Karte …", true),
-                    (34, "a_description", "Notiz aus der Bibliothek", true),
-                    (35, "a_description", "Markdown-Datei einfügen", true),
+                    (34, "a_description", "Markdown einfügen …", true),
                     (7, "m_crop", "PDF-Ausschnitt …", has_pdf_text),
                     (12, "m_copy", "Rahmen kopieren (Ausschnitt ziehen)", true),
                 ],
@@ -1590,10 +1589,6 @@ impl Editor {
                 Ok(())
             }
             34 => return Some(EdAction::NoteList),
-            35 => {
-                self.active_mut().pick_note(&response.ctx);
-                Ok(())
-            }
             12 => {
                 self.set_clip_mode(super::quick_clip::ClipMode::Once);
                 Ok(())
@@ -1756,7 +1751,10 @@ impl Editor {
                     PickKind::Image => self.import_image_bytes(file.bytes),
                     PickKind::MediaClip => self.import_media_clip_bytes(file.name, file.bytes),
                     PickKind::Table => self.import_table(file),
-                    PickKind::Markdown => self.import_note(file),
+                    PickKind::Markdown => {
+                        self.import_note_copy(ui.ctx(), file);
+                        Ok(())
+                    }
                 },
                 None => Ok(()),
             });

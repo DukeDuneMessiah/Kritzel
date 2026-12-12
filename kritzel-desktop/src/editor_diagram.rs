@@ -19,6 +19,8 @@ pub(super) struct DiagramState {
     pub(super) setup: Option<GlyphSetup>,
     /// After recording the digits, open the creation window right away.
     then_new: bool,
+    /// The requested top-left corner and page for a diagram opened from the canvas menu.
+    insert_at: Option<(String, (f64, f64))>,
     /// New digit set that the app writes into the settings.
     pub save_glyphs: Option<String>,
     /// Drag a curve or read values until another tool is chosen (like Android `ToolState`).
@@ -103,8 +105,15 @@ impl Editor {
         self.diagram.save_glyphs.take()
     }
 
-    /// "Diagramm" (diagram) from the ribbon or the menu: record digits first if not done yet.
+    /// Use the canvas menu anchor as the starting corner when looking for a free spot.
+    pub(super) fn begin_diagram_at(&mut self, x: f64, y: f64) {
+        self.begin_diagram();
+        self.diagram.insert_at = Some((self.page_ref().id.clone(), (x, y)));
+    }
+
+    /// Open the chart dialog, recording digits first if needed.
     pub(super) fn begin_diagram(&mut self) {
+        self.diagram.insert_at = None;
         if self.diagram.glyphs.ready() {
             self.diagram.dialog = Some(Dialog {
                 id: None,
@@ -156,14 +165,21 @@ impl Editor {
     }
 
     pub(super) fn create_diagram(&mut self, spec: &Spec) {
+        let insert_at = self.diagram.insert_at.take();
         let page = self.page_ref();
         let (pw, ph) = (page.w, page.h);
-        let center = self.canvas_rect.map_or((pw / 2.0, ph / 3.0), |rect| {
-            let (x, y) = self.view(rect).to_page(rect.center());
-            (x as f64, y as f64)
-        });
         let w = 400.0;
         let h = diagram::equal_scale_height(spec, w).unwrap_or(300.0);
+        let (x, y) = insert_at.filter(|(id, _)| *id == page.id).map_or_else(
+            || {
+                let (x, y) = self.canvas_rect.map_or((pw / 2.0, ph / 3.0), |rect| {
+                    let (x, y) = self.view(rect).to_page(rect.center());
+                    (x as f64, y as f64)
+                });
+                (x - w / 2.0, y - h / 2.0)
+            },
+            |(_, position)| position,
+        );
         let mut s = serde_json::Map::new();
         spec.write_into(&mut s);
         let id = self.fresh_id();
@@ -175,12 +191,7 @@ impl Editor {
             .filter(|e| !matches!(e, Element::Diagram(_)))
             .filter_map(kritzel_core::geom::element_bounds)
             .collect();
-        let (x, y) = diagram::free_spot(
-            ((center.0 - w / 2.0).max(0.0), (center.1 - h / 2.0).max(0.0)),
-            (w, h),
-            (pw, ph),
-            &others,
-        );
+        let (x, y) = diagram::free_spot((x.max(0.0), y.max(0.0)), (w, h), (pw, ph), &others);
         let d = Diagram {
             id: id.clone(),
             x,
@@ -681,6 +692,7 @@ impl Editor {
         } else if close {
             self.diagram.setup = None;
             self.diagram.then_new = false;
+            self.diagram.insert_at = None;
         }
     }
 
@@ -834,6 +846,7 @@ impl Editor {
             }
         } else if close {
             self.diagram.dialog = None;
+            self.diagram.insert_at = None;
         }
     }
 

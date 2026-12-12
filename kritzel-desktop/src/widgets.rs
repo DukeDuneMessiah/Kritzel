@@ -345,3 +345,59 @@ pub(crate) fn choice_row(
     );
     resp
 }
+
+/// File result row. Display the user's title and folder verbatim, with separate truncation for each.
+pub(crate) fn file_row(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    title: &str,
+    folder: &str,
+    height: f32,
+) -> Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), th.hover());
+    }
+    icons.paint(
+        ui.painter(),
+        pos2(rect.left() + 19.0, rect.center().y),
+        17.0,
+        "a_description",
+        th.muted,
+    );
+    let folder_width = ui
+        .painter()
+        .layout_no_wrap(folder.to_owned(), font(12.0, W::Regular), th.muted)
+        .size()
+        .x
+        .min(width * 0.38);
+    let title_rect = Rect::from_min_max(
+        pos2(rect.left() + 34.0, rect.top()),
+        pos2(rect.right() - folder_width - 24.0, rect.bottom()),
+    );
+    let folder_rect = Rect::from_min_max(
+        pos2(rect.right() - folder_width - 10.0, rect.top()),
+        pos2(rect.right() - 10.0, rect.bottom()),
+    );
+    for (text, text_rect, face, color) in [
+        (title, title_rect, font(13.0, W::Medium), th.ink),
+        (folder, folder_rect, font(12.0, W::Regular), th.muted),
+    ] {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), face, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_rect.width());
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        ui.painter().galley(
+            pos2(
+                text_rect.left(),
+                text_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            color,
+        );
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    response
+}
