@@ -63,6 +63,8 @@ mod tools;
 use tools::{ShapeChoice, ShapeDraft};
 #[path = "editor_links.rs"]
 mod links;
+#[path = "editor_overflow.rs"]
+mod overflow;
 #[path = "editor_scroll.rs"]
 mod scroll;
 #[path = "editor_sel_bar.rs"]
@@ -288,6 +290,10 @@ struct Cached {
 enum PageEdit {
     Elements(kritzel_core::history::ElementEdit),
     Study(Option<Vec<u8>>),
+    /// Edit of another page (by id), e.g. ink a lasso took over from it (`editor_overflow`).
+    Other(String, kritzel_core::history::ElementEdit),
+    /// Several edits as one step (undone in reverse order).
+    Group(Vec<PageEdit>),
 }
 
 impl From<kritzel_core::history::ElementEdit> for PageEdit {
@@ -301,6 +307,14 @@ impl PageEdit {
         match self {
             Self::Elements(edit) => Self::Elements(edit.apply(editor.elements_mut())),
             Self::Study(bytes) => Self::Study(editor.swap_study_data(bytes)),
+            Self::Other(page, edit) => {
+                let inverse = edit.apply(editor.other_page_elements_mut(&page));
+                Self::Other(page, inverse)
+            }
+            // The inverses in reverse order: applying the result again redoes the steps in their order.
+            Self::Group(edits) => {
+                Self::Group(edits.into_iter().rev().map(|e| e.apply(editor)).collect())
+            }
         }
     }
 }
@@ -636,6 +650,12 @@ pub struct Editor {
     predict_ok: bool,
     erasing: bool,
     erase_session: Option<kritzel_core::eraser::EraserSession>,
+    /// Ink of other pages that leaves its page, per page id (`editor_overflow`): reached by eraser and lasso.
+    overflow_cache: HashMap<String, overflow::PageOverflow>,
+    /// Other pages with ink over the edge that the running eraser may still move to (`editor_overflow`).
+    erase_reach: Vec<overflow::Reach>,
+    /// Page the current press acts on, decided in the input loop (`Editor::page_for_press`), for `pen_down`.
+    press_page: Option<usize>,
     eraser_pixel: bool,
     eraser_radius: f64,
     pub eraser_speed_grow: bool,
@@ -1188,6 +1208,9 @@ impl Editor {
             predict_ok: false,
             erasing: false,
             erase_session: None,
+            overflow_cache: HashMap::new(),
+            erase_reach: Vec::new(),
+            press_page: None,
             eraser_pixel: false,
             eraser_radius: 12.0,
             eraser_speed_grow: true,
@@ -1394,6 +1417,17 @@ impl Editor {
             self.strip_repaint = true;
         }
         &mut self.file.pages.entry(id).or_default().elements
+    }
+    /// Elements of the page with this id, for an edit that is not on the current page (its preview is redrawn).
+    fn other_page_elements_mut(&mut self, page: &str) -> &mut Vec<Element> {
+        if page == self.page_ref().id {
+            return self.elements_mut();
+        }
+        if let Some(preview) = self.strip_cache.get_mut(page) {
+            preview.invalidate();
+            self.strip_repaint = true;
+        }
+        &mut self.file.pages.entry(page.to_owned()).or_default().elements
     }
     fn invalidate_shapes(&mut self) {
         self.cache.clear();
@@ -1723,6 +1757,8 @@ impl Editor {
             return;
         }
         self.finish_text();
+        // The page left may have been edited: its overflowing ink is found again when needed.
+        self.overflow_page_left();
         self.page = i.min(n - 1);
         self.alignment = None;
         self.study.clear_selection();

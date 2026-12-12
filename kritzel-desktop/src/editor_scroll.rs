@@ -2,7 +2,8 @@
 //! Rules in `kritzel_core::scroll_view`; here the binding:
 //!
 //! - `offset` stays the origin of the **current** page (like `ox`/`oy` of the web app). Pen, lasso, text,
-//!   eraser etc. therefore work unchanged on exactly one page.
+//!   eraser etc. therefore work unchanged on exactly one page. Ink that runs over onto a neighbouring page stays on
+//!   its own page; eraser and lasso reach it from the page it lies over (`editor_overflow`).
 //! - All pages in the window are drawn; shapes are additionally kept ready for one window height above and below
 //!   (no gaps when zooming out).
 //! - The current page follows scrolling: the page under the hovering pointer, otherwise the one in the window center.
