@@ -215,6 +215,9 @@ impl CardEdit {
     /// A clicked link: addresses in the browser, other notes as a page of their own.
     fn follow(&mut self, ctx: &egui::Context, target: &str) -> Option<Choice> {
         match (kritzel_core::markdown_doc::local_path(target), &self.file) {
+            // A heading or footnote within the text: a card shows it all, there is nowhere to jump (and it is no
+            // web address for the browser).
+            (None, _) if target.starts_with('#') => None,
             (None, _) => {
                 self.error = host::open_url(ctx, target).err();
                 None

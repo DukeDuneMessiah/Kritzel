@@ -35,4 +35,6 @@ fn main() {
 }
 ```
 
-Mehr zur Schreibweise steht auf <https://commonmark.org/help/>, zurück geht es [zum Anfang](#beispielnotiz).
+Mehr zur Schreibweise steht auf <https://commonmark.org/help/>[^cm], zurück geht es [zum Anfang](#beispielnotiz).
+
+[^cm]: CommonMark ist die gemeinsame Grundform von Markdown; Fußnoten wie diese stehen am Ende der Notiz.

@@ -232,9 +232,10 @@ impl View {
                 && let Some(name) = target.strip_prefix('#')
             {
                 // A link within the note.
-                self.target = blocks
-                    .iter()
-                    .position(|b| matches!(&b.body, Body::Heading { slug, .. } if slug == name));
+                self.target = blocks.iter().position(|b| {
+                    matches!(&b.body, Body::Heading { slug, .. } if slug == name)
+                        || b.anchor.as_deref() == Some(name)
+                });
                 ui.ctx().request_repaint();
             } else {
                 click = hit.or(click);
@@ -435,6 +436,29 @@ fn layout(spans: &[Span], th: &Theme, look: Look) -> egui::text::LayoutJob {
             (_, true) => W::Semi,
             _ => W::Regular,
         };
+        // A footnote number (`[1]`, link `#fn-…`) stands small and raised like in a book, so it does not read as part
+        // of a word or link before it.
+        let note = span
+            .link
+            .as_deref()
+            .is_some_and(|link| link.starts_with("#fn-"));
+        if note {
+            // As many characters as `[1]`, because a click finds its span by counting characters: a thin space
+            // before, a zero-width space after.
+            let number = span.text.trim_matches(['[', ']']);
+            job.append(
+                &format!("\u{2009}{number}\u{200B}"),
+                0.0,
+                egui::TextFormat {
+                    font_id: font(look.size * 0.68, W::Semi),
+                    // No line height of its own, so `TOP` lifts it to the top of the row.
+                    valign: egui::Align::TOP,
+                    color: th.acc,
+                    ..Default::default()
+                },
+            );
+            continue;
+        }
         job.append(
             &span.text,
             0.0,

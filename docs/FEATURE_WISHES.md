@@ -607,8 +607,8 @@ bold text without a bold font):
 
 Open:
 - The OneDrive backup only carries notebooks; notes travel with a Nextcloud storage location or a sync client.
-- Pictures inside a note are shown on its page, a card only names them. No formulas;
-  footnotes appear as plain `[name]`.
+- Pictures inside a note are shown on its page, a card only names them. No formulas. (Footnotes: done 2026-12-12,
+  numbered and raised, gathered at the end of the note below a rule; the number jumps there.)
 
 Tracked for future work:
 - **Streaming video by link** (play an online video next to the notes). A pasted link opens in the browser today. Playing it
@@ -749,3 +749,6 @@ written back). Cards are limited to 512 KB.
 - **Classic tabs, drag a whole group:** the group label is a drag handle; the group moves as one block and never
   splits another group (a gap inside one moves behind it). Click still collapses/expands.
 - **Reading position with zoom and scroll:** see the entry under the wish list above (`reading_views.rs`).
+- **Markdown footnotes:** `[^name]` becomes a small raised number in the order of the first reference (a link within
+  the note), the definitions stand numbered at the end below a rule (`markdown_doc`, `Block::anchor`). A card ignores
+  links within its text instead of handing `#…` to the browser.
