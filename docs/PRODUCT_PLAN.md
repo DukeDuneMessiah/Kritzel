@@ -64,8 +64,8 @@
 
 ### Phase F: more platforms and clouds
 - Additional sync providers.
-- Mac: Tauri build (same code), Apple signing and notarization.
-- iPad: evaluate Tauri iOS or a native app (Apple Pencil, file access, App Store rules, in-app purchase).
+- Mac and iPad/iPhone: native hosts of the shared Rust UI, plan in [APPLE_PLATFORMS.md](APPLE_PLATFORMS.md) (2026-12-10;
+  replaces the earlier Tauri idea).
 
 ## Requested features after feature parity (2026-11-04)
 
