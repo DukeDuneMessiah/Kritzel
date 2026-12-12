@@ -154,7 +154,7 @@ impl Editor {
                     .map(|(_, label)| (*label, ""))
                     .chain([("Inhalt anzeigen", ""), ("Ausgaberahmen …", "")]);
                 // At least as wide as the four background chips and the paper color swatches.
-                let width = menu_width(ui, rows).max(4.0 * 56.0 + 3.0 * 4.0 + 16.0);
+                let width = menu_width(ui, rows).max(paper_picker_width(ui));
                 ui.set_width(if cfg!(target_os = "android") {
                     width.max(264.0)
                 } else {
@@ -182,34 +182,7 @@ impl Editor {
                     ui.close();
                 }
                 menu_separator(ui, th);
-                menu_caption(ui, th, "Hintergrund");
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for tpl in kritzel_core::page_template::TEMPLATES {
-                        if menu_chip(ui, th, kritzel_core::page_template::label(tpl), bg == tpl)
-                            .clicked()
-                        {
-                            paper_change = Some((Some(tpl), None));
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                menu_caption(ui, th, "Papierfarbe");
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(6.0);
-                    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                    for (color, name) in kritzel_core::endless::PAPER_COLORS {
-                        if paper_swatch(ui, color, paper.unwrap_or(0xFFFFFF) == color)
-                            .on_hover_text(crate::i18n::tx(name))
-                            .clicked()
-                        {
-                            paper_change = Some((None, Some(Some(color))));
-                        }
-                    }
-                });
-                ui.add_space(4.0);
+                paper_change = endless_paper_picker(ui, th, &bg, paper);
             });
         if let Some(mode) = mode {
             self.active_mut().set_canvas_override(mode);
@@ -644,7 +617,63 @@ impl ViewGesture {
     }
 }
 
-/// Round color button for paper colors, ring when selected.
+/// Width of [`endless_paper_picker`]: the four template chips side by side (their labels in the UI language).
+pub(super) fn paper_picker_width(ui: &Ui) -> f32 {
+    let chips: f32 = kritzel_core::page_template::TEMPLATES
+        .iter()
+        .map(|tpl| chip_width(ui, kritzel_core::page_template::label(tpl)))
+        .sum();
+    8.0 + chips + 3.0 * 4.0 + 8.0
+}
+
+fn chip_width(ui: &Ui, label: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        crate::i18n::tx(label).to_string(),
+        crate::theme::font(12.5, crate::theme::W::Medium),
+        Color32::WHITE,
+    );
+    (galley.size().x + 20.0).max(56.0)
+}
+
+/// Template chips and paper color swatches of an endless canvas, shared by the "Endlosblatt" menu of the classic
+/// header bar and the canvas menu. Returns the chosen change for [`Editor::set_endless_paper`].
+pub(super) fn endless_paper_picker(
+    ui: &mut Ui,
+    th: &Theme,
+    bg: &str,
+    paper: Option<u32>,
+) -> Option<(Option<&'static str>, Option<Option<u32>>)> {
+    use super::pointer::menu_caption;
+    let mut change = None;
+    menu_caption(ui, th, "Hintergrund");
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for tpl in kritzel_core::page_template::TEMPLATES {
+            if menu_chip(ui, th, kritzel_core::page_template::label(tpl), bg == tpl).clicked() {
+                change = Some((Some(tpl), None));
+            }
+        }
+    });
+    ui.add_space(6.0);
+    menu_caption(ui, th, "Papierfarbe");
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        for (color, name) in kritzel_core::endless::PAPER_COLORS {
+            if paper_swatch(ui, color, paper.unwrap_or(0xFFFFFF) == color)
+                .on_hover_text(crate::i18n::tx(name))
+                .clicked()
+            {
+                change = Some((None, Some(Some(color))));
+            }
+        }
+    });
+    ui.add_space(4.0);
+    change
+}
+
 /// Small chip of a choice in a menu row (background template): filled in the accent color when chosen.
 fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
     let height = if cfg!(target_os = "android") {
@@ -653,12 +682,7 @@ fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
         28.0
     };
     let text = crate::i18n::tx(label);
-    let galley = ui.painter().layout_no_wrap(
-        text.to_string(),
-        crate::theme::font(12.5, crate::theme::W::Medium),
-        th.ink,
-    );
-    let width = (galley.size().x + 20.0).max(56.0);
+    let width = chip_width(ui, label);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     let (fill, stroke, ink) = if on {
         (th.acc, egui::Stroke::NONE, th.onacc)
@@ -688,6 +712,7 @@ fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
     response
 }
 
+/// Round color button for paper colors, ring when selected.
 pub(super) fn paper_swatch(ui: &mut Ui, color: u32, on: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
     let fill = Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);

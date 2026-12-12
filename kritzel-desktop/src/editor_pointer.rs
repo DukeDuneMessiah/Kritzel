@@ -45,19 +45,19 @@ pub(super) struct CanvasMenu {
     page: String,
     x: f64,
     y: f64,
+    /// Endless canvas: the menu shows the background templates and paper colors instead of its entries.
+    pub(super) background: bool,
 }
 
-#[derive(Clone, Copy, Debug, Hash)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum CanvasAction {
     Paste,
-    Undo,
-    Redo,
     SelectAll,
     Text,
     Comment,
-    Date,
-    Task,
     Image,
+    /// Arms the frame for the next drag on the page (as Einfügen › Ausschnitt).
+    FrameClip,
     MediaClip,
     Pdf,
     ScreenClip,
@@ -71,6 +71,8 @@ enum CanvasAction {
     Blocks,
     /// New spreadsheet file (`xlsx` or `csv`) shown as a table here.
     NewTable(&'static str),
+    /// The page background: dialog on a paper page, templates in the menu on an endless canvas.
+    Background,
 }
 
 pub(super) struct PressHold {
@@ -982,6 +984,7 @@ impl Editor {
             page: self.page_ref().id.clone(),
             x,
             y,
+            background: false,
         });
     }
 
@@ -1021,8 +1024,17 @@ impl Editor {
             self.pointer.menu = None;
             return None;
         }
-        let (screen, x, y) = (menu.screen, menu.x, menu.y);
+        let (screen, x, y, background) = (menu.screen, menu.x, menu.y, menu.background);
+        let endless = self.is_endless_page();
+        let paper = if background && endless {
+            let config = self.endless_config();
+            Some((config.bg.clone(), config.paper))
+        } else {
+            None
+        };
         let mut open = true;
+        let mut paper_change = None;
+        let mut back = false;
         let choice = egui::Popup::new(
             ui.scope_id().with("canvas_menu"),
             ui.ctx().clone(),
@@ -1034,20 +1046,65 @@ impl Editor {
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .app_menu()
         .frame(menu_frame(ui, th))
-        .show(|ui| new_menu::scrolling(ui, 256.0, |ui| self.canvas_menu_items(ui, th)))
+        .show(|ui| {
+            if let Some((bg, paper)) = &paper {
+                // "Hintergrund …" on an endless canvas: its templates and paper colors right here (as in the
+                // header bar's "Endlosblatt" menu), with a row back to the entries.
+                ui.set_width(super::view::paper_picker_width(ui));
+                back = new_menu::row(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    "a_chevronLeft",
+                    t("Zurück"),
+                    Extra::default(),
+                )
+                .clicked();
+                menu_separator(ui, th);
+                paper_change = super::view::endless_paper_picker(ui, th, bg, *paper);
+                return None;
+            }
+            new_menu::scrolling(ui, 256.0, |ui| self.canvas_menu_items(ui, th))
+        })
         .and_then(|response| response.inner);
+        let mut act = None;
+        if let Some((bg, paper)) = paper_change
+            && let Err(error) = self.set_endless_paper(bg, paper)
+        {
+            act = Some(EdAction::Toast(error));
+        }
+        if back && let Some(menu) = &mut self.pointer.menu {
+            menu.background = false;
+        }
+        // Background: an endless canvas switches the menu to its templates, a paper page opens the dialog.
+        if choice == Some(CanvasAction::Background) && endless {
+            if let Some(menu) = &mut self.pointer.menu {
+                menu.background = true;
+            }
+            return act;
+        }
         if !open || choice.is_some() {
             self.pointer.menu = None;
         }
-        choice.and_then(|choice| self.run_canvas_action(choice, ui.ctx(), x, y))
+        choice
+            .and_then(|choice| self.run_canvas_action(choice, ui.ctx(), x, y))
+            .or(act)
     }
 
     fn canvas_menu_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<CanvasAction> {
         use CanvasAction as A;
+        let endless = self.is_endless_page();
+        // Pages imported from a PDF have the PDF as their background: there is nothing to choose there.
+        let pdf_page = self.page_ref().extra.contains_key("src");
+        // Compact (user request 2026-11-19, trimmed 2026-12-12): general actions as a row of icons at the top (name
+        // and keyboard shortcut in the tooltip), below them what can be inserted at this spot and the page
+        // background. Undo/redo, date and task left the menu: they are in the bars. The image and the frame clip
+        // (the notebook's "Ausschnitt", used more often than the screen clip) sit up here too.
         let quick = [
+            // Always possible: the system clipboard may also have content.
             (A::Paste, "mi_ContentPaste", "Einfügen", "Strg+V", true),
-            (A::Undo, "r_undo", "Rückgängig", "Strg+Z", self.can_undo()),
-            (A::Redo, "r_redo", "Wiederholen", "Strg+Y", self.can_redo()),
+            (A::Image, "r_image", "Bild einfügen", "", true),
+            (A::FrameClip, "r_snip", "Ausschnitt mit Rahmen", "", true),
             (
                 A::SelectAll,
                 "r_lasso",
@@ -1056,57 +1113,43 @@ impl Editor {
                 !self.elements().is_empty(),
             ),
         ];
-        let media = [
-            (A::Image, "r_image", "Bild …", true),
-            (A::MediaClip, "mi_AttachFile", "Audio / Video", true),
-            (A::Pdf, "r_pdf", "PDF …", self.is_endless_page()),
+        // "PDF" only where it can be inserted at a spot (endless notebook), the screen clip only on the desktop.
+        let rows = [
+            (A::Comment, "a_addComment", "Kommentar", true),
+            (A::Text, "r_text", "Text schreiben", true),
             (
                 A::ScreenClip,
                 "r_screenclip",
                 "Bildschirmausschnitt …",
                 SCREEN_CLIP,
             ),
+            (A::Pdf, "r_pdf", "PDF …", endless),
+            (A::MediaClip, "mi_AttachFile", "Audio / Video", true),
         ];
         // The same things as the Insert ribbon (user wish 2026-12-12: Markdown and snippets were missing here).
         let notes = [
-            (A::NoteCard, "a_description", "Neue Markdown-Karte", true),
-            (A::NoteList, "r_folder", "Markdown einfügen …", true),
-            (A::Blocks, "r_block", "Baustein …", true),
+            (A::NoteCard, "a_description", "Neue Markdown-Karte"),
+            (A::NoteList, "r_folder", "Markdown einfügen …"),
+            (A::Blocks, "r_block", "Baustein …"),
         ];
         let data = [
-            (A::NewTable("xlsx"), "r_table", "Neue Excel-Tabelle …", true),
-            (
-                A::NewTable("csv"),
-                "a_description",
-                "Neue CSV-Tabelle …",
-                true,
-            ),
-            (
-                A::LinkTable,
-                "r_link",
-                "Vorhandene Datei verknüpfen …",
-                true,
-            ),
-            (A::Diagram, "r_diagram", "Diagramm", true),
+            (A::NewTable("xlsx"), "r_table", "Neue Excel-Tabelle …"),
+            (A::NewTable("csv"), "a_description", "Neue CSV-Tabelle …"),
+            (A::LinkTable, "r_link", "Vorhandene Datei verknüpfen …"),
+            (A::Diagram, "r_diagram", "Diagramm"),
         ];
         let icons = &mut self.text_icons;
         let mut choice = quick_row(ui, icons, th, &quick);
         menu_separator(ui, th);
         menu_caption(ui, th, "Hier einfügen");
-        for (action, icon, label) in [
-            (A::Text, "r_text", "Text schreiben"),
-            (A::Comment, "a_addComment", "Kommentar"),
-            (A::Date, "r_calendar", "Datum"),
-            (A::Task, "r_task", "Aufgabe …"),
-        ] {
-            if new_menu::row(ui, th, icons, icon, t(label), Extra::default()).clicked() {
+        for (action, icon, label, visible) in rows {
+            if visible && new_menu::row(ui, th, icons, icon, t(label), Extra::default()).clicked() {
                 choice = Some(action);
             }
         }
         menu_separator(ui, th);
         for (icon, label, items) in [
             ("a_description", "Notizen und Bausteine", notes.as_slice()),
-            ("r_image", "Medien", media.as_slice()),
             ("r_table", "Tabellen und Diagramme", data.as_slice()),
         ] {
             let trigger = new_menu::row(
@@ -1123,10 +1166,8 @@ impl Editor {
             let submenu = SubMenu::new().show(ui, &trigger, |ui| {
                 new_menu::scrolling(ui, 240.0, |ui| {
                     let mut selected = None;
-                    for &(action, icon, label, visible) in items {
-                        if visible
-                            && new_menu::row(ui, th, icons, icon, t(label), Extra::default())
-                                .clicked()
+                    for &(action, icon, label) in items {
+                        if new_menu::row(ui, th, icons, icon, t(label), Extra::default()).clicked()
                         {
                             selected = Some(action);
                             ui.close();
@@ -1137,6 +1178,21 @@ impl Editor {
             });
             if let Some(action) = submenu.and_then(|menu| menu.inner) {
                 choice = Some(action);
+            }
+        }
+        if !pdf_page {
+            menu_separator(ui, th);
+            if new_menu::row(
+                ui,
+                th,
+                icons,
+                "a_gridView",
+                t("Hintergrund …"),
+                Extra::default(),
+            )
+            .clicked()
+            {
+                choice = Some(A::Background);
             }
         }
         choice
@@ -1150,7 +1206,9 @@ impl Editor {
         y: f64,
     ) -> Option<EdAction> {
         use CanvasAction as A;
-        self.set_caret(x, y);
+        if !matches!(action, A::Background | A::FrameClip) {
+            self.set_caret(x, y);
+        }
         let result = match action {
             A::Paste => {
                 self.pending_paste_at = Some((x, y));
@@ -1169,7 +1227,6 @@ impl Editor {
                 self.begin_diagram_at(x, y);
                 Ok(())
             }
-            A::Task => return Some(EdAction::TaskPicker),
             A::NoteCard => {
                 self.new_note_card();
                 Ok(())
@@ -1185,15 +1242,14 @@ impl Editor {
                 self.add_comment_at([x, y]);
                 Ok(())
             }
-            A::Undo => {
-                self.do_undo();
+            A::Background => {
+                self.open_background_dialog();
                 Ok(())
             }
-            A::Redo => {
-                self.do_redo();
+            A::FrameClip => {
+                self.set_clip_mode(super::quick_clip::ClipMode::Once);
                 Ok(())
             }
-            A::Date => self.insert_date(),
             A::SelectAll => {
                 self.sel = self
                     .elements()
@@ -1516,7 +1572,7 @@ pub(super) fn menu_toggle_ex(
     let (r, resp) = ui.allocate_exact_size(
         vec2(
             ui.available_width()
-                .max(row_width(ui, label, "") + 40.0 + indent),
+                .max(row_width(ui, label, "") + 52.0 + indent),
             34.0,
         ),
         if blocked.is_some() {
@@ -1544,22 +1600,20 @@ pub(super) fn menu_toggle_ex(
         font(13.0, W::Medium),
         th.ink.gamma_multiply(fade),
     );
-    // Switch: track and knob, accent color when on.
-    let track = Rect::from_center_size(pos2(r.right() - 26.0, r.center().y), vec2(30.0, 18.0));
-    ui.painter().rect_filled(
-        track,
-        CornerRadius::same(9),
-        if on { th.acc } else { th.line2 }.gamma_multiply(fade),
-    );
-    let knob = if on {
-        track.right() - 9.0
-    } else {
-        track.left() + 9.0
+    // Switch: the same pill as on the settings page (accent when on, sliding knob).
+    let switch_th = Theme {
+        acc: th.acc.gamma_multiply(fade),
+        line2: th.line2.gamma_multiply(fade),
+        onacc: th.onacc.gamma_multiply(fade),
+        surface: th.surface.gamma_multiply(fade),
+        ..*th
     };
-    ui.painter().circle_filled(
-        pos2(knob, track.center().y),
-        7.0,
-        Color32::WHITE.gamma_multiply(fade),
+    crate::settings_ui::paint_toggle(
+        ui,
+        &switch_th,
+        pos2(r.right() - 29.0, r.center().y),
+        resp.id,
+        on,
     );
     match blocked {
         Some(why) => resp.on_hover_text(crate::i18n::tx(why)),
@@ -2033,6 +2087,194 @@ mod tests {
         ed.secondary_click(pos2(150.0, 150.0), 150.0, 150.0, 1.0);
         assert!(ed.object_context.is_some());
         assert_eq!(ed.sel, ["a"]);
+    }
+
+    /// Screen rectangle of the open canvas menu (the only foreground area in these tests).
+    fn canvas_menu_rect(ctx: &egui::Context) -> Rect {
+        ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|layer| layer.order == egui::Order::Foreground)
+                .find_map(|layer| m.area_rect(layer.id))
+        })
+        .expect("Kontextmenü sichtbar")
+    }
+
+    /// Mouse click with egui events (the menu is an egui area, not the canvas).
+    fn menu_click(ed: &mut Editor, ctx: &egui::Context, pos: Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            ed,
+            ctx,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            vec![],
+        );
+        frame_with(ed, ctx, vec![button(false)], vec![]);
+    }
+
+    /// Opens the canvas menu and draws it twice (the area knows its size from the second frame on).
+    fn open_menu(ed: &mut Editor, ctx: &egui::Context) -> Rect {
+        ed.secondary_click(pos2(300.0, 200.0), 300.0, 200.0, 1.0);
+        frame_with(ed, ctx, vec![], vec![]);
+        frame_with(ed, ctx, vec![], vec![]);
+        canvas_menu_rect(ctx)
+    }
+
+    /// User request 2026-12-12: the frame clip is an icon in the top row of the canvas menu and arms the frame for
+    /// the next drag on the page.
+    #[test]
+    fn frame_clip_icon_in_the_canvas_menu_arms_the_frame() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let menu = open_menu(&mut ed, &ctx);
+        // Top row: paste, image, frame clip, select all; the frame clip is the second icon from the right.
+        let icon_w = (menu.width() - 12.0 - 3.0 * 2.0) / 4.0;
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(
+                menu.right() - 6.0 - icon_w - 2.0 - icon_w / 2.0,
+                menu.top() + 6.0 + 17.0,
+            ),
+        );
+        assert_eq!(ed.clip_mode, super::super::quick_clip::ClipMode::Once);
+        assert!(ed.pointer.menu.is_none(), "Menü schliesst sich");
+    }
+
+    /// The screen clip is a row of "Hier einfügen", and the menu passes it on to the app (before, the editor dropped
+    /// every action but a toast, so the screen clip did nothing).
+    #[test]
+    fn screen_clip_row_in_the_canvas_menu_reaches_the_app() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let menu = open_menu(&mut ed, &ctx);
+        // From the bottom (paper page, so no "PDF …"): "Hintergrund …", the separator, "Tabellen und Diagramme",
+        // "Audio / Video", then the screen clip row. Rows are 34 high, 1 apart (`new_menu::scrolling`).
+        let (row, gap) = (34.0, 1.0);
+        let y = menu.bottom() - 6.0 - row - gap - 9.0 - 3.0 * gap - 2.0 * row - row / 2.0;
+        menu_click(&mut ed, &ctx, pos2(menu.center().x, y));
+        assert!(
+            matches!(ed.pending_action, Some(EdAction::ScreenClip)),
+            "Bildschirmausschnitt geht an die App"
+        );
+        assert!(ed.pointer.menu.is_none(), "Menü schliesst sich");
+    }
+
+    /// "Hintergrund …" (last row): a paper page opens the page background dialog, an endless canvas shows its
+    /// templates and paper colors in the menu itself.
+    #[test]
+    fn background_row_opens_the_dialog_on_paper_and_the_templates_on_an_endless_canvas() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut ed = images();
+        let menu = open_menu(&mut ed, &ctx);
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(menu.center().x, menu.bottom() - 6.0 - 16.0),
+        );
+        assert!(ed.media.bg_dialog.is_some(), "Seitenhintergrund offen");
+        assert!(ed.pointer.menu.is_none());
+
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let menu = open_menu(&mut ed, &ctx);
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(menu.center().x, menu.bottom() - 6.0 - 16.0),
+        );
+        assert!(
+            ed.media.bg_dialog.is_none(),
+            "kein Dialog auf der Endlosfläche"
+        );
+        assert!(
+            ed.pointer.menu.as_ref().is_some_and(|m| m.background),
+            "Menü zeigt die Vorlagen"
+        );
+        // The last chip of the template row ("Gepunktet") changes the canvas right away; the menu stays open.
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let menu = canvas_menu_rect(&ctx);
+        menu_click(
+            &mut ed,
+            &ctx,
+            pos2(
+                menu.left() + 6.0 + 8.0 + 3.0 * 60.0 + 28.0,
+                menu.top() + 6.0 + 32.0 + 9.0 + 20.0 + 2.0 + 14.0,
+            ),
+        );
+        assert_eq!(ed.endless_config().bg, "DOTS");
+        assert!(
+            ed.pointer.menu.is_some(),
+            "Menü bleibt für weitere Wahl offen"
+        );
+    }
+
+    /// User request 2026-12-12: resting the mouse on an icon of the top row shows its name as a tooltip.
+    #[test]
+    fn icons_in_the_canvas_menu_show_a_tooltip() {
+        let mut ed = images();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ed.secondary_click(pos2(300.0, 200.0), 300.0, 200.0, 1.0);
+        frame_at(&mut ed, &ctx, 1.0, vec![], vec![]);
+        frame_at(&mut ed, &ctx, 1.05, vec![], vec![]);
+        let menu = canvas_menu_rect(&ctx);
+        let icon = pos2(menu.left() + 6.0 + 10.0, menu.top() + 6.0 + 17.0);
+        frame_at(
+            &mut ed,
+            &ctx,
+            1.1,
+            vec![egui::Event::PointerMoved(icon)],
+            vec![],
+        );
+        let mut shown = false;
+        for t in (1200..=2600).step_by(100) {
+            frame_at(&mut ed, &ctx, t as f64 / 1000.0, vec![], vec![]);
+            shown |= ctx.memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .iter()
+                    .any(|layer| layer.order == egui::Order::Tooltip)
+            });
+        }
+        assert!(shown, "Tooltip erscheint");
+    }
+
+    /// A page imported from a PDF keeps its PDF as background: the menu has no "Hintergrund …" row there.
+    #[test]
+    fn pdf_pages_have_no_background_row() {
+        let height = |src: bool| {
+            let mut ed = images();
+            if src {
+                let id = ed.page_ref().id.clone();
+                ed.file
+                    .meta
+                    .pages
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .unwrap()
+                    .extra
+                    .insert("src".into(), serde_json::json!("a.pdf"));
+            }
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            open_menu(&mut ed, &ctx).height()
+        };
+        assert!(height(true) + 32.0 < height(false));
     }
 
     /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring

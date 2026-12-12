@@ -214,33 +214,6 @@ impl Editor {
         }
     }
 
-    /// Android `insertDate`: today's date (DD.MM.YYYY, in English 3 Nov 2025) as a text box at the top left,
-    /// selected right away.
-    pub(super) fn insert_date(&mut self) -> Result<(), String> {
-        self.finish_text();
-        let size = self.text_size.max(14.0) * self.page_scale();
-        let text = kritzel_core::locale::date(super::now_ms());
-        let width = size * 0.6 * text.chars().count() as f64;
-        let element = Element::Text(Text {
-            id: "datum".into(),
-            text,
-            x: 0.0,
-            y: 0.0,
-            size,
-            c: self.text_color as i32 as i64,
-            extra: Default::default(),
-        });
-        let clipboard = kritzel_core::clipboard::Clipboard {
-            elements: vec![element],
-            images: Default::default(),
-            covers: vec![],
-        };
-        let tool = self.tool;
-        self.paste_clipboard(&clipboard, Some((36.0 + width / 2.0, 30.0 + size * 0.6)))?;
-        self.tool = tool;
-        Ok(())
-    }
-
     /// A selected text box (hand, lasso, selection rectangle, tap, in any tool) becomes the same selection
     /// as with the text tool: same frame, same bar, tapping again writes. Only a single, unlocked
     /// box.

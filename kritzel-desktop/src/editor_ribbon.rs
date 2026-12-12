@@ -4140,6 +4140,26 @@ mod tests {
                 ed.open_canvas_menu(pos2(120.0, 90.0), 100.0, 100.0)
             });
         }
+        // Endless canvas: "Hintergrund …" in the canvas menu shows the templates and paper colors in place.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        ed.one_note_layout = true;
+        render(
+            "kontextmenue-hintergrund-endlos",
+            &mut ed,
+            Theme::DARK,
+            640.0,
+            520.0,
+            &|ed| {
+                ed.open_canvas_menu(pos2(120.0, 90.0), 100.0, 100.0);
+                if let Some(menu) = &mut ed.pointer.menu {
+                    menu.background = true;
+                }
+            },
+        );
         let mut ed = test_util::editor_with(
             serde_json::json!([
                 {"t":"f","id":"box","k":"RECT","pen":"BALLPOINT","c":-14575885,"w":2,"p":[60,60,200,160],"locked":true}
