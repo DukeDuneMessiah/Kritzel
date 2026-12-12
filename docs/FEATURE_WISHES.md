@@ -577,8 +577,10 @@ Tracked for future work (from GitHub #2):
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
   Checked 2026-12-12: the open page already travels inside the notebook (`lastPage` in `doc.json`, written when the
-  notebook is closed or switched, restored on open), so every sync carries it. Still open: the scroll position within
-  the page and the zoom.
+  notebook is closed or switched, restored on open), so every sync carries it. **Done 2026-12-12:** zoom and scroll
+  position per notebook on this device (`reading-views.json` beside the configuration, `reading_views.rs`); they
+  come back after a restart while the notebook opens on the page they were taken on (another device that moved on
+  wins with its page).
 - **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity). **Done 2026-12-12:**
   "Form des Tintenpunkts" (`hoverStyle`: ring, dot, crosshair) under Schreiben › Schwebender Stift.
 
@@ -746,3 +748,4 @@ written back). Cards are limited to 512 KB.
   name) and "Ohne Hintergrund". Core: `interchange::Report::missing`.
 - **Classic tabs, drag a whole group:** the group label is a drag handle; the group moves as one block and never
   splits another group (a gap inside one moves behind it). Click still collapses/expands.
+- **Reading position with zoom and scroll:** see the entry under the wish list above (`reading_views.rs`).

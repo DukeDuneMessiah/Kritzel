@@ -451,6 +451,34 @@ pub(crate) struct NotebookView {
     fit_pending: bool,
 }
 
+impl NotebookView {
+    /// As stored in `reading-views.json`.
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page": self.page,
+            "zoom": round2(self.zoom as f64),
+            "x": round2(self.offset.x as f64),
+            "y": round2(self.offset.y as f64),
+            "fit": self.fit_pending,
+        })
+    }
+
+    pub(crate) fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let number = |key: &str| value.get(key)?.as_f64().filter(|v| v.is_finite());
+        let zoom = number("zoom")? as f32;
+        Some(Self {
+            page: value.get("page")?.as_str()?.to_owned(),
+            // The same bounds as pinch zoom, so a damaged file cannot show an empty screen.
+            zoom: zoom.clamp(0.1, 8.0),
+            offset: vec2(number("x")? as f32, number("y")? as f32),
+            fit_pending: value
+                .get("fit")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+}
+
 pub(crate) struct CanvasOptions {
     pub endless: bool,
     pub can_scroll_pages: bool,
@@ -1116,6 +1144,11 @@ impl Editor {
         }
         self.file.meta.extra.insert("lastPage".into(), page);
         true
+    }
+
+    /// Whether `view` was taken on the page open now (`ReadingViews`).
+    pub(crate) fn is_on_page(&self, view: &NotebookView) -> bool {
+        self.page_ref().id == view.page
     }
 
     pub(crate) fn restore_notebook_view(&mut self, view: &NotebookView) {
@@ -6957,6 +6990,39 @@ mod favorite_drag_tests {
 #[cfg(test)]
 mod last_page_tests {
     use super::*;
+
+    /// Zoom and scroll per notebook on this device (`ReadingViews`) come back after a restart, but only while the
+    /// notebook opens on the page they were taken on.
+    #[test]
+    fn zoom_and_scroll_come_back_only_on_the_page_they_were_taken() {
+        let mut views = crate::reading_views::ReadingViews::default();
+        let mut ed = test_util::editor_pages(3, Tool::Hand);
+        ed.path = Some(PathBuf::from("Heft.kritzel"));
+        ed.file.meta.id = "heft".into();
+        ed.go(2);
+        ed.zoom = 2.5;
+        ed.offset = vec2(-120.0, -840.0);
+        ed.fit_pending = false;
+        views.remember(&ed, false);
+        let reopen = |page: usize| {
+            let mut again = Editor::new(ed.file.clone(), Some(PathBuf::from("Heft.kritzel")));
+            again.go(page);
+            let before = (again.zoom, again.offset);
+            views.restore(&mut again);
+            (before, (again.zoom, again.offset))
+        };
+        // The next app start opens page 3 (`lastPage`): the view comes back.
+        assert_eq!(reopen(2).1, (2.5, vec2(-120.0, -840.0)));
+        // Another device moved on to page 1: its page wins, the view stays as it opens.
+        let (before, after) = reopen(0);
+        assert_eq!(before, after);
+        // A notebook without a file (unsaved) is not remembered.
+        let mut loose = test_util::editor_pages(1, Tool::Hand);
+        loose.file.meta.id = "lose".into();
+        views.remember(&loose, false);
+        assert!(!views.knows("lose"));
+        assert!(NotebookView::from_json(&serde_json::json!({"page": "p", "zoom": "x"})).is_none());
+    }
 
     #[test]
     fn the_last_open_page_is_saved_and_restored_without_touching_modified() {

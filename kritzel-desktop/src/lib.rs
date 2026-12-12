@@ -63,6 +63,7 @@ mod onedrive_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod onedrive_ui;
 mod onenote_import;
+mod reading_views;
 // In the browser `std::fs` returns nothing: the list of custom templates stays empty there.
 mod page_templates_host;
 mod paper_picker;
@@ -406,6 +407,8 @@ struct App {
     #[cfg(not(target_arch = "wasm32"))]
     pdf_export: Option<pdf_export::PdfExport>,
     notebook_tabs: notebook_tabs::NotebookTabs,
+    /// Zoom and scroll position per notebook on this device, across restarts.
+    reading_views: reading_views::ReadingViews,
     /// Last assigned notebook ID (milliseconds), so quick successive actions never get the same one.
     last_new_id: i64,
     /// Quick notes created in this session: when leaving, the tablet asks "Behalten?" (keep?) (like the legacy Android
@@ -720,6 +723,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             pdf_export: None,
             notebook_tabs: Default::default(),
+            reading_views: reading_views::ReadingViews::load(),
             last_new_id: 0,
             fresh_quick: Default::default(),
             quick_leave: None,
@@ -1001,6 +1005,7 @@ impl App {
         if let Some(mut current) = self.editor.take() {
             current.release_pen_hold();
             self.notebook_tabs.remember(self.lib.data_dir(), &current);
+            self.reading_views.remember(&current, false);
             if let Err(error) = current.save_in_background() {
                 self.toast(error);
             }
@@ -1104,6 +1109,9 @@ impl App {
                 // Page and view of a notebook come back when returning to its tab, in both views.
                 if let Some(view) = self.notebook_tabs.view(self.lib.data_dir(), path) {
                     ed.restore_notebook_view(view);
+                } else {
+                    // After a restart: zoom and scroll of this device, if the notebook opens on that page.
+                    self.reading_views.restore(&mut ed);
                 }
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
                 if !self.cfg.settings.one_note_layout {
@@ -1285,6 +1293,7 @@ impl App {
                 self.editor = Some(ed);
                 return;
             }
+            self.reading_views.remember(&ed, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
                 self.lib.browse_folder(&ed.file.meta.folder);
@@ -1310,6 +1319,7 @@ impl App {
         if let Some(mut editor) = self.editor.take() {
             self.pen_router.cancel();
             editor.release_pen_hold();
+            self.reading_views.remember(&editor, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &editor);
             }
@@ -3353,6 +3363,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        if let Some(ed) = &self.editor {
+            self.reading_views.remember(ed, true);
+        }
         let _ = self.save_documents();
         // Left notebooks: wait for the running save, write the rest.
         for ed in &mut self.retiring {
