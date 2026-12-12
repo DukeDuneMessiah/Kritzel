@@ -16,6 +16,11 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   changed. Settings › Storage and backup can sync now or clone a repository as a new subject. Signing in is left to
   Git (credential helper or SSH key). "Earlier versions …" in a notebook's menu brings an older version from the
   history beside it as a copy that you can keep or drop.
+- **See what changed, right in the notebook (desktop, Git):** "History" in the notebook or "View" in "Earlier
+  versions" shows a version on its pages: new strokes green, changed ones amber with their earlier shape, removed
+  ones as red ghosts. Step from change to change and from version to version; notes show changed lines.
+- **Compare a conflict copy in the notebook (desktop):** "Compare in the notebook" marks what the other version adds;
+  tap to leave something out, then take over the rest into the original.
 - **Merge conflict copies:** "Merge" in a conflict copy's menu keeps the strokes and pages of both versions in the
   original; strokes changed on both sides are kept twice, the copy goes to the trash.
 - **Drag tools into the Draw ribbon:** drag a tool from "⋯" (More commands) onto the bar to keep it there, or drag

@@ -98,6 +98,7 @@ impl App {
         }
         let busy = dialog.restoring.is_some();
         let mut chosen = None;
+        let mut look = None;
         let mut close = false;
         let modal = material::card(ctx, th, egui::Id::unique("git_history"), 460.0, |ui| {
             material::card_title(
@@ -159,6 +160,22 @@ impl App {
                                             {
                                                 chosen = Some(i);
                                             }
+                                            if crate::widgets::button(
+                                                ui,
+                                                th,
+                                                &mut self.icons,
+                                                crate::widgets::Kind::Primary,
+                                                None,
+                                                "Ansehen",
+                                                !busy,
+                                            )
+                                            .on_hover_text(crate::i18n::t(
+                                                "Im Heft zeigen, was sich in dieser Fassung geändert hat",
+                                            ))
+                                            .clicked()
+                                            {
+                                                look = Some(version.rev.clone());
+                                            }
                                         },
                                     );
                                 });
@@ -181,6 +198,20 @@ impl App {
                 repaint.request_repaint();
             });
             dialog.restoring = Some(rx);
+        }
+        if let Some(rev) = look {
+            let current = self
+                .editor
+                .as_ref()
+                .filter(|ed| ed.path.as_deref() == Some(dialog.path.as_path()))
+                .map(|ed| ed.file.clone());
+            self.open_versions(
+                ctx,
+                dialog.path,
+                crate::versions_ui::Target::Rev(rev),
+                current,
+            );
+            return;
         }
         if (close || modal.should_close()) && !busy {
             return;

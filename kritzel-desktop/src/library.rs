@@ -253,6 +253,8 @@ pub enum ConflictChoice {
     KeepBoth,
     /// "Zusammenführen" (merge): everything from the copy joins the original, the copy goes to the trash.
     Merge,
+    /// "Im Heft vergleichen …" (desktop): the change view of the copy against the original (`versions_ui.rs`).
+    Compare,
 }
 
 /// What the selection bar does with the selected notebooks (paths) and folders.
@@ -3749,11 +3751,16 @@ impl Library {
                     ui.separator();
                     ui.label(egui::RichText::new(crate::i18n::t("Konfliktkopie")).color(th.muted).small());
                     for (label, choice) in [
+                        ("Im Heft vergleichen …", ConflictChoice::Compare),
                         ("Zusammenführen", ConflictChoice::Merge),
                         ("Diese Fassung behalten", ConflictChoice::KeepCopy),
                         ("Original behalten", ConflictChoice::DropCopy),
                         ("Beide behalten", ConflictChoice::KeepBoth),
                     ] {
+                        // The change view is desktop only (like Git); the tablet merges in one tap.
+                        if choice == ConflictChoice::Compare && cfg!(any(target_arch = "wasm32", target_os = "android")) {
+                            continue;
+                        }
                         if ui.button(crate::i18n::tx(label)).clicked() {
                             act = Some(Action::Conflict(choice, e.path.clone(), e.meta.id.clone()));
                             ui.close();

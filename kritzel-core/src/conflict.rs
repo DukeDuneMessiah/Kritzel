@@ -161,8 +161,8 @@ pub struct MergedCopy {
     /// The original with everything the copy adds, under the original's ID, title and folder.
     pub file: KritzelFile,
     /// Elements both versions hold under the same ID with different content: the original's stays in place, the
-    /// copy's comes beside it under a new ID, so nothing is lost.
-    pub doubled: usize,
+    /// copy's comes beside it under a new ID (page, new ID), so nothing is lost.
+    pub twins: Vec<(String, String)>,
 }
 
 /// "Zusammenführen" (merge): keeps everything from both versions. There is no merge base for a conflict copy, so
@@ -185,7 +185,7 @@ pub fn merge_copy(original: &KritzelFile, copy: &KritzelFile, now: i64) -> Merge
     }
     let merged = crate::merge::merge_files(&base, original, copy);
     let mut file = merged.file;
-    let mut doubled = 0;
+    let mut twins = Vec::new();
     for conflict in &merged.conflicts {
         let (Some(theirs), Some(page)) = (&conflict.theirs, file.pages.get_mut(&conflict.page))
         else {
@@ -203,21 +203,21 @@ pub fn merge_copy(original: &KritzelFile, copy: &KritzelFile, now: i64) -> Merge
             }
             n += 1;
         };
-        twin.set_id(id);
+        twin.set_id(id.clone());
         let at = page
             .elements
             .iter()
             .position(|e| e.id() == Some(conflict.id.as_str()))
             .map_or(page.elements.len(), |i| i + 1);
         page.elements.insert(at, twin);
-        doubled += 1;
+        twins.push((conflict.page.clone(), id));
     }
     file.meta.id.clone_from(&original.meta.id);
     file.meta.title.clone_from(&original.meta.title);
     file.meta.folder.clone_from(&original.meta.folder);
     file.meta.extra.remove("conflict");
     file.meta.modified = now.max(file.meta.modified);
-    MergedCopy { file, doubled }
+    MergedCopy { file, twins }
 }
 
 #[cfg(test)]
@@ -296,7 +296,7 @@ mod tests {
         assert_eq!(ids("p1"), ["a", "c", "b", "same", "same-k1"]);
         assert_eq!(ids("p2"), ["d"]);
         assert_eq!(f.pages["p1"].elements[3], stroke("same", 3.0));
-        assert_eq!(merged.doubled, 1);
+        assert_eq!(merged.twins, [("p1".to_string(), "same-k1".to_string())]);
         let pages: Vec<&str> = f.meta.pages.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(pages, ["p1", "p2"]);
     }

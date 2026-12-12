@@ -275,9 +275,8 @@ pub fn history(file: &Path) -> Result<Vec<rules::Version>, String> {
     Ok(rules::parse_log(&log))
 }
 
-/// Puts the version `rev` of `file` beside it as a copy and returns the copy. A notebook copy is marked like a
-/// conflict copy, so the library offers to keep it in place of the current one or to drop it.
-pub fn restore_copy(file: &Path, version: &rules::Version) -> Result<PathBuf, String> {
+/// Content of `file` in commit `rev`.
+pub fn version_bytes(file: &Path, rev: &str) -> Result<Vec<u8>, String> {
     let root = repo_root(file).ok_or("Die Datei liegt in keinem Git-Repository.")?;
     let rel = relative(&root, file);
     // With `--follow` an older version may have had another path: ask Git for the path in that commit.
@@ -290,7 +289,7 @@ pub fn restore_copy(file: &Path, version: &rules::Version) -> Result<PathBuf, St
             "--follow",
             "--name-only",
             "--format=",
-            &format!("{}^!", version.rev),
+            &format!("{rev}^!"),
             "--",
             &rel,
         ],
@@ -303,7 +302,13 @@ pub fn restore_copy(file: &Path, version: &rules::Version) -> Result<PathBuf, St
             .map(str::to_string)
     })
     .unwrap_or_else(|| rel.clone());
-    let bytes = run_bytes(&root, &["show", &format!("{}:{names}", version.rev)])?;
+    run_bytes(&root, &["show", &format!("{rev}:{names}")])
+}
+
+/// Puts the version `rev` of `file` beside it as a copy and returns the copy. A notebook copy is marked like a
+/// conflict copy, so the library offers to keep it in place of the current one or to drop it.
+pub fn restore_copy(file: &Path, version: &rules::Version) -> Result<PathBuf, String> {
+    let bytes = version_bytes(file, &version.rev)?;
     let label = crate::onedrive_host::local_label(version.time).replace(':', ".");
     let name = file
         .file_name()

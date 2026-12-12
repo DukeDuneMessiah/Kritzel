@@ -10,6 +10,7 @@ pub mod block_categories;
 pub mod block_commands;
 pub mod block_sync;
 pub mod blocks;
+pub mod changes;
 pub mod chart;
 pub mod clip;
 pub mod clip_text;

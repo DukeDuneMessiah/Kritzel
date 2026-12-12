@@ -9,6 +9,8 @@ impl App {
         let result = match choice {
             ConflictChoice::KeepCopy => self.keep_conflict_copy(path, copy_id),
             ConflictChoice::Merge => self.merge_conflict_copy(path, copy_id),
+            // Opened by the app before it gets here (`versions_ui.rs`); nothing to resolve yet.
+            ConflictChoice::Compare => return,
             ConflictChoice::DropCopy => self
                 .lib
                 .set_trashed(copy_id, true)
@@ -42,7 +44,7 @@ impl App {
         host::save_notebook(&merged.file, &original_path)?;
         self.lib.scan();
         self.lib.set_trashed(copy_id, true)?;
-        Ok(match merged.doubled {
+        Ok(match merged.twins.len() {
             0 => "Zusammengeführt. Die Kopie liegt im Papierkorb.".into(),
             n => crate::i18n::trs(format!(
                 "Zusammengeführt; {n} in beiden geänderte Elemente liegen doppelt. Die Kopie liegt im Papierkorb."

@@ -169,12 +169,15 @@ mod pen_sets;
 mod pointer;
 /// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
 pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
+#[path = "editor_changes.rs"]
+mod changes;
 #[path = "editor_presets.rs"]
 mod presets;
 #[path = "editor_quick_clip.rs"]
 mod quick_clip;
 #[path = "editor_read_only.rs"]
 mod read_only;
+pub use changes::{ChangeMarks, ChangeStep};
 #[path = "editor_ribbon.rs"]
 mod ribbon;
 #[path = "editor_task_picker.rs"]
@@ -396,6 +399,10 @@ pub enum EdAction {
     SplitView(kritzel_core::settings::SplitView),
     /// Setting "Nur der Stift zeichnet" (only the pen draws) from the ribbon.
     StylusOnly(bool),
+    /// The bar of the change view (`editor_changes.rs`).
+    Changes(changes::ChangeStep),
+    /// "Verlauf": the versions of this notebook from Git (the app opens `versions_ui.rs`).
+    GitHistory,
     /// Tools pinned in the Draw ribbon (`ribbonDrawTools`), changed by dragging between the bar and its menu.
     RibbonDrawTools(u16),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
@@ -875,6 +882,8 @@ pub struct Editor {
     /// The page bar's scrollbar is being dragged: distance of the pointer from the start of the thumb.
     strip_bar_grab: Option<f32>,
     pub one_note_layout: bool,
+    /// The notebook lies in a Git repository: "Verlauf" shows (set by the app, desktop).
+    pub git_tracked: bool,
     /// Full view (OneNote view): no header bar and ribbon, the pens float at the top edge (`editor_full_view.rs`).
     pub full_view: bool,
     /// Full view as last laid out: the page then starts flush at the top edge instead of 16 pt below it.
@@ -906,6 +915,8 @@ pub struct Editor {
     pen_dash: i64,
     /// Running presentation (page in full screen), see `editor_presentation.rs`.
     presentation: Option<presentation::Presentation>,
+    /// Change view (Git history, conflict copy): marks and bar, `editor_changes.rs`.
+    changes: Option<Box<changes::ChangeMarks>>,
     /// Preview of the output frames of the endless canvas (`editor_print_frames.rs`).
     frame_edit: Option<frame_edit::FrameEdit>,
     /// "Exportieren …" in the frame preview: the next export request goes straight to the dialog.
@@ -1448,6 +1459,8 @@ impl Editor {
             overlay_top: 0.0,
             pen_dash: 0,
             presentation: None,
+            git_tracked: false,
+            changes: None,
             frame_edit: None,
             export_confirmed: false,
             pen_hover: None,
@@ -2053,7 +2066,8 @@ impl Editor {
             || self.delete_page_prompt
             || self.presentation.as_ref().is_some_and(|p| p.asking)
             || self.pointer.menu.is_some();
-        let present = self.presentation.is_some();
+        // The change view shows the page without bars, like a presentation.
+        let present = self.presentation.is_some() || self.changes.is_some();
         let mut act = None;
         self.settle_held_tool();
         let full = ui.max_rect();
@@ -2460,6 +2474,7 @@ impl Editor {
         self.flip_hint(ui, canvas);
         self.add_page_hold(ui, canvas, th, icons);
         self.presentation_ui(ui, canvas, th, icons);
+        self.changes_ui(ui, canvas, th, icons);
     }
 
     /// IconButton 38 dp (top bar).
@@ -5803,6 +5818,7 @@ impl Editor {
         let mut shapes = self.paint_finished(ui, &painter, rect, view);
         self.push_live_shapes(&painter, view, &mut shapes);
         painter.extend(shapes);
+        self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);
         self.show_keep_ink(ui, rect);
         self.show_focus_timer(ui, rect, th);
@@ -5847,6 +5863,7 @@ impl Editor {
         self.inline_table_ui(ui, th, view);
         self.text_toolbar(ui, rect, th);
         self.text_history_observe(ui.ctx());
+        self.changes_tap();
         self.link_ui(ui, rect, th, view);
         self.alignment_ui(ui, th);
         self.diagram_ui(ui, th);

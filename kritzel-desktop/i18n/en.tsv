@@ -2894,3 +2894,34 @@ Zusammenführen	Merge
 Zusammengeführt. Die Kopie liegt im Papierkorb.	Merged. The copy is in the trash.
 Zusammengeführt; {} in beiden geänderte Elemente liegen doppelt. Die Kopie liegt im Papierkorb.	Merged; {} elements changed in both are there twice. The copy is in the trash.
 Das Original der Konfliktkopie fehlt.	The original of the conflict copy is missing.
+Verlauf	History
+Verlauf …	History …
+Frühere Fassungen aus Git mit den Änderungen auf den Seiten	Earlier versions from Git with the changes on the pages
+Ansehen	View
+Im Heft zeigen, was sich in dieser Fassung geändert hat	Show in the notebook what changed in this version
+Im Heft vergleichen …	Compare in the notebook …
+Ältere Fassung	Older version
+Neuere Fassung	Newer version
+{} übernommen	{} taken
+{} weggelassen	{} left out
+{} doppelt	{} twice
+{} neu	{} new
+{} geändert	{} changed
+{} entfernt	{} removed
+{} neue Seiten	{} new pages
+{} Seiten entfernt	{} pages removed
+Keine Änderungen auf den Seiten	No changes on the pages
+Fassung wird geladen …	Loading the version …
+Tippe auf Grünes, um es wegzulassen	Tap something green to leave it out
+Änderung {} / {}	Change {} / {}
+Nächste Änderung	Next change
+Zur nächsten Änderung (Leertaste)	To the next change (Space)
+Aktueller Stand	Current state
+Noch nicht in Git gespeichert	Not yet saved in Git
+Konflikt in „{}“	Conflict in “{}”
+{} Zeilen neu	{} lines new
+{} Zeilen entfernt	{} lines removed
+Übernommen. Die Kopie liegt im Papierkorb.	Taken over. The copy is in the trash.
+Vergleich nicht möglich: {}	Comparison not possible: {}
+Datei nicht lesbar: {}	File not readable: {}
+Schließen	Close

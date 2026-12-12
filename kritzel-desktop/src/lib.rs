@@ -68,6 +68,8 @@ mod onedrive_host;
 mod onedrive_ui;
 mod onenote_import;
 mod reading_views;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod versions_ui;
 // In the browser `std::fs` returns nothing: the list of custom templates stays empty there.
 mod page_templates_host;
 mod paper_picker;
@@ -379,6 +381,9 @@ struct App {
     /// Dialog "Frühere Fassungen".
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     git_history: Option<git_ui::GitHistory>,
+    /// Change view: versions from Git or a conflict copy on the pages (`versions_ui.rs`).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    versions: Option<versions_ui::VersionView>,
     /// Notebook folder and the Git repository it lies in (looked up once per folder).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     git_root_for: Option<(PathBuf, Option<PathBuf>)>,
@@ -720,6 +725,8 @@ impl App {
             git_clone: None,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             git_history: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            versions: None,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             git_root_for: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2200,7 +2207,25 @@ impl eframe::App for App {
         let navigation_modal = navigation_was_modal || self.navigation.modal_open();
         let exporting = self.exporting();
         let mut full_view_request = None;
-        if let Some(ed) = self.editor.as_mut() {
+        // "Verlauf" in the notebook: only for notebooks in the Git repository of the storage location.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let git_tracked = match (
+            self.git_root(),
+            self.editor.as_ref().and_then(|ed| ed.path.as_ref()),
+        ) {
+            (Some(root), Some(path)) => path.starts_with(&root),
+            _ => false,
+        };
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let git_tracked = false;
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let versions_open = self.versions.is_some();
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let versions_open = false;
+        if versions_open {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            self.versions_ui(ui, &th, &pen);
+        } else if let Some(ed) = self.editor.as_mut() {
             ed.smoothing = self.cfg.settings.smoothing_level();
             ed.stylus_only = self.cfg.settings.stylus_only;
             ed.finger_undo = self.cfg.settings.finger_undo;
@@ -2279,6 +2304,7 @@ impl eframe::App for App {
             ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
             ed.ribbon_draw_tools = self.cfg.settings.ribbon_draw_tools;
+            ed.git_tracked = git_tracked;
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -2342,6 +2368,7 @@ impl eframe::App for App {
             // Pen looks export from the sets menu: the file dialog starts after the editor section.
             let mut pen_looks_export: Option<String> = None;
             let mut open_note: Option<PathBuf> = None;
+            let mut open_history: Option<(PathBuf, KritzelFile)> = None;
             match preference_result {
                 Ok(changed) => preferences_changed = changed,
                 Err(error) => msg = Some(error),
@@ -2476,6 +2503,14 @@ impl eframe::App for App {
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
+                }
+                // Only the change view's own editor shows its bar (`versions_ui.rs`).
+                Some(EdAction::Changes(_)) => {}
+                Some(EdAction::GitHistory) => {
+                    if let Err(e) = ed.save_in_background() {
+                        msg = Some(e);
+                    }
+                    open_history = ed.path.clone().map(|path| (path, ed.file.clone()));
                 }
                 Some(EdAction::StylusOnly(on)) => {
                     self.cfg.settings.stylus_only = on;
@@ -3002,6 +3037,12 @@ impl eframe::App for App {
             if let Some(path) = open_note {
                 self.open(&path);
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            if let Some((path, file)) = open_history {
+                self.open_versions(&ctx, path, versions_ui::Target::Index(0), Some(file));
+            }
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            let _ = open_history;
         } else if self.note.is_some() {
             let page = ui.max_rect();
             self.note_ui(ui, &th);
@@ -3067,6 +3108,10 @@ impl eframe::App for App {
                 Some(Action::Solve(path)) => self.open_solve_dialog(path),
                 Some(Action::Correct(path)) => self.create_task_notebook(&path, true),
                 Some(Action::AppendQuick(note, target)) => self.append_quick_note(&note, &target),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Action::Conflict(library::ConflictChoice::Compare, path, id)) => {
+                    self.open_conflict_view(&path, &id)
+                }
                 Some(Action::Conflict(choice, path, id)) => {
                     self.resolve_conflict(choice, &path, &id)
                 }

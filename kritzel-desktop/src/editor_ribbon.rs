@@ -126,6 +126,8 @@ pub(super) enum Cmd {
     HideAll,
     TaskSolution,
     FocusTimer,
+    /// The notebook's versions from Git, with the changes on the pages (`versions_ui.rs`).
+    History,
 }
 
 // Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
@@ -332,6 +334,7 @@ impl Cmd {
             Self::HideAll => ("r_tape", "Alles zudecken", true, false),
             Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
             Self::FocusTimer => ("r_study", "Fokus-Timer", true, true),
+            Self::History => ("r_history", "Verlauf", true, false),
         };
         Info {
             icon,
@@ -446,6 +449,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::HideAll => "Zudecken",
         Cmd::TaskSolution => "Aufgabe",
         Cmd::FocusTimer => "Fokus",
+        Cmd::History => "Verlauf",
         Cmd::Lasso
         | Cmd::Text
         | Cmd::Shapes
@@ -620,6 +624,10 @@ impl Editor {
                     view.push(ViewMode);
                 }
                 view.extend([Fit, Comments]);
+                // Only for notebooks in a Git repository (desktop storage location with Git).
+                if self.git_tracked {
+                    view.push(History);
+                }
                 let mut groups = vec![paper, cmds(&pages)];
                 if a.has_page_navigation() {
                     groups.push(if self.navigation_pages {
@@ -882,6 +890,7 @@ impl Editor {
                 self.active_mut().media.overview = true;
                 Ok(None)
             }
+            Cmd::History => Ok(Some(EdAction::GitHistory)),
             Cmd::Sidebar => {
                 self.show_pages = !self.show_pages;
                 Ok(None)
@@ -4653,6 +4662,7 @@ mod tests {
             HideAll,
             TaskSolution,
             FocusTimer,
+            History,
         ] {
             let info = cmd.info();
             assert!(

@@ -530,7 +530,12 @@ Planned design on top of the existing `.kritzel` v1 format (no v2 format migrati
 - **Done 2026-12-13 (one-click part):** "Zusammenführen" in a conflict copy's menu keeps all additions from both
   (`kritzel_core::conflict::merge_copy`, 2-way: what both hold alike is the base). Elements changed differently on both
   sides stay twice (the copy's under a new ID), the copy goes to the trash. Works for Kritzel's own, OneDrive/Nextcloud
-  and Git conflict copies. Still open: the per-element view inside the notebook.
+  and Git conflict copies.
+- **Done 2026-12-13 (view inside the notebook, desktop):** "Im Heft vergleichen …" in a conflict copy's menu opens the
+  original with everything the copy adds marked on its pages (green new, amber "2" for elements both sides changed);
+  a tap leaves an element out (dashed red ×) or takes it again, "Übernehmen" writes the result into the original and
+  trashes the copy, "Original behalten" drops the copy. `versions_ui.rs`, `editor_changes.rs`. Still open: lasso to
+  leave out many at once, a 3-way view with the Git merge base for Git conflicts, the same view on the tablet.
 
 ## 2026-12-12: Tools from "Weitere Befehle" into the bar by drag and drop
 
@@ -569,7 +574,12 @@ cannot be merged cleanly stays as "ours" and "theirs" becomes a conflict copy th
 "Konflikt". "Klonen …" clones a repository beside the Kritzel folder (`Kritzel-Git/`) and links it as a subject. No
 credentials in Kritzel: Git's credential helper or SSH agent, never a prompt. History: "Frühere Fassungen …" in a
 card's menu lists the versions of that file (`git log --follow`); one comes as a copy beside it, marked like a
-conflict copy so the library offers to keep it in place of the current one. Still open: `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
+conflict copy so the library offers to keep it in place of the current one. **Change view (2026-12-13):** "Ansehen"
+in that dialog, or "Verlauf" in the notebook (Ribbon Page › view group, classic modes menu; only for notebooks in
+Git), opens the version on its pages with what changed against the version before it: new elements green, changed
+ones amber with their earlier stroke dashed, removed ones as red ghosts; nearby marks form one step, "Änderung 2 / 5"
+(or Space) jumps from step to step with a pulsing ring, ‹ › (or ←/→) go to the older/newer version, the state not yet
+in Git leads. Notes show a line comparison instead (`kritzel_core::changes`). Still open: `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
 
 Planned for Git (first plan):
 - **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per
