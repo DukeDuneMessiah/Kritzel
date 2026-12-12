@@ -525,28 +525,12 @@ impl Scene {
                         }
                 } else {
                     let b = self.cache[i].bounds?;
-                    let corners = [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)];
-                    let all_in = || corners.iter().all(|&(x, y)| geom::in_poly(x, y, poly));
-                    match options.lasso {
-                        LassoMode::Whole => all_in(),
-                        // Charts only when fully enclosed, as before, otherwise the center.
-                        LassoMode::Half if matches!(e, Element::Diagram(_)) => all_in(),
-                        LassoMode::Half => {
-                            let (x, y) = b.center();
-                            geom::in_poly(x, y, poly)
-                        }
-                        LassoMode::Partly => {
-                            let mut outline = corners.to_vec();
-                            outline.push(corners[0]);
-                            corners.iter().any(|&(x, y)| geom::in_poly(x, y, poly))
-                                || poly
-                                    .as_chunks::<2>()
-                                    .0
-                                    .iter()
-                                    .any(|q| b.contains(q[0], q[1]))
-                                || path_crosses(&outline, poly)
-                        }
-                    }
+                    // Charts only when fully enclosed, as before, otherwise the center.
+                    let mode = match options.lasso {
+                        LassoMode::Half if matches!(e, Element::Diagram(_)) => LassoMode::Whole,
+                        mode => mode,
+                    };
+                    frame_in_lasso(b, poly, mode)
                 };
                 if selected {
                     e.id()
@@ -555,6 +539,33 @@ impl Scene {
                 }
             })
             .collect()
+    }
+}
+
+/// Does the lasso `poly` take an object with this frame? Whole: all corners inside; half: the center; partly: any
+/// touch. Also for study tape (`study::Cover::in_lasso`).
+pub fn frame_in_lasso(b: Bounds, poly: &[f64], mode: LassoMode) -> bool {
+    if poly.len() < 6 || !poly.len().is_multiple_of(2) || poly.iter().any(|v| !v.is_finite()) {
+        return false;
+    }
+    let corners = [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)];
+    match mode {
+        LassoMode::Whole => corners.iter().all(|&(x, y)| geom::in_poly(x, y, poly)),
+        LassoMode::Half => {
+            let (x, y) = b.center();
+            geom::in_poly(x, y, poly)
+        }
+        LassoMode::Partly => {
+            let mut outline = corners.to_vec();
+            outline.push(corners[0]);
+            corners.iter().any(|&(x, y)| geom::in_poly(x, y, poly))
+                || poly
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|q| b.contains(q[0], q[1]))
+                || path_crosses(&outline, poly)
+        }
     }
 }
 

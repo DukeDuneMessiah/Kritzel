@@ -415,13 +415,51 @@ impl<'a> Background<'a> {
 
 /// Draw the background template. LINED and GRID like `drawTemplate` in `render.ts` (light on dark paper), DOTS with
 /// small light dots, all other templates from `kritzel_core::paper` (cached per format, per frame only the
-/// visible part).
+/// visible part). Zoomed out, lines and dots fade like the page's 100 % picture scaled down, and dots too small to
+/// see are left out (bug report 2026-12-11: 6 mm dots at 26 % showed as clusters).
 pub fn background(
     painter: &egui::Painter,
     bg: &Background,
     page: Rect,
     zoom: f32,
     endless: bool,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    to_page: &impl Fn(Pos2) -> (f32, f32),
+) {
+    background_with(painter, bg, page, zoom, endless, true, to_screen, to_page);
+}
+
+/// Like [`background`] for a template sample (paper picker): lines and dots stay visible at any size, so the
+/// template can be recognized on a small sheet.
+pub fn background_sample(
+    painter: &egui::Painter,
+    bg: &Background,
+    page: Rect,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    to_page: &impl Fn(Pos2) -> (f32, f32),
+) {
+    background_with(painter, bg, page, zoom, false, false, to_screen, to_page);
+}
+
+/// Stroke of a paper line `width` page points wide: at least 0.5 screen points, and zoomed out (with `fade`) lighter
+/// instead of relatively thicker (`ink_geometry::zoomed_out`).
+fn paper_line(width: f32, zoom: f32, color: Color32, fade: bool) -> Stroke {
+    if !fade {
+        return Stroke::new((width * zoom).max(0.5), color);
+    }
+    let (half, alpha) = kritzel_core::ink_geometry::zoomed_out(width * zoom / 2.0, zoom, 0.25, 0.0);
+    Stroke::new(half * 2.0, color.gamma_multiply(alpha))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn background_with(
+    painter: &egui::Painter,
+    bg: &Background,
+    page: Rect,
+    zoom: f32,
+    endless: bool,
+    fade: bool,
     to_screen: &impl Fn(f32, f32) -> Pos2,
     to_page: &impl Fn(Pos2) -> (f32, f32),
 ) {
@@ -434,17 +472,19 @@ pub fn background(
     }
     if !kritzel_core::paper::legacy(bg.tpl) {
         if !endless {
-            paper_style(painter, bg, visible, zoom, to_screen, to_page);
+            paper_style(painter, bg, visible, zoom, fade, to_screen, to_page);
         }
         return;
     }
-    let line = Stroke::new(
-        (0.6 * zoom).max(0.5),
+    let line = paper_line(
+        0.6,
+        zoom,
         if kritzel_core::endless::dark_paper(bg.paper) {
             Color32::from_white_alpha(44)
         } else {
             Color32::from_rgb(196, 208, 222)
         },
+        fade,
     );
     let (l, t) = to_page(page.min);
     let (r, b) = to_page(page.max);
@@ -474,7 +514,7 @@ pub fn background(
             if !endless {
                 painter.line_segment(
                     [to_screen(64.0, t), to_screen(64.0, b)],
-                    Stroke::new(line.width, Color32::from_rgb(230, 160, 160)),
+                    paper_line(0.6, zoom, Color32::from_rgb(230, 160, 160), fade),
                 );
             }
         }
@@ -495,18 +535,26 @@ pub fn background(
             let color =
                 paper_color(kritzel_core::paper::colors(bg.paper.unwrap_or(0xFF_FFFF)).line);
             let radius = kritzel_core::paper::dot_radius(f64::from(step)) as f32 * zoom;
-            cached_dots(painter, bg, zoom, to_screen(0.0, 0.0), visible, |dots| {
-                let mut y = (from(t, 0.0) + step).max(from(vt, 0.0));
-                let first_x = (from(l, 0.0) + step).max(from(vl, 0.0));
-                while y < b - 10.0 && y <= vb {
-                    let mut x = first_x;
-                    while x < r - 10.0 && x <= vr {
-                        dots.add(to_screen(x, y), radius, color);
-                        x += step;
+            cached_dots(
+                painter,
+                bg,
+                zoom,
+                fade,
+                to_screen(0.0, 0.0),
+                visible,
+                |dots| {
+                    let mut y = (from(t, 0.0) + step).max(from(vt, 0.0));
+                    let first_x = (from(l, 0.0) + step).max(from(vl, 0.0));
+                    while y < b - 10.0 && y <= vb {
+                        let mut x = first_x;
+                        while x < r - 10.0 && x <= vr {
+                            dots.add(to_screen(x, y), radius, color);
+                            x += step;
+                        }
+                        y += step;
                     }
-                    y += step;
-                }
-            });
+                },
+            );
         }
         _ => {}
     }
@@ -518,30 +566,59 @@ fn paper_color(c: u32) -> Color32 {
 
 /// Many small dots as one mesh with a soft edge of half a screen pixel (like GoodNotes). Small dots
 /// (radius under 2 screen pixels) are a square with a fringe (8 vertices), larger ones an octagon with a fringe (17
-/// vertices). At least 1.1 screen pixels radius so the dots do not flicker. If they are very dense on screen
-/// (thumbnails, far zoomed out), at most one per 6-point cell remains, otherwise they would turn into a gray area.
+/// vertices). At least 1.1 screen pixels radius so the dots do not flicker.
+///
+/// Zoomed out (`fade`, the zoom below 1) a dot at the minimum radius keeps the share of the page it covers at 100 %:
+/// it gets lighter with the square of the zoom, and is left out once it would be barely visible (6 mm dots below
+/// about a third). Before, dense dots were thinned to one per 6-point cell, which against the dot spacing formed a
+/// pattern of clusters (bug report 2026-12-11). Template samples (no `fade`) keep that thinning.
 struct DotBatch {
     mesh: egui::Mesh,
     ppp: f32,
+    fade: Option<f32>,
     thin: std::collections::HashSet<(i32, i32)>,
 }
 
+/// Dots fainter than this (fraction of their color) are left out when zoomed out.
+const FAINTEST_DOT: f32 = 0.1;
+
 impl DotBatch {
-    fn new(painter: &egui::Painter) -> Self {
+    fn new(painter: &egui::Painter, zoom: f32, fade: bool) -> Self {
         DotBatch {
             mesh: egui::Mesh::default(),
             ppp: painter.ctx().pixels_per_point().max(0.5),
+            fade: (fade && zoom > 0.0 && zoom < 1.0).then_some(zoom),
             thin: Default::default(),
         }
     }
 
+    /// Opacity of a dot of `radius` screen points when zoomed out, `None` if it is left out.
+    fn faded(&self, radius: f32) -> Option<f32> {
+        let min = 1.1 / self.ppp;
+        let Some(zoom) = self.fade.filter(|_| radius < min) else {
+            return Some(1.0);
+        };
+        // Radius drawn at 100 %, scaled to this zoom, as a share of the area drawn now.
+        let scaled = (radius / zoom).max(min) * zoom;
+        let alpha = (scaled / min).powi(2).min(1.0);
+        (alpha >= FAINTEST_DOT).then_some(alpha)
+    }
+
     fn add(&mut self, at: Pos2, radius: f32, color: Color32) {
-        if radius < 0.35 {
-            let cell = ((at.x / 6.0).floor() as i32, (at.y / 6.0).floor() as i32);
-            if !self.thin.insert(cell) {
-                return;
+        let color = if self.fade.is_some() {
+            match self.faded(radius) {
+                Some(alpha) => color.gamma_multiply(alpha),
+                None => return,
             }
-        }
+        } else {
+            if radius < 0.35 {
+                let cell = ((at.x / 6.0).floor() as i32, (at.y / 6.0).floor() as i32);
+                if !self.thin.insert(cell) {
+                    return;
+                }
+            }
+            color
+        };
         let feather = 0.5 / self.ppp;
         let r = radius.max(1.1 / self.ppp);
         let (inner, outer) = ((r - feather).max(0.0), r + feather);
@@ -606,7 +683,7 @@ const QUAD_DOT: [u32; 30] = [
 /// Key for finished dot meshes: everything that determines position and appearance (template, format, spacing, color,
 /// zoom, position of the page on screen, visible area, pixels per point). While writing the view stands still, so
 /// every frame reuses the finished mesh (measurement 2026-11-12: dot grid previously 1.8 ms per frame).
-type DotKey = (String, [u32; 12]);
+type DotKey = (String, [u32; 13]);
 
 thread_local! {
     static DOT_MESHES: std::cell::RefCell<Vec<(DotKey, std::sync::Arc<egui::Mesh>)>> =
@@ -618,6 +695,7 @@ fn cached_dots(
     painter: &egui::Painter,
     bg: &Background,
     zoom: f32,
+    fade: bool,
     origin: Pos2,
     visible: Rect,
     build: impl FnOnce(&mut DotBatch),
@@ -637,6 +715,7 @@ fn cached_dots(
             visible.max.y.to_bits(),
             bg.paper.unwrap_or(0xFF_FFFF),
             painter.ctx().pixels_per_point().to_bits(),
+            u32::from(fade),
         ],
     );
     let mesh = DOT_MESHES.with(|cache| {
@@ -647,7 +726,7 @@ fn cached_dots(
             cache.push(hit);
             return mesh;
         }
-        let mut dots = DotBatch::new(painter);
+        let mut dots = DotBatch::new(painter, zoom, fade);
         build(&mut dots);
         let mesh = dots.finish();
         if cache.len() >= 12 {
@@ -708,6 +787,7 @@ fn paper_style(
     bg: &Background,
     visible: Rect,
     zoom: f32,
+    fade: bool,
     to_screen: &impl Fn(f32, f32) -> Pos2,
     to_page: &impl Fn(Pos2) -> (f32, f32),
 ) {
@@ -722,7 +802,6 @@ fn paper_style(
     let (vr, vb) = to_page(visible.max);
     let view = [f64::from(vl), f64::from(vt), f64::from(vr), f64::from(vb)];
     let fine = paper::PT_PER_MM as f32 * zoom >= 4.0;
-    let px = |v: f64| (v as f32 * zoom).max(0.5);
     let at = |p: [f64; 2]| to_screen(p[0] as f32, p[1] as f32);
     let mut has_dots = false;
     for mark in paper::visible(&marks, view) {
@@ -738,7 +817,7 @@ fn paper_style(
                 if is_fine && !fine {
                     continue;
                 }
-                let stroke = Stroke::new(px(width), color(role));
+                let stroke = paper_line(width as f32, zoom, color(role), fade);
                 match dash {
                     Some(d) if d[0] as f32 * zoom >= 1.5 => {
                         painter.extend(Shape::dashed_line(
@@ -764,20 +843,28 @@ fn paper_style(
                 painter.rect_stroke(
                     rect,
                     CornerRadius::ZERO,
-                    Stroke::new(px(width), color(role)),
+                    paper_line(width as f32, zoom, color(role), fade),
                     egui::StrokeKind::Middle,
                 );
             }
         }
     }
     if has_dots {
-        cached_dots(painter, bg, zoom, to_screen(0.0, 0.0), visible, |dots| {
-            for mark in paper::visible(&marks, view) {
-                if let Mark::Dot { at: p, r, role } = *mark {
-                    dots.add(at(p), r as f32 * zoom, color(role));
+        cached_dots(
+            painter,
+            bg,
+            zoom,
+            fade,
+            to_screen(0.0, 0.0),
+            visible,
+            |dots| {
+                for mark in paper::visible(&marks, view) {
+                    if let Mark::Dot { at: p, r, role } = *mark {
+                        dots.add(at(p), r as f32 * zoom, color(role));
+                    }
                 }
-            }
-        });
+            },
+        );
     }
 }
 
@@ -1068,6 +1155,18 @@ fn dash_marks(points: Vec<Pos2>, kind: i64, width: f32, zoom: f32) -> Vec<Vec<Po
 /// export (`1 J 1 j`), so open lines do not end flat and acute polygon vertices do not spike.
 fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
     let radius = (stroke.width / 2.0).max(0.5);
+    // Zoomed out, thin outlines get lighter instead of thicker, like freehand strokes (`ink_geometry::zoomed_out`).
+    let stroke = if zoom < 1.0 {
+        let (half, alpha) = kritzel_core::ink_geometry::zoomed_out(
+            width * zoom / 2.0,
+            zoom,
+            0.35,
+            kritzel_core::ink_geometry::FEATHER,
+        );
+        Stroke::new(half * 2.0, stroke.color.gamma_multiply(alpha))
+    } else {
+        stroke
+    };
     dash_marks(points, kind, width, zoom)
         .into_iter()
         .filter(|v| !v.is_empty())
@@ -1076,7 +1175,7 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
             if length < 1e-3 {
                 Shape::circle_filled(v[0], radius, stroke.color)
             } else {
-                Shape::mesh(ink::polyline_mesh(&v, stroke.width, stroke.color))
+                Shape::mesh(ink::polyline_mesh(&v, stroke.width, stroke.color, zoom))
             }
         })
         .collect()

@@ -182,7 +182,7 @@ pub fn sheet(
     let o = sheet.min;
     let to_s = move |x: f32, y: f32| pos2(o.x + x * z, o.y + y * z);
     let to_p = move |q: egui::Pos2| ((q.x - o.x) / z, (q.y - o.y) / z);
-    render::background(&p, bg, sheet, z, false, &to_s, &to_p);
+    render::background_sample(&p, bg, sheet, z, &to_s, &to_p);
     let frame = if on {
         Stroke::new(2.5, th.acc)
     } else if response.hovered() {

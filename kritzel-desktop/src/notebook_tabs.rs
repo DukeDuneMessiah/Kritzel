@@ -366,15 +366,47 @@ impl App {
         }
     }
 
-    /// Tab menu: rename, color, move into a group (subfolder), new group.
+    /// Section picker of a narrow header (the sections do not fit as tabs): one choice row per ribbon section, like
+    /// the other app menus (docs/UI_STYLE.md).
+    fn ribbon_pick_items(&mut self, ui: &mut egui::Ui, th: &Theme) -> Option<HeadAction> {
+        let mut act = None;
+        ui.set_width(crate::editor::menu_width(
+            ui,
+            Ribbon::ALL.iter().map(|r| (r.label(), "")),
+        ));
+        for ribbon in Ribbon::ALL {
+            if crate::editor::menu_choice(
+                ui,
+                &mut self.icons,
+                th,
+                ribbon.label(),
+                self.ribbon == ribbon,
+            )
+            .clicked()
+            {
+                act = Some(HeadAction::Ribbon(ribbon));
+                ui.close();
+            }
+        }
+        act
+    }
+
+    /// Tab menu: rename, color, move into a group (subfolder), new group, pin, trash. App menu rows, the text field
+    /// and pill buttons of `widgets.rs`, swatches like the tool row (docs/UI_STYLE.md).
     fn tab_menu(
         &mut self,
         ui: &mut egui::Ui,
         th: &Theme,
         tab: &crate::library::TabEntry,
     ) -> Option<HeadAction> {
+        use crate::editor::{menu_caption, menu_choice, menu_row, menu_separator};
+        use crate::widgets;
         if tab.placeholder {
-            ui.label(crate::i18n::t("Das Heft wird beim Öffnen geladen."));
+            ui.label(
+                egui::RichText::new(crate::i18n::t("Das Heft wird beim Öffnen geladen."))
+                    .font(font(13.0, W::Medium))
+                    .color(th.muted),
+            );
             return None;
         }
         let folders = self.lib.all_folders();
@@ -390,57 +422,62 @@ impl App {
                 group: String::new(),
             };
         }
+        let icons = &mut self.icons;
         let mut act = None;
-        ui.set_width(268.0);
-        ui.label(
-            egui::RichText::new(crate::i18n::t("NAME"))
-                .color(th.muted)
-                .font(font(10.5, W::Semi)),
-        );
-        ui.horizontal(|ui| {
-            let field = ui.add(egui::TextEdit::singleline(&mut edit.name).desired_width(145.0));
+        ui.set_width(280.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        menu_caption(ui, th, "Name");
+        widgets::row(ui, |ui| {
+            ui.add_space(4.0);
+            let renamed = edit.name.trim() != tab.title && !edit.name.trim().is_empty();
+            let field = widgets::text_field(ui, th, &mut edit.name, "Name", 160.0);
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button(crate::i18n::t("Übernehmen")).clicked() || enter)
-                && edit.name.trim() != tab.title
+            if (widgets::button(
+                ui,
+                th,
+                icons,
+                widgets::Kind::Secondary,
+                None,
+                "Übernehmen",
+                renamed,
+            )
+            .clicked()
+                || enter)
+                && renamed
             {
                 act = Some(HeadAction::Rename(tab.path.clone(), edit.name.clone()));
             }
         });
-        ui.label(
-            egui::RichText::new(crate::i18n::t("FARBE"))
-                .color(th.muted)
-                .font(font(10.5, W::Semi)),
-        );
+        ui.add_space(4.0);
+        menu_caption(ui, th, "Farbe");
         ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(240.0);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            ui.add_space(4.0);
             for value in TAB_COLORS {
-                let (r, response) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
-                ui.painter().circle_filled(r.center(), 9.0, rgb(value));
+                let (r, response) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::click());
+                let p = ui.painter();
+                p.circle_filled(r.center(), 11.0, rgb(value));
+                p.circle_stroke(r.center(), 11.0, Stroke::new(0.5, th.line2));
                 if tab.color == Some(value) {
-                    ui.painter()
-                        .circle_stroke(r.center(), 11.0, Stroke::new(2.0, th.acc));
+                    p.circle_stroke(r.center(), 13.5, Stroke::new(2.5, th.acc));
+                } else if response.hovered() {
+                    p.circle_stroke(r.center(), 13.0, Stroke::new(1.5, th.line2));
                 }
                 if response.clicked() {
                     act = Some(HeadAction::Color(tab.path.clone(), Some(value)));
                 }
             }
         });
-        if tab.color.is_some() && ui.button(crate::i18n::t("Automatische Farbe")).clicked() {
+        if menu_choice(ui, icons, th, "Automatische Farbe", tab.color.is_none()).clicked()
+            && tab.color.is_some()
+        {
             act = Some(HeadAction::Color(tab.path.clone(), None));
         }
-        ui.separator();
-        ui.label(
-            egui::RichText::new(crate::i18n::t("IN GRUPPE VERSCHIEBEN"))
-                .color(th.muted)
-                .font(font(10.5, W::Semi)),
-        );
+        menu_separator(ui, th);
+        menu_caption(ui, th, "In Gruppe verschieben");
         let current = self.tab_group.clone();
-        if ui
-            .add_enabled(
-                !current.is_empty(),
-                egui::Button::new(crate::i18n::t("Oberste Ebene")),
-            )
-            .clicked()
+        if menu_choice(ui, icons, th, "Oberste Ebene", current.is_empty()).clicked()
+            && !current.is_empty()
         {
             act = Some(HeadAction::Move(tab.path.clone(), String::new()));
         }
@@ -448,34 +485,31 @@ impl App {
             .max_height(180.0)
             .show(ui, |ui| {
                 for folder in &folders {
-                    if ui
-                        .add_enabled(
-                            *folder != current,
-                            egui::Button::new(crate::i18n::trs(format!("▸ {folder}"))),
-                        )
-                        .clicked()
+                    if menu_choice(ui, icons, th, folder, *folder == current).clicked()
+                        && *folder != current
                     {
                         act = Some(HeadAction::Move(tab.path.clone(), folder.clone()));
                     }
                 }
             });
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut edit.group)
-                    .hint_text(crate::i18n::t("Neue Gruppe"))
-                    .desired_width(150.0),
-            );
+        widgets::row(ui, |ui| {
+            ui.add_space(4.0);
+            let field = widgets::text_field(ui, th, &mut edit.group, "Neue Gruppe", 160.0);
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let name = kritzel_core::library::normalize_folder(&edit.group);
-            if ui
-                .add_enabled(
-                    !name.is_empty(),
-                    egui::Button::new(crate::i18n::t("Anlegen")),
-                )
-                .on_hover_text(crate::i18n::t(
-                    "Legt einen Unterordner an und verschiebt das Heft hinein",
-                ))
-                .clicked()
+            if widgets::button(
+                ui,
+                th,
+                icons,
+                widgets::Kind::Secondary,
+                Some("m_add"),
+                "Anlegen",
+                !name.is_empty(),
+            )
+            .on_hover_text(crate::i18n::t(
+                "Legt einen Unterordner an und verschiebt das Heft hinein",
+            ))
+            .clicked()
                 || enter && !name.is_empty()
             {
                 let folder = if current.is_empty() {
@@ -486,36 +520,17 @@ impl App {
                 act = Some(HeadAction::Move(tab.path.clone(), folder));
             }
         });
-        ui.separator();
+        menu_separator(ui, th);
         let pinned = self.cfg.settings.pinned_tabs.iter().any(|p| p == &tab.id);
-        let pin_h = if cfg!(target_os = "android") {
-            48.0
+        let (pin_icon, pin_label) = if pinned {
+            ("mi_LockOpen", "Tab lösen")
         } else {
-            32.0
+            ("mi_Lock", "Tab anheften")
         };
-        if ui
-            .add_sized(
-                vec2(ui.available_width(), pin_h),
-                egui::Button::new(crate::i18n::t(if pinned {
-                    "Tab lösen"
-                } else {
-                    "Tab anheften"
-                })),
-            )
-            .clicked()
-        {
+        if menu_row(ui, icons, th, pin_icon, pin_label, "", true).clicked() {
             act = Some(HeadAction::TogglePin(tab.id.clone()));
         }
-        ui.add_space(4.0);
-        if ui
-            .add_sized(
-                vec2(ui.available_width(), 48.0),
-                egui::Button::new(
-                    egui::RichText::new(crate::i18n::t("In den Papierkorb")).color(th.err),
-                ),
-            )
-            .clicked()
-        {
+        if menu_row(ui, icons, th, "r_del", "In den Papierkorb", "", true).clicked() {
             act = Some(HeadAction::Trash(tab.path.clone(), tab.id.clone()));
         }
         if act.is_some() {
@@ -744,9 +759,15 @@ impl App {
             12.0 + 18.0 + 8.0 + name_w + 6.0 + 14.0 + 10.0
         };
         let fach = Rect::from_min_size(bar.min, vec2(fach_w, bar.height()));
-        let resp = ui
-            .interact(fach, ui.scope_id().with("head_fach"), egui::Sense::click())
-            .on_hover_text(crate::i18n::t("Fach wechseln, Bibliothek, neues Heft"));
+        let resp = ui.interact(fach, ui.scope_id().with("head_fach"), egui::Sense::click());
+        let label = crate::i18n::t("Fach wechseln, Bibliothek, neues Heft");
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        // A pen hover at the tablet's subject button could place the tooltip over the eraser.
+        let resp = if cfg!(target_os = "android") {
+            resp
+        } else {
+            resp.on_hover_text(label)
+        };
         if resp.hovered() {
             ui.painter()
                 .rect_filled(fach, CornerRadius::ZERO, th.hover());
@@ -825,20 +846,13 @@ impl App {
                     "r_chev",
                     th.ink,
                 );
-                egui::Popup::menu(&resp).app_menu().show(|ui| {
-                    for ribbon in Ribbon::ALL {
-                        if ui
-                            .selectable_label(
-                                self.ribbon == ribbon,
-                                crate::i18n::tx(ribbon.label()),
-                            )
-                            .clicked()
-                        {
-                            act = Some(HeadAction::Ribbon(ribbon));
-                            ui.close();
-                        }
-                    }
-                });
+                if let Some(inner) = egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.ribbon_pick_items(ui, th))
+                    && let Some(pick) = inner.inner
+                {
+                    act = Some(pick);
+                }
                 right = r.left() - 4.0;
             } else {
                 for ribbon in Ribbon::ALL.iter().rev() {
@@ -1349,6 +1363,88 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tab menu (right-click on a tab or "Heft verwalten") and the section picker of a narrow header, drawn
+    /// windowlessly in the app menu style: `cargo test -p kritzel-desktop --lib tab_menu_snapshot -- --ignored`,
+    /// image `kopf-tab-menue.png` in `qa_render::dir()`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn tab_menu_snapshot() {
+        use crate::qa_render;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-tab-menu")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("_data");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut paths = Vec::new();
+        for (n, folder) in ["Mathe/Analysis", "Physik", "Mathe/Algebra"]
+            .iter()
+            .enumerate()
+        {
+            let file = kritzel_core::notebook_new::create(
+                &kritzel_core::notebook_new::NewNotebook {
+                    title: &format!("Blatt {}", n + 1),
+                    folder,
+                    ..Default::default()
+                },
+                &format!("nb{n}"),
+                n as i64,
+            )
+            .unwrap();
+            let path = data.join(format!("nb{n}.kritzel"));
+            crate::host::save_notebook(&file, &path).unwrap();
+            paths.push(path);
+        }
+        let cfg = crate::Config {
+            root: Some(root.clone()),
+            ..Default::default()
+        };
+        let mut app = App::build(cfg, crate::pen::PenInput::empty(), None);
+        app.lib.set_location(Some(data), None);
+        app.lib.scan();
+        let entry = crate::library::TabEntry {
+            path: paths[0].clone(),
+            id: "nb0".into(),
+            title: "Blatt 1".into(),
+            color: None,
+            placeholder: false,
+        };
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let (w, h) = (768.0, 704.0);
+        let mut output = None;
+        for frame in 0..5 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                ui.painter()
+                    .rect_filled(ui.max_rect(), CornerRadius::ZERO, th.bg);
+                egui::Area::new(egui::Id::unique("qa_tab_menu"))
+                    .fixed_pos(pos2(12.0, 12.0))
+                    .show(ui.ctx(), |ui| {
+                        crate::theme::menu_style(ui.style_mut());
+                        egui::Frame::menu(ui.style()).show(ui, |ui| {
+                            let _ = app.tab_menu(ui, &th, &entry);
+                        });
+                    });
+                egui::Area::new(egui::Id::unique("qa_ribbon_pick"))
+                    .fixed_pos(pos2(420.0, 12.0))
+                    .show(ui.ctx(), |ui| {
+                        crate::theme::menu_style(ui.style_mut());
+                        egui::Frame::menu(ui.style()).show(ui, |ui| {
+                            let _ = app.ribbon_pick_items(ui, &th);
+                        });
+                    });
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "kopf-tab-menue");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn same_document_id_and_filename_in_two_locations_do_not_share_views() {

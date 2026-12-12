@@ -164,6 +164,8 @@ pub struct Summary {
     pub parts: usize,
     /// Sine shapes whose number of periods can be changed (`shapes::sine_periods`).
     pub sines: usize,
+    /// Study tape in the selection (user wish 2026-12-12), also counted in `count`.
+    pub tapes: usize,
 }
 
 impl Summary {
@@ -213,6 +215,13 @@ impl Summary {
             }
         }
         s
+    }
+
+    /// The same selection with `tapes` study tapes (they live beside the elements, `study::StudyData`).
+    pub fn with_tapes(mut self, tapes: usize) -> Summary {
+        self.count += tapes;
+        self.tapes += tapes;
+        self
     }
 
     fn all(&self, n: usize) -> bool {
@@ -280,8 +289,8 @@ fn objects(s: Summary) -> Layout {
     if unlocked && s.all(s.strokes + s.shapes) {
         ink.push(Entry::on(Item::InkWidth));
     }
-    // Color applies to ink and text boxes (core `selection::Command::Recolor`).
-    if unlocked && s.all(s.strokes + s.shapes + s.texts) {
+    // Color applies to ink, text boxes and tape (core `selection::Command::Recolor`, `cover_tools::selection_edit`).
+    if unlocked && s.all(s.strokes + s.shapes + s.texts + s.tapes) {
         ink.push(Entry::on(Item::Color));
     }
     // A whole component (circuit symbol) can be filled although its leads and bars are lines: the command only
@@ -347,6 +356,8 @@ fn objects(s: Summary) -> Layout {
     let any = s.count > 0;
     let common = [Item::Duplicate, Item::Copy, Item::Cut, Item::Delete]
         .map(|item| Entry { item, enabled: any });
+    // Locking, order, covering, blocks and comments are for page elements, not for tape alone.
+    let elements = s.count > s.tapes;
     let mut more = vec![Entry::on(MoreItem::Paste)];
     // For images "Sperren" (lock) is already in the bar (`Item::LockObject`), only "Entsperren" (unlock) stays in the
     // menu.
@@ -357,17 +368,17 @@ fn objects(s: Summary) -> Layout {
             } else {
                 MoreItem::Lock
             },
-            enabled: any,
+            enabled: elements,
         });
     }
     more.extend([
         Entry {
             item: MoreItem::ToFront,
-            enabled: any,
+            enabled: elements,
         },
         Entry {
             item: MoreItem::ToBack,
-            enabled: any,
+            enabled: elements,
         },
     ]);
     // More from the legacy Android bar.
@@ -387,15 +398,15 @@ fn objects(s: Summary) -> Layout {
     }
     more.push(Entry {
         item: MoreItem::Cover,
-        enabled: any,
+        enabled: elements,
     });
     more.push(Entry {
         item: MoreItem::SaveBlock,
-        enabled: unlocked,
+        enabled: unlocked && elements,
     });
     more.push(Entry {
         item: MoreItem::Comment,
-        enabled: any && s.other < s.count,
+        enabled: elements && s.other + s.tapes < s.count,
     });
     Layout {
         count: Some(s.count),
@@ -457,6 +468,35 @@ mod tests {
         l.specific.iter().flatten().map(|e| e.item).collect()
     }
     const COMMON: [Item; 4] = [Item::Duplicate, Item::Copy, Item::Cut, Item::Delete];
+
+    /// User wish 2026-12-12: tape in a lasso selection takes the color with the ink and has the common buttons;
+    /// commands for page elements are greyed out for tape alone.
+    #[test]
+    fn tape_takes_the_color_and_the_common_buttons() {
+        let ids: Vec<String> = ["s1"].iter().map(|s| s.to_string()).collect();
+        let mixed = layout(Subject::Objects(
+            Summary::of(&els(PAGE), &ids).with_tapes(1),
+        ));
+        assert_eq!(mixed.count, Some(2));
+        assert_eq!(specific(&mixed), [Item::Color], "no width for tape");
+        let only = layout(Subject::Objects(Summary::default().with_tapes(2)));
+        assert_eq!(only.count, Some(2));
+        assert_eq!(specific(&only), [Item::Color]);
+        assert!(only.common.iter().all(|e| e.enabled));
+        let enabled = |item: MoreItem| only.more.iter().find(|e| e.item == item).map(|e| e.enabled);
+        assert_eq!(enabled(MoreItem::Paste), Some(true));
+        assert_eq!(enabled(MoreItem::Size), Some(true));
+        for item in [
+            MoreItem::Lock,
+            MoreItem::ToFront,
+            MoreItem::ToBack,
+            MoreItem::Cover,
+            MoreItem::SaveBlock,
+            MoreItem::Comment,
+        ] {
+            assert_eq!(enabled(item), Some(false), "{item:?}");
+        }
+    }
 
     #[test]
     fn every_selection_ends_with_the_same_common_part() {

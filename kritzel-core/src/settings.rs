@@ -220,6 +220,9 @@ pub struct Settings {
     pub select_images: bool,
     #[serde(rename = "selectOther")]
     pub select_other: bool,
+    /// The lasso also takes study tape (user wish 2026-12-12, like the eraser's "Abdeckband").
+    #[serde(rename = "selectTape")]
+    pub select_tape: bool,
     /// Defaults for new text boxes (tool row of the text tool): size in points, color (ARGB), bold, italic,
     /// alignment ("left", "center", "right"). The font is `textFont`.
     #[serde(rename = "textSize")]
@@ -408,6 +411,7 @@ pub struct Settings {
     pub last_dash: i64,
     #[serde(rename = "lastCoverColor")]
     pub last_cover_color: i32,
+    /// Look of the tape: 0 washi, 1 plain, 2 marker tape, 3 dotted (2026-12-12). Older apps draw 3 like a marker tape.
     #[serde(rename = "coverStyle")]
     pub cover_style: i32,
     #[serde(rename = "lastEraserPixel")]
@@ -497,12 +501,16 @@ pub struct Settings {
     /// Extra field of the shared UI. See [`crate::palette`].
     #[serde(rename = "textPalette", skip_serializing_if = "Option::is_none")]
     pub text_palette_index: Option<i32>,
+    /// Palette of the cover tape (user wish 2026-12-11), numbered like `palette_index`. `None` = the pens' palette.
+    /// Extra field of the shared UI. See [`crate::palette`].
+    #[serde(rename = "tapePalette", skip_serializing_if = "Option::is_none")]
+    pub tape_palette_index: Option<i32>,
     /// Palette of the folder colors (user wish 2026-12-10), numbered like `palette_index`. `None` = the built-in
     /// folder colors. Only the display changes, the stored folder colors stay. See [`crate::folders::base_rgb`].
     #[serde(rename = "folderPalette", skip_serializing_if = "Option::is_none")]
     pub folder_palette_index: Option<i32>,
-    /// "Verschiedene Paletten": marker, text boxes and folders use their own palettes. Off: marker and text boxes use
-    /// the pens' palette and folders the built-in colors; the choices stay stored for the next time. `None` (never
+    /// "Verschiedene Paletten": marker, text boxes, tape and folders use their own palettes. Off: marker, text boxes
+    /// and tape use the pens' palette and folders the built-in colors; the choices stay stored for the next time. `None` (never
     /// switched) = on if the marker already has its own palette. See [`Settings::separate_palettes`].
     #[serde(rename = "separatePalettes", skip_serializing_if = "Option::is_none")]
     pub separate_palettes_on: Option<bool>,
@@ -582,6 +590,7 @@ impl Default for Settings {
             select_text: true,
             select_images: true,
             select_other: true,
+            select_tape: true,
             text_size: 16.0,
             text_color: 0xFF1A_1A1A_u32 as i32 as i64,
             text_bold: false,
@@ -688,6 +697,7 @@ impl Default for Settings {
             extra_colors: vec![],
             marker_palette_index: None,
             text_palette_index: None,
+            tape_palette_index: None,
             folder_palette_index: None,
             separate_palettes_on: None,
             custom_palettes: vec![],

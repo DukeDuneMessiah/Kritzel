@@ -1,5 +1,7 @@
 //! Windowless visual check for tests: draw egui output on the GPU into a texture and store it as PNG.
 //! No window, no screen capture. Used only in explicitly started `#[ignore]` tests.
+//! The GPU renderer is shared by the whole test process, and every egui context numbers its textures from zero: run
+//! several snapshot tests with `--test-threads=1`, otherwise their fonts and icons overwrite each other.
 use eframe::egui::{self, Pos2, Rect, vec2};
 use eframe::{egui_wgpu, wgpu};
 use std::path::{Path, PathBuf};

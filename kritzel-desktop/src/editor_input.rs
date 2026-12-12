@@ -57,7 +57,7 @@ impl Editor {
         ui: &Ui,
         pen: &PenFrame,
         cx: &CanvasFrame,
-        pinching: bool,
+        ignore_touch: bool,
     ) -> Option<Instant> {
         // PenInput distinguishes lift-off and cancel. PointerGone alone is
         // not a cancel: egui-winit also sends it after a normal touch end.
@@ -74,7 +74,10 @@ impl Editor {
                     continue;
                 }
             }
-            if (pinching && s.src == Source::Touch)
+            if (ignore_touch && s.src == Source::Touch)
+                || (self.live.is_some()
+                    && self.live_src == Some(Source::Stift)
+                    && s.src != Source::Stift)
                 || self
                     .drag_sel
                     .as_ref()
@@ -85,8 +88,12 @@ impl Editor {
             if cx.endless {
                 cx.view = self.view(cx.rect);
             }
+            if s.phase == Phase::Down {
+                self.press_page = None;
+            }
             // Continuous view: pen or mouse pressed on another page make it current and act there at once (user
             // report 2026-11-23: the pen could not write on another page, a marker there could not be dragged).
+            // Eraser and lasso go to the page whose ink lies there, also when it runs over onto another page.
             if s.phase == Phase::Down
                 && self.multi_view()
                 && self.tool != Tool::Hand
@@ -94,9 +101,24 @@ impl Editor {
                 && self.comment.is_none()
                 && self.may_start_at(s.pos, &cx)
             {
-                let i = self.page_at_screen(cx.rect, s.pos);
+                let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
+                let i = self.page_for_press(cx.rect, cx.view, s.pos, eraser);
+                self.press_page = Some(i);
                 if i != self.page {
                     self.go_aligned(i, super::scroll::Align::Keep);
+                    cx.view = self.view(cx.rect);
+                    let page = self.page_ref();
+                    (cx.page_w, cx.page_h) = (page.w as f32, page.h as f32);
+                }
+            }
+            // An eraser swept from empty paper onto ink that runs over from another page moves to that page (once,
+            // before it has erased anything; `editor_overflow`).
+            if s.phase == Phase::Move && self.erasing && !self.erase_reach.is_empty() {
+                let (x, y) = cx.view.to_page(s.pos);
+                if let Some(j) = self.eraser_reach_page(x as f64, y as f64) {
+                    self.go_aligned(j, super::scroll::Align::Keep);
+                    self.erase_reach.clear();
+                    self.erasing = true;
                     cx.view = self.view(cx.rect);
                     let page = self.page_ref();
                     (cx.page_w, cx.page_h) = (page.w as f32, page.h as f32);
@@ -160,6 +182,7 @@ impl Editor {
             && !self.card_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
+            && !self.study.tape_bar.is_some_and(|bar| bar.contains(pos))
             && !self.add_hold_rect.is_some_and(|bar| bar.contains(pos))
             && !self.pdf_comment_pill.is_some_and(|pill| pill.contains(pos))
             && !self.nav_blocks(rect, pos)
@@ -189,6 +212,15 @@ impl Editor {
     ) -> bool {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
         let zoom = cx.view.zoom;
+        // Several pages on screen: the page this press acts on (decided in the input loop, `page_for_press`).
+        let press_page = if self.multi_view() {
+            self.press_page
+                .take()
+                .unwrap_or_else(|| self.page_at_screen(cx.rect, s.pos))
+        } else {
+            self.page
+        };
+        let here = press_page == self.page;
         // A tap stops a running fling.
         self.fling = None;
         self.fling_tracker.clear();
@@ -297,7 +329,7 @@ impl Editor {
             && !self.drawing()
             && !self.study.covering
             && self.text_edit.is_none()
-            && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
+            && here
             && !ui.input(|input| input.multi_touch().is_some())
             && self.start_shape_grip(s.src, x, y, zoom)
         {
@@ -326,11 +358,12 @@ impl Editor {
                 if !study_navigation
                     && !self.study.covering
                     && self.text_edit.is_none()
-                    && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
+                    && here
                     && !ui.input(|input| input.multi_touch().is_some())
                     && self.link_at(ui.painter(), x as f64, y as f64).is_some()
                 {
                     self.pan_from = Some(s.pos);
+                    self.pan_touch = s.src == Source::Touch;
                     self.hand_tap = Some(TextTap::new(s.pos));
                     self.fling_tracker.push(
                         super::scroll::sample_time_ms(ui, s),
@@ -342,7 +375,7 @@ impl Editor {
                 if !study_navigation
                     && !self.study.covering
                     && self.text_edit.is_none()
-                    && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
+                    && here
                     && !ui.input(|input| input.multi_touch().is_some())
                     && self.start_object_touch(s.src, s.pos, x, y, zoom, cx.tip_time)
                 {
@@ -362,9 +395,14 @@ impl Editor {
                     self.begin_press_hold(ui, Source::Touch, s.pos, x, y);
                 }
                 self.pan_from = Some(s.pos);
+                self.pan_touch = s.src == Source::Touch;
                 if study_navigation {
                     self.study.nav_tap = Some(TextTap::new(s.pos));
-                } else if self.show_comments || self.tool == Tool::Hand || !self.sel.is_empty() {
+                } else if self.show_comments
+                    || self.tool == Tool::Hand
+                    || !self.sel.is_empty()
+                    || self.study.selected.is_some()
+                {
                     self.hand_tap = Some(TextTap::new(s.pos));
                 }
                 self.fling_tracker.push(
@@ -383,12 +421,9 @@ impl Editor {
         }
         // Continuous: pressing on another page (without hovering over it first) makes it current first and
         // does not draw yet (like the web app). The hand only pans.
-        if self.multi_view() && self.tool != Tool::Hand {
-            let i = self.page_at_screen(cx.rect, s.pos);
-            if i != self.page {
-                self.go_aligned(i, super::scroll::Align::Keep);
-                return false;
-            }
+        if self.multi_view() && self.tool != Tool::Hand && !here {
+            self.go_aligned(press_page, super::scroll::Align::Keep);
+            return false;
         }
         let to_screen = move |x, y| cx.view.to_screen(x, y);
         if self.text_input_contains(s.pos, &to_screen) {
@@ -401,7 +436,7 @@ impl Editor {
         if !eraser
             && (s.src == Source::Stift || self.tool == Tool::Lasso)
             && !self.drawing()
-            && (!self.multi_view() || self.page_at_screen(cx.rect, s.pos) == self.page)
+            && here
             && self.start_selection_drag(s.src, x, y, zoom)
         {
             return false;
@@ -426,6 +461,7 @@ impl Editor {
         if eraser {
             self.finish_text();
             self.erasing = true;
+            self.begin_overflow_reach(cx.rect, cx.view);
             self.erase_at_timed(
                 x,
                 y,
@@ -447,6 +483,7 @@ impl Editor {
             self.lasso_touch = s.src == Source::Touch;
         } else if self.tool == Tool::Hand {
             self.pan_from = Some(s.pos);
+            self.pan_touch = s.src == Source::Touch;
             if s.src == Source::Touch {
                 self.fling_tracker.push(
                     super::scroll::sample_time_ms(ui, s),
@@ -467,6 +504,7 @@ impl Editor {
         self.cancel_shape_hold();
         self.live = Some(vec![round2(x as f64), round2(y as f64), s.pressure as f64]);
         self.live_src = Some(s.src);
+        self.finger_stroke_at = (s.src == Source::Touch).then(|| ui.input(|i| i.time));
         self.wet_mesh.clear();
         self.wet_layer.reset();
         self.marker_layer.reset();
@@ -681,10 +719,8 @@ impl Editor {
         {
             self.link_tap = Some((x, y));
         }
-        if let Some(copied) = self.finish_pdf_text(x, y) {
-            if let Some(text) = copied {
-                ui.ctx().copy_text(text);
-            }
+        // Selecting PDF text copies nothing by itself: "Kopieren" above the selection or Ctrl+C does.
+        if self.finish_pdf_text(x, y).is_some() {
             return false;
         }
         if let Some(table) = self.inline_table.as_mut()
@@ -782,7 +818,12 @@ impl Editor {
         }
         self.finish_shape(x as f64, y as f64);
         if let Some(tap) = self.hand_tap.take() {
-            if tap.released(s.pos) && cx.rect.contains(s.pos) {
+            let tapped = tap.released(s.pos) && cx.rect.contains(s.pos);
+            if tapped && self.study.covering {
+                // Tape tool: a finger tap beside the tapes lets go of the chosen one, like the pen's tap does (user
+                // wish 2026-12-12); a tap on a tape already went to `start_cover`.
+                self.study.selected = None;
+            } else if tapped {
                 if matches!(s.src, Source::Touch | Source::Stift) {
                     self.sel.clear();
                     self.sel_bar = None;
@@ -806,6 +847,7 @@ impl Editor {
         }
         self.fling_tracker.clear();
         self.erasing = false;
+        self.erase_reach.clear();
         if self.pan_from.is_some() && !self.scroll_mode() {
             self.finish_flip();
         }
@@ -839,21 +881,19 @@ impl Editor {
         let lasso = self.lasso_mode;
         // A finger does not select handwriting by tapping (user request, 2026-11-09), only the pen does.
         let finger = std::mem::take(&mut self.lasso_touch);
-        self.sel = if r - l < tol && b - t < tol {
+        let tapped = r - l < tol && b - t < tol;
+        let tap_options = kritzel_core::selection::SelectionOptions {
+            comments_visible,
+            stroke_tolerance: tol,
+            shape_tolerance: tol + 2.0,
+            text_tolerance: tol,
+            lasso,
+            min_target: (if finger { 40.0 } else { 24.0 }) / zoom as f64,
+        };
+        self.sel = if tapped {
             let hit = self
                 .query_scene()
-                .tap(
-                    poly[0],
-                    poly[1],
-                    kritzel_core::selection::SelectionOptions {
-                        comments_visible,
-                        stroke_tolerance: tol,
-                        shape_tolerance: tol + 2.0,
-                        text_tolerance: tol,
-                        lasso,
-                        min_target: (if finger { 40.0 } else { 24.0 }) / zoom as f64,
-                    },
-                )
+                .tap(poly[0], poly[1], tap_options)
                 .map(str::to_owned);
             hit.filter(|id| {
                 !finger
@@ -881,6 +921,25 @@ impl Editor {
         // What the lasso selects (tool row): kinds switched off are left out.
         let ids = std::mem::take(&mut self.sel);
         self.sel = self.select_filter.keep(self.elements(), ids);
+        // Study tape too (filter "Abdeckband", user wish 2026-12-12); a tap takes a tape only where it hits no ink.
+        if self.select_tape && (!tapped || self.sel.is_empty()) {
+            let tapes = self.covers_in_lasso(poly, tapped.then_some(tol));
+            self.sel.extend(tapes);
+        }
+        // Nothing of its own page: ink that runs over from another page (`editor_overflow`). A finger tap selects no
+        // handwriting, so it does not look there.
+        if self.sel.is_empty()
+            && self.multi_view()
+            && !(tapped && finger)
+            && self.lasso_overflow(poly, tapped.then_some(tap_options))
+        {
+            return;
+        }
+        // Its own ink and ink running over from other pages: that ink joins this page and the selection.
+        if !self.sel.is_empty() && !tapped && self.multi_view() {
+            let taken = self.lasso_take_over(poly);
+            self.sel.extend(taken);
+        }
         self.grow_selection();
         self.pinch_selection.clone_from(&self.sel);
     }
@@ -894,7 +953,11 @@ impl Editor {
         if let Some(point) = self.smoother.finish() {
             l.extend_from_slice(&point);
         }
-        let _ = kritzel_core::stroke_tools::post_smooth(&mut l, self.smoothing);
+        let dash = crate::ink::dash_kind((!self.hl()).then_some(self.pen_dash));
+        // Arc length sets the pattern phase. Moving the path only on lift-off shifts previously drawn gaps and dots.
+        if dash == 0 {
+            let _ = kritzel_core::stroke_tools::post_smooth(&mut l, self.smoothing);
+        }
         if l.len() == 3 {
             l.extend_from_within(0..3);
         }
@@ -932,7 +995,7 @@ impl Editor {
             c: self.color() as i32 as i64,
             w: self.width(),
             p: l,
-            d: (self.pen_dash != 0 && !self.hl()).then_some(self.pen_dash),
+            d: (dash != 0).then_some(self.pen_dash),
             extra: Default::default(),
         });
         if let Element::Stroke(stroke) = &mut el

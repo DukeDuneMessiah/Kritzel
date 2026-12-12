@@ -233,6 +233,7 @@ impl Editor {
         let clipboard = kritzel_core::clipboard::Clipboard {
             elements: vec![element],
             images: Default::default(),
+            covers: vec![],
         };
         let tool = self.tool;
         self.paste_clipboard(&clipboard, Some((36.0 + width / 2.0, 30.0 + size * 0.6)))?;

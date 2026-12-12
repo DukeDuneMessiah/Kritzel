@@ -239,6 +239,7 @@ impl Editor {
         }) else {
             self.tool_row_rect = None;
             self.row_menu = None;
+            self.row_menu_rect = None;
             return;
         };
         let modern = self.row_modern;
@@ -815,10 +816,18 @@ impl Editor {
     /// The open menu of the row, below its button.
     fn row_menus(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons, row: Row) {
         let Some(menu) = self.row_menu else {
+            // A menu closed by its own button or a tool change: its area must not keep blocking the pen
+            // (user report 2026-12-11: an invisible spot below the row where no stroke could start).
+            self.row_menu_rect = None;
             return;
         };
         let modern = self.row_modern;
         let row_theme = self.row_theme(th);
+        // Switches stay blue when on, also in the modern look (user report 2026-12-12: grey read as "off").
+        let switch_theme = Theme {
+            acc: th.acc,
+            ..row_theme
+        };
         let th = &row_theme;
         let glass = if th.dark {
             Color32::from_rgba_unmultiplied(0x1E, 0x1F, 0x24, 235)
@@ -842,10 +851,10 @@ impl Editor {
                     RowMenu::PaletteColor => self.palette_color_menu(ui, th, row),
                     RowMenu::PaletteChoice => self.palette_choice_menu(ui, th, row),
                     RowMenu::EraserMode => self.eraser_mode_menu(ui, th, icons),
-                    RowMenu::EraserAdvanced => self.eraser_advanced_menu(ui, th, icons),
+                    RowMenu::EraserAdvanced => self.eraser_advanced_menu(ui, &switch_theme, icons),
                     RowMenu::ShapeStyle => self.shape_style_menu(ui, th),
                     RowMenu::LassoShape => self.lasso_shape_menu(ui, th, icons),
-                    RowMenu::LassoFilter => self.lasso_filter_menu(ui, th, icons),
+                    RowMenu::LassoFilter => self.lasso_filter_menu(ui, &switch_theme, icons),
                     RowMenu::LassoHow => self.lasso_how_menu(ui, th, icons),
                     RowMenu::TextFont => self.text_font_menu(ui, th, icons),
                     RowMenu::TextDefaults => self.text_defaults_menu(ui, th, icons),
@@ -1980,12 +1989,14 @@ impl Editor {
         );
         ui.add_space(6.0);
         let mut f = self.select_filter;
-        let rows: [(&'static str, &str, &mut bool); 6] = [
+        let mut tape = self.select_tape;
+        let rows: [(&'static str, &str, &mut bool); 7] = [
             ("g_FOUNTAIN", "Handschrift", &mut f.handwriting),
             ("g_HIGHLIGHTER", "Textmarker", &mut f.marker),
             ("ag_shape", "Formen", &mut f.shapes),
             ("g_text", "Textfelder", &mut f.text),
             ("r_image", "Bilder", &mut f.images),
+            ("ag_cover", "Abdeckband", &mut tape),
             ("r_table", "Tabellen und Weiteres", &mut f.other),
         ];
         for (icon, label, on) in rows {
@@ -1993,8 +2004,9 @@ impl Editor {
                 *on = !*on;
             }
         }
-        if f != self.select_filter {
+        if f != self.select_filter || tape != self.select_tape {
             self.select_filter = f;
+            self.select_tape = tape;
             self.lasso_prefs_changed = true;
         }
         ui.add_space(4.0);
@@ -2316,6 +2328,41 @@ mod tests {
         ed.open_text(100.0, 100.0);
         frame_with(&mut ed, &ctx, vec![], vec![]);
         assert!(ed.tool_row_rect.is_none());
+    }
+
+    /// User report 2026-12-11: an invisible area below the row where the pen could not start (white hover dot), the
+    /// size of a closed menu. A menu closed by its own button (or a tool change) must not keep blocking the pen.
+    #[test]
+    fn a_closed_row_menu_no_longer_blocks_the_pen() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.goodnotes = true;
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let row = ed.tool_row_rect.expect("row shown with a pen");
+        ed.row_menu = Some(RowMenu::Slot);
+        ed.row_menu_anchor = row.center_bottom();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let menu = ed.row_menu_rect.expect("open menu blocks the pen");
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.float_rects.contains(&menu));
+        // Closed like a second click on its button does (no press outside, no Esc).
+        ed.row_menu = None;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.row_menu_rect.is_none());
+        assert!(
+            !ed.float_rects.iter().any(|r| r.contains(menu.center())),
+            "nothing invisible is left where the menu was"
+        );
+        // Same when the row hides while a menu is open (settings, study bar, …).
+        ed.row_menu = Some(RowMenu::Slot);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.row_menu_rect.is_some());
+        ed.input_blocked = true;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.input_blocked = false;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.row_menu_rect.is_none());
     }
 
     #[test]

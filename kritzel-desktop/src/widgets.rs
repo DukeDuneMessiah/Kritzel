@@ -1,0 +1,403 @@
+//! Basic controls in the app's current look: pill chips, pill buttons, icon buttons, a dropdown button, switch rows
+//! and text fields. New UI builds on these and on the menu and card helpers listed in `docs/UI_STYLE.md`, never on
+//! egui's default widgets (`ui.button`, `selectable_label`, `ComboBox`, `checkbox`, `ui.heading`): those come out
+//! small and very round next to the rest of the app. Sizes: 32–34 pt on the desktop, 44–48 dp touch targets on the
+//! tablet (`cfg!(target_os = "android")`).
+
+use crate::icons::Icons;
+use crate::theme::{Theme, W, font};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+
+/// Height of a chip or button row: 34 pt on the desktop, 44 dp touch target on the tablet.
+pub(crate) fn row_height() -> f32 {
+    if cfg!(target_os = "android") {
+        44.0
+    } else {
+        34.0
+    }
+}
+
+/// Visible height of a pill inside its row (the rest of the row is touch margin on the tablet).
+const PILL_H: f32 = 30.0;
+
+fn pill_rect(r: Rect) -> Rect {
+    Rect::from_center_size(r.center(), vec2(r.width(), PILL_H.min(r.height())))
+}
+
+/// Choice chip (filter, preset, option): a pill, filled with the accent color when chosen, like the library's
+/// filter chips. Act on `clicked()`.
+pub(crate) fn chip(ui: &mut Ui, th: &Theme, on: bool, label: &str) -> Response {
+    let weight = if on { W::Semi } else { W::Medium };
+    let galley = ui.painter().layout_no_wrap(
+        crate::i18n::tx(label),
+        font(13.0, weight),
+        if on { th.onacc } else { th.ink },
+    );
+    let (r, resp) =
+        ui.allocate_exact_size(vec2(galley.size().x + 26.0, row_height()), Sense::click());
+    let pill = pill_rect(r);
+    let radius = CornerRadius::same((PILL_H / 2.0) as u8);
+    let p = ui.painter();
+    if on {
+        p.rect_filled(pill, radius, th.acc);
+    } else {
+        p.rect_filled(
+            pill,
+            radius,
+            if resp.hovered() {
+                th.hover()
+            } else {
+                th.surface2
+            },
+        );
+        p.rect_stroke(pill, radius, Stroke::new(1.0, th.line), StrokeKind::Inside);
+    }
+    p.galley(pill.center() - galley.size() / 2.0, galley, th.ink);
+    resp
+}
+
+/// Kind of a [`button`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The main action of a bar or dialog: filled with the accent color.
+    Primary,
+    /// Further actions: outlined.
+    Secondary,
+}
+
+/// Pill button with a label (optionally an icon in front). Disabled: faded and without reaction; the caller adds
+/// `on_disabled_hover_text` with the reason.
+pub(crate) fn button(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    kind: Kind,
+    icon: Option<&'static str>,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    let primary = kind == Kind::Primary;
+    let fade = if enabled { 1.0 } else { 0.4 };
+    // The faded color goes into the layout: a galley keeps the color it was laid out with.
+    let ink = if primary { th.onacc } else { th.ink }.gamma_multiply(fade);
+    let galley = ui.painter().layout_no_wrap(
+        crate::i18n::tx(label),
+        font(13.0, if primary { W::Semi } else { W::Medium }),
+        ink,
+    );
+    let icon_w = if icon.is_some() { 24.0 } else { 0.0 };
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(galley.size().x + icon_w + 32.0, row_height()),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let pill = pill_rect(r);
+    let radius = CornerRadius::same((PILL_H / 2.0) as u8);
+    let p = ui.painter();
+    let hovered = enabled && resp.hovered();
+    if primary {
+        let fill = if hovered {
+            th.acc.gamma_multiply(0.88)
+        } else {
+            th.acc
+        };
+        p.rect_filled(pill, radius, fill.gamma_multiply(fade));
+    } else {
+        if hovered {
+            p.rect_filled(pill, radius, th.hover());
+        }
+        p.rect_stroke(
+            pill,
+            radius,
+            Stroke::new(1.0, th.line2.gamma_multiply(fade)),
+            StrokeKind::Inside,
+        );
+    }
+    let left = pill.center().x - (galley.size().x + icon_w) / 2.0;
+    if let Some(icon) = icon {
+        icons.paint(p, pos2(left + 9.0, pill.center().y), 18.0, icon, ink);
+    }
+    p.galley(
+        pos2(left + icon_w, pill.center().y - galley.size().y / 2.0),
+        galley,
+        ink,
+    );
+    resp
+}
+
+/// Round icon button without a label (close, enlarge, …); `on` marks it with the accent color. The tooltip is the
+/// label.
+pub(crate) fn icon_button(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    icon: &'static str,
+    on: bool,
+    tip: &str,
+) -> Response {
+    let size = row_height();
+    let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    let p = ui.painter();
+    if on {
+        p.circle_filled(r.center(), PILL_H / 2.0, th.accc);
+    } else if resp.hovered() {
+        p.circle_filled(r.center(), PILL_H / 2.0, th.hover());
+    }
+    icons.paint(p, r.center(), 20.0, icon, if on { th.acc } else { th.ink });
+    resp.on_hover_text(crate::i18n::tx(tip))
+}
+
+/// Dropdown button: an outlined pill with the current choice and a chevron; `open` (its list shows) draws it in the
+/// accent color. Opens an `egui::Popup::menu(&response).app_menu()` with [`crate::editor`]'s `menu_choice` rows.
+pub(crate) fn dropdown(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    label: &str,
+    open: bool,
+    max_width: f32,
+) -> Response {
+    let ink = if open { th.acc } else { th.ink };
+    let galley = ui.painter().layout_no_wrap(
+        crate::i18n::tx(label),
+        font(13.0, if open { W::Semi } else { W::Medium }),
+        ink,
+    );
+    let width = (galley.size().x + 14.0 + 30.0).min(max_width);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, row_height()), Sense::click());
+    let pill = pill_rect(r);
+    let radius = CornerRadius::same((PILL_H / 2.0) as u8);
+    let p = ui.painter();
+    if open {
+        p.rect_filled(pill, radius, th.accc);
+    } else if resp.hovered() {
+        p.rect_filled(pill, radius, th.hover());
+    }
+    p.rect_stroke(
+        pill,
+        radius,
+        Stroke::new(1.0, if open { th.acc } else { th.line2 }),
+        StrokeKind::Inside,
+    );
+    let clip = Rect::from_min_max(pill.min, pos2(pill.right() - 26.0, pill.bottom()));
+    p.with_clip_rect(clip).galley(
+        pos2(pill.left() + 14.0, pill.center().y - galley.size().y / 2.0),
+        galley,
+        ink,
+    );
+    icons.paint(
+        p,
+        pos2(pill.right() - 15.0, pill.center().y),
+        18.0,
+        if open {
+            "a_keyboardArrowUp"
+        } else {
+            "a_keyboardArrowDown"
+        },
+        ink,
+    );
+    resp
+}
+
+/// Row with a label on the left and a switch on the right, for dialogs and menus without an icon (with an icon in
+/// a menu: the editor's `menu_toggle`). Click anywhere on the row toggles `value`.
+pub(crate) fn switch_row(ui: &mut Ui, th: &Theme, value: &mut bool, label: &str) -> Response {
+    let mut resp = ui.allocate_response(vec2(ui.available_width(), row_height()), Sense::click());
+    let r = resp.rect;
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    ui.painter().text(
+        pos2(r.left() + 8.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, W::Medium),
+        th.ink,
+    );
+    if resp.clicked() {
+        *value = !*value;
+        resp.mark_changed();
+    }
+    let id = resp.id;
+    crate::settings_ui::paint_toggle(ui, th, pos2(r.right() - 29.0, r.center().y), id, *value);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, label)
+    });
+    resp
+}
+
+/// Single-line text field in the app style: surface, hairline border, rounded like the chips, accent border while
+/// focused. `width` in points (`f32::INFINITY` fills the row).
+pub(crate) fn text_field(
+    ui: &mut Ui,
+    th: &Theme,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    let width = width.min(ui.available_width());
+    let id = ui.next_auto_id();
+    let focused = ui.memory(|m| m.has_focus(id));
+    let (r, _) = ui.allocate_exact_size(vec2(width, row_height()), Sense::hover());
+    let field = pill_rect(r);
+    ui.painter().rect(
+        field,
+        CornerRadius::same(10),
+        th.surface,
+        Stroke::new(
+            if focused { 1.5 } else { 1.0 },
+            if focused { th.acc } else { th.line2 },
+        ),
+        StrokeKind::Inside,
+    );
+    let edit = egui::TextEdit::singleline(text)
+        .id(id)
+        .hint_text(crate::i18n::tx(hint))
+        .font(font(13.5, W::Regular))
+        .text_color(th.ink)
+        .frame(egui::Frame::NONE)
+        .align(Align2::LEFT_CENTER);
+    // The padding lies outside the frameless edit, so the text keeps its distance from the border. A child Ui
+    // leaves the row's cursor where the allocation above put it (`ui.put` would move it back onto the field).
+    let inner = field.shrink2(vec2(12.0, 2.0));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    // Menus raise the minimum widget height (`theme::menu_style`); the edit must not grow below the field.
+    child.spacing_mut().interact_size.y = inner.height();
+    child.add_sized(inner.size(), edit)
+}
+
+/// One row of controls, all centered on the same line, [`row_height`] tall (egui's `ui.horizontal` centers a label
+/// against the row height known when the label is placed, so it sits too high next to chips).
+pub(crate) fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), row_height()),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            add(ui)
+        },
+    )
+    .inner
+}
+
+/// Small muted heading above a group of controls in a dialog (a menu has the editor's `menu_caption`).
+pub(crate) fn group_label(ui: &mut Ui, th: &Theme, text: &str) {
+    ui.label(
+        egui::RichText::new(crate::i18n::tx(text))
+            .font(font(12.0, W::Semi))
+            .color(th.muted),
+    );
+}
+
+/// The choice rows of a dropdown list (one is chosen): check mark in front of the chosen one, label in the accent
+/// color then. Same look as the editor's `menu_choice`, usable outside the editor.
+pub(crate) fn choice_row(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    label: &str,
+    on: bool,
+) -> Response {
+    let height = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        32.0
+    };
+    let galley_w = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Semi), Color32::WHITE)
+        .size()
+        .x;
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width().max(galley_w + 54.0), height),
+        Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    let fg = if on { th.acc } else { th.ink };
+    if on {
+        icons.paint(
+            ui.painter(),
+            pos2(r.left() + 20.0, r.center().y),
+            18.0,
+            "m_check",
+            fg,
+        );
+    }
+    ui.painter().text(
+        pos2(r.left() + 40.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tx(label),
+        font(13.0, if on { W::Semi } else { W::Medium }),
+        fg,
+    );
+    resp
+}
+
+/// File result row. Display the user's title and folder verbatim, with separate truncation for each.
+pub(crate) fn file_row(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    title: &str,
+    folder: &str,
+    height: f32,
+) -> Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), th.hover());
+    }
+    icons.paint(
+        ui.painter(),
+        pos2(rect.left() + 19.0, rect.center().y),
+        17.0,
+        "a_description",
+        th.muted,
+    );
+    let folder_width = ui
+        .painter()
+        .layout_no_wrap(folder.to_owned(), font(12.0, W::Regular), th.muted)
+        .size()
+        .x
+        .min(width * 0.38);
+    let title_rect = Rect::from_min_max(
+        pos2(rect.left() + 34.0, rect.top()),
+        pos2(rect.right() - folder_width - 24.0, rect.bottom()),
+    );
+    let folder_rect = Rect::from_min_max(
+        pos2(rect.right() - folder_width - 10.0, rect.top()),
+        pos2(rect.right() - 10.0, rect.bottom()),
+    );
+    for (text, text_rect, face, color) in [
+        (title, title_rect, font(13.0, W::Medium), th.ink),
+        (folder, folder_rect, font(12.0, W::Regular), th.muted),
+    ] {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), face, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_rect.width());
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        ui.painter().galley(
+            pos2(
+                text_rect.left(),
+                text_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            color,
+        );
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    response
+}

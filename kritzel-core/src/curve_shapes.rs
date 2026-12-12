@@ -69,50 +69,119 @@ pub fn elbow_arrow(start: Point, end: Point) -> Vec<f64> {
     path.into_iter().flatten().collect()
 }
 
-/// Right-angle arrow along a drawn path (user request 2026-11-30, steps like a connector): the path is simplified,
-/// each piece counts as horizontal or vertical, and the legs run exactly along the axes from the start to the end,
-/// with small round corners. Few bends fall back to the single elbow of [`elbow_arrow`].
+/// How far (page points) the pen has to leave the current leg sideways before the elbow arrow turns.
+const ELBOW_TURN: f64 = 14.0;
+/// Arc length (page points) over which the turn detection follows a slow sideways drift of the hand.
+const ELBOW_DRIFT: f64 = 40.0;
+
+/// One axis-aligned leg of a right-angle arrow while it is being drawn.
+struct Leg {
+    horizontal: bool,
+    /// Sum and count of the sideways coordinates drawn on this leg (its position is their mean).
+    sum: f64,
+    count: f64,
+    /// Sideways coordinate the turn detection compares with: follows slow drift, not a turn.
+    follow: f64,
+}
+
+impl Leg {
+    fn new(horizontal: bool, at: Point) -> Self {
+        let cross = if horizontal { at[1] } else { at[0] };
+        Leg {
+            horizontal,
+            sum: cross,
+            count: 1.0,
+            follow: cross,
+        }
+    }
+    fn cross(&self, p: Point) -> f64 {
+        if self.horizontal {
+            p[1]
+        } else {
+            p[0]
+        }
+    }
+    fn position(&self) -> f64 {
+        self.sum / self.count
+    }
+}
+
+/// Right-angle arrow along a drawn path (user request 2026-11-30, steps like a connector): the path is followed from
+/// its start, and a new axis-aligned leg begins only when the pen leaves the current one sideways by
+/// [`ELBOW_TURN`]. Legs that are finished never change again, so the arrow stays calm while it is drawn (user report
+/// 2026-12-12: the last bends jumped around). One leg falls back to the single elbow of [`elbow_arrow`].
 pub fn elbow_path(points: &[Point]) -> Option<Vec<f64>> {
     let (start, end) = (*points.first()?, *points.last()?);
     if length(points) < 8.0 {
         return None;
     }
-    let xy: Vec<f64> = points.iter().flatten().copied().collect();
-    let keep = crate::stroke_tools::simplify_indices(&xy, 10.0).ok()?;
-    let simple: Vec<Point> = keep.iter().map(|&i| points[i]).collect();
-    // Runs: (horizontal?, coordinate the run ends at).
-    let mut runs: Vec<(bool, f64)> = Vec::new();
-    for seg in simple.windows(2) {
-        let (dx, dy) = (seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]);
-        if dx.hypot(dy) < 6.0 {
+    let mut legs: Vec<Leg> = Vec::new();
+    // Arc length at each point, and the index of the point about one turn distance back.
+    let mut arc = vec![0.0; points.len()];
+    let mut back = 0;
+    for (i, &p) in points.iter().enumerate().skip(1) {
+        let step = distance(points[i - 1], p);
+        arc[i] = arc[i - 1] + step;
+        while arc[i] - arc[back + 1] >= ELBOW_TURN {
+            back += 1;
+        }
+        let Some(leg) = legs.last_mut() else {
+            // The first leg runs along the direction the pen first clearly moves in; it starts exactly at `start`.
+            let (dx, dy) = (p[0] - start[0], p[1] - start[1]);
+            if dx.hypot(dy) >= ELBOW_TURN {
+                let mut first = Leg::new(dx.abs() >= dy.abs(), start);
+                first.count = f64::INFINITY; // stays at the start's coordinate
+                legs.push(first);
+            }
+            continue;
+        };
+        let cross = leg.cross(p);
+        // A turn: far off the leg, and the pen goes mostly sideways now (a diagonal drag is no staircase).
+        let (dx, dy) = (p[0] - points[back][0], p[1] - points[back][1]);
+        let sideways = if leg.horizontal {
+            dy.abs() > dx.abs()
+        } else {
+            dx.abs() > dy.abs()
+        };
+        if (cross - leg.follow).abs() > ELBOW_TURN && sideways {
+            // A turn: the new leg is perpendicular and sits where the pen goes now.
+            let horizontal = !leg.horizontal;
+            legs.push(Leg::new(horizontal, p));
             continue;
         }
-        let horizontal = dx.abs() >= dy.abs();
-        let target = if horizontal { seg[1][0] } else { seg[1][1] };
-        match runs.last_mut() {
-            Some(last) if last.0 == horizontal => last.1 = target,
-            _ => runs.push((horizontal, target)),
+        // Points already swinging into the next leg do not move this one.
+        let calm = (cross - leg.follow).abs() <= ELBOW_TURN / 2.0;
+        leg.follow += (cross - leg.follow) * (step / ELBOW_DRIFT).min(1.0);
+        if calm && leg.count.is_finite() {
+            leg.sum += cross;
+            leg.count += 1.0;
         }
     }
-    if runs.len() < 3 {
+    if legs.len() < 2 {
         return Some(elbow_arrow(start, end));
     }
-    // The last two legs end exactly at the end point.
-    let n = runs.len();
-    for (i, run) in runs.iter_mut().enumerate().skip(n - 2) {
-        run.1 = if run.0 { end[0] } else { end[1] };
-        let _ = i;
-    }
-    let mut corners = vec![start];
-    let mut cur = start;
-    for (horizontal, target) in runs {
-        cur = if horizontal {
-            [target, cur[1]]
+    // Corners where neighbouring legs meet. The last leg runs level with the pen, so the tip is where the pen is.
+    let count = legs.len();
+    let pos = |i: usize| {
+        let leg = &legs[i];
+        if i == count - 1 {
+            leg.cross(end)
+        } else if leg.count.is_finite() {
+            leg.position()
         } else {
-            [cur[0], target]
-        };
-        corners.push(cur);
+            leg.cross(start)
+        }
+    };
+    let mut corners = vec![start];
+    for i in 1..count {
+        let (a, b) = (pos(i - 1), pos(i));
+        corners.push(if legs[i - 1].horizontal {
+            [b, a]
+        } else {
+            [a, b]
+        });
     }
+    corners.push(end);
     corners.dedup_by(|a, b| distance(*a, *b) < 0.5);
     Some(
         round_corners(&corners, ELBOW_RADIUS)
@@ -122,32 +191,66 @@ pub fn elbow_path(points: &[Point]) -> Option<Vec<f64>> {
     )
 }
 
+/// Spacing (page points) of the samples a freehand arrow is smoothed on.
+const FREEHAND_STEP: f64 = 2.0;
+/// At most this many samples, so a very long arrow stays cheap to preview while it is drawn.
+const FREEHAND_SAMPLES: usize = 1500;
+
 /// Freehand arrow (user request 2026-11-30): the drawn path smoothed into a calm curve (jitter of the hand gone, start
 /// and end kept), stored as a `CURVE_ARROW` path. `None` for a path shorter than 8 points.
+///
+/// The smoothing works over a distance along the path, not a share of it, and the stored polyline gets finer with
+/// the length, so long arrows stay round instead of turning into a polygon (user report 2026-12-12).
 pub fn smooth_arrow(points: &[Point]) -> Option<Vec<f64>> {
-    if length(points) < 8.0 {
+    let total = length(points);
+    if total < 8.0 {
         return None;
     }
-    let even = resample(points, 64)?;
-    // Moving average over 9 points, three times; the ends stay where they were drawn.
-    let mut smooth = even;
+    let n = ((total / FREEHAND_STEP) as usize).clamp(64, FREEHAND_SAMPLES);
+    let step = total / (n - 1) as f64;
+    let mut smooth = resample(points, n)?;
+    // Moving average three times (close to a Gaussian). The half window is a distance: wider for longer arrows, but
+    // capped so loops keep their shape. Beyond the ends the path is mirrored through the end point, so the ends stay
+    // exactly where they were drawn, keep their direction and lose the jitter like the middle (no hook).
+    let half = ((0.05 * total).clamp(4.0, 18.0) / step).round().max(1.0) as usize;
+    let half = half.min((n - 1) / 2);
+    let (first, last) = (smooth[0], smooth[n - 1]);
+    let mut padded = vec![[0.0; 2]; n + 2 * half];
     for _ in 0..3 {
-        let prev = smooth.clone();
-        #[allow(clippy::needless_range_loop)] // neighbors of `prev` are read around `i`
-        for i in 1..prev.len() - 1 {
-            let lo = i.saturating_sub(4);
-            let hi = (i + 4).min(prev.len() - 1);
-            let n = (hi - lo + 1) as f64;
-            let sum = prev[lo..=hi]
-                .iter()
-                .fold([0.0, 0.0], |acc, q| [acc[0] + q[0], acc[1] + q[1]]);
-            smooth[i] = [sum[0] / n, sum[1] / n];
+        for (j, slot) in padded.iter_mut().enumerate() {
+            let i = j as isize - half as isize;
+            *slot = if i < 0 {
+                let q = smooth[(-i) as usize];
+                [2.0 * first[0] - q[0], 2.0 * first[1] - q[1]]
+            } else if i as usize >= n {
+                let q = smooth[2 * (n - 1) - i as usize];
+                [2.0 * last[0] - q[0], 2.0 * last[1] - q[1]]
+            } else {
+                smooth[i as usize]
+            };
         }
+        let count = (2 * half + 1) as f64;
+        let mut sum = padded[..2 * half]
+            .iter()
+            .fold([0.0, 0.0], |acc, q| [acc[0] + q[0], acc[1] + q[1]]);
+        for (i, out) in smooth.iter_mut().enumerate() {
+            let (add, drop) = (padded[i + 2 * half], padded[i]);
+            sum = [sum[0] + add[0], sum[1] + add[1]];
+            *out = [sum[0] / count, sum[1] / count];
+            sum = [sum[0] - drop[0], sum[1] - drop[1]];
+        }
+        smooth[0] = first;
+        smooth[n - 1] = last;
     }
-    let out = resample(&smooth, SEGMENTS)?;
-    out.iter()
-        .all(|q| q[0].is_finite() && q[1].is_finite())
-        .then(|| out.into_iter().flatten().collect())
+    // Fine enough to look round at any length, then points on straight stretches dropped again.
+    let segments = ((total / 3.0) as usize).clamp(SEGMENTS, 600);
+    let even = resample(&smooth, segments)?;
+    if !even.iter().all(|q| q[0].is_finite() && q[1].is_finite()) {
+        return None;
+    }
+    let xy: Vec<f64> = even.iter().flatten().copied().collect();
+    let keep = crate::stroke_tools::simplify_indices(&xy, 0.1).ok()?;
+    Some(keep.iter().flat_map(|&i| even[i]).collect())
 }
 
 #[cfg(test)]
@@ -235,7 +338,6 @@ mod drawn_arrow_tests {
             })
             .collect();
         let smooth = pairs(&smooth_arrow(&drawn).unwrap());
-        assert_eq!(smooth.len(), SEGMENTS);
         assert_eq!(smooth[0], drawn[0]);
         assert_eq!(*smooth.last().unwrap(), *drawn.last().unwrap());
         // The jitter is gone: neighbouring segments change direction only a little.
@@ -249,6 +351,80 @@ mod drawn_arrow_tests {
             smooth_arrow(&[[0.0, 0.0], [3.0, 0.0]]).is_none(),
             "too short"
         );
+    }
+
+    /// User report 2026-12-12: long freehand arrows (a big loop) looked like polygons.
+    #[test]
+    fn a_long_freehand_arrow_stays_round() {
+        // A loop of radius 150 and a long tail, drawn with a slight tremor.
+        let drawn: Vec<Point> = (0..=900)
+            .map(|i| {
+                let a = i as f64 / 900.0 * 1.8 * std::f64::consts::TAU;
+                let r = 150.0 + 0.02 * i as f64;
+                let tremor = 0.8 * (i as f64 * 2.1).sin();
+                [400.0 + (r + tremor) * a.cos(), 400.0 + r * a.sin()]
+            })
+            .collect();
+        let smooth = pairs(&smooth_arrow(&drawn).unwrap());
+        assert_eq!(smooth[0], drawn[0]);
+        assert_eq!(*smooth.last().unwrap(), *drawn.last().unwrap());
+        // Every corner of the polyline is a tiny turn (48 segments over this length turned by about 14 degrees).
+        for w in smooth.windows(3) {
+            let a = (w[1][1] - w[0][1]).atan2(w[1][0] - w[0][0]);
+            let b = (w[2][1] - w[1][1]).atan2(w[2][0] - w[1][0]);
+            let mut d = b - a;
+            d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+            assert!(d.abs() < 4_f64.to_radians(), "{}", d.to_degrees());
+        }
+        // And it stays on the drawn loop: no point is pulled far inside.
+        for p in &smooth {
+            let near = drawn
+                .iter()
+                .map(|q| distance(*p, *q))
+                .fold(f64::INFINITY, f64::min);
+            assert!(near < 2.0, "{p:?} is {near} away");
+        }
+    }
+
+    /// User report 2026-12-12: while an elbow arrow was drawn, its last bends jumped around.
+    #[test]
+    fn finished_elbow_legs_stay_put_while_the_arrow_is_drawn() {
+        let mut drawn: Vec<Point> = Vec::new();
+        let legs = [
+            ([0.0, 0.0], [200.0, 3.0]),
+            ([200.0, 3.0], [204.0, 150.0]),
+            ([204.0, 150.0], [400.0, 146.0]),
+            ([400.0, 146.0], [397.0, 20.0]),
+            ([397.0, 20.0], [600.0, 24.0]),
+        ];
+        for (a, b) in legs {
+            for i in 0..40 {
+                let t = i as f64 / 40.0;
+                drawn.push([
+                    a[0] + (b[0] - a[0]) * t + ((i * 7) % 5) as f64 * 0.8 - 1.6,
+                    a[1] + (b[1] - a[1]) * t + ((i * 3) % 5) as f64 * 0.8 - 1.6,
+                ]);
+            }
+        }
+        drawn.push([600.0, 24.0]);
+        let bends = |path: &[f64]| -> Vec<Point> {
+            // Corner points of the axis-aligned legs: the ends of the long straight pieces.
+            pairs(path)
+                .windows(2)
+                .filter(|w| distance(w[0], w[1]) > 9.0)
+                .map(|w| w[1])
+                .collect()
+        };
+        let full = bends(&elbow_path(&drawn).unwrap());
+        assert_eq!(full.len(), 5, "{full:?}");
+        // From the fourth leg on, every frame shows the first three bends exactly as the finished arrow.
+        for upto in (3 * 40 + 20..drawn.len()).step_by(3) {
+            let now = bends(&elbow_path(&drawn[..upto]).unwrap());
+            assert!(now.len() >= 3, "{upto}: {now:?}");
+            for (a, b) in now.iter().zip(&full).take(2) {
+                assert!(distance(*a, *b) < 1e-9, "{upto}: {a:?} vs {b:?}");
+            }
+        }
     }
 }
 

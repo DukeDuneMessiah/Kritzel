@@ -249,3 +249,34 @@ pub fn cover_selection(
     };
     cover.valid().then_some(cover)
 }
+
+/// Tape in a lasso selection under a selection command (user wish 2026-12-12): a transform moves and scales it, a
+/// recolor colors it, delete removes it; other commands leave tape alone. `None`: no tape changes.
+pub fn selection_edit(
+    covers: &[Cover],
+    ids: &[String],
+    command: &selection::Command,
+) -> Option<CoverEdit> {
+    let picked: Vec<&Cover> = covers.iter().filter(|c| ids.contains(&c.id)).collect();
+    if picked.is_empty() {
+        return None;
+    }
+    let removed = picked.iter().map(|c| c.id.clone()).collect();
+    let added = match command {
+        selection::Command::Delete => vec![],
+        selection::Command::Transform { transform } => picked
+            .iter()
+            .map(|c| c.transformed(*transform))
+            .collect::<Option<Vec<_>>>()?,
+        selection::Command::Recolor { color } => picked
+            .iter()
+            .map(|c| Cover {
+                c: *color,
+                ..(*c).clone()
+            })
+            .collect(),
+        _ => return None,
+    };
+    let unchanged = added.len() == picked.len() && added.iter().zip(&picked).all(|(a, b)| a == *b);
+    (!unchanged).then_some(CoverEdit { removed, added })
+}

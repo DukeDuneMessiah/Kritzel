@@ -266,12 +266,11 @@ Ziehe einen Rahmen um den gewünschten Inhalt.	Drag a frame around the content y
 Ins linke Heft einfügen	Insert into the left notebook
 In die Zwischenablage, dann an beliebiger Stelle einfügen	To the clipboard, then paste anywhere
 Die Zielseite für den Ausschnitt ist nicht mehr geöffnet.	The target page for the clip is no longer open.
-Über den PDF-Text ziehen, um ihn zu kopieren.	Drag over the PDF text to copy it.
+Über den PDF-Text ziehen, um ihn auszuwählen.	Drag over the PDF text to select it.
 Hier liegt keine PDF-Seite.	There is no PDF page here.
 Kein Text im PDF an dieser Stelle (vermutlich ein Scan oder ein Bild).	No text in the PDF here (probably a scan or an image).
 Hier liegt kein Text.	There is no text here.
-Nichts zu kopieren.	Nothing to copy.
-Text kopiert ({} Zeichen). Strg+C kopiert nochmals, Esc hebt die Markierung auf.	Text copied ({} characters). Ctrl+C copies again, Esc clears the selection.
+Markierten Text kopieren (Strg+C)	Copy the selected text (Ctrl+C)
 Kommentar zum markierten Text	Comment on the selected text
 Keine gespeicherten Stifte (Stern-Symbol)	No saved pens (star symbol)
 Stift-Sets	Pen sets
@@ -468,10 +467,9 @@ Keine Abdeckung\nauf dieser Seite	No cover\non this page
 Schreiben	Write
 Seite zu	Page closed
 Seite auf	Page open
+Heft zu	Notebook closed
+Heft auf	Notebook open
 Heft	Notebook
-Alle im Heft abdecken	Cover all in the notebook
-Alle im Heft aufdecken	Reveal all in the notebook
-Paletten wählst du in den Einstellungen unter „Farben“.	You choose palettes in the settings under “Colors”.
 Die Tabelle ist zu groß zum Zeichnen.	The table is too large to draw.
 Die Tabellendaten fehlen im Heft.	The table data is missing in the notebook.
 Die Quelldatei ist nicht erreichbar ({}). Änderungen bleiben im Heft.	The source file cannot be reached ({}). Changes stay in the notebook.
@@ -1801,7 +1799,6 @@ App-Standard	App default
 Archiv	Archive
 Archivieren	Archive
 Art	Type
-Aufdecken	Reveal
 Ausgabe	Output
 Ausgaberahmen	Output frames
 Ausrichtung	Alignment
@@ -2317,6 +2314,7 @@ Farbe der Palette	Color of the palette
 Neue Farben fügst du in der Palette hinzu. Eine andere Palette wählst du mit dem Palettenknopf rechts.	New colors are added in the palette. Choose another palette with the palette button on the right.
 Palette für Stifte	Palette for pens
 Palette für Marker	Palette for the marker
+Palette für Abdeckband	Palette for the tape
 Palette für Stifte wählen	Choose the palette for pens
 Palette für Marker wählen	Choose the palette for the marker
 PALETTE FÜR MARKER	MARKER PALETTE
@@ -2634,8 +2632,9 @@ Bleibt an: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt. Ein Rahm
 Zweimal kurz mit der Spitze tippen löst die gewählte Aktion aus.	Tapping twice quickly with the tip triggers the chosen action.
 Zwei Finger: rückgängig. Drei Finger: wiederholen.	Two fingers: undo. Three fingers: redo.
 Nach oben kopiert, nach unten fügt ein. Lenovo nutzt das oft für Screenshots.	Up copies, down pastes. Lenovo often uses this for screenshots.
-Stifte, Marker, Textfelder und Ordner bekommen je eine eigene Palette. Aus: Marker und Textfelder nehmen die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker, text boxes and folders each get a palette of their own. Off: marker and text boxes use the pens' palette, folders keep their colors.
+Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker, text boxes, tape and folders each get a palette of their own. Off: marker, text boxes and tape use the pens' palette, folders keep their colors.
 Farben beim Schreiben von Text und in der Leiste eines Textfelds.	Colors when writing text and in the bar of a text box.
+Farben des Klebebands, mit dem du im Lernmodus abdeckst.	Colors of the tape you cover things with in study mode.
 Notizbuch-Navigation	Notebook navigation
 Wähle zwischen Heft-Tabs oben und einer Seitenleiste mit Abschnittsgruppen und Seiten.	Choose top notebook tabs or a sidebar with section groups and pages.
 Navigation anzeigen	Show navigation
@@ -2764,3 +2763,25 @@ Doppelringintegral	Double contour integral
 Doppel-∫	Double ∫
 Dreifach-∫	Triple ∫
 Doppelring	Double ring
+Kategorie für den nächsten gespeicherten Baustein	Category for the next saved snippet
+Kategorie	Category
+Name der Kategorie	Category name
+In Gruppe verschieben	Move to group
+Tabellen und Diagramme	Tables and charts
+Markdown einfügen …	Insert Markdown…
+Kritzel-Bibliothek	Kritzel library
+Durchsucht die Titel der Markdown-Notizen in dieser Bibliothek. Verknüpfte Karten folgen Änderungen an der Notiz.	Searches Markdown note titles in this library. Linked cards update when the note changes.
+Alle Fächer	All subjects
+Ohne Fach	No subject
+Notiztitel suchen …	Search note titles…
+Keine passenden Markdown-Notizen.	No matching Markdown notes.
+Vom Gerät	From your device
+Kritzel fügt eine Kopie ins Heft ein. Spätere Änderungen an der Originaldatei erscheinen nicht in der Karte.	Kritzel inserts a copy into the notebook. Later edits to the original file won’t appear in the card.
+Datei auswählen …	Choose file…
+Markdown-Datei konnte nicht eingefügt werden.	The Markdown file could not be inserted.
+Seite gewechselt. Bitte Markdown erneut einfügen.	The page changed. Please insert the Markdown again.
+Einstellungen suchen …	Search settings…
+Suche leeren	Clear search
+Keine passenden Einstellungen.	No matching settings.
+Form beim Halten: Im Mathe-Modus werden grosse Formen, lange Linien, Pfeile und Mathe-Zeichen erkannt. Kurze Formelstriche bleiben Handschrift.	Hold to shape: math mode recognises large shapes, long lines, arrows and math signs. Short strokes in formulas stay as handwriting.
+Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen.	Smooths solid lines after lift-off. Patterned lines keep their original spacing.

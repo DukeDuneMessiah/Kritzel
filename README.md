@@ -126,9 +126,12 @@ prediction play a short preview of what they change. Kritzel speaks **English an
 - **OneNote importer:** takes single sections (`.one`) or whole notebook folders — handwriting stays editable ink, printouts
   become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
   groups become folders. Your OneNote files stay untouched.
-- **Goodnotes importer:** imports editable Goodnotes PDF exports (and other PDFs with `/Ink` annotations) so your handwriting
-  turns back into editable Kritzel strokes on top of the clean background PDF. Goodnotes *Infinite Space* exports are detected
-  automatically and open as an endless canvas with your handwriting editable on top.
+- **Goodnotes importer:** reads Goodnotes notebooks (`.goodnotes`) directly — single files or a whole exported folder tree,
+  whose folders become Kritzel folders. Handwriting, highlighter, shapes, pictures and text boxes become editable, the PDF
+  pages and paper templates stay as background, and infinite whiteboards become endless notebooks.
+- **PDFs from Goodnotes, browsers and other apps:** *Open PDF* keeps handwriting, notes and text boxes stored as
+  annotations (editable Goodnotes PDF export, Firefox, Edge, Acrobat) editable on top of the clean background PDF;
+  Goodnotes *Infinite Space* exports open as an endless canvas. *Import PDF folder* takes a whole folder tree of PDFs.
 - **Xournal++ importer and exporter:** opens `.xopp` and `.xoj` files with their PDF background, pressure-sensitive
   handwriting, highlighter, text and images, and writes notebooks back as `.xopp` (*Share → Export as …*). Shapes,
   charts, comments and other things Xournal++ cannot hold are converted or left out, as you choose in the dialog.
@@ -140,9 +143,10 @@ prediction play a short preview of what they change. Kritzel speaks **English an
 
 <img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">
 
-Start either importer from the library's *New → Import other file types* menu, next to notebooks, endless notebooks, templates and PDFs:
+Start the importers from the library's *New → Import other file types* menu, next to notebooks, endless notebooks and PDFs
+(formats that are planned but not ready yet are shown greyed out there):
 
-<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook, paper pages, endless notebook, template, open PDF, OneNote and Goodnotes import">
+<img src="docs/media/library-new.png" width="640" alt="Library with the New menu: notebook with the app default, with paper pages, endless notebook, open PDF, import other file types, new folder">
 
 ## Your files, your cloud
 
@@ -241,7 +245,7 @@ The pictures and animations in this README are recorded from the real app withou
 empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/README.md)).
 
 **Documentation:** [architecture](ARCHITECTURE.md) · [Android](docs/ANDROID.md) ·
-[platform differences](docs/PLATFORM_DIFFERENCES.md) · [feature wishes](docs/FEATURE_WISHES.md) ·
+[platform differences](docs/PLATFORM_DIFFERENCES.md) · [UI style](docs/UI_STYLE.md) · [feature wishes](docs/FEATURE_WISHES.md) ·
 [product plan](docs/PRODUCT_PLAN.md) · [Nextcloud](docs/NEXTCLOUD.md) · [OneNote import](docs/ONENOTE_IMPORT.md) ·
 [pen latency](docs/stift-latenz/README.md) · [example notebooks](claude/beispiele/README.md)
 

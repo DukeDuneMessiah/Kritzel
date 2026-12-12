@@ -62,6 +62,7 @@ impl Editor {
             self.tip_begin(cx.tip_time, s);
         }
         self.pan_from = Some(s.pos);
+        self.pan_touch = s.src == Source::Touch;
         // A tap without movement still opens links.
         self.hand_tap = Some(super::TextTap::new(s.pos));
         if s.src == Source::Touch {

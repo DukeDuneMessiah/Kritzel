@@ -4,6 +4,9 @@ use crate::icons::Icons;
 use kritzel_core::endless::CanvasMode;
 use kritzel_core::settings::{PenBinding, Settings};
 
+#[path = "settings_search.rs"]
+mod search;
+
 /// Settings sections with icons.
 const SECTIONS: [(&str, &str); 7] = [
     ("Allgemein", "r_gear"),
@@ -109,6 +112,7 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.settings_open = false;
             self.learn_pen = false;
+            search::clear(ctx);
             return;
         }
         let before = self.cfg.settings.clone();
@@ -222,6 +226,7 @@ impl App {
         if actions.close {
             self.settings_open = false;
             self.learn_pen = false;
+            search::clear(ctx);
         }
         if actions.pick_root {
             self.pick_root(ctx);
@@ -273,6 +278,7 @@ fn render_page(
     custom_frame: Option<Rect>,
 ) -> PageResult {
     let mut result = PageResult::default();
+    let mut search = search::take(ui.ctx());
     // The caller may be horizontal: the page and every card set their direction themselves.
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = vec2(10., 10.);
@@ -305,8 +311,10 @@ fn render_page(
             }
         }
         ui.add_space(6.);
-        let wide = ui.available_width() >= 860.;
-        if !wide {
+        search.field(ui, th, icons);
+        let searching = search.active();
+        let wide = !searching && ui.available_width() >= 860.;
+        if !wide && !searching {
             egui::ScrollArea::horizontal()
                 .id_salt("settings_categories")
                 .show(ui, |ui| {
@@ -349,11 +357,15 @@ fn render_page(
                 |ui| {
                     ui.set_width(width);
                     egui::ScrollArea::vertical()
-                        .id_salt(("settings_content", state.section))
+                        .id_salt(("settings_content", state.section, searching))
                         .max_height(available.y)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.set_width((width - 14.).max(140.));
+                            if searching {
+                                search.results(ui, settings, state, info, th, icons);
+                                return;
+                            }
                             ui.label(
                                 egui::RichText::new(crate::i18n::t(
                                     SECTIONS[state.section.min(SECTIONS.len() - 1)].0,
@@ -368,6 +380,7 @@ fn render_page(
             );
         });
     });
+    search.remember(ui.ctx());
     result
 }
 
@@ -575,6 +588,9 @@ impl Card<'_> {
         control_w: Option<f32>,
         control: impl FnOnce(&mut egui::Ui),
     ) {
+        if search::row(self.ui, title, help) {
+            return;
+        }
         self.divider();
         let th = self.th;
         let ui = &mut *self.ui;
@@ -648,6 +664,10 @@ impl Card<'_> {
         side_help: Option<&str>,
         side: impl FnOnce(&mut egui::Ui),
     ) {
+        if search::row(self.ui, title, help) {
+            search::row(self.ui, side_title, side_help);
+            return;
+        }
         let width = self.ui.available_width();
         if width < 560. {
             self.switch(value, title, help);
@@ -741,6 +761,9 @@ impl Card<'_> {
         help: Option<&str>,
         content: impl FnOnce(&mut egui::Ui),
     ) {
+        if search::row(self.ui, title, help) {
+            return;
+        }
         self.divider();
         let th = self.th;
         let ui = &mut *self.ui;
@@ -768,6 +791,9 @@ impl Card<'_> {
 
     /// Animated picture of what the setting above does (belongs to the previous row, no divider).
     pub(crate) fn preview(&mut self, anim: crate::settings_preview::Anim) {
+        if search::scanning(self.ui) {
+            return;
+        }
         self.ui.add_space(2.);
         crate::settings_preview::animated(self.ui, self.th, anim);
         self.ui.add_space(10.);
@@ -784,6 +810,9 @@ impl Card<'_> {
         side_help: Option<&str>,
         side: impl FnOnce(&mut egui::Ui),
     ) {
+        if search::row(self.ui, side_title, side_help) {
+            return;
+        }
         let width = self.ui.available_width();
         if !show_side || width < 560. {
             self.preview(anim);
@@ -844,6 +873,10 @@ impl Card<'_> {
         right_title: &str,
         right: impl FnOnce(&mut egui::Ui),
     ) {
+        if search::row(self.ui, left_title, None) {
+            search::row(self.ui, right_title, None);
+            return;
+        }
         let width = self.ui.available_width();
         if width < 560. {
             self.row(left_title, None, left);
@@ -894,6 +927,9 @@ impl Card<'_> {
 
     /// Free content across the full width.
     pub(crate) fn block(&mut self, content: impl FnOnce(&mut egui::Ui)) {
+        if search::scanning(self.ui) {
+            return;
+        }
         self.divider();
         self.ui.add_space(9.);
         content(self.ui);
@@ -1012,12 +1048,17 @@ fn header_bar_editor(
 
 /// Card like in the settings, for other dialogs (export, …): heading, rows with a thin line.
 pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl FnOnce(&mut Card)) {
+    if search::group(ui, title) {
+        content(&mut Card { ui, th, rows: 0 });
+        return;
+    }
     ui.add_space(6.);
-    ui.label(
+    let heading = ui.label(
         egui::RichText::new(crate::i18n::tx(title).to_uppercase())
             .font(font(11.5, W::Semi))
             .color(th.muted),
     );
+    search::jump(ui, title, &heading);
     let width = ui.available_width();
     egui::Frame::new()
         .fill(th.surface)
@@ -1041,12 +1082,17 @@ fn card(
     result: &mut PageResult,
     content: impl FnOnce(&mut Card),
 ) {
+    if search::group(ui, title) {
+        content(&mut Card { ui, th, rows: 0 });
+        return;
+    }
     ui.add_space(6.);
-    ui.label(
+    let heading = ui.label(
         egui::RichText::new(crate::i18n::tx(title).to_uppercase())
             .font(font(11.5, W::Semi))
             .color(th.muted),
     );
+    search::jump(ui, title, &heading);
     let width = ui.available_width();
     let response = egui::Frame::new()
         .fill(th.surface)
@@ -1925,7 +1971,7 @@ fn render_section(
                     &mut s.smoothing,
                     &[(0, "Aus"), (1, "Leicht"), (2, "Mittel"), (3, "Stark")],
                     "Glättung",
-                    Some("Wirkt nach dem Abheben, die laufende Spitze bleibt direkt."),
+                    Some("Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen."),
                 );
                 c.preview(Anim::Smoothing(s.smoothing_level()));
                 let mut predict = s.pen_prediction.unwrap_or(!info.browser);
@@ -2720,14 +2766,14 @@ fn palette_section(
             state.slot = slot;
         }
     }
-    // One palette for everything, or own ones for pens, marker, text boxes (user wish 2026-12-11) and folders (user
-    // wish 2026-12-10). Switched off, the choices stay stored for the next time.
+    // One palette for everything, or own ones for pens, marker, text boxes and tape (user wishes 2026-12-11) and
+    // folders (user wish 2026-12-10). Switched off, the choices stay stored for the next time.
     card(ui, "Paletten", th, result, |c| {
         let mut separate = s.separate_palettes();
         c.switch(
             &mut separate,
             "Verschiedene Paletten",
-            Some("Stifte, Marker, Textfelder und Ordner bekommen je eine eigene Palette. Aus: Marker und Textfelder nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
+            Some("Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
         );
         if separate != s.separate_palettes() {
             s.separate_palettes_on = Some(separate);
@@ -2775,6 +2821,22 @@ fn palette_section(
                     &choices,
                 ) {
                     s.text_palette_index = index;
+                }
+            },
+        );
+        c.row(
+            "Abdeckband",
+            Some("Farben des Klebebands, mit dem du im Lernmodus abdeckst."),
+            |ui| {
+                if let Some(index) = crate::color_picker::palette_picker(
+                    ui,
+                    th,
+                    "tape",
+                    s.tape_palette_index,
+                    Some(("Wie Stift", &pens)),
+                    &choices,
+                ) {
+                    s.tape_palette_index = index;
                 }
             },
         );

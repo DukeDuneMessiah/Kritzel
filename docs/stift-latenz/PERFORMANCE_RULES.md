@@ -93,6 +93,17 @@ after reconfiguration. The windowless writing benchmarks on Intel Iris Xe (Vulka
 The app logged zero full redraws while writing in every run. Live resize and pen-to-display latency still need
 device verification with the Wayland compositor.
 
+2026-12-11: zoomed out (below 100 %), strokes, shape outlines and paper lines no longer grow to the minimum width
+plus a fixed soft edge (handwriting ran together into dark areas, previews looked overcrowded). `ink_geometry::
+zoomed_out` keeps each point's ink at its share of the 100 % picture: the edge gets narrower (`zoomed_out_feather`,
+down to half), then the point gets lighter. `styled_point` applies it, so the live and the finished stroke stay
+identical; at 100 % and above the result is bit for bit the same as before (snapshot `zoomed_out_snapshot`, 0
+differing canvas pixels). Per point this is one extra comparison and multiply. Dot papers no longer thin dense dots
+to one per 6-point cell (that formed clusters); they fade with the square of the zoom and are left out once
+fainter than 10 %, so far zoomed out there are fewer vertices. `write_bench` (Intel Arc, Vulkan, 100 % zoom)
+before → after, writing p50: lined paper 0.121 → 0.128, PDF 0.130 → 0.132, app 0.150 → 0.142 ms; dot paper 0.141 →
+0.116, PDF 0.158 → 0.122, app 0.167 → 0.139 ms; no full redraws while writing.
+
 ## 5. Running stroke: cheap per frame
 
 - Pens: `WetMesh` and `WetLayer` transfer finished segments once, per frame only the stroke end.

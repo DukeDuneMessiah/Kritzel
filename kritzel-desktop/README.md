@@ -69,8 +69,9 @@ without look-ahead. Under Linux tablet frame times are used; Windows/egui does n
 
 Insert images via the image icon. Under **Mehr (⋮)** (more) there are **PDF-Seiten einfügen** (insert PDF pages), **Bild
 einfügen** (insert image) and **Seitenübersicht** (page overview). PDF pages are rendered natively in the background; the
-original PDF stays stored in the notebook. PDF text is selected and copied with **PDF-Text markieren** (select PDF text);
-above a selection, **Kommentieren** comments it and **Markieren** highlights it in the current marker color. With the switch
+original PDF stays stored in the notebook. PDF text is selected with **PDF-Text markieren** (select PDF text);
+above a selection, **Kommentieren** comments it, **Markieren** highlights it in the current marker color and **Kopieren**
+(or Ctrl+C) copies it; selecting alone copies nothing. With the switch
 **PDF-Text markieren, wenn vorhanden** in the marker menu (classic view) or the pen dialog (ribbon), a marker stroke over PDF
 text highlights the text line by line instead of staying a free stroke (off by default; no OCR for scans). The page overview
 is also reachable via the grid icon. The ruler icon shows the ruler: move it in the middle, rotate it at the right handle, draw near an

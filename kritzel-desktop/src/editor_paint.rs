@@ -890,7 +890,12 @@ impl Editor {
             }
             return;
         }
-        let predicted = self.prediction_tail(view);
+        // A patterned mesh draws only real samples. It has no prediction tail to repaint or expire.
+        let predicted = if self.hl() || self.pen_dash == 0 {
+            self.prediction_tail(view)
+        } else {
+            None
+        };
         let tail = predicted
             .as_ref()
             .map_or(&[][..], |(points, count)| &points[..*count]);

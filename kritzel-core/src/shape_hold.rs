@@ -178,9 +178,11 @@ impl MathRules {
     /// Sizes in screen points: clearly larger than handwriting, so a "0", a "Δ" or an implication arrow stays ink.
     const CLOSED_MIN: f64 = 56.0;
     const ARROW_MIN: f64 = 90.0;
+    // Screen points, above the width of ordinary handwritten formula marks.
+    const LINE_MIN: f64 = 180.0;
 
-    /// Math signs (integral, sum, root …) always; of the other shapes only large closed ones and long arrows, which
-    /// nobody writes as part of a formula. Lines stay ink: a held fraction bar has to remain a fraction bar.
+    /// Math signs, large closed shapes, long arrows and deliberate long lines. Formula-sized lines stay ink,
+    /// so a held minus, fraction bar or absolute value bar can still be used as part of a formula.
     fn allows(self, found: &Recognition, ink: &[f64]) -> bool {
         let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for point in ink.as_chunks::<3>().0 {
@@ -199,7 +201,8 @@ impl MathRules {
             }
             match shape.kind {
                 "ARROW" | "DOUBLE_ARROW" | "CURVE_ARROW" => w.hypot(h) >= Self::ARROW_MIN,
-                "LINE" | "ARC" | "CURVE" => false,
+                "LINE" => w.hypot(h) >= Self::LINE_MIN,
+                "ARC" | "CURVE" => false,
                 _ => w.min(h) >= Self::CLOSED_MIN,
             }
         })
@@ -344,10 +347,6 @@ impl ShapeHold {
     }
 
     fn recognize(&self, points: &[f64]) -> Option<Recognition> {
-        // 4 points (12 floats) suffice for fast straight strokes on 60 Hz tablets while rejecting taps.
-        if points.len() < 12 {
-            return None;
-        }
         // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
         // Only known shapes are recognized; arbitrary open angles and polylines stay ink.
         crate::math_symbols::recognize_math(points)
@@ -408,6 +407,21 @@ mod tests {
     }
 
     #[test]
+    fn three_reports_are_enough_for_a_long_straight_held_line() {
+        let held = |points: &[f64], math: bool| {
+            let mut hold = ShapeHold::default();
+            hold.set_math(math.then(MathRules::default));
+            hold.moved(0, 0.0, 0.0);
+            hold.tick(380, points).map(|found| found.shapes()[0].kind)
+        };
+        let fast_line = [0., 0., 0.5, 19., 1., 0.5, 41., 2., 0.5];
+        let checkmark = [0., 11., 0.5, 6., 20., 0.5, 23., 0., 0.5];
+        assert_eq!(held(&fast_line, false), Some("LINE"));
+        assert_eq!(held(&checkmark, false), None);
+        assert_eq!(held(&fast_line, true), None);
+    }
+
+    #[test]
     fn quiet_time_restarts_only_after_real_movement_and_cancel_clears_it() {
         let points = ink(&[[0., 0.], [40., 2.]]);
         let mut hold = ShapeHold::default();
@@ -456,12 +470,14 @@ mod tests {
             assert_eq!(held(&points, false), Some(kind));
             assert_eq!(held(&points, true), Some(kind));
         }
-        // Digits, small signs and every straight line (fraction bar, minus) stay ink in math mode only.
+        // Digits and formula-sized lines (fraction bar, minus) stay ink in math mode only.
         let fraction_bar = ink(&[[0., 0.], [160., 1.]]);
         for points in [ellipse(34.0, 52.0), fraction_bar] {
             assert!(held(&points, false).is_some());
             assert_eq!(held(&points, true), None);
         }
+        let long_line = ink(&[[0., 0.], [240., 1.]]);
+        assert_eq!(held(&long_line, true), Some("LINE"));
     }
 
     #[test]

@@ -62,6 +62,30 @@ impl Cover {
             None
         }
     }
+    /// Does the lasso take this tape (user wish 2026-12-12)? Like any object frame (`selection::frame_in_lasso`).
+    pub fn in_lasso(&self, poly: &[f64], mode: crate::selection::LassoMode) -> bool {
+        self.valid() && crate::selection::frame_in_lasso(self.bounds(), poly, mode)
+    }
+
+    /// The tape under a selection transform (moving or scaling it with the lasso selection). Tape stays upright: a
+    /// rotation only turns its center around the anchor; its size follows the scale and the stretch.
+    pub fn transformed(&self, tf: crate::selection::Transform) -> Option<Cover> {
+        let (cx, cy) = self.bounds().center();
+        let (cx, cy) = tf.point(cx, cy);
+        let (w, h) = (
+            self.w * tf.scale * tf.stretch_x,
+            self.h * tf.scale * tf.stretch_y,
+        );
+        let cover = Cover {
+            x: cx - w / 2.0,
+            y: cy - h / 2.0,
+            w,
+            h,
+            ..self.clone()
+        };
+        cover.valid().then_some(cover)
+    }
+
     pub fn outline(&self) -> Vec<f64> {
         if !self.valid() {
             return vec![];

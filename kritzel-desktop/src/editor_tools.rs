@@ -136,7 +136,8 @@ impl ShapeChoice {
             path: vec![],
             pen: "BALLPOINT",
             color: ink,
-            width: 1.8,
+            // Thin like the line icons of the rest of the row (user report 2026-12-12: 1.8 looked too bold).
+            width: 1.3,
             periods: kritzel_core::shapes::SINE_PERIODS,
         }
         .element(String::new())

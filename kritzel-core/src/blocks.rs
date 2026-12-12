@@ -310,6 +310,7 @@ impl Block {
         Clipboard {
             elements: self.elements.clone(),
             images: Default::default(),
+            covers: vec![],
         }
     }
 }

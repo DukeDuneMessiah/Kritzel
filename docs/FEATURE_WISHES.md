@@ -231,7 +231,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     and export as `.xopp` (background PDF as `<file>.xopp.bg.pdf`).
   - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages, and for everything the format
     cannot hold the user chooses "Umwandeln" (convert) or "Weglassen" (leave out).
-  - Import menus and the file picker's detection come from the registry; the Goodnotes PDF import is one of its entries.
+  - Import menus and the file picker's detection come from the registry (planned formats are listed greyed out).
   - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
   - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
@@ -244,7 +244,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     template colors.
   - **PDF import, 2026-12-11**: free text boxes (`/FreeText`, Goodnotes text boxes in an editable export) become
     editable Kritzel text boxes (size from the appearance as drawn, box width, color) and leave the background
-    (`pdf_notes`). "PDF-Ordner importieren …" (PC) takes whole folder trees of PDFs into the same dialog as OneNote and
+    (`pdf_notes`). "PDF-Ordner importieren" (PC) takes whole folder trees of PDFs into the same dialog as OneNote and
     Goodnotes; subfolders become Kritzel folders. Highlighters keep Kritzel's marker look (decided).
   - **Library menus, 2026-12-11**: "Notizbuch mit Papierseiten" opens the template dialog (it replaces "Notizbuch
     mit Vorlage"); no "…" in the Neu and import menus; "Goodnotes-PDF importieren" removed (it was "PDF öffnen");
@@ -254,13 +254,15 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
     strokes covering the text); Edge's typewriter text boxes keep size and color. Xournal++: the fill note only for
     strokes that enclose an area (highlighters carry `fill` by default). Xournal++'s own PDF export is flattened
     (no annotations): import the `.xopp` to keep it editable.
-  - Next: Rnote and Saber import, `.note` (Supernote, Notability) once sample files are available.
+  - Next: the open items in `docs/FORMATS.md` ("Open items": Goodnotes comments and connectors, picker for a missing
+    Xournal++ background PDF, Xournal++ fills), then Rnote and Saber import, `.note` (Supernote, Notability) and SVG
+    import once sample files are available.
 
 ## User wishes of 2026-11-23
 
 - **Goodnotes import** (F15): editable Goodnotes PDF exports keep their handwriting as editable strokes (core `pdf_ink`:
   `/Ink` annotations become strokes and leave the background PDF; also Acrobat/PDFium exports). Entry "Goodnotes
-  importieren …"; reading `.goodnotes` files directly (zip with protobuf, LZ4-compressed points) is the next step.
+  importieren …"; reading `.goodnotes` files directly (zip with protobuf, LZ4-compressed points) is the next step. (Done 2026-12-11, see above.)
 - **Goodnotes "Infinite Space" becomes an endless notebook**: Goodnotes exports it as one page cropped to the written
   area (e.g. 3052 × 2597 pt). A single page clearly larger than A3 that matches no paper format
   (`assets::is_canvas_export`) is imported as an endless canvas with the page as a locked background image (4096 px, so
@@ -355,7 +357,8 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   with an error under the field. "Als PDF exportieren …" in the page menu opens the dialog with the chosen pages as
   Bereich. Page numbers count as shown (comment pages belong to their page).
 - **Still open:** other menus that may still look old (share, right-click on a tool, "+" menu) — waiting for the
-  user's list.
+  user's list. Since 2026-12-11 the files that still hold egui default widgets are listed in
+  `kritzel-desktop/tests/ui_style_baseline.tsv` (see `docs/UI_STYLE.md`).
 
 ## User wishes of 2026-11-30
 
@@ -583,10 +586,64 @@ Done for v0.4.0:
 - **Draw ribbon tools in the settings**: chips with icons instead of checkboxes squeezed into 48 points.
 
 Tracked for future work:
-- **Search in the settings**, which also finds settings added later (build the index from the setting rows).
+- **Search in the settings** is implemented in v0.4.3. The index comes from the existing setting rows and groups.
 - **Math and science first**: calculation features for math, physics, chemistry, engineering, statistics,
   economics and IT get priority among new features.
 - **Exam practice**: generate or import questions of written exams (SAT, GRE, GMAT, IELTS, TOEFL), timed practice and
   answers shown afterwards; or user-made templates, or questions taken from PDFs of past exams.
 - Keep the shapes organized by use; check with the tester whether the new grid is enough.
 
+## 2026-12-12: Feedback on v0.4.2 (GitHub #2)
+
+The pen styles recording shows an existing blue patterned line turn solid around 21.7 s, then change color as
+another line is completed. The math cleanup could consume old patterned ink and give generated geometry a solid
+style. It now excludes patterned ink. The same recording shows the subject-button tooltip over the toolbar, and
+the line-hold recording shows long lines with small hooks while the pen settles. Fixed the tooltip and expanded
+line recognition without changing how short formula strokes are handled.
+
+- Consider optional presentation frames on endless canvases, straightening lines of handwriting, and a right-angle shape.
+- Make the continuous page view easier to discover when adding paper pages.
+- Include personal preferences in a restorable backup, and consider a larger undo history with a memory limit.
+- Follow up on the unspecified mixed-language settings chips and pen style quirks when the affected controls are known.
+
+## 2026-12-11: One look for menus and dialogs
+
+- Menus and dialogs of newer features kept coming out in egui's default look (small, very round buttons, plain text
+  choices, combo boxes), because nothing told a session which helpers to use. Now `docs/UI_STYLE.md` lists the helper for
+  each need, `AGENTS.md` makes it mandatory, and `kritzel-desktop/tests/ui_style.rs` fails when a file gains default
+  widgets.
+- Restyled with the new `widgets.rs` controls: the snippet gallery (name field, category dropdown, "Auswahl speichern",
+  category chips, "Mehrere wählen", icon buttons for enlarge and close, the card's right-click menu with icons, and the
+  rename, category, connection point and new category dialogs as cards), the selection's "Grösse …" dialog, the wire
+  "Markierung" menu (captions and chips) and the fill menu (menu rows, a switch for "Deckend", tool row swatches).
+
+## 2026-12-11: Tape and study mode workflow
+
+- **One header button** for tape and study mode (classic view): it shows the tape, while the study mode is on the study
+  mode (tapping it ends that mode); after leaving either mode it shows the tape again. The separate "Lernmodus" button
+  is gone (`toolbar::TOOLS` has no `study` key any more). The ribbon keeps both commands in its "Lernen" section.
+- **Tape bar**: "Farbe" opens the tape's palette choice ("Wie Stift" or any palette, plus "Farbpalette bearbeiten"). The
+  tape has its own palette like marker, text boxes and folders (setting `tapePalette`, also under Einstellungen ›
+  Farben › Paletten).
+- **Study bar**: no "Schreiben" button (it was a second writing mode without controls). "Seite zu" / "Seite auf" is one
+  toggle and "Heft zu" / "Heft auf" (notebooks with several pages) another; both show the state and switch icon and
+  label. "Stil" only in the tape bar. A new "Abdeckband" button before "Beenden" goes back to the tape.
+
+## 2026-12-12: Tape and study mode, second round
+
+- **Study bar**: the "Aufdecken" button is gone; its icon stands left of the count ("0 von 1 aufgedeckt") and shows the
+  mode.
+- **Tape on another page**: a chosen tape keeps its page current while the pointer passes over other pages (the pen on
+  its way to the tape bar used to let go of it, so its color could not be changed).
+- **Finger**: a tap beside the tapes lets go of the chosen one; a swipe still pans.
+- **Fingers that draw** ("Nur der Stift zeichnet" off): a second finger soon after the first turns the stroke into a
+  pinch that zooms and moves the page (the bit drawn before is dropped).
+- **Keyboard**: Delete and Backspace remove the chosen tape.
+- **Dotted tape**: a fourth tape look "Gepunktet" (white polka dots) in the tape bar's style menu.
+- **Lasso takes tape**: the lasso filter has "Abdeckband" (setting `selectTape`, on by default, like the eraser's).
+  Tape in a lasso selection moves, scales and takes the color with the ink, goes with Delete and Cut, and comes along
+  when duplicating, copying and pasting (the core clipboard carries `covers`); each action is one undo step. Tape stays
+  upright: turning the selection only turns its center. The ribbon has no lasso filter menu; the setting applies there
+  too.
+- **Bar at the chosen tape** (tape tool): Duplizieren, Kopieren, Ausschneiden, Löschen, in the look of the selection
+  bar. Copy, cut and paste (also Ctrl+C/X/V) work on the chosen tape and keep the tape tool.

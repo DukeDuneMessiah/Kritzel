@@ -2,7 +2,8 @@
 //! Rules in `kritzel_core::scroll_view`; here the binding:
 //!
 //! - `offset` stays the origin of the **current** page (like `ox`/`oy` of the web app). Pen, lasso, text,
-//!   eraser etc. therefore work unchanged on exactly one page.
+//!   eraser etc. therefore work unchanged on exactly one page. Ink that runs over onto a neighbouring page stays on
+//!   its own page; eraser and lasso reach it from the page it lies over (`editor_overflow`).
 //! - All pages in the window are drawn; shapes are additionally kept ready for one window height above and below
 //!   (no gaps when zooming out).
 //! - The current page follows scrolling: the page under the hovering pointer, otherwise the one in the window center.
@@ -105,6 +106,9 @@ impl Editor {
             && !self.has_pdf_text_selection()
             && self.shape_draft.is_none()
             && self.study.drag.is_none()
+            // A chosen tape belongs to its page too (user report 2026-12-12: the pen on its way to the tape bar
+            // passed over the page above and the tape lost its selection, so its color could not be changed).
+            && self.study.selected.is_none()
             && self.object_touch.is_none()
             && self.shape_touch.is_none()
             && self.ruler_drag.is_none()
@@ -429,6 +433,48 @@ mod tests {
             vec![],
         );
         assert_eq!(ed.page, ed.page_at_screen(rect, bottom));
+    }
+
+    /// User report 2026-12-12: a tape chosen on the lower page lost its selection as soon as the pen passed over the
+    /// page above on its way to the tape bar, so its color could not be changed.
+    #[test]
+    fn a_chosen_tape_keeps_its_page_while_the_pointer_passes_over_another() {
+        let (mut ed, ctx) = scrolling(3);
+        let rect = ed.canvas_rect.unwrap();
+        let lay = ed.doc_layout();
+        let v = ed.doc_origin(&lay);
+        let p1_bottom = (lay.origin(0).1 + lay.sizes[0].1) as f32 * ed.zoom;
+        ed.set_doc_origin(&lay, vec2(v.x, rect.height() * 0.5 - p1_bottom));
+        let (top, bottom) = (
+            rect.center_top() + vec2(0.0, 30.0),
+            rect.center_bottom() - vec2(0.0, 60.0),
+        );
+        let (upper, lower) = (
+            ed.page_at_screen(rect, top),
+            ed.page_at_screen(rect, bottom),
+        );
+        assert_ne!(upper, lower);
+        ed.toggle_cover_tool();
+        frame(
+            &mut ed,
+            &ctx,
+            vec![
+                pen(Phase::Down, bottom - vec2(60.0, 20.0)),
+                pen(Phase::Move, bottom + vec2(60.0, 20.0)),
+                pen(Phase::Up, bottom + vec2(60.0, 20.0)),
+            ],
+        );
+        assert_eq!(ed.page, lower);
+        assert!(ed.study.selected.is_some(), "the new tape is chosen");
+        for at in [top, rect.center(), top] {
+            frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(at)], vec![]);
+            assert_eq!(ed.page, lower, "pointer at {at:?}");
+            assert!(ed.study.selected.is_some(), "pointer at {at:?}");
+        }
+        // Once the tape is let go, the page follows the pointer again.
+        ed.study.selected = None;
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(top)], vec![]);
+        assert_eq!(ed.page, upper);
     }
 
     #[test]

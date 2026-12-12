@@ -65,6 +65,8 @@ mod tools;
 use tools::{ShapeChoice, ShapeDraft};
 #[path = "editor_links.rs"]
 mod links;
+#[path = "editor_overflow.rs"]
+mod overflow;
 #[path = "editor_scroll.rs"]
 mod scroll;
 #[path = "editor_sel_bar.rs"]
@@ -87,6 +89,9 @@ mod text_toolbar;
 #[cfg(test)]
 #[path = "editor_toolbar_tests.rs"]
 mod toolbar_tests;
+#[cfg(test)]
+#[path = "editor_zoomed_out_tests.rs"]
+mod zoomed_out_tests;
 use text::{TextEdit, TextTap};
 #[path = "editor_alignment.rs"]
 mod alignment;
@@ -141,6 +146,8 @@ mod pen_actions;
 mod pen_sets;
 #[path = "editor_pointer.rs"]
 mod pointer;
+/// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
+pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
 #[path = "editor_presets.rs"]
 mod presets;
 #[path = "editor_quick_clip.rs"]
@@ -181,6 +188,7 @@ mod search;
 mod shape_hold;
 #[path = "editor_split.rs"]
 mod split;
+pub(crate) use split::Split as AlongsidePdf;
 #[path = "editor_study.rs"]
 mod study;
 #[path = "editor_tool_row.rs"]
@@ -193,8 +201,9 @@ use view::{CanvasFrame, View};
 
 /// Highest tool identifier in [`Editor::rail`].
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
-/// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17).
-const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 7, 9];
+/// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17), tape and study
+/// mode behind one button (6; it shows the study mode while that is on).
+const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
 type CommentMark = (geom::Bounds, Color32, Option<String>);
@@ -287,6 +296,10 @@ struct Cached {
 enum PageEdit {
     Elements(kritzel_core::history::ElementEdit),
     Study(Option<Vec<u8>>),
+    /// Edit of another page (by id), e.g. ink a lasso took over from it (`editor_overflow`).
+    Other(String, kritzel_core::history::ElementEdit),
+    /// Several edits as one step (undone in reverse order).
+    Group(Vec<PageEdit>),
 }
 
 impl From<kritzel_core::history::ElementEdit> for PageEdit {
@@ -300,6 +313,14 @@ impl PageEdit {
         match self {
             Self::Elements(edit) => Self::Elements(edit.apply(editor.elements_mut())),
             Self::Study(bytes) => Self::Study(editor.swap_study_data(bytes)),
+            Self::Other(page, edit) => {
+                let inverse = edit.apply(editor.other_page_elements_mut(&page));
+                Self::Other(page, inverse)
+            }
+            // The inverses in reverse order: applying the result again redoes the steps in their order.
+            Self::Group(edits) => {
+                Self::Group(edits.into_iter().rev().map(|e| e.apply(editor)).collect())
+            }
         }
     }
 }
@@ -466,6 +487,11 @@ pub struct Editor {
     /// `None` for the pens'; `text_palette` holds its colors.
     text_palette_index: Option<i32>,
     text_palette: Vec<u32>,
+    /// Palette of the cover tape (setting `tapePalette`, user wish 2026-12-11), like the text boxes': its own number
+    /// or `None` for the pens'; `tape_palette` holds its colors. Chosen with the tape bar's color button.
+    tape_palette_index: Option<i32>,
+    tape_palette: Vec<u32>,
+    pending_tape_palette: Option<Option<i32>>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
     pending_hl_palette: Option<Option<i32>>,
@@ -508,6 +534,8 @@ pub struct Editor {
     pdf_comment_pill: Option<Rect>,
     /// "Markieren" (highlight) above a PDF text selection was tapped: highlight it in the marker color.
     pdf_mark_request: bool,
+    /// "Kopieren" (copy) above a PDF text selection was tapped: put the text on the clipboard.
+    pdf_copy_request: bool,
     /// Tests: position of the favorites in the last frame.
     #[cfg(test)]
     fav_rects: Vec<Rect>,
@@ -623,6 +651,8 @@ pub struct Editor {
     live: Option<Vec<f64>>,
     /// Who draws the running stroke (`live`): a cancel of another source must not discard it.
     live_src: Option<Source>,
+    /// Start time of a running finger stroke: a second finger soon after turns it into a pinch (`finger_pinch`).
+    finger_stroke_at: Option<f64>,
     wet_mesh: ink::LiveMeshCache,
     wet_layer: render::WetLayer,
     /// Running highlighter as an opaque GPU layer (see `render::MarkerLayer`).
@@ -639,6 +669,12 @@ pub struct Editor {
     predict_ok: bool,
     erasing: bool,
     erase_session: Option<kritzel_core::eraser::EraserSession>,
+    /// Ink of other pages that leaves its page, per page id (`editor_overflow`): reached by eraser and lasso.
+    overflow_cache: HashMap<String, overflow::PageOverflow>,
+    /// Other pages with ink over the edge that the running eraser may still move to (`editor_overflow`).
+    erase_reach: Vec<overflow::Reach>,
+    /// Page the current press acts on, decided in the input loop (`Editor::page_for_press`), for `pen_down`.
+    press_page: Option<usize>,
     eraser_pixel: bool,
     eraser_radius: f64,
     pub eraser_speed_grow: bool,
@@ -647,6 +683,7 @@ pub struct Editor {
     eraser_dynamics: kritzel_core::eraser_dynamics::EraserDynamics,
     fit_zoom: f32,
     pan_from: Option<Pos2>,
+    pan_touch: bool,
     /// Lasso: outline in page points, selection, dragging the selection (last point), selection bar.
     lasso: Option<Vec<f64>>,
     sel: Vec<String>,
@@ -703,6 +740,8 @@ pub struct Editor {
     /// Lasso as a rectangle (setting `lassoRect`) and what it selects (settings `select*`).
     pub lasso_rect: bool,
     pub select_filter: kritzel_core::selection::SelectFilter,
+    /// The lasso also takes study tape (setting `selectTape`).
+    pub select_tape: bool,
     lasso_prefs_changed: bool,
     /// Defaults for new text boxes besides size, color and font (settings `textBold`, `textItalic`, `textAlign`).
     pub text_bold: bool,
@@ -1090,6 +1129,9 @@ impl Editor {
             hl_palette: PALETTE.to_vec(),
             text_palette_index: None,
             text_palette: PALETTE.to_vec(),
+            tape_palette_index: None,
+            tape_palette: PALETTE.to_vec(),
+            pending_tape_palette: None,
             pending_palette: None,
             pending_hl_palette: None,
             pending_custom_color: None,
@@ -1111,6 +1153,7 @@ impl Editor {
             pdf_comment_request: false,
             pdf_comment_pill: None,
             pdf_mark_request: false,
+            pdf_copy_request: false,
             #[cfg(test)]
             fav_rects: Vec::new(),
             presets: kritzel_core::pen_presets::defaults(),
@@ -1183,6 +1226,7 @@ impl Editor {
             fit_pending: true,
             live: None,
             live_src: None,
+            finger_stroke_at: None,
             wet_mesh: ink::LiveMeshCache::default(),
             wet_layer: render::WetLayer::default(),
             marker_layer: render::MarkerLayer::default(),
@@ -1197,6 +1241,9 @@ impl Editor {
             predict_ok: false,
             erasing: false,
             erase_session: None,
+            overflow_cache: HashMap::new(),
+            erase_reach: Vec::new(),
+            press_page: None,
             eraser_pixel: false,
             eraser_radius: 12.0,
             eraser_speed_grow: true,
@@ -1204,6 +1251,7 @@ impl Editor {
             eraser_dynamics: Default::default(),
             fit_zoom: 1.0,
             pan_from: None,
+            pan_touch: false,
             lasso: None,
             sel: vec![],
             drag_sel: None,
@@ -1238,6 +1286,7 @@ impl Editor {
             row_labels: Vec::new(),
             lasso_rect: false,
             select_filter: Default::default(),
+            select_tape: true,
             lasso_prefs_changed: false,
             text_bold: false,
             text_italic: false,
@@ -1404,6 +1453,17 @@ impl Editor {
             self.strip_repaint = true;
         }
         &mut self.file.pages.entry(id).or_default().elements
+    }
+    /// Elements of the page with this id, for an edit that is not on the current page (its preview is redrawn).
+    fn other_page_elements_mut(&mut self, page: &str) -> &mut Vec<Element> {
+        if page == self.page_ref().id {
+            return self.elements_mut();
+        }
+        if let Some(preview) = self.strip_cache.get_mut(page) {
+            preview.invalidate();
+            self.strip_repaint = true;
+        }
+        &mut self.file.pages.entry(page.to_owned()).or_default().elements
     }
     fn invalidate_shapes(&mut self) {
         self.cache.clear();
@@ -1730,6 +1790,8 @@ impl Editor {
             return;
         }
         self.finish_text();
+        // The page left may have been edited: its overflowing ink is found again when needed.
+        self.overflow_page_left();
         self.page = i.min(n - 1);
         self.alignment = None;
         self.study.clear_selection();
@@ -2210,7 +2272,7 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
-        self.size_dialog_ui(ui);
+        self.size_dialog_ui(ui, th);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }
@@ -2277,13 +2339,12 @@ impl Editor {
         icons: &mut Icons,
     ) -> egui::Response {
         let r = Rect::from_center_size(c, vec2(38.0, 38.0));
-        let resp = ui
-            .interact(
-                r,
-                ui.scope_id().with((icon, title, c.x as i32, c.y as i32)),
-                Sense::click(),
-            )
-            .on_hover_text(crate::i18n::tx(title));
+        let resp = ui.interact(
+            r,
+            ui.scope_id().with((icon, title, c.x as i32, c.y as i32)),
+            Sense::click(),
+        );
+        let resp = Self::toolbar_tooltip(resp, || crate::i18n::tx(title));
         if resp.hovered() && !disabled {
             ui.painter().circle_filled(c, 19.0, th.surface2);
         }
@@ -2299,6 +2360,15 @@ impl Editor {
             },
         );
         resp
+    }
+
+    fn toolbar_tooltip(resp: egui::Response, label: impl FnOnce() -> String) -> egui::Response {
+        if cfg!(target_os = "android") {
+            // A stylus hovering near the tablet toolbar can keep a tooltip over an adjacent tool.
+            resp
+        } else {
+            resp.on_hover_text(label())
+        }
     }
 
     /// SymbolButton 44 dp, radius 12, selected = primaryContainer.
@@ -3051,7 +3121,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 11] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -3074,12 +3144,8 @@ impl Editor {
             "Modi: Form beim Halten, Mathe, Magnet, nur der Stift zeichnet",
             17,
         ),
+        // Tape and study mode share this button; in study mode it shows `a_school` (`Editor::rail`).
         ("ag_cover", "Abdecken (Klebeband): Bereich aufziehen", 6),
-        (
-            "a_school",
-            "Lernmodus: Abdeckungen decken zu, Tippen deckt auf",
-            7,
-        ),
         ("a_extension", "Bausteine (eigene Symbole)", 9),
     ];
 
@@ -3112,9 +3178,14 @@ impl Editor {
         let mut index = 0;
         // In the order of `ids` (the user's header bar order).
         for &want in ids {
-            let Some(&(icon, title, id)) = items.iter().find(|item| item.2 == want) else {
+            let Some(&(mut icon, mut title, id)) = items.iter().find(|item| item.2 == want) else {
                 continue;
             };
+            // Tape and study mode share one button: in study mode it shows the study mode and ends it.
+            let studying = id == 6 && self.active().study.state.active;
+            if studying {
+                (icon, title) = ("a_school", "Lernmodus beenden");
+            }
             if !horizontal && (id == 3 || id == 9) {
                 ui.painter().line_segment(
                     [pos2(cx - 16.0, y - 24.0), pos2(cx + 16.0, y - 24.0)],
@@ -3129,8 +3200,7 @@ impl Editor {
                 18 => self.tool == Tool::Laser,
                 3 => self.tool == Tool::Shape,
                 5 => self.active().ruler.is_some(),
-                6 => self.active().study.covering,
-                7 => self.active().study.state.active,
+                6 => self.active().study.covering || studying,
                 8 => self.show_favs,
                 9 => self.block_gallery.is_some(),
                 10 => self.show_pages,
@@ -3218,11 +3288,7 @@ impl Editor {
                         }
                     }
                     5 => self.active_mut().toggle_ruler(),
-                    6 => self.active_mut().toggle_cover_tool(),
-                    7 => {
-                        let active = self.active_mut();
-                        active.set_study_mode(!active.study.state.active);
-                    }
+                    6 => self.cover_button(),
                     8 => {
                         self.show_favs = !self.show_favs;
                         self.favs_changed = true;
@@ -5304,6 +5370,7 @@ impl Editor {
         self.note_input(input_busy);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         self.study_toolbar(ui, th, rect, ui.is_enabled() && !self.input_blocked);
+        self.tape_bar(ui, rect, ui.is_enabled() && !self.input_blocked);
         let popup_open = self.has_open_popup(ui.ctx());
         let allow_start = allow_start
             && self.alignment.is_none()
@@ -5361,14 +5428,38 @@ impl Editor {
         if self.pen_hover.is_some() || stylus_active {
             self.note_pen_sample(ui);
         }
-        let palm_blocked =
-            self.pen_hover.is_some() || stylus_active || self.live.is_some() || self.erasing;
-        let multi = ui.input(|input| input.multi_touch());
-        self.finger_gestures(ui, rect, allow_start, palm_blocked, multi);
+        let (multi, touching) = ui.input(|input| (input.multi_touch(), input.any_touches()));
+        let pen_owns_canvas = stylus_active
+            || self.pen_hover.is_some()
+            || (self.live.is_some() && self.live_src == Some(Source::Stift));
+        let palm_blocked = self.pointer.block_palm_touch(
+            touching,
+            pen_owns_canvas
+                || (cfg!(target_os = "android") && touching && self.palm_likely_within(ui, 0.25)),
+        );
+        if palm_blocked {
+            if self.pan_touch {
+                self.pan_from = None;
+                self.pan_touch = false;
+                self.hand_tap = None;
+                self.fling_tracker.clear();
+            }
+            self.fling = None;
+        } else {
+            self.finger_pinch(multi, now);
+        }
+        self.finger_gestures(
+            ui,
+            rect,
+            allow_start,
+            palm_blocked || self.live.is_some() || self.erasing,
+            multi,
+        );
         let pinch = self.route_pinch(ui, rect, pen, allow_start && !palm_blocked, multi);
         if pinch != Some(object_touch::PinchTarget::Selection)
             && !popup_open
-            && (multi.is_none() || allow_start && ui.is_enabled() && !self.input_blocked)
+            && (multi.is_none()
+                || !palm_blocked && allow_start && ui.is_enabled() && !self.input_blocked)
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
@@ -5385,7 +5476,9 @@ impl Editor {
                     .then(|| i.pointer.hover_pos())
                     .flatten()
             });
-            self.follow_scroll(rect, hover);
+            if !palm_blocked || !touching {
+                self.follow_scroll(rect, hover);
+            }
         }
         let (pw, ph) = (self.page_ref().w as f32, self.page_ref().h as f32);
         let view = self.view(rect);
@@ -5408,7 +5501,7 @@ impl Editor {
             tip_time,
         };
 
-        let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some());
+        let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
         self.paint_pen_wheel(ui);
@@ -5463,6 +5556,9 @@ impl Editor {
         if std::mem::take(&mut self.pdf_mark_request) {
             self.mark_pdf_selection();
         }
+        if std::mem::take(&mut self.pdf_copy_request) {
+            self.copy_pdf_selection(ui.ctx());
+        }
         self.paint_comment_margin(ui, &painter, rect, view);
         if let Some(t) = newest {
             self.input_to_paint_ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -5485,8 +5581,10 @@ impl Editor {
         self.comment_ui(ui, th, pen, pen_eraser);
         self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
-        if let Some(EdAction::Toast(error)) = self.canvas_menu_ui(ui, th) {
-            self.pending_toast = Some(error);
+        match self.canvas_menu_ui(ui, th) {
+            Some(EdAction::Toast(error)) => self.pending_toast = Some(error),
+            Some(action) => self.pending_action = Some(action),
+            None => {}
         }
     }
 
@@ -5498,6 +5596,7 @@ impl Editor {
             .iter()
             .filter(|e| e.id().is_some_and(|id| self.sel.iter().any(|s| s == id)))
             .filter_map(kritzel_core::selection::bounds)
+            .chain(self.sel_cover_bounds())
             .reduce(geom::Bounds::union)
     }
 
@@ -5513,26 +5612,24 @@ impl Editor {
     }
 
     fn delete_sel(&mut self) {
-        let Ok(mut next) = kritzel_core::selection::apply(
-            self.elements(),
-            &self.sel,
-            &kritzel_core::selection::Command::Delete,
-        ) else {
+        let mark = self.undo.len();
+        let command = kritzel_core::selection::Command::Delete;
+        let Ok(mut next) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
+        else {
             return;
         };
         // A deleted automatic junction dot stays away (the wires remember it).
         kritzel_core::schematic::forbid_dots(self.elements(), &mut next);
-        if next == self.elements() {
-            self.sel.clear();
-            self.sel_bar = None;
-            return;
+        if next != self.elements() {
+            self.snapshot();
+            *self.elements_mut() = next;
+            self.invalidate_shapes();
+            self.tidy_schematic();
         }
-        self.snapshot();
-        *self.elements_mut() = next;
+        // Selected tape goes along, in the same undo step.
+        self.covers_follow(&command, mark);
         self.sel.clear();
         self.sel_bar = None;
-        self.invalidate_shapes();
-        self.tidy_schematic();
     }
 
     fn duplicate_sel(&mut self) {
@@ -5756,7 +5853,12 @@ impl Editor {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                 || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
         }) {
-            self.delete_sel();
+            // A chosen tape goes like the tape bar's "Löschen" (user wish 2026-12-12).
+            if self.study.covering && self.study.selected.is_some() {
+                self.study_action(study::Action::Delete);
+            } else {
+                self.delete_sel();
+            }
         }
         let (redo, undo, fit) = ctx.input_mut(|i| {
             (

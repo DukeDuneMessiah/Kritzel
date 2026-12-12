@@ -327,7 +327,10 @@ fn parse_percent(text: &str) -> Option<f64> {
 impl Editor {
     /// Layout of the bar for the current selection.
     pub(super) fn sel_layout(&self) -> selection_bar::Layout {
-        selection_bar::layout(Subject::Objects(Summary::of(self.elements(), &self.sel)))
+        let tapes = self.sel_covers().len();
+        selection_bar::layout(Subject::Objects(
+            Summary::of(self.elements(), &self.sel).with_tapes(tapes),
+        ))
     }
 
     /// Color, width and pen of the first selected ink (stroke or shape), if any.
@@ -345,12 +348,15 @@ impl Editor {
 
     /// Color of the first selected element that has one (ink or text box).
     fn sel_color(&self) -> Option<i64> {
-        self.elements().iter().find_map(|e| match e {
-            Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
-            Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
-            Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
-            _ => None,
-        })
+        self.elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+                Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+                Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
+                _ => None,
+            })
+            .or_else(|| self.sel_covers().first().map(|c| c.c))
     }
 
     /// Line style of the first selected ink (0 solid … 3).
@@ -542,7 +548,7 @@ impl Editor {
                                 }
                             }
                         }
-                        if let Some(pick) = self.wire_marks_button(ui, lk) {
+                        if let Some(pick) = self.wire_marks_button(ui, lk, th) {
                             mark_pick = Some(pick);
                         }
                         separator(ui, lk);
@@ -631,54 +637,73 @@ impl Editor {
         }
     }
 
-    /// The "Grösse …" dialog of the selection menu (both views: the menu is the same).
-    pub(super) fn size_dialog_ui(&mut self, ui: &mut Ui) {
+    /// The "Grösse …" dialog of the selection menu (both views: the menu is the same). A card in the app style
+    /// (docs/UI_STYLE.md): preset chips, the value field, a switch row and the card buttons.
+    pub(super) fn size_dialog_ui(&mut self, ui: &mut Ui, th: &Theme) {
         let Some(mut dialog) = self.size_dialog.take() else {
             return;
         };
         let mut done = false;
         let mut apply = None;
-        let modal = crate::material::modal(ui.ctx(), egui::Id::unique("size_dialog"), |ui| {
-            ui.set_width(320.0);
-            ui.heading(crate::i18n::t("Grösse ändern"));
-            ui.horizontal_wrapped(|ui| {
-                for percent in ["50", "75", "125", "200"] {
-                    if ui.button(format!("{percent} %")).clicked() {
-                        dialog.percent = percent.into();
+        let modal =
+            crate::material::card(ui.ctx(), th, egui::Id::unique("size_dialog"), 340.0, |ui| {
+                crate::material::card_title(ui, th, "Grösse ändern", None);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for percent in ["50", "75", "125", "200"] {
+                        if crate::widgets::chip(
+                            ui,
+                            th,
+                            dialog.percent == percent,
+                            &format!("{percent} %"),
+                        )
+                        .clicked()
+                        {
+                            dialog.percent = percent.into();
+                        }
                     }
+                });
+                crate::widgets::row(ui, |ui| {
+                    let field = crate::widgets::text_field(ui, th, &mut dialog.percent, "", 110.0);
+                    if !dialog.focused {
+                        field.request_focus();
+                        dialog.focused = true;
+                    }
+                    ui.label(
+                        egui::RichText::new("%")
+                            .font(font(13.5, W::Medium))
+                            .color(th.ink),
+                    );
+                });
+                crate::widgets::switch_row(
+                    ui,
+                    th,
+                    &mut dialog.scale_widths,
+                    "Strichstärke mitskalieren",
+                );
+                let percent = parse_percent(&dialog.percent);
+                if percent.is_none() {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t(
+                            "Gib einen Wert zwischen 5 und 2000 ein.",
+                        ))
+                        .font(font(12.5, W::Regular))
+                        .color(th.err),
+                    );
                 }
-            });
-            ui.horizontal(|ui| {
-                let field =
-                    ui.add(egui::TextEdit::singleline(&mut dialog.percent).desired_width(90.0));
-                if !dialog.focused {
-                    field.request_focus();
-                    dialog.focused = true;
-                }
-                ui.label("%");
-            });
-            ui.checkbox(
-                &mut dialog.scale_widths,
-                crate::i18n::t("Strichstärke mitskalieren"),
-            );
-            let percent = parse_percent(&dialog.percent);
-            if percent.is_none() {
-                ui.label(crate::i18n::t("Gib einen Wert zwischen 5 und 2000 ein."));
-            }
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(percent.is_some(), egui::Button::new(crate::i18n::t("OK")))
-                    .clicked()
-                    || (percent.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                ui.add_space(6.0);
+                let answer = crate::material::card_buttons(ui, th, Some("Abbrechen"), "OK", false);
+                // OK (or Enter) only with a valid value; the error line above says why not.
+                if percent.is_some()
+                    && (answer == Some(true) || ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
                     apply = percent;
                     done = true;
                 }
-                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
+                if answer == Some(false) {
                     done = true;
                 }
             });
-        });
         if modal.should_close() {
             done = true;
         }
@@ -720,6 +745,7 @@ impl Editor {
         &mut self,
         ui: &mut Ui,
         lk: Look,
+        th: &Theme,
     ) -> Option<(String, f64, Option<kritzel_core::schematic::MarkKind>)> {
         use kritzel_core::schematic::{self, MarkKind};
         if !self.schematic_mode {
@@ -744,7 +770,9 @@ impl Editor {
             "Symbole an den Enden und auf der Leitung",
         );
         let mut pick = None;
+        // One captioned group of chips per place (docs/UI_STYLE.md: chips, not egui's selectable labels).
         menu(&resp, |ui| {
+            ui.set_width(380.0);
             for (label, at) in [
                 ("Anfang", schematic::START),
                 ("Mitte", schematic::MIDDLE),
@@ -758,10 +786,12 @@ impl Editor {
                 } else {
                     MarkKind::Forward
                 };
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::t(label));
+                pointer::menu_caption(ui, th, label);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                    ui.add_space(4.0);
                     let mut choose = |text: &str, kind: Option<MarkKind>, on: bool| {
-                        if ui.selectable_label(on, crate::i18n::tx(text)).clicked() {
+                        if crate::widgets::chip(ui, th, on, text).clicked() {
                             pick = Some((id.clone(), at, kind));
                         }
                     };
@@ -878,12 +908,27 @@ impl Editor {
                 // runs, and the menu stays open when it is toggled.
                 let mut solid = self.fill_solid.unwrap_or(solid_now);
                 let solid_start = solid;
+                // Menu rows and a switch like the other app menus (docs/UI_STYLE.md), swatches like the tool row.
+                let icons = &mut self.text_icons;
                 egui::Popup::menu(&resp)
                     .app_menu()
+                    .frame(pointer::menu_frame(ui, th))
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
-                        ui.label(RichText::new(crate::i18n::t("Füllfarbe")).color(th.muted));
-                        ui.checkbox(&mut solid, crate::i18n::t("Deckend"));
+                        ui.set_width(220.0);
+                        pointer::menu_caption(ui, th, "Füllfarbe");
+                        if pointer::menu_toggle(
+                            ui,
+                            icons,
+                            th,
+                            "mi_FormatColorFill",
+                            "Deckend",
+                            solid,
+                        )
+                        .clicked()
+                        {
+                            solid = !solid;
+                        }
                         let fill = move |color: i64| {
                             if solid {
                                 Command::FillSolid { color }
@@ -891,35 +936,46 @@ impl Editor {
                                 Command::FillColor { color }
                             }
                         };
-                        ui.horizontal(|ui| {
-                            if line.is_some() && ui.button(crate::i18n::t("Wie Linie")).clicked() {
-                                command = line.map(fill);
-                                ui.close();
-                            }
-                            if ui
-                                .add_enabled(filled, egui::Button::new(crate::i18n::t("Keine")))
+                        if line.is_some()
+                            && pointer::menu_row(ui, icons, th, "mi_Brush", "Wie Linie", "", true)
                                 .clicked()
-                            {
-                                command = Some(Command::ToggleFill);
-                                ui.close();
-                            }
-                        });
+                        {
+                            command = line.map(fill);
+                            ui.close();
+                        }
+                        if pointer::menu_row(ui, icons, th, "mi_Close", "Keine", "", filled)
+                            .clicked()
+                        {
+                            command = Some(Command::ToggleFill);
+                            ui.close();
+                        }
+                        pointer::menu_separator(ui, th);
                         for row in colors.chunks(6) {
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                ui.add_space(4.0);
                                 for &c in row {
                                     let (rect, dot) =
                                         ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
                                     let col = ink::color(c, "");
-                                    ui.painter().circle_filled(
+                                    let p = ui.painter();
+                                    p.circle_filled(
                                         rect.center(),
                                         11.0,
                                         Color32::from_rgb(col.r(), col.g(), col.b()),
                                     );
-                                    ui.painter().circle_stroke(
+                                    p.circle_stroke(
                                         rect.center(),
                                         11.0,
-                                        Stroke::new(1.0, th.line2),
+                                        Stroke::new(0.5, th.line2),
                                     );
+                                    if dot.hovered() {
+                                        p.circle_stroke(
+                                            rect.center(),
+                                            13.5,
+                                            Stroke::new(1.5, th.line2),
+                                        );
+                                    }
                                     if dot.clicked() {
                                         command = Some(fill(c));
                                         ui.close();

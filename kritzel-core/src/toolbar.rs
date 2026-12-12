@@ -13,8 +13,9 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("laser", "Laserpointer"),
     // One button for the modes (shape on hold, math, magnet, only the pen); since 2026-11-24, before four buttons.
     ("modes", "Modi"),
+    // One button for tape and study mode (user wish 2026-12-11): it shows the tape, or the study mode while that is
+    // on. Before, "study" had its own button; a stored "study" key is dropped by [`clean`] and [`order`].
     ("cover", "Abdecken"),
-    ("study", "Lernmodus"),
     ("blocks", "Bausteine"),
 ];
 
