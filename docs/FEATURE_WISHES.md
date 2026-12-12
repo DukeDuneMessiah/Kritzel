@@ -576,6 +576,9 @@ Tracked for future work (from GitHub #2):
 - **Flood-fill / paint bucket tool** for closed ink shapes and diagrams.
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
+  Checked 2026-12-12: the open page already travels inside the notebook (`lastPage` in `doc.json`, written when the
+  notebook is closed or switched, restored on open), so every sync carries it. Still open: the scroll position within
+  the page and the zoom.
 - **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity). **Done 2026-12-12:**
   "Form des Tintenpunkts" (`hoverStyle`: ring, dot, crosshair) under Schreiben › Schwebender Stift.
 
@@ -720,3 +723,18 @@ Checked on the tablet reports again; four reported problems were still open in v
   download them. `suffix` placeholders are now requested by both names (with and without `.nextcloud`).
 - **Nextcloud storage locations:** `.geloescht/` keeps deleted files for 30 days, then removes them at the end of a sync.
 - Not checked yet with a running client in `xattr` mode (this machine syncs with files on demand off).
+- **Review of v0.4.4:** settings files no longer carry `systemFrame` (a window frame chosen against trouble with one
+  desktop). The canvas menu test of the screen clip pointed one row too low after the merge of two branches.
+- **Looked at, not done in this round:** dark display of PDF pages alongside (the page white, highlighters and sharp
+  detail clips are drawn separately, so inverting the raster alone is not enough), a picker for a missing Xournal++
+  background PDF (needs a structured "missing file" from the importer and a second import pass), dragging tools from
+  "Weitere Befehle" into the ribbon.
+
+### Markdown notes: where they live (question 2026-12-12)
+
+A note is a plain `.md` file next to the notebooks; Kritzel writes nothing into it (folder, favorite and trash state
+stand in `_markdown.json`), so other editors (Obsidian, VS Code, …) keep working on it, and Kritzel notices their
+changes and never overwrites them without asking. Only a **card** placed in a notebook keeps a copy of the text in the
+notebook's ZIP: either as the card's own text (no file) or, for a linked card, as the last state read from the file
+(so the card still shows on a device without that file; changes from the file replace it, changes on the card are
+written back). Cards are limited to 512 KB.
