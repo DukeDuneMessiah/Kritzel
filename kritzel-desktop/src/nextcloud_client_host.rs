@@ -21,10 +21,21 @@ pub fn config_file() -> Option<PathBuf> {
     } else if cfg!(target_os = "macos") {
         PathBuf::from(std::env::var_os("HOME")?).join("Library/Preferences/Nextcloud")
     } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?
-            .join("Nextcloud")
+        // Linux: the native client and the Flatpak (`com.nextcloud.desktopclient.nextcloud`, whose settings live in
+        // its sandbox under `~/.var/app`). The Flatpak shares the socket in `$XDG_RUNTIME_DIR/Nextcloud`, so only
+        // the settings file needs a second place to look (user report 2026-12-12: client not detected).
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let candidates = [
+            std::env::var_os("XDG_CONFIG_HOME").map(|c| PathBuf::from(c).join("Nextcloud")),
+            home.as_ref().map(|h| h.join(".config/Nextcloud")),
+            home.as_ref()
+                .map(|h| h.join(".var/app/com.nextcloud.desktopclient.nextcloud/config/Nextcloud")),
+        ];
+        return candidates
+            .into_iter()
+            .flatten()
+            .map(|dir| dir.join("nextcloud.cfg"))
+            .find(|file| file.is_file());
     }
     .join("nextcloud.cfg");
     file.is_file().then_some(file)
@@ -215,7 +226,30 @@ pub fn is_dehydrated(path: &Path, name: &str) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    ncc::placeholder_target(name, meta.len()).is_some() || windows_meta_is_dehydrated(&meta)
+    ncc::placeholder_target(name, meta.len()).is_some()
+        || windows_meta_is_dehydrated(&meta)
+        || (meta.is_file() && linux_xattr_placeholder(path))
+}
+
+/// Linux client in `xattr` mode (files on demand without the `.nextcloud` suffix): the placeholder keeps its real
+/// name and carries the extended attribute `user.nextcloud.hydrate_exec`. Asks only for the attribute's size, never
+/// reads the file.
+#[cfg(target_os = "linux")]
+fn linux_xattr_placeholder(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let name = c"user.nextcloud.hydrate_exec";
+    // SAFETY: both strings are NUL-terminated and live for the call; size 0 with a null buffer only asks for the
+    // length of the value.
+    let len = unsafe { libc::getxattr(c_path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    len >= 0
+}
+
+#[cfg(not(target_os = "linux"))]
+fn linux_xattr_placeholder(_path: &Path) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -240,7 +274,8 @@ pub fn hydrate(path: &Path) -> Result<PathBuf, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if let Some(target) = ncc::placeholder_target(&name, size) {
         let real = path.with_file_name(target);
-        if !send_command(&ncc::make_available_request(&[native(path)])) {
+        // Clients differ in which name they expect (with or without the suffix): ask for both.
+        if !send_command(&ncc::make_available_request(&[native(path), native(&real)])) {
             return Err(
                 "Der Nextcloud-Client läuft nicht: Datei dort „Lokal verfügbar machen“.".into(),
             );
@@ -248,6 +283,22 @@ pub fn hydrate(path: &Path) -> Result<PathBuf, String> {
         for _ in 0..240 {
             if real.is_file() && !path.exists() {
                 return Ok(real);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        return Err("Der Nextcloud-Client hat die Datei noch nicht geladen.".into());
+    }
+    if linux_xattr_placeholder(path) {
+        // `xattr` mode: reading would only return the empty placeholder. The client replaces the file in place and
+        // drops the attribute when the download is done.
+        if !send_command(&ncc::make_available_request(&[native(path)])) {
+            return Err(
+                "Der Nextcloud-Client läuft nicht: Datei dort „Lokal verfügbar machen“.".into(),
+            );
+        }
+        for _ in 0..240 {
+            if !linux_xattr_placeholder(path) && path.is_file() {
+                return Ok(path.to_path_buf());
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
@@ -288,6 +339,36 @@ mod tests {
         std::fs::write(&real, b"PK....").unwrap();
         assert!(is_dehydrated(&ph, "Serie.kritzel.nextcloud"));
         assert!(!is_dehydrated(&real, "Echt.kritzel"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn placeholders_of_the_xattr_mode_are_found_by_their_attribute() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("kritzel-ncc-x-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ph = dir.join("Serie.kritzel");
+        std::fs::write(&ph, b"").unwrap();
+        let c_path = std::ffi::CString::new(ph.as_os_str().as_bytes()).unwrap();
+        let value = b"nextcloud";
+        // SAFETY: NUL-terminated strings and a buffer of the given length.
+        let set = unsafe {
+            libc::setxattr(
+                c_path.as_ptr(),
+                c"user.nextcloud.hydrate_exec".as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            )
+        };
+        // Some file systems (old tmpfs) have no user attributes: nothing to check there.
+        if set == 0 {
+            assert!(is_dehydrated(&ph, "Serie.kritzel"));
+        }
+        let plain = dir.join("Echt.kritzel");
+        std::fs::write(&plain, b"PK....").unwrap();
+        assert!(!is_dehydrated(&plain, "Echt.kritzel"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

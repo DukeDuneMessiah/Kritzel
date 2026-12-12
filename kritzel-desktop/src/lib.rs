@@ -63,6 +63,7 @@ mod onedrive_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod onedrive_ui;
 mod onenote_import;
+mod reading_views;
 // In the browser `std::fs` returns nothing: the list of custom templates stays empty there.
 mod page_templates_host;
 mod paper_picker;
@@ -381,15 +382,9 @@ struct App {
     /// Open export dialog (pages, format, contents).
     export_dialog: Option<export_dialog::ExportDialog>,
     /// "Exportieren als …" (export as, `export_as_dialog`): the open dialog, the choices made in this session (format,
-    /// what to do with content the format cannot hold), the pending save location and the job writing the files.
+    /// contents, PNG options), the pending save location and the job writing the files.
     export_as: Option<export_as_dialog::ExportAsDialog>,
-    export_as_choice: (
-        Option<&'static str>,
-        std::collections::BTreeMap<
-            kritzel_core::interchange::Content,
-            kritzel_core::interchange::Handling,
-        >,
-    ),
+    export_as_choice: export_as_dialog::Remembered,
     #[cfg(not(target_arch = "wasm32"))]
     export_as_target: Option<(
         std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
@@ -406,6 +401,8 @@ struct App {
     #[cfg(not(target_arch = "wasm32"))]
     pdf_export: Option<pdf_export::PdfExport>,
     notebook_tabs: notebook_tabs::NotebookTabs,
+    /// Zoom and scroll position per notebook on this device, across restarts.
+    reading_views: reading_views::ReadingViews,
     /// Last assigned notebook ID (milliseconds), so quick successive actions never get the same one.
     last_new_id: i64,
     /// Quick notes created in this session: when leaving, the tablet asks "Behalten?" (keep?) (like the legacy Android
@@ -423,6 +420,8 @@ struct App {
     /// Running conversion of the chosen files (`poll_pdf_import`) and the library folder they go into.
     pdf_import_job:
         Option<std::sync::mpsc::Receiver<(Vec<library_notebooks::PreparedFile>, String)>>,
+    /// "Hintergrund-PDF fehlt" after importing one file (`missing_companion_ui`).
+    missing_companion: Option<library_notebooks::MissingCompanion>,
     /// "Als Datei speichern (.kritzel)" (save as file): pending target choice and the notebook's bytes.
     #[cfg(not(target_arch = "wasm32"))]
     archive_export: Option<library_notebooks::FileExport>,
@@ -453,6 +452,8 @@ struct App {
     touches: std::collections::HashSet<u64>,
     /// Inputs in a tab's menu.
     tab_edit: Option<notebook_tabs::TabEdit>,
+    /// Classic tab that the open document got only now (it had none before), see `App::leave_document`.
+    fresh_classic_tab: Option<PathBuf>,
     /// Notebook tab being dragged to a new place (ID), see `notebook_tabs::head_row`.
     tab_drag: Option<String>,
     icons: icons::Icons,
@@ -469,6 +470,10 @@ struct App {
     look_import: Option<host::FilePicker>,
     #[cfg(not(target_arch = "wasm32"))]
     look_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
+    /// "Einstellungen importieren" (import settings) file picker and the save location of an export.
+    settings_import: Option<host::FilePicker>,
+    #[cfg(not(target_arch = "wasm32"))]
+    settings_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
     /// "Palette exportieren" (export palette) save location and the content to write.
     #[cfg(not(target_arch = "wasm32"))]
     palette_export: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, String)>,
@@ -714,6 +719,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             pdf_export: None,
             notebook_tabs: Default::default(),
+            reading_views: reading_views::ReadingViews::load(),
             last_new_id: 0,
             fresh_quick: Default::default(),
             quick_leave: None,
@@ -722,6 +728,7 @@ impl App {
             import_format: None,
             frame_decorated,
             pdf_import_job: None,
+            missing_companion: None,
             #[cfg(not(target_arch = "wasm32"))]
             archive_export: None,
             ribbon: editor::Ribbon::Draw,
@@ -738,6 +745,7 @@ impl App {
             note_focus: true,
             touches: Default::default(),
             tab_edit: None,
+            fresh_classic_tab: None,
             tab_drag: None,
             icons: Default::default(),
             pen,
@@ -749,6 +757,9 @@ impl App {
             look_import: None,
             #[cfg(not(target_arch = "wasm32"))]
             look_export: None,
+            settings_import: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            settings_export: None,
             #[cfg(not(target_arch = "wasm32"))]
             palette_export: None,
             learn_pen: false,
@@ -959,11 +970,18 @@ impl App {
             self.pen_router.cancel();
             ed.attach_alongside_pdf(&mut self.alongside_pdf);
             self.editor = Some(ed);
+            // Its tab may have been closed meanwhile (closed with ×, or left unused): it gets one again.
+            if !self.cfg.settings.one_note_layout {
+                self.classic_tab_opened(path);
+            }
             return;
         }
         if self.resume_note(path) {
             self.opening = None;
             self.pen_router.cancel();
+            if !self.cfg.settings.one_note_layout && path.parent() == self.lib.data_dir() {
+                self.classic_tab_opened(path);
+            }
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -991,6 +1009,7 @@ impl App {
         if let Some(mut current) = self.editor.take() {
             current.release_pen_hold();
             self.notebook_tabs.remember(self.lib.data_dir(), &current);
+            self.reading_views.remember(&current, false);
             if let Err(error) = current.save_in_background() {
                 self.toast(error);
             }
@@ -1094,6 +1113,9 @@ impl App {
                 // Page and view of a notebook come back when returning to its tab, in both views.
                 if let Some(view) = self.notebook_tabs.view(self.lib.data_dir(), path) {
                     ed.restore_notebook_view(view);
+                } else {
+                    // After a restart: zoom and scroll of this device, if the notebook opens on that page.
+                    self.reading_views.restore(&mut ed);
                 }
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
                 if !self.cfg.settings.one_note_layout {
@@ -1275,6 +1297,7 @@ impl App {
                 self.editor = Some(ed);
                 return;
             }
+            self.reading_views.remember(&ed, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
                 self.lib.browse_folder(&ed.file.meta.folder);
@@ -1300,6 +1323,7 @@ impl App {
         if let Some(mut editor) = self.editor.take() {
             self.pen_router.cancel();
             editor.release_pen_hold();
+            self.reading_views.remember(&editor, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &editor);
             }
@@ -2181,6 +2205,7 @@ impl eframe::App for App {
             ed.double_tip = self.cfg.settings.double_tip_toggle;
             ed.hover_marker = self.cfg.settings.hover_marker;
             ed.hover_dot = self.cfg.settings.hover_dot;
+            ed.hover_style = editor::HoverStyle::from_setting(&self.cfg.settings.hover_style);
             ed.hover_opacity = self.cfg.settings.hover_opacity;
             ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
@@ -2501,12 +2526,11 @@ impl eframe::App for App {
                     }
                 }
                 Some(EdAction::ExportAs) if self.export_as.is_none() => {
-                    let (format, handling) = &self.export_as_choice;
                     self.export_as = export_as_dialog::ExportAsDialog::new(
                         &ed.file,
                         ed.current_page_index(),
-                        handling.clone(),
-                        *format,
+                        &self.export_as_choice,
+                        &self.cfg.settings.pdf_export,
                     );
                     if self.export_as.is_none() {
                         msg = Some("Kein Exportformat verfügbar.".into());
@@ -2626,8 +2650,7 @@ impl eframe::App for App {
             match outcome {
                 Some(export_as_dialog::Outcome::Export(mut request)) => {
                     self.export_as = None;
-                    self.export_as_choice =
-                        (Some(request.format), request.options.handling.clone());
+                    self.export_as_choice = request.remembered();
                     request.options.glyphs = Some(kritzel_core::diagram::Glyphs::from_json(
                         &self.cfg.settings.glyph_json,
                     ));
@@ -2700,11 +2723,7 @@ impl eframe::App for App {
                     if path.extension().is_none() {
                         path.set_extension("png");
                     }
-                    let options = kritzel_core::pdf_export::ExportOptions {
-                        vector: false,
-                        dpi: request.dpi,
-                        ..self.cfg.settings.pdf_export.clone()
-                    };
+                    let options = request.png.clone();
                     let pages: Vec<usize> = if request.options.pages.is_empty() {
                         (0..ed.file.meta.pages.len()).collect()
                     } else {
@@ -2931,9 +2950,11 @@ impl eframe::App for App {
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
             self.lib.sort =
                 kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
+            self.lib.card_size = library::CardSize::parse(&self.cfg.settings.library_card_size);
+            // One library for both views: cards or list is a choice of its own (`libraryLayout`).
             match self
                 .lib
-                .ui(ui, &th, &mut self.icons, self.cfg.settings.one_note_layout)
+                .ui(ui, &th, &mut self.icons, self.cfg.settings.library_list())
             {
                 Some(Action::Open(p)) => self.open(&p),
                 Some(Action::SelectLocation(id)) => {
@@ -2993,6 +3014,13 @@ impl eframe::App for App {
                     self.pick_root(&ctx);
                 }
                 Some(Action::Settings) => self.settings_open = true,
+                Some(Action::View(list, size)) => {
+                    self.cfg.settings.library_layout = if list { "list" } else { "cards" }.into();
+                    self.cfg.settings.library_card_size = size.key().into();
+                    if let Err(error) = self.cfg.save() {
+                        self.toast(error);
+                    }
+                }
                 Some(Action::Sort(order)) => {
                     self.cfg.settings.library_sort = order.to_setting();
                     if let Err(e) = self.cfg.save() {
@@ -3035,7 +3063,7 @@ impl eframe::App for App {
         }
         if back {
             self.set_full_view(&ctx, false);
-            self.close_editor();
+            self.leave_document();
         }
         if preferences_changed {
             if let Err(error) = self.cfg.save() {
@@ -3047,6 +3075,7 @@ impl eframe::App for App {
         }
         self.poll_palette_files();
         self.folder_dialog_ui(&ctx, &th);
+        self.missing_companion_ui(&ctx, &th);
         self.solve_dialog_ui(&ctx, &th);
         self.onenote_import_ui(&ctx, &th);
         self.new_notebook_dialog_ui(&ctx, &th);
@@ -3332,6 +3361,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        if let Some(ed) = &self.editor {
+            self.reading_views.remember(ed, true);
+        }
         let _ = self.save_documents();
         // Left notebooks: wait for the running save, write the rest.
         for ed in &mut self.retiring {

@@ -971,6 +971,7 @@ impl Split {
             ed.double_tip = primary.double_tip;
             ed.hover_marker = primary.hover_marker;
             ed.hover_dot = primary.hover_dot;
+            ed.hover_style = primary.hover_style;
             ed.hover_opacity = primary.hover_opacity;
             ed.hold_animation = primary.hold_animation;
             ed.text_font = primary.text_font;
@@ -981,6 +982,7 @@ impl Split {
             ed.text_palette.clone_from(&primary.text_palette);
             ed.tape_palette.clone_from(&primary.tape_palette);
             ed.tape_palette_index = primary.tape_palette_index;
+            ed.comment_palette.clone_from(&primary.comment_palette);
             ed.palette_choices.clone_from(&primary.palette_choices);
             // The header bar lies above the page: no stroke starts there.
             let filtered = PenFrame {

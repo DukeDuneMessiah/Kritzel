@@ -2209,6 +2209,7 @@ Gruppe bilden	Make a group
 Tab schliessen	Close tab
 Andere Tabs schliessen	Close other tabs
 Tabs rechts schliessen	Close tabs to the right
+Tabs dieses Ordners schliessen	Close tabs in this folder
 Aus der Gruppe nehmen	Remove from group
 Neue Gruppe mit diesem Tab	New group with this tab
 Zur Gruppe hinzufügen	Add to group
@@ -2322,6 +2323,8 @@ Wie Stift	Same as pens
 Paletten	Palettes
 Verschiedene Paletten	Different palettes
 Ordnerfarben (Standard)	Folder colors (standard)
+Kommentarfarben (Standard)	Comment colors (standard)
+Farben im Farbmenü eines Kommentars. Benennen kannst du jede Farbe dort, z. B. „Frage“.	Colors in a comment's color menu. You can name any color there, e.g. “Question”.
 Nur die Anzeige: Die Ordnerfarben bleiben gespeichert, andere Geräte zeigen ihre eigene Palette.	Display only: the folder colors stay stored, other devices show their own palette.
 Der Marker kann eine eigene Palette haben, zum Beispiel mit helleren Farben.	The marker can have a palette of its own, for example with lighter colors.
 Eigene Farben	Own colors
@@ -2361,6 +2364,7 @@ Unterstrichen	Underline
 FARBE	COLOR
 IN GRUPPE VERSCHIEBEN	MOVE TO GROUP
 EINFÜGEN	INSERT
+TEILEN	SHARE
 bis 	to 
 OneDrive-Konto	OneDrive account
 {} · {} pt · ziehen: umordnen	{} · {} pt · drag: reorder
@@ -2536,10 +2540,10 @@ als Seiten pro Druckrahmen bzw. um den Inhalt	as one page per print frame, or ar
 umgewandelt	converted
 weggelassen	left out
 nicht möglich, weggelassen	not possible, left out
-Umwandeln ({})	Convert ({})
+Wird umgewandelt: {}	Converted: {}
 Weglassen	Leave out
 Format	Format
-Was das Format nicht kennt	What the format cannot hold
+Standard aus: Das Bild zeigt, was unter dem Klebeband steht.	Off by default: the image shows what is under the tape.
 Exportieren als …	Export as …
 Exportieren als	Export as
 Das Heft im Format einer anderen App speichern. Was das Format nicht kennt, wird umgewandelt oder weggelassen.	Save the notebook in another app's format. What the format cannot hold is converted or left out.
@@ -2605,6 +2609,7 @@ InkML-Striche ohne X- und Y-Kanal wurden übersprungen.	InkML traces without X a
 Halte-Animation	Hold animation
 Beim Stillhalten des Stifts füllt sich an der Spitze ein kleiner Kreis, bis die Form oder das Stiftrad erscheint. Aus: Halten wirkt gleich, nur ohne Kreis.	While you hold the pen still, a small circle fills at the tip until the shape or the pen wheel appears. Off: holding works the same, just without the circle.
 Eigene Farbe	Custom color
+EIGENE FARBE	CUSTOM COLOR
 Über Tinte kritzeln radiert sie.	Scribbling over ink erases it.
 Brüche und Wurzeln werden sauber.	Fractions and roots are tidied up.
 Striche werden rechtwinklige Leitungen.	Strokes become right-angled wires.
@@ -2632,7 +2637,7 @@ Bleibt an: erneuter Doppeltipp oder Tastendruck beendet den Ausschnitt. Ein Rahm
 Zweimal kurz mit der Spitze tippen löst die gewählte Aktion aus.	Tapping twice quickly with the tip triggers the chosen action.
 Zwei Finger: rückgängig. Drei Finger: wiederholen.	Two fingers: undo. Three fingers: redo.
 Nach oben kopiert, nach unten fügt ein. Lenovo nutzt das oft für Screenshots.	Up copies, down pastes. Lenovo often uses this for screenshots.
-Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben.	Pens, marker, text boxes, tape and folders each get a palette of their own. Off: marker, text boxes and tape use the pens' palette, folders keep their colors.
+Stifte, Marker, Textfelder, Abdeckband, Ordner und Kommentare bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner und Kommentare behalten ihre Farben.	Pens, marker, text boxes, tape, folders and comments each get a palette of their own. Off: marker, text boxes and tape use the pens' palette, folders and comments keep their colors.
 Farben beim Schreiben von Text und in der Leiste eines Textfelds.	Colors when writing text and in the bar of a text box.
 Farben des Klebebands, mit dem du im Lernmodus abdeckst.	Colors of the tape you cover things with in study mode.
 Notizbuch-Navigation	Notebook navigation
@@ -2767,6 +2772,7 @@ Kategorie für den nächsten gespeicherten Baustein	Category for the next saved 
 Kategorie	Category
 Name der Kategorie	Category name
 In Gruppe verschieben	Move to group
+Ausschnitt mit Rahmen	Frame clip
 Tabellen und Diagramme	Tables and charts
 Markdown einfügen …	Insert Markdown…
 Kritzel-Bibliothek	Kritzel library
@@ -2785,3 +2791,55 @@ Suche leeren	Clear search
 Keine passenden Einstellungen.	No matching settings.
 Form beim Halten: Im Mathe-Modus werden grosse Formen, lange Linien, Pfeile und Mathe-Zeichen erkannt. Kurze Formelstriche bleiben Handschrift.	Hold to shape: math mode recognises large shapes, long lines, arrows and math signs. Short strokes in formulas stay as handwriting.
 Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen.	Smooths solid lines after lift-off. Patterned lines keep their original spacing.
+Name (optional)	Name (optional)
+Phase (°)	Phase (°)
+Finger	Finger
+Einstellungen übertragen	Transfer settings
+Alle Einstellungen	All settings
+Als kleine Datei sichern, etwa vor dem Neuinstallieren, oder auf ein anderes Gerät mitnehmen. Geöffnete Tabs, Ordner und Konten bleiben auf jedem Gerät, wie sie sind.	Keep them as a small file, for example before reinstalling, or take them to another device. Open tabs, folders and accounts stay as they are on each device.
+Einstellungen importieren	Import settings
+Einstellungen exportieren	Export settings
+Kritzel-Einstellungen	Kritzel settings
+Einstellungen übernommen.	Settings applied.
+Einstellungen gespeichert: {}	Settings saved: {}
+Einstellungen nicht gespeichert: {}	Settings not saved: {}
+Das ist keine Kritzel-Einstellungsdatei.	This is not a Kritzel settings file.
+Die Einstellungsdatei passt nicht zu dieser Kritzel-Version.	The settings file does not fit this version of Kritzel.
+Notizen und Bausteine	Notes and snippets
+Baustein …	Snippet …
+Hefte in der Bibliothek	Notebooks in the library
+Automatisch: Karten mit Vorschau; wer mit der Notizbuch-Navigation arbeitet, sieht eine Liste. Auch über den Ansicht-Knopf neben der Sortierung.	Automatic: cards with a preview; with the notebook navigation you see a list. Also through the view button beside the sort order.
+Karten	Cards
+Grösse der Karten	Card size
+Klein zeigt mehr Hefte auf einmal, gross mehr von jeder Seite.	Small shows more notebooks at once, large more of each page.
+Ansicht der Bibliothek	Library view
+Karten mit Vorschau	Cards with a preview
+Nicht verbunden	Not connected
+Verbunden mit {}	Connected to {}
+Cloud-Abgleich	Cloud sync
+Mit OneDrive oder Nextcloud: Anmelden, Abgleich und Konflikte. Auch über das Wolkensymbol in der Bibliothek.	With OneDrive or Nextcloud: sign-in, sync and conflicts. Also through the cloud symbol in the library.
+Verwalten …	Manage …
+Einrichten …	Set up …
+Abgeglichen: auf diesem Gerät und in der Cloud	Synced: on this device and in the cloud
+Auf diesem Gerät, wartet auf den Abgleich	On this device, waiting to sync
+Nur in der Cloud: wird beim Öffnen heruntergeladen	Only in the cloud: downloaded when you open it
+Auf diesem Gerät, vom Nextcloud-Client abgeglichen	On this device, synced by the Nextcloud client
+Der Nextcloud-Client gleicht gerade ab	The Nextcloud client is syncing
+Der Nextcloud-Client meldet einen Hinweis	The Nextcloud client reports a notice
+Der Nextcloud-Client meldet einen Fehler	The Nextcloud client reports an error
+Gerade nicht verfügbar	Not available right now
+Hintergrund des Kommentars	Comment background
+Zurück auf 100 %	Back to 100 %
+Form des Tintenpunkts	Shape of the ink dot
+Ring: zeigt auch die Strichbreite. Punkt: nur ein kleiner Punkt an der Spitze. Fadenkreuz: dünne Linien zum genauen Zielen.	Ring: also shows the stroke width. Dot: only a small dot at the tip. Crosshair: thin lines for precise aiming.
+Ring	Ring
+Fadenkreuz	Crosshair
+Seiten untereinander scrollen	Scroll pages one below the other
+Ansicht: Blättern oder Scrollen	View: flip or scroll
+Hintergrund-PDF fehlt	Background PDF missing
+PDF wird ausgewählt …	Choosing the PDF …
+PDF wählen …	Choose PDF …
+Hintergrund-PDF wählen	Choose background PDF
+„{}“ nennt die PDF „{}“ als Hintergrund, sie liegt aber nicht daneben. Wähle die PDF, dann kommen die Seiten mit Hintergrund.	“{}” names the PDF “{}” as its background, but it is not beside it. Choose the PDF and the pages come with their background.
+Gruppe aufklappen · ziehen verschiebt sie	Expand group · drag to move it
+Gruppe zuklappen · ziehen verschiebt sie	Collapse group · drag to move it

@@ -32,6 +32,8 @@ pub(super) struct CanvasFrame {
     pub page_h: f32,
     pub endless: bool,
     pub allow_start: bool,
+    /// An open comment: a press on the page beside it only pans or draws a clip frame.
+    pub pan_only: bool,
     pub pen_eraser: bool,
     pub tip_time: u64,
 }
@@ -154,7 +156,7 @@ impl Editor {
                     .map(|(_, label)| (*label, ""))
                     .chain([("Inhalt anzeigen", ""), ("Ausgaberahmen …", "")]);
                 // At least as wide as the four background chips and the paper color swatches.
-                let width = menu_width(ui, rows).max(4.0 * 56.0 + 3.0 * 4.0 + 16.0);
+                let width = menu_width(ui, rows).max(paper_picker_width(ui));
                 ui.set_width(if cfg!(target_os = "android") {
                     width.max(264.0)
                 } else {
@@ -182,34 +184,7 @@ impl Editor {
                     ui.close();
                 }
                 menu_separator(ui, th);
-                menu_caption(ui, th, "Hintergrund");
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for tpl in kritzel_core::page_template::TEMPLATES {
-                        if menu_chip(ui, th, kritzel_core::page_template::label(tpl), bg == tpl)
-                            .clicked()
-                        {
-                            paper_change = Some((Some(tpl), None));
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                menu_caption(ui, th, "Papierfarbe");
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(6.0);
-                    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                    for (color, name) in kritzel_core::endless::PAPER_COLORS {
-                        if paper_swatch(ui, color, paper.unwrap_or(0xFFFFFF) == color)
-                            .on_hover_text(crate::i18n::tx(name))
-                            .clicked()
-                        {
-                            paper_change = Some((None, Some(Some(color))));
-                        }
-                    }
-                });
-                ui.add_space(4.0);
+                paper_change = endless_paper_picker(ui, th, &bg, paper);
             });
         if let Some(mode) = mode {
             self.active_mut().set_canvas_override(mode);
@@ -363,6 +338,30 @@ impl Editor {
         }
     }
 
+    /// Reading lock "move up and down only": when the window gets wider or narrower (divider, rotating the tablet,
+    /// split screen) the view scales with it, so the same width of the page stays in view; with the zoom locked too
+    /// the page stays centered. Without this the page stayed where it was, partly outside, and the lock kept it there
+    /// (GitHub #2: the sideways lock "stops working when that window size changed after the lock").
+    pub(super) fn keep_sideways_framing(&mut self, rect: Rect) {
+        let width = rect.width();
+        let before = self.sideways_width.replace(width);
+        if !self.lock_sideways || self.fit_pending {
+            return;
+        }
+        let Some(before) = before.filter(|b| *b > 1.0 && (b - width).abs() > 0.5) else {
+            return;
+        };
+        if self.lock_zoom {
+            self.offset.x += (width - before) / 2.0;
+        } else {
+            let zoom = (self.zoom * width / before).clamp(0.1, 8.0);
+            // Scaled around the top left corner: the line at the top stays the line at the top.
+            self.offset *= zoom / self.zoom;
+            self.zoom = zoom;
+        }
+        self.invalidate_shapes();
+    }
+
     pub(super) fn pan_view(&mut self, delta: Vec2) {
         let delta = if self.lock_sideways {
             vec2(0.0, delta.y)
@@ -489,6 +488,13 @@ impl Editor {
             || self.shape_touch.is_some()
             || self.drag_sel.is_some()
             || pen.samples.iter().any(|s| s.src == Source::Stift)
+            // A pinch or wheel on an open comment's sheet zooms the sheet, not the page behind it.
+            || self.comment.as_ref().and_then(|d| d.sheet_rect()).is_some_and(|sheet| {
+                multi.map_or_else(
+                    || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| sheet.contains(p)),
+                    |touch| sheet.contains(touch.center_pos),
+                )
+            })
             || multi.is_some_and(|touch| {
                 touch.num_touches != 2
                     || !rect.contains(touch.center_pos)
@@ -620,7 +626,63 @@ impl ViewGesture {
     }
 }
 
-/// Round color button for paper colors, ring when selected.
+/// Width of [`endless_paper_picker`]: the four template chips side by side (their labels in the UI language).
+pub(super) fn paper_picker_width(ui: &Ui) -> f32 {
+    let chips: f32 = kritzel_core::page_template::TEMPLATES
+        .iter()
+        .map(|tpl| chip_width(ui, kritzel_core::page_template::label(tpl)))
+        .sum();
+    8.0 + chips + 3.0 * 4.0 + 8.0
+}
+
+fn chip_width(ui: &Ui, label: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        crate::i18n::tx(label).to_string(),
+        crate::theme::font(12.5, crate::theme::W::Medium),
+        Color32::WHITE,
+    );
+    (galley.size().x + 20.0).max(56.0)
+}
+
+/// Template chips and paper color swatches of an endless canvas, shared by the "Endlosblatt" menu of the classic
+/// header bar and the canvas menu. Returns the chosen change for [`Editor::set_endless_paper`].
+pub(super) fn endless_paper_picker(
+    ui: &mut Ui,
+    th: &Theme,
+    bg: &str,
+    paper: Option<u32>,
+) -> Option<(Option<&'static str>, Option<Option<u32>>)> {
+    use super::pointer::menu_caption;
+    let mut change = None;
+    menu_caption(ui, th, "Hintergrund");
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for tpl in kritzel_core::page_template::TEMPLATES {
+            if menu_chip(ui, th, kritzel_core::page_template::label(tpl), bg == tpl).clicked() {
+                change = Some((Some(tpl), None));
+            }
+        }
+    });
+    ui.add_space(6.0);
+    menu_caption(ui, th, "Papierfarbe");
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        for (color, name) in kritzel_core::endless::PAPER_COLORS {
+            if paper_swatch(ui, color, paper.unwrap_or(0xFFFFFF) == color)
+                .on_hover_text(crate::i18n::tx(name))
+                .clicked()
+            {
+                change = Some((None, Some(Some(color))));
+            }
+        }
+    });
+    ui.add_space(4.0);
+    change
+}
+
 /// Small chip of a choice in a menu row (background template): filled in the accent color when chosen.
 fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
     let height = if cfg!(target_os = "android") {
@@ -629,12 +691,7 @@ fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
         28.0
     };
     let text = crate::i18n::tx(label);
-    let galley = ui.painter().layout_no_wrap(
-        text.to_string(),
-        crate::theme::font(12.5, crate::theme::W::Medium),
-        th.ink,
-    );
-    let width = (galley.size().x + 20.0).max(56.0);
+    let width = chip_width(ui, label);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     let (fill, stroke, ink) = if on {
         (th.acc, egui::Stroke::NONE, th.onacc)
@@ -664,6 +721,7 @@ fn menu_chip(ui: &mut Ui, th: &Theme, label: &str, on: bool) -> egui::Response {
     response
 }
 
+/// Round color button for paper colors, ring when selected.
 pub(super) fn paper_swatch(ui: &mut Ui, color: u32, on: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
     let fill = Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);

@@ -131,6 +131,11 @@ fn missing_background_pdf_is_reported_not_fatal() {
     assert_eq!(imported.file.meta.pages.len(), 3);
     assert!(imported.file.meta.sources.is_empty());
     assert!(imported.report.notes.iter().any(|n| n.contains("bg.pdf")));
+    assert_eq!(
+        imported.report.missing,
+        ["bg.pdf"],
+        "the UI can ask for it by name"
+    );
 }
 
 #[test]
@@ -231,6 +236,34 @@ fn export_round_trips_through_import() {
         assert!((x - y).abs() < 0.01);
     }
     assert_eq!(a.c, b.c);
+}
+
+#[test]
+fn content_the_format_holds_can_be_left_out_too() {
+    let files = Files(HashMap::from([("Notiz.xopp.bg.pdf".into(), PDF.to_vec())]));
+    let original = import(units::gzip(sample().as_bytes()), "Notiz.xopp", &files);
+    let present = super::super::flatten::present(&original, &[]);
+    assert!(present.contains(&Content::Handwriting));
+    let mut options = ExportOptions::default();
+    for content in [
+        Content::Handwriting,
+        Content::Texts,
+        Content::Images,
+        Content::PdfBackgrounds,
+    ] {
+        options.handling.insert(content, Handling::Drop);
+    }
+    let exported = XOURNAL.export(&original, &options).unwrap();
+    assert_eq!(exported.files.len(), 1, "no background PDF beside it");
+    let xml = gunzip_text(&exported.files[0].bytes);
+    for tag in ["<stroke", "<text", "<image", r#"type="pdf""#] {
+        assert!(!xml.contains(tag), "{tag} in {xml}");
+    }
+    assert!(exported
+        .report
+        .notes
+        .iter()
+        .any(|n| n == "Handschrift: weggelassen"));
 }
 
 fn shape_notebook() -> crate::KritzelFile {

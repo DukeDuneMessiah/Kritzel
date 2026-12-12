@@ -1,5 +1,5 @@
 //! Timing rules from the legacy Android InkPageView.kt. The host schedules repaints and ends every contact.
-use crate::shape_recognition::{recognize_shape, Recognition, RecognizedShape};
+use crate::shape_recognition::{recognize_angle, recognize_shape, Recognition, RecognizedShape};
 use crate::{
     geom::{primary_shape_axis, Bounds},
     model::Element,
@@ -192,6 +192,10 @@ impl MathRules {
             }
         }
         let (w, h) = (max[0] - min[0], max[1] - min[1]);
+        // A held angle in a formula is the sign ∠ (or a "<"): it stays ink.
+        if matches!(found, Recognition::Polyline(_)) {
+            return false;
+        }
         found.shapes().iter().all(|shape| {
             if crate::geom::is_math_shape(shape.kind) {
                 return !(self.no_brackets
@@ -221,6 +225,9 @@ pub struct ShapeHold {
     steps: u8,
     /// Whether the stroke would become a shape now ([`Self::promising`]); asked at most once per wait.
     promising: Option<bool>,
+    /// Index of the ink point where the running wait began ([`Self::moved_at`]). Everything after it is the resting
+    /// pen. `None`: not known (the caller uses [`Self::moved`]), the resting part is found from the geometry.
+    rest_from: Option<usize>,
 }
 
 impl Default for ShapeHold {
@@ -235,6 +242,7 @@ impl Default for ShapeHold {
             step: [0.0; 2],
             steps: 0,
             promising: None,
+            rest_from: None,
         }
     }
 }
@@ -257,6 +265,16 @@ impl ShapeHold {
     }
 
     pub fn moved(&mut self, now_ms: u64, x: f64, y: f64) {
+        self.track(now_ms, x, y, None);
+    }
+
+    /// Like [`Self::moved`], with the number of ink points the stroke has so far (this sample included). Then the
+    /// points drawn while the pen rests are known exactly and left out of the recognition.
+    pub fn moved_at(&mut self, now_ms: u64, x: f64, y: f64, ink_points: usize) {
+        self.track(now_ms, x, y, Some(ink_points.saturating_sub(1)));
+    }
+
+    fn track(&mut self, now_ms: u64, x: f64, y: f64, index: Option<usize>) {
         if self.snapped || !x.is_finite() || !y.is_finite() {
             return;
         }
@@ -265,7 +283,7 @@ impl ShapeHold {
             .anchor
             .is_none_or(|[a, b]| (x - a).hypot(y - b) > REST_RADIUS)
         {
-            self.start_wait(now_ms, [x, y]);
+            self.start_wait(now_ms, [x, y], index);
             return;
         }
         // Once the wait is over (nothing recognized) only real movement starts another one, not a trembling pen.
@@ -279,13 +297,14 @@ impl ShapeHold {
             self.step = self.smooth;
             self.steps += 1;
             if self.steps > REST_STEPS {
-                self.start_wait(now_ms, [x, y]);
+                self.start_wait(now_ms, [x, y], index);
             }
         }
     }
 
-    fn start_wait(&mut self, now_ms: u64, at: [f64; 2]) {
+    fn start_wait(&mut self, now_ms: u64, at: [f64; 2], index: Option<usize>) {
         self.anchor = Some(at);
+        self.rest_from = index;
         self.pending = Some(now_ms.saturating_add(self.delay_ms));
         (self.smooth, self.step, self.steps) = (at, at, 0);
         self.promising = None;
@@ -347,12 +366,50 @@ impl ShapeHold {
     }
 
     fn recognize(&self, points: &[f64]) -> Option<Recognition> {
+        let points = &*self.without_rest(points);
         // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
-        // Only known shapes are recognized; arbitrary open angles and polylines stay ink.
+        // Only known shapes are recognized, and angles with two long legs; other polylines stay ink.
         crate::math_symbols::recognize_math(points)
             .or_else(|| recognize_shape(points))
             .map(Recognition::Shape)
+            // Angles only from holding: drawn freely, two legs are as likely an "L" or a "V".
+            .or_else(|| recognize_angle(points).map(Recognition::Polyline))
             .filter(|found| self.math.is_none_or(|rules| rules.allows(found, points)))
+    }
+
+    /// The ink without the trembling of the resting pen (GitHub #2: held lines stayed ink on the tablet). While the
+    /// pen rests for the hold time it shakes around its last position and adds dozens of points. They add path
+    /// length but no shape: a straight stroke then looked bent (`len >= 1.3 * gap`) and became a curve or nothing,
+    /// while closed shapes did not care. The resting part collapses into its last point. `points` are in recognition
+    /// units (about one screen point), so the geometric fallback can use [`REST_RADIUS`].
+    fn without_rest<'a>(&self, points: &'a [f64]) -> std::borrow::Cow<'a, [f64]> {
+        let all = points.as_chunks::<3>().0;
+        let Some(&last) = all.last() else {
+            return points.into();
+        };
+        let n = all.len();
+        let from = match self.rest_from {
+            Some(index) => index.min(n - 1),
+            None => {
+                let mut cut = n - 1;
+                while cut > 0
+                    && (all[cut - 1][0] - last[0]).hypot(all[cut - 1][1] - last[1]) <= REST_RADIUS
+                {
+                    cut -= 1;
+                }
+                cut
+            }
+        };
+        if from + 2 >= n {
+            return points.into();
+        }
+        let mut kept: Vec<f64> = all[..=from].iter().flatten().copied().collect();
+        kept.extend_from_slice(&last);
+        // A stroke that was nearly all rest keeps its points: the recognizers need a few of them.
+        if kept.len() < 12 {
+            return points.into();
+        }
+        kept.into()
     }
 
     pub fn cancel(&mut self) {
@@ -404,6 +461,103 @@ mod tests {
             "{:?}",
             found.points
         );
+    }
+
+    /// GitHub #2 (v0.4.2, again in v0.4.3): circles, triangles and rectangles came from holding, lines did not. The
+    /// resting pen trembles for the whole hold time; those points made a straight stroke look bent.
+    #[test]
+    fn held_lines_are_recognized_although_the_resting_pen_trembles() {
+        let mut seed = 11_u64;
+        let mut noise = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1_u64 << 53) as f64 * 2.0 - 1.0
+        };
+        for exact_index in [true, false] {
+            for hz in [120.0, 240.0] {
+                for tremor in [1.0, 2.0, 3.0] {
+                    for len in [60.0, 120.0, 250.0] {
+                        let mut hold = ShapeHold::default();
+                        let mut ink = Vec::new();
+                        let mut found = None;
+                        let step = 1000.0 / hz;
+                        let mut sample = |i: usize, x: f64, y: f64, hold: &mut ShapeHold| {
+                            ink.extend([x, y, 0.5]);
+                            let now = (i as f64 * step) as u64;
+                            if exact_index {
+                                hold.moved_at(now, x, y, ink.len() / 3);
+                            } else {
+                                hold.moved(now, x, y);
+                            }
+                            hold.tick(now, &ink)
+                        };
+                        let drawn = (0.25 * hz) as usize;
+                        for i in 0..=drawn {
+                            let t = i as f64 / drawn as f64;
+                            let along = len * t * t * (3.0 - 2.0 * t);
+                            sample(i, along + 0.3 * noise(), 0.6 * noise(), &mut hold);
+                        }
+                        for i in 1..(0.8 * hz) as usize {
+                            let phase = i as f64 / hz * 8.0 * std::f64::consts::TAU;
+                            let x = len + tremor * phase.sin() + 0.3 * tremor * noise();
+                            let y = 0.5 * tremor * (1.3 * phase).cos() + 0.3 * tremor * noise();
+                            if let Some(result) = sample(drawn + i, x, y, &mut hold) {
+                                found = Some(result);
+                                break;
+                            }
+                        }
+                        let Some(Recognition::Shape(line)) = found else {
+                            panic!(
+                                "no line: {len} pt, {hz} Hz, tremor {tremor}, exact {exact_index}"
+                            )
+                        };
+                        assert_eq!(line.kind, "LINE");
+                        assert!(
+                            (line.points[2] - len).abs() <= 2.5 * tremor + 1.0,
+                            "{line:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// GitHub #2: "New shape request: Angle. Specially, right angle."
+    #[test]
+    fn a_held_angle_becomes_two_legs_and_a_nearly_right_one_a_right_angle() {
+        let held = |points: &[f64]| {
+            let mut hold = ShapeHold::default();
+            hold.moved(0, 0.0, 0.0);
+            hold.tick(380, points)
+        };
+        // Tilted, 84° at the corner: the second leg turns to exactly 90° and keeps its length.
+        let tilted = ink(&[[0., 0.], [80., 30.], [58., 115.]]);
+        let Some(Recognition::Polyline(legs)) = held(&tilted) else {
+            panic!("angle missing")
+        };
+        assert_eq!(legs.len(), 2);
+        let (a, b, c) = (
+            [legs[0].points[0], legs[0].points[1]],
+            [legs[0].points[2], legs[0].points[3]],
+            [legs[1].points[2], legs[1].points[3]],
+        );
+        assert_eq!(b, [legs[1].points[0], legs[1].points[1]], "one corner");
+        let dot = (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]);
+        assert!(dot.abs() < 1e-6, "right angle: {legs:?}");
+        let leg = (c[0] - b[0]).hypot(c[1] - b[1]);
+        assert!((leg - 22.0_f64.hypot(85.0)).abs() < 1.0);
+        // An open 60° angle stays 60°.
+        let open = ink(&[[0., 100.], [100., 100.], [50., 13.4]]);
+        assert!(matches!(held(&open), Some(Recognition::Polyline(_))));
+        // Handwriting-sized "L" and "V" and a tick stay ink.
+        for small in [
+            ink(&[[0., 0.], [0., 30.], [22., 30.]]),
+            ink(&[[0., 0.], [14., 34.], [28., 0.]]),
+            ink(&[[0., 11.], [6., 20.], [23., 0.]]),
+        ] {
+            assert!(held(&small).is_none(), "{small:?}");
+        }
     }
 
     #[test]
@@ -529,9 +683,20 @@ mod tests {
 
     #[test]
     fn open_angles_polylines_and_handwriting_stay_ink() {
-        // An open acute angle (∠) or open U-polyline is not a known shape and must stay ink.
+        // Since GitHub #2 a held angle with two long legs becomes an angle shape, but not in math mode (∠ sign).
+        let angle = ink(&[[60., 0.], [0., 80.], [110., 80.]]);
+        let mut hold = ShapeHold::default();
+        hold.set_math(Some(MathRules::default()));
+        hold.moved(0, 0.0, 0.0);
+        assert!(hold.tick(380, &angle).is_none());
+        let mut hold = ShapeHold::default();
+        hold.moved(0, 0.0, 0.0);
+        assert!(matches!(
+            hold.tick(380, &angle),
+            Some(Recognition::Polyline(_))
+        ));
+        // An open U-polyline or a zigzag is not a known shape and must stay ink.
         for unknown in [
-            ink(&[[60., 0.], [0., 80.], [110., 80.]]),
             ink(&[[0., 0.], [60., 1.], [59., 61.], [0., 62.]]),
             ink(&[
                 [0., 0.],

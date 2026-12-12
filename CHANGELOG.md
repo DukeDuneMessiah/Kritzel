@@ -3,6 +3,63 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.5.0
+
+### New
+
+- **Comments work like a small page.** The comment sheet stays open while you pick another pen or color, zooms
+  (pinch or Ctrl + wheel, 100–800 %), and every tool works on it: lasso, text, shapes, eraser, clip frame, screen
+  clip, copy and paste, undo. It keeps its own background and paper color. The page behind can still be moved and
+  zoomed; a cross next to "Done" discards the changes of this edit.
+- **Comments get their own palette** (Settings › Colors › Palettes, with "Different palettes" on).
+- **Angles from holding:** draw two straight legs and hold; a corner close to 90° becomes an exact right angle. In
+  Math mode an angle stays handwriting (∠).
+- **Shape of the ink dot** while the pen hovers: ring (shows the stroke width), dot only or crosshair.
+- **Settings to a file and back** under Storage and backup › Transfer settings, for example before reinstalling.
+  Open tabs, folders and accounts stay as they are on each device.
+- **Background from the right-click menu:** the menu on free space has an icon row (paste, insert image, frame clip,
+  select all) and a "Background …" row for the page template and paper color.
+
+### Improved
+
+- **Export as …** chooses pages like the PDF export (all, current, odd, even or a range like 1-4, 6-8, 12) and shows
+  a switch for every kind of content on those pages, with what gets converted into what. PNG export offers the same
+  content switches as the PDF export.
+- **Undo goes on across pages.** Switching pages (or scrolling past one in the continuous view) no longer clears the
+  history; undo shows the page it changes. Page operations and ink are undone in the order they happened.
+- A notebook opens again with the zoom and scroll position you left it with on this device.
+- Classic view: right-clicking a tab renames the notebook, sets its color or closes all tabs of its folder; a tab
+  group can be dragged by its label. A notebook you only opened to look at closes its tab again when you leave it
+  without changes.
+- Classic view: settings sit next to the more menu; the second notebook beside and the presentation moved to the
+  view menu.
+- Screen clip on Windows covers all monitors.
+- Footnotes in Markdown notes are numbered and raised; the notes themselves stand at the end, and tapping a number
+  jumps there.
+- Importing a Xournal++ file whose background PDF is missing asks for the PDF instead of only saying so.
+- After adding a page in the flip view, a button above "New page" switches to scrolling the pages one below the other
+  for a few seconds.
+- Nextcloud storage locations remove files that were deleted in Nextcloud for good after 30 days.
+- Switches in menus look like the ones in the settings.
+
+### Fixed
+
+- Hold to shape: lines are recognized although the resting pen trembles during the hold (circles and rectangles
+  already worked, lines often did not).
+- A quick tick that swings out to the right no longer becomes a root sign.
+- Dotted and dashed pens: dots and dashes no longer crawl along the line while writing.
+- A palm that touches before the pen comes close no longer moves the page or flips to the next one.
+- PDF alongside: with "move up and down only" the page keeps fitting when the window gets wider or narrower.
+- Inserting a chart no longer switches between flipping and scrolling the pages.
+- Screen clip from the right-click menu did nothing.
+- The study bar's "n of m revealed" is readable in the dark and modern looks.
+- Hovering pen on the PC: only the ink dot again, without the tool icon next to it (it can be switched back on under
+  Settings › Writing › Hovering pen).
+- Nextcloud: the Flatpak desktop client on Linux is detected, and files on demand of its `xattr` mode show as "only in
+  Nextcloud" and download when opened.
+- Tablet: no tooltips over the tools at all.
+- Missing English texts (custom color label and more).
+
 ## v0.4.3
 
 ### New

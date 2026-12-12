@@ -229,8 +229,9 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   per format, `NotebookBuilder` for importers, `flatten` for exporters), described in `docs/FORMATS.md`.
   - **Xournal++** `.xopp`/`.xoj`: import (PDF background beside the file, pressure widths, highlighter, text, images)
     and export as `.xopp` (background PDF as `<file>.xopp.bg.pdf`).
-  - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages, and for everything the format
-    cannot hold the user chooses "Umwandeln" (convert) or "Weglassen" (leave out).
+  - **"Exportieren als …"** (export as) in Teilen/Share of both views: format, pages (all, current, odd, even, range
+    as in the PDF export), and a switch per kind of content on those pages (what stays, what is converted into what,
+    what the format cannot hold).
   - Import menus and the file picker's detection come from the registry (planned formats are listed greyed out).
   - **Excalidraw** `.excalidraw` and Obsidian `.excalidraw.md`: import into an endless page (free-hand with pressure,
     shapes, arrows, text with font and alignment, images, frames → print frames) and export (paper pages as frames).
@@ -382,7 +383,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
 - **Classic tabs: drag, groups, group by folder** (`classic_tabs.rs`, core `tab_groups`, setting `tabGroups`): drag to
   move; drop onto a tab to group (or join its group); group label to collapse, its menu to rename, recolor, ungroup or
   close all; right-click for close others / to the right, group by top or exact folder, show in folder; Ctrl+Tab,
-  Ctrl+Shift+Tab, Ctrl+W. Not yet: dragging a whole group by its label.
+  Ctrl+Shift+Tab, Ctrl+W. Since 2026-12-12 a whole group is dragged by its label (`tab_groups::move_group`).
 - **Bug: tapping a commented text box opened the comment** instead of the box. Only comments on PDF text open from their
   highlight; a text box's comment opens from its badge or with "Kommentieren" in the text bar (which opens the existing
   comment). Highlights and badges move with a box while it is moved or edited, and a new comment shows its highlight
@@ -527,6 +528,41 @@ Planned design on top of the existing `.kritzel` v1 format (no v2 format migrati
 - Highlight elements on the page by provenance: unchanged (normal), only in my version, only in the other version, or modified on both sides.
 - Let the user decide per stroke/element—and in bulk via lasso selection or a one-click "keep all additions from both"—whether to keep mine, keep theirs, keep both, or discard, then save the merged notebook and clean up the conflict copy.
 
+## 2026-12-12: Tools from "Weitere Befehle" into the bar by drag and drop
+
+Wish: a tool in the ribbon's "⋯" menu ("Weitere Befehle") can be dragged into the visible bar and back, instead of
+choosing the Draw ribbon tools in the settings ("Draw ribbon tools" chips). Done the same day: the menu shows every
+entry with its icon and a switch for on/off, in the interface language (a missing "✓" glyph and an untranslated
+prefix had mixed languages and boxes).
+
+Plan: long press or drag a row out of the menu; while dragging, the bar shows the drop position between its groups;
+dropping sets the bit in `ribbonDrawTools` and the order; dragging a bar button into the menu (or off the bar) unpins
+it. Touch: long press starts the drag (48 dp targets). Keep it cheap: no work per frame unless a drag is running.
+
+## 2026-12-12: Git as a storage location, sync settings in one place
+
+Wish of the user (2026-12-12): sync belongs into the settings, not only behind the cloud symbol of the library, and
+every notebook shows where its file stands. Later a **Git repository** should be a storage location like OneDrive and
+Nextcloud, with conflicts shown in the notebook.
+
+Done 2026-12-12:
+- Settings › Storage and backup › "Cloud-Abgleich" shows the connection and opens the cloud window (sign-in, sync,
+  conflicts); the cloud symbol of the library stays.
+- Cards and list show the state of each file with an explanation: synced, waiting to sync, only in the cloud
+  (downloaded when opened), and the states of the Nextcloud desktop client.
+
+Planned for Git (not started):
+- **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per
+  storage location, commit on save in the background (never on the UI thread, see `PERFORMANCE_RULES.md`), pull and
+  push on the existing sync triggers, credentials only through the system's Git credential helper or SSH agent.
+- **File states from Git** in the same badges: committed and pushed, changed locally, ahead/behind, conflict.
+- **Conflicts** open the interactive merge view of 2026-12-09 (element-level 3-way merge in `kritzel-core/src/merge.rs`
+  with the merge base from `git merge-base`) instead of text conflict markers inside a `.kritzel` ZIP; a
+  `.gitattributes` entry (`*.kritzel merge=kritzel binary`) routes Git's merge to Kritzel.
+- **History**: versions of a notebook from `git log`, open an older one read-only or restore it (one undo step).
+- Open questions: one repository per subject or per library, large PDFs (Git LFS?), Android without a Git binary
+  (`gitoxide` in Rust as the candidate).
+
 ## 2026-12-10: Community feedback (GitHub #1 & #2)
 
 Implemented right away:
@@ -541,7 +577,13 @@ Tracked for future work (from GitHub #2):
 - **Flood-fill / paint bucket tool** for closed ink shapes and diagrams.
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
-- **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity).
+  Checked 2026-12-12: the open page already travels inside the notebook (`lastPage` in `doc.json`, written when the
+  notebook is closed or switched, restored on open), so every sync carries it. **Done 2026-12-12:** zoom and scroll
+  position per notebook on this device (`reading-views.json` beside the configuration, `reading_views.rs`); they
+  come back after a restart while the notebook opens on the page they were taken on (another device that moved on
+  wins with its page).
+- **Custom hover pointer styles** (e.g. crosshair, dot-only, ring-only in addition to opacity). **Done 2026-12-12:**
+  "Form des Tintenpunkts" (`hoverStyle`: ring, dot, crosshair) under Schreiben › Schwebender Stift.
 
 ## 2026-12-11: Second round of feedback (GitHub #2)
 
@@ -566,8 +608,8 @@ bold text without a bold font):
 
 Open:
 - The OneDrive backup only carries notebooks; notes travel with a Nextcloud storage location or a sync client.
-- Pictures inside a note are shown on its page, a card only names them. No formulas;
-  footnotes appear as plain `[name]`.
+- Pictures inside a note are shown on its page, a card only names them. No formulas. (Footnotes: done 2026-12-12,
+  numbered and raised, gathered at the end of the note below a rule; the number jumps there.)
 
 Tracked for future work:
 - **Streaming video by link** (play an online video next to the notes). A pasted link opens in the browser today. Playing it
@@ -601,10 +643,34 @@ style. It now excludes patterned ink. The same recording shows the subject-butto
 the line-hold recording shows long lines with small hooks while the pen settles. Fixed the tooltip and expanded
 line recognition without changing how short formula strokes are handled.
 
-- Consider optional presentation frames on endless canvases, straightening lines of handwriting, and a right-angle shape.
-- Make the continuous page view easier to discover when adding paper pages.
-- Include personal preferences in a restorable backup, and consider a larger undo history with a memory limit.
-- Follow up on the unspecified mixed-language settings chips and pen style quirks when the affected controls are known.
+- Consider optional presentation frames on endless canvases. Straightening handwriting exists ("Handschrift
+  ausrichten" in the selection bar). **Done 2026-12-12:** a held angle with two long legs becomes an angle, close to
+  90° a right angle (not in math mode, where it is the sign ∠).
+- Make the continuous page view easier to discover when adding paper pages ("Blättern oder Scrollen"). **Done
+  2026-12-12:** for eight seconds after "Neue Seite" in the flip view a pill "Seiten untereinander scrollen" above it
+  switches to scrolling.
+- **Done 2026-12-12:** all settings export to a `.kritzel-settings` file and import back ("Ablage und Sicherung" ›
+  "Einstellungen übertragen"), without open tabs, folders and accounts. Undo goes on across page switches (the history
+  was cleared on every switch, in the continuous view while scrolling), at most 1000 steps.
+- Mixed-language settings chips: a test now fails for every fixed text without an English entry (four were missing).
+- Pen style quirks: the dots and dashes of a patterned pen crawled along the line while writing (pattern from the mean
+  pressure); fixed 2026-12-12.
+- Open: read Android's own palm verdict in the patched winit (`MotionEvent.FLAG_CANCELED` on `ACTION_POINTER_UP`,
+  `TOOL_TYPE_PALM`); needs an Android build to verify.
+
+## 2026-12-12: Review of the tablet fixes (v0.4.3)
+
+Checked on the tablet reports again; four reported problems were still open in v0.4.3:
+
+- **Held lines:** the resting pen trembles for the whole hold time (about 2 pt at the S7 FE's density are 0.4 mm). The
+  tremor added path length, so a straight stroke looked bent (`len >= 1.3 * gap`); short lines never became lines,
+  circles and rectangles did not care. The hold now knows where the rest began and leaves those points out.
+- **Tick → root:** a quick tick that swings out to the right passed the overbar rule; a root's overbar must now be
+  nearly level.
+- **Palm before the pen:** a hand landing before the pen came into hover still moved the view and collected the
+  swipe towards the next page; the view is put back.
+- **PDF alongside:** with "move up and down only" a narrower or wider window kept the old horizontal position, and the
+  lock kept the page cut off; the view now scales with the width (centered with the zoom locked).
 
 ## 2026-12-11: One look for menus and dialogs
 
@@ -647,3 +713,82 @@ line recognition without changing how short formula strokes are handled.
   too.
 - **Bar at the chosen tape** (tape tool): Duplizieren, Kopieren, Ausschneiden, Löschen, in the look of the selection
   bar. Copy, cut and paste (also Ctrl+C/X/V) work on the chosen tape and keep the tape tool.
+
+## 2026-12-12: Comment palette
+
+- **Comments get a palette of their own** like pens, marker, text boxes, tape and folders: with "Verschiedene
+  Paletten" on, Einstellungen › Farben › Paletten has a "Kommentare" row (setting `commentPalette`). Everyone starts with
+  "Kommentarfarben (Standard)", the eight built-in comment colors; with the switch off comments keep them too. A
+  comment's color menu then offers the chosen palette's colors (up to 16, eight per row), and each of them can be named
+  there like before (the names are categories in every notebook). Stored comment colors never change.
+
+## 2026-12-12: The comment sheet works like a small page
+
+- **Stays open**: picking another pen or color, scrolling, a press beside the sheet or in the other half no longer
+  closes it. Only "Fertig", Enter, Esc and the back button save and close it.
+- **Zoom**: pinch or Ctrl + wheel on the sheet zooms it between 100 % and 800 % (the page behind stays). A badge at the
+  bottom right shows the zoom with a button back to 100 %. Resizing a zoomed sheet shows more of it at the same zoom;
+  at its right or bottom edge the sheet itself grows, and back at 100 % the box takes that size. A comment always
+  opens at 100 %.
+- **All tools**: lasso (with its selection bar, Delete, Ctrl+C/X/V and Ctrl+Z on the sheet), text, shapes, hand,
+  eraser and laser act on the sheet as on the page. The clipboard is shared with the page.
+- **Background**: the header's "Hintergrund" button, the ribbon's backgrounds and paper color open or change the page
+  background dialog for the sheet: every template, spacing and paper color, kept with the comment.
+- **Screen clip** lands on the open sheet; images on the sheet are saved with the notebook.
+- **Header**: "Erledigt" is a small check toggle left of the trash.
+- Fixed: the sheet showed only blank paper while being resized; hover dot and tool preview on the sheet follow the
+  settings.
+
+## 2026-12-12: Comment sheet, second round
+
+- **Page behind**: with a comment open, the page can still be panned, scrolled and zoomed (pen, finger, mouse,
+  wheel); nothing is drawn on it. Once the comment's marker has left the window, the comment is saved and closes;
+  switching pages closes it too.
+- **Pen button**: a lasso (or shape, eraser) held on the pen button works on the sheet and returns to the pen.
+- **Clip frame**: works on the sheet and on the page behind; the clip lands on the shared clipboard and can be pasted
+  into the comment.
+- **Sheet menu**: long press or right click on the sheet opens its menu (paste, clip, screen clip, …). It used to stay
+  invisible and block the sheet.
+- **Header**: the "⋯" menu is gone ("Verschieben" is no longer needed); a cross between the trash and "Fertig" closes
+  without the changes of this edit.
+- No comment inside a comment: the sheet's bars and menu offer no "Kommentar"/"Kommentieren".
+
+## 2026-12-12: Hovering pen and Nextcloud files on demand on Linux
+
+- **Only the dot while hovering:** since the tool icon came to the PC stylus (2026-12-11) a pen icon hovered next to
+  the ink dot. On the PC the icon is off by default again (stored as `hoverToolIcon`; the old `hoverMarker` is no longer
+  read, so existing installations lose it once); "Werkzeugsymbol an der Stiftspitze" turns it back on. The tablet keeps it.
+- **Nextcloud client as Flatpak** was not detected: its settings live in
+  `~/.var/app/com.nextcloud.desktopclient.nextcloud/config/Nextcloud/`. Kritzel now looks there too.
+- **Files on demand in the `xattr` mode** of the Linux client (real file name, attribute `user.nextcloud.hydrate_exec`)
+  are recognized as "Nur in der Nextcloud" instead of being opened as an empty notebook; tapping asks the client to
+  download them. `suffix` placeholders are now requested by both names (with and without `.nextcloud`).
+- **Nextcloud storage locations:** `.geloescht/` keeps deleted files for 30 days, then removes them at the end of a sync.
+- Not checked yet with a running client in `xattr` mode (this machine syncs with files on demand off).
+- **Review of v0.4.4:** settings files no longer carry `systemFrame` (a window frame chosen against trouble with one
+  desktop). The canvas menu test of the screen clip pointed one row too low after the merge of two branches.
+- **Looked at, not done in this round:** dark display of PDF pages alongside (the page white, highlighters and sharp
+  detail clips are drawn separately, so inverting the raster alone is not enough), dragging tools from "Weitere
+  Befehle" into the ribbon.
+- **Missing Xournal++ background PDF** (FORMATS.md open item): done 2026-12-12, see below.
+
+### Markdown notes: where they live (question 2026-12-12)
+
+A note is a plain `.md` file next to the notebooks; Kritzel writes nothing into it (folder, favorite and trash state
+stand in `_markdown.json`), so other editors (Obsidian, VS Code, …) keep working on it, and Kritzel notices their
+changes and never overwrites them without asking. Only a **card** placed in a notebook keeps a copy of the text in the
+notebook's ZIP: either as the card's own text (no file) or, for a linked card, as the last state read from the file
+(so the card still shows on a device without that file; changes from the file replace it, changes on the card are
+written back). Cards are limited to 512 KB.
+
+## 2026-12-12: More wishes, second round
+
+- **Missing Xournal++ background PDF:** importing one `.xopp`/`.xoj` whose PDF is neither inside nor beside it opens
+  "Hintergrund-PDF fehlt" with "PDF wählen …" (the import runs again in the background with the chosen file for that
+  name) and "Ohne Hintergrund". Core: `interchange::Report::missing`.
+- **Classic tabs, drag a whole group:** the group label is a drag handle; the group moves as one block and never
+  splits another group (a gap inside one moves behind it). Click still collapses/expands.
+- **Reading position with zoom and scroll:** see the entry under the wish list above (`reading_views.rs`).
+- **Markdown footnotes:** `[^name]` becomes a small raised number in the order of the first reference (a link within
+  the note), the definitions stand numbered at the end below a rule (`markdown_doc`, `Block::anchor`). A card ignores
+  links within its text instead of handing `#…` to the browser.

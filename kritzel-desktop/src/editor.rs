@@ -20,6 +20,27 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use web_time::Instant;
 
+/// Look of the marker under the hovering pen tip (setting `hoverStyle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoverStyle {
+    /// Ring in the width the stroke will get, with a dot in the middle (default).
+    Ring,
+    /// Only a small dot where the stroke begins.
+    Dot,
+    /// Thin crosshair centered on the tip.
+    Cross,
+}
+
+impl HoverStyle {
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "dot" => Self::Dot,
+            "cross" => Self::Cross,
+            _ => Self::Ring,
+        }
+    }
+}
+
 #[path = "editor_table.rs"]
 mod table;
 
@@ -309,6 +330,34 @@ impl From<kritzel_core::history::ElementEdit> for PageEdit {
 }
 
 impl PageEdit {
+    /// The step with the page it belongs to named: a step of "the current page" keeps reaching its page after the
+    /// user moved on (undo history across page switches).
+    fn on_page(self, page: &str) -> Self {
+        match self {
+            Self::Elements(edit) => Self::Other(page.to_owned(), edit),
+            Self::Group(edits) => {
+                Self::Group(edits.into_iter().map(|edit| edit.on_page(page)).collect())
+            }
+            named => named,
+        }
+    }
+
+    /// The one named page this step changes; `None` for steps of the current page, of several pages or of the
+    /// study data.
+    fn page(&self) -> Option<&str> {
+        match self {
+            Self::Other(page, _) => Some(page),
+            Self::Group(edits) => {
+                let first = edits.first()?.page()?;
+                edits[1..]
+                    .iter()
+                    .all(|edit| edit.page() == Some(first))
+                    .then_some(first)
+            }
+            _ => None,
+        }
+    }
+
     fn apply(self, editor: &mut Editor) -> Self {
         match self {
             Self::Elements(edit) => Self::Elements(edit.apply(editor.elements_mut())),
@@ -402,6 +451,34 @@ pub(crate) struct NotebookView {
     fit_pending: bool,
 }
 
+impl NotebookView {
+    /// As stored in `reading-views.json`.
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page": self.page,
+            "zoom": round2(self.zoom as f64),
+            "x": round2(self.offset.x as f64),
+            "y": round2(self.offset.y as f64),
+            "fit": self.fit_pending,
+        })
+    }
+
+    pub(crate) fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let number = |key: &str| value.get(key)?.as_f64().filter(|v| v.is_finite());
+        let zoom = number("zoom")? as f32;
+        Some(Self {
+            page: value.get("page")?.as_str()?.to_owned(),
+            // The same bounds as pinch zoom, so a damaged file cannot show an empty screen.
+            zoom: zoom.clamp(0.1, 8.0),
+            offset: vec2(number("x")? as f32, number("y")? as f32),
+            fit_pending: value
+                .get("fit")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+}
+
 pub(crate) struct CanvasOptions {
     pub endless: bool,
     pub can_scroll_pages: bool,
@@ -445,10 +522,12 @@ pub struct Editor {
     pending_text: Option<(f64, f64, u64)>,
     pending_pen_action: Option<String>,
     pub double_tip: bool,
-    /// Icon of the tool for the hovering pen (setting `hoverMarker`).
+    /// Icon of the tool for the hovering pen (setting `hoverToolIcon`; off by default on the PC).
     pub hover_marker: bool,
     /// Ring under the hovering pen tip (setting `hoverDot`).
     pub hover_dot: bool,
+    /// Look of that marker: ring, dot only or crosshair (setting `hoverStyle`).
+    pub hover_style: HoverStyle,
     /// Opacity of the hovering pen indicator in percent (15–100, setting `hoverOpacity`).
     pub hover_opacity: u8,
     /// Progress ring at the pen tip while holding (setting `holdAnimation`).
@@ -492,6 +571,10 @@ pub struct Editor {
     tape_palette_index: Option<i32>,
     tape_palette: Vec<u32>,
     pending_tape_palette: Option<Option<i32>>,
+    /// Palette of the comment colors (setting `commentPalette`, user wish 2026-12-12): its own number or `None` for
+    /// the built-in comment colors; `comment_palette` holds the colors the comment's color menu offers.
+    comment_palette_index: Option<i32>,
+    comment_palette: Vec<u32>,
     /// Palette or mixed color chosen in the pen menu; they go into the settings with `store_preferences`.
     pending_palette: Option<i32>,
     pending_hl_palette: Option<Option<i32>>,
@@ -573,6 +656,9 @@ pub struct Editor {
     pub pdf_direct: Option<PathBuf>,
     page: usize,
     pub dirty: bool,
+    /// Changes were saved since the notebook was opened (`dirty` alone resets with every save). Only looking at it
+    /// (scrolling, flipping pages) is no change: see [`Self::changed_since_open`].
+    saved_changes: bool,
     /// If a save is running in the background ([`Self::save_in_background`]), its result arrives here.
     background_save: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     tool: Tool,
@@ -684,6 +770,9 @@ pub struct Editor {
     fit_zoom: f32,
     pan_from: Option<Pos2>,
     pan_touch: bool,
+    /// Page, view offset and zoom when the last touch contact went down. A contact that turns out to be the palm
+    /// (the pen comes into hover only after the hand landed) puts the view back, so the page does not jump.
+    touch_down_view: Option<(usize, Vec2, f32)>,
     /// Lasso: outline in page points, selection, dragging the selection (last point), selection bar.
     lasso: Option<Vec<f64>>,
     sel: Vec<String>,
@@ -857,6 +946,9 @@ pub struct Editor {
     images: render::ImageLoader,
     undo: Vec<PageEdit>,
     redo: Vec<PageEdit>,
+    /// Id of the page whose steps in `undo`/`redo` are still unnamed (`PageEdit::Elements`); `None`: the current
+    /// page. On a page switch they get its name, so undo goes on across pages (`editor_page_history.rs`).
+    history_page: Option<String>,
     /// Page operations (add, delete, move …), see `editor_page_history.rs`.
     page_undo: Vec<page_history::PageSnap>,
     /// Open table editor.
@@ -888,12 +980,15 @@ pub struct Editor {
     comment_margin: bool,
     /// Tablet: lock on all locked objects, faded (setting `lockBadge`).
     pub lock_badge: bool,
-    /// Lock the view (writing sheet in a comment): no zooming and panning; `Some` after fitting.
+    /// Writing sheet in a comment: fitted by the comment window, zoom only between 100 % and `SHEET_MAX_ZOOM`.
     view_locked: bool,
     /// Notebook or PDF alongside: pinching and Ctrl + wheel do not zoom, the page only moves up and down.
     lock_zoom: bool,
     lock_sideways: bool,
-    locked_view: Option<(f32, Vec2)>,
+    /// Canvas width in the last frame, for [`Self::keep_sideways_framing`].
+    sideways_width: Option<f32>,
+    /// Writing sheet in a comment: zoom at which the sheet fills its box (100 %), set by the comment window.
+    locked_view: Option<f32>,
     comment_color: i32,
     object_touch: Option<object_touch::TouchDraft>,
     shape_touch: Option<object_touch::ShapeTouch>,
@@ -949,6 +1044,9 @@ pub struct Editor {
     pending_toast: Option<String>,
     /// Action for the app from a submenu (e.g. snippet gallery from the selection bar).
     pending_action: Option<EdAction>,
+    /// When a paper page was last added by "Neue Seite": the pill "Seiten untereinander scrollen" shows for a few
+    /// seconds after that (flip view only).
+    scroll_hint_since: Option<Instant>,
     canvas_rect: Option<Rect>,
     /// Setting "Seiten im Heft: Scrollen" (pages in notebook: scroll) (`editor_scroll.rs`); the app sets it from the
     /// settings.
@@ -1056,6 +1154,11 @@ impl Editor {
         true
     }
 
+    /// Whether `view` was taken on the page open now (`ReadingViews`).
+    pub(crate) fn is_on_page(&self, view: &NotebookView) -> bool {
+        self.page_ref().id == view.page
+    }
+
     pub(crate) fn restore_notebook_view(&mut self, view: &NotebookView) {
         if let Some(index) = self
             .file
@@ -1085,6 +1188,7 @@ impl Editor {
             view_locked: false,
             lock_zoom: false,
             lock_sideways: false,
+            sideways_width: None,
             locked_view: None,
             comment_color: kritzel_core::comments::DEFAULT_COLOR as i32,
             object_touch: None,
@@ -1098,13 +1202,15 @@ impl Editor {
             path,
             page: 0,
             dirty: false,
+            saved_changes: false,
             tip_gestures: Default::default(),
             pending_dot: None,
             pending_text: None,
             pending_pen_action: None,
             double_tip: true,
-            hover_marker: true,
+            hover_marker: cfg!(target_os = "android"),
             hover_dot: true,
+            hover_style: HoverStyle::Ring,
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
@@ -1132,6 +1238,8 @@ impl Editor {
             tape_palette_index: None,
             tape_palette: PALETTE.to_vec(),
             pending_tape_palette: None,
+            comment_palette_index: None,
+            comment_palette: kritzel_core::comments::PALETTE.to_vec(),
             pending_palette: None,
             pending_hl_palette: None,
             pending_custom_color: None,
@@ -1252,6 +1360,7 @@ impl Editor {
             fit_zoom: 1.0,
             pan_from: None,
             pan_touch: false,
+            touch_down_view: None,
             lasso: None,
             sel: vec![],
             drag_sel: None,
@@ -1358,6 +1467,7 @@ impl Editor {
             images: Default::default(),
             undo: vec![],
             redo: vec![],
+            history_page: None,
             page_undo: vec![],
             table: None,
             cards: Default::default(),
@@ -1407,6 +1517,7 @@ impl Editor {
             paste_wait: None,
             pending_toast: None,
             pending_action: None,
+            scroll_hint_since: None,
             canvas_rect: None,
             text_icons: Icons::default(),
             symbol_art: Default::default(),
@@ -1474,6 +1585,8 @@ impl Editor {
         self.undo
             .push(kritzel_core::history::ElementEdit::Replace(s).into());
         self.redo.clear();
+        // A new step: no page operation can be redone after it either.
+        self.page_redo.clear();
         self.dirty = true;
     }
 
@@ -1500,6 +1613,7 @@ impl Editor {
         self.undo
             .push(kritzel_core::history::ElementEdit::RemoveSuffix(len).into());
         self.redo.clear();
+        self.page_redo.clear();
         self.dirty = true;
     }
     fn hl(&self) -> bool {
@@ -1604,6 +1718,11 @@ impl Editor {
 
     /// Saves if there are changes. Errors are returned as text.
     /// A running background save is awaited first, so that an older state never lands last.
+    /// Was anything changed since the notebook was opened, saved or not? Scrolling and flipping pages are no change.
+    pub fn changed_since_open(&self) -> bool {
+        self.dirty || self.saved_changes
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
         // An error there sets `dirty` again; the save here then rewrites the whole state.
         let _ = self.wait_for_background_save();
@@ -1634,6 +1753,7 @@ impl Editor {
         if !page_only {
             self.remember_last_page();
             self.file.meta.modified = now_ms();
+            self.saved_changes = true;
         }
         crate::host::save_notebook(&self.file, &path)
             .map_err(|e| format!("Speichern fehlgeschlagen: {e}"))?;
@@ -1673,6 +1793,7 @@ impl Editor {
         let file = self.file.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.background_save = Some(rx);
+        self.saved_changes = true;
         self.dirty = false;
         crate::host::spawn_job(move || {
             let result = match &target {
@@ -1792,14 +1913,17 @@ impl Editor {
         self.finish_text();
         // The page left may have been edited: its overflowing ink is found again when needed.
         self.overflow_page_left();
+        // Its steps stay in the history under its name (GitHub #2: undo stopped at every page switch, in the
+        // continuous view already while scrolling past a page).
+        self.name_history_page();
         self.page = i.min(n - 1);
         self.alignment = None;
         self.study.clear_selection();
         self.endless_config = None;
         self.endless_edge = None;
         self.endless_menu_open = false;
-        self.undo.clear();
-        self.redo.clear();
+        self.history_page = Some(self.page_ref().id.clone());
+        self.trim_history();
         self.live = None;
         self.cancel_shape_hold();
         self.shape_draft = None;
@@ -1820,7 +1944,9 @@ impl Editor {
 
     /// New page below the current one (like the legacy Android app's `addPage`: position `pageIndex + 1`).
     fn add_page(&mut self) {
-        self.insert_page_at(self.after_row());
+        if self.insert_page_at(self.after_row()).is_some() && !self.scroll_pages {
+            self.scroll_hint_since = Some(Instant::now());
+        }
     }
 
     /// New blank page at position `index` (0 = at the very front), format and paper like the current page (core
@@ -1908,7 +2034,7 @@ impl Editor {
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
             || self.alignment.is_some()
-            || self.comment.is_some()
+            // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).
             || self.split.editor.as_ref().is_some_and(|right| {
                 right.alignment.is_some()
                     || right.comment.is_some()
@@ -2710,16 +2836,17 @@ impl Editor {
         } else {
             ("r_flip", "Seiten: Blättern (zu Scrollen wechseln)")
         };
-        // Icons in outline style like the tools on the left. Settings, page overview and "Zweites Heft daneben" (second
-        // notebook alongside) are in the ⋮ menu (project decision, 2026-11-16): the row was too crowded.
+        // Icons in outline style like the tools on the left, listed from the right. Page overview is in the ⋮ menu,
+        // "Zweites Heft daneben" (second notebook alongside) and the presentation in the view menu (project decisions
+        // 2026-11-16 and 2026-12-12): the row was too crowded.
         let actions: [(&'static str, &str); 10] = [
             ("r_more", "Mehr"),
+            // Settings are important enough for their own button (user request 2026-11-24), right next to ⋮
+            // (2026-12-12); "Seite einpassen" moved to the zoom at the bottom right.
+            ("r_gear", "Einstellungen"),
             ("r_side", "Ansicht"),
             ("r_share", "Teilen und exportieren"),
             ("r_image", "Bild einfügen"),
-            // Settings are important enough for their own button (user request 2026-11-24); "Seite einpassen"
-            // moved to the zoom at the bottom right.
-            ("r_gear", "Einstellungen"),
             (view_icon, view_title),
             ("r_comment", "Kommentar einfügen"),
             ("r_search", "Suchen"),
@@ -2739,7 +2866,6 @@ impl Editor {
             // the legacy Android app. "Teilen und exportieren" (share and export, PDF) is only in the ⋮ menu there.
             if (cfg!(target_os = "android") && matches!(icon, "r_flip" | "r_scroll" | "r_share"))
                 || (!scroll_possible && matches!(icon, "r_flip" | "r_scroll"))
-                || (endless && icon == "r_side")
             {
                 continue;
             }
@@ -2783,8 +2909,10 @@ impl Editor {
                     }
                 }
             }
-            if icon == "r_side" {
-                self.view_popup(ui, &response, th, icons);
+            if icon == "r_side"
+                && let Some(action) = self.view_popup(ui, &response, th, icons)
+            {
+                act = Some(action);
             }
             if icon == "r_share" {
                 egui::Popup::menu(&response).app_menu().show(|ui| {
@@ -2981,7 +3109,13 @@ impl Editor {
         self.sel.clear();
         self.sel_bar = None;
         self.drag_sel = None;
-        if let Some(s) = self.undo.pop() {
+        // Page operations and element steps in the order they happened.
+        let page_first = self
+            .page_undo
+            .last()
+            .is_some_and(|snap| snap.at >= self.undo.len());
+        if !page_first && let Some(s) = self.undo.pop() {
+            let s = self.show_history_page(s);
             let cur = s.apply(self);
             self.redo.push(cur);
             self.invalidate_shapes();
@@ -3006,7 +3140,12 @@ impl Editor {
         self.sel.clear();
         self.sel_bar = None;
         self.drag_sel = None;
-        if let Some(s) = self.redo.pop() {
+        let page_first = self
+            .page_redo
+            .last()
+            .is_some_and(|snap| snap.at >= self.redo.len());
+        if !page_first && let Some(s) = self.redo.pop() {
+            let s = self.show_history_page(s);
             let cur = s.apply(self);
             self.undo.push(cur);
             self.invalidate_shapes();
@@ -3827,17 +3966,50 @@ impl Editor {
             } else {
                 color
             };
-            painter.circle_stroke(
-                pos,
-                ring + 0.5,
-                Stroke::new(2.0, paper.gamma_multiply(0.8 * op)),
-            );
-            painter.circle_stroke(
-                pos,
-                ring,
-                Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
-            );
-            painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
+            match self.hover_style {
+                HoverStyle::Ring => {
+                    painter.circle_stroke(
+                        pos,
+                        ring + 0.5,
+                        Stroke::new(2.0, paper.gamma_multiply(0.8 * op)),
+                    );
+                    painter.circle_stroke(
+                        pos,
+                        ring,
+                        Stroke::new(1.2, outline.gamma_multiply(0.9 * op)),
+                    );
+                    painter.circle_filled(pos, 1.0, outline.gamma_multiply(op));
+                }
+                HoverStyle::Dot => {
+                    // A plain dot with a thin paper halo so it stays visible on ink of the same color.
+                    painter.circle_filled(pos, 2.6, paper.gamma_multiply(0.8 * op));
+                    painter.circle_filled(pos, 1.8, outline.gamma_multiply(op));
+                }
+                HoverStyle::Cross => {
+                    // Four arms with a gap around the tip (the ink under it stays visible) and a center dot; a
+                    // paper halo keeps them readable on dark ink.
+                    let gap = (ring + 1.5).max(3.0);
+                    let arm = gap + 8.0;
+                    let arms = [
+                        vec2(1.0, 0.0),
+                        vec2(-1.0, 0.0),
+                        vec2(0.0, 1.0),
+                        vec2(0.0, -1.0),
+                    ];
+                    for halo in [true, false] {
+                        let stroke = if halo {
+                            Stroke::new(3.2, paper.gamma_multiply(0.9 * op))
+                        } else {
+                            Stroke::new(1.3, outline.gamma_multiply(op))
+                        };
+                        for dir in arms {
+                            painter.line_segment([pos + dir * gap, pos + dir * arm], stroke);
+                        }
+                    }
+                    painter.circle_filled(pos, 1.9, paper.gamma_multiply(0.9 * op));
+                    painter.circle_filled(pos, 1.1, outline.gamma_multiply(op));
+                }
+            }
             self.hover_ring_shown = true;
         }
         if !self.hover_marker {
@@ -4544,6 +4716,73 @@ impl Editor {
                 vec2((r.width() - 24.0) * progress, 3.0),
             );
             p.rect_filled(bar, CornerRadius::same(2), th.acc);
+        }
+        self.scroll_view_hint(ui, r, th, icons);
+    }
+
+    /// Feedback 2026-12-12 (GitHub #2): the continuous page view was hard to find when adding paper pages. While
+    /// flipping through a notebook with several pages, a small pill above "Neue Seite" switches to scrolling (the
+    /// same switch as Ansicht › "Blättern oder Scrollen"; the app stores it). Only for a few seconds after a page
+    /// was added there, so it never nags someone who flips on purpose.
+    fn scroll_view_hint(&mut self, ui: &mut Ui, add: Rect, th: &Theme, icons: &mut Icons) {
+        const SHOWN_FOR: f32 = 8.0;
+        let Some(since) = self.scroll_hint_since else {
+            return;
+        };
+        let age = since.elapsed().as_secs_f32();
+        if self.scroll_pages || self.file.meta.pages.len() < 2 || age > SHOWN_FOR {
+            self.scroll_hint_since = None;
+            return;
+        }
+        // One repaint when it is due to go, no frames in between.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32(SHOWN_FOR - age + 0.05));
+        let label = "Seiten untereinander scrollen";
+        let h = if cfg!(target_os = "android") {
+            48.0
+        } else {
+            34.0
+        };
+        let text_w = ui
+            .painter()
+            .layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Medium), th.ink)
+            .size()
+            .x;
+        let r = Rect::from_center_size(
+            pos2(add.center().x, add.top() - 10.0 - h / 2.0),
+            vec2(14.0 + 18.0 + 6.0 + text_w + 14.0, h),
+        );
+        let resp = ui.interact(r, ui.scope_id().with("scrollviewhint"), Sense::click());
+        let resp = Self::toolbar_tooltip(resp, || {
+            crate::i18n::tx("Ansicht: Blättern oder Scrollen").to_string()
+        });
+        let p = ui.painter();
+        let fill = if resp.hovered() {
+            th.surface2
+        } else {
+            th.surface
+        };
+        let radius = CornerRadius::same((h / 2.0) as u8);
+        p.rect_filled(r, radius, fill.gamma_multiply(0.94));
+        p.rect_stroke(r, radius, Stroke::new(1.0, th.line2), StrokeKind::Inside);
+        icons.paint(
+            p,
+            pos2(r.left() + 14.0 + 9.0, r.center().y),
+            18.0,
+            "r_scroll",
+            th.muted,
+        );
+        p.text(
+            pos2(r.left() + 14.0 + 18.0 + 6.0, r.center().y),
+            Align2::LEFT_CENTER,
+            crate::i18n::tx(label),
+            font(13.0, W::Medium),
+            th.ink,
+        );
+        if resp.clicked() {
+            self.scroll_hint_since = None;
+            self.set_scroll_pages(true);
+            self.pending_action = Some(EdAction::PageView(true));
         }
     }
 
@@ -5372,16 +5611,24 @@ impl Editor {
         self.study_toolbar(ui, th, rect, ui.is_enabled() && !self.input_blocked);
         self.tape_bar(ui, rect, ui.is_enabled() && !self.input_blocked);
         let popup_open = self.has_open_popup(ui.ctx());
-        let allow_start = allow_start
+        let free = allow_start
             && self.alignment.is_none()
-            && self.comment.is_none()
             && self.object_context.is_none()
             && self.pointer.menu.is_none()
             && !popup_open;
-        if !allow_start {
+        let allow_start = free && self.comment.is_none();
+        // An open comment (user wish 2026-12-12): the page behind can still be panned, zoomed and scrolled and a clip
+        // frame drawn on it; nothing else starts there. Not while the sheet shows a dialog or menu of its own.
+        let pan_only = free
+            && self
+                .comment
+                .as_ref()
+                .is_some_and(|draft| draft.allows_page_panning());
+        if !allow_start && !pan_only {
             self.pan_from = None;
         }
         if !allow_start
+            && !pan_only
             && (self.drawing()
                 || self.erasing
                 || self.lasso.is_some()
@@ -5428,6 +5675,7 @@ impl Editor {
         if self.pen_hover.is_some() || stylus_active {
             self.note_pen_sample(ui);
         }
+        self.keep_sideways_framing(rect);
         let (multi, touching) = ui.input(|input| (input.multi_touch(), input.any_touches()));
         let pen_owns_canvas = stylus_active
             || self.pen_hover.is_some()
@@ -5439,6 +5687,17 @@ impl Editor {
         );
         if palm_blocked {
             if self.pan_touch {
+                if self.pan_from.is_some() {
+                    // The hand landed before the pen came into hover and moved the view a little: put it back and
+                    // forget the swipe towards the next page (otherwise the next finger swipe flips the page).
+                    if let Some((page, offset, zoom)) = self.touch_down_view.take()
+                        && page == self.page
+                    {
+                        self.offset = offset;
+                        self.zoom = zoom;
+                    }
+                    self.flip_over = 0.0;
+                }
                 self.pan_from = None;
                 self.pan_touch = false;
                 self.hand_tap = None;
@@ -5459,11 +5718,14 @@ impl Editor {
         if pinch != Some(object_touch::PinchTarget::Selection)
             && !popup_open
             && (multi.is_none()
-                || !palm_blocked && allow_start && ui.is_enabled() && !self.input_blocked)
+                || !palm_blocked
+                    && (allow_start || pan_only)
+                    && ui.is_enabled()
+                    && !self.input_blocked)
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
-        self.enforce_locked_view(fitting);
+        self.enforce_locked_view(rect);
         if self.scroll_mode() {
             if fitting {
                 self.scroll_after_fit(rect);
@@ -5497,6 +5759,7 @@ impl Editor {
             page_h: ph,
             endless,
             allow_start,
+            pan_only,
             pen_eraser,
             tip_time,
         };
@@ -5520,7 +5783,7 @@ impl Editor {
         }
         self.tick_shape_hold(ui.ctx(), tip_time);
         self.tick_object_touch(ui.ctx(), tip_time);
-        self.enforce_locked_view(false);
+        self.enforce_locked_view(rect);
         let view = self.view(rect);
         cx.view = view;
 
@@ -5581,9 +5844,13 @@ impl Editor {
         self.comment_ui(ui, th, pen, pen_eraser);
         self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
+        // Every action of the canvas menu goes to the app; screen clip used to be dropped here and did nothing.
         match self.canvas_menu_ui(ui, th) {
             Some(EdAction::Toast(error)) => self.pending_toast = Some(error),
-            Some(action) => self.pending_action = Some(action),
+            Some(action) => {
+                self.pending_action = Some(action);
+                ui.ctx().request_repaint();
+            }
             None => {}
         }
     }
@@ -5763,10 +6030,13 @@ impl Editor {
             || self.media.has_dialog()
             || self.active().media.has_dialog()
             || self.alignment.is_some()
-            || self.comment.is_some()
             || self.active().alignment.is_some()
-            || self.active().comment.is_some()
         {
+            return false;
+        }
+        // An open comment: keys and clipboard act on its sheet (`editor_comments`).
+        if self.active().comment.is_some() {
+            self.comment_sheet_shortcuts(ctx);
             return false;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
@@ -6755,6 +7025,39 @@ mod favorite_drag_tests {
 #[cfg(test)]
 mod last_page_tests {
     use super::*;
+
+    /// Zoom and scroll per notebook on this device (`ReadingViews`) come back after a restart, but only while the
+    /// notebook opens on the page they were taken on.
+    #[test]
+    fn zoom_and_scroll_come_back_only_on_the_page_they_were_taken() {
+        let mut views = crate::reading_views::ReadingViews::default();
+        let mut ed = test_util::editor_pages(3, Tool::Hand);
+        ed.path = Some(PathBuf::from("Heft.kritzel"));
+        ed.file.meta.id = "heft".into();
+        ed.go(2);
+        ed.zoom = 2.5;
+        ed.offset = vec2(-120.0, -840.0);
+        ed.fit_pending = false;
+        views.remember(&ed, false);
+        let reopen = |page: usize| {
+            let mut again = Editor::new(ed.file.clone(), Some(PathBuf::from("Heft.kritzel")));
+            again.go(page);
+            let before = (again.zoom, again.offset);
+            views.restore(&mut again);
+            (before, (again.zoom, again.offset))
+        };
+        // The next app start opens page 3 (`lastPage`): the view comes back.
+        assert_eq!(reopen(2).1, (2.5, vec2(-120.0, -840.0)));
+        // Another device moved on to page 1: its page wins, the view stays as it opens.
+        let (before, after) = reopen(0);
+        assert_eq!(before, after);
+        // A notebook without a file (unsaved) is not remembered.
+        let mut loose = test_util::editor_pages(1, Tool::Hand);
+        loose.file.meta.id = "lose".into();
+        views.remember(&loose, false);
+        assert!(!views.knows("lose"));
+        assert!(NotebookView::from_json(&serde_json::json!({"page": "p", "zoom": "x"})).is_none());
+    }
 
     #[test]
     fn the_last_open_page_is_saved_and_restored_without_touching_modified() {

@@ -956,6 +956,37 @@ fn resample(points: &[Point]) -> Option<[Point; 72]> {
     }))
 }
 
+/// Shortest leg of a held angle, in recognition units (about screen points): clearly longer than the strokes of an
+/// "L", a "V" or a tick in handwriting, which stay ink.
+const ANGLE_LEG_MIN: f64 = 44.0;
+/// A corner this close to 90° becomes exactly a right angle.
+const RIGHT_ANGLE_SNAP: f64 = 10.0;
+
+/// Two straight legs meeting at one corner, an angle (GitHub #2: "New shape request: Angle. Specially, right
+/// angle"). Legs close to the axes become level or upright, a corner close to 90° exactly a right angle (the second
+/// leg turns about the corner and keeps its length).
+pub fn recognize_angle(input: &[f64]) -> Option<Vec<RecognizedShape>> {
+    let lines = recognize_polyline(input)?;
+    let [first, second] = lines.as_slice() else {
+        return None;
+    };
+    let (a, b) = (
+        [first.points[0], first.points[1]],
+        [first.points[2], first.points[3]],
+    );
+    let mut c = [second.points[2], second.points[3]];
+    let (leg_a, leg_c) = (distance(a, b), distance(b, c));
+    if leg_a.min(leg_c) < ANGLE_LEG_MIN {
+        return None;
+    }
+    if (angle(a, b, c) - 90.0).abs() <= RIGHT_ANGLE_SNAP {
+        let u = [(a[0] - b[0]) / leg_a, (a[1] - b[1]) / leg_a];
+        let side = (u[0] * (c[1] - b[1]) - u[1] * (c[0] - b[0])).signum();
+        c = [b[0] - side * u[1] * leg_c, b[1] + side * u[0] * leg_c];
+    }
+    Some(vec![shape("LINE", [a, b]), shape("LINE", [b, c])])
+}
+
 pub fn recognize_polyline(input: &[f64]) -> Option<Vec<RecognizedShape>> {
     let (points, len) = stroke(input)?;
     if len < 60.0 || distance(points[0], *points.last()?) < 0.12 * len {

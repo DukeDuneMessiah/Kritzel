@@ -27,12 +27,13 @@ pub enum Mode {
     Drop,
 }
 
-/// Decides per kind of content: native if the format supports it, otherwise the user's choice.
+/// Decides per kind of content: left out if the user chose so or the format cannot hold it, otherwise native if the
+/// format supports it, else converted.
 pub fn mode(support: Support, handling: Handling) -> Mode {
     match (support, handling) {
+        (_, Handling::Drop) | (Support::Unsupported, _) => Mode::Drop,
         (Support::Native, _) => Mode::Native,
         (Support::Convert(_), Handling::Convert) => Mode::Convert,
-        _ => Mode::Drop,
     }
 }
 
@@ -159,6 +160,9 @@ pub fn present(file: &KritzelFile, pages: &[usize]) -> BTreeSet<Content> {
         }
         for element in file.pages.get(&page.id).map_or(&[][..], |p| &p.elements) {
             match element {
+                Element::Stroke(_) => {
+                    found.insert(Content::Handwriting);
+                }
                 Element::Shape(_) => {
                     found.insert(Content::Shapes);
                 }
@@ -202,6 +206,8 @@ pub fn flatten<'a>(
     report: &mut Report,
 ) -> Result<FlatNotebook<'a>, String> {
     let decide = |content: Content| mode(support(content), options.handling(content));
+    // Comments can become text boxes wherever the format holds text, even if the user leaves the text boxes out.
+    let text_possible = support(Content::Texts) == Support::Native;
     let mut used: BTreeSet<(Content, bool)> = BTreeSet::new();
     let endless = file.endless_data().unwrap_or_default();
     let glyphs = options.glyphs.clone().unwrap_or_default();
@@ -317,6 +323,7 @@ pub fn flatten<'a>(
                     file,
                     (dx, dy),
                     &decide,
+                    text_possible,
                     &glyphs,
                     &mut items,
                     &mut used,
@@ -427,6 +434,7 @@ fn flatten_element<'a>(
     file: &'a KritzelFile,
     offset: (f64, f64),
     decide: &dyn Fn(Content) -> Mode,
+    text_possible: bool,
     glyphs: &crate::diagram::Glyphs,
     items: &mut Vec<Item<'a>>,
     used: &mut BTreeSet<(Content, bool)>,
@@ -435,7 +443,9 @@ fn flatten_element<'a>(
     let (dx, dy) = offset;
     match element {
         Element::Stroke(s) => {
-            if let Some(stroke) = flat_stroke(s, offset) {
+            if decide(Content::Handwriting) == Mode::Drop {
+                used.insert((Content::Handwriting, false));
+            } else if let Some(stroke) = flat_stroke(s, offset) {
                 items.push(Item::Stroke(stroke));
             }
         }
@@ -532,7 +542,7 @@ fn flatten_element<'a>(
         }
         Element::Comment(c) => match decide(Content::Comments) {
             Mode::Native => items.push(Item::Native(moved(element, offset))),
-            Mode::Convert if decide(Content::Texts) == Mode::Native => {
+            Mode::Convert if text_possible => {
                 used.insert((Content::Comments, true));
                 let text = match c.text.as_deref().map(str::trim) {
                     Some(text) if !text.is_empty() => format!("[{}] {text}", c.n),

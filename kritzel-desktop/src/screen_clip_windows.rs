@@ -1,10 +1,11 @@
 //! Windows part of the screen clip (`screen_clip.rs`): Kritzel takes the screenshot itself and lets the user drag the
 //! frame in its own window, so the clip lands in the notebook directly (the Snipping Tool only reaches the clipboard).
 //!
-//! - Screenshot: GDI `BitBlt` of the monitor under the pointer, in a thread. When the clip is started from Kritzel
+//! - Screenshot: GDI `BitBlt` of the whole virtual desktop (all monitors), in a thread. When the clip is started from Kritzel
 //!   itself, its own windows are excluded from the capture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004 and later)
 //!   instead of minimizing them, so the program behind is captured without waiting for an animation.
-//! - Frame: a borderless, topmost egui viewport over that monitor shows the frozen screenshot.
+//! - Frame: a borderless, topmost egui viewport over all monitors shows the frozen screenshot; the hint with the
+//!   cancel button sits on the monitor under the pointer.
 //! - Listener thread with a message-only window: Ctrl+Alt+K (`RegisterHotKey`, switched on and off from the settings
 //!   while running) and requests of a second start with `--screen-clip` (`forward`). It blocks in `GetMessageW`.
 
@@ -25,10 +26,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows,
-    FindWindowExW, FindWindowW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
-    HWND_TOPMOST, IsWindowVisible, MSG, PostMessageW, RegisterClassW, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WM_APP, WM_HOTKEY, WNDCLASSW,
+    FindWindowExW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect,
+    GetWindowThreadProcessId, HWND_MESSAGE, HWND_TOPMOST, IsWindowVisible, MSG, PostMessageW,
+    RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SWP_SHOWWINDOW, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_HOTKEY, WNDCLASSW,
 };
 
 /// Class of the listener's message-only window; a second start finds the running Kritzel by it.
@@ -148,14 +150,17 @@ pub(super) fn forward() -> bool {
     }
 }
 
-/// Screenshot of one monitor.
+/// Screenshot of all monitors (the virtual desktop).
 pub(super) struct Shot {
     rgba: Vec<u8>,
     w: u32,
     h: u32,
+    /// What the frame window shows: the screenshot, scaled down if it is larger than a GPU texture may be.
     image: egui::ColorImage,
-    /// Monitor area in pixels (left, top, width, height); the frame window goes there.
+    /// Virtual desktop in pixels (left, top, width, height); the frame window goes there.
     monitor: [i32; 4],
+    /// Monitor under the pointer in pixels relative to `monitor` (left, top, width, height): the hint goes there.
+    hint: [i32; 4],
 }
 
 pub(super) struct Overlay {
@@ -163,7 +168,8 @@ pub(super) struct Overlay {
     texture: Option<egui::TextureHandle>,
     from: Option<egui::Pos2>,
     to: egui::Pos2,
-    placed: bool,
+    /// The window has been brought to the front once.
+    focused: bool,
 }
 
 pub(super) enum Stage {
@@ -193,6 +199,7 @@ impl Stage {
             Vec::new()
         };
         let wait = !excluded.is_empty();
+        let max_side = ctx.input(|i| i.max_texture_side);
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         // If the thread cannot start, `tx` is dropped: the next frame sees "disconnected" and restores the windows.
@@ -203,7 +210,7 @@ impl Stage {
                     // The compositor applies the exclusion with its next frame.
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                let _ = tx.send(capture());
+                let _ = tx.send(capture(max_side));
                 ctx.request_repaint();
             });
         Self::Capturing { rx, excluded }
@@ -228,7 +235,7 @@ impl Stage {
                         texture: None,
                         from: None,
                         to: egui::Pos2::ZERO,
-                        placed: false,
+                        focused: false,
                     }))),
                     Err(error) => Step::CaptureFailed(error),
                 }
@@ -297,27 +304,34 @@ fn restore(windows: &[isize]) {
     }
 }
 
-/// Screenshot of the monitor under the pointer or pen, in pixels.
-fn capture() -> Result<Shot, String> {
+/// Screenshot of all monitors, in pixels (user feedback 2026-12-12: a clip started from Kritzel only reached the
+/// monitor Kritzel was on). `max_side`: largest texture the frame window can show.
+fn capture(max_side: usize) -> Result<Shot, String> {
     // SAFETY: GDI calls with objects created and released here; the buffer matches the bitmap size.
     unsafe {
-        let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        let mut info: MONITORINFO = std::mem::zeroed();
-        info.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(monitor, &mut info) == 0 {
-            return Err("Bildschirm nicht gefunden.".into());
-        }
-        let RECT {
-            left,
-            top,
-            right,
-            bottom,
-        } = info.rcMonitor;
-        let (w, h) = (right - left, bottom - top);
+        let (left, top, w, h) = (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        );
         if w <= 0 || h <= 0 {
             return Err("Bildschirm nicht gefunden.".into());
+        }
+        // The hint goes on the monitor the user works on; without it, on the whole desktop.
+        let mut hint = [0, 0, w, h];
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
+            let RECT {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            } = info.rcMonitor;
+            hint = [l - left, t - top, r - l, b - t];
         }
         let screen = GetDC(std::ptr::null_mut());
         let mem = CreateCompatibleDC(screen);
@@ -356,15 +370,33 @@ fn capture() -> Result<Shot, String> {
             px.swap(0, 2);
             px[3] = 255;
         }
-        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+        let image = preview(&rgba, w as u32, h as u32, max_side);
         Ok(Shot {
             rgba,
             w: w as u32,
             h: h as u32,
             image,
             monitor: [left, top, w, h],
+            hint,
         })
     }
+}
+
+/// The screenshot as a texture image, scaled down to `max_side` if needed (several monitors side by side can be wider
+/// than the GPU allows). Only the picture in the frame window gets smaller: the clip is cut from the full screenshot.
+fn preview(rgba: &[u8], w: u32, h: u32, max_side: usize) -> egui::ColorImage {
+    let max_side = max_side.max(1) as u32;
+    if w <= max_side && h <= max_side {
+        return egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba);
+    }
+    let f = max_side as f64 / w.max(h) as f64;
+    let (sw, sh) = (
+        ((w as f64 * f) as u32).clamp(1, max_side),
+        ((h as f64 * f) as u32).clamp(1, max_side),
+    );
+    let full = image::RgbaImage::from_raw(w, h, rgba.to_vec()).expect("Puffer passt zum Bild");
+    let small = image::imageops::thumbnail(&full, sw, sh);
+    egui::ColorImage::from_rgba_unmultiplied([sw as usize, sh as usize], small.as_raw())
 }
 
 /// Cuts out the frame and stores it as PNG (thread).
@@ -389,9 +421,11 @@ enum Frame {
     Chosen([u32; 4], f32),
 }
 
-/// Lays the frame window exactly over the monitor (in pixels, whatever the scaling) and brings it to the front.
-/// `false` while the window does not exist yet.
-fn place([x, y, w, h]: [i32; 4]) -> bool {
+/// Lays the frame window exactly over all monitors (in pixels, whatever the scaling) and brings it to the front once.
+/// Checked every frame while the frame is open: on monitors with different scaling, Windows changes the window's DPI
+/// once it covers them and the window library resizes it; it is then laid over them again (a few cheap calls, only
+/// during a clip). `false` while the window does not exist yet.
+fn place([x, y, w, h]: [i32; 4], focus: bool) -> bool {
     let title = wide(TITLE);
     // SAFETY: a window of this process, found by its own title.
     unsafe {
@@ -399,8 +433,20 @@ fn place([x, y, w, h]: [i32; 4]) -> bool {
         if hwnd.is_null() {
             return false;
         }
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
-        SetForegroundWindow(hwnd);
+        let mut now: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &mut now);
+        if [
+            now.left,
+            now.top,
+            now.right - now.left,
+            now.bottom - now.top,
+        ] != [x, y, w, h]
+        {
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+        }
+        if focus {
+            SetForegroundWindow(hwnd);
+        }
         true
     }
 }
@@ -416,11 +462,10 @@ fn show(ctx: &egui::Context, overlay: &mut Overlay) -> Frame {
         .with_inner_size([480.0, 320.0]);
     ctx.show_viewport_immediate(id, builder, |ui, _class| {
         let ctx = ui.ctx().clone();
-        if !overlay.placed {
-            overlay.placed = place(overlay.shot.monitor);
-            if !overlay.placed {
-                ctx.request_repaint();
-            }
+        if place(overlay.shot.monitor, !overlay.focused) {
+            overlay.focused = true;
+        } else {
+            ctx.request_repaint();
         }
         let texture = overlay
             .texture
@@ -503,11 +548,17 @@ fn show(ctx: &egui::Context, overlay: &mut Overlay) -> Frame {
                 painter.rect_filled(full, 0.0, shade);
             }
         }
-        // Hint and cancel at the top centre (Esc needs the keyboard, the button does not; 48 px for the pen).
+        // Hint and cancel at the top centre of the monitor under the pointer (Esc needs the keyboard, the button does
+        // not; 48 px for the pen). The window starts at the desktop's top left corner, pixels map linearly to points.
+        let ppp = ctx.pixels_per_point();
+        let [hx, hy, hw, _] = overlay.shot.hint;
+        let hint_at =
+            full.min + egui::vec2((hx as f32 + hw as f32 / 2.0) / ppp, hy as f32 / ppp + 18.0);
         let mut cancel = false;
         egui::Area::new(ui.scope_id().with("kritzel_screen_clip_hint"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 18.0))
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(hint_at)
             .show(&ctx, |ui| {
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(0x1f, 0x29, 0x37))
@@ -572,6 +623,7 @@ mod tests {
             w: 40,
             h: 30,
             monitor: [0, 0, 40, 30],
+            hint: [0, 0, 40, 30],
         };
         let Ok(Outcome::Image { png, scale }) = cut(&shot, [10, 5, 20, 10], 1.5) else {
             panic!("no image");
@@ -582,15 +634,24 @@ mod tests {
         assert_eq!(back.get_pixel(0, 0).0, [10, 5, 7, 255]);
     }
 
-    /// Manual check on the device: takes a real screenshot of the monitor under the pointer.
+    /// Monitors side by side can be wider than a texture: the picture in the frame window shrinks with its aspect
+    /// ratio, a screenshot that fits stays as it is.
+    #[test]
+    fn a_desktop_wider_than_a_texture_gets_a_smaller_preview() {
+        let rgba = vec![200u8; 40 * 10 * 4];
+        assert_eq!(preview(&rgba, 40, 10, 64).size, [40, 10]);
+        assert_eq!(preview(&rgba, 40, 10, 20).size, [20, 5]);
+    }
+
+    /// Manual check on the device: takes a real screenshot of all monitors.
     /// `cargo test -p kritzel-desktop --lib screen_clip_real_capture -- --ignored --nocapture`
     #[test]
     #[ignore = "reads the screen"]
     fn screen_clip_real_capture() {
-        let shot = capture().unwrap();
+        let shot = capture(8192).unwrap();
         eprintln!(
-            "Bildschirmfoto {} × {} bei {:?}",
-            shot.w, shot.h, shot.monitor
+            "Bildschirmfoto {} × {} bei {:?}, Hinweis auf {:?}",
+            shot.w, shot.h, shot.monitor, shot.hint
         );
         assert!(shot.rgba.iter().skip(3).step_by(4).all(|&a| a == 255));
     }

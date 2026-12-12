@@ -51,8 +51,9 @@ The import menus list Rnote, Saber, Supernote, Notability and reMarkable greyed 
      the tablet return `None`, so report what is missing instead of failing.
 4. **Implement `Exporter`** if the format can be written:
    - `support(content)` says for each `Content` kind whether the format keeps it (`Native`), can convert it
-     (`Convert("als …")`) or cannot hold it (`Unsupported`). The export dialog shows the non-native kinds and the user
-     chooses "Umwandeln" (convert) or "Weglassen" (leave out).
+     (`Convert("als …")`) or cannot hold it (`Unsupported`); `Content::Handwriting` is always `Native`. The export
+     dialog lists every kind on the chosen pages with a switch (off = `Handling::Drop`, also for native kinds), shows
+     what a kind is converted into, and marks what the format cannot hold.
    - Several files (one per page, companions) go into `Exported::files`; `ExportedFile::name_for` names them after
      the file the user chose (`-2` before the extension for pages, `.bg.pdf` appended for companions).
    - `export` calls `flatten::flatten`, which applies those choices once for all formats (shapes → strokes, charts →
@@ -142,8 +143,9 @@ Files edited in several programs (Firefox, then Edge on top) arrive with all ann
   converted to text (body `11`), template page colors (page field `17`), the text box font.
 - **PDF:** pictures and connector arrows in stamps stay part of the background (not editable); text box fonts and rich
   text formatting are not kept.
-- **Xournal++:** fills of shapes that enclose an area; when the background PDF is missing, no way yet to point the import
-  at it (today: put it beside the file and import again).
+- **Xournal++:** fills of shapes that enclose an area. (Since 2026-12-12 a missing background PDF can be chosen right
+  after importing a single file: the dialog "Hintergrund-PDF fehlt" runs the import again with it; `Report::missing`.
+  With several files at once only the notice remains.)
 - **Folder dialog:** only on the PC (tablet and browser have no folder picker); comments are not counted in the summary.
 - **New formats:** see "Planned" above.
 

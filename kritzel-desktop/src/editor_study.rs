@@ -638,7 +638,9 @@ impl Editor {
                                         format!("{open} von {total}\naufgedeckt")
                                     }))
                                     .font(font(12.5, W::Medium))
-                                    .color(th.acc),
+                                    // In the text color of the bar's labels: accent blue on the grey bar of the
+                                    // dark and modern looks was hard to read (UX check 2026-12-12, contrast ~1.7:1).
+                                    .color(th.ink),
                                 );
                                 ui.add_space(8.0);
                                 let (icon, label) = if page_open {

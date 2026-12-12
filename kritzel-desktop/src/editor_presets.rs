@@ -65,6 +65,7 @@ impl Editor {
             || self.hl_palette_index != s.effective_marker_palette()
             || self.text_palette_index != s.effective_text_palette()
             || self.tape_palette_index != s.effective_tape_palette()
+            || self.comment_palette_index != s.effective_comment_palette()
             || self.custom_palette != s.custom_colors
             || self.palette_source != s.custom_palettes
         {
@@ -76,6 +77,8 @@ impl Editor {
             self.text_palette_index = s.effective_text_palette();
             self.tape_palette = s.tape_palette_colors();
             self.tape_palette_index = s.effective_tape_palette();
+            self.comment_palette = s.comment_palette_colors();
+            self.comment_palette_index = s.effective_comment_palette();
             self.custom_palette.clone_from(&s.custom_colors);
             self.palette_source.clone_from(&s.custom_palettes);
             self.palette_choices = crate::color_picker::palette_choices(s);
@@ -112,6 +115,7 @@ impl Editor {
         self.double_tip = after.double_tip_toggle;
         self.hover_marker = after.hover_marker;
         self.hover_dot = after.hover_dot;
+        self.hover_style = HoverStyle::from_setting(&after.hover_style);
         self.hold_animation = after.hold_animation;
         if before.ink_style != after.ink_style || before.ink_end_dot != after.ink_end_dot {
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(

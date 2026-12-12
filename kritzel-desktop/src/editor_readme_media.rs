@@ -1757,4 +1757,113 @@ mod tests {
         rec.hold(1.0);
         rec.finish();
     }
+
+    /// UX review (not for the README): library in both views, its search, settings with search, canvas menu.
+    /// Pictures in `target/readme-media/ux-review`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme zur UX-Prüfung"]
+    fn ux_review_shots() {
+        let root = study_folder("ux");
+        let study = study_notebooks(&root, true);
+        let mut rec = Rec::new(
+            "ux-review",
+            app_with(&root, false, |s| s.language = "de".into()),
+        );
+        crate::i18n::set(crate::i18n::Lang::DE);
+        rec.settle(20);
+        rec.hold(1.0); // 0000 library, ribbon view
+        rec.app.lib.show_folder(
+            "Elektrotechnik und Informationstechnik, Grundlagen der Signalverarbeitung",
+        );
+        rec.app.lib.open_search("Analysis");
+        rec.settle(4);
+        rec.hold(1.0); // 0001 library search with a long title
+        rec.app.lib.show_folder("");
+        rec.app.lib.open_search("");
+        rec.app.cfg.settings.one_note_layout = false;
+        rec.settle(10);
+        rec.hold(1.0); // 0002 library, classic view
+        rec.app.cfg.settings.one_note_layout = true;
+        rec.app.open_wait(&study.physik);
+        rec.settle(10);
+        rec.app.settings_open = true;
+        rec.app.settings_section = 0;
+        rec.settle(4);
+        rec.hold(1.0); // 0003 settings
+        let field = pos2(110.0, 135.0);
+        rec.click(field, false);
+        for letter in ["v", "o", "r", "h", "e", "r"] {
+            rec.run(Vec::new(), vec![egui::Event::Text(letter.into())], false);
+        }
+        rec.settle(2);
+        rec.hold(1.0); // 0004 settings search results
+        rec.app.settings_open = false;
+        rec.settle(4);
+        let at = pos2(W * 0.55, H * 0.6);
+        let rect = rec.ed().canvas_rect.unwrap();
+        let page = rec.ed().view(rect).to_page(at);
+        rec.ed().open_canvas_menu(at, page.0 as f64, page.1 as f64);
+        rec.settle(3);
+        rec.hold(1.0); // 0005 canvas menu
+        rec.app.editor = None;
+        rec.app.cfg.settings.library_card_size = "small".into();
+        rec.settle(10);
+        rec.hold(1.0); // 0006 library, small cards
+        rec.app.cfg.settings.library_layout = "list".into();
+        rec.settle(4);
+        rec.hold(1.0); // 0007 library as a list
+        rec.app.settings_open = true;
+        rec.app.settings_section = 5;
+        rec.settle(2);
+        rec.click(pos2(234.0, 137.0), false); // clear the search
+        rec.settle(4);
+        rec.run(
+            Vec::new(),
+            vec![
+                egui::Event::PointerMoved(pos2(W * 0.6, H * 0.6)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -400.0),
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ],
+            false,
+        );
+        rec.settle(4);
+        rec.hold(1.0); // 0008 storage and backup with the cloud
+        rec.finish();
+        crate::i18n::set(crate::i18n::Lang::EN);
+    }
+
+    /// UX review: the Draw ribbon in a narrow window, with its "Weitere Befehle" menu (`target/readme-media/ux-narrow`).
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme zur UX-Prüfung"]
+    fn ux_review_narrow() {
+        let root = study_folder("ux-narrow");
+        let study = study_notebooks(&root, true);
+        let app = app_with(&root, false, |s| {
+            s.language = "de".into();
+            s.math_mode = true;
+            s.snap_enabled = true;
+        });
+        let mut rec = Rec::sized("ux-narrow", app, 640.0, 560.0);
+        crate::i18n::set(crate::i18n::Lang::DE);
+        rec.app.open_wait(&study.physik);
+        rec.settle(10);
+        rec.hold(1.0); // 0000 narrow ribbon
+        let more: Pos2 = std::env::var("KRITZEL_MORE_AT")
+            .ok()
+            .and_then(|v| {
+                let (x, y) = v.split_once(',')?;
+                Some(pos2(x.parse().ok()?, y.parse().ok()?))
+            })
+            .unwrap_or(pos2(600.0, 62.0));
+        rec.click(more, false);
+        rec.settle(3);
+        rec.hold(1.0); // 0001 its menu
+        rec.finish();
+        crate::i18n::set(crate::i18n::Lang::EN);
+    }
 }

@@ -67,6 +67,8 @@ struct Info {
     crash_log: Option<String>,
     browser: bool,
     view: Option<editor::CanvasOptions>,
+    /// Connected cloud provider (OneDrive, Nextcloud), `None` without one.
+    cloud: Option<&'static str>,
 }
 #[derive(Default)]
 struct PageResult {
@@ -84,6 +86,11 @@ struct PageResult {
     import_looks: bool,
     /// Pen looks: save the current favorites set (file name, content).
     export_looks: Option<(String, String)>,
+    /// "Cloud-Abgleich": open the cloud window (sign-in, sync, conflicts).
+    open_cloud: bool,
+    /// All settings: choose a file to take over, or save them (file name, content).
+    import_settings: bool,
+    export_settings: Option<(String, String)>,
     /// Message for the page (for example if the set is unreadable).
     error: Option<String>,
     #[cfg(test)]
@@ -139,6 +146,7 @@ impl App {
             },
             browser: cfg!(target_arch = "wasm32"),
             view: self.editor.as_ref().map(Editor::canvas_options),
+            cloud: self.lib.cloud_provider(),
         };
         let mut state = PageState {
             section: self.settings_section,
@@ -219,6 +227,26 @@ impl App {
         }
         if let Some((name, text)) = actions.export_looks {
             self.export_looks(ctx, name, text);
+        }
+        if actions.open_cloud {
+            // The cloud window lies under the settings page: close it, the window opens over the library or notebook.
+            self.settings_open = false;
+            search::clear(ctx);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.onedrive.open = true;
+            }
+        }
+        if actions.import_settings && self.settings_import.is_none() {
+            self.settings_import = Some(crate::host::pick_file(
+                ctx,
+                "Einstellungen importieren",
+                ("Kritzel-Einstellungen", &["kritzel-settings", "json"]),
+                None,
+            ));
+        }
+        if let Some((name, text)) = actions.export_settings {
+            self.export_settings(ctx, name, text);
         }
         if let Some(error) = actions.error.take() {
             self.toast(error);
@@ -311,10 +339,13 @@ fn render_page(
             }
         }
         ui.add_space(6.);
-        search.field(ui, th, icons);
-        let searching = search.active();
-        let wide = !searching && ui.available_width() >= 860.;
-        if !wide && !searching {
+        // Wide: the search sits at the top of the category column, which stays while searching (nothing jumps);
+        // narrow: under the title, above the category chips (user wish 2026-12-12: the field hung on its own).
+        let wide = ui.available_width() >= 860.;
+        if !wide {
+            search.field(ui, th, icons);
+        }
+        if !wide && !search.active() {
             egui::ScrollArea::horizontal()
                 .id_salt("settings_categories")
                 .show(ui, |ui| {
@@ -334,10 +365,15 @@ fn render_page(
                     vec2(236., available.y),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
+                        search.field(ui, th, icons);
+                        ui.add_space(8.);
                         ui.spacing_mut().item_spacing.y = 2.;
+                        let searching = search.active();
                         for (i, (label, icon)) in SECTIONS.iter().enumerate() {
-                            if nav_item(ui, th, icons, label, icon, state.section == i).clicked() {
+                            let on = !searching && state.section == i;
+                            if nav_item(ui, th, icons, label, icon, on).clicked() {
                                 state.section = i;
+                                search.clear_query();
                             }
                         }
                     },
@@ -351,6 +387,7 @@ fn render_page(
                 780.
             };
             let width = ui.available_width().clamp(160., max_width);
+            let searching = search.active();
             ui.allocate_ui_with_layout(
                 vec2(width, available.y),
                 egui::Layout::top_down(egui::Align::Min),
@@ -492,14 +529,8 @@ pub(crate) fn paint_toggle(ui: &egui::Ui, th: &Theme, center: egui::Pos2, id: eg
     );
 }
 
-/// Segments side by side, one is selected.
-pub(crate) fn segmented<T: PartialEq + Clone>(
-    ui: &mut egui::Ui,
-    th: &Theme,
-    value: &mut T,
-    options: &[(T, &str)],
-) -> bool {
-    let widths: Vec<f32> = options
+fn segment_widths<T>(ui: &egui::Ui, th: &Theme, options: &[(T, &str)]) -> Vec<f32> {
+    options
         .iter()
         .map(|(_, label)| {
             ui.painter()
@@ -508,7 +539,22 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
                 .x
                 + 24.
         })
-        .collect();
+        .collect()
+}
+
+/// Width of a [`segmented`] control with these options.
+fn segmented_width<T>(ui: &egui::Ui, th: &Theme, options: &[(T, &str)]) -> f32 {
+    segment_widths(ui, th, options).iter().sum::<f32>() + 2. * (options.len() as f32 + 1.)
+}
+
+/// Segments side by side, one is selected.
+pub(crate) fn segmented<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let widths = segment_widths(ui, th, options);
     let total = widths.iter().sum::<f32>() + 2. * (options.len() as f32 + 1.);
     let height = ui.spacing().interact_size.y.max(32.);
     let (outer, base) = ui.allocate_exact_size(vec2(total, height), egui::Sense::hover());
@@ -551,6 +597,17 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
     changed
 }
 
+/// Where a card row puts its control.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Right of the text in a wide card, below it in a narrow one.
+    Auto,
+    /// A small control of this width: always on the right.
+    Right(f32),
+    /// A control of this width: on the right as long as the text keeps enough room, otherwise below it.
+    Fit(f32),
+}
+
 /// Card with a heading. A thin line separates the rows inside.
 pub(crate) struct Card<'a> {
     ui: &'a mut egui::Ui,
@@ -577,15 +634,15 @@ impl Card<'_> {
         help: Option<&str>,
         control: impl FnOnce(&mut egui::Ui),
     ) {
-        self.row_sized(title, help, None, control);
+        self.row_sized(title, help, Place::Auto, control);
     }
 
-    /// Like `row`; with `control_w` a small control stays on the right even in a narrow window.
+    /// Like `row`, with the control placed as `place` says.
     fn row_sized(
         &mut self,
         title: &str,
         help: Option<&str>,
-        control_w: Option<f32>,
+        place: Place,
         control: impl FnOnce(&mut egui::Ui),
     ) {
         if search::row(self.ui, title, help) {
@@ -595,11 +652,15 @@ impl Card<'_> {
         let th = self.th;
         let ui = &mut *self.ui;
         let width = ui.available_width();
-        let beside = control_w.is_some() || width >= 560.;
-        let text_w = match control_w {
-            Some(w) => (width - w - 16.).max(80.),
-            None if beside => (width - 340.).max(width * 0.5).max(200.),
-            None => width,
+        let wide = width >= 560.;
+        let text_w = (width - 340.).max(width * 0.5).max(200.);
+        let (beside, text_w) = match place {
+            Place::Right(w) => (true, (width - w - 16.).max(80.)),
+            Place::Auto if wide => (true, text_w),
+            // A wider control takes room from the text; below the text once that would get too narrow (a long
+            // explanation was drawn over by the control before).
+            Place::Fit(w) if wide && width - w - 16. >= 180. => (true, text_w.min(width - w - 16.)),
+            _ => (false, width),
         };
         let title_g =
             ui.painter()
@@ -647,7 +708,7 @@ impl Card<'_> {
 
     pub(crate) fn switch(&mut self, value: &mut bool, title: &str, help: Option<&str>) {
         let th = self.th;
-        self.row_sized(title, help, Some(46.), |ui| {
+        self.row_sized(title, help, Place::Right(46.), |ui| {
             toggle(ui, th, value, title);
         });
     }
@@ -749,7 +810,8 @@ impl Card<'_> {
         help: Option<&str>,
     ) {
         let th = self.th;
-        self.row(title, help, |ui| {
+        let w = segmented_width(self.ui, th, options);
+        self.row_sized(title, help, Place::Fit(w), |ui| {
             segmented(ui, th, value, options);
         });
     }
@@ -1628,8 +1690,40 @@ fn render_section(
                         },
                     );
                 }
-                // Cards of the classic library only; the OneNote view lists the notebooks without pictures.
-                if !s.one_note_layout {
+                // One library for both views (user wish 2026-12-12): list or cards is a choice of its own.
+                c.row(
+                    "Hefte in der Bibliothek",
+                    Some("Automatisch: Karten mit Vorschau; wer mit der Notizbuch-Navigation arbeitet, sieht eine Liste. Auch über den Ansicht-Knopf neben der Sortierung."),
+                    |ui| {
+                        segmented(
+                            ui,
+                            th,
+                            &mut s.library_layout,
+                            &[
+                                ("auto".to_string(), "Automatisch"),
+                                ("cards".to_string(), "Karten"),
+                                ("list".to_string(), "Liste"),
+                            ],
+                        );
+                    },
+                );
+                if !s.library_list() {
+                    c.row(
+                        "Grösse der Karten",
+                        Some("Klein zeigt mehr Hefte auf einmal, gross mehr von jeder Seite."),
+                        |ui| {
+                            segmented(
+                                ui,
+                                th,
+                                &mut s.library_card_size,
+                                &[
+                                    ("small".to_string(), "Klein"),
+                                    ("medium".to_string(), "Mittel"),
+                                    ("large".to_string(), "Gross"),
+                                ],
+                            );
+                        },
+                    );
                     c.stacked(
                         "Vorschau der Hefte",
                         Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),
@@ -2059,6 +2153,7 @@ fn render_section(
             card(ui, "Schwebender Stift", th, result, |c| {
                 // Three switches side by side, each with a small picture of what it does (user wish 2026-12-11).
                 let opacity = f32::from(s.hover_opacity.clamp(15, 100)) / 100.0;
+                let hover_style = s.hover_style.clone();
                 c.block(|ui| {
                     use crate::settings_preview::{SwitchTile, TilePic, switch_tiles};
                     switch_tiles(
@@ -2077,7 +2172,9 @@ fn render_section(
                                 title: "Tintenpunkt unter dem Stift",
                                 note: "",
                                 help: "Ein kleiner Ring zeigt beim Schweben, wo und wie dick der Strich beginnt.",
-                                pic: TilePic::InkDot,
+                                pic: TilePic::InkDot(crate::editor::HoverStyle::from_setting(
+                                    &hover_style,
+                                )),
                             },
                             SwitchTile {
                                 value: &mut s.hold_animation,
@@ -2090,6 +2187,18 @@ fn render_section(
                         opacity,
                     );
                 });
+                if s.hover_dot {
+                    c.choice(
+                        &mut s.hover_style,
+                        &[
+                            ("ring".to_string(), "Ring"),
+                            ("dot".to_string(), "Punkt"),
+                            ("cross".to_string(), "Fadenkreuz"),
+                        ],
+                        "Form des Tintenpunkts",
+                        Some("Ring: zeigt auch die Strichbreite. Punkt: nur ein kleiner Punkt an der Spitze. Fadenkreuz: dünne Linien zum genauen Zielen."),
+                    );
+                }
                 if s.hover_marker || s.hover_dot {
                     let mut pct = s.hover_opacity.clamp(15, 100);
                     c.row(
@@ -2551,11 +2660,32 @@ fn render_section(
                         Some("In Fachablagen heisst die Datei wie das Heft, z. B. Serie 3.kritzel, auch nach dem Umbenennen. Der bisherige Kritzel-Ordner behält die Kennung, damit Android ihn weiter abgleicht."),
                     );
                 });
+                let mut open_cloud = false;
                 card(ui, "Sicherung und Cloud", th, result, |c| {
+                    // Set up here and in the library (user wish 2026-12-12: only the cloud symbol of the library led
+                    // there, nobody looks for it in the library).
+                    let status = info.cloud.map_or_else(
+                        || crate::i18n::t("Nicht verbunden").to_string(),
+                        |name| crate::i18n::trs(format!("Verbunden mit {name}")),
+                    );
                     c.row(
-                        "Anmelden und abgleichen",
-                        Some("Über das Wolkensymbol in der Bibliothek, mit OneDrive oder Nextcloud. Der Abgleich legt die Hefte in „Kritzel/_data“ ab (bei Nextcloud im gewählten Ordner)."),
-                        |_| {},
+                        "Cloud-Abgleich",
+                        Some(&format!(
+                            "{status}. {}",
+                            crate::i18n::t("Mit OneDrive oder Nextcloud: Anmelden, Abgleich und Konflikte. Auch über das Wolkensymbol in der Bibliothek.")
+                        )),
+                        |ui| {
+                            open_cloud = crate::widgets::button(
+                                ui,
+                                th,
+                                icons,
+                                crate::widgets::Kind::Secondary,
+                                Some("a_cloud"),
+                                if info.cloud.is_some() { "Verwalten …" } else { "Einrichten …" },
+                                true,
+                            )
+                            .clicked();
+                        },
                     );
                     c.row(
                         "Fertige PDFs in der Cloud",
@@ -2586,6 +2716,31 @@ fn render_section(
                 });
                 result.pick_root = pick;
                 result.open_locations = locations;
+                result.open_cloud = open_cloud;
+            }
+            let (mut import, mut export) = (false, false);
+            card(ui, "Einstellungen übertragen", th, result, |c| {
+                c.row(
+                    "Alle Einstellungen",
+                    Some("Als kleine Datei sichern, etwa vor dem Neuinstallieren, oder auf ein anderes Gerät mitnehmen. Geöffnete Tabs, Ordner und Konten bleiben auf jedem Gerät, wie sie sind."),
+                    |ui| {
+                        let kind = crate::widgets::Kind::Secondary;
+                        export = crate::widgets::button(ui, th, icons, kind, None, "Exportieren …", true)
+                            .clicked();
+                        import = crate::widgets::button(ui, th, icons, kind, None, "Importieren …", true)
+                            .clicked();
+                    },
+                );
+            });
+            result.import_settings |= import;
+            if export {
+                match s.export_json() {
+                    Ok(json) => {
+                        result.export_settings =
+                            Some(("Kritzel-Einstellungen.kritzel-settings".to_string(), json));
+                    }
+                    Err(error) => result.error = Some(error),
+                }
             }
         }
         // ---------------- Help
@@ -2773,7 +2928,7 @@ fn palette_section(
         c.switch(
             &mut separate,
             "Verschiedene Paletten",
-            Some("Stifte, Marker, Textfelder, Abdeckband und Ordner bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner behalten ihre Farben."),
+            Some("Stifte, Marker, Textfelder, Abdeckband, Ordner und Kommentare bekommen je eine eigene Palette. Aus: Marker, Textfelder und Abdeckband nehmen die Palette der Stifte, Ordner und Kommentare behalten ihre Farben."),
         );
         if separate != s.separate_palettes() {
             s.separate_palettes_on = Some(separate);
@@ -2853,6 +3008,24 @@ fn palette_section(
                     &choices,
                 ) {
                     s.folder_palette_index = index;
+                }
+            },
+        );
+        // Comments (user wish 2026-12-12): everyone starts with the built-in comment colors. Names for colors are
+        // given in a comment's color menu, also for the colors of a palette chosen here.
+        c.row(
+            "Kommentare",
+            Some("Farben im Farbmenü eines Kommentars. Benennen kannst du jede Farbe dort, z. B. „Frage“."),
+            |ui| {
+                if let Some(index) = crate::color_picker::palette_picker(
+                    ui,
+                    th,
+                    "comments",
+                    s.comment_palette_index,
+                    Some(("Kommentarfarben (Standard)", &kritzel_core::comments::PALETTE)),
+                    &choices,
+                ) {
+                    s.comment_palette_index = index;
                 }
             },
         );
@@ -3300,6 +3473,78 @@ impl App {
         }
     }
 
+    /// All settings: take over a chosen file, write an export to its save location.
+    fn poll_settings_files(&mut self) {
+        if let Some(result) = crate::host::poll_file(&mut self.settings_import) {
+            match result {
+                Ok(Some(file)) => {
+                    let before = self.cfg.settings.clone();
+                    let text = String::from_utf8_lossy(&file.bytes);
+                    match self.cfg.settings.import_json(&text) {
+                        Ok(_) => {
+                            if self.cfg.settings.language != before.language {
+                                crate::i18n::set(crate::i18n::from_setting(
+                                    &self.cfg.settings.language,
+                                ));
+                            }
+                            self.apply_prediction();
+                            if let Some(ed) = &mut self.editor {
+                                ed.apply_settings_options(&before, &self.cfg.settings);
+                            }
+                            self.show_stats = self.cfg.settings.show_perf;
+                            match self.cfg.save() {
+                                Ok(()) => self.toast(crate::i18n::t("Einstellungen übernommen.")),
+                                Err(error) => self.toast(error),
+                            }
+                        }
+                        Err(error) => self.toast(error),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => self.toast(error),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((rx, _)) = &self.settings_export
+            && let Ok(path) = rx.try_recv()
+        {
+            let (_, text) = self.settings_export.take().unwrap();
+            if let Some(path) = path {
+                let path = if path.extension().is_none() {
+                    path.with_extension("kritzel-settings")
+                } else {
+                    path
+                };
+                match crate::host::write_linked(&path, text.as_bytes()) {
+                    Ok(()) => self.toast(format!("Einstellungen gespeichert: {}", path.display())),
+                    Err(error) => self.toast(format!("Einstellungen nicht gespeichert: {error}")),
+                }
+            }
+        }
+    }
+
+    /// Save all settings: on the desktop via the save dialog, in the browser as a download.
+    pub(crate) fn export_settings(&mut self, ctx: &egui::Context, name: String, text: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.settings_export.is_none() {
+            let rx = crate::host::pick_save_path(
+                ctx,
+                "Einstellungen exportieren",
+                name,
+                ("Kritzel-Einstellungen", &["kritzel-settings"]),
+                None,
+            );
+            self.settings_export = Some((rx, text));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            if let Err(error) = crate::web::download(text.as_bytes(), &name) {
+                self.toast(format!("Einstellungen nicht gespeichert: {error:?}"));
+            }
+        }
+    }
+
     /// Save pen looks: on the desktop via the save dialog, in the browser as a download.
     pub(crate) fn export_looks(&mut self, ctx: &egui::Context, name: String, text: String) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -3325,6 +3570,7 @@ impl App {
     /// Fetch the palette file picker (import) and save location (export); also runs when the settings are closed.
     pub(super) fn poll_palette_files(&mut self) {
         self.poll_look_files();
+        self.poll_settings_files();
         if let Some(result) = crate::host::poll_file(&mut self.palette_import) {
             match result {
                 Ok(Some(file)) => {
@@ -3524,6 +3770,53 @@ mod tests {
         );
     }
 
+    /// The writing section in full height, to look at the hovering pen card with the dot style:
+    /// `cargo test -p kritzel-desktop --lib hovering_pen_settings_snapshot -- --ignored`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn hovering_pen_settings_snapshot() {
+        use crate::qa_render;
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut settings = Settings {
+            hover_style: "dot".into(),
+            ..Default::default()
+        };
+        let mut state = PageState {
+            section: 2,
+            learn: false,
+            palette: Default::default(),
+        };
+        let info = Info {
+            backend: String::new(),
+            last_signal: String::new(),
+            press_gap: None,
+            root: String::new(),
+            error: None,
+            crash_log: None,
+            browser: false,
+            view: None,
+            cloud: None,
+        };
+        let mut icons = crate::icons::Icons::default();
+        let mut output = None;
+        let (w, h) = (1280.0, 4000.0);
+        for frame in 0..3 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
+                    ui.set_min_size(egui::vec2(w, h));
+                    render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                });
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, "einstellungen-schweben");
+    }
+
     /// The Ribbon view's part of "Allgemein" with the tool chips: `cargo test -p kritzel-desktop --lib
     /// ribbon_tools_snapshot -- --ignored`.
     #[test]
@@ -3552,6 +3845,7 @@ mod tests {
                 crash_log: None,
                 browser: false,
                 view: None,
+                cloud: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -3635,6 +3929,7 @@ mod tests {
                     crash_log: Some("/home/nutzer/.config/kritzel-desktop/crash.log".into()),
                     browser: false,
                     view: None,
+                    cloud: None,
                 };
                 let mut icons = crate::icons::Icons::default();
                 let mut output = None;
@@ -3708,6 +4003,7 @@ mod tests {
                 crash_log: None,
                 browser: false,
                 view: None,
+                cloud: None,
             };
             let mut icons = crate::icons::Icons::default();
             let height = 4064.;
@@ -3787,6 +4083,7 @@ mod tests {
                 crash_log: None,
                 browser: false,
                 view: None,
+                cloud: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -3899,6 +4196,7 @@ mod tests {
             crash_log: None,
             browser: false,
             view: None,
+            cloud: None,
         };
         let mut icons = crate::icons::Icons::default();
         for events in steps {
@@ -4125,6 +4423,7 @@ mod tests {
                     crash_log: None,
                     browser: false,
                     view: None,
+                    cloud: None,
                 };
                 let mut result = PageResult::default();
                 let mut output = ctx.run_ui(
@@ -4186,6 +4485,7 @@ mod tests {
             browser: false,
             error: None,
             view: None,
+            cloud: None,
         };
         let mut icons = crate::icons::Icons::default();
         let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {

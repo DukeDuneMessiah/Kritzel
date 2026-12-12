@@ -1005,6 +1005,103 @@ mod tests {
         ed.save().unwrap();
     }
 
+    /// Held angles (GitHub #2): hand strokes on the left, the angles the hold makes of them on the right.
+    #[test]
+    #[ignore = "writes the example notebook"]
+    fn example_notebook_angles() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/winkel");
+        std::fs::create_dir_all(&dir).unwrap();
+        let notebook = dir.canonicalize().unwrap().join("Beispiel Winkel.kritzel");
+        let meta: kritzel_core::model::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-winkel",
+            "title": "Beispiel: Winkel",
+            "folder": "",
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook));
+        let ink = -14540254;
+        let text = |id: String, text: &str, x: f64, y: f64, size: f64| -> Element {
+            serde_json::from_value(serde_json::json!(
+                {"t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink}
+            ))
+            .unwrap()
+        };
+        // Two slightly shaky legs through `corners`, with the tremor of a resting pen at the end.
+        let hand = |corners: [[f64; 2]; 3]| -> Vec<f64> {
+            let mut stroke = Vec::new();
+            for (leg, pair) in corners.windows(2).enumerate() {
+                for i in 0..24 {
+                    let t = i as f64 / 24.0;
+                    let wobble = 0.8 * ((i + leg * 7) as f64 * 0.9).sin();
+                    stroke.extend([
+                        pair[0][0] + (pair[1][0] - pair[0][0]) * t + wobble,
+                        pair[0][1] + (pair[1][1] - pair[0][1]) * t - wobble,
+                        0.6,
+                    ]);
+                }
+            }
+            let [x, y] = corners[2];
+            for i in 0..30 {
+                let a = i as f64 * 1.3;
+                stroke.extend([x + 1.5 * a.sin(), y + 1.2 * a.cos(), 0.6]);
+            }
+            stroke
+        };
+        let mut elements = vec![
+            text("titel".into(), "Winkel beim Halten", 40.0, 30.0, 20.0),
+            text(
+                "hinweis".into(),
+                "Zwei gerade Schenkel zeichnen und den Stift am Ende ruhig halten.\nFast 90° wird ein rechter Winkel. Im Mathe-Modus bleibt ein Winkel Handschrift (∠).",
+                40.0,
+                64.0,
+                11.0,
+            ),
+        ];
+        let rows: [(&str, [[f64; 2]; 3]); 3] = [
+            (
+                "Rechter Winkel",
+                [[60.0, 0.0], [60.0, 110.0], [200.0, 112.0]],
+            ),
+            ("Schief, 84°", [[50.0, 0.0], [130.0, 30.0], [108.0, 115.0]]),
+            (
+                "Offener Winkel, 60°",
+                [[40.0, 110.0], [180.0, 110.0], [110.0, 0.0]],
+            ),
+        ];
+        for (i, (label, corners)) in rows.into_iter().enumerate() {
+            let top = 130.0 + i as f64 * 200.0;
+            elements.push(text(format!("t{i}"), label, 40.0, top - 25.0, 12.0));
+            let corners = corners.map(|[x, y]| [x, y + top]);
+            let stroke = hand(corners);
+            let mut hold = kritzel_core::shape_hold::ShapeHold::default();
+            hold.moved(0, 0.0, 0.0);
+            let Some(Recognition::Polyline(legs)) = hold.tick(380, &stroke) else {
+                panic!("{label}: no angle")
+            };
+            elements.push(
+                serde_json::from_value(serde_json::json!(
+                    {"t":"s","id":format!("s{i}"),"pen":"BALLPOINT","c":ink,"w":2.0,"p":stroke}
+                ))
+                .unwrap(),
+            );
+            for (j, leg) in legs.iter().enumerate() {
+                let moved: Vec<f64> = leg
+                    .points
+                    .chunks(2)
+                    .flat_map(|p| [p[0] + 270.0, p[1]])
+                    .collect();
+                let mut result = leg.as_element(moved, "BALLPOINT", ink, 2.5);
+                result.set_id(format!("f{i}-{j}"));
+                elements.push(result);
+            }
+        }
+        ed.elements_mut().extend(elements);
+        ed.dirty = true;
+        ed.save().unwrap();
+    }
+
     #[test]
     #[ignore = "writes the example notebook"]
     fn example_notebook_markers() {

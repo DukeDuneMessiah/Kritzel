@@ -203,8 +203,8 @@ fn tiles_sized<T: PartialEq + Clone>(
 pub(crate) enum TilePic {
     /// Semi-transparent tool icon next to the hovering pen tip.
     ToolIcon,
-    /// Ring under the hovering pen tip in stroke width.
-    InkDot,
+    /// Marker under the hovering pen tip in the chosen look (`hoverStyle`).
+    InkDot(crate::editor::HoverStyle),
     /// Progress ring filling at the resting pen tip.
     HoldRing,
     /// Modes: a scribble over ink, a tidied fraction, a right-angled wire, a finger moving the page.
@@ -651,7 +651,7 @@ fn draw_mode_pic(p: &Painter, r: Rect, pic: TilePic, th: &Theme) {
                 p.line_segment([tip, tip + vec2(4.5, -dir * 5.0)], stroke);
             }
         }
-        TilePic::ToolIcon | TilePic::InkDot | TilePic::HoldRing => {}
+        TilePic::ToolIcon | TilePic::InkDot(_) | TilePic::HoldRing => {}
     }
 }
 
@@ -686,7 +686,10 @@ fn turn_arrow(p: &Painter, c: Pos2, ccw: bool, color: Color32) {
 }
 
 fn draw_tile_pic(p: &Painter, r: Rect, pic: TilePic, on: bool, opacity: f32, th: &Theme) {
-    if !matches!(pic, TilePic::ToolIcon | TilePic::InkDot | TilePic::HoldRing) {
+    if !matches!(
+        pic,
+        TilePic::ToolIcon | TilePic::InkDot(_) | TilePic::HoldRing
+    ) {
         let mut faded = p.clone();
         if !on {
             faded.multiply_opacity(0.35);
@@ -717,17 +720,41 @@ fn draw_tile_pic(p: &Painter, r: Rect, pic: TilePic, on: bool, opacity: f32, th:
             ));
             p.line_segment([c - dir * 5.0, c + dir * 8.0], Stroke::new(5.0, color));
         }
-        TilePic::InkDot => {
+        TilePic::InkDot(style) => {
+            use crate::editor::HoverStyle;
             let tip = r.center() + vec2(-6.0, 2.0);
             hover_stylus(p, tip + vec2(0.0, -2.0), th);
             let paper = paper(th);
-            p.circle_stroke(tip, 6.5, Stroke::new(2.0, paper.gamma_multiply(0.8)));
-            p.circle_stroke(
-                tip,
-                6.0,
-                Stroke::new(1.4, ink.gamma_multiply(0.9 * strength)),
-            );
-            p.circle_filled(tip, 1.2, ink.gamma_multiply(strength));
+            // The same three looks as `Editor::paint_hover_marker`, a little larger.
+            match style {
+                HoverStyle::Ring => {
+                    p.circle_stroke(tip, 6.5, Stroke::new(2.0, paper.gamma_multiply(0.8)));
+                    p.circle_stroke(
+                        tip,
+                        6.0,
+                        Stroke::new(1.4, ink.gamma_multiply(0.9 * strength)),
+                    );
+                    p.circle_filled(tip, 1.2, ink.gamma_multiply(strength));
+                }
+                HoverStyle::Dot => {
+                    p.circle_filled(tip, 3.4, paper.gamma_multiply(0.8));
+                    p.circle_filled(tip, 2.4, ink.gamma_multiply(strength));
+                }
+                HoverStyle::Cross => {
+                    for dir in [
+                        vec2(1.0, 0.0),
+                        vec2(-1.0, 0.0),
+                        vec2(0.0, 1.0),
+                        vec2(0.0, -1.0),
+                    ] {
+                        p.line_segment(
+                            [tip + dir * 3.5, tip + dir * 12.0],
+                            Stroke::new(1.5, ink.gamma_multiply(strength)),
+                        );
+                    }
+                    p.circle_filled(tip, 1.3, ink.gamma_multiply(strength));
+                }
+            }
         }
         TilePic::HoldRing => {
             let tip = r.center() + vec2(4.0, 4.0);
@@ -2431,7 +2458,7 @@ mod tests {
                                 title: "B",
                                 note: "",
                                 help: "b",
-                                pic: TilePic::InkDot,
+                                pic: TilePic::InkDot(crate::editor::HoverStyle::Ring),
                             },
                             SwitchTile {
                                 value: c,
@@ -2515,7 +2542,7 @@ mod tests {
                                         title: "Tintenpunkt unter dem Stift",
                                         note: "",
                                         help: "",
-                                        pic: TilePic::InkDot,
+                                        pic: TilePic::InkDot(crate::editor::HoverStyle::Ring),
                                     },
                                     SwitchTile {
                                         value: &mut c,

@@ -496,7 +496,8 @@ impl Editor {
     /// "remove background" available right away (`kritzel_core::screen_clip::insert`).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn insert_screen_clip(&mut self, png: Vec<u8>, scale: f32) -> Result<(), String> {
-        let ed = self.active_mut();
+        // An open comment takes the clip on its sheet (user wish 2026-12-12).
+        let ed = self.sheet_or_active();
         if ed.read_only {
             return Err(
                 "Dieses Heft ist schreibgeschützt; der Ausschnitt ist nicht eingefügt.".into(),
@@ -1373,16 +1374,10 @@ impl Editor {
         } else {
             "Fokus-Timer (25 Min)"
         };
-        let sections: Vec<MenuSection> = vec![
-            (
-                "TEILEN UND ANZEIGEN",
-                vec![
-                    (16, "a_viewColumn", "Zweites Heft daneben …", true),
-                    (13, "a_pictureAsPdf", "Als PDF exportieren …", true),
-                    (26, "mi_Share", "Seite als Bild teilen", true),
-                    (23, "mi_Slideshow", "Präsentation", true),
-                ],
-            ),
+        // "Zweites Heft daneben" (second notebook) and "Präsentation" are in the view menu of the header bar, PDF export
+        // and "Seite als Bild teilen" (share page as image) under its share button (user request 2026-12-12). The tablet
+        // has no share button in the header bar: there they stay here (see below).
+        let mut sections: Vec<MenuSection> = vec![
             // Everything about pages (background, paper color, selecting, PDF pages, templates, comment pages,
             // deleting, overview, table of contents) is in the page sidebar since 2026-11-24 (`editor_page_panel`).
             // The endless canvas has no sidebar: PDF pages stay here for it.
@@ -1434,9 +1429,9 @@ impl Editor {
                         },
                         true,
                     ),
-                    // Not in the header bar on the tablet: flipping or scrolling the pages.
+                    // Only on the tablet, where the header bar has no flip/scroll button (the PC has it there).
                     (
-                        17,
+                        35,
                         if scrolling { "v_scroll" } else { "v_flip" },
                         if scrolling {
                             "Seiten: Blättern statt Scrollen"
@@ -1448,6 +1443,18 @@ impl Editor {
                 ],
             ),
         ];
+        if cfg!(target_os = "android") {
+            sections.insert(
+                0,
+                (
+                    "TEILEN",
+                    vec![
+                        (13, "a_pictureAsPdf", "Als PDF exportieren …", true),
+                        (26, "mi_Share", "Seite als Bild teilen", true),
+                    ],
+                ),
+            );
+        }
         egui::Popup::from_response(response)
             .open_bool(&mut self.media.menu)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -1482,6 +1489,9 @@ impl Editor {
                         if *id == 1 && !*enabled {
                             continue;
                         }
+                        if *id == 35 && !cfg!(target_os = "android") {
+                            continue;
+                        }
                         if menu_row(ui, icons, th, icon, title, *enabled) && *id != 0 {
                             action = *id;
                             ui.close();
@@ -1490,9 +1500,6 @@ impl Editor {
                 }
             });
         self.media.menu_section = section;
-        if action == 16 {
-            return Some(EdAction::Split);
-        }
         if action == 28 {
             return Some(EdAction::Settings);
         }
@@ -1501,10 +1508,6 @@ impl Editor {
         }
         if action == 25 {
             self.active_mut().open_extract_dialog();
-            return None;
-        }
-        if action == 23 {
-            self.active_mut().start_presentation();
             return None;
         }
         if action == 22 {
@@ -1520,7 +1523,7 @@ impl Editor {
             return None;
         }
         if action == 18 {
-            self.active_mut().open_background_dialog();
+            self.sheet_or_active().open_background_dialog();
             return None;
         }
         if action == 27 {
@@ -1548,7 +1551,7 @@ impl Editor {
         if action == 19 {
             return Some(EdAction::ShowComments(!comments_shown));
         }
-        if action == 17 {
+        if action == 35 {
             let scroll = !self.active().scroll_mode();
             self.set_scroll_pages(scroll);
             return Some(EdAction::PageView(scroll));
@@ -1777,6 +1780,8 @@ impl Editor {
             let size = [self.page_ref().w as f32, self.page_ref().h as f32];
             let pdf_page = self.page_ref().extra.contains_key("src");
             let selected = self.media.bg_pages.len();
+            // A comment's writing sheet (user wish 2026-12-12): one page, so no "Anwenden auf".
+            let sheet = self.view_locked;
             let mut pressed = None;
             let modal = crate::material::dialog(
                 ui.ctx(),
@@ -1788,7 +1793,15 @@ impl Editor {
                     520.0
                 },
                 |ui| {
-                    crate::material::title(ui, th, "Seitenhintergrund");
+                    crate::material::title(
+                        ui,
+                        th,
+                        if sheet {
+                            "Hintergrund des Kommentars"
+                        } else {
+                            "Seitenhintergrund"
+                        },
+                    );
                     let screen = ui.ctx().content_rect().height();
                     crate::paper_picker::show(
                         ui,
@@ -1798,38 +1811,40 @@ impl Editor {
                         (screen - 420.0).clamp(200.0, 460.0),
                     );
                     ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new(crate::i18n::t("Anwenden auf"))
-                            .font(crate::theme::font(13.0, crate::theme::W::Semi))
-                            .color(th.muted),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                        // Number from the order (0 this page, 1 from this one on, 2 all), no number pairs: the
-                        // menu number test reads this file.
-                        let scopes = ["Diese Seite", "Ab dieser Seite", "Alle Seiten"];
-                        for (value, label) in (0u8..).zip(scopes) {
-                            if crate::material::chip(ui, th, scope == value, label) {
-                                scope = value;
-                            }
-                        }
-                        // Several pages chosen in the page sidebar (`editor_page_panel`).
-                        if selected > 1 {
-                            let label =
-                                crate::i18n::trs(format!("Ausgewählte Seiten ({selected})"));
-                            if crate::material::chip(ui, th, scope == 3, &label) {
-                                scope = 3;
-                            }
-                        }
-                    });
-                    if pdf_page {
-                        ui.add_space(6.0);
+                    if !sheet {
                         ui.label(
+                            egui::RichText::new(crate::i18n::t("Anwenden auf"))
+                                .font(crate::theme::font(13.0, crate::theme::W::Semi))
+                                .color(th.muted),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            // Number from the order (0 this page, 1 from this one on, 2 all), no number pairs: the
+                            // menu number test reads this file.
+                            let scopes = ["Diese Seite", "Ab dieser Seite", "Alle Seiten"];
+                            for (value, label) in (0u8..).zip(scopes) {
+                                if crate::material::chip(ui, th, scope == value, label) {
+                                    scope = value;
+                                }
+                            }
+                            // Several pages chosen in the page sidebar (`editor_page_panel`).
+                            if selected > 1 {
+                                let label =
+                                    crate::i18n::trs(format!("Ausgewählte Seiten ({selected})"));
+                                if crate::material::chip(ui, th, scope == 3, &label) {
+                                    scope = 3;
+                                }
+                            }
+                        });
+                        if pdf_page {
+                            ui.add_space(6.0);
+                            ui.label(
                             egui::RichText::new(crate::i18n::t("Diese Seite ist eine PDF-Seite und behält ihren Hintergrund. Bei „Ab dieser Seite“ und „Alle Seiten“ werden nur die Notizseiten geändert."))
                                 .small()
                                 .color(th.muted),
                         );
+                        }
                     }
                     ui.add_space(16.0);
                     pressed = crate::material::buttons(ui, th, &["Abbrechen", "Übernehmen"]);
@@ -2398,7 +2413,7 @@ mod menu_number_tests {
     fn media_menu_action_numbers_are_unique() {
         let source = include_str!("editor_media.rs");
         let start = source
-            .find("let sections: Vec<MenuSection> = vec![")
+            .find("let mut sections: Vec<MenuSection> = vec![")
             .unwrap();
         let end = start
             + source[start..]
@@ -2408,9 +2423,19 @@ mod menu_number_tests {
                 )
                 .unwrap_or(4000);
         let mut seen = std::collections::BTreeMap::new();
+        // A row that rustfmt split over several lines starts with a lone "(" and has its number on the next line:
+        // 17 was used by both "Diagramm einfügen" and such a row (flip/scroll), so the diagram toggled the page view.
+        let mut split_row = false;
         for line in source[start..end].lines() {
             let line = line.trim_start();
-            let Some(rest) = line.strip_prefix('(') else {
+            let rest = if std::mem::take(&mut split_row) {
+                line
+            } else if line == "(" {
+                split_row = true;
+                continue;
+            } else if let Some(rest) = line.strip_prefix('(') {
+                rest
+            } else {
                 continue;
             };
             let Some((number, tail)) = rest.split_once(',') else {

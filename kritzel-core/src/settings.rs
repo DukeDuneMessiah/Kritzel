@@ -88,6 +88,14 @@ pub struct Settings {
     /// (aspect ratio of the first page, the whole page is visible, cards of different heights).
     #[serde(rename = "libraryPreview")]
     pub library_preview: String,
+    /// How the library shows the notebooks: `auto` (default: cards with a preview, a list for those who move
+    /// through their notebooks with the notebook navigation of the Ribbon view), `cards` or `list` (user wish
+    /// 2026-12-12: one library for both views, the way of showing it a choice). See [`Settings::library_list`].
+    #[serde(rename = "libraryLayout")]
+    pub library_layout: String,
+    /// Size of the library cards and their preview: `small`, `medium` (default) or `large` (the size before).
+    #[serde(rename = "libraryCardSize")]
+    pub library_card_size: String,
     /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
     /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
     #[serde(rename = "librarySort")]
@@ -127,12 +135,20 @@ pub struct Settings {
     pub side_button_eraser: bool,
     /// Hovering pen: small, semi-transparent symbol of the tool (pen, eraser, lasso) next to the
     /// pen tip (extra field of the shared UI; the legacy Android app keeps it as an unknown field).
-    #[serde(rename = "hoverMarker")]
+    /// Stored as `hoverToolIcon` since 2026-12-12: on the PC it is off by default (user wish: only the dot while
+    /// hovering, as before the icon came to the PC stylus); the old key `hoverMarker` defaulted to on everywhere and
+    /// is no longer read, so existing PC installations start without the icon again. The tablet keeps it on.
+    #[serde(rename = "hoverToolIcon")]
     pub hover_marker: bool,
     /// Hovering pen: the small ring (ink dot) under the pen tip where the stroke will begin (user wish 2026-12-01:
     /// can be turned off).
     #[serde(rename = "hoverDot")]
     pub hover_dot: bool,
+    /// Hovering pen: look of the marker under the tip (user wish 2026-12-10, "custom hover pointer styles"):
+    /// `ring` (ring in stroke width with a center dot, the default), `dot` (only a small dot) or `cross`
+    /// (thin crosshair). Unknown values count as `ring`.
+    #[serde(rename = "hoverStyle")]
+    pub hover_style: String,
     /// Hovering pen: opacity of the hover dot and tool icon in percent (15–100, default 100).
     #[serde(rename = "hoverOpacity")]
     pub hover_opacity: u8,
@@ -509,8 +525,13 @@ pub struct Settings {
     /// folder colors. Only the display changes, the stored folder colors stay. See [`crate::folders::base_rgb`].
     #[serde(rename = "folderPalette", skip_serializing_if = "Option::is_none")]
     pub folder_palette_index: Option<i32>,
-    /// "Verschiedene Paletten": marker, text boxes, tape and folders use their own palettes. Off: marker, text boxes
-    /// and tape use the pens' palette and folders the built-in colors; the choices stay stored for the next time. `None` (never
+    /// Palette of the comment colors (user wish 2026-12-12), numbered like `palette_index`. `None` = the built-in
+    /// comment colors ([`crate::comments::PALETTE`]). Stored comment colors stay as they are. See [`crate::palette`].
+    #[serde(rename = "commentPalette", skip_serializing_if = "Option::is_none")]
+    pub comment_palette_index: Option<i32>,
+    /// "Verschiedene Paletten": marker, text boxes, tape, folders and comments use their own palettes. Off: marker,
+    /// text boxes and tape use the pens' palette, folders and comments their built-in colors; the choices stay stored
+    /// for the next time. `None` (never
     /// switched) = on if the marker already has its own palette. See [`Settings::separate_palettes`].
     #[serde(rename = "separatePalettes", skip_serializing_if = "Option::is_none")]
     pub separate_palettes_on: Option<bool>,
@@ -546,6 +567,8 @@ impl Default for Settings {
             stylus_only: true,
             selection_bar_top: true,
             library_preview: "same".into(),
+            library_layout: "auto".into(),
+            library_card_size: "medium".into(),
             library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
@@ -554,8 +577,9 @@ impl Default for Settings {
             math_mode: false,
             schematic_mode: false,
             side_button_eraser: true,
-            hover_marker: true,
+            hover_marker: cfg!(target_os = "android"),
             hover_dot: true,
+            hover_style: "ring".into(),
             hover_opacity: 100,
             hold_animation: true,
             show_icon_labels: false,
@@ -699,6 +723,7 @@ impl Default for Settings {
             text_palette_index: None,
             tape_palette_index: None,
             folder_palette_index: None,
+            comment_palette_index: None,
             separate_palettes_on: None,
             custom_palettes: vec![],
             pen_bindings: None,
@@ -709,7 +734,90 @@ impl Default for Settings {
         }
     }
 }
+/// Kind marker of a settings file ([`Settings::export_json`]).
+pub const SETTINGS_FILE_KIND: &str = "kritzel-settings";
+
+/// Settings that belong to this device, its accounts or its open state: never written to a settings file and never
+/// taken over from one (open tabs are file paths of this device, the account and sync times belong to its sign-in).
+const DEVICE_KEYS: &[&str] = &[
+    "openTabs",
+    "tabGroups",
+    "pinnedTabs",
+    "presentMode",
+    // The own or the system title bar is chosen against trouble with one desktop (Wayland, Windows): it belongs to
+    // this machine, not to the person (review 2026-12-12).
+    "systemFrame",
+    "odClientId",
+    "odAccount",
+    "odLastSync",
+    "lastCloudBackup",
+    "lastBackup",
+    "relayUrl",
+    "pendingOpen",
+    "taskDocId",
+    "taskPage",
+    "quickFolder",
+    "insertedClips",
+    "bugReports",
+    "bugSeq",
+    "inkFakeTime",
+    "quickHintDay",
+];
+
 impl Settings {
+    /// Whether the library lists the notebooks in rows instead of cards with a preview ([`Self::library_layout`]).
+    pub fn library_list(&self) -> bool {
+        match self.library_layout.as_str() {
+            "list" => true,
+            "cards" => false,
+            _ => self.one_note_layout && self.show_notebook_navigation,
+        }
+    }
+
+    /// All settings as a small file to keep or to move to another device (GitHub #2: "Can my custom settings be
+    /// imported too in data backup?"). Without the entries of this device ([`DEVICE_KEYS`]).
+    pub fn export_json(&self) -> Result<String, String> {
+        let mut settings = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        if let Some(map) = settings.as_object_mut() {
+            for key in DEVICE_KEYS {
+                map.remove(*key);
+            }
+        }
+        serde_json::to_string_pretty(&serde_json::json!({
+            "kind": SETTINGS_FILE_KIND,
+            "version": 1,
+            "settings": settings,
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    /// Takes over the settings of a file from [`Self::export_json`]; the entries of this device stay. Returns the
+    /// number of settings read. Nothing changes if the file is not a settings file or a value does not fit.
+    pub fn import_json(&mut self, text: &str) -> Result<usize, String> {
+        const NOT_SETTINGS: &str = "Das ist keine Kritzel-Einstellungsdatei.";
+        let file: Value = serde_json::from_str(text).map_err(|_| NOT_SETTINGS.to_string())?;
+        let incoming = file
+            .get("settings")
+            .and_then(Value::as_object)
+            .filter(|_| file.get("kind").and_then(Value::as_str) == Some(SETTINGS_FILE_KIND))
+            .ok_or_else(|| NOT_SETTINGS.to_string())?;
+        let mut merged = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        let map = merged
+            .as_object_mut()
+            .ok_or_else(|| NOT_SETTINGS.to_string())?;
+        let mut taken = 0;
+        for (key, value) in incoming {
+            if !DEVICE_KEYS.contains(&key.as_str()) {
+                map.insert(key.clone(), value.clone());
+                taken += 1;
+            }
+        }
+        *self = serde_json::from_value(merged).map_err(|_| {
+            "Die Einstellungsdatei passt nicht zu dieser Kritzel-Version.".to_string()
+        })?;
+        Ok(taken)
+    }
+
     /// Whether the own header bar (`toolbarMore`, `toolbarOrder`) applies; see `custom_header_bar`.
     pub fn custom_header(&self) -> bool {
         self.custom_header_bar

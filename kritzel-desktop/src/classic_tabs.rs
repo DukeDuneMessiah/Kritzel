@@ -11,6 +11,12 @@
 //! colored label before its tabs: tapping it collapses or expands the group, its menu renames, recolors, ungroups or
 //! closes all its tabs. Right-click on a tab or the empty strip also groups all tabs by folder. Ctrl+Tab and
 //! Ctrl+Shift+Tab switch tabs, Ctrl+W closes one. The rules are in the core (`tab_groups`), stored as `tabGroups`.
+//! The tab menu also renames the notebook and sets its tab color (the dot, `tabColor` in the notebook, shared with
+//! the OneNote view), and closes all tabs of the notebook's folder.
+//!
+//! A tab that a notebook got only by being opened now closes again when it is left with the Kritzel logo or the back
+//! arrow without any change (only looked at): opening the wrong notebook leaves no tab behind. Switching to another
+//! tab keeps it (`App::leave_document`).
 //!
 //! Speed: per frame one look-up per visible tab in the library list (title, color) and a few comparisons per tab for
 //! the groups, nothing that grows with a notebook; the settings are written only when tabs or groups change.
@@ -42,6 +48,11 @@ pub(super) enum ClassicTabAction {
         tab: PathBuf,
         before: Option<PathBuf>,
     },
+    /// A whole group dragged by its label into the gap before `before` (`None` = after the last tab).
+    MoveGroup {
+        group: String,
+        before: Option<PathBuf>,
+    },
     /// Dropped onto another tab: both in one group.
     GroupOnto {
         tab: PathBuf,
@@ -63,6 +74,10 @@ pub(super) enum ClassicTabAction {
     ShowInFolder(PathBuf),
     /// Pin or unpin a tab (pinned tabs stay first and resist accidental closing).
     TogglePin(PathBuf),
+    /// New title of the notebook (and, in subject storage locations, of its file).
+    Rename(PathBuf, String),
+    /// Color of the tab's dot, `None` = automatic from the notebook's ID.
+    Color(PathBuf, Option<u32>),
 }
 
 /// Which tabs fit into `room` points: all, or as many as fit with the active one always among them. Returns the
@@ -85,6 +100,43 @@ fn visible(count: usize, active: Option<usize>, room: f32) -> (Vec<usize>, f32) 
         shown.sort_unstable();
     }
     (shown, TAB_MIN)
+}
+
+/// A small chip hanging below-right of the pointer while a tab or a group is dragged, so the gap or the target tab
+/// stays visible.
+fn drag_ghost(ui: &egui::Ui, th: &Theme, p: egui::Pos2, label: &str, color: Color32) {
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font(12.5, W::Medium), th.ink)
+        .size()
+        .x;
+    let ghost = Rect::from_min_size(p + vec2(12.0, 10.0), vec2((text_w + 34.0).min(260.0), 28.0));
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        ui.scope_id().with("classic_tab_ghost"),
+    ));
+    painter.rect_filled(
+        ghost.translate(vec2(0.0, 2.0)),
+        CornerRadius::same(8),
+        Color32::from_black_alpha(40),
+    );
+    painter.rect_filled(ghost, CornerRadius::same(8), th.surface);
+    painter.rect_stroke(
+        ghost,
+        CornerRadius::same(8),
+        Stroke::new(1.0, th.line2),
+        egui::StrokeKind::Inside,
+    );
+    painter.circle_filled(pos2(ghost.left() + 14.0, ghost.center().y), 4.0, color);
+    let (text, _) = truncate(ui, label, ghost.width() - 30.0, 12.5);
+    painter.text(
+        pos2(ghost.left() + 24.0, ghost.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font(12.5, W::Medium),
+        th.ink,
+    );
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
 }
 
 /// Where a dragged tab would land.
@@ -132,8 +184,7 @@ impl App {
     }
 
     fn is_classic_tab_pinned(&self, path: &Path) -> bool {
-        let text = path.to_string_lossy();
-        self.cfg.settings.pinned_tabs.iter().any(|p| p == &text)
+        is_pinned(&self.cfg.settings.pinned_tabs, path)
     }
 
     /// Open tabs of the current storage location (notebooks in its folder), with pinned tabs first.
@@ -151,12 +202,39 @@ impl App {
         paths
     }
 
-    /// A notebook was opened in the classic view: it gets a tab (at the end) if it has none yet.
+    /// A notebook was opened in the classic view: it gets a tab (at the end) if it has none yet. Such a new tab is
+    /// remembered as fresh until another document opens (`leave_document`).
     pub(super) fn classic_tab_opened(&mut self, path: &Path) {
         let text = path.to_string_lossy().into_owned();
-        if !self.cfg.settings.open_tabs.contains(&text) {
+        if self.cfg.settings.open_tabs.contains(&text) {
+            self.fresh_classic_tab = None;
+        } else {
             self.cfg.settings.open_tabs.push(text);
+            self.fresh_classic_tab = Some(path.to_path_buf());
             self.save_classic_tabs();
+        }
+    }
+
+    /// Kritzel logo or back arrow: closes the document like `close_editor`. If its tab was opened only now, is not
+    /// pinned and nothing in the document changed (only scrolled or flipped through), the tab closes too, so a
+    /// notebook opened by mistake leaves no tab behind. Switching tabs never goes through here and keeps the tab.
+    pub(super) fn leave_document(&mut self) {
+        let unused = self.fresh_classic_tab.take().filter(|fresh| {
+            let changed = match (&self.note, &self.editor) {
+                (Some(note), _) => note.changed_since_open(),
+                (None, Some(editor)) => editor.changed_since_open(),
+                (None, None) => true,
+            };
+            !self.cfg.settings.one_note_layout
+                && self.open_path() == Some(fresh.as_path())
+                && !self.is_classic_tab_pinned(fresh)
+                && !changed
+        });
+        self.close_editor();
+        if let Some(path) = unused
+            && !self.document_open()
+        {
+            self.classic_tab_forget(&path);
         }
     }
 
@@ -293,6 +371,19 @@ impl App {
                     from,
                     gap,
                 ) {
+                    self.save_classic_tabs();
+                }
+            }
+            ClassicTabAction::MoveGroup { group, before } => {
+                let Some(g) = self.group_index(&group) else {
+                    return;
+                };
+                let settings = &mut self.cfg.settings;
+                let gap = before
+                    .and_then(|b| index_of(settings, &b))
+                    .unwrap_or(settings.open_tabs.len());
+                if tab_groups::move_group(&mut settings.open_tabs, &mut settings.tab_groups, g, gap)
+                {
                     self.save_classic_tabs();
                 }
             }
@@ -438,6 +529,15 @@ impl App {
                     .unwrap_or_default();
                 self.close_editor();
                 self.lib.show_folder(&folder);
+            }
+            ClassicTabAction::Rename(path, title) => {
+                self.rename_notebook(&path, &title);
+                self.tab_edit = None;
+            }
+            ClassicTabAction::Color(path, color) => {
+                self.edit_notebook_meta(&path, |meta, now| {
+                    Ok(kritzel_core::library::set_tab_color(meta, color, now))
+                });
             }
             ClassicTabAction::TogglePin(path) => {
                 let key = path.to_string_lossy().into_owned();
@@ -593,21 +693,47 @@ impl App {
                 tab_rects.get(gap).map(|(i, _)| tabs[*i].clone()),
             ))
         };
+        // A group dragged by its label: the gap between tabs it would move to (tabs of its own are skipped).
+        let group_gap = |g: usize, p: egui::Pos2| -> Option<Option<PathBuf>> {
+            let rects: Vec<Rect> = tab_rects.iter().map(|(_, r)| *r).collect();
+            let (gap, _) =
+                crate::drag_order::drop_in_line(&rects, rect.expand2(vec2(40.0, 16.0)), p, false)?;
+            Some(
+                tab_rects[gap.min(tab_rects.len())..]
+                    .iter()
+                    .find(|(i, _)| group_of(*i) != Some(g))
+                    .map(|(i, _)| tabs[*i].clone()),
+            )
+        };
         let mut dragging = None;
+        let mut dragging_group = None;
         for (slot, r) in &slots {
             match slot {
                 Slot::Label(g) => {
                     let group = &groups[*g];
                     let id = ui.scope_id().with(("classic_tab_group", &group.id));
                     let count = members(*g);
-                    let response =
-                        ui.interact(*r, id, egui::Sense::click())
-                            .on_hover_text(crate::i18n::t(if group.collapsed {
-                                "Gruppe aufklappen"
-                            } else {
-                                "Gruppe zuklappen"
-                            }));
+                    // Click: collapse or expand; drag: move the whole group (user wish 2026-11-30).
+                    let response = ui
+                        .interact(*r, id, egui::Sense::click_and_drag())
+                        .on_hover_text(crate::i18n::t(if group.collapsed {
+                            "Gruppe aufklappen · ziehen verschiebt sie"
+                        } else {
+                            "Gruppe zuklappen · ziehen verschiebt sie"
+                        }));
                     let color = rgb(group.color);
+                    if response.dragged() {
+                        dragging_group = Some((*g, group_label(group, count), color));
+                    }
+                    if response.drag_stopped()
+                        && let Some(p) = pointer
+                        && let Some(before) = group_gap(*g, p)
+                    {
+                        act = Some(ClassicTabAction::MoveGroup {
+                            group: group.id.clone(),
+                            before,
+                        });
+                    }
                     ui.painter().rect_filled(
                         *r,
                         CornerRadius::same(7),
@@ -765,7 +891,9 @@ impl App {
                     } else if response.clicked() && !on {
                         act = Some(ClassicTabAction::Open(path.clone()));
                     }
-                    if let Some(a) = self.classic_tab_menu(&response, &tabs, index, &groups) {
+                    if let Some(a) =
+                        self.classic_tab_menu(&response, th, &tabs, index, &title, &groups)
+                    {
                         act = Some(a);
                     }
                 }
@@ -815,39 +943,31 @@ impl App {
             } else {
                 title.clone()
             };
-            let text_w = ui
-                .painter()
-                .layout_no_wrap(label.clone(), font(12.5, W::Medium), th.ink)
-                .size()
-                .x;
-            let ghost =
-                Rect::from_min_size(p + vec2(12.0, 10.0), vec2((text_w + 34.0).min(260.0), 28.0));
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                egui::Order::Tooltip,
-                ui.scope_id().with("classic_tab_ghost"),
-            ));
-            painter.rect_filled(
-                ghost.translate(vec2(0.0, 2.0)),
-                CornerRadius::same(8),
-                Color32::from_black_alpha(40),
-            );
-            painter.rect_filled(ghost, CornerRadius::same(8), th.surface);
-            painter.rect_stroke(
-                ghost,
-                CornerRadius::same(8),
-                Stroke::new(1.0, th.line2),
-                egui::StrokeKind::Inside,
-            );
-            painter.circle_filled(pos2(ghost.left() + 14.0, ghost.center().y), 4.0, color);
-            let (text, _) = truncate(ui, &label, ghost.width() - 30.0, 12.5);
-            painter.text(
-                pos2(ghost.left() + 24.0, ghost.center().y),
-                Align2::LEFT_CENTER,
-                text,
-                font(12.5, W::Medium),
-                th.ink,
-            );
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            drag_ghost(ui, th, p, &label, color);
+        }
+        if let (Some((g, label, color)), Some(p)) = (dragging_group, pointer) {
+            if let Some(before) = group_gap(g, p) {
+                let marker = match before.and_then(|b| {
+                    tab_rects
+                        .iter()
+                        .find(|(i, _)| tabs[*i] == b)
+                        .map(|(_, r)| *r)
+                }) {
+                    Some(r) => r.left() - 1.0,
+                    None => tab_rects
+                        .last()
+                        .map_or(rect.left(), |(_, r)| r.right() + 1.0),
+                };
+                ui.painter().rect_filled(
+                    Rect::from_center_size(
+                        pos2(marker, rect.center().y + 3.0),
+                        vec2(3.0, rect.height() - 14.0),
+                    ),
+                    CornerRadius::same(2),
+                    th.acc,
+                );
+            }
+            drag_ghost(ui, th, p, &label, color);
         }
         // The rest in a menu, if not all fit (tabs of a collapsed group come back with its label).
         if shown.len() < candidates.len() {
@@ -931,84 +1051,170 @@ impl App {
         egui::Popup::context_menu(&background)
             .app_menu()
             .show(|ui| {
-                if let Some(a) = grouping_items(ui, !groups.is_empty()) {
+                ui.set_width(crate::editor::menu_width(ui, GROUPING_ROWS));
+                if let Some(a) = grouping_items(ui, th, &mut self.icons, !groups.is_empty()) {
                     act = Some(a);
                 }
             });
         act
     }
 
-    /// Right-click menu of a tab: closing, groups, grouping by folder, showing its folder.
+    /// Right-click menu of a tab: name and color of the notebook, pinning, closing (also all tabs of its folder),
+    /// groups, grouping by folder, showing its folder. App menu rows (docs/UI_STYLE.md); what it lists is worked out
+    /// only while the menu is open.
     fn classic_tab_menu(
-        &self,
+        &mut self,
         response: &egui::Response,
+        th: &Theme,
         tabs: &[PathBuf],
         index: usize,
+        title: &str,
         groups: &[TabGroup],
     ) -> Option<ClassicTabAction> {
+        use crate::editor::{menu_row, menu_separator};
         let mut act = None;
         let path = &tabs[index];
         let own = tab_groups::group_of(groups, &path.to_string_lossy());
         egui::Popup::context_menu(response).app_menu().show(|ui| {
-            let mut item =
-                |ui: &mut egui::Ui, label: &str, enabled: bool, action: ClassicTabAction| {
-                    if ui
-                        .add_enabled(enabled, egui::Button::new(crate::i18n::tx(label)))
-                        .clicked()
-                    {
-                        act = Some(action);
-                        ui.close();
-                    }
-                };
-            let pinned = self.is_classic_tab_pinned(path);
-            item(
-                ui,
-                if pinned { "Tab lösen" } else { "Tab anheften" },
-                true,
-                ClassicTabAction::TogglePin(path.clone()),
+            let pinned_tabs = &self.cfg.settings.pinned_tabs;
+            let icons = &mut self.icons;
+            // Of the open notebook from the editor (just renamed or recolored), of the others from the library.
+            let meta = match &self.editor {
+                Some(ed) if ed.path.as_deref() == Some(path.as_path()) => Some(&ed.file.meta),
+                _ => self.lib.meta_of(path),
+            };
+            let color = meta.and_then(kritzel_core::library::tab_color);
+            let folder = meta.map(|m| m.folder.clone());
+            let folder_name = match folder.as_deref() {
+                Some("") | None => crate::i18n::t("Oberste Ebene").to_owned(),
+                Some(f) => f.rsplit('/').next().unwrap_or(f).to_owned(),
+            };
+            // One width for all rows (and separators): the widest row, at least room for the name field.
+            ui.set_width(
+                crate::editor::menu_width(
+                    ui,
+                    [
+                        ("Tabs dieses Ordners schliessen", folder_name.as_str()),
+                        ("Neue Gruppe mit diesem Tab", ""),
+                    ],
+                )
+                .max(280.0),
             );
-            ui.separator();
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let edit = crate::notebook_tabs::TabEdit::of(&mut self.tab_edit, path, title);
+            match crate::notebook_tabs::name_and_color_rows(
+                ui,
+                th,
+                icons,
+                edit.name_mut(),
+                title,
+                color,
+            ) {
+                Some(crate::notebook_tabs::NameOrColor::Rename(name)) => {
+                    act = Some(ClassicTabAction::Rename(path.clone(), name));
+                    ui.close();
+                }
+                Some(crate::notebook_tabs::NameOrColor::Color(color)) => {
+                    act = Some(ClassicTabAction::Color(path.clone(), color));
+                }
+                None => {}
+            }
+            menu_separator(ui, th);
+            let mut item = |ui: &mut egui::Ui,
+                            icons: &mut crate::icons::Icons,
+                            icon: &'static str,
+                            label: &str,
+                            hint: &str,
+                            action: Option<ClassicTabAction>| {
+                if menu_row(ui, icons, th, icon, label, hint, action.is_some()).clicked() {
+                    act = action;
+                    ui.close();
+                }
+            };
+            let pinned = is_pinned(pinned_tabs, path);
+            let (pin_icon, pin_label) = if pinned {
+                ("mi_LockOpen", "Tab lösen")
+            } else {
+                ("mi_Lock", "Tab anheften")
+            };
             item(
                 ui,
+                icons,
+                pin_icon,
+                pin_label,
+                "",
+                Some(ClassicTabAction::TogglePin(path.clone())),
+            );
+            menu_separator(ui, th);
+            let closable = |list: Vec<PathBuf>| -> Option<ClassicTabAction> {
+                (!list.is_empty()).then_some(ClassicTabAction::CloseMany(list))
+            };
+            let unpinned = |t: &&PathBuf| !is_pinned(pinned_tabs, t);
+            item(
+                ui,
+                icons,
+                "r_close",
                 "Tab schliessen",
-                !pinned,
-                ClassicTabAction::Close(path.clone()),
+                crate::theme::key_hint("Strg+W"),
+                (!pinned).then(|| ClassicTabAction::Close(path.clone())),
             );
-            let others: Vec<PathBuf> = tabs
-                .iter()
-                .filter(|t| *t != path && !self.is_classic_tab_pinned(t))
-                .cloned()
-                .collect();
             item(
                 ui,
+                icons,
+                "r_close",
                 "Andere Tabs schliessen",
-                !others.is_empty(),
-                ClassicTabAction::CloseMany(others),
+                "",
+                closable(
+                    tabs.iter()
+                        .filter(|t| *t != path)
+                        .filter(unpinned)
+                        .cloned()
+                        .collect(),
+                ),
             );
-            let right: Vec<PathBuf> = tabs[index + 1..]
-                .iter()
-                .filter(|t| !self.is_classic_tab_pinned(t))
-                .cloned()
-                .collect();
             item(
                 ui,
+                icons,
+                "r_close",
                 "Tabs rechts schliessen",
-                !right.is_empty(),
-                ClassicTabAction::CloseMany(right),
+                "",
+                closable(tabs[index + 1..].iter().filter(unpinned).cloned().collect()),
             );
-            ui.separator();
+            // All tabs of the notebook's own folder (exactly that folder, not its subfolders), this one included.
+            let same_folder: Vec<PathBuf> = match &folder {
+                Some(folder) => tabs
+                    .iter()
+                    .filter(unpinned)
+                    .filter(|t| self.lib.meta_of(t).is_some_and(|m| m.folder == *folder))
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
+            item(
+                ui,
+                icons,
+                "r_folder",
+                "Tabs dieses Ordners schliessen",
+                &folder_name,
+                closable(same_folder),
+            );
+            menu_separator(ui, th);
             match own {
                 Some(_) => item(
                     ui,
+                    icons,
+                    "r_group",
                     "Aus der Gruppe nehmen",
-                    true,
-                    ClassicTabAction::RemoveFromGroup(path.clone()),
+                    "",
+                    Some(ClassicTabAction::RemoveFromGroup(path.clone())),
                 ),
                 None => item(
                     ui,
+                    icons,
+                    "r_group",
                     "Neue Gruppe mit diesem Tab",
-                    true,
-                    ClassicTabAction::NewGroup(path.clone()),
+                    "",
+                    Some(ClassicTabAction::NewGroup(path.clone())),
                 ),
             }
             let targets: Vec<&TabGroup> = groups
@@ -1018,22 +1224,31 @@ impl App {
                 .map(|(_, g)| g)
                 .collect();
             if !targets.is_empty() {
-                ui.menu_button(crate::i18n::t("Zur Gruppe hinzufügen"), |ui| {
-                    for group in targets {
-                        if ui.button(group_label(group, 0)).clicked() {
-                            act =
-                                Some(ClassicTabAction::AddToGroup(path.clone(), group.id.clone()));
-                            ui.close();
-                        }
+                let trigger = submenu_row(ui, th, icons, "r_group", "Zur Gruppe hinzufügen");
+                egui::containers::menu::SubMenu::new().show(ui, &trigger, |ui| {
+                    let labels: Vec<String> = targets.iter().map(|g| group_label(g, 0)).collect();
+                    ui.set_width(crate::editor::menu_width(
+                        ui,
+                        labels.iter().map(|l| (l.as_str(), "")),
+                    ));
+                    for (group, label) in targets.iter().zip(&labels) {
+                        item(
+                            ui,
+                            icons,
+                            "r_group",
+                            label,
+                            "",
+                            Some(ClassicTabAction::AddToGroup(path.clone(), group.id.clone())),
+                        );
                     }
                 });
             }
-            ui.separator();
-            if let Some(a) = grouping_items(ui, !groups.is_empty()) {
+            menu_separator(ui, th);
+            if let Some(a) = grouping_items(ui, th, icons, !groups.is_empty()) {
                 act = Some(a);
             }
-            ui.separator();
-            if ui.button(crate::i18n::t("Im Ordner zeigen")).clicked() {
+            menu_separator(ui, th);
+            if menu_row(ui, icons, th, "r_folder", "Im Ordner zeigen", "", true).clicked() {
                 act = Some(ClassicTabAction::ShowInFolder(path.clone()));
                 ui.close();
             }
@@ -1114,13 +1329,53 @@ impl App {
     }
 }
 
+fn is_pinned(pinned_tabs: &[String], path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    pinned_tabs.iter().any(|p| *p == text)
+}
+
+/// Menu row that unfolds a submenu (shown with `SubMenu` on it), like the rows of the "Neu" menu.
+fn submenu_row(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    icons: &mut crate::icons::Icons,
+    icon: &'static str,
+    label: &'static str,
+) -> egui::Response {
+    crate::new_menu::row(
+        ui,
+        th,
+        icons,
+        icon,
+        crate::i18n::t(label),
+        crate::new_menu::Extra {
+            unfolded: Some(false),
+            ..Default::default()
+        },
+    )
+}
+
+/// Rows of [`grouping_items`], for the width of the strip's menu.
+const GROUPING_ROWS: [(&str, &str); 3] = [
+    ("Nach Ordner gruppieren", ""),
+    ("Nach genauem Ordner", ""),
+    ("Alle Gruppen aufheben", ""),
+];
+
 /// "Nach Ordner gruppieren" (top folder or exact folder) and "Alle Gruppen aufheben", in the tab menu and the
 /// strip's menu.
-fn grouping_items(ui: &mut egui::Ui, any_groups: bool) -> Option<ClassicTabAction> {
+fn grouping_items(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    icons: &mut crate::icons::Icons,
+    any_groups: bool,
+) -> Option<ClassicTabAction> {
+    use crate::editor::menu_row;
     let mut act = None;
-    ui.menu_button(crate::i18n::t("Nach Ordner gruppieren"), |ui| {
-        if ui
-            .button(crate::i18n::t("Nach oberstem Ordner"))
+    let trigger = submenu_row(ui, th, icons, "r_folder", "Nach Ordner gruppieren");
+    egui::containers::menu::SubMenu::new().show(ui, &trigger, |ui| {
+        ui.set_width(crate::editor::menu_width(ui, GROUPING_ROWS));
+        if menu_row(ui, icons, th, "r_folder", "Nach oberstem Ordner", "", true)
             .on_hover_text(crate::i18n::t(
                 "Mathe/Analysis und Mathe/Algebra kommen zusammen in Mathe",
             ))
@@ -1129,8 +1384,7 @@ fn grouping_items(ui: &mut egui::Ui, any_groups: bool) -> Option<ClassicTabActio
             act = Some(ClassicTabAction::GroupByFolder(FolderDepth::Top));
             ui.close();
         }
-        if ui
-            .button(crate::i18n::t("Nach genauem Ordner"))
+        if menu_row(ui, icons, th, "r_folder", "Nach genauem Ordner", "", true)
             .on_hover_text(crate::i18n::t("Jeder Unterordner wird eine eigene Gruppe"))
             .clicked()
         {
@@ -1138,12 +1392,16 @@ fn grouping_items(ui: &mut egui::Ui, any_groups: bool) -> Option<ClassicTabActio
             ui.close();
         }
     });
-    if ui
-        .add_enabled(
-            any_groups,
-            egui::Button::new(crate::i18n::t("Alle Gruppen aufheben")),
-        )
-        .clicked()
+    if menu_row(
+        ui,
+        icons,
+        th,
+        "r_group",
+        "Alle Gruppen aufheben",
+        "",
+        any_groups,
+    )
+    .clicked()
     {
         act = Some(ClassicTabAction::UngroupAll);
         ui.close();
@@ -1275,6 +1533,43 @@ mod tests {
             .collect()
     }
 
+    /// A group dragged by its label moves with all its tabs and is saved like a tab move.
+    #[test]
+    fn a_group_dragged_by_its_label_moves_with_all_its_tabs() {
+        let (mut app, root, paths) = classic_app("drag-whole-group");
+        for path in &paths {
+            app.open_wait(path);
+        }
+        let ctx = egui::Context::default();
+        app.apply_classic_tab_action(
+            &ctx,
+            ClassicTabAction::GroupOnto {
+                tab: paths[1].clone(),
+                onto: paths[0].clone(),
+            },
+        );
+        assert_eq!(tab_lines(&app), ["nb1", "nb2", "nb3", "nb4"]);
+        let id = app.cfg.settings.tab_groups[0].id.clone();
+        app.apply_classic_tab_action(
+            &ctx,
+            ClassicTabAction::MoveGroup {
+                group: id.clone(),
+                before: None,
+            },
+        );
+        assert_eq!(tab_lines(&app), ["nb3", "nb4", "nb1", "nb2"]);
+        app.apply_classic_tab_action(
+            &ctx,
+            ClassicTabAction::MoveGroup {
+                group: id,
+                before: Some(paths[3].clone()),
+            },
+        );
+        assert_eq!(tab_lines(&app), ["nb3", "nb1", "nb2", "nb4"]);
+        assert_eq!(group_lines(&app)[0].1, ["nb1", "nb2"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn dragging_moves_tabs_dropping_onto_one_groups_and_a_group_closes_at_once() {
         let (mut app, root, paths) = classic_app("drag-groups");
@@ -1381,6 +1676,120 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_only_looked_at_closes_when_leaving_but_not_when_switching_or_after_a_change() {
+        let (mut app, root, paths) = classic_app("leave-unused");
+        let tabs = |app: &App| app.classic_tab_paths();
+        // Opened, drawn and scrolled through, left with the logo without any change: the tab is gone again.
+        app.open_wait(&paths[0]);
+        assert_eq!(tabs(&app), vec![paths[0].clone()]);
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        for n in 0..6 {
+            let mut input = crate::qa_render::input(1200.0, 800.0, n);
+            if n > 1 {
+                input.events = vec![
+                    egui::Event::PointerMoved(pos2(600.0, 400.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -400.0),
+                        modifiers: egui::Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    },
+                ];
+            }
+            let mut out = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+            out.textures_delta.clear();
+        }
+        assert!(!app.editor.as_ref().unwrap().changed_since_open());
+        app.go_home();
+        assert!(app.editor.is_none());
+        assert!(
+            tabs(&app).is_empty(),
+            "a notebook only looked at leaves no tab"
+        );
+        // Changed (even if already saved in the background since): the tab stays.
+        app.open_wait(&paths[0]);
+        let ed = app.editor.as_mut().unwrap();
+        ed.dirty = true;
+        ed.save_in_background().unwrap();
+        assert!(!ed.dirty);
+        app.leave_document();
+        assert_eq!(tabs(&app), vec![paths[0].clone()]);
+        // A tab that existed before stays even unchanged.
+        app.open_wait(&paths[0]);
+        app.leave_document();
+        assert_eq!(tabs(&app), vec![paths[0].clone()]);
+        // A new tab left by switching to another tab stays, also when that one is then left unchanged.
+        app.open_wait(&paths[1]);
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Open(paths[0].clone()),
+        );
+        app.poll_opening_wait();
+        app.go_home();
+        assert_eq!(tabs(&app), vec![paths[0].clone(), paths[1].clone()]);
+        // A pinned new tab stays.
+        app.open_wait(&paths[2]);
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::TogglePin(paths[2].clone()),
+        );
+        app.go_home();
+        assert!(tabs(&app).contains(&paths[2]));
+        // Opened again while it is still being put away: it gets its tab back.
+        app.open_wait(&paths[3]);
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Open(paths[0].clone()),
+        );
+        app.poll_opening_wait();
+        app.apply_classic_tab_action(
+            &egui::Context::default(),
+            ClassicTabAction::Close(paths[3].clone()),
+        );
+        app.open_wait(&paths[3]);
+        assert!(tabs(&app).contains(&paths[3]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_tab_menu_renames_the_notebook_and_sets_the_color_of_its_dot() {
+        let (mut app, root, paths) = classic_app("rename-color");
+        app.open_wait(&paths[0]);
+        app.open_wait(&paths[1]);
+        let ctx = egui::Context::default();
+        // The open notebook and one in another tab.
+        for path in [&paths[1], &paths[0]] {
+            app.apply_classic_tab_action(
+                &ctx,
+                ClassicTabAction::Rename(path.clone(), "Neuer Name".into()),
+            );
+            app.apply_classic_tab_action(
+                &ctx,
+                ClassicTabAction::Color(path.clone(), Some(0x1B57A5)),
+            );
+        }
+        let meta = &app.editor.as_ref().unwrap().file.meta;
+        assert_eq!(meta.title, "Neuer Name");
+        assert_eq!(kritzel_core::library::tab_color(meta), Some(0x1B57A5));
+        let other = crate::host::read_notebook(&paths[0]).unwrap();
+        assert_eq!(other.meta.title, "Neuer Name");
+        assert_eq!(
+            kritzel_core::library::tab_color(&other.meta),
+            Some(0x1B57A5)
+        );
+        // Back to the automatic color.
+        app.apply_classic_tab_action(&ctx, ClassicTabAction::Color(paths[1].clone(), None));
+        let meta = &app.editor.as_ref().unwrap().file.meta;
+        assert_eq!(kritzel_core::library::tab_color(meta), None);
+        // Renaming counts as a change: leaving keeps the tab.
+        app.go_home();
+        assert_eq!(app.classic_tab_paths().len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn ctrl_tab_switches_round_and_ctrl_w_closes() {
         let (app, root, paths) = classic_app("keys");
         let ctx = egui::Context::default();
@@ -1429,17 +1838,28 @@ mod tests {
     #[ignore]
     fn classic_tab_snapshot() {
         use crate::qa_render;
-        for (name, drag) in [
-            ("klassische-tabs", None),
+        // The last one right-clicks a tab: its menu with name, color and the closing rows.
+        for (name, drag, menu) in [
+            ("klassische-tabs", None, None),
             (
                 "klassische-tabs-ziehen",
                 Some((pos2(560.0, 22.0), pos2(1030.0, 22.0))),
+                None,
             ),
             (
                 "klassische-tabs-gruppe",
                 Some((pos2(300.0, 22.0), pos2(800.0, 22.0))),
+                None,
+            ),
+            ("klassische-tabs-menue", None, Some(pos2(300.0, 22.0))),
+            // The label "Mathe" dragged behind the last tab: the whole group moves (marker and chip).
+            (
+                "klassische-tabs-gruppe-ziehen",
+                Some((pos2(128.0, 22.0), pos2(895.0, 22.0))),
+                None,
             ),
         ] {
+            let height = if menu.is_some() { 760.0 } else { 160.0 };
             let (mut app, root, paths) = classic_app(name);
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
@@ -1462,7 +1882,20 @@ mod tests {
                 if let Some(out) = output.as_mut() {
                     qa_render::upload(out);
                 }
-                let mut input = qa_render::input(1280.0, 160.0, i);
+                let mut input = qa_render::input(1280.0, height, i);
+                if let Some(at) = menu
+                    && i == 2
+                {
+                    input.events.push(egui::Event::PointerMoved(at));
+                    for pressed in [true, false] {
+                        input.events.push(egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Secondary,
+                            pressed,
+                            modifiers: Default::default(),
+                        });
+                    }
+                }
                 // Press on a tab, then drag it along the strip (egui needs a few frames to call it a drag).
                 if let Some((from, to)) = drag {
                     let at = match i {
@@ -1484,7 +1917,7 @@ mod tests {
                     eframe::App::ui(&mut app, ui, &mut frame);
                 }));
             }
-            qa_render::save(&ctx, output.unwrap(), 1280.0, 160.0, name);
+            qa_render::save(&ctx, output.unwrap(), 1280.0, height, name);
             let _ = std::fs::remove_dir_all(&root);
         }
     }

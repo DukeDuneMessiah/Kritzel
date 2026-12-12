@@ -231,6 +231,33 @@ pub(super) struct Info {
 }
 
 impl Cmd {
+    /// Switches something on or off (shown with a switch in the "Weitere Befehle" menu).
+    fn is_switch(self) -> bool {
+        matches!(
+            self,
+            Self::Ruler
+                | Self::Hold
+                | Self::ScribbleErase
+                | Self::Math
+                | Self::Schematic
+                | Self::Snap
+                | Self::SnapAngle
+                | Self::SnapObjects
+                | Self::SnapResize
+                | Self::Guides
+                | Self::Grid
+                | Self::Stylus
+                | Self::Sidebar
+                | Self::Comments
+                | Self::Cover
+                | Self::StudyMode
+                | Self::PdfSelect
+                | Self::CommentList
+                | Self::Full
+                | Self::OutFrame
+        )
+    }
+
     pub(super) fn info(self) -> Info {
         let (icon, label, labeled, menu) = match self {
             Self::Undo => ("r_undo", "Rückgängig", false, false),
@@ -923,7 +950,8 @@ impl Editor {
     }
 
     pub(super) fn set_page_template(&mut self, template: &str) -> Result<(), String> {
-        let a = self.active_mut();
+        // An open comment: its sheet (user wish 2026-12-12).
+        let a = self.sheet_or_active();
         let id = a.page_ref().id.clone();
         a.record_pages(&[]);
         let changed = match kritzel_core::page_template::set(&mut a.file.meta, &id, template) {
@@ -1070,7 +1098,7 @@ impl Editor {
 
     /// Current template: on endless canvases from `endless.json`, otherwise from the paper page.
     fn current_template(&mut self) -> String {
-        let a = self.active_mut();
+        let a = self.sheet_or_active();
         if a.is_endless_page() {
             a.endless_config().bg.clone()
         } else {
@@ -1079,8 +1107,8 @@ impl Editor {
     }
 
     fn switch_template(&mut self, tpl: &str) -> Result<(), String> {
-        if self.active().is_endless_page() {
-            self.active_mut().set_endless_paper(Some(tpl), None)
+        if self.sheet_or_active().is_endless_page() {
+            self.sheet_or_active().set_endless_paper(Some(tpl), None)
         } else {
             self.set_page_template(tpl)
         }
@@ -1122,7 +1150,7 @@ impl Editor {
 
     fn paper_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
         let current = {
-            let a = self.active_mut();
+            let a = self.sheet_or_active();
             if a.is_endless_page() {
                 a.endless_config().paper
             } else {
@@ -1156,7 +1184,7 @@ impl Editor {
             .size(11.0),
         );
         chosen.and_then(|color| {
-            let a = self.active_mut();
+            let a = self.sheet_or_active();
             let result = if a.is_endless_page() {
                 a.set_endless_paper(None, Some(Some(color)))
             } else {
@@ -1742,13 +1770,13 @@ impl Editor {
 
     /// Opens the template picker for the current page. Endless canvases only know the four basic templates.
     fn open_more_backgrounds(&mut self) -> Option<EdAction> {
-        if self.active_mut().is_endless_page() {
+        if self.sheet_or_active().is_endless_page() {
             return Some(EdAction::Toast(
                 "Weitere Vorlagen gibt es für Papierseiten. Endlosflächen haben Leer, Liniert, Kariert und Gepunktet."
                     .into(),
             ));
         }
-        self.active_mut().open_background_dialog();
+        self.sheet_or_active().open_background_dialog();
         None
     }
 
@@ -3198,13 +3226,20 @@ impl Editor {
                 let unpinned = draw_tools()
                     .filter(|(bit, _)| draw_hidden && pinned & *bit == 0)
                     .map(|(_, cmd)| Item::Cmd(cmd));
-                for item in groups[fit.shown..]
+                let items: Vec<Item> = groups[fit.shown..]
                     .iter()
                     .flatten()
                     .copied()
                     .chain(unpinned)
                     .chain(extra.iter().map(|&c| Item::Cmd(c)))
-                {
+                    .collect();
+                // One width for all rows, with room for the switches.
+                let labels = items.iter().filter_map(|item| match item {
+                    Item::Cmd(cmd) => Some((cmd.info().label, "")),
+                    _ => None,
+                });
+                ui.set_width(super::pointer::menu_width(ui, labels) + 48.0);
+                for item in items {
                     let a = self.overflow_entry(ui, item, th);
                     if a.is_some() {
                         act = a;
@@ -3275,18 +3310,39 @@ impl Editor {
                 });
             }
             _ => {
-                let text = if self.cmd_pressed(cmd) {
-                    egui::RichText::new(crate::i18n::trs(format!("✓ {}", info.label)))
+                // App menu rows with their icon; switches show on/off (user report 2026-12-12: a "✓" the font
+                // lacks showed as a box, and the prefixed text escaped the translation, so switched-on entries stood
+                // in the other language).
+                let enabled = self.cmd_enabled(cmd);
+                let reason = self.cmd_disabled_reason(cmd);
+                let mut icons = std::mem::take(&mut self.text_icons);
+                let resp = if cmd.is_switch() {
+                    super::pointer::menu_toggle_ex(
+                        ui,
+                        &mut icons,
+                        th,
+                        info.icon,
+                        info.label,
+                        self.cmd_pressed(cmd),
+                        (!enabled).then(|| reason.unwrap_or("Gerade nicht verfügbar")),
+                        0.0,
+                    )
                 } else {
-                    egui::RichText::new(crate::i18n::tx(info.label))
+                    let row = super::pointer::menu_row(
+                        ui, &mut icons, th, info.icon, info.label, "", enabled,
+                    );
+                    match reason.filter(|_| !enabled) {
+                        Some(reason) => row.on_disabled_hover_text(crate::i18n::t(reason)),
+                        None => row,
+                    }
                 };
-                let mut btn = ui.add_enabled(self.cmd_enabled(cmd), egui::Button::new(text));
-                if let Some(reason) = self.cmd_disabled_reason(cmd) {
-                    btn = btn.on_disabled_hover_text(crate::i18n::t(reason));
-                }
-                if btn.clicked() {
+                self.text_icons = icons;
+                if enabled && resp.clicked() {
                     act = self.run_cmd(cmd, ui.ctx());
-                    ui.close();
+                    // A switch stays in its menu so several can be set in a row; a command closes it.
+                    if !cmd.is_switch() {
+                        ui.close();
+                    }
                 }
             }
         }
@@ -3499,6 +3555,63 @@ mod tests {
                 assert!(last.1.right() <= width, "{ribbon:?} {width}: {last:?}");
             }
         }
+    }
+
+    /// User report 2026-12-12: with a comment open, the ribbon's screen clip still reaches the app (it then lands on
+    /// the sheet, `insert_screen_clip`).
+    #[test]
+    fn the_screen_clip_reaches_the_app_while_a_comment_is_open() {
+        fn find(shapes: &[egui::Shape], label: &str) -> Option<Rect> {
+            shapes.iter().find_map(|shape| match shape {
+                egui::Shape::Vec(list) => find(list, label),
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+        }
+        let (mut ed, ctx) = onenote_editor();
+        crate::i18n::set(crate::i18n::Lang::DE);
+        ed.show_icon_labels = true;
+        ed.ribbon = Ribbon::Insert;
+        ed.add_comment_at_center();
+        assert!(ed.comment.is_some());
+        let mut at = None;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 700.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.editor_ui(
+                        ui,
+                        &Theme::DARK,
+                        &mut Icons::default(),
+                        &PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            at = out.shapes.iter().find_map(|c| {
+                find(
+                    std::slice::from_ref(&c.shape),
+                    short_icon_label(Cmd::ScreenClip),
+                )
+            });
+        }
+        let label = at.expect("screen clip button shown");
+        let act = click(&mut ed, &ctx, 1440.0, label.center() - vec2(0.0, 14.0));
+        assert!(
+            matches!(act, Some(EdAction::ScreenClip)),
+            "{:?}",
+            act.is_some()
+        );
+        assert!(ed.comment.is_some(), "the comment stays open");
     }
 
     /// Full view: the page starts flush at the top edge and the floating bar covers the top row; leaving restores
@@ -4085,6 +4198,26 @@ mod tests {
                 ed.open_canvas_menu(pos2(120.0, 90.0), 100.0, 100.0)
             });
         }
+        // Endless canvas: "Hintergrund …" in the canvas menu shows the templates and paper colors in place.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "e", "title": "Endlos", "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        ed.one_note_layout = true;
+        render(
+            "kontextmenue-hintergrund-endlos",
+            &mut ed,
+            Theme::DARK,
+            640.0,
+            520.0,
+            &|ed| {
+                ed.open_canvas_menu(pos2(120.0, 90.0), 100.0, 100.0);
+                if let Some(menu) = &mut ed.pointer.menu {
+                    menu.background = true;
+                }
+            },
+        );
         let mut ed = test_util::editor_with(
             serde_json::json!([
                 {"t":"f","id":"box","k":"RECT","pen":"BALLPOINT","c":-14575885,"w":2,"p":[60,60,200,160],"locked":true}

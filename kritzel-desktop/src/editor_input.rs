@@ -90,6 +90,9 @@ impl Editor {
             }
             if s.phase == Phase::Down {
                 self.press_page = None;
+                if s.src == Source::Touch {
+                    self.touch_down_view = Some((self.page, self.offset, self.zoom));
+                }
             }
             // Continuous view: pen or mouse pressed on another page make it current and act there at once (user
             // report 2026-11-23: the pen could not write on another page, a marker there could not be dragged).
@@ -131,6 +134,15 @@ impl Editor {
             }
             let counted = match s.phase {
                 Phase::Down if self.may_start_at(s.pos, &cx) => self.pen_down(ui, s, x, y, &cx),
+                Phase::Down if self.may_pan_beside_comment(s.pos, &cx) => {
+                    // A clip frame on the page, e.g. to paste it into the comment; otherwise pan.
+                    if !cx.pen_eraser && self.begin_quick_clip(x, y) {
+                        self.tip_begin(cx.tip_time, s);
+                    } else {
+                        self.read_only_down(ui, s, &cx);
+                    }
+                    true
+                }
                 Phase::Down => true,
                 Phase::Move => self.pen_move(ui, s, x, y),
                 Phase::Cancel => {
@@ -171,6 +183,15 @@ impl Editor {
             pressure: pressure as f32,
         };
         self.pen_up(ui, &lift, x as f32, y as f32, cx);
+    }
+
+    /// An open comment: a press on the page beside its sheet (and the sheet's bars) pans the page or draws a clip
+    /// frame (user wish 2026-12-12).
+    fn may_pan_beside_comment(&self, pos: Pos2, cx: &CanvasFrame) -> bool {
+        cx.pan_only
+            && cx.rect.contains(pos)
+            && !self.nav_blocks(cx.rect, pos)
+            && !self.comment.as_ref().is_some_and(|draft| draft.covers(pos))
     }
 
     /// Pen down only in the canvas, not on the selection bar and not on the navigation at the bottom right.
@@ -640,7 +661,10 @@ impl Editor {
                     let now = (ui.input(|i| i.time) * 1000.0) as u64;
                     self.hold_point = Some((x as f64, y as f64));
                     self.shape_hold.set_delay_ms(self.hold_delay);
-                    self.shape_hold.moved(now, s.pos.x as f64, s.pos.y as f64);
+                    // With the ink length the hold knows which points the resting pen added (its tremor).
+                    let ink_points = self.live.as_ref().map_or(0, |l| l.len() / 3);
+                    self.shape_hold
+                        .moved_at(now, s.pos.x as f64, s.pos.y as f64, ink_points);
                 }
             } else {
                 self.adjust_held_shapes(x as f64, y as f64);

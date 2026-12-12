@@ -428,8 +428,23 @@ impl App {
     pub(super) fn poll_pdf_import(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.pdf_import_job {
             match rx.try_recv() {
-                Ok((prepared, folder)) => {
+                Ok((mut prepared, folder)) => {
                     self.pdf_import_job = None;
+                    if let [file] = &mut prepared[..]
+                        && let Some((names, source)) = file.missing.take()
+                        && let Prepared::Imported(Ok((notebook, _))) = &file.what
+                    {
+                        self.missing_companion = Some(MissingCompanion {
+                            id: notebook.meta.id.clone(),
+                            now: notebook.meta.created,
+                            prepared,
+                            folder,
+                            name: names.into_iter().next().unwrap_or_default(),
+                            source,
+                            pick: None,
+                        });
+                        return;
+                    }
                     let (opened, message) = self.finish_picked(prepared, &folder);
                     if let Some(path) = opened {
                         self.open(&path);
@@ -594,7 +609,7 @@ impl App {
         picked: host::PickedFile,
     ) -> Result<PathBuf, String> {
         let id = self.fresh_notebook_id();
-        let (file, _) = import_file(picked, id, now_ms(), Some("pdf"))?;
+        let (file, _, _) = import_file(picked, id, now_ms(), Some("pdf"), None)?;
         let folder = self.lib.current_folder().to_string();
         self.store_pdf_notebook(file, &folder)
     }
@@ -615,6 +630,23 @@ impl App {
 pub(super) struct PreparedFile {
     name: String,
     what: Prepared,
+    /// Companion files the import did not find (e.g. the background PDF of a Xournal++ file), with the chosen file
+    /// kept so the import can run again once the user points at them.
+    missing: Option<(Vec<String>, host::PickedFile)>,
+}
+
+/// Dialog after importing one file whose companion was not found ("Hintergrund-PDF fehlt"): choose it, or take the
+/// notebook without it.
+pub(super) struct MissingCompanion {
+    /// The import as it is, used when the user goes on without the file.
+    prepared: Vec<PreparedFile>,
+    folder: String,
+    /// Name of the missing file, as the document names it.
+    name: String,
+    source: host::PickedFile,
+    id: String,
+    now: i64,
+    pick: Option<host::FilePicker>,
 }
 
 enum Prepared {
@@ -645,16 +677,33 @@ fn prepare_picked(
         .enumerate()
         .map(|(index, (file, id))| {
             let name = file.name.clone();
-            let what = if name.to_ascii_lowercase().ends_with(".kritzel") {
-                Prepared::Archive(file.bytes)
-            } else {
-                // One millisecond apart, so the creation order follows the file names.
-                Prepared::Imported(
-                    import_file(file, id, now + index as i64, format)
-                        .map(|(file, notes)| (Box::new(file), notes)),
-                )
+            if name.to_ascii_lowercase().ends_with(".kritzel") {
+                return PreparedFile {
+                    name,
+                    what: Prepared::Archive(file.bytes),
+                    missing: None,
+                };
+            }
+            // Only importers that read companion files can miss one; keep a copy of the chosen file for those so
+            // the import can run again with the file the user points at.
+            let keep = reads_companions(&file).then(|| host::PickedFile {
+                name: file.name.clone(),
+                bytes: file.bytes.clone(),
+                path: file.path.clone(),
+            });
+            // One millisecond apart, so the creation order follows the file names.
+            let result = import_file(file, id, now + index as i64, format, None);
+            let missing = match (&result, keep) {
+                (Ok((_, _, missing)), Some(source)) if !missing.is_empty() => {
+                    Some((missing.clone(), source))
+                }
+                _ => None,
             };
-            PreparedFile { name, what }
+            PreparedFile {
+                name,
+                what: Prepared::Imported(result.map(|(file, notes, _)| (Box::new(file), notes))),
+                missing,
+            }
         })
         .collect()
 }
@@ -666,7 +715,8 @@ fn import_file(
     id: String,
     now: i64,
     format: Option<&'static str>,
-) -> Result<(KritzelFile, Vec<String>), String> {
+    extra: Option<(&str, &[u8])>,
+) -> Result<(KritzelFile, Vec<String>, Vec<String>), String> {
     use kritzel_core::interchange::{self as formats, Confidence};
     let importer = format
         .and_then(formats::importer)
@@ -674,13 +724,14 @@ fn import_file(
         .or_else(|| formats::detect(&picked.name, &picked.bytes))
         .ok_or_else(|| "Dieses Dateiformat kann Kritzel nicht lesen.".to_string())?;
     let title = formats::title_from_name(&picked.name, importer);
-    let companions = DiskCompanions(
+    let disk = DiskCompanions(
         picked
             .path
             .as_ref()
             .and_then(|path| path.parent())
             .map(Path::to_path_buf),
     );
+    let companions = ChosenCompanion { disk, extra };
     let imported = importer.import(
         formats::ImportInput {
             name: &picked.name,
@@ -689,7 +740,36 @@ fn import_file(
         },
         formats::ImportContext { id, title, now },
     )?;
-    Ok((imported.file, imported.report.notes))
+    Ok((
+        imported.file,
+        imported.report.notes,
+        imported.report.missing,
+    ))
+}
+
+/// Whether the importer for this file reads companion files (today only Xournal++ with its background PDF).
+fn reads_companions(picked: &host::PickedFile) -> bool {
+    let lower = picked.name.to_ascii_lowercase();
+    lower.ends_with(".xopp") || lower.ends_with(".xoj")
+}
+
+/// The disk companions plus one file the user chose for a missing one: it answers every reference with the same
+/// file name, whatever folder the document wrote before it.
+struct ChosenCompanion<'a> {
+    disk: DiskCompanions,
+    extra: Option<(&'a str, &'a [u8])>,
+}
+
+impl kritzel_core::interchange::Companions for ChosenCompanion<'_> {
+    fn read(&self, reference: &str) -> Option<Vec<u8>> {
+        if let Some((name, bytes)) = self.extra {
+            let base = reference.rsplit(['/', '\\']).next().unwrap_or(reference);
+            if base.eq_ignore_ascii_case(name) {
+                return Some(bytes.to_vec());
+            }
+        }
+        self.disk.read(reference)
+    }
 }
 
 /// Files an imported file refers to, e.g. the background PDF of a Xournal++ file: an absolute path or a name next to
@@ -722,6 +802,133 @@ impl kritzel_core::interchange::Companions for DiskCompanions {
             return None;
         }
         std::fs::read(&path).ok()
+    }
+}
+
+impl App {
+    /// "Hintergrund-PDF fehlt": the imported file names a companion (Xournal++ background PDF) that is neither inside
+    /// it nor beside it. Choosing the file runs the import again in the background with it; "Ohne Hintergrund" keeps
+    /// the notebook as it was imported. Only for a single file; several files keep the notice in the summary.
+    pub(super) fn missing_companion_ui(&mut self, ctx: &egui::Context, th: &Theme) {
+        let Some(mut dialog) = self.missing_companion.take() else {
+            return;
+        };
+        if let Some(result) = host::poll_file(&mut dialog.pick) {
+            match result {
+                Ok(Some(chosen)) => {
+                    let MissingCompanion {
+                        folder,
+                        name,
+                        source,
+                        id,
+                        now,
+                        ..
+                    } = dialog;
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.pdf_import_job = Some(rx);
+                    let repaint = ctx.clone();
+                    host::spawn_job(move || {
+                        let file_name = source.name.clone();
+                        let keep = host::PickedFile {
+                            name: source.name.clone(),
+                            bytes: source.bytes.clone(),
+                            path: source.path.clone(),
+                        };
+                        let result = import_file(
+                            source,
+                            id,
+                            now,
+                            None,
+                            Some((name.as_str(), chosen.bytes.as_slice())),
+                        );
+                        // Still missing (another companion, or a file that is no PDF): ask again.
+                        let missing = match &result {
+                            Ok((_, _, missing)) if !missing.is_empty() => {
+                                Some((missing.clone(), keep))
+                            }
+                            _ => None,
+                        };
+                        let prepared = vec![PreparedFile {
+                            name: file_name,
+                            what: Prepared::Imported(
+                                result.map(|(file, notes, _)| (Box::new(file), notes)),
+                            ),
+                            missing,
+                        }];
+                        let _ = tx.send((prepared, folder));
+                        repaint.request_repaint();
+                    });
+                    return;
+                }
+                Ok(None) => {}
+                Err(error) => self.toast(error),
+            }
+        }
+        let mut choice = None;
+        let modal = material::card(
+            ctx,
+            th,
+            egui::Id::unique("missing_companion"),
+            400.0,
+            |ui| {
+                material::card_title(
+                    ui,
+                    th,
+                    "Hintergrund-PDF fehlt",
+                    Some(&crate::i18n::trs(format!(
+                        "„{}“ nennt die PDF „{}“ als Hintergrund, sie liegt aber nicht daneben. Wähle die PDF, dann kommen die Seiten mit Hintergrund.",
+                        dialog.source.name, dialog.name
+                    ))),
+                );
+                ui.add_space(6.0);
+                if dialog.pick.is_some() {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("PDF wird ausgewählt …"))
+                            .font(theme::font(12.5, theme::W::Medium))
+                            .color(th.muted),
+                    );
+                }
+                choice =
+                    material::card_buttons(ui, th, Some("Ohne Hintergrund"), "PDF wählen …", false);
+            },
+        );
+        match choice {
+            Some(true) if dialog.pick.is_none() => {
+                let directory = dialog
+                    .source
+                    .path
+                    .as_ref()
+                    .and_then(|path| path.parent())
+                    .map(Path::to_path_buf);
+                dialog.pick = Some(host::pick_file(
+                    ctx,
+                    "Hintergrund-PDF wählen",
+                    ("PDF", &["pdf"]),
+                    directory,
+                ));
+            }
+            Some(false) => {
+                self.finish_missing_without(dialog);
+                return;
+            }
+            _ if modal.should_close() && dialog.pick.is_none() => {
+                self.finish_missing_without(dialog);
+                return;
+            }
+            _ => {}
+        }
+        self.missing_companion = Some(dialog);
+    }
+
+    /// Takes the import as it was, without the missing file (its notice says what is missing).
+    fn finish_missing_without(&mut self, dialog: MissingCompanion) {
+        let (opened, message) = self.finish_picked(dialog.prepared, &dialog.folder);
+        if let Some(path) = opened {
+            self.open(&path);
+        }
+        if let Some(message) = message {
+            self.toast(message);
+        }
     }
 }
 
@@ -992,6 +1199,99 @@ mod tests {
 
     /// An editable Goodnotes export (handwriting as PDF ink annotations) arrives with editable strokes, prepared in
     /// the background part of the import.
+    /// A Xournal++ file whose background PDF is not beside it keeps itself for a second import, and that import
+    /// takes the PDF the user chose for the missing name (FORMATS.md open item, 2026-12-12).
+    #[test]
+    fn a_missing_xournal_background_pdf_can_be_chosen_afterwards() {
+        let xml = r#"<?xml version="1.0"?><xournal version="0.4.8"><page width="595" height="842"><background type="pdf" domain="absolute" filename="/nowhere/Skript.pdf" pageno="1"/><layer/></page></xournal>"#;
+        let picked = host::PickedFile {
+            name: "Notiz.xopp".into(),
+            bytes: xml.as_bytes().to_vec(),
+            path: None,
+        };
+        let prepared = prepare_picked(vec![picked], vec!["n1".into()], 1, None);
+        let [
+            PreparedFile {
+                what: Prepared::Imported(Ok((file, _))),
+                missing: Some((names, source)),
+                ..
+            },
+        ] = &prepared[..]
+        else {
+            panic!("the missing PDF is not reported");
+        };
+        assert_eq!(names, &["Skript.pdf"]);
+        assert!(file.meta.sources.is_empty());
+        let pdf = kritzel_core::pdf_ink::sample_pdf();
+        let source = host::PickedFile {
+            name: source.name.clone(),
+            bytes: source.bytes.clone(),
+            path: None,
+        };
+        let (again, _, missing) =
+            import_file(source, "n1".into(), 1, None, Some(("Skript.pdf", &pdf))).unwrap();
+        assert!(missing.is_empty());
+        assert_eq!(
+            again.meta.sources.len(),
+            1,
+            "the chosen PDF is the background"
+        );
+        assert_eq!(again.meta.id, "n1");
+    }
+
+    /// The dialog "Hintergrund-PDF fehlt": `cargo test -p kritzel-desktop --lib missing_companion_snapshot --
+    /// --ignored`, image `target/onenote-qa/hintergrund-pdf-fehlt.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn missing_companion_snapshot() {
+        use crate::qa_render;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/missing-companion")
+            .join(format!("{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("_data")).unwrap();
+        let cfg = Config {
+            root: Some(root.clone()),
+            ..Default::default()
+        };
+        let mut app = App::build(cfg, crate::pen::PenInput::empty(), None);
+        let xml = r#"<?xml version="1.0"?><xournal version="0.4.8"><page width="595" height="842"><background type="pdf" domain="absolute" filename="/nowhere/Skript.pdf" pageno="1"/><layer/></page></xournal>"#;
+        let source = host::PickedFile {
+            name: "Vorlesung 3.xopp".into(),
+            bytes: xml.as_bytes().to_vec(),
+            path: None,
+        };
+        app.missing_companion = Some(MissingCompanion {
+            prepared: vec![],
+            folder: String::new(),
+            name: "Skript.pdf".into(),
+            source,
+            id: "n1".into(),
+            now: 1,
+            pick: None,
+        });
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut output = None;
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(800.0, 500.0, frame), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                app.missing_companion_ui(ui.ctx(), &th);
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 800.0, 500.0, "hintergrund-pdf-fehlt");
+        assert!(
+            app.missing_companion.is_some(),
+            "the dialog stays until a choice"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn handwriting_of_an_editable_pdf_export_becomes_strokes() {
         let picked = host::PickedFile {

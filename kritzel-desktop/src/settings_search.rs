@@ -76,6 +76,11 @@ impl Search {
         });
     }
 
+    /// Back to the settings pages (a category was chosen).
+    pub(super) fn clear_query(&mut self) {
+        self.query.clear();
+    }
+
     pub(super) fn active(&self) -> bool {
         !self.query.trim().is_empty()
     }
@@ -268,6 +273,7 @@ mod tests {
             crash_log: None,
             browser: false,
             view: None,
+            cloud: None,
         };
         let mut search = Search::default();
         let mut out = ctx.run_ui(
@@ -294,6 +300,144 @@ mod tests {
                 .entries
                 .iter()
                 .any(|e| e.section == 0 && e.title == "Sprache · Language")
+        );
+    }
+
+    fn texts(shapes: &[egui::Shape], out: &mut Vec<(String, egui::Rect)>) {
+        for shape in shapes {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                }
+                egui::Shape::Vec(inner) => texts(inner, out),
+                _ => {}
+            }
+        }
+    }
+
+    /// The shared text field takes typing (it lost the focus on the first key, see `widgets::text_field`).
+    #[test]
+    fn the_shared_text_field_takes_typing() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let th = &Theme::LIGHT;
+        let mut text = String::new();
+        let mut t = 0.0;
+        let mut run = |events: Vec<egui::Event>, text: &mut String| {
+            t += 0.1;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600., 400.),
+                    )),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::widgets::text_field(ui, th, text, "Suche", 300.0);
+                },
+            );
+            out.textures_delta.clear();
+        };
+        run(vec![], &mut text);
+        let p = egui::pos2(100.0, 15.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(vec![egui::Event::PointerMoved(p), click(true)], &mut text);
+        run(vec![click(false)], &mut text);
+        run(vec![egui::Event::Text("a".into())], &mut text);
+        run(vec![egui::Event::Text("b".into())], &mut text);
+        assert_eq!(text, "ab");
+    }
+
+    /// User report 2026-12-12: typing into the settings search did not search.
+    #[test]
+    fn typing_into_the_search_field_finds_settings() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let th = &Theme::LIGHT;
+        let mut settings = Settings::default();
+        let mut state = PageState::default();
+        let mut icons = Icons::default();
+        let info = Info {
+            backend: String::new(),
+            last_signal: String::new(),
+            press_gap: None,
+            root: String::new(),
+            error: None,
+            crash_log: None,
+            browser: false,
+            view: None,
+            cloud: None,
+        };
+        let mut t = 0.0;
+        let mut run = |events: Vec<egui::Event>| {
+            t += 0.1;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100., 800.),
+                    )),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    super::super::render_page(
+                        ui,
+                        &mut settings,
+                        &mut state,
+                        &info,
+                        th,
+                        &mut icons,
+                        None,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            let mut found = Vec::new();
+            texts(
+                &out.shapes
+                    .iter()
+                    .map(|c| c.shape.clone())
+                    .collect::<Vec<_>>(),
+                &mut found,
+            );
+            found
+        };
+        let first = run(vec![]);
+        let field = first
+            .iter()
+            .find(|(text, _)| text.contains("Einstellungen suchen"))
+            .map(|(_, rect)| rect.center())
+            .expect("search field");
+        let click = |pressed| egui::Event::PointerButton {
+            pos: field,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(vec![egui::Event::PointerMoved(field), click(true)]);
+        run(vec![click(false)]);
+        for letter in ["v", "o", "r", "h", "e", "r"] {
+            run(vec![egui::Event::Text(letter.into())]);
+        }
+        let shown = run(vec![]);
+        let search = ctx
+            .data(|d| d.get_temp::<Search>(search_id()))
+            .unwrap_or_default();
+        assert_eq!(search.query, "vorher", "typed text reaches the search");
+        assert!(
+            shown.iter().any(|(text, _)| text == "Stiftvorhersage"),
+            "results: {:?}",
+            shown.iter().map(|(t, _)| t).collect::<Vec<_>>()
         );
     }
 

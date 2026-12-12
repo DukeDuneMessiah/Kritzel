@@ -2391,3 +2391,73 @@ mod fill_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod math_design_render {
+    use super::*;
+    use crate::qa_render;
+    use crate::theme::Theme;
+    use kritzel_core::shape_recognition::RecognizedShape;
+
+    /// Roots and integrals in three sizes for the design review (user wish 2026-12-12), drawn by the real renderer:
+    /// `cargo test -p kritzel-desktop --lib math_glyph_designs -- --ignored`, image `target/onenote-qa/<name>.png`
+    /// with `KRITZEL_DESIGN_NAME` (default `mathe-design`).
+    #[test]
+    #[ignore = "writes an image for the design review"]
+    fn math_glyph_designs() {
+        let name = std::env::var("KRITZEL_DESIGN_NAME").unwrap_or_else(|_| "mathe-design".into());
+        let (w, h) = (1024.0, 704.0);
+        let ink = 0xffd32f2f_u32 as i32 as i64;
+        let shape = |kind: &'static str, x: f64, y: f64, sw: f64, sh: f64| -> Element {
+            RecognizedShape {
+                kind,
+                points: vec![x, y, x + sw, y, x, y + sh],
+            }
+            .as_element(vec![x, y, x + sw, y, x, y + sh], "BALLPOINT", ink, 2.0)
+        };
+        let mut elements = Vec::new();
+        // Roots: small, medium, large; then the variant with the tick at the end of the bar.
+        for (kind, x, sw, sh) in [
+            ("ROOT", 24.0, 60.0, 28.0),
+            ("ROOT", 110.0, 140.0, 80.0),
+            ("ROOT", 280.0, 330.0, 230.0),
+            ("ROOT_HOOK", 640.0, 160.0, 80.0),
+            ("ROOT_HOOK", 830.0, 170.0, 230.0),
+        ] {
+            elements.push(shape(kind, x, 30.0, sw, sh));
+        }
+        // Integrals: small, medium, large, then double, triple and contour integrals.
+        for (kind, x, sw, sh) in [
+            ("INTEGRAL", 30.0, 16.0, 40.0),
+            ("INTEGRAL", 80.0, 40.0, 110.0),
+            ("INTEGRAL", 150.0, 100.0, 300.0),
+            ("IINT", 290.0, 90.0, 140.0),
+            ("IIINT", 420.0, 120.0, 140.0),
+            ("OINT", 580.0, 70.0, 140.0),
+            ("SUM", 690.0, 110.0, 140.0),
+            ("PRODUCT", 840.0, 110.0, 140.0),
+        ] {
+            elements.push(shape(kind, x, 380.0, sw, sh));
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let textures = Textures::default();
+        let mut output: Option<egui::FullOutput> = None;
+        for frame in 0..2 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                ui.painter()
+                    .rect_filled(ui.max_rect(), CornerRadius::ZERO, Color32::WHITE);
+                let to_screen = |x: f32, y: f32| egui::pos2(x, y);
+                for e in &elements {
+                    ui.painter()
+                        .add(element(e, 1.0, &to_screen, ui.painter(), &textures));
+                }
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), w, h, &name);
+    }
+}

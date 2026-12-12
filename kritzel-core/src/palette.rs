@@ -171,6 +171,22 @@ impl Settings {
             .filter(|colors| !colors.is_empty())
     }
 
+    /// The comments' own palette as it applies now: `None` while they use the built-in comment colors (also with the
+    /// switch off).
+    pub fn effective_comment_palette(&self) -> Option<i32> {
+        self.comment_palette_index
+            .filter(|_| self.separate_palettes())
+    }
+
+    /// Colors offered for comments: the chosen palette's, otherwise (also when it is empty) the built-in comment
+    /// colors [`crate::comments::PALETTE`].
+    pub fn comment_palette_colors(&self) -> Vec<u32> {
+        self.effective_comment_palette()
+            .map(|index| self.palette_colors_of(index))
+            .filter(|colors| !colors.is_empty())
+            .unwrap_or_else(|| crate::comments::PALETTE.to_vec())
+    }
+
     /// Colors of the marker's palette (the pens' when it has none of its own).
     pub fn marker_palette_colors(&self) -> Vec<u32> {
         self.palette_colors_of(self.marker_palette())
@@ -431,6 +447,7 @@ impl Settings {
         let text = self.text_palette_index.and_then(|i| self.slot_of(i));
         let tape = self.tape_palette_index.and_then(|i| self.slot_of(i));
         let folders = self.folder_palette_index.and_then(|i| self.slot_of(i));
+        let comments = self.comment_palette_index.and_then(|i| self.slot_of(i));
         if self.custom_palettes.len() == 1 {
             self.custom_palettes[0] = CustomPalette {
                 name: FIRST_CUSTOM_NAME.into(),
@@ -445,13 +462,14 @@ impl Settings {
             _ => {}
         }
         // The marker's own palette moves along; if it was the deleted one, the marker follows the pens again (the
-        // text boxes and the tape too). The same for the folders' palette: deleted, they go back to the built-in
-        // colors.
+        // text boxes and the tape too). The same for the folders' and the comments' palette: deleted, they go back to
+        // their built-in colors.
         for (own, index) in [
             (marker, &mut self.marker_palette_index),
             (text, &mut self.text_palette_index),
             (tape, &mut self.tape_palette_index),
             (folders, &mut self.folder_palette_index),
+            (comments, &mut self.comment_palette_index),
         ] {
             match own {
                 Some(s) if s == slot => *index = None,
@@ -845,6 +863,52 @@ mod tests {
         s.new_custom_palette("Other", &[0xFF00_FF00]).unwrap();
         assert!(s.delete_custom_palette(gone));
         assert_eq!(s.tape_palette_index, None);
+    }
+
+    #[test]
+    fn comments_keep_their_built_in_colors_until_they_get_their_own_palette() {
+        use crate::comments::PALETTE;
+        let mut s = Settings {
+            palette_index: 2,
+            ..Default::default()
+        };
+        // Everyone starts with the built-in comment colors, not the pens' palette.
+        assert_eq!(s.comment_palette_colors(), PALETTE);
+        assert!(serde_json::to_value(&s)
+            .unwrap()
+            .get("commentPalette")
+            .is_none());
+        s.comment_palette_index = Some(6);
+        assert_eq!(
+            s.comment_palette_colors(),
+            PALETTE,
+            "only with the switch on"
+        );
+        s.separate_palettes_on = Some(true);
+        assert_eq!(s.comment_palette_colors(), ALL[6].colors);
+        assert_eq!(s.effective_comment_palette(), Some(6));
+        assert_eq!(serde_json::to_value(&s).unwrap()["commentPalette"], 6);
+        // Switched off: the built-in colors again; the choice stays stored.
+        s.separate_palettes_on = Some(false);
+        assert_eq!(s.comment_palette_colors(), PALETTE);
+        assert_eq!(s.comment_palette_index, Some(6));
+        // An empty custom palette shows the built-in colors; a deleted one returns to them, a later one moves along.
+        s.separate_palettes_on = Some(true);
+        let gone = s.new_custom_palette("Leer", &[]).unwrap();
+        s.comment_palette_index = Some(CUSTOM_INDEX + gone as i32);
+        assert_eq!(s.comment_palette_colors(), PALETTE);
+        let kept = s.new_custom_palette("Kategorien", &[0xFF00_00FF]).unwrap();
+        s.comment_palette_index = Some(CUSTOM_INDEX + kept as i32);
+        assert_eq!(s.comment_palette_colors(), [0xFF00_00FF]);
+        assert!(s.delete_custom_palette(gone));
+        assert_eq!(
+            s.comment_palette_index,
+            Some(CUSTOM_INDEX + kept as i32 - 1)
+        );
+        assert_eq!(s.comment_palette_colors(), [0xFF00_00FF]);
+        assert!(s.delete_custom_palette(kept - 1));
+        assert_eq!(s.comment_palette_index, None);
+        assert_eq!(s.comment_palette_colors(), PALETTE);
     }
 
     #[test]

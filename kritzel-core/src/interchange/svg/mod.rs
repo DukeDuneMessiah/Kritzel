@@ -43,7 +43,8 @@ impl Exporter for Svg {
 
     fn support(&self, content: Content) -> Support {
         match content {
-            Content::Texts
+            Content::Handwriting
+            | Content::Texts
             | Content::Images
             | Content::Shapes
             | Content::TextFormatting

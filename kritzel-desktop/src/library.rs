@@ -78,6 +78,71 @@ const FOLDER_LINE: f32 = 14.0;
 /// Cards in "Zuletzt geöffnet" (recently opened): 176 dp wide.
 const RECENT_W: f32 = 176.0;
 
+/// Size of the notebook cards (setting `libraryCardSize`); `Large` is the size of the legacy Android cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CardSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl CardSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub fn parse(key: &str) -> Self {
+        match key {
+            "small" => Self::Small,
+            "large" => Self::Large,
+            _ => Self::Medium,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Klein",
+            Self::Medium => "Mittel",
+            Self::Large => "Gross",
+        }
+    }
+
+    /// Narrowest card: the grid fills the width with as many cards as fit.
+    fn cell_min(self) -> f32 {
+        match self {
+            Self::Small => 140.0,
+            Self::Medium => 165.0,
+            Self::Large => CELL_MIN,
+        }
+    }
+
+    /// Preview height of a card with the same size for all.
+    fn thumb_h(self) -> f32 {
+        match self {
+            Self::Small => 150.0,
+            Self::Medium => 186.0,
+            Self::Large => THUMB_H,
+        }
+    }
+
+    /// Card height without the folder row: the preview and the title and date below it.
+    fn card_h(self) -> f32 {
+        CARD_H - THUMB_H + self.thumb_h()
+    }
+
+    /// Width of a card in the "Zuletzt" (recent) row.
+    fn recent_w(self) -> f32 {
+        (RECENT_W * self.cell_min() / CELL_MIN).round()
+    }
+}
+
 #[derive(Clone)]
 pub struct Entry {
     pub path: PathBuf,
@@ -170,6 +235,8 @@ pub enum Action {
     Settings,
     /// Another order was chosen in the sort menu (the app stores it in the settings).
     Sort(SortOrder),
+    /// Library shown as a list (`true`) or as cards of this size (button beside the sort order).
+    View(bool, CardSize),
 }
 
 /// Answer to "conflict copy" as in the Android library.
@@ -227,6 +294,8 @@ pub struct Library {
     confirm_purge: bool,
     query: String,
     search_open: bool,
+    /// The search was just opened: its field takes the keyboard focus in the next frame.
+    search_focus: bool,
     thumbs: HashMap<String, Option<Thumb>>,
     /// Folders, marks and trash of the Markdown notes (`_markdown.json`).
     notes: markdown_files::Index,
@@ -288,6 +357,8 @@ pub struct Library {
     pub status: String,
     /// Preview in document format instead of equally sized cards (setting `libraryPreview`).
     pub preview_format: bool,
+    /// Size of the notebook cards (setting `libraryCardSize`).
+    pub card_size: CardSize,
     /// The plain "new notebook" is an endless one (setting), marked in the menu "Neu".
     pub new_endless: bool,
     /// Order of notebooks and folders (setting `librarySort`).
@@ -321,6 +392,14 @@ pub struct TabGroup {
 }
 
 impl Library {
+    /// Tests and screenshots: open the search field of the library.
+    #[cfg(test)]
+    pub(crate) fn open_search(&mut self, query: &str) {
+        self.search_open = true;
+        self.search_focus = true;
+        self.query = query.to_owned();
+    }
+
     /// Notebooks and subfolders of one level for the tabs: notebooks by creation date, folders alphabetically.
     /// Archived folders stay out, quick notes appear only in their own folder.
     pub fn tab_model(&self, folder: &str) -> (Vec<TabEntry>, Vec<TabGroup>) {
@@ -488,6 +567,7 @@ impl Library {
             confirm_purge: false,
             query: String::new(),
             search_open: false,
+            search_focus: false,
             notes: Default::default(),
             note_thumbs: HashMap::new(),
             thumbs: HashMap::new(),
@@ -523,6 +603,7 @@ impl Library {
             pdf_rx,
             status: String::new(),
             preview_format: false,
+            card_size: CardSize::Medium,
             new_endless: false,
             sort: SortOrder::default(),
         }
@@ -673,6 +754,12 @@ impl Library {
 
     /// Name of the connected provider (OneDrive, Nextcloud) for the hints at the cloud.
     #[cfg(not(target_arch = "wasm32"))]
+    /// For the settings: the connected cloud provider, `None` when no provider is connected.
+    pub fn cloud_provider(&self) -> Option<&'static str> {
+        (self.cloud != crate::onedrive_ui::CloudState::Off)
+            .then_some(self.cloud_name.unwrap_or("OneDrive"))
+    }
+
     pub fn set_cloud_name(&mut self, name: Option<&'static str>) {
         self.cloud_name = name;
     }
@@ -736,6 +823,69 @@ impl Library {
         self.sync
             .as_deref()
             .map_or(0, |sync| sync_status(sync, meta))
+    }
+
+    /// Where the notebook's file stands (user wish 2026-12-12: see at a glance what is only in the cloud and what is
+    /// on this device): icon, color and the explanation for its tooltip. Kritzel's own sync (OneDrive, Nextcloud)
+    /// first, otherwise the state reported by the Nextcloud desktop client; `None` without any sync.
+    fn file_badge(&self, e: &Entry, th: &Theme) -> Option<(&'static str, Color32, &'static str)> {
+        const SYNCED: Color32 = Color32::from_rgb(0x17, 0x87, 0x5A);
+        match self.doc_status(&e.meta) {
+            1 => {
+                return Some((
+                    "a_cloudDone",
+                    SYNCED,
+                    "Abgeglichen: auf diesem Gerät und in der Cloud",
+                ));
+            }
+            2 => {
+                return Some((
+                    "a_cloudUpload",
+                    th.muted,
+                    "Auf diesem Gerät, wartet auf den Abgleich",
+                ));
+            }
+            _ => {}
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if e.placeholder {
+                return Some((
+                    "a_cloud",
+                    th.muted,
+                    "Nur in der Cloud: wird beim Öffnen heruntergeladen",
+                ));
+            }
+            use kritzel_core::nextcloud_client::FileState;
+            self.client_state(&e.path).and_then(|s| match s.state {
+                FileState::Ok => Some((
+                    "a_cloudDone",
+                    SYNCED,
+                    "Auf diesem Gerät, vom Nextcloud-Client abgeglichen",
+                )),
+                FileState::Sync => Some((
+                    "a_cloudUpload",
+                    th.acc,
+                    "Der Nextcloud-Client gleicht gerade ab",
+                )),
+                FileState::Warning => Some((
+                    "a_cloudOff",
+                    th.muted,
+                    "Der Nextcloud-Client meldet einen Hinweis",
+                )),
+                FileState::Error => Some((
+                    "lib_warn",
+                    th.err,
+                    "Der Nextcloud-Client meldet einen Fehler",
+                )),
+                FileState::None => None,
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (e, th);
+            None
+        }
     }
 
     /// Notebooks waiting for sync (not in archived folders).
@@ -1521,6 +1671,7 @@ impl Library {
                     "a_deleteSweep" => self.in_trash = !self.in_trash,
                     "m_search" => {
                         self.search_open = !self.search_open;
+                        self.search_focus = self.search_open;
                         if !self.search_open {
                             self.query.clear();
                         }
@@ -1532,7 +1683,17 @@ impl Library {
             }
             x -= 48.0;
         }
-        let title_width = (x + 24.0 - tx).max(0.0);
+        // The open search sits right before the buttons and the title ends before it, shortened with "…" (user
+        // report 2026-12-12: the field lay over long subject names).
+        let buttons_left = x + 24.0;
+        let search_rect = (self.search_open && !self.selecting()).then(|| {
+            let width = (buttons_left - 12.0 - tx - 140.0).clamp(160.0, 420.0);
+            Rect::from_min_size(
+                pos2(buttons_left - 12.0 - width, cy - 20.0),
+                vec2(width, 40.0),
+            )
+        });
+        let title_width = (search_rect.map_or(buttons_left, |r| r.left() - 16.0) - tx).max(0.0);
         let mut title_job =
             egui::text::LayoutJob::simple_singleline(title, font(22.0, W::Semi), th.ink);
         title_job.wrap = egui::text::TextWrapping::truncate_at_width(title_width);
@@ -1589,18 +1750,22 @@ impl Library {
                 act = Some(a);
             }
         }
-        if self.search_open && !self.selecting() {
-            let r = Rect::from_min_size(
-                pos2(full.left() + 260.0, cy - 20.0),
-                vec2((x - 280.0 - full.left()).clamp(160.0, 480.0), 40.0),
-            );
+        if let Some(r) = search_rect {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            child.add(
+            let field = child.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text(crate::i18n::t("In allen Heften suchen …"))
                     .desired_width(r.width())
                     .margin(vec2(16.0, 9.0)),
             );
+            if std::mem::take(&mut self.search_focus) {
+                field.request_focus();
+            }
+            // Esc closes the search like a second click on the magnifier.
+            if field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.search_open = false;
+                self.query.clear();
+            }
         }
         let mut y = bar.bottom();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1749,7 +1914,15 @@ impl Library {
                 cx += w + 8.0;
             }
             let right = full.right() - PAD;
-            if let Some(order) = self.sort_button(ui, &p, th, icons, cx, right, y + 8.0) {
+            // List or cards, and the card size, right beside the sort order (user wish 2026-12-12).
+            let view_left = right - 36.0;
+            if view_left > cx {
+                if let Some(view) = self.view_button(ui, &p, th, icons, view_left, y + 8.0, compact)
+                {
+                    act = Some(view);
+                }
+            }
+            if let Some(order) = self.sort_button(ui, &p, th, icons, cx, view_left - 8.0, y + 8.0) {
                 act = Some(Action::Sort(order));
             }
             y += 48.0;
@@ -1950,7 +2123,8 @@ impl Library {
         let mut act = None;
         let left = ui.max_rect().left() + PAD;
         let width = ui.available_width() - 2.0 * PAD;
-        let cols = ((width + GAP) / (CELL_MIN + GAP)).floor().max(1.0) as usize;
+        let cell_min = self.card_size.cell_min();
+        let cols = ((width + GAP) / (cell_min + GAP)).floor().max(1.0) as usize;
         let cell = (width - GAP * (cols as f32 - 1.0)) / cols as f32;
         let q = self.query.to_lowercase();
         let search_on = q.trim().chars().count() >= 2 && !self.in_trash;
@@ -2104,6 +2278,7 @@ impl Library {
             && !self.in_archive
         {
             let recent = self.recent_entries();
+            let (card_h, recent_w) = (self.card_size.card_h(), self.card_size.recent_w());
             if !recent.is_empty() {
                 header(ui, th, "Zuletzt geöffnet", 4.0);
                 // Tablet: the row scrolls only on a horizontal swipe. A vertical swipe over the cards
@@ -2111,7 +2286,7 @@ impl Library {
                 let mut area = egui::ScrollArea::horizontal().id_salt("recent");
                 let swipe_id = ui.scope_id().with("recent_swipe");
                 let row =
-                    Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), CARD_H + 24.0));
+                    Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), card_h + 24.0));
                 if cfg!(target_os = "android") {
                     use egui::scroll_area::ScrollSource;
                     let (mut offset, mut start, mut horizontal): (f32, Option<Pos2>, Option<bool>) =
@@ -2154,8 +2329,8 @@ impl Library {
                         ui.add_space(PAD);
                         for e in &recent {
                             let (r, _) = ui
-                                .allocate_exact_size(vec2(RECENT_W, CARD_H + 24.0), Sense::hover());
-                            let card = Rect::from_min_size(r.min, vec2(RECENT_W, CARD_H));
+                                .allocate_exact_size(vec2(recent_w, card_h + 24.0), Sense::hover());
+                            let card = Rect::from_min_size(r.min, vec2(recent_w, card_h));
                             if let Some(a) = self.card_with(ui, th, icons, e, card, false) {
                                 act = Some(a);
                             }
@@ -2165,7 +2340,7 @@ impl Library {
                                     th,
                                     &e.meta.folder,
                                     pos2(r.left(), card.bottom() + 12.0),
-                                    RECENT_W,
+                                    recent_w,
                                 );
                             }
                             ui.add_space(18.0 - ui.spacing().item_spacing.x);
@@ -2852,6 +3027,7 @@ impl Library {
     /// of the first page, limited to 0.45 to 1.5 of the width (very long or wide pages do not break the grid).
     fn thumb_height(&self, e: &Entry, width: f32) -> f32 {
         let w = width - 24.0;
+        let same = self.card_size.thumb_h();
         match e.meta.pages.first() {
             Some(p)
                 if self.preview_format
@@ -2863,13 +3039,13 @@ impl Library {
             {
                 (w * (p.h / p.w) as f32).clamp(w * 0.45, w * 1.5)
             }
-            _ => THUMB_H,
+            _ => same,
         }
     }
 
     /// Card height without the folder row.
     fn card_height(&self, e: &Entry, width: f32) -> f32 {
-        CARD_H - THUMB_H + self.thumb_height(e, width)
+        self.card_size.card_h() - self.card_size.thumb_h() + self.thumb_height(e, width)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3166,25 +3342,8 @@ impl Library {
                 th.acc,
             );
         }
-        // bottom right: OneDrive status of this notebook (legacy Android app `docStatus`): green when synced, otherwise
-        // waiting.
-        let status = self.doc_status(&e.meta);
-        // Without our own sync: status according to the Nextcloud client (like the check marks in Explorer).
-        #[cfg(not(target_arch = "wasm32"))]
-        let client_badge: Option<(&str, Color32)> = if e.placeholder {
-            Some(("a_cloud", th.muted))
-        } else {
-            use kritzel_core::nextcloud_client::FileState;
-            self.client_state(&e.path).and_then(|s| match s.state {
-                FileState::Ok => Some(("a_cloudDone", Color32::from_rgb(0x17, 0x87, 0x5A))),
-                FileState::Sync => Some(("a_cloudUpload", th.acc)),
-                FileState::Warning => Some(("a_cloudOff", th.muted)),
-                FileState::Error => Some(("lib_warn", th.err)),
-                FileState::None => None,
-            })
-        };
-        #[cfg(target_arch = "wasm32")]
-        let client_badge: Option<(&str, Color32)> = None;
+        // bottom right: where the file stands (legacy Android app `docStatus`, Nextcloud client like Explorer).
+        let badge = self.file_badge(e, th);
         if self.in_trash {
             // In the trash instead of the cloud: icon and days until permanent deletion.
             let label = format!("{} T", self.trash_days_left(&e.meta.id));
@@ -3211,26 +3370,19 @@ impl Library {
                 font(12.0, W::Medium),
                 th.muted,
             );
-        } else if status != 0 && !self.selecting() {
-            let c = thumb.right_bottom() - vec2(19.0, 19.0);
-            p.circle_filled(c, 13.0, badge_bg);
-            if status == 1 {
-                icons.paint(
-                    p,
-                    c,
-                    16.0,
-                    "a_cloudDone",
-                    Color32::from_rgb(0x17, 0x87, 0x5A),
-                );
-            } else {
-                icons.paint(p, c, 16.0, "a_cloudUpload", th.muted);
-            }
-        } else if let Some((icon, color)) = client_badge
+        } else if let Some((icon, color, tip)) = badge
             && !self.selecting()
         {
             let c = thumb.right_bottom() - vec2(19.0, 19.0);
             p.circle_filled(c, 13.0, badge_bg);
             icons.paint(p, c, 16.0, icon, color);
+            let _ = ui
+                .interact(
+                    Rect::from_center_size(c, vec2(26.0, 26.0)),
+                    ui.scope_id().with(("file_badge", &e.path)),
+                    Sense::hover(),
+                )
+                .on_hover_text(crate::i18n::t(tip));
         }
         // Title and date
         let ty = thumb.bottom() + 12.0 + 4.0;
@@ -3359,6 +3511,18 @@ impl Library {
                 date_shown(e.meta.modified)
             };
             compact_text(ui, th, row, &e.meta.title, &detail);
+            // Where the file stands, as on the cards (the list showed nothing of it).
+            if let Some((icon, color, tip)) = self.file_badge(e, th).filter(|_| !self.in_trash) {
+                let at = row.right_center() - vec2(64.0, 0.0);
+                icons.paint(ui.painter(), at, 18.0, icon, color);
+                let _ = ui
+                    .interact(
+                        Rect::from_center_size(at, vec2(28.0, 28.0)),
+                        ui.scope_id().with(("file_badge_row", &e.path)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(crate::i18n::t(tip));
+            }
             let more =
                 Rect::from_center_size(row.right_center() - vec2(24.0, 0.0), vec2(48.0, 48.0));
             let button = ui
@@ -4262,6 +4426,79 @@ pub fn pill(
 }
 
 impl Library {
+    /// Round button with the current way of showing the notebooks; its menu switches between cards and list and
+    /// sets the card size.
+    #[allow(clippy::too_many_arguments)]
+    fn view_button(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        left: f32,
+        top: f32,
+        list: bool,
+    ) -> Option<Action> {
+        let r = Rect::from_min_size(pos2(left, top), vec2(36.0, 32.0));
+        let resp = ui
+            .interact(r, ui.scope_id().with("library_view"), Sense::click())
+            .on_hover_text(crate::i18n::t("Ansicht der Bibliothek"));
+        let fill = if resp.hovered() {
+            th.hover()
+        } else {
+            th.surface2
+        };
+        p.rect_filled(r, CornerRadius::same(16), fill);
+        icons.paint(
+            p,
+            r.center(),
+            18.0,
+            if list { "lib_list" } else { "m_grid" },
+            th.ink,
+        );
+        let mut chosen = None;
+        let size = self.card_size;
+        let frame = egui::Frame::popup(ui.style())
+            .fill(th.surface)
+            .stroke(Stroke::new(1.0, th.line2))
+            .corner_radius(12)
+            .inner_margin(6);
+        egui::Popup::menu(&resp).app_menu().frame(frame).show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_width(if cfg!(target_os = "android") {
+                240.0
+            } else {
+                200.0
+            });
+            sort_caption(ui, th, "Ansicht");
+            for (as_list, label) in [(false, "Karten mit Vorschau"), (true, "Liste")] {
+                if sort_choice(ui, icons, th, label, list == as_list).clicked() {
+                    chosen = Some((as_list, size));
+                    ui.close();
+                }
+            }
+            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+            ui.painter().line_segment(
+                [
+                    pos2(line.left() + 8.0, line.center().y),
+                    pos2(line.right() - 8.0, line.center().y),
+                ],
+                Stroke::new(1.0, th.line),
+            );
+            sort_caption(ui, th, "Grösse der Karten");
+            for choice in CardSize::ALL {
+                // Choosing a size shows the cards (a size means nothing for the list).
+                if sort_choice(ui, icons, th, choice.label(), !list && size == choice).clicked() {
+                    chosen = Some((false, choice));
+                    ui.close();
+                }
+            }
+        });
+        let (as_list, size) = chosen.filter(|&(l, s)| l != list || s != self.card_size)?;
+        self.card_size = size;
+        Some(Action::View(as_list, size))
+    }
+
     /// Sort button at the right end of the filter chips: current order with an arrow for the direction; opens the
     /// menu with the four orders (choosing the current one again flips the direction) and both directions. Only the
     /// arrow when the chips leave no room for the label. Returns the newly chosen order.
@@ -4954,8 +5191,17 @@ mod preview_tests {
         let strip = entry("streifen", 100.0, 2000.0);
         let width = 224.0;
         for e in [&a4, &slide, &strip] {
-            assert_eq!(lib.card_height(e, width), CARD_H, "gleiche Grösse für alle");
+            assert_eq!(
+                lib.card_height(e, width),
+                lib.card_size.card_h(),
+                "gleiche Grösse für alle"
+            );
         }
+        // Card sizes (user wish 2026-12-12): large is the size before, medium the new default.
+        assert_eq!(lib.card_size, CardSize::Medium);
+        assert_eq!(CardSize::Large.card_h(), CARD_H);
+        assert!(CardSize::Small.card_h() < CardSize::Medium.card_h());
+        assert!(CardSize::Medium.card_h() < CardSize::Large.card_h());
         lib.preview_format = true;
         let w = width - 24.0;
         assert!(
