@@ -496,7 +496,8 @@ impl Editor {
     /// "remove background" available right away (`kritzel_core::screen_clip::insert`).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn insert_screen_clip(&mut self, png: Vec<u8>, scale: f32) -> Result<(), String> {
-        let ed = self.active_mut();
+        // An open comment takes the clip on its sheet (user wish 2026-12-12).
+        let ed = self.sheet_or_active();
         if ed.read_only {
             return Err(
                 "Dieses Heft ist schreibgeschützt; der Ausschnitt ist nicht eingefügt.".into(),
@@ -1520,7 +1521,7 @@ impl Editor {
             return None;
         }
         if action == 18 {
-            self.active_mut().open_background_dialog();
+            self.sheet_or_active().open_background_dialog();
             return None;
         }
         if action == 27 {
@@ -1777,6 +1778,8 @@ impl Editor {
             let size = [self.page_ref().w as f32, self.page_ref().h as f32];
             let pdf_page = self.page_ref().extra.contains_key("src");
             let selected = self.media.bg_pages.len();
+            // A comment's writing sheet (user wish 2026-12-12): one page, so no "Anwenden auf".
+            let sheet = self.view_locked;
             let mut pressed = None;
             let modal = crate::material::dialog(
                 ui.ctx(),
@@ -1788,7 +1791,15 @@ impl Editor {
                     520.0
                 },
                 |ui| {
-                    crate::material::title(ui, th, "Seitenhintergrund");
+                    crate::material::title(
+                        ui,
+                        th,
+                        if sheet {
+                            "Hintergrund des Kommentars"
+                        } else {
+                            "Seitenhintergrund"
+                        },
+                    );
                     let screen = ui.ctx().content_rect().height();
                     crate::paper_picker::show(
                         ui,
@@ -1798,38 +1809,40 @@ impl Editor {
                         (screen - 420.0).clamp(200.0, 460.0),
                     );
                     ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new(crate::i18n::t("Anwenden auf"))
-                            .font(crate::theme::font(13.0, crate::theme::W::Semi))
-                            .color(th.muted),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                        // Number from the order (0 this page, 1 from this one on, 2 all), no number pairs: the
-                        // menu number test reads this file.
-                        let scopes = ["Diese Seite", "Ab dieser Seite", "Alle Seiten"];
-                        for (value, label) in (0u8..).zip(scopes) {
-                            if crate::material::chip(ui, th, scope == value, label) {
-                                scope = value;
-                            }
-                        }
-                        // Several pages chosen in the page sidebar (`editor_page_panel`).
-                        if selected > 1 {
-                            let label =
-                                crate::i18n::trs(format!("Ausgewählte Seiten ({selected})"));
-                            if crate::material::chip(ui, th, scope == 3, &label) {
-                                scope = 3;
-                            }
-                        }
-                    });
-                    if pdf_page {
-                        ui.add_space(6.0);
+                    if !sheet {
                         ui.label(
+                            egui::RichText::new(crate::i18n::t("Anwenden auf"))
+                                .font(crate::theme::font(13.0, crate::theme::W::Semi))
+                                .color(th.muted),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            // Number from the order (0 this page, 1 from this one on, 2 all), no number pairs: the
+                            // menu number test reads this file.
+                            let scopes = ["Diese Seite", "Ab dieser Seite", "Alle Seiten"];
+                            for (value, label) in (0u8..).zip(scopes) {
+                                if crate::material::chip(ui, th, scope == value, label) {
+                                    scope = value;
+                                }
+                            }
+                            // Several pages chosen in the page sidebar (`editor_page_panel`).
+                            if selected > 1 {
+                                let label =
+                                    crate::i18n::trs(format!("Ausgewählte Seiten ({selected})"));
+                                if crate::material::chip(ui, th, scope == 3, &label) {
+                                    scope = 3;
+                                }
+                            }
+                        });
+                        if pdf_page {
+                            ui.add_space(6.0);
+                            ui.label(
                             egui::RichText::new(crate::i18n::t("Diese Seite ist eine PDF-Seite und behält ihren Hintergrund. Bei „Ab dieser Seite“ und „Alle Seiten“ werden nur die Notizseiten geändert."))
                                 .small()
                                 .color(th.muted),
                         );
+                        }
                     }
                     ui.add_space(16.0);
                     pressed = crate::material::buttons(ui, th, &["Abbrechen", "Übernehmen"]);

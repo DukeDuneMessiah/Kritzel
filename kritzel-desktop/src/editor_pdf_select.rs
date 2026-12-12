@@ -384,11 +384,6 @@ impl Editor {
         self.pdf_text.is_some()
     }
 
-    /// A handle of the selection is being dragged.
-    pub(super) fn pdf_text_dragging(&self) -> bool {
-        self.pdf_text.as_ref().is_some_and(|s| s.dragging)
-    }
-
     /// A handle of the selection lies at the page point (same reach as grabbing it).
     pub(super) fn pdf_handle_near(&self, x: f64, y: f64) -> bool {
         let Some((start, end)) = self.pdf_handles() else {

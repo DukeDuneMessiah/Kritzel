@@ -950,7 +950,8 @@ impl Editor {
     }
 
     pub(super) fn set_page_template(&mut self, template: &str) -> Result<(), String> {
-        let a = self.active_mut();
+        // An open comment: its sheet (user wish 2026-12-12).
+        let a = self.sheet_or_active();
         let id = a.page_ref().id.clone();
         a.record_pages(&[]);
         let changed = match kritzel_core::page_template::set(&mut a.file.meta, &id, template) {
@@ -1097,7 +1098,7 @@ impl Editor {
 
     /// Current template: on endless canvases from `endless.json`, otherwise from the paper page.
     fn current_template(&mut self) -> String {
-        let a = self.active_mut();
+        let a = self.sheet_or_active();
         if a.is_endless_page() {
             a.endless_config().bg.clone()
         } else {
@@ -1106,8 +1107,8 @@ impl Editor {
     }
 
     fn switch_template(&mut self, tpl: &str) -> Result<(), String> {
-        if self.active().is_endless_page() {
-            self.active_mut().set_endless_paper(Some(tpl), None)
+        if self.sheet_or_active().is_endless_page() {
+            self.sheet_or_active().set_endless_paper(Some(tpl), None)
         } else {
             self.set_page_template(tpl)
         }
@@ -1149,7 +1150,7 @@ impl Editor {
 
     fn paper_items(&mut self, ui: &mut Ui, th: &Theme) -> Option<EdAction> {
         let current = {
-            let a = self.active_mut();
+            let a = self.sheet_or_active();
             if a.is_endless_page() {
                 a.endless_config().paper
             } else {
@@ -1183,7 +1184,7 @@ impl Editor {
             .size(11.0),
         );
         chosen.and_then(|color| {
-            let a = self.active_mut();
+            let a = self.sheet_or_active();
             let result = if a.is_endless_page() {
                 a.set_endless_paper(None, Some(Some(color)))
             } else {
@@ -1769,13 +1770,13 @@ impl Editor {
 
     /// Opens the template picker for the current page. Endless canvases only know the four basic templates.
     fn open_more_backgrounds(&mut self) -> Option<EdAction> {
-        if self.active_mut().is_endless_page() {
+        if self.sheet_or_active().is_endless_page() {
             return Some(EdAction::Toast(
                 "Weitere Vorlagen gibt es für Papierseiten. Endlosflächen haben Leer, Liniert, Kariert und Gepunktet."
                     .into(),
             ));
         }
-        self.active_mut().open_background_dialog();
+        self.sheet_or_active().open_background_dialog();
         None
     }
 

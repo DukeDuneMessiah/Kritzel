@@ -10,16 +10,21 @@ pub(super) struct CommentDraft {
     text: String,
     color: Color32,
     ink: Box<Editor>,
-    /// Width of the writing sheet in the last frame (refit when it changes).
-    sheet_width: f32,
+    /// Zoom of the writing sheet (user wish 2026-12-12): 1 = the whole sheet fills its box (100 %), up to
+    /// [`SHEET_MAX_ZOOM`]. Pinch or Ctrl + wheel on the sheet zoom it, the badge at the bottom right goes back.
+    zoom: f32,
+    /// Top left page point shown in the box while zoomed.
+    pan: Vec2,
+    /// Size of the box in page points at 100 % while zoomed; `None` at 100 %, then the box is the sheet's `size`.
+    /// Resizing a zoomed sheet changes the box (more of the sheet shows); the sheet itself only grows where the view
+    /// would pass its right or bottom edge. Back at 100 % the box takes the sheet's size again.
+    view: Option<[f64; 2]>,
+    /// Screen rectangle of the sheet window in the last frame: a pinch there zooms the sheet, not the page.
+    sheet_rect: Option<Rect>,
     /// Size of the writing sheet in page points (`comments::sheet_size`), changed with the handle.
     size: [f64; 2],
-    /// Background of the writing sheet (page template).
-    template: String,
     /// Number of this opening: the sheet starts next to its marker each time and can then be dragged anywhere.
     opening: u64,
-    /// Opened in this frame: the press that opened it (a tap, the comment tool) does not count as "outside".
-    fresh: bool,
     /// New comment: the text field takes the keyboard at once (desktop).
     focus_text: bool,
     /// Name field in the color menu and the color it belongs to.
@@ -57,7 +62,21 @@ fn take_plain_enter(input: &mut egui::InputState) -> bool {
     input.events.len() != before
 }
 
+/// Highest zoom of a comment's writing sheet, relative to the sheet filling its box.
+pub(super) const SHEET_MAX_ZOOM: f32 = 8.0;
+
 impl CommentDraft {
+    /// Size of the sheet's box in page points at 100 %: the sheet itself, or while zoomed the box chosen with the
+    /// handle.
+    fn box_size(&self) -> [f64; 2] {
+        self.view.unwrap_or(self.size)
+    }
+
+    /// Screen rectangle of the open sheet window (last frame).
+    pub(super) fn sheet_rect(&self) -> Option<Rect> {
+        self.sheet_rect
+    }
+
     /// Id of the open comment (tests).
     #[cfg(test)]
     pub(super) fn marker_id(&self) -> &str {
@@ -67,6 +86,42 @@ impl CommentDraft {
     #[cfg(test)]
     pub(super) fn set_done_for_test(&mut self, done: bool) {
         self.done = done;
+    }
+}
+
+/// The page's clipboard state, lent to the open comment's sheet while it handles keys and its selection bar (a few
+/// moves, no copies).
+struct SharedClipboard {
+    clipboard: Option<kritzel_core::clipboard::Clipboard>,
+    clipboard_id: String,
+    clipboard_plain: Option<String>,
+    clipboard_image: Option<[usize; 2]>,
+    os_copy_pending: bool,
+    internal_clip_stamp: Option<Option<i64>>,
+    paste_wait: Option<super::clipboard::PasteWait>,
+}
+
+impl SharedClipboard {
+    fn take(ed: &mut Editor) -> Self {
+        Self {
+            clipboard: ed.clipboard.take(),
+            clipboard_id: std::mem::take(&mut ed.clipboard_id),
+            clipboard_plain: ed.clipboard_plain.take(),
+            clipboard_image: ed.clipboard_image.take(),
+            os_copy_pending: std::mem::take(&mut ed.os_copy_pending),
+            internal_clip_stamp: ed.internal_clip_stamp.take(),
+            paste_wait: ed.paste_wait.take(),
+        }
+    }
+
+    fn put(self, ed: &mut Editor) {
+        ed.clipboard = self.clipboard;
+        ed.clipboard_id = self.clipboard_id;
+        ed.clipboard_plain = self.clipboard_plain;
+        ed.clipboard_image = self.clipboard_image;
+        ed.os_copy_pending = self.os_copy_pending;
+        ed.internal_clip_stamp = self.internal_clip_stamp;
+        ed.paste_wait = self.paste_wait;
     }
 }
 
@@ -604,20 +659,21 @@ impl Editor {
         render::comment_marker_scale(self.zoom) as f64 / self.zoom.max(0.01) as f64
     }
 
-    /// Writing sheet in the comment: zoom and position stay as after fitting (the legacy Android app has no zooming
-    /// here).
-    pub(super) fn enforce_locked_view(&mut self, just_fitted: bool) {
+    /// Writing sheet in the comment: zoom between `locked_view` (the sheet fills its box, 100 %) and
+    /// [`SHEET_MAX_ZOOM`] times that (user wish 2026-12-12), and the sheet always covers its box (no desk around it).
+    /// The comment window sets `locked_view` (`comment_ui`); a few comparisons per frame.
+    pub(super) fn enforce_locked_view(&mut self, rect: Rect) {
         if !self.view_locked {
             return;
         }
-        if just_fitted || self.locked_view.is_none() {
-            if !self.fit_pending {
-                self.locked_view = Some((self.zoom, self.offset));
-            }
-        } else if let Some((zoom, offset)) = self.locked_view {
-            self.zoom = zoom;
-            self.offset = offset;
-        }
+        let Some(base) = self.locked_view else {
+            return;
+        };
+        self.zoom = self.zoom.clamp(base, base * SHEET_MAX_ZOOM);
+        let page = self.page_ref();
+        let (w, h) = (page.w as f32 * self.zoom, page.h as f32 * self.zoom);
+        self.offset.x = self.offset.x.clamp((rect.width() - w).min(0.0), 0.0);
+        self.offset.y = self.offset.y.clamp((rect.height() - h).min(0.0), 0.0);
     }
 
     pub(super) fn open_comment_at(&mut self, x: f64, y: f64) -> bool {
@@ -646,7 +702,7 @@ impl Editor {
         self.sel.clear();
         self.sel_bar = None;
         let page = "comment";
-        let meta = kritzel_core::DocMeta {
+        let mut meta = kritzel_core::DocMeta {
             id: format!("{}-{}", self.file.meta.id, marker.id),
             title: "Kommentar".into(),
             folder: String::new(),
@@ -663,9 +719,20 @@ impl Editor {
             }],
             extra: Default::default(),
         };
+        // Template, spacing and paper color as chosen in the page background dialog.
+        comments::sheet_background_to_page(&marker, &mut meta.pages[0]);
         let mut file = KritzelFile::new(meta);
         if let Some(page) = file.pages.get_mut(page) {
             page.elements = marker.ink.clone().unwrap_or_default();
+        }
+        // Images on the sheet (pasted, screen clip) keep their files in the notebook.
+        for element in marker.ink.as_deref().unwrap_or_default() {
+            if let Element::Image(image) = element {
+                let name = format!("images/{}", image.file);
+                if let Some(bytes) = self.file.entry(&name) {
+                    file.set_entry(&name, bytes.to_vec());
+                }
+            }
         }
         let mut ink = Box::new(Editor::new(file, None));
         ink.view_locked = true;
@@ -684,6 +751,13 @@ impl Editor {
         ink.triple_tip = self.triple_tip;
         ink.tap_action.clone_from(&self.tap_action);
         ink.presets.clone_from(&self.presets);
+        // The page's palettes and selection bar position, for the selection and text bars on the sheet.
+        ink.palette.clone_from(&self.palette);
+        ink.palette_index = self.palette_index;
+        ink.hl_palette.clone_from(&self.hl_palette);
+        ink.text_palette.clone_from(&self.text_palette);
+        ink.palette_choices.clone_from(&self.palette_choices);
+        ink.selection_bar_top = self.selection_bar_top;
         self.comment = Some(CommentDraft {
             page: self.page_ref().id.clone(),
             original: existing.then(|| marker.clone()),
@@ -693,7 +767,6 @@ impl Editor {
                 self.next_id += 1;
                 self.next_id
             },
-            fresh: true,
             // Not on the tablet: the on-screen keyboard would cover the sheet one wants to write on by hand.
             focus_text: !existing && !cfg!(target_os = "android"),
             name_edit: String::new(),
@@ -701,10 +774,12 @@ impl Editor {
             anchor_text: false,
             done: comments::is_done(&marker),
             size: comments::sheet_size(&marker),
-            template: comments::sheet_template(&marker).to_owned(),
             marker,
             ink,
-            sheet_width: 0.0,
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            view: None,
+            sheet_rect: None,
         });
         self.select_comment_anchor();
     }
@@ -764,6 +839,13 @@ impl Editor {
         }
         draft.ink.finish_pending_dot();
         draft.ink.finish_erase();
+        draft.ink.finish_text();
+        // Images added on the sheet: their files go into the notebook (names are unique ids).
+        for (name, bytes) in &draft.ink.file.other {
+            if name.starts_with("images/") && self.file.entry(name).is_none() {
+                self.file.set_entry(name, bytes.clone());
+            }
+        }
         let ink = draft.ink.elements();
         if draft.marker.ink.as_deref().unwrap_or_default() != ink {
             draft.marker.ink = (!ink.is_empty()).then(|| ink.to_vec());
@@ -772,7 +854,9 @@ impl Editor {
             draft.marker.text = (!draft.text.is_empty()).then_some(draft.text);
         }
         comments::set_sheet_size(&mut draft.marker, draft.size);
-        comments::set_sheet_template(&mut draft.marker, &draft.template);
+        if let Some(page) = draft.ink.file.meta.pages.first() {
+            comments::set_sheet_background(&mut draft.marker, page);
+        }
         comments::set_done(&mut draft.marker, draft.done);
         let [r, g, b, a] = draft.color.to_srgba_unmultiplied();
         let color = i32::from_be_bytes([a, r, g, b]);
@@ -802,9 +886,10 @@ impl Editor {
         Ok(())
     }
 
-    /// The pens of the main toolbar write on the open comment (user request 2026-11-23: no second pen menu): the
-    /// current pen or the eraser is taken over when it changes. Other tools (hand, lasso, text) leave the sheet
-    /// with its last pen. A few comparisons per frame, nothing that grows with the notebook.
+    /// The main toolbar's tools work on the open comment (user request 2026-11-23: no second pen menu): the current
+    /// pen is taken over when it changes, and since 2026-12-12 every other tool too (lasso, text, shapes, hand,
+    /// eraser, laser), so the sheet works like a small page. A few comparisons per frame, nothing that grows with
+    /// the notebook.
     fn sync_comment_tools(&mut self) {
         let tool = self.tool;
         let preset = self.current_preset();
@@ -834,6 +919,10 @@ impl Editor {
             self.double_tip,
             self.triple_tip,
             self.text_font,
+            // Hover dot and tool preview follow the settings (user report 2026-12-12: the sheet always showed both).
+            self.hover_marker,
+            self.hover_dot,
+            self.hover_opacity,
         );
         let math_off = [
             self.math.no_root,
@@ -866,6 +955,9 @@ impl Editor {
             ink.double_tip,
             ink.triple_tip,
             ink.text_font,
+            ink.hover_marker,
+            ink.hover_dot,
+            ink.hover_opacity,
         ) = drawing;
         [
             ink.math.no_root,
@@ -877,10 +969,11 @@ impl Editor {
             ink.math.no_brackets,
         ] = math_off;
         match tool {
-            Tool::Eraser if draft.ink.tool != Tool::Eraser => draft.ink.select_tool(Tool::Eraser),
             Tool::Pen(_) if draft.ink.tool != tool || draft.ink.current_preset() != preset => {
                 draft.ink.apply_preset(preset);
             }
+            Tool::Pen(_) => {}
+            other if draft.ink.tool != other => draft.ink.select_tool(other),
             _ => {}
         }
         (
@@ -889,6 +982,66 @@ impl Editor {
             draft.ink.eraser_speed_grow,
             draft.ink.eraser_erases_text,
         ) = eraser;
+    }
+
+    /// Keys and clipboard on the open comment's sheet, as on the page (user wish 2026-12-12: the sheet works like a
+    /// small page): Ctrl+C/X/V and the selection bar's copy, cut and paste, Delete, Ctrl+Z/Y. The clipboard is the
+    /// page's (handed to the sheet for this call), so copying on one and pasting on the other works. Runs on the
+    /// main editor; the comment may be open in the right half.
+    pub(super) fn comment_sheet_shortcuts(&mut self, ctx: &egui::Context) {
+        let mut clip = SharedClipboard::take(self);
+        let mut toast = None;
+        if let Some(draft) = self.active_mut().comment.as_mut() {
+            let ink = &mut draft.ink;
+            clip.put(ink);
+            if let Some(action) = ink.pending_clipboard.take() {
+                if matches!(action, super::clipboard::ClipboardAction::Paste) {
+                    ink.begin_paste(None);
+                } else if let Err(error) = ink.clipboard_action(action) {
+                    ink.pending_toast = Some(error);
+                }
+            }
+            ink.clipboard_shortcuts(ctx);
+            if !ctx.egui_wants_keyboard_input() && ink.text_edit.is_none() {
+                let (delete, redo, undo) = ctx.input_mut(|i| {
+                    (
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                            || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace),
+                        i.consume_key(
+                            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                            egui::Key::Z,
+                        ) || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y),
+                        i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
+                    )
+                });
+                if delete {
+                    ink.delete_sel();
+                }
+                if undo {
+                    ink.do_undo();
+                }
+                if redo {
+                    ink.do_redo();
+                }
+            }
+            clip = SharedClipboard::take(ink);
+            toast = ink.pending_toast.take();
+        }
+        clip.put(self);
+        if toast.is_some() {
+            self.pending_toast = toast;
+        }
+    }
+
+    /// Where page commands act that also make sense on a comment (ribbon "Hintergrund" and "Papier", the page
+    /// background dialog, the screen clip): the open comment's sheet, otherwise the active page (user wish
+    /// 2026-12-12: the sheet works like a small page).
+    pub(super) fn sheet_or_active(&mut self) -> &mut Editor {
+        let active = self.active_mut();
+        match active.comment {
+            Some(ref mut draft) => &mut draft.ink,
+            None => active,
+        }
     }
 
     /// Undo (or with `redo` redo) on the open comment's sheet; `false` if no comment is open.
@@ -916,14 +1069,45 @@ impl Editor {
             page.w = size[0];
             page.h = size[1];
         }
-        draft.ink.locked_view = None;
-        draft.ink.fit_pending = true;
-        draft.ink.invalidate_shapes();
+        // The strokes do not change: keep their laid-out shapes. Clearing them here left the sheet blank while
+        // resizing (user report 2026-12-12): the window moving with the handle counts as a view change, and during
+        // one the sheet only moves its laid-out shapes, of which there were none. The page picture is redrawn.
+        draft.ink.finished_page = None;
+    }
+
+    /// The handle changed the sheet's box to `size` (page points at 100 %). At 100 % the sheet takes that size.
+    /// Zoomed, more (or less) of the sheet shows at the same zoom; the sheet only grows where the view would pass its
+    /// right or bottom edge (user wish 2026-12-12).
+    fn resize_comment_box(draft: &mut CommentDraft, size: [f64; 2]) {
+        let size = comments::clamp_size(size);
+        if draft.view.is_none() {
+            Self::resize_comment_sheet(draft, size);
+            return;
+        }
+        let z = f64::from(draft.zoom);
+        let needed = [
+            f64::from(draft.pan.x) + size[0] / z,
+            f64::from(draft.pan.y) + size[1] / z,
+        ];
+        let grown = [draft.size[0].max(needed[0]), draft.size[1].max(needed[1])];
+        Self::resize_comment_sheet(draft, grown);
+        draft.view = Some(size);
+        // Beyond the largest sheet the view moves back instead.
+        draft.pan.x = draft
+            .pan
+            .x
+            .min((draft.size[0] - size[0] / z) as f32)
+            .max(0.0);
+        draft.pan.y = draft
+            .pan
+            .y
+            .min((draft.size[1] - size[1] / z) as f32)
+            .max(0.0);
     }
 
     /// The open comment as a sheet next to its marker (no dialog: the page and the toolbars stay usable). Header with
     /// number, color, background and the actions, a text field, the writing sheet with a handle to resize it.
-    /// A press on the page outside the sheet, Esc, the back button or "Fertig" save it.
+    /// "Fertig", Enter, Esc and the back button save it; a press beside it keeps it open (user wish 2026-12-12).
     pub(super) fn comment_ui(&mut self, ui: &Ui, th: &Theme, pen: &PenFrame, pen_eraser: bool) {
         if self.input_blocked || self.comment.is_none() {
             return;
@@ -933,22 +1117,12 @@ impl Editor {
             return;
         };
         let view = self.view(canvas);
-        let page_rect = {
-            let page = self.page_ref();
-            (page.endless != Some(true)).then(|| {
-                Rect::from_min_max(
-                    view.to_screen(0.0, 0.0),
-                    view.to_screen(page.w as f32, page.h as f32),
-                )
-            })
-        };
         // Where the sheet starts: next to the marker, for an anchored comment next to the end of its highlight.
         let marker_point = self
             .comment
             .as_ref()
             .map(|d| comments::badge_point(&d.marker, self.elements()).0)
             .unwrap_or_default();
-        let adjusting = self.pdf_text_dragging();
         let ctx = ui.ctx().clone();
         let icons = &mut self.text_icons;
         let named = comments::named_colors(&self.color_names);
@@ -974,13 +1148,28 @@ impl Editor {
         // The writing area is never narrower than the header above it (user report 2026-11-23: a narrow sheet
         // left an empty strip next to it); a too narrow sheet grows to the header's width.
         let header_w = if touch { 400.0 } else { 330.0 };
-        let mut scale = fit(draft.size);
-        if (draft.size[0] as f32) * scale < header_w {
-            let size = [(header_w / scale) as f64, draft.size[1]];
-            Self::resize_comment_sheet(draft, size);
-            scale = fit(draft.size);
+        let mut scale = fit(draft.box_size());
+        if (draft.box_size()[0] as f32) * scale < header_w {
+            let size = [(header_w / scale) as f64, draft.box_size()[1]];
+            Self::resize_comment_box(draft, size);
+            scale = fit(draft.box_size());
         }
-        let (sheet_w, sheet_h) = (draft.size[0] as f32 * scale, draft.size[1] as f32 * scale);
+        let [box_w, box_h] = draft.box_size();
+        let (sheet_w, sheet_h) = (box_w as f32 * scale, box_h as f32 * scale);
+        // The sheet's view: at 100 % it fills the box; zoomed (pinch or Ctrl + wheel on the sheet, handled by the
+        // sheet's own editor and clamped in `enforce_locked_view`) it shows the part from `pan` on. Written into the
+        // sheet only when it differs, so its finished strokes are not laid out again every frame.
+        let want = scale * draft.zoom;
+        let at = -draft.pan * want;
+        if draft.ink.locked_view != Some(scale)
+            || (draft.ink.zoom - want).abs() > want * 1e-4
+            || (draft.ink.offset - at).length() > 0.5
+        {
+            draft.ink.locked_view = Some(scale);
+            draft.ink.zoom = want;
+            draft.ink.offset = at;
+        }
+        draft.ink.fit_pending = false;
         let card = vec2(
             sheet_w + 2.0 * pad,
             button + 52.0 + sheet_h + 2.0 * pad + 8.0,
@@ -1001,6 +1190,7 @@ impl Editor {
         );
         let mut result = None;
         let mut resize = None;
+        let mut zoom_reset = false;
         let area = egui::Area::new(id)
             .order(egui::Order::Foreground)
             // Starts next to the marker; dragging the header or any empty part moves it like a window, inside
@@ -1154,47 +1344,23 @@ impl Editor {
                                     }
                                 });
                             });
-                            // Tick off: the comment turns grey and its card folds away.
-                            // A checkbox (its tick is drawn, not a font glyph).
-                            ui.scope(|ui| {
-                                ui.spacing_mut().interact_size.y = button;
-                                ui.add(egui::Checkbox::new(
-                                    &mut draft.done,
-                                    crate::i18n::t("Erledigt"),
-                                ))
-                                .on_hover_text(crate::i18n::t(
-                                    "Als erledigt abhaken: der Kommentar wird grau und seine Karte klappt zu",
-                                ));
-                            });
-                            // Background of the sheet.
-                            let paper = ui
-                                .add(
-                                    egui::Button::new(crate::i18n::tx(
-                                        kritzel_core::page_template::label(&draft.template),
-                                    ))
-                                    .min_size(vec2(0.0, button)),
-                                )
-                                .on_hover_text(crate::i18n::t("Hintergrund"));
-                            egui::Popup::menu(&paper).app_menu().show(|ui| {
-                                for template in kritzel_core::page_template::TEMPLATES {
-                                    if ui
-                                        .selectable_label(
-                                            draft.template == template,
-                                            crate::i18n::tx(kritzel_core::page_template::label(
-                                                template,
-                                            )),
-                                        )
-                                        .clicked()
-                                    {
-                                        draft.template = template.to_owned();
-                                        if let Some(page) = draft.ink.file.meta.pages.first_mut() {
-                                            page.tpl = template.to_owned();
-                                        }
-                                        draft.ink.invalidate_shapes();
-                                        ui.close();
-                                    }
-                                }
-                            });
+                            // Background of the sheet: the page background dialog with every template, paper
+                            // color and spacing (user wish 2026-12-12), drawn by the sheet's editor below.
+                            let tpl = draft.ink.page_ref().tpl.clone();
+                            let paper = crate::widgets::button(
+                                ui,
+                                th,
+                                icons,
+                                crate::widgets::Kind::Secondary,
+                                None,
+                                "Hintergrund",
+                                true,
+                            )
+                            .on_hover_text(crate::i18n::tx(kritzel_core::page_template::label(&tpl)));
+                            probe(|| "background".into(), paper.rect);
+                            if paper.clicked() {
+                                draft.ink.open_background_dialog();
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -1230,6 +1396,20 @@ impl Editor {
                                         } else {
                                             Finish::Cancel
                                         });
+                                    }
+                                    // Tick off, left of the trash (user wish 2026-12-12: a small toggle instead of
+                                    // a long checkbox): the comment turns grey and its card folds away.
+                                    let tick = crate::widgets::icon_button(
+                                        ui,
+                                        th,
+                                        icons,
+                                        "mi_Check",
+                                        draft.done,
+                                        "Als erledigt abhaken: der Kommentar wird grau und seine Karte klappt zu",
+                                    );
+                                    probe(|| "resolved".into(), tick.rect);
+                                    if tick.clicked() {
+                                        draft.done = !draft.done;
                                     }
                                     let more = ui
                                         .add(egui::Button::new("⋯").min_size(vec2(button, button)))
@@ -1291,23 +1471,66 @@ impl Editor {
                                 .max_rect(rect),
                         );
                         sheet.set_clip_rect(rect);
-                        if (draft.sheet_width - rect.width()).abs() > 1.0 {
-                            draft.sheet_width = rect.width();
-                            draft.ink.locked_view = None;
-                            draft.ink.fit_pending = true;
-                        }
                         // Handle at the bottom right corner: drag to give the comment more (or less) room. A press
                         // there starts no tool on the sheet (user report 2026-11-24).
                         let grip = Rect::from_center_size(
                             rect.right_bottom() - vec2(10.0, 10.0),
                             vec2(button.min(28.0), button.min(28.0)),
                         );
+                        // Zoomed: the zoom and a button back to 100 % at the bottom right, left of the handle.
+                        let zoom_badge = (draft.zoom > 1.0).then(|| {
+                            Rect::from_min_max(
+                                pos2(rect.right() - 34.0 - 64.0 - button, rect.bottom() - 6.0 - button),
+                                pos2(rect.right() - 30.0, rect.bottom() - 6.0),
+                            )
+                        });
                         draft.ink.float_rects.clear();
                         draft.ink.float_rects.push(grip);
+                        draft.ink.float_rects.extend(zoom_badge);
                         let eraser = pen_eraser || draft.ink.shortcut_eraser;
                         draft.ink.canvas(&mut sheet, th, pen, eraser, true);
                         if let Some(action) = draft.ink.pending_pen_action.take() {
                             let _ = draft.ink.pen_action(&action, None);
+                        }
+                        // A lasso selection on the sheet gets its bar as on the page (user wish 2026-12-12).
+                        draft.ink.selection_bar_ui(ui, th);
+                        // The sheet's background dialog (header button, ribbon "Hintergrund" / "Papier").
+                        if let Some(EdAction::Toast(error)) = draft.ink.media_dialogs(ui, th) {
+                            draft.ink.pending_toast = Some(error);
+                        }
+                        if let Some(badge) = zoom_badge {
+                            let p = ui.painter();
+                            p.rect_filled(badge, CornerRadius::same(255), th.surface);
+                            p.rect_stroke(
+                                badge,
+                                CornerRadius::same(255),
+                                Stroke::new(1.0, th.line),
+                                egui::StrokeKind::Inside,
+                            );
+                            p.text(
+                                pos2(badge.left() + 14.0, badge.center().y),
+                                Align2::LEFT_CENTER,
+                                format!("{} %", (draft.zoom * 100.0).round()),
+                                font(13.0, W::Semi),
+                                th.ink,
+                            );
+                            let back = Rect::from_min_size(
+                                pos2(badge.right() - button, badge.top()),
+                                vec2(button, button),
+                            );
+                            let resp = ui
+                                .interact(back, ui.scope_id().with("comment_zoom_out"), Sense::click())
+                                .on_hover_text(crate::i18n::t("Zurück auf 100 %"));
+                            if resp.hovered() {
+                                p.circle_filled(back.center(), button * 0.4, th.hover());
+                            }
+                            icons.paint(p, back.center(), 20.0, "mi_ZoomOut", th.ink);
+                            probe(|| "zoom out".into(), back);
+                            if resp.clicked() {
+                                zoom_reset = true;
+                            } else {
+                                probe(|| "zoom badge".into(), badge);
+                            }
                         }
                         let drag = ui
                             .interact(grip, ui.scope_id().with("comment_resize"), Sense::drag())
@@ -1328,35 +1551,41 @@ impl Editor {
                         }
                         if drag.dragged() {
                             let d = drag.drag_delta() / scale;
-                            resize = Some([draft.size[0] + d.x as f64, draft.size[1] + d.y as f64]);
+                            let [w, h] = draft.box_size();
+                            resize = Some([w + d.x as f64, h + d.y as f64]);
                         }
                     });
             });
-        if let Some(size) = resize {
-            Self::resize_comment_sheet(draft, size);
+        // The zoom the sheet's editor ended with (pinch, Ctrl + wheel, panning). Back at 100 % the box takes the
+        // sheet's size again (it may have grown while zoomed).
+        if zoom_reset || draft.zoom > 1.0 || draft.view.is_some() || draft.ink.zoom > scale * 1.001
+        {
+            let z = draft.ink.zoom / scale;
+            if zoom_reset || z <= 1.001 {
+                draft.zoom = 1.0;
+                draft.pan = Vec2::ZERO;
+                draft.view = None;
+            } else {
+                draft.zoom = z.min(SHEET_MAX_ZOOM);
+                draft.pan = -draft.ink.offset / draft.ink.zoom;
+                draft.view.get_or_insert([box_w, box_h]);
+            }
         }
-        // A press on the page outside the sheet closes and saves it (pen, finger or mouse). Toolbars and the ribbon
-        // stay usable: they lie outside the page.
-        let sheet = area.response.rect;
-        let outside = |p: Pos2| {
-            !sheet.contains(p) && canvas.contains(p) && page_rect.is_none_or(|r| r.contains(p))
-        };
-        let pressed_outside = pen
-            .samples
-            .iter()
-            .any(|s| s.phase == crate::pen::Phase::Down && outside(s.pos))
-            || ctx.input(|i| {
-                i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(outside)
-            });
+        if let Some(size) = resize {
+            Self::resize_comment_box(draft, size);
+        }
+        // A press outside the sheet no longer closes it (user wish 2026-12-12): picking another pen or color in a
+        // bar or menu over the page, scrolling or tapping the other pane kept closing it. Only "Fertig", Enter,
+        // Esc and the back button do.
+        draft.sheet_rect = Some(area.response.rect);
+        if let Some(error) = draft.ink.pending_toast.take() {
+            self.pending_toast = Some(error);
+        }
         if let Some((rgb, name)) = rename.take() {
             self.name_comment_color(rgb, &name);
         }
-        let Some(draft) = &mut self.comment else {
-            return;
-        };
-        let fresh = std::mem::take(&mut draft.fresh) || adjusting;
         if result.is_none()
-            && (pressed_outside && !fresh || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && !egui::Popup::is_any_open(&ctx)
         {
             result = Some(Finish::Save);
@@ -1405,7 +1634,8 @@ mod tests {
 
     #[test]
     fn comment_modal_routes_ink_to_its_own_sheet_and_roundtrips_as_one_undo() {
-        let mut ed = editor_with(serde_json::json!([]), Tool::Hand);
+        // The pen: the sheet takes the page's tool (with the hand it would pan, as on the page).
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
         let ctx = egui::Context::default();
         ed.add_comment_at_center();
         ed.comment.as_mut().unwrap().text = "Randnotiz".into();
@@ -1642,8 +1872,10 @@ mod tests {
         assert_eq!(ed.comment.as_ref().unwrap().ink.elements().len(), 1);
     }
 
+    /// User wish 2026-12-12: a press beside the sheet (another pen or color in a bar over the page, scrolling, the
+    /// other half) keeps it open; only "Fertig", Enter, Esc and the back button close it.
     #[test]
-    fn a_press_on_the_page_outside_the_sheet_saves_and_closes_it() {
+    fn a_press_on_the_page_outside_the_sheet_keeps_it_open() {
         let (mut ed, ctx) = open_sheet();
         ed.comment.as_mut().unwrap().text = "Neu".into();
         let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
@@ -1655,10 +1887,40 @@ mod tests {
         assert!(canvas.contains(page_point) && page.contains(page_point));
         assert!(!sheet.expand(40.0).contains(page_point));
         frame_with(&mut ed, &ctx, vec![], vec![pen(Phase::Down, page_point)]);
-        assert!(ed.comment.is_none(), "closed");
+        frame_with(&mut ed, &ctx, vec![], vec![pen(Phase::Up, page_point)]);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: page_point,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerMoved(page_point)],
+            vec![],
+        );
+        frame_with(&mut ed, &ctx, vec![button(true)], vec![]);
+        frame_with(&mut ed, &ctx, vec![button(false)], vec![]);
+        assert!(ed.comment.is_some(), "still open");
         assert!(
-            matches!(ed.elements(), [Element::Comment(c)] if c.text.as_deref() == Some("Neu") && c.ink.is_none()),
-            "saved, and the press did not write into the comment"
+            ed.comment.as_ref().unwrap().ink.elements().is_empty(),
+            "the press did not write into the comment"
+        );
+        // Esc still saves and closes it.
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![super::super::test_util::key(
+                egui::Key::Escape,
+                Default::default(),
+            )],
+            vec![],
+        );
+        assert!(ed.comment.is_none(), "Esc closes");
+        assert!(
+            matches!(ed.elements(), [Element::Comment(c)] if c.text.as_deref() == Some("Neu")),
+            "saved"
         );
     }
 
@@ -1898,7 +2160,7 @@ Zwei"
         {
             let draft = ed.comment.as_mut().unwrap();
             Editor::resize_comment_sheet(draft, [600.0, 520.0]);
-            draft.template = "GRID".into();
+            draft.ink.file.meta.pages[0].tpl = "GRID".into();
         }
         frame_with(&mut ed, &ctx, vec![], vec![]);
         ed.finish_open_comment().unwrap();
@@ -2372,5 +2634,283 @@ Zwei"
             .filter(|e| matches!(e, Element::Comment(c) if comments::anchor(c).is_some()))
             .count();
         assert_eq!(anchored, 2);
+    }
+
+    /// Clicks at a screen point with the mouse (move, press, release, one more frame).
+    fn click_at(ed: &mut Editor, ctx: &egui::Context, pos: Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(ed, ctx, vec![egui::Event::PointerMoved(pos)], vec![]);
+        frame_with(ed, ctx, vec![button(true)], vec![]);
+        frame_with(ed, ctx, vec![button(false)], vec![]);
+        frame_with(ed, ctx, vec![], vec![]);
+    }
+
+    /// Ctrl + wheel (or a pinch) on the sheet by `factor`.
+    fn zoom_sheet(ed: &mut Editor, ctx: &egui::Context, factor: f32) {
+        let at = ed
+            .comment
+            .as_ref()
+            .unwrap()
+            .ink
+            .canvas_rect
+            .unwrap()
+            .center();
+        frame_with(ed, ctx, vec![egui::Event::PointerMoved(at)], vec![]);
+        frame_with(ed, ctx, vec![egui::Event::Zoom(factor)], vec![]);
+        frame_with(ed, ctx, vec![], vec![]);
+    }
+
+    /// User wish 2026-12-12: zoom into the sheet, never below 100 %; the badge goes back; the page behind stays.
+    #[test]
+    fn the_sheet_zooms_between_100_percent_and_its_maximum_and_the_badge_goes_back() {
+        let (mut ed, ctx) = open_sheet();
+        let page_zoom = ed.zoom;
+        zoom_sheet(&mut ed, &ctx, 0.5);
+        assert_eq!(ed.comment.as_ref().unwrap().zoom, 1.0, "not below 100 %");
+        zoom_sheet(&mut ed, &ctx, 2.0);
+        let draft = ed.comment.as_ref().unwrap();
+        assert!((draft.zoom - 2.0).abs() < 0.01, "{}", draft.zoom);
+        assert_eq!(ed.zoom, page_zoom, "the page behind does not zoom");
+        // The sheet still covers its box: nothing beside the paper shows.
+        let ink = &draft.ink;
+        let rect = ink.canvas_rect.unwrap();
+        let view = ink.view(rect);
+        assert!(view.to_screen(0.0, 0.0).x <= rect.left() + 0.5);
+        assert!(view.to_screen(0.0, 0.0).y <= rect.top() + 0.5);
+        for _ in 0..4 {
+            zoom_sheet(&mut ed, &ctx, 4.0);
+        }
+        assert!((ed.comment.as_ref().unwrap().zoom - SHEET_MAX_ZOOM).abs() < 0.01);
+        let back = PROBE
+            .with(|p| p.borrow().get("zoom out").copied())
+            .expect("badge shown");
+        click_at(&mut ed, &ctx, back.center());
+        let draft = ed.comment.as_ref().unwrap();
+        assert_eq!((draft.zoom, draft.view), (1.0, None));
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let ink = &ed.comment.as_ref().unwrap().ink;
+        assert!(
+            (ink.zoom - ink.locked_view.unwrap()).abs() < 1e-3,
+            "100 % again"
+        );
+    }
+
+    /// User wish 2026-12-12: resizing a zoomed sheet shows more of it at the same zoom; at its bottom right the sheet
+    /// itself grows, and back at 100 % the box takes that size. Reopening is always at 100 %.
+    #[test]
+    fn resizing_a_zoomed_sheet_shows_more_and_grows_it_at_its_edge() {
+        let (mut ed, ctx) = open_sheet();
+        zoom_sheet(&mut ed, &ctx, 2.0);
+        let size = ed.comment.as_ref().unwrap().size;
+        let draft = ed.comment.as_mut().unwrap();
+        // Top left view, the box a bit larger: the visible part grows, the sheet not (it still reaches).
+        draft.pan = Vec2::ZERO;
+        Editor::resize_comment_box(draft, [size[0] + 40.0, size[1]]);
+        assert_eq!(draft.size, size, "the sheet keeps its size");
+        assert_eq!(draft.view, Some([size[0] + 40.0, size[1]]));
+        assert_eq!(draft.zoom, 2.0);
+        // At the bottom right of the sheet: the sheet grows with the box.
+        draft.pan = vec2((size[0] / 2.0) as f32, (size[1] / 2.0) as f32);
+        Editor::resize_comment_box(draft, [size[0] + 100.0, size[1] + 60.0]);
+        assert_eq!(draft.size, [size[0] + 50.0, size[1] + 30.0]);
+        assert_eq!(draft.ink.page_ref().w, size[0] + 50.0);
+        // Back to 100 %: the box is the grown sheet.
+        let back = PROBE.with(|p| p.borrow().get("zoom out").copied());
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let back = PROBE
+            .with(|p| p.borrow().get("zoom out").copied())
+            .or(back)
+            .unwrap();
+        click_at(&mut ed, &ctx, back.center());
+        let draft = ed.comment.as_ref().unwrap();
+        assert_eq!(draft.view, None);
+        assert_eq!(draft.box_size(), [size[0] + 50.0, size[1] + 30.0]);
+        // Closed zoomed and reopened: 100 %, with the grown size kept.
+        zoom_sheet(&mut ed, &ctx, 3.0);
+        assert!(ed.comment.as_ref().unwrap().zoom > 1.0);
+        ed.finish_open_comment().unwrap();
+        assert!(ed.open_comment_at(120.0, 140.0));
+        let draft = ed.comment.as_ref().unwrap();
+        assert_eq!((draft.zoom, draft.view), (1.0, None));
+        assert_eq!(draft.size, [size[0] + 50.0, size[1] + 30.0]);
+    }
+
+    /// User report 2026-12-12: while resizing, the sheet showed only blank paper (its laid-out strokes were thrown
+    /// away every frame, and a moving window only moves laid-out strokes).
+    #[test]
+    fn resizing_keeps_the_laid_out_strokes() {
+        let (mut ed, ctx) = open_sheet();
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        let a = sheet.left_top() + vec2(40.0, 60.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, a),
+                pen(Phase::Move, a + vec2(50.0, 20.0)),
+                pen(Phase::Up, a + vec2(52.0, 21.0)),
+            ],
+        );
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(!ed.comment.as_ref().unwrap().ink.cache.is_empty());
+        let draft = ed.comment.as_mut().unwrap();
+        let size = draft.size;
+        Editor::resize_comment_box(draft, [size[0] + 30.0, size[1] + 30.0]);
+        assert!(!draft.ink.cache.is_empty(), "strokes stay laid out");
+    }
+
+    /// User wish 2026-12-12: the lasso works on the sheet like on the page, with its bar, Delete and Ctrl+Z.
+    #[test]
+    fn the_lasso_selects_on_the_sheet_and_delete_and_undo_act_there() {
+        let (mut ed, ctx) = open_sheet();
+        let sheet = ed.comment.as_ref().unwrap().ink.canvas_rect.unwrap();
+        let a = sheet.left_top() + vec2(60.0, 60.0);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![],
+            vec![
+                pen(Phase::Down, a),
+                pen(Phase::Move, a + vec2(40.0, 10.0)),
+                pen(Phase::Up, a + vec2(42.0, 11.0)),
+            ],
+        );
+        assert_eq!(ed.comment.as_ref().unwrap().ink.elements().len(), 1);
+        ed.select_tool(Tool::Lasso);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.comment.as_ref().unwrap().ink.tool == Tool::Lasso);
+        // A loop around the stroke.
+        let (l, t) = (a.x - 25.0, a.y - 25.0);
+        let (r, b) = (a.x + 70.0, a.y + 40.0);
+        let lasso = [
+            pos2(l, t),
+            pos2(r, t),
+            pos2(r, b),
+            pos2(l, b),
+            pos2(l, t + 2.0),
+        ];
+        let mut samples = vec![pen(Phase::Down, lasso[0])];
+        for p in &lasso[1..lasso.len() - 1] {
+            samples.push(pen(Phase::Move, *p));
+        }
+        samples.push(pen(Phase::Up, lasso[lasso.len() - 1]));
+        frame_with(&mut ed, &ctx, vec![], samples);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let ink = &ed.comment.as_ref().unwrap().ink;
+        assert_eq!(ink.sel.len(), 1, "the stroke is selected");
+        assert!(ink.sel_bar.is_some(), "with its bar");
+        assert!(ed.sel.is_empty(), "nothing on the page");
+        let delete = super::super::test_util::key(egui::Key::Delete, Default::default());
+        frame_with(&mut ed, &ctx, vec![delete], vec![]);
+        assert!(
+            ed.comment.as_ref().unwrap().ink.elements().is_empty(),
+            "Delete on the sheet"
+        );
+        let undo = super::super::test_util::key(egui::Key::Z, egui::Modifiers::COMMAND);
+        frame_with(&mut ed, &ctx, vec![undo], vec![]);
+        assert_eq!(
+            ed.comment.as_ref().unwrap().ink.elements().len(),
+            1,
+            "Ctrl+Z on the sheet"
+        );
+        assert!(ed.comment.is_some());
+    }
+
+    /// User wish 2026-12-12: the sheet's background button and the ribbon open the page background dialog for the
+    /// sheet; template, spacing and paper color are kept with the comment.
+    #[test]
+    fn the_page_background_dialog_sets_the_sheets_background() {
+        let (mut ed, ctx) = open_sheet();
+        let button = PROBE.with(|p| p.borrow()["background"]);
+        click_at(&mut ed, &ctx, button.center());
+        assert!(
+            ed.comment.as_ref().unwrap().ink.media.bg_dialog.is_some(),
+            "dialog for the sheet"
+        );
+        assert!(ed.media.bg_dialog.is_none(), "not for the page");
+        // What "Übernehmen" applies: dotted, 7 mm, a paper color.
+        {
+            let ink = &mut ed.comment.as_mut().unwrap().ink;
+            ink.media.bg_dialog = None;
+            kritzel_core::page_template::set_range_spaced(
+                &mut ink.file.meta,
+                0,
+                0,
+                "DOTS",
+                Some(19.84),
+            )
+            .unwrap();
+            kritzel_core::page_template::set_range_paper(&mut ink.file.meta, 0, 0, Some(0xfff8dc))
+                .unwrap();
+        }
+        // The ribbon's paper color and templates act on the sheet too.
+        assert!(std::ptr::eq(
+            ed.sheet_or_active(),
+            &*ed.comment.as_ref().unwrap().ink
+        ));
+        ed.finish_open_comment().unwrap();
+        let [Element::Comment(c)] = ed.elements() else {
+            panic!("comment missing");
+        };
+        assert_eq!(comments::sheet_template(c), "DOTS");
+        assert!(ed.open_comment_at(120.0, 140.0));
+        let page = ed.comment.as_ref().unwrap().ink.page_ref().clone();
+        assert_eq!(page.tpl, "DOTS");
+        assert_eq!(kritzel_core::page_template::spacing(&page), 19.84);
+        assert_eq!(kritzel_core::page_template::paper(&page), Some(0xfff8dc));
+        ed.finish_open_comment().unwrap();
+        assert!(
+            std::ptr::eq(ed.sheet_or_active(), &ed),
+            "without a comment: the page"
+        );
+    }
+
+    /// User report 2026-12-12: hover dot and tool preview on the sheet follow the settings.
+    #[test]
+    fn hover_dot_and_tool_preview_on_the_sheet_follow_the_settings() {
+        let (mut ed, ctx) = open_sheet();
+        ed.hover_marker = false;
+        ed.hover_dot = false;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        let ink = &ed.comment.as_ref().unwrap().ink;
+        assert!(!ink.hover_marker && !ink.hover_dot);
+        ed.hover_dot = true;
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert!(ed.comment.as_ref().unwrap().ink.hover_dot);
+    }
+
+    /// User wish 2026-12-12: a screen clip lands on the open sheet, and its picture is saved with the notebook.
+    #[test]
+    fn a_screen_clip_goes_on_the_open_sheet_and_its_picture_is_kept() {
+        let (mut ed, ctx) = open_sheet();
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(8, 6, image::Rgba([200, 30, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        ed.insert_screen_clip(png.clone(), 1.0).unwrap();
+        let ink = &ed.comment.as_ref().unwrap().ink;
+        let [Element::Image(image)] = ink.elements() else {
+            panic!("{:?}", ink.elements());
+        };
+        let name = format!("images/{}", image.file);
+        assert!(ed.file.entry(&name).is_none(), "only on the sheet so far");
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.finish_open_comment().unwrap();
+        assert_eq!(
+            ed.file.entry(&name),
+            Some(png.as_slice()),
+            "kept with the notebook"
+        );
+        let reopened = KritzelFile::read(&ed.file.write().unwrap()).unwrap();
+        assert!(reopened.entry(&name).is_some());
+        // Reopened, the sheet has the picture again.
+        assert!(ed.open_comment_at(120.0, 140.0));
+        assert!(ed.comment.as_ref().unwrap().ink.file.entry(&name).is_some());
     }
 }

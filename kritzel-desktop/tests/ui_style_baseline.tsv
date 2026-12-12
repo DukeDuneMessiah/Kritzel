@@ -3,7 +3,6 @@ src/classic_tabs.rs	3
 src/editor.rs	6
 src/editor_alignment.rs	2
 src/editor_comment_list.rs	1
-src/editor_comments.rs	1
 src/editor_diagram.rs	15
 src/editor_header_dialogs.rs	9
 src/editor_math.rs	7

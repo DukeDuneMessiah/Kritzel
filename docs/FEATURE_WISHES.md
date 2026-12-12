@@ -712,3 +712,20 @@ Checked on the tablet reports again; four reported problems were still open in v
   "Kommentarfarben (Standard)", the eight built-in comment colors; with the switch off comments keep them too. A
   comment's color menu then offers the chosen palette's colors (up to 16, eight per row), and each of them can be named
   there like before (the names are categories in every notebook). Stored comment colors never change.
+
+## 2026-12-12: The comment sheet works like a small page
+
+- **Stays open**: picking another pen or color, scrolling, a press beside the sheet or in the other half no longer
+  closes it. Only "Fertig", Enter, Esc and the back button save and close it.
+- **Zoom**: pinch or Ctrl + wheel on the sheet zooms it between 100 % and 800 % (the page behind stays). A badge at the
+  bottom right shows the zoom with a button back to 100 %. Resizing a zoomed sheet shows more of it at the same zoom;
+  at its right or bottom edge the sheet itself grows, and back at 100 % the box takes that size. A comment always
+  opens at 100 %.
+- **All tools**: lasso (with its selection bar, Delete, Ctrl+C/X/V and Ctrl+Z on the sheet), text, shapes, hand,
+  eraser and laser act on the sheet as on the page. The clipboard is shared with the page.
+- **Background**: the header's "Hintergrund" button, the ribbon's backgrounds and paper color open or change the page
+  background dialog for the sheet: every template, spacing and paper color, kept with the comment.
+- **Screen clip** lands on the open sheet; images on the sheet are saved with the notebook.
+- **Header**: "Erledigt" is a small check toggle left of the trash.
+- Fixed: the sheet showed only blank paper while being resized; hover dot and tool preview on the sheet follow the
+  settings.

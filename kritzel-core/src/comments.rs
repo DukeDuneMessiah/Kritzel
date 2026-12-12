@@ -171,6 +171,41 @@ pub fn set_sheet_template(comment: &mut Comment, template: &str) {
     }
 }
 
+/// Page fields of the writing sheet's background besides its template (user wish 2026-12-12: the page background
+/// dialog works on the sheet): line spacing `sp` and paper color `paper`, stored on the comment under the same names
+/// as on a page. Missing = the template's defaults (also for markers of the legacy Android app).
+const SHEET_PAGE_KEYS: [&str; 2] = ["sp", "paper"];
+
+/// Puts the comment's sheet background (template, spacing, paper color) on the sheet's page when it opens.
+pub fn sheet_background_to_page(comment: &Comment, page: &mut crate::model::PageRef) {
+    page.tpl = sheet_template(comment).into();
+    for key in SHEET_PAGE_KEYS {
+        match comment.extra.get(key) {
+            Some(value) => {
+                page.extra.insert(key.into(), value.clone());
+            }
+            None => {
+                page.extra.remove(key);
+            }
+        }
+    }
+}
+
+/// Stores the sheet page's background (template, spacing, paper color) on the comment when it closes.
+pub fn set_sheet_background(comment: &mut Comment, page: &crate::model::PageRef) {
+    set_sheet_template(comment, &page.tpl);
+    for key in SHEET_PAGE_KEYS {
+        match page.extra.get(key) {
+            Some(value) => {
+                comment.extra.insert(key.into(), value.clone());
+            }
+            None => {
+                comment.extra.remove(key);
+            }
+        }
+    }
+}
+
 pub fn new_comment(
     elements: &[Element],
     id: String,
@@ -621,6 +656,44 @@ mod sheet_tests {
         assert_eq!(sheet_template(&c), "LINED");
         c.extra.insert("size".into(), serde_json::json!("kaputt"));
         assert_eq!(sheet_size(&c), [WIDTH, HEIGHT]);
+    }
+
+    /// User wish 2026-12-12: the page background dialog works on the sheet, so spacing and paper color are kept too.
+    #[test]
+    fn the_whole_page_background_goes_to_the_sheet_and_back() {
+        let mut c = marker();
+        let mut page: crate::model::PageRef = serde_json::from_value(
+            serde_json::json!({"id":"comment","w":420,"h":300,"tpl":"BLANK","sp":99,"paper":"#000000"}),
+        )
+        .unwrap();
+        // A new comment: ruled, the template's own spacing and white paper; leftovers on the page go.
+        sheet_background_to_page(&c, &mut page);
+        assert_eq!(page.tpl, "LINED");
+        assert!(!page.extra.contains_key("sp") && !page.extra.contains_key("paper"));
+        // Chosen in the dialog: dotted, 7 mm, yellowish paper.
+        page.tpl = "DOTS".into();
+        page.extra.insert("sp".into(), 19.84.into());
+        page.extra.insert("paper".into(), "#fff8dc".into());
+        set_sheet_background(&mut c, &page);
+        let back: Comment = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        let mut reopened: crate::model::PageRef = serde_json::from_value(
+            serde_json::json!({"id":"comment","w":420,"h":300,"tpl":"LINED"}),
+        )
+        .unwrap();
+        sheet_background_to_page(&back, &mut reopened);
+        assert_eq!(reopened.tpl, "DOTS");
+        assert_eq!(crate::page_template::spacing(&reopened), 19.84);
+        assert_eq!(crate::page_template::paper(&reopened), Some(0xfff8dc));
+        // Back to plain ruled: nothing extra stays on the comment.
+        reopened.tpl = "LINED".into();
+        reopened.extra.remove("sp");
+        reopened.extra.remove("paper");
+        set_sheet_background(&mut c, &reopened);
+        assert!(
+            !c.extra.contains_key("tpl")
+                && !c.extra.contains_key("sp")
+                && !c.extra.contains_key("paper")
+        );
     }
 }
 

@@ -929,14 +929,15 @@ pub struct Editor {
     comment_margin: bool,
     /// Tablet: lock on all locked objects, faded (setting `lockBadge`).
     pub lock_badge: bool,
-    /// Lock the view (writing sheet in a comment): no zooming and panning; `Some` after fitting.
+    /// Writing sheet in a comment: fitted by the comment window, zoom only between 100 % and `SHEET_MAX_ZOOM`.
     view_locked: bool,
     /// Notebook or PDF alongside: pinching and Ctrl + wheel do not zoom, the page only moves up and down.
     lock_zoom: bool,
     lock_sideways: bool,
     /// Canvas width in the last frame, for [`Self::keep_sideways_framing`].
     sideways_width: Option<f32>,
-    locked_view: Option<(f32, Vec2)>,
+    /// Writing sheet in a comment: zoom at which the sheet fills its box (100 %), set by the comment window.
+    locked_view: Option<f32>,
     comment_color: i32,
     object_touch: Option<object_touch::TouchDraft>,
     shape_touch: Option<object_touch::ShapeTouch>,
@@ -5548,7 +5549,7 @@ impl Editor {
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
-        self.enforce_locked_view(fitting);
+        self.enforce_locked_view(rect);
         if self.scroll_mode() {
             if fitting {
                 self.scroll_after_fit(rect);
@@ -5605,7 +5606,7 @@ impl Editor {
         }
         self.tick_shape_hold(ui.ctx(), tip_time);
         self.tick_object_touch(ui.ctx(), tip_time);
-        self.enforce_locked_view(false);
+        self.enforce_locked_view(rect);
         let view = self.view(rect);
         cx.view = view;
 
@@ -5852,10 +5853,13 @@ impl Editor {
             || self.media.has_dialog()
             || self.active().media.has_dialog()
             || self.alignment.is_some()
-            || self.comment.is_some()
             || self.active().alignment.is_some()
-            || self.active().comment.is_some()
         {
+            return false;
+        }
+        // An open comment: keys and clipboard act on its sheet (`editor_comments`).
+        if self.active().comment.is_some() {
+            self.comment_sheet_shortcuts(ctx);
             return false;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
