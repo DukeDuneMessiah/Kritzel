@@ -2876,3 +2876,13 @@ Holen fehlgeschlagen: {}	Pull failed: {}
 Hochladen fehlgeschlagen: {}	Push failed: {}
 Die Adresse nennt kein Repository.	The address does not name a repository.
 „{}“ gibt es in diesem Ordner schon.	“{}” already exists in this folder.
+Frühere Fassungen	Earlier versions
+Frühere Fassungen …	Earlier versions …
+Aus dem Git-Verlauf als Kopie neben das Heft holen	Bring a version from the Git history beside the notebook as a copy
+„{}“ im Git-Verlauf. Eine Fassung kommt als Kopie neben das Heft; in der Bibliothek kannst du sie behalten oder verwerfen.	“{}” in the Git history. A version comes as a copy beside the notebook; in the library you can keep it or drop it.
+Verlauf wird gelesen …	Reading the history …
+Noch keine Fassung in Git gespeichert.	No version saved in Git yet.
+Als Kopie holen	Get as a copy
+Fassung wird geholt …	Getting the version …
+„{}“ liegt neben dem Heft	“{}” is beside the notebook
+Die Datei liegt in keinem Git-Repository.	The file is not in a Git repository.

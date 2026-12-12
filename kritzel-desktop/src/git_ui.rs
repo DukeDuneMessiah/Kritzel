@@ -12,6 +12,15 @@ pub(super) struct GitClone {
     job: Option<mpsc::Receiver<Result<PathBuf, String>>>,
 }
 
+/// Dialog "Frühere Fassungen": the Git history of one notebook or note; a version comes as a copy beside it.
+pub(super) struct GitHistory {
+    path: PathBuf,
+    title: String,
+    versions: Option<Result<Vec<kritzel_core::git_store::Version>, String>>,
+    loading: Option<mpsc::Receiver<Result<Vec<kritzel_core::git_store::Version>, String>>>,
+    restoring: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+}
+
 /// Folder that receives clones: beside the Kritzel folder, otherwise in the home folder.
 fn clone_parent(root: Option<&Path>) -> Option<PathBuf> {
     root.and_then(Path::parent)
@@ -35,6 +44,148 @@ impl App {
         self.git_root_for
             .as_ref()
             .and_then(|(_, root)| root.clone())
+    }
+
+    /// Opens "Frühere Fassungen" and reads the history in the background.
+    pub(super) fn open_git_history(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let title = self.lib.title_of(&path).map_or_else(
+            || {
+                path.file_stem()
+                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+            },
+            str::to_string,
+        );
+        let (tx, rx) = mpsc::channel();
+        let (target, repaint) = (path.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::git_ablage::history(&target));
+            repaint.request_repaint();
+        });
+        self.git_history = Some(GitHistory {
+            path,
+            title,
+            versions: None,
+            loading: Some(rx),
+            restoring: None,
+        });
+    }
+
+    pub(super) fn git_history_ui(&mut self, ctx: &egui::Context, th: &Theme) {
+        let Some(mut dialog) = self.git_history.take() else {
+            return;
+        };
+        if let Some(rx) = &dialog.loading
+            && let Ok(result) = rx.try_recv()
+        {
+            dialog.versions = Some(result);
+            dialog.loading = None;
+        }
+        if let Some(rx) = &dialog.restoring
+            && let Ok(result) = rx.try_recv()
+        {
+            dialog.restoring = None;
+            match result {
+                Ok(copy) => {
+                    self.lib.scan();
+                    let name = copy
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    self.toast(format!("„{name}“ liegt neben dem Heft"));
+                    return;
+                }
+                Err(error) => dialog.versions = Some(Err(error)),
+            }
+        }
+        let busy = dialog.restoring.is_some();
+        let mut chosen = None;
+        let mut close = false;
+        let modal = material::card(ctx, th, egui::Id::unique("git_history"), 460.0, |ui| {
+            material::card_title(
+                ui,
+                th,
+                "Frühere Fassungen",
+                Some(&crate::i18n::trs(format!(
+                    "„{}“ im Git-Verlauf. Eine Fassung kommt als Kopie neben das Heft; in der Bibliothek kannst du sie behalten oder verwerfen.",
+                    dialog.title
+                ))),
+            );
+            ui.add_space(8.0);
+            let muted = |ui: &mut egui::Ui, text: &str, color: egui::Color32| {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tx(text))
+                        .font(theme::font(13.0, theme::W::Medium))
+                        .color(color),
+                );
+            };
+            match &dialog.versions {
+                None => muted(ui, "Verlauf wird gelesen …", th.muted),
+                Some(Err(error)) => muted(ui, error, th.err),
+                Some(Ok(versions)) if versions.is_empty() => {
+                    muted(ui, "Noch keine Fassung in Git gespeichert.", th.muted);
+                }
+                Some(Ok(versions)) => {
+                    egui::ScrollArea::vertical()
+                        .max_height(320.0)
+                        .show(ui, |ui| {
+                            for (i, version) in versions.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(crate::onedrive_host::local_label(
+                                                version.time,
+                                            ))
+                                            .font(theme::font(14.0, theme::W::Semi))
+                                            .color(th.ink),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(&version.subject)
+                                                .font(theme::font(12.0, theme::W::Regular))
+                                                .color(th.muted),
+                                        );
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if crate::widgets::button(
+                                                ui,
+                                                th,
+                                                &mut self.icons,
+                                                crate::widgets::Kind::Secondary,
+                                                None,
+                                                "Als Kopie holen",
+                                                !busy,
+                                            )
+                                            .clicked()
+                                            {
+                                                chosen = Some(i);
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                            }
+                        });
+                }
+            }
+            if busy {
+                muted(ui, "Fassung wird geholt …", th.muted);
+            }
+            ui.add_space(6.0);
+            close = material::card_buttons(ui, th, None, "Schließen", false).is_some();
+        });
+        if let (Some(i), Some(Ok(versions))) = (chosen, &dialog.versions) {
+            let (tx, rx) = mpsc::channel();
+            let (path, version, repaint) = (dialog.path.clone(), versions[i].clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::git_ablage::restore_copy(&path, &version));
+                repaint.request_repaint();
+            });
+            dialog.restoring = Some(rx);
+        }
+        if (close || modal.should_close()) && !busy {
+            return;
+        }
+        self.git_history = Some(dialog);
     }
 
     pub(super) fn open_git_clone(&mut self) {
@@ -171,6 +322,62 @@ mod tests {
         }
         qa_render::save(&ctx, output.unwrap(), 800.0, 500.0, "git-klonen");
         assert!(app.git_clone.is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Picture of "Frühere Fassungen" with three versions: `cargo test -p kritzel-desktop --lib
+    /// git_history_snapshot -- --ignored`, `target/onenote-qa/git-fassungen.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn git_history_snapshot() {
+        use crate::qa_render;
+        use kritzel_core::git_store::Version;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/git-history")
+            .join(format!("{}", std::process::id()));
+        std::fs::create_dir_all(root.join("_data")).unwrap();
+        let cfg = Config {
+            root: Some(root.clone()),
+            ..Default::default()
+        };
+        let mut app = App::build(cfg, crate::pen::PenInput::empty(), None);
+        let day = 86_400_000;
+        let version = |rev: &str, time: i64, subject: &str| Version {
+            rev: rev.into(),
+            time,
+            subject: subject.into(),
+        };
+        app.git_history = Some(GitHistory {
+            path: root.join("_data/Physik.kritzel"),
+            title: "Physik".into(),
+            versions: Some(Ok(vec![
+                version(
+                    "c3",
+                    1_765_600_000_000,
+                    "Kritzel: Physik.kritzel, Mathe.kritzel",
+                ),
+                version("b2", 1_765_600_000_000 - day, "Kritzel: zusammengeführt"),
+                version("a1", 1_765_600_000_000 - 9 * day, "Kritzel: Physik.kritzel"),
+            ])),
+            loading: None,
+            restoring: None,
+        });
+        let th = Theme::LIGHT;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        th.apply(&ctx);
+        let mut output = None;
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            output = Some(ctx.run_ui(qa_render::input(800.0, 560.0, frame), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                app.git_history_ui(ui.ctx(), &th);
+            }));
+        }
+        qa_render::save(&ctx, output.unwrap(), 800.0, 560.0, "git-fassungen");
+        assert!(app.git_history.is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

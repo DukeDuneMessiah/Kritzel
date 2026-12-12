@@ -558,8 +558,9 @@ folder, fetches, merges and pushes with the system `git` in a background thread 
 cannot be merged cleanly stays as "ours" and "theirs" becomes a conflict copy the library resolves; other files keep
 "ours" with a conflict copy next to them. Cards show "In Git gespeichert", "noch nicht hochgeladen", "Geändert" and
 "Konflikt". "Klonen …" clones a repository beside the Kritzel folder (`Kritzel-Git/`) and links it as a subject. No
-credentials in Kritzel: Git's credential helper or SSH agent, never a prompt. Still open: history of a notebook
-(`git log`), `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
+credentials in Kritzel: Git's credential helper or SSH agent, never a prompt. History: "Frühere Fassungen …" in a
+card's menu lists the versions of that file (`git log --follow`); one comes as a copy beside it, marked like a
+conflict copy so the library offers to keep it in place of the current one. Still open: `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
 
 Planned for Git (first plan):
 - **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per

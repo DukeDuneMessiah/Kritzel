@@ -109,22 +109,82 @@ pub fn mark_copy(
     now: i64,
     stamp: &str,
 ) -> Result<Vec<u8>, String> {
-    let mut file = KritzelFile::read(theirs).map_err(|e| e.to_string())?;
+    mark(
+        theirs,
+        original_id,
+        now,
+        &format!("Konflikt {stamp}"),
+        "Git-Ablage: Beide Seiten hatten das Heft geändert. Dies ist die Fassung aus dem anderen Stand.",
+    )
+}
+
+/// An older version of a notebook from the history, marked like a conflict copy of `original_id`: the library then
+/// offers "keep this version" (it takes the original's place) or dropping it.
+pub fn mark_version(
+    old: &[u8],
+    original_id: &str,
+    now: i64,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    mark(
+        old,
+        original_id,
+        now,
+        &format!("Fassung {label}"),
+        &format!("Frühere Fassung aus Git vom {label}."),
+    )
+}
+
+fn mark(
+    bytes: &[u8],
+    original_id: &str,
+    now: i64,
+    suffix: &str,
+    reason: &str,
+) -> Result<Vec<u8>, String> {
+    let mut file = KritzelFile::read(bytes).map_err(|e| e.to_string())?;
     if original_id.is_empty() || file.meta.id == original_id {
         file.meta.id = format!("{now:x}");
     }
-    file.meta.title = format!("{} (Konflikt {stamp})", file.meta.title);
+    file.meta.title = format!("{} ({suffix})", file.meta.title);
     if !original_id.is_empty() {
         file.meta.extra.insert(
             "conflict".into(),
-            serde_json::json!({
-                "of": original_id,
-                "at": now,
-                "reason": "Git-Ablage: Beide Seiten hatten das Heft geändert. Dies ist die Fassung aus dem anderen Stand.",
-            }),
+            serde_json::json!({ "of": original_id, "at": now, "reason": reason }),
         );
     }
     file.write().map_err(|e| e.to_string())
+}
+
+/// `git log` format read by [`parse_log`]: hash, commit time (s), subject; fields and entries with separators that
+/// never occur in a message.
+pub const LOG_FORMAT: &str = "%H%x1f%ct%x1f%s%x1e";
+
+/// One version of a file in the history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Version {
+    pub rev: String,
+    /// Commit time in ms.
+    pub time: i64,
+    pub subject: String,
+}
+
+/// Versions from `git log --format=LOG_FORMAT`, newest first.
+pub fn parse_log(output: &str) -> Vec<Version> {
+    output
+        .split('\x1e')
+        .filter_map(|entry| {
+            let mut fields = entry.trim_start_matches('\n').split('\x1f');
+            let rev = fields.next()?.trim();
+            let time: i64 = fields.next()?.trim().parse().ok()?;
+            let subject = fields.next().unwrap_or("").trim().to_string();
+            (rev.len() >= 7).then(|| Version {
+                rev: rev.to_string(),
+                time: time * 1000,
+                subject,
+            })
+        })
+        .collect()
 }
 
 /// Settles a conflicted file from its three stages: `base` (`:1:`), `ours` (`:2:`, this device) and `theirs`
@@ -341,6 +401,20 @@ mod tests {
             commit_message(&["a/1.kritzel".into(), "2.md".into(), "3".into(), "4".into()]),
             "Kritzel: 1.kritzel, 2.md, 3 (+1)"
         );
+    }
+
+    #[test]
+    fn the_history_is_read_and_an_old_version_becomes_a_marked_copy() {
+        let log = "abcdef1234\x1f1700000000\x1fKritzel: n.kritzel\x1e\n1234567abc\x1f1600000000\x1fStart\x1e\n";
+        let versions = parse_log(log);
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[0].time, 1_700_000_000_000);
+        assert_eq!(versions[1].subject, "Start");
+        let old = mark_version(&notebook("n1", &["a"]), "n1", 16, "12.12. 10.41").unwrap();
+        let file = KritzelFile::read(&old).unwrap();
+        assert_eq!(file.meta.title, "Physik (Fassung 12.12. 10.41)");
+        assert_eq!(crate::conflict::conflict_of(&file.meta), "n1");
+        assert_eq!(file.meta.id, "10");
     }
 
     #[test]

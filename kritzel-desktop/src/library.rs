@@ -223,6 +223,8 @@ pub enum Action {
     Favorite(PathBuf, bool),
     /// Create a copy of the notebook ("<Titel> (Kopie)").
     Duplicate(PathBuf),
+    /// "Frühere Fassungen …": the Git history of a notebook or note.
+    GitHistory(PathBuf),
     /// Save a notebook as a `.kritzel` file ("Save as", exchange with the legacy Android app, PC and other tablets).
     ExportArchive(PathBuf),
     /// Bulk action on the selection (Android selection bar).
@@ -3505,7 +3507,7 @@ impl Library {
                 self.sel_dialog = chosen_dialog;
             }
         }
-        self.notebook_row_action(ui, th, e, &resp, None)
+        self.notebook_row_action(ui, th, icons, e, &resp, None)
     }
 
     fn notebook_list(
@@ -3580,7 +3582,7 @@ impl Library {
                     th,
                 );
             }
-            if let Some(a) = self.notebook_row_action(ui, th, e, &resp, Some(&button)) {
+            if let Some(a) = self.notebook_row_action(ui, th, icons, e, &resp, Some(&button)) {
                 action = Some(a);
             }
         }
@@ -3591,6 +3593,7 @@ impl Library {
         &mut self,
         ui: &mut Ui,
         th: &Theme,
+        icons: &mut Icons,
         e: &Entry,
         resp: &egui::Response,
         more: Option<&egui::Response>,
@@ -3840,6 +3843,22 @@ impl Library {
                 }
                 if ui.button(crate::i18n::t("Duplizieren")).clicked() {
                     act = Some(Action::Duplicate(e.path.clone()));
+                    ui.close();
+                }
+                if self.git_states.contains_key(&e.path)
+                    && crate::editor::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "r_undo",
+                        "Frühere Fassungen …",
+                        "",
+                        true,
+                    )
+                    .on_hover_text(crate::i18n::t("Aus dem Git-Verlauf als Kopie neben das Heft holen"))
+                    .clicked()
+                {
+                    act = Some(Action::GitHistory(e.path.clone()));
                     ui.close();
                 }
                 let save_as = if is_note {

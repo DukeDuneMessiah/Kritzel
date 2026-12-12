@@ -266,6 +266,77 @@ fn write_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, target).map_err(|e| e.to_string())
 }
 
+/// Versions of `file` in the history, newest first (at most 60, followed across renames).
+pub fn history(file: &Path) -> Result<Vec<rules::Version>, String> {
+    let root = repo_root(file).ok_or("Die Datei liegt in keinem Git-Repository.")?;
+    let rel = relative(&root, file);
+    let format = format!("--format={}", rules::LOG_FORMAT);
+    let log = run(&root, &["log", "-n", "60", "--follow", &format, "--", &rel])?;
+    Ok(rules::parse_log(&log))
+}
+
+/// Puts the version `rev` of `file` beside it as a copy and returns the copy. A notebook copy is marked like a
+/// conflict copy, so the library offers to keep it in place of the current one or to drop it.
+pub fn restore_copy(file: &Path, version: &rules::Version) -> Result<PathBuf, String> {
+    let root = repo_root(file).ok_or("Die Datei liegt in keinem Git-Repository.")?;
+    let rel = relative(&root, file);
+    // With `--follow` an older version may have had another path: ask Git for the path in that commit.
+    let names = run(
+        &root,
+        &[
+            "log",
+            "-n",
+            "1",
+            "--follow",
+            "--name-only",
+            "--format=",
+            &format!("{}^!", version.rev),
+            "--",
+            &rel,
+        ],
+    )
+    .ok()
+    .and_then(|out| {
+        out.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_string)
+    })
+    .unwrap_or_else(|| rel.clone());
+    let bytes = run_bytes(&root, &["show", &format!("{}:{names}", version.rev)])?;
+    let label = crate::onedrive_host::local_label(version.time).replace(':', ".");
+    let name = file
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let content = if name.ends_with(".kritzel") {
+        let id = kritzel_core::storage::read_archive_meta(file)
+            .map(|m| m.id)
+            .unwrap_or_default();
+        rules::mark_version(&bytes, &id, crate::library::now_ms(), &label)?
+    } else {
+        bytes
+    };
+    let named = |extra: &str| {
+        let stem_ext = name.rsplit_once('.');
+        match stem_ext {
+            Some((stem, ext)) if !stem.is_empty() => {
+                format!("{stem} (Fassung {label}{extra}).{ext}")
+            }
+            _ => format!("{name} (Fassung {label}{extra})"),
+        }
+    };
+    let mut copy = file.with_file_name(named(""));
+    let mut n = 2;
+    while copy.exists() {
+        copy = file.with_file_name(named(&format!(" {n}")));
+        n += 1;
+    }
+    write_file(&copy, &content)?;
+    Ok(copy)
+}
+
 /// Clones `url` into a new folder below `parent`; returns the folder.
 pub fn clone(url: &str, parent: &Path) -> Result<PathBuf, String> {
     let name = url
@@ -434,6 +505,19 @@ mod tests {
         );
         let states = absolute_states(&dir_a, &back);
         assert_eq!(states.get(&dir_a.join("n.kritzel")), Some(&GitState::Clean));
+        // History: the first version comes back as a marked copy beside the notebook.
+        let versions = history(&dir_a.join("n.kritzel")).unwrap();
+        assert!(versions.len() >= 3, "{versions:?}");
+        let first = versions.last().unwrap();
+        let copy = restore_copy(&dir_a.join("n.kritzel"), first).unwrap();
+        let old = kritzel_core::KritzelFile::read(&std::fs::read(&copy).unwrap()).unwrap();
+        let ids: Vec<&str> = old.pages["p"]
+            .elements
+            .iter()
+            .filter_map(|e| e.id())
+            .collect();
+        assert_eq!(ids, ["s1"]);
+        assert_eq!(kritzel_core::conflict::conflict_of(&old.meta), "n1");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

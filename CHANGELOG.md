@@ -14,7 +14,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   changes as a commit when you close a notebook, pulls and pushes. A notebook changed on two devices is merged
   stroke by stroke; what cannot be merged stays as a conflict copy. Cards show whether a file is saved, pushed or
   changed. Settings › Storage and backup can sync now or clone a repository as a new subject. Signing in is left to
-  Git (credential helper or SSH key).
+  Git (credential helper or SSH key). "Earlier versions …" in a notebook's menu brings an older version from the
+  history beside it as a copy that you can keep or drop.
 - **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
   and ink turn light, colors keep their hue and highlighters stay bright.
 

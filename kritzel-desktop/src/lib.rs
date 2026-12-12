@@ -376,6 +376,9 @@ struct App {
     /// Dialog "Git-Repository klonen".
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     git_clone: Option<git_ui::GitClone>,
+    /// Dialog "Frühere Fassungen".
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_history: Option<git_ui::GitHistory>,
     /// Notebook folder and the Git repository it lies in (looked up once per folder).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     git_root_for: Option<(PathBuf, Option<PathBuf>)>,
@@ -715,6 +718,8 @@ impl App {
             git_due: false,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             git_clone: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_history: None,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             git_root_for: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -3047,6 +3052,10 @@ impl eframe::App for App {
                     });
                 }
                 Some(Action::Duplicate(path)) => self.duplicate_notebook(&path),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Action::GitHistory(path)) => self.open_git_history(&ctx, path),
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+                Some(Action::GitHistory(_)) => {}
                 Some(Action::ExportArchive(path)) => self.start_archive_export(&ctx, &path),
                 Some(Action::Solve(path)) => self.open_solve_dialog(path),
                 Some(Action::Correct(path)) => self.create_task_notebook(&path, true),
@@ -3143,6 +3152,8 @@ impl eframe::App for App {
         self.solve_dialog_ui(&ctx, &th);
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         self.git_clone_ui(&ctx, &th);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.git_history_ui(&ctx, &th);
         self.onenote_import_ui(&ctx, &th);
         self.new_notebook_dialog_ui(&ctx, &th);
         self.quick_leave_ui(&ctx, &th);
