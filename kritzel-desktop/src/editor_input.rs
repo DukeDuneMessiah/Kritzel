@@ -179,6 +179,7 @@ impl Editor {
             && !self.card_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
+            && !self.study.tape_bar.is_some_and(|bar| bar.contains(pos))
             && !self.add_hold_rect.is_some_and(|bar| bar.contains(pos))
             && !self.pdf_comment_pill.is_some_and(|pill| pill.contains(pos))
             && !self.nav_blocks(rect, pos)
@@ -914,6 +915,11 @@ impl Editor {
         // What the lasso selects (tool row): kinds switched off are left out.
         let ids = std::mem::take(&mut self.sel);
         self.sel = self.select_filter.keep(self.elements(), ids);
+        // Study tape too (filter "Abdeckband", user wish 2026-12-12); a tap takes a tape only where it hits no ink.
+        if self.select_tape && (!tapped || self.sel.is_empty()) {
+            let tapes = self.covers_in_lasso(poly, tapped.then_some(tol));
+            self.sel.extend(tapes);
+        }
         // Nothing of its own page: ink that runs over from another page (`editor_overflow`). A finger tap selects no
         // handwriting, so it does not look there.
         if self.sel.is_empty()

@@ -24,16 +24,29 @@ impl Editor {
                 if let Some(id) = selected_text {
                     ed.sel = vec![id];
                 }
+                // Tape tool: the chosen tape (its bar, Ctrl+C/X; user wish 2026-12-12). Only borrowed as the
+                // selection: the tape tool keeps no lasso selection.
+                let tape = ed.sel.is_empty() && ed.study.covering;
+                if tape && let Some(id) = ed.study.selected.clone() {
+                    ed.sel = vec![id];
+                }
                 let clipboard = kritzel_core::clipboard::Clipboard::capture(
                     &ed.file,
                     &ed.page_ref().id,
                     &ed.sel,
-                )?;
-                if clipboard.elements.is_empty() {
-                    return Ok(());
-                }
-                if matches!(action, ClipboardAction::Cut) {
+                );
+                let empty = clipboard
+                    .as_ref()
+                    .is_ok_and(|c| c.elements.is_empty() && c.covers.is_empty());
+                if matches!(action, ClipboardAction::Cut) && clipboard.is_ok() && !empty {
                     ed.delete_sel();
+                }
+                if tape {
+                    ed.sel.clear();
+                }
+                let clipboard = clipboard?;
+                if empty {
+                    return Ok(());
                 }
                 self.clipboard = Some(clipboard);
                 self.next_id += 1;
@@ -66,17 +79,33 @@ impl Editor {
         self.next_id += 1;
         let namespace = format!("paste{}-{}", now_ms(), self.next_id);
         let before = self.elements().to_vec();
+        let study_before = self.file.entry("study.json").map(<[u8]>::to_vec);
         let page = self.page_ref().id.clone();
         let ids = clipboard.paste(&mut self.file, &page, center, &namespace)?;
         if ids.is_empty() {
             return Ok(());
         }
-        self.undo
-            .push(kritzel_core::history::ElementEdit::Replace(before).into());
+        let elements = kritzel_core::history::ElementEdit::Replace(before).into();
+        // Pasted tape lands in the study data: one undo step with the ink.
+        if clipboard.covers.is_empty() {
+            self.undo.push(elements);
+        } else {
+            self.study.reload(&self.file);
+            self.undo.push(PageEdit::Group(vec![
+                elements,
+                PageEdit::Study(study_before),
+            ]));
+        }
         self.redo.clear();
         self.dirty = true;
         self.selection_scene = None;
         self.invalidate_shapes();
+        if self.study.covering && clipboard.elements.is_empty() {
+            // Only tape into the tape tool: the tool stays and the pasted tape is the chosen one.
+            self.sel.clear();
+            self.study.selected = ids.into_iter().next();
+            return Ok(());
+        }
         // A proper tool change, so that switching back (pen button, double tap) returns to the tool used before.
         self.select_tool(Tool::Lasso);
         self.select_inserted(ids);
@@ -150,7 +179,9 @@ impl Editor {
             .or_else(|| self.active().hover_page_point())
             .or_else(|| self.active().caret_point());
         self.active_mut().paste_clipboard(&clipboard, at)?;
-        if self.tool != Tool::Lasso {
+        // Only tape into the tape tool: it stays (`paste_clipboard`).
+        let tape_only = clipboard.elements.is_empty() && self.active().study.covering;
+        if self.tool != Tool::Lasso && !tape_only {
             self.previous_tool = self.tool;
             self.tool = Tool::Lasso;
         }
@@ -226,6 +257,7 @@ impl Editor {
                 let clipboard = kritzel_core::clipboard::Clipboard {
                     elements: vec![element],
                     images: Default::default(),
+                    covers: vec![],
                 };
                 let at = at.or_else(|| ed.caret_point());
                 ed.paste_clipboard(&clipboard, at)?;

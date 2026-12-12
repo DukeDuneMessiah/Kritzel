@@ -627,3 +627,10 @@ Tracked for future work:
   pinch that zooms and moves the page (the bit drawn before is dropped).
 - **Keyboard**: Delete and Backspace remove the chosen tape.
 - **Dotted tape**: a fourth tape look "Gepunktet" (white polka dots) in the tape bar's style menu.
+- **Lasso takes tape**: the lasso filter has "Abdeckband" (setting `selectTape`, on by default, like the eraser's).
+  Tape in a lasso selection moves, scales and takes the color with the ink, goes with Delete and Cut, and comes along
+  when duplicating, copying and pasting (the core clipboard carries `covers`); each action is one undo step. Tape stays
+  upright: turning the selection only turns its center. The ribbon has no lasso filter menu; the setting applies there
+  too.
+- **Bar at the chosen tape** (tape tool): Duplizieren, Kopieren, Ausschneiden, Löschen, in the look of the selection
+  bar. Copy, cut and paste (also Ctrl+C/X/V) work on the chosen tape and keep the tape tool.

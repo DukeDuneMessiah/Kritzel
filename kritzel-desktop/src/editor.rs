@@ -738,6 +738,8 @@ pub struct Editor {
     /// Lasso as a rectangle (setting `lassoRect`) and what it selects (settings `select*`).
     pub lasso_rect: bool,
     pub select_filter: kritzel_core::selection::SelectFilter,
+    /// The lasso also takes study tape (setting `selectTape`).
+    pub select_tape: bool,
     lasso_prefs_changed: bool,
     /// Defaults for new text boxes besides size, color and font (settings `textBold`, `textItalic`, `textAlign`).
     pub text_bold: bool,
@@ -1281,6 +1283,7 @@ impl Editor {
             row_labels: Vec::new(),
             lasso_rect: false,
             select_filter: Default::default(),
+            select_tape: true,
             lasso_prefs_changed: false,
             text_bold: false,
             text_italic: false,
@@ -5356,6 +5359,7 @@ impl Editor {
         self.note_input(input_busy);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         self.study_toolbar(ui, th, rect, ui.is_enabled() && !self.input_blocked);
+        self.tape_bar(ui, rect, ui.is_enabled() && !self.input_blocked);
         let popup_open = self.has_open_popup(ui.ctx());
         let allow_start = allow_start
             && self.alignment.is_none()
@@ -5554,6 +5558,7 @@ impl Editor {
             .iter()
             .filter(|e| e.id().is_some_and(|id| self.sel.iter().any(|s| s == id)))
             .filter_map(kritzel_core::selection::bounds)
+            .chain(self.sel_cover_bounds())
             .reduce(geom::Bounds::union)
     }
 
@@ -5569,26 +5574,24 @@ impl Editor {
     }
 
     fn delete_sel(&mut self) {
-        let Ok(mut next) = kritzel_core::selection::apply(
-            self.elements(),
-            &self.sel,
-            &kritzel_core::selection::Command::Delete,
-        ) else {
+        let mark = self.undo.len();
+        let command = kritzel_core::selection::Command::Delete;
+        let Ok(mut next) = kritzel_core::selection::apply(self.elements(), &self.sel, &command)
+        else {
             return;
         };
         // A deleted automatic junction dot stays away (the wires remember it).
         kritzel_core::schematic::forbid_dots(self.elements(), &mut next);
-        if next == self.elements() {
-            self.sel.clear();
-            self.sel_bar = None;
-            return;
+        if next != self.elements() {
+            self.snapshot();
+            *self.elements_mut() = next;
+            self.invalidate_shapes();
+            self.tidy_schematic();
         }
-        self.snapshot();
-        *self.elements_mut() = next;
+        // Selected tape goes along, in the same undo step.
+        self.covers_follow(&command, mark);
         self.sel.clear();
         self.sel_bar = None;
-        self.invalidate_shapes();
-        self.tidy_schematic();
     }
 
     fn duplicate_sel(&mut self) {

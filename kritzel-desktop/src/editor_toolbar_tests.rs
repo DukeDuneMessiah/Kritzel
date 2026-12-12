@@ -304,6 +304,8 @@ fn study_bars_snapshot() {
             ed.study.style = 3;
         }
         ed.toggle_cover_tool();
+        // The tape tool with a chosen tape shows the bar at it (duplicate, copy, cut, delete).
+        ed.study.selected = Some("b".into());
         if matches!(step, 1 | 2 | 4) {
             ed.study_action(super::study::Action::Start);
         }
@@ -317,7 +319,7 @@ fn study_bars_snapshot() {
             if let Some(out) = output.as_mut() {
                 qa_render::upload(out);
             }
-            output = Some(ctx.run_ui(qa_render::input(1760.0, 420.0, i), |ui| {
+            output = Some(ctx.run_ui(qa_render::input(1760.0, 1000.0, i), |ui| {
                 ed.editor_ui(
                     ui,
                     &Theme::DARK,
@@ -330,7 +332,7 @@ fn study_bars_snapshot() {
                 );
             }));
         }
-        qa_render::save(&ctx, output.unwrap(), 1760.0, 420.0, name);
+        qa_render::save(&ctx, output.unwrap(), 1760.0, 1000.0, name);
     }
 }
 

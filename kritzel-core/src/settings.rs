@@ -220,6 +220,9 @@ pub struct Settings {
     pub select_images: bool,
     #[serde(rename = "selectOther")]
     pub select_other: bool,
+    /// The lasso also takes study tape (user wish 2026-12-12, like the eraser's "Abdeckband").
+    #[serde(rename = "selectTape")]
+    pub select_tape: bool,
     /// Defaults for new text boxes (tool row of the text tool): size in points, color (ARGB), bold, italic,
     /// alignment ("left", "center", "right"). The font is `textFont`.
     #[serde(rename = "textSize")]
@@ -587,6 +590,7 @@ impl Default for Settings {
             select_text: true,
             select_images: true,
             select_other: true,
+            select_tape: true,
             text_size: 16.0,
             text_color: 0xFF1A_1A1A_u32 as i32 as i64,
             text_bold: false,

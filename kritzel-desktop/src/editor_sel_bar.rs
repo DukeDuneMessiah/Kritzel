@@ -327,7 +327,10 @@ fn parse_percent(text: &str) -> Option<f64> {
 impl Editor {
     /// Layout of the bar for the current selection.
     pub(super) fn sel_layout(&self) -> selection_bar::Layout {
-        selection_bar::layout(Subject::Objects(Summary::of(self.elements(), &self.sel)))
+        let tapes = self.sel_covers().len();
+        selection_bar::layout(Subject::Objects(
+            Summary::of(self.elements(), &self.sel).with_tapes(tapes),
+        ))
     }
 
     /// Color, width and pen of the first selected ink (stroke or shape), if any.
@@ -345,12 +348,15 @@ impl Editor {
 
     /// Color of the first selected element that has one (ink or text box).
     fn sel_color(&self) -> Option<i64> {
-        self.elements().iter().find_map(|e| match e {
-            Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
-            Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
-            Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
-            _ => None,
-        })
+        self.elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+                Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+                Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
+                _ => None,
+            })
+            .or_else(|| self.sel_covers().first().map(|c| c.c))
     }
 
     /// Line style of the first selected ink (0 solid … 3).

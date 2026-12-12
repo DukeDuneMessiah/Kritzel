@@ -1984,12 +1984,14 @@ impl Editor {
         );
         ui.add_space(6.0);
         let mut f = self.select_filter;
-        let rows: [(&'static str, &str, &mut bool); 6] = [
+        let mut tape = self.select_tape;
+        let rows: [(&'static str, &str, &mut bool); 7] = [
             ("g_FOUNTAIN", "Handschrift", &mut f.handwriting),
             ("g_HIGHLIGHTER", "Textmarker", &mut f.marker),
             ("ag_shape", "Formen", &mut f.shapes),
             ("g_text", "Textfelder", &mut f.text),
             ("r_image", "Bilder", &mut f.images),
+            ("ag_cover", "Abdeckband", &mut tape),
             ("r_table", "Tabellen und Weiteres", &mut f.other),
         ];
         for (icon, label, on) in rows {
@@ -1997,8 +1999,9 @@ impl Editor {
                 *on = !*on;
             }
         }
-        if f != self.select_filter {
+        if f != self.select_filter || tape != self.select_tape {
             self.select_filter = f;
+            self.select_tape = tape;
             self.lasso_prefs_changed = true;
         }
         ui.add_space(4.0);

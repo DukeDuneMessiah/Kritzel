@@ -2192,6 +2192,7 @@ impl eframe::App for App {
                 images: self.cfg.settings.select_images,
                 other: self.cfg.settings.select_other,
             };
+            ed.select_tape = self.cfg.settings.select_tape;
             ed.laser_line = self.cfg.settings.laser_line;
             ed.row_modern = self.cfg.settings.tool_row_modern;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;

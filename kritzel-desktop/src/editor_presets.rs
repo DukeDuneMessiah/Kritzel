@@ -333,6 +333,7 @@ impl Editor {
             s.select_text = f.text;
             s.select_images = f.images;
             s.select_other = f.other;
+            s.select_tape = self.select_tape;
             s.lasso_mode = self.lasso_mode.key().into();
             s.laser_line = self.laser_line;
             changed = true;

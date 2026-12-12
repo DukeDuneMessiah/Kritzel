@@ -95,7 +95,7 @@ impl Editor {
         }) {
             return false;
         }
-        let targets = selection::transform_targets(self.elements(), &self.sel);
+        let targets = self.sel_targets();
         if targets.is_empty() {
             return false;
         }
@@ -572,7 +572,7 @@ impl Editor {
                 self.sel.clone_from(&draft.drag_ids);
                 self.grow_selection();
                 self.sel_bar = None;
-                draft.targets = selection::transform_targets(self.elements(), &self.sel);
+                draft.targets = self.sel_targets();
                 self.begin_move_snap(&draft.targets);
             }
             draft.delta = Some(self.snap_move_delta(vec2(x, y) - draft.start));
@@ -819,7 +819,7 @@ impl Editor {
         {
             return None;
         }
-        let targets = selection::transform_targets(self.elements(), &self.sel);
+        let targets = self.sel_targets();
         if targets.is_empty() {
             return None;
         }
@@ -865,6 +865,7 @@ impl Editor {
     }
 
     pub(super) fn apply_touch_command(&mut self, command: Command) {
+        let mark = self.undo.len();
         match selection::apply(self.elements(), &self.sel, &command) {
             Ok(mut elements) if elements != self.elements() => {
                 self.follow_wires(&mut elements);
@@ -873,8 +874,13 @@ impl Editor {
                 self.invalidate_shapes();
             }
             Ok(_) => {}
-            Err(error) => self.pending_toast = Some(error),
+            Err(error) => {
+                self.pending_toast = Some(error);
+                return;
+            }
         }
+        // Selected tape moves, scales and takes the color with the ink.
+        self.covers_follow(&command, mark);
     }
 
     pub(super) fn tick_object_touch(&mut self, ctx: &egui::Context, now: u64) {

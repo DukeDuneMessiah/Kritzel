@@ -74,6 +74,7 @@ impl Clip {
                 extra: Default::default(),
             })],
             images: [(name, png)].into(),
+            covers: vec![],
         }
     }
 }

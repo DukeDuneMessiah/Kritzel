@@ -146,3 +146,53 @@ fn endless_browser_cover_geometry_keeps_unbounded_coordinates() {
         (-100., 900., 400., 1100.)
     );
 }
+
+/// User wish 2026-12-12: the lasso takes tape like any object frame, and a selection transform carries it along
+/// (moving and scaling; tape stays upright, a rotation only turns its center).
+#[test]
+fn the_lasso_takes_tape_and_its_transform_carries_it_upright() {
+    use kritzel_core::selection::{LassoMode, Transform};
+    let tape = cover("t", 100., 100., 100., 40.);
+    let around = [80., 80., 220., 80., 220., 160., 80., 160.];
+    let half = [140., 60., 260., 60., 260., 180., 140., 180.];
+    let beside = [300., 300., 400., 300., 400., 400.];
+    assert!(tape.in_lasso(&around, LassoMode::Whole));
+    assert!(!tape.in_lasso(&half, LassoMode::Whole));
+    assert!(
+        tape.in_lasso(&half, LassoMode::Half),
+        "the center lies inside"
+    );
+    assert!(tape.in_lasso(&half, LassoMode::Partly));
+    assert!(!tape.in_lasso(&beside, LassoMode::Partly));
+    let moved = tape
+        .transformed(Transform {
+            dx: 10.,
+            dy: -20.,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!((moved.x, moved.y, moved.w, moved.h), (110., 80., 100., 40.));
+    assert_eq!(moved.extra, tape.extra, "unknown fields stay");
+    let grown = tape
+        .transformed(Transform {
+            scale: 2.,
+            anchor_x: 100.,
+            anchor_y: 100.,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (grown.x, grown.y, grown.w, grown.h),
+        (100., 100., 200., 80.)
+    );
+    let turned = tape
+        .transformed(Transform {
+            degrees: 180.,
+            anchor_x: 0.,
+            anchor_y: 0.,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!((turned.x + 200.).abs() < 1e-9 && (turned.y + 140.).abs() < 1e-9);
+    assert_eq!((turned.w, turned.h), (100., 40.), "still upright");
+}

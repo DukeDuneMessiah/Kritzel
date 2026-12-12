@@ -16,6 +16,8 @@ pub(super) struct StudyEditor {
     pub drag: Option<(CoverGesture, TextTap)>,
     pub nav_tap: Option<TextTap>,
     pub toolbar: Option<Rect>,
+    /// Bar at the chosen tape (duplicate, copy, cut, delete).
+    pub tape_bar: Option<Rect>,
     folded: bool,
     /// Ids of all covers in the notebook for the study bar's notebook toggle; read once, dropped when covers change.
     notebook_ids: Option<Vec<String>>,
@@ -35,6 +37,7 @@ impl StudyEditor {
             drag: None,
             nav_tap: None,
             toolbar: None,
+            tape_bar: None,
             folded: false,
             notebook_ids: None,
             color: settings.last_cover_color,
@@ -48,6 +51,18 @@ impl StudyEditor {
                 .as_ref()
                 .map_or_else(|_| vec![], |data| data.covers(page))
         })
+    }
+
+    /// The page's tape without filling the cache (read from the data when it is not cached).
+    pub(super) fn page_covers(&self, page: &str) -> std::borrow::Cow<'_, [Cover]> {
+        match self.cached.get(page) {
+            Some(covers) => std::borrow::Cow::Borrowed(covers),
+            None => std::borrow::Cow::Owned(
+                self.data
+                    .as_ref()
+                    .map_or_else(|_| vec![], |data| data.covers(page)),
+            ),
+        }
     }
 
     pub(super) fn reload(&mut self, file: &KritzelFile) {
@@ -224,6 +239,91 @@ impl Editor {
         });
     }
 
+    /// Tape of this page that the lasso `poly` takes (filter "Abdeckband" of the lasso, user wish 2026-12-12). A tap
+    /// (`tap` = tolerance) takes the topmost tape under it.
+    pub(super) fn covers_in_lasso(&mut self, poly: &[f64], tap: Option<f64>) -> Vec<String> {
+        if self.file.entry(ENTRY).is_none() {
+            return vec![];
+        }
+        let page = self.page_ref().id.clone();
+        let mode = self.lasso_mode;
+        let covers = self.study.covers(&page);
+        match tap {
+            Some(slop) => covers
+                .iter()
+                .rev()
+                .find(|c| c.bounds().expanded(slop).contains(poly[0], poly[1]))
+                .map(|c| vec![c.id.clone()])
+                .unwrap_or_default(),
+            None => covers
+                .iter()
+                .filter(|c| c.in_lasso(poly, mode))
+                .map(|c| c.id.clone())
+                .collect(),
+        }
+    }
+
+    /// The selected tape of this page (lasso selection).
+    pub(super) fn sel_covers(&self) -> Vec<Cover> {
+        if self.sel.is_empty() || self.file.entry(ENTRY).is_none() {
+            return vec![];
+        }
+        self.study
+            .page_covers(&self.page_ref().id)
+            .iter()
+            .filter(|c| self.sel.contains(&c.id))
+            .cloned()
+            .collect()
+    }
+
+    /// What a move, scale or turn of the selection takes: its unlocked elements (`selection::transform_targets`) and
+    /// its tape, so a selection of tape alone moves too.
+    pub(super) fn sel_targets(&self) -> std::collections::HashSet<String> {
+        let mut targets = kritzel_core::selection::transform_targets(self.elements(), &self.sel);
+        targets.extend(self.sel_covers().into_iter().map(|c| c.id));
+        targets
+    }
+
+    /// Frame of the selected tape of this page, for the selection's frame and bar.
+    pub(super) fn sel_cover_bounds(&self) -> Option<kritzel_core::geom::Bounds> {
+        self.sel_covers()
+            .iter()
+            .map(Cover::bounds)
+            .reduce(kritzel_core::geom::Bounds::union)
+    }
+
+    /// After a selection command on the ink, the selected tape follows (moved, scaled, recolored or deleted with it,
+    /// user wish 2026-12-12). Ink and tape changed since `mark` (the undo length before) become one undo step.
+    pub(super) fn covers_follow(
+        &mut self,
+        command: &kritzel_core::selection::Command,
+        mark: usize,
+    ) {
+        if !self.sel.is_empty() && self.file.entry(ENTRY).is_some() {
+            let page = self.page_ref().id.clone();
+            let covers = self.study.covers(&page).to_vec();
+            if let Some(edit) =
+                kritzel_core::cover_tools::selection_edit(&covers, &self.sel, command)
+            {
+                // The tape tool's choice stays, unless that tape is gone.
+                let chosen = self.study.selected.clone().filter(|id| {
+                    !edit.removed.contains(id) || edit.added.iter().any(|c| c.id == *id)
+                });
+                self.apply_cover_edit(edit);
+                self.study.selected = chosen;
+            }
+        }
+        self.join_undo(mark);
+    }
+
+    /// Joins the undo steps pushed since `mark` into one.
+    pub(super) fn join_undo(&mut self, mark: usize) {
+        if self.undo.len() > mark + 1 {
+            let edits: Vec<_> = self.undo.drain(mark..).collect();
+            self.undo.push(super::PageEdit::Group(edits));
+        }
+    }
+
     /// Removes tape strips (the eraser with the filter "Abdeckband"), one undo step.
     pub(super) fn remove_covers(&mut self, ids: Vec<String>) {
         self.apply_cover_edit(CoverEdit {
@@ -327,6 +427,94 @@ impl Editor {
                 self.toggle_cover_tool();
             }
             Action::Done => self.toggle_cover_tool(),
+        }
+    }
+
+    /// Small bar at the chosen tape (user wish 2026-12-12): duplicate, copy, cut and delete, with the buttons and the
+    /// look of the selection bar. Above the tape, below it when there is no room.
+    pub(super) fn tape_bar(&mut self, ui: &Ui, rect: Rect, allow: bool) {
+        use kritzel_core::selection_bar::{Entry, Item};
+        self.study.tape_bar = None;
+        if !self.study.covering || self.study.state.active || self.study.drag.is_some() {
+            return;
+        }
+        let Some(id) = self.study.selected.clone() else {
+            return;
+        };
+        let page = self.page_ref().id.clone();
+        let Some(bounds) = self
+            .study
+            .covers(&page)
+            .iter()
+            .find(|c| c.id == id)
+            .map(Cover::bounds)
+        else {
+            return;
+        };
+        let view = self.view(rect);
+        let (top, bottom) = (
+            view.to_screen(bounds.l as f32, bounds.t as f32),
+            view.to_screen(bounds.r as f32, bounds.b as f32),
+        );
+        let lk = super::sel_bar::Look::at_selection();
+        let x = ((top.x + bottom.x) / 2.0).clamp(rect.left() + 100.0, rect.right() - 100.0);
+        // Clear of the handles (radius 6) and of the tape bar at the top.
+        let room_from = self.study.toolbar.map_or(rect.top(), |bar| bar.bottom());
+        let (pivot, at) = if top.y - 14.0 - (lk.btn + 12.0) > room_from {
+            (Align2::CENTER_BOTTOM, pos2(x, top.y - 14.0))
+        } else {
+            (Align2::CENTER_TOP, pos2(x, bottom.y + 14.0))
+        };
+        let mut action = None;
+        let icons = &mut self.text_icons;
+        let bar = egui::Area::new(ui.scope_id().with("tape_bar"))
+            .order(egui::Order::Foreground)
+            .pivot(pivot)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                if !allow {
+                    ui.disable();
+                }
+                ui.set_clip_rect(rect);
+                lk.frame().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.horizontal(|ui| {
+                        for item in [Item::Duplicate, Item::Copy, Item::Cut, Item::Delete] {
+                            let entry = Entry {
+                                item,
+                                enabled: true,
+                            };
+                            if super::sel_bar::common_button(ui, icons, entry, lk) {
+                                action = Some(item);
+                            }
+                        }
+                    });
+                });
+            });
+        self.study.tape_bar = Some(bar.response.rect.intersect(rect));
+        if let Some(item) = action {
+            self.tape_bar_action(item);
+        }
+    }
+
+    /// A button of the bar at the chosen tape. Copy and cut go the clipboard's usual way (it takes the chosen tape
+    /// while nothing else is selected); a duplicate lands beside it and becomes the chosen tape.
+    pub(super) fn tape_bar_action(&mut self, item: kritzel_core::selection_bar::Item) {
+        use super::clipboard::ClipboardAction;
+        use kritzel_core::selection_bar::Item;
+        match item {
+            Item::Duplicate => {
+                if let Some(id) = self.study.selected.clone() {
+                    self.sel = vec![id];
+                    self.duplicate_sel();
+                    // Only borrowed as the selection, also when pasting failed.
+                    self.sel.clear();
+                }
+            }
+            Item::Copy => self.pending_clipboard = Some(ClipboardAction::Copy),
+            Item::Cut => self.pending_clipboard = Some(ClipboardAction::Cut),
+            Item::Delete => self.study_action(Action::Delete),
+            _ => {}
         }
     }
 
@@ -676,6 +864,10 @@ impl Editor {
         if self.file.entry(ENTRY).is_none() && self.study.drag.is_none() {
             return;
         }
+        // Tape in a lasso selection follows the running move, scale or turn (user wish 2026-12-12).
+        let preview = (!self.sel.is_empty())
+            .then(|| self.selection_preview())
+            .flatten();
         for (index, view) in self.drawn_pages(cx.rect, cx.view, 0.0) {
             let page = &self.file.meta.pages[index].id;
             self.study.covers(page);
@@ -702,6 +894,10 @@ impl Editor {
                 } else {
                     Look::Closed
                 };
+                let moving = preview
+                    .filter(|_| index == self.page && self.sel.contains(&cover.id))
+                    .and_then(|tf| cover.transformed(tf));
+                let cover = moving.as_ref().unwrap_or(cover);
                 paint_cover(painter, view, cover, look, self.study.style, selected, th);
             }
         }
@@ -1228,6 +1424,157 @@ mod tests {
 
     fn tape(id: &str, at: f64) -> Cover {
         Cover::from_drag(id.into(), (at, at), (at + 100.0, at + 40.0), 0xFF00_66FF).unwrap()
+    }
+
+    fn lasso(editor: &mut Editor, ctx: &egui::Context, from: Pos2, to: Pos2) {
+        editor.select_tool(Tool::Lasso);
+        editor.lasso_rect = true;
+        drag(editor, ctx, from, to);
+    }
+
+    fn covers(editor: &Editor) -> Vec<Cover> {
+        editor
+            .file
+            .study_data()
+            .map(|data| data.covers("p1"))
+            .unwrap_or_default()
+    }
+
+    fn ink_color(editor: &Editor) -> i64 {
+        match &editor.elements()[0] {
+            Element::Stroke(stroke) => stroke.c,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// User wish 2026-12-12: the lasso takes tape (filter "Abdeckband"), and the tape moves, takes the color and goes
+    /// with the ink, each time as one undo step.
+    #[test]
+    fn the_lasso_takes_tape_and_it_follows_the_ink() {
+        use kritzel_core::selection::{Command, Transform};
+        let ink = serde_json::json!([
+            {"t": "s", "id": "ink", "pen": "BALLPOINT", "c": 0, "w": 2, "p": [110, 110, 0.5, 150, 130, 0.5]}
+        ]);
+        let mut editor = editor_with(ink, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.add_cover(tape("t", 200.0));
+        editor.undo.clear();
+        let (from, to) = (pos2(80.0, 80.0), pos2(420.0, 420.0));
+        editor.select_tape = false;
+        lasso(&mut editor, &ctx, from, to);
+        assert_eq!(editor.sel, ["ink"], "the filter is off");
+        editor.select_tape = true;
+        lasso(&mut editor, &ctx, from, to);
+        assert!(editor.sel.contains(&"ink".into()) && editor.sel.contains(&"t".into()));
+        let frame = editor.sel_bounds().unwrap();
+        assert!(
+            frame.l <= 110.0 && frame.r >= 300.0 && frame.b >= 240.0,
+            "{frame:?}"
+        );
+        assert_eq!(editor.sel_layout().count, Some(2));
+        let shift = Transform {
+            dx: 10.0,
+            dy: 20.0,
+            ..Default::default()
+        };
+        editor.apply_touch_command(Command::Transform { transform: shift });
+        assert_eq!((covers(&editor)[0].x, covers(&editor)[0].y), (210.0, 220.0));
+        editor.apply_touch_command(Command::Recolor { color: -65536 });
+        assert_eq!((covers(&editor)[0].c, ink_color(&editor)), (-65536, -65536));
+        assert_eq!(editor.undo.len(), 2, "one step each");
+        editor.do_undo();
+        assert_eq!((covers(&editor)[0].c, ink_color(&editor)), (0xFF00_66FF, 0));
+        editor.do_undo();
+        assert_eq!((covers(&editor)[0].x, covers(&editor)[0].y), (200.0, 200.0));
+        // Delete takes both, and undo brings both back.
+        lasso(&mut editor, &ctx, from, to);
+        frame_with(
+            &mut editor,
+            &ctx,
+            vec![super::super::test_util::key(
+                egui::Key::Delete,
+                egui::Modifiers::NONE,
+            )],
+            vec![],
+        );
+        assert!(editor.elements().is_empty() && covers(&editor).is_empty());
+        editor.do_undo();
+        assert_eq!((editor.elements().len(), covers(&editor).len()), (1, 1));
+    }
+
+    /// Duplicating and copying a lasso selection with tape: the copies land together, one undo step.
+    #[test]
+    fn duplicate_and_paste_bring_the_tape_along() {
+        use super::super::clipboard::ClipboardAction;
+        let ink = serde_json::json!([
+            {"t": "s", "id": "ink", "pen": "BALLPOINT", "c": 0, "w": 2, "p": [110, 110, 0.5, 150, 130, 0.5]}
+        ]);
+        let mut editor = editor_with(ink, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.add_cover(tape("t", 200.0));
+        editor.undo.clear();
+        lasso(&mut editor, &ctx, pos2(80.0, 80.0), pos2(420.0, 420.0));
+        editor.duplicate_sel();
+        assert_eq!((editor.elements().len(), covers(&editor).len()), (2, 2));
+        assert_eq!(
+            editor.sel.len(),
+            2,
+            "the copies are selected: {:?}",
+            editor.sel
+        );
+        assert!(editor.sel_covers().iter().all(|c| c.id != "t"));
+        assert_eq!(editor.undo.len(), 1);
+        editor.do_undo();
+        assert_eq!((editor.elements().len(), covers(&editor).len()), (1, 1));
+        lasso(&mut editor, &ctx, pos2(80.0, 80.0), pos2(420.0, 420.0));
+        editor.clipboard_action(ClipboardAction::Copy).unwrap();
+        assert_eq!(editor.clipboard.as_ref().unwrap().covers.len(), 1);
+        editor.clipboard_action(ClipboardAction::Paste).unwrap();
+        assert_eq!((editor.elements().len(), covers(&editor).len()), (2, 2));
+    }
+
+    /// User wish 2026-12-12: the bar at the chosen tape duplicates, copies, cuts and deletes it; the tape tool stays.
+    #[test]
+    fn the_tape_bar_duplicates_copies_cuts_and_deletes_the_chosen_tape() {
+        use super::super::clipboard::ClipboardAction;
+        use kritzel_core::selection_bar::Item;
+        let mut editor = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        editor.toggle_cover_tool();
+        drag(&mut editor, &ctx, pos2(175.0, 190.0), pos2(295.0, 260.0));
+        let first = editor.study.selected.clone().unwrap();
+        editor.tape_bar_action(Item::Duplicate);
+        let copy = editor.study.selected.clone().unwrap();
+        assert_ne!(copy, first, "the copy is the chosen tape");
+        assert_eq!(covers(&editor).len(), 2);
+        assert!(editor.study.covering && editor.sel.is_empty());
+        assert!(editor.tool == Tool::Pen("BALLPOINT"), "the tape tool stays");
+        // Copy and paste (the bar hands both to the clipboard).
+        editor.tape_bar_action(Item::Copy);
+        let copy_action = editor.pending_clipboard.take();
+        assert!(matches!(copy_action, Some(ClipboardAction::Copy)));
+        editor.clipboard_action(ClipboardAction::Copy).unwrap();
+        assert!(
+            editor.sel.is_empty(),
+            "the copy only borrowed the selection"
+        );
+        editor.clipboard_action(ClipboardAction::Paste).unwrap();
+        assert_eq!(covers(&editor).len(), 3);
+        assert!(editor.study.covering && editor.sel.is_empty());
+        assert!(editor.tool == Tool::Pen("BALLPOINT"));
+        // Cut and delete.
+        editor.tape_bar_action(Item::Cut);
+        assert!(matches!(
+            editor.pending_clipboard.take(),
+            Some(ClipboardAction::Cut)
+        ));
+        editor.clipboard_action(ClipboardAction::Cut).unwrap();
+        assert_eq!(covers(&editor).len(), 2);
+        assert!(editor.study.selected.is_none() && editor.sel.is_empty());
+        editor.study.selected = Some(first.clone());
+        editor.tape_bar_action(Item::Delete);
+        assert_eq!(covers(&editor).len(), 1);
+        assert!(covers(&editor).iter().all(|c| c.id != first));
     }
 
     #[test]

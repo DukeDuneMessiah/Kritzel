@@ -529,7 +529,7 @@ impl Editor {
         let Some(b) = self.sel_bounds() else {
             return false;
         };
-        let targets = kritzel_core::selection::transform_targets(self.elements(), &self.sel);
+        let targets = self.sel_targets();
         if targets.is_empty() {
             return false;
         }
@@ -576,6 +576,7 @@ impl Editor {
                 ..Default::default()
             },
         };
+        let mark = self.undo.len();
         if let Ok(mut changed) =
             kritzel_core::selection::apply(self.elements(), &self.sel, &command)
             && changed != self.elements()
@@ -586,6 +587,7 @@ impl Editor {
             self.selection_scene = None;
             self.invalidate_shapes();
         }
+        self.covers_follow(&command, mark);
         true
     }
 
@@ -639,7 +641,7 @@ impl Editor {
         if start.abs() < 1.0 {
             return false;
         }
-        let targets = kritzel_core::selection::transform_targets(self.elements(), &self.sel);
+        let targets = self.sel_targets();
         if targets.is_empty() {
             return false;
         }
@@ -770,6 +772,7 @@ impl Editor {
         let command = Command::Transform {
             transform: scale.transform(),
         };
+        let mark = self.undo.len();
         if let Ok(mut changed) =
             kritzel_core::selection::apply(self.elements(), &self.sel, &command)
             && changed != self.elements()
@@ -780,6 +783,7 @@ impl Editor {
             self.selection_scene = None;
             self.invalidate_shapes();
         }
+        self.covers_follow(&command, mark);
         true
     }
 

@@ -2,6 +2,7 @@
 use crate::{
     model::Element,
     selection::{transform, Scene, Transform},
+    study::Cover,
     KritzelFile,
 };
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,9 @@ use std::collections::{BTreeMap, HashSet};
 pub struct Clipboard {
     pub elements: Vec<Element>,
     pub images: BTreeMap<String, Vec<u8>>,
+    /// Study tape in the selection (user wish 2026-12-12); pasted into the target page's covers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<Cover>,
 }
 impl Clipboard {
     pub fn capture(file: &KritzelFile, page_id: &str, ids: &[String]) -> Result<Self, String> {
@@ -35,6 +39,17 @@ impl Clipboard {
                 .cloned()
                 .collect(),
             images: BTreeMap::new(),
+            // Damaged tape data does not stop copying the ink.
+            covers: file
+                .study_data()
+                .map(|study| {
+                    study
+                        .covers(page_id)
+                        .into_iter()
+                        .filter(|c| targets.contains(&c.id))
+                        .collect()
+                })
+                .unwrap_or_default(),
         };
         for element in &result.elements {
             if let Element::Image(image) = element {
@@ -65,7 +80,7 @@ impl Clipboard {
         center: (f64, f64),
         namespace: &str,
     ) -> Result<Vec<String>, String> {
-        if self.elements.is_empty() {
+        if self.elements.is_empty() && self.covers.is_empty() {
             return Ok(vec![]);
         }
         if namespace.is_empty()
@@ -101,6 +116,9 @@ impl Clipboard {
             .collect();
         let bounds = scene
             .bounds(&selected)
+            .into_iter()
+            .chain(self.covers.iter().filter(|c| c.valid()).map(Cover::bounds))
+            .reduce(crate::geom::Bounds::union)
             .ok_or("Auswahl hat keinen gültigen Rahmen.")?;
         let (cx, cy) = bounds.center();
         let fit = (0.9 * page.w / (bounds.r - bounds.l).max(1.0))
@@ -204,9 +222,38 @@ impl Clipboard {
         }
         // A pasted component is its own, not part of the original.
         crate::schematic::renew_parts(&mut elements, namespace);
+        // Tape lands with the same placement as the ink, under new ids.
+        let study = if self.covers.is_empty() {
+            None
+        } else {
+            let mut study = file.study_data()?;
+            let taken: HashSet<String> = study.all_ids().into_iter().collect();
+            let mut added = Vec::with_capacity(self.covers.len());
+            for (index, cover) in self.covers.iter().enumerate() {
+                let id = format!("{namespace}-c{index}");
+                if taken.contains(&id) {
+                    return Err("Einfügekennung ist bereits vorhanden.".into());
+                }
+                let mut copy = cover.transformed(tf).ok_or("Ungültige Abdeckung.")?;
+                copy.id = id.clone();
+                ids.push(id);
+                added.push(copy);
+            }
+            study.apply(
+                page_id,
+                crate::cover_tools::CoverEdit {
+                    removed: vec![],
+                    added,
+                },
+            )?;
+            Some(study.write()?)
+        };
         // The document and files are changed only after the complete check.
         for (path, bytes) in assets {
             file.set_entry(&path, bytes);
+        }
+        if let Some(study) = study {
+            file.set_entry("study.json", study);
         }
         file.pages
             .get_mut(page_id)
@@ -294,11 +341,66 @@ mod system_tests {
         let big = Clipboard {
             elements: vec![],
             images: [("a.png".to_owned(), vec![7u8; SYSTEM_LIMIT])].into(),
+            covers: vec![],
         };
         let only_id = Clipboard::from_system_text(&big.to_system_text("k2")).unwrap();
         assert_eq!(
             (only_id.id.as_str(), only_id.clipboard.is_none()),
             ("k2", true)
         );
+    }
+
+    /// User wish 2026-12-12: tape in a selection is copied and pasted with the ink, keeping its place beside it.
+    #[test]
+    fn tape_travels_with_the_selection_and_lands_beside_the_ink() {
+        let meta = serde_json::from_value(serde_json::json!({
+            "id": "n", "title": "N", "pages": [{"id": "p1", "w": 600, "h": 800, "tpl": "BLANK"}]
+        }))
+        .unwrap();
+        let mut file = KritzelFile::new(meta);
+        file.pages.get_mut("p1").unwrap().elements = serde_json::from_value(serde_json::json!([
+            {"t":"x","id":"t1","text":"Frage","x":100,"y":100,"size":16,"c":-16777216}
+        ]))
+        .unwrap();
+        let tape =
+            Cover::from_drag("cv1".into(), (100.0, 140.0), (220.0, 170.0), 0xFFF8BBD0).unwrap();
+        file.put_cover("p1", tape.clone()).unwrap();
+        let clip = Clipboard::capture(&file, "p1", &["t1".into(), "cv1".into()]).unwrap();
+        assert_eq!((clip.elements.len(), clip.covers.len()), (1, 1));
+        // Through the system clipboard and back.
+        let text = clip.to_system_text("k");
+        let clip = Clipboard::from_system_text(&text)
+            .unwrap()
+            .clipboard
+            .unwrap();
+        assert_eq!(clip.covers, std::slice::from_ref(&tape));
+        let ids = clip
+            .paste(&mut file, "p1", (400.0, 500.0), "paste1")
+            .unwrap();
+        assert!(ids.contains(&"paste1-c0".to_owned()), "{ids:?}");
+        let covers = file.study_data().unwrap().covers("p1");
+        let copy = covers.iter().find(|c| c.id == "paste1-c0").unwrap();
+        let text = file.pages["p1"]
+            .elements
+            .iter()
+            .find_map(|e| match e {
+                Element::Text(t) if t.id != "t1" => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap();
+        // Same offset from the text box as the original, same size and color.
+        assert!(((copy.x - text.x) - (tape.x - 100.0)).abs() < 0.01);
+        assert!(((copy.y - text.y) - (tape.y - 100.0)).abs() < 0.01);
+        assert_eq!((copy.w, copy.h, copy.c), (tape.w, tape.h, tape.c));
+        // Tape alone is a valid selection too.
+        let only = Clipboard::capture(&file, "p1", &["cv1".into()]).unwrap();
+        assert!(only.elements.is_empty());
+        let ids = only
+            .paste(&mut file, "p1", (300.0, 300.0), "paste2")
+            .unwrap();
+        assert_eq!(ids, ["paste2-c0"]);
+        let pasted = file.study_data().unwrap().covers("p1");
+        let alone = pasted.iter().find(|c| c.id == "paste2-c0").unwrap();
+        assert_eq!(alone.bounds().center(), (300.0, 300.0));
     }
 }
