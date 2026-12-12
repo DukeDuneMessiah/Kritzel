@@ -67,6 +67,9 @@ impl ShapeChoice {
             "Summenzeichen" => "Summe",
             "Produktzeichen" => "Produkt",
             "Ringintegral" => "Ring",
+            "Doppelintegral" => "Doppel-∫",
+            "Dreifachintegral" => "Dreifach-∫",
+            "Doppelringintegral" => "Doppelring",
             "Runde Klammern" => "Runde",
             "Eckige Klammern" => "Eckige",
             "Geschweifte Klammern" => "Geschweift",
@@ -1762,7 +1765,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
         ];
         for (i, (kind, name)) in kritzel_core::geom::MATH_KINDS.iter().enumerate() {
             let (col, row) = (i % 3, i / 3);
-            let (x, y) = (40.0 + col as f64 * 120.0, 120.0 + row as f64 * 150.0);
+            let (x, y) = (40.0 + col as f64 * 120.0, 120.0 + row as f64 * 115.0);
             let mut shape = kritzel_core::shapes::shape_from_drag(
                 kind,
                 (x, y),
@@ -1864,8 +1867,8 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                         .collect();
                     meshes.sort_unstable();
                     // 11 basic shapes (7 single-part + 3 two-part arrows + 1 three-part double arrow)
-                    // plus the 12 strip-based math/symbol tiles (the remaining 3 pure-fill tiles are checked as Path).
-                    let mut expected = vec![1; 7 + 12];
+                    // plus the 16 mesh-based math/symbol tiles (the remaining pure-fill tiles are checked as Path).
+                    let mut expected = vec![1; 7 + 16];
                     expected.extend([2, 2, 2, 3]);
                     assert_eq!(meshes, expected);
                 }

@@ -12,12 +12,15 @@ use std::f64::consts::{PI, TAU};
 type P = [f64; 2];
 
 /// Math shapes in the shapes menu, with German names.
-pub const MENU: [(&str, &str); 9] = [
+pub const MENU: [(&str, &str); 12] = [
     ("ROOT", "Wurzel"),
     ("SUM", "Summenzeichen"),
     ("PRODUCT", "Produktzeichen"),
     ("INTEGRAL", "Integral"),
+    ("IINT", "Doppelintegral"),
+    ("IIINT", "Dreifachintegral"),
     ("OINT", "Ringintegral"),
+    ("OIINT", "Doppelringintegral"),
     ("PARENS", "Runde Klammern"),
     ("BRACKETS", "Eckige Klammern"),
     ("BRACES", "Geschweifte Klammern"),
@@ -58,6 +61,8 @@ pub struct Glyph {
     pub lines: Vec<Vec<P>>,
     /// Filled convex polygons (bars, teardrops).
     pub fill: Vec<Vec<P>>,
+    /// A closed operator contour, flattened only for the current raster scale.
+    pub contours: Vec<Vec<P>>,
     /// Bands with left and right edges (same number of points): strokes with varying thickness.
     pub strips: Vec<(Vec<P>, Vec<P>)>,
 }
@@ -72,6 +77,21 @@ impl Glyph {
             }
         }
         out.extend(self.fill.iter().cloned());
+        if !self.contours.is_empty() {
+            let mesh = operator_mesh(
+                self.contours
+                    .iter()
+                    .map(|line| line.iter().map(|&[x, y]| [x as f32, y as f32]).collect())
+                    .collect(),
+                0.0,
+            );
+            out.extend(mesh.indices.as_chunks::<3>().0.iter().map(|triangle| {
+                triangle
+                    .iter()
+                    .map(|&i| mesh.positions[i as usize].map(f64::from))
+                    .collect()
+            }));
+        }
         out
     }
 }
@@ -190,25 +210,6 @@ fn brace_unit(steps: usize) -> Vec<P> {
     p
 }
 
-/// Slanted integral: hook at the top right, hook at the bottom left.
-fn integral_unit(steps: usize) -> Vec<P> {
-    let start = [0.88, 0.09];
-    let top = [0.57, 0.19];
-    let bottom = [0.43, 0.81];
-    let mut p = vec![start];
-    cubic(&mut p, steps, start, [0.84, -0.035], [0.61, 0.0], top);
-    cubic(&mut p, steps, top, [0.53, 0.38], [0.47, 0.62], bottom);
-    cubic(
-        &mut p,
-        steps,
-        bottom,
-        [0.39, 1.0],
-        [0.16, 1.035],
-        [0.12, 0.91],
-    );
-    p
-}
-
 fn mirror(path: &[P]) -> Vec<P> {
     path.iter().map(|q| [1.0 - q[0], q[1]]).collect()
 }
@@ -317,18 +318,6 @@ fn disc_at_scale(out: &mut Vec<Vec<P>>, c: P, r: f64, scale: f64) {
     }
 }
 
-/// Convex polygons from the unit square (sum and product signs, scaled like a font).
-fn polygons(out: &mut Vec<Vec<P>>, f: &Frame, polys: &[&[P]]) {
-    for poly in polys {
-        out.push(f.map(poly));
-    }
-}
-
-/// Curved stroke between two edges (serifs on the sum sign).
-fn strip(strips: &mut Vec<(Vec<P>, Vec<P>)>, f: &Frame, outer: &[P], inner: &[P]) {
-    strips.push((f.map(outer), f.map(inner)));
-}
-
 /// Stroke widths as typeset: with the size of the symbol, never thinner than the pen.
 fn weights(height: f64, pen: f64, share: f64) -> (f64, f64) {
     let pen = if pen.is_finite() && pen > 0.0 {
@@ -360,6 +349,242 @@ fn bracket_fill(out: &mut Vec<(Vec<P>, Vec<P>)>, kind: char, line: &[P], thick: 
 /// Strip of the width (from, to) and whether the design is mirrored (closing bracket).
 type Side = (f64, f64, bool);
 
+/// A filled outline with exact straight edges and Bézier segments in page coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OperatorPath {
+    Move(P),
+    Line(P),
+    Cubic(P, P, P),
+    Close,
+}
+
+fn integral_layout(kind: &str) -> Option<(u8, bool)> {
+    Some(match kind {
+        "INTEGRAL" => (1, false),
+        "IINT" => (2, false),
+        "IIINT" => (3, false),
+        "OINT" => (1, true),
+        "OIINT" => (2, true),
+        _ => return None,
+    })
+}
+
+fn integral_copy([x, y]: P, index: u8, count: u8) -> P {
+    let pitch = 0.49;
+    [
+        (x + f64::from(index) * pitch) / (1.0 + f64::from(count - 1) * pitch),
+        y,
+    ]
+}
+
+fn operator_centerlines(kind: &str, f: &Frame, steps: usize) -> Vec<Vec<P>> {
+    if let Some((count, ring)) = integral_layout(kind) {
+        let top = [0.92, 0.08];
+        let mut stroke = vec![top];
+        cubic(
+            &mut stroke,
+            steps,
+            top,
+            [0.90, -0.02],
+            [0.62, -0.03],
+            [0.56, 0.16],
+        );
+        stroke.push([0.44, 0.84]);
+        cubic(
+            &mut stroke,
+            steps,
+            [0.44, 0.84],
+            [0.38, 1.03],
+            [0.10, 1.02],
+            [0.08, 0.92],
+        );
+        let mut lines: Vec<_> = (0..count)
+            .map(|index| {
+                stroke
+                    .iter()
+                    .map(|&p| f.unit(integral_copy(p, index, count)))
+                    .collect()
+            })
+            .collect();
+        if ring {
+            let rx = if count > 1 { 0.3325 } else { 0.3125 };
+            lines.push(
+                (0..=steps * 2)
+                    .map(|i| {
+                        let angle = TAU * i as f64 / (steps * 2) as f64;
+                        f.unit([0.49 + rx * angle.cos(), 0.51 + 0.0985 * angle.sin()])
+                    })
+                    .collect(),
+            );
+        }
+        lines
+    } else if kind == "SUM" {
+        vec![f.map(&[
+            [0.94, 0.14],
+            [0.9, 0.02],
+            [0.08, 0.02],
+            [0.58, 0.5],
+            [0.06, 0.98],
+            [0.9, 0.98],
+            [0.95, 0.86],
+        ])]
+    } else {
+        vec![
+            f.map(&[[0.045, 0.065], [0.955, 0.065]]),
+            f.map(&[[0.24, 0.065], [0.24, 0.94]]),
+            f.map(&[[0.76, 0.065], [0.76, 0.94]]),
+        ]
+    }
+}
+
+/// Display operator outlines. Coordinates are normalized to the editable frame, so shear,
+/// rotation and mirroring apply to the entire contour, including the Bézier control points.
+pub fn operator_outline(kind: &str, points: &[f64]) -> Option<Vec<OperatorPath>> {
+    use OperatorPath::{Close, Cubic as C, Line as L, Move as M};
+    let f = Frame::new(points)?;
+    let (count, ring) = integral_layout(kind).unwrap_or((0, false));
+    let path: &[OperatorPath] = match if count == 0 { kind } else { "INTEGRAL" } {
+        // A narrow top bar, a slanted upper diagonal, and a slightly heavier base.
+        "SUM" => &[
+            M([0.06, 0.035]),
+            L([0.88, 0.035]),
+            L([0.94, 0.24]),
+            L([0.90, 0.24]),
+            C([0.86, 0.13], [0.81, 0.10], [0.70, 0.10]),
+            L([0.23, 0.10]),
+            L([0.59, 0.48]),
+            L([0.23, 0.88]),
+            L([0.73, 0.88]),
+            C([0.85, 0.88], [0.90, 0.83], [0.94, 0.73]),
+            L([0.98, 0.73]),
+            L([0.92, 0.965]),
+            L([0.06, 0.965]),
+            L([0.06, 0.925]),
+            L([0.47, 0.49]),
+            L([0.06, 0.075]),
+            Close,
+        ],
+        // Uprights share the crossbar and end in small flared serifs.
+        "PRODUCT" => &[
+            M([0.045, 0.035]),
+            L([0.955, 0.035]),
+            L([0.955, 0.095]),
+            L([0.89, 0.095]),
+            C([0.84, 0.095], [0.82, 0.12], [0.82, 0.19]),
+            L([0.82, 0.84]),
+            C([0.82, 0.90], [0.845, 0.92], [0.92, 0.92]),
+            L([0.92, 0.965]),
+            L([0.60, 0.965]),
+            L([0.60, 0.92]),
+            C([0.675, 0.92], [0.70, 0.90], [0.70, 0.84]),
+            L([0.70, 0.105]),
+            L([0.30, 0.105]),
+            L([0.30, 0.84]),
+            C([0.30, 0.90], [0.325, 0.92], [0.40, 0.92]),
+            L([0.40, 0.965]),
+            L([0.08, 0.965]),
+            L([0.08, 0.92]),
+            C([0.155, 0.92], [0.18, 0.90], [0.18, 0.84]),
+            L([0.18, 0.19]),
+            C([0.18, 0.12], [0.16, 0.095], [0.11, 0.095]),
+            L([0.045, 0.095]),
+            Close,
+        ],
+        // One continuous silhouette. The tapered spine flows straight into both terminals.
+        "INTEGRAL" => &[
+            M([0.82, 0.045]),
+            C([0.70, -0.005], [0.52, 0.035], [0.46, 0.15]),
+            C([0.41, 0.25], [0.39, 0.36], [0.32, 0.68]),
+            C([0.29, 0.83], [0.27, 0.95], [0.18, 0.95]),
+            C([0.13, 0.95], [0.09, 0.932], [0.09, 0.913]),
+            C([0.19, 0.92], [0.21, 0.875], [0.15, 0.854]),
+            C([0.085, 0.83], [0.027, 0.868], [0.045, 0.912]),
+            C([0.066, 0.976], [0.18, 1.0], [0.28, 0.969]),
+            C([0.42, 0.93], [0.47, 0.78], [0.52, 0.63]),
+            C([0.57, 0.46], [0.61, 0.22], [0.66, 0.13]),
+            C([0.70, 0.035], [0.78, 0.06], [0.80, 0.081]),
+            C([0.74, 0.078], [0.72, 0.115], [0.77, 0.134]),
+            C([0.84, 0.16], [0.93, 0.124], [0.904, 0.087]),
+            C([0.89, 0.066], [0.86, 0.053], [0.82, 0.045]),
+            Close,
+        ],
+        _ => return None,
+    };
+    let map_path = |command, place: &dyn Fn(P) -> P| match command {
+        M(p) => M(f.unit(place(p))),
+        L(p) => L(f.unit(place(p))),
+        C(a, b, p) => C(f.unit(place(a)), f.unit(place(b)), f.unit(place(p))),
+        Close => Close,
+    };
+    let mut output = Vec::new();
+    let copies = count.max(1);
+    for i in 0..copies {
+        let place = |p| integral_copy(p, i, copies);
+        output.extend(path.iter().map(|&cmd| map_path(cmd, &place)));
+    }
+    if ring {
+        // Opposite winding for the inner contour. At the intersections, the stems stay filled.
+        let rx = if count > 1 { 0.36 } else { 0.34 };
+        for (x, y) in [(rx, -0.115), (rx - 0.055, 0.082)] {
+            let k = 0.552_284_749_8;
+            let ellipse = [
+                M([x, 0.0]),
+                C([x, k * y], [k * x, y], [0.0, y]),
+                C([-k * x, y], [-x, k * y], [-x, 0.0]),
+                C([-x, -k * y], [-k * x, -y], [0.0, -y]),
+                C([k * x, -y], [x, -k * y], [x, 0.0]),
+                Close,
+            ];
+            output.extend(
+                ellipse
+                    .into_iter()
+                    .map(|cmd| map_path(cmd, &|[a, b]| [0.49 + a, 0.51 + b])),
+            );
+        }
+    }
+    Some(output)
+}
+
+fn flatten_operator(path: &[OperatorPath], steps: usize) -> Vec<Vec<P>> {
+    let mut contours = Vec::new();
+    let mut points = Vec::new();
+    for &command in path {
+        match command {
+            OperatorPath::Move(p) | OperatorPath::Line(p) => points.push(p),
+            OperatorPath::Cubic(a, b, p) => {
+                if let Some(&from) = points.last() {
+                    cubic(&mut points, steps, from, a, b, p);
+                }
+            }
+            OperatorPath::Close => {
+                if points.first() == points.last() {
+                    points.pop();
+                }
+                contours.push(std::mem::take(&mut points));
+            }
+        }
+    }
+    contours
+}
+
+/// Triangulate the whole contour once. Feather only the outer edge to avoid seams inside the sign.
+pub fn operator_mesh(contours: Vec<Vec<[f32; 2]>>, feather: f32) -> crate::marker::Mesh {
+    use i_triangle::float::triangulatable::Triangulatable;
+    if contours.iter().flatten().flatten().any(|v| !v.is_finite()) {
+        return crate::marker::Mesh::default();
+    }
+    let triangles = contours.triangulate().to_triangulation::<u32>();
+    let mut mesh = crate::marker::Mesh {
+        opacities: vec![1.0; triangles.points.len()],
+        positions: triangles.points,
+        indices: triangles.indices,
+    };
+    if feather > 0.0 && !mesh.indices.is_empty() {
+        crate::marker::add_feather(&mut mesh, feather);
+    }
+    mesh
+}
+
 /// Center lines and fill of a math symbol. `pen`: stroke width of the shape.
 pub fn glyph(k: &str, p: &[f64], pen: f64) -> Option<Glyph> {
     glyph_at_scale(k, p, pen, 1.0)
@@ -375,6 +600,11 @@ pub fn glyph_at_scale(k: &str, p: &[f64], pen: f64, scale: f64) -> Option<Glyph>
     let steps = steps.clamp(16, 256);
     let disc = |out: &mut Vec<Vec<P>>, center, radius| disc_at_scale(out, center, radius, scale);
     let mut g = Glyph::default();
+    if let Some(path) = operator_outline(k, p) {
+        g.contours = flatten_operator(&path, steps);
+        g.lines = operator_centerlines(k, &f, steps);
+        return Some(g);
+    }
     let (thick, thin) = weights(f.h, pen, 0.075);
     match k {
         "ROOT" => {
@@ -392,83 +622,6 @@ pub fn glyph_at_scale(k: &str, p: &[f64], pen: f64, scale: f64) -> Option<Glyph>
             ribbon(&mut g.strips, &[b, c], |_| thick * 0.85);
             ribbon(&mut g.strips, &[c, d], |_| thin);
             ribbon(&mut g.strips, &[d, e], |_| thin * 1.1);
-        }
-        "SUM" => {
-            g.lines.push(f.map(&[
-                [0.94, 0.14],
-                [0.9, 0.02],
-                [0.08, 0.02],
-                [0.58, 0.5],
-                [0.06, 0.98],
-                [0.9, 0.98],
-                [0.95, 0.86],
-            ]));
-            polygons(
-                &mut g.fill,
-                &f,
-                &[
-                    &[[0.04, 0.02], [0.88, 0.02], [0.89, 0.09], [0.16, 0.09]],
-                    &[[0.04, 0.02], [0.21, 0.02], [0.64, 0.48], [0.54, 0.53]],
-                    &[[0.54, 0.48], [0.64, 0.48], [0.17, 0.92], [0.04, 0.97]],
-                    &[[0.11, 0.91], [0.9, 0.91], [0.91, 0.98], [0.04, 0.98]],
-                ],
-            );
-            strip(
-                &mut g.strips,
-                &f,
-                &[[0.86, 0.02], [0.93, 0.02], [0.95, 0.12], [0.96, 0.23]],
-                &[[0.86, 0.09], [0.88, 0.10], [0.91, 0.15], [0.945, 0.23]],
-            );
-            strip(
-                &mut g.strips,
-                &f,
-                &[[0.89, 0.98], [0.95, 0.98], [0.97, 0.88], [0.985, 0.76]],
-                &[[0.89, 0.91], [0.91, 0.9], [0.94, 0.85], [0.967, 0.76]],
-            );
-        }
-        "PRODUCT" => {
-            for path in [
-                [[0.0, 0.03], [1.0, 0.03]],
-                [[0.19, 0.03], [0.19, 0.98]],
-                [[0.81, 0.03], [0.81, 0.98]],
-                [[0.03, 0.98], [0.35, 0.98]],
-                [[0.65, 0.98], [0.97, 0.98]],
-            ] {
-                g.lines.push(f.map(&path));
-            }
-            polygons(
-                &mut g.fill,
-                &f,
-                &[
-                    &[[0.02, 0.02], [0.98, 0.02], [0.98, 0.095], [0.02, 0.095]],
-                    &[[0.135, 0.085], [0.255, 0.085], [0.255, 0.92], [0.135, 0.92]],
-                    &[[0.745, 0.085], [0.865, 0.085], [0.865, 0.92], [0.745, 0.92]],
-                    &[[0.135, 0.89], [0.255, 0.89], [0.35, 0.98], [0.04, 0.98]],
-                    &[[0.745, 0.89], [0.865, 0.89], [0.96, 0.98], [0.65, 0.98]],
-                ],
-            );
-        }
-        "INTEGRAL" | "OINT" => {
-            let (thick, thin) = weights(f.h, pen, 0.06);
-            let line = f.map(&integral_unit(steps));
-            ribbon(&mut g.strips, &line, |t| {
-                thin + (thick - thin) * (PI * t).sin().powf(1.4)
-            });
-            // Teardrops at both ends as in formula typesetting.
-            disc(&mut g.fill, line[0], thick * 0.45);
-            disc(&mut g.fill, *line.last()?, thick * 0.45);
-            g.lines.push(line);
-            if k == "OINT" {
-                let ring_steps = (steps * 2).max(40);
-                let ring: Vec<P> = (0..=ring_steps)
-                    .map(|i| {
-                        let a = TAU * i as f64 / ring_steps as f64;
-                        f.unit([0.5 + 0.3 * a.cos(), 0.5 + 0.13 * a.sin()])
-                    })
-                    .collect();
-                ribbon(&mut g.strips, &ring, |_| thin * 1.2);
-                g.lines.push(ring);
-            }
         }
         "CHECK" => {
             let line = f.map(&[[0.12, 0.54], [0.38, 0.82], [0.88, 0.18]]);
@@ -637,19 +790,22 @@ mod tests {
     }
 
     #[test]
-    fn integrals_get_thick_middles_and_drop_ends_like_typeset_maths() {
-        let g = glyph("INTEGRAL", &[0.0, 0.0, 30.0, 0.0, 0.0, 90.0], 2.0).unwrap();
-        let width = |q: &[P]| (q[0][0] - q[3][0]).hypot(q[0][1] - q[3][1]);
-        let polys = g.polygons();
-        let quads: Vec<_> = polys.iter().filter(|q| q.len() == 4).collect();
-        let middle = quads.iter().map(|q| width(q)).fold(0.0, f64::max);
-        let end = width(quads[0]);
-        assert!(middle > 2.5 * end, "Mitte {middle}, Ende {end}");
-        assert_eq!(
-            g.fill.iter().filter(|q| q.len() == 18).count(),
-            2,
-            "zwei Tropfen"
-        );
+    fn integral_family_preserves_shared_contours_and_ring_holes() {
+        let frame = [0., 0., 100., 0., 0., 100.];
+        for (kind, count) in [
+            ("INTEGRAL", 1),
+            ("IINT", 2),
+            ("IIINT", 3),
+            ("OINT", 3),
+            ("OIINT", 4),
+        ] {
+            let glyph = glyph(kind, &frame, 2.0).unwrap();
+            assert_eq!(glyph.contours.len(), count);
+            assert!(!glyph.polygons().is_empty(), "{kind}");
+            if kind == "OINT" || kind == "OIINT" {
+                assert!(area(&glyph.contours[count - 2]) * area(&glyph.contours[count - 1]) < 0.0);
+            }
+        }
     }
 
     #[test]
@@ -657,9 +813,15 @@ mod tests {
         let frame = [5., 5., 110., 5., 5., 300.];
         let normal = glyph("INTEGRAL", &frame, 2.0).unwrap();
         let enlarged = glyph_at_scale("INTEGRAL", &frame, 2.0, 64.0).unwrap();
-        assert!(enlarged.lines[0].len() > normal.lines[0].len());
-        assert_eq!(enlarged.lines[0].first(), normal.lines[0].first());
-        assert_eq!(enlarged.lines[0].last(), normal.lines[0].last());
+        assert!(enlarged.contours[0].len() > normal.contours[0].len());
+        assert_eq!(enlarged.contours[0].first(), normal.contours[0].first());
+        for contour in [&normal.contours[0], &enlarged.contours[0]] {
+            // Both resolutions contain the same endpoint of the first cubic. The final sample
+            // before the closed contour rejoins its start naturally moves as we add vertices.
+            assert!(contour.iter().any(|&[x, y]| {
+                (x - (5.0 + 105.0 * 0.46)).abs() < 1e-9 && (y - (5.0 + 295.0 * 0.15)).abs() < 1e-9
+            }));
+        }
     }
 
     #[test]
