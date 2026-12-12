@@ -579,8 +579,9 @@ mod tests {
                             '"' => break,
                             '\\' => match chars.next() {
                                 Some('n') => text.push('\n'),
-                                // Line continuation: the line break and the indentation after it are not part of it.
-                                Some('\n') => {
+                                // Line continuation: the line break and the indentation after it are not part of it
+                                // (`\r\n` in a Windows checkout with core.autocrlf).
+                                Some('\n' | '\r') => {
                                     let rest = chars.as_str().trim_start();
                                     chars = rest.chars();
                                 }
