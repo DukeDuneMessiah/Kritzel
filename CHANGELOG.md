@@ -3,7 +3,7 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
-## Unreleased
+## v0.6.0
 
 ### New
 
@@ -13,8 +13,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **Git as a storage location** (desktop): if your notebook folder is in a Git repository, Kritzel saves the
   changes as a commit when you close a notebook, pulls and pushes. A notebook changed on two devices is merged
   stroke by stroke; what cannot be merged stays as a conflict copy. Cards show whether a file is saved, pushed or
-  changed. Settings › Storage and backup can sync now or clone a repository as a new subject. Signing in is left to
-  Git (credential helper or SSH key). "Earlier versions …" in a notebook's menu brings an older version from the
+  changed. Settings › Storage and backup sets up a repository in the notebook folder, syncs now or clones one as a
+  new subject, without the command line. Signing in is left to Git (credential helper or SSH key). "Earlier versions …" in a notebook's menu brings an older version from the
   history beside it as a copy that you can keep or drop.
 - **See what changed, right in the notebook (desktop, Git):** "History" in the notebook or "View" in "Earlier
   versions" shows a version on its pages: new strokes green, changed ones amber with their earlier shape, removed
@@ -29,7 +29,6 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   a tool off the bar to put it back into the menu.
 - **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
   and ink turn light, colors keep their hue and highlighters stay bright.
-
 - **Sine and cosine with Draw and Hold:** draw a wave and hold the tip still to make a smooth curve, also in
   Math mode. Uneven hand-drawn waves work too: flat crests, pointed troughs, unequal periods or a sloping middle line.
 
@@ -46,7 +45,6 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - Git without the command line: Kritzel still finds a repository by itself, and now sets one up in the notebook
   folder too (optionally with the address of an empty repository, which the first sync uploads to).
 - The weekly cloud backup can go into a folder of your choice (Settings › Storage and backup).
-
 - The lasso shows **Straighten handwriting** by name. Settings search also finds instructions for it.
 - With Kritzel's own window frame, the Settings title and back button share the row with the window buttons.
 - Draw and Hold angles snap at 45° as well as 90°. The preview shows the interior angle.
@@ -60,6 +58,7 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - A narrow, open two-leg angle no longer becomes a closed triangle.
 - Dotted and dashed lines keep the pen's line thickness when Draw and Hold straightens them.
 - Tagged Android releases require the configured release key so they can be installed over the previous signed version.
+- The browser version builds again.
 
 ## v0.5.0
 
