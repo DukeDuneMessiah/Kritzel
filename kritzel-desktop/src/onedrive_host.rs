@@ -785,6 +785,8 @@ pub struct PdfSync {
     /// Put a weekly backup on OneDrive (setting `backupToCloud`) and when the last one was (ms).
     pub backup_cloud: bool,
     pub last_cloud_backup: i64,
+    /// Folder of the backup from the top of the cloud (setting `cloudBackupFolder`, empty: `Kritzel/_backup`).
+    pub backup_folder: String,
 }
 
 impl PdfSync {
@@ -797,6 +799,7 @@ impl PdfSync {
             glyph_json: String::new(),
             backup_cloud: false,
             last_cloud_backup: 0,
+            backup_folder: String::new(),
         }
     }
 
@@ -808,6 +811,7 @@ impl PdfSync {
             glyph_json: settings.glyph_json.clone(),
             backup_cloud: settings.backup_to_cloud,
             last_cloud_backup: settings.last_cloud_backup,
+            backup_folder: settings.cloud_backup_folder.clone(),
         }
     }
 }
@@ -2344,8 +2348,8 @@ fn backup_stamp(ms: i64) -> String {
     format!("{year}-{month}-{day}_{}", time.replace(':', ""))
 }
 
-/// Backup to OneDrive (folder `Kritzel/_backup`, the last three stay), at most once a week, as in the legacy Android
-/// app. Returns the time if a backup was uploaded.
+/// Backup to the cloud (folder `Kritzel/_backup` or the one from the settings, the last three stay), at most once a
+/// week, as in the legacy Android app. Returns the time if a backup was uploaded.
 fn cloud_backup(
     tokens: &mut Account,
     data: &Path,
@@ -2363,6 +2367,8 @@ fn cloud_backup(
     {
         return Ok(None);
     }
+    let folder = kritzel_core::sync_all::backup_dir(&plan.backup_folder)?;
+    let own_folder = folder != kritzel_core::sync_all::BACKUP_DIR;
     wait_while_editing(hooks);
     (hooks.progress)(0, 1, "Sicherung wird erstellt …");
     let tmp = data.join(".sicherung.zip.part");
@@ -2380,13 +2386,9 @@ fn cloud_backup(
     }
     (hooks.progress)(0, 1, "Sicherung wird hochgeladen …");
     let token = access_token(tokens)?;
-    ensure_folder(kritzel_core::sync_all::BACKUP_DIR, &token)?;
+    ensure_folder(&folder, &token)?;
     let name = format!("kritzel-{}.zip", backup_stamp(now));
-    let result = upload_file(
-        &format!("{}/{name}", kritzel_core::sync_all::BACKUP_DIR),
-        &token,
-        &tmp,
-    );
+    let result = upload_file(&format!("{folder}/{name}"), &token, &tmp);
     let _ = std::fs::remove_file(&tmp);
     match result {
         Ok(_) => {}
@@ -2397,8 +2399,8 @@ fn cloud_backup(
     }
     write_last_backup(now);
     // Clean up old backups (the newest three stay).
-    if let Ok(items) = list(kritzel_core::sync_all::BACKUP_DIR, &token) {
-        for old in kritzel_core::sync_all::old_cloud_backups(&items) {
+    if let Ok(items) = list(&folder, &token) {
+        for old in kritzel_core::sync_all::old_cloud_backups(&items, own_folder) {
             let _ = delete_item(&old.id, &token);
         }
     }

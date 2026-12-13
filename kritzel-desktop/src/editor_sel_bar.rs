@@ -1003,10 +1003,16 @@ impl Editor {
                 command
             }
             Item::AlignHandwriting => {
-                if icon_button(
+                // Use the shared touch target height on Android. The bar wraps the label as one unit.
+                let lk = Look {
+                    btn: lk.btn.max(crate::widgets::row_height()),
+                    ..lk
+                };
+                if text_button(
                     ui,
-                    &mut self.text_icons,
-                    "m_rotR",
+                    0.0,
+                    RichText::new(crate::i18n::t("Handschrift ausrichten"))
+                        .font(font(13.0, W::Medium)),
                     false,
                     lk,
                     "Handschrift ausrichten",
@@ -1362,6 +1368,63 @@ mod tests {
             widths.push(ink.width());
         }
         assert!(widths[1] < widths[0], "an der Auswahl kompakter als oben");
+    }
+
+    #[test]
+    fn handwriting_alignment_is_labeled_and_clickable_in_both_bar_modes() {
+        let label = crate::i18n::t("Handschrift ausrichten");
+        for top in [true, false] {
+            for width in [228.0, 800.0] {
+                let mut ed = super::super::test_util::editor_with(
+                    serde_json::json!([
+                        {"t": "s", "id": "a", "pen": "BALLPOINT", "c": -16777216, "w": 2, "p": [30, 50, 0.5, 90, 55, 0.5]}
+                    ]),
+                    Tool::Lasso,
+                );
+                ed.sel = vec!["a".into()];
+                ed.selection_bar_top = top;
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0));
+                ed.canvas_rect = Some(screen);
+                let ctx = egui::Context::default();
+                crate::theme::install_fonts(&ctx);
+                let mut run = |events| {
+                    ed.sel_bar = Some(Rect::from_min_size(pos2(8.0, 8.0), ed.sel_bar_size));
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| ed.selection_bar_ui(ui, &Theme::LIGHT),
+                    );
+                    output.textures_delta.clear();
+                    output
+                };
+                run(vec![]);
+                let output = run(vec![]);
+                let (text_rect, clip_rect) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            Some((text.visual_bounding_rect(), shape.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .expect("the selection bar shows the handwriting alignment label");
+                assert!(screen.contains_rect(text_rect) && clip_rect.contains_rect(text_rect));
+                let pos = text_rect.center();
+                let click = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                run(vec![egui::Event::PointerMoved(pos), click(true)]);
+                run(vec![click(false)]);
+                assert!(ed.alignment.is_some());
+            }
+        }
     }
 
     /// Format several text boxes together: one command, all boxes, one undo step.

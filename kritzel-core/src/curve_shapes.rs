@@ -1,8 +1,10 @@
-//! Open curves for "draw and hold": semicircles (`ARC`) and curved arrows (`CURVE_ARROW`).
+//! Open curves for "draw and hold": semicircles (`ARC`), curved arrows (`CURVE_ARROW`) and smooth curves (`CURVE`).
 //!
-//! Both store the clean curve itself as a polyline in the shape's control points. Moving, rotating and stretching are
+//! They store the clean curve itself as a polyline in the shape's control points. Moving, rotating and stretching are
 //! therefore exact, and older versions, which draw unknown kinds as their points, still show the curve.
+use crate::diagram_edit::fit_sine_at;
 use crate::shape_recognition::{arrow_head_follows, distance, shape, RecognizedShape};
+use std::f64::consts::PI;
 
 type Point = [f64; 2];
 
@@ -674,6 +676,316 @@ pub(crate) fn recognize_smooth_curve(points: &[Point]) -> Option<RecognizedShape
         .then(|| shape("CURVE", curve))
 }
 
+/// Fits an open sinusoid with arbitrary phase to held screen-space ink. One pass over the ink followed by at
+/// most 46 fits of 65 equally spaced x positions, using stack storage until a curve is accepted.
+pub(crate) fn recognize_wave(points: &[[f64; 3]]) -> Option<RecognizedShape> {
+    let &[x0, y0, p0] = points.first()?;
+    let &[x1, y1, _] = points.last()?;
+    let dx = x1 - x0;
+    let width = dx.abs();
+    if points.len() < 12 || !width.is_finite() || width < 64.0 || !y0.is_finite() || !p0.is_finite()
+    {
+        return None;
+    }
+
+    const STEPS: usize = 64;
+    let mut ys = [0.0; STEPS + 1];
+    let mut next = 1;
+    let mut backward = 0.0;
+    let mut previous = [0.0, 0.0];
+    for &[x, y, pressure] in &points[1..] {
+        let t = (x - x0) / dx;
+        let y = y - y0;
+        if !t.is_finite() || !y.is_finite() || !pressure.is_finite() {
+            return None;
+        }
+        let dt = t - previous[0];
+        backward += (-dt).max(0.0);
+        // Allow a little jitter. A hook or loop, or a large gap in the sampled ink, makes the fit ambiguous.
+        if backward > 0.06 || dt > 0.18 {
+            return None;
+        }
+        while dt > 0.0 && next < STEPS && next as f64 <= t * STEPS as f64 {
+            let fraction = (next as f64 / STEPS as f64 - previous[0]) / dt;
+            ys[next] = previous[1] + fraction * (y - previous[1]);
+            next += 1;
+        }
+        previous = [t, y];
+    }
+    ys[STEPS] = y1 - y0;
+    let (low, high) = ys.iter().fold((0.0_f64, 0.0_f64), |(low, high), &y| {
+        (low.min(y), high.max(y))
+    });
+    let height = high - low;
+    if !(12.0..=0.8 * width).contains(&height) {
+        return None;
+    }
+    let (mut up, mut down) = (0.0, 0.0);
+    for pair in ys.windows(2) {
+        let d = pair[1] - pair[0];
+        up += (-d).max(0.0);
+        down += d.max(0.0);
+    }
+    if up.min(down) < 0.72 * height {
+        return None;
+    }
+
+    let ts: [f64; STEPS + 1] = std::array::from_fn(|i| 2.0 * i as f64 / STEPS as f64 - 1.0);
+    let best_fit = |periods: &mut dyn Iterator<Item = f64>| {
+        periods
+            .filter_map(|cycles| fit_sine_at(&ts, &ys, PI * cycles).map(|fit| (cycles, fit)))
+            .min_by(|a, b| a.1.rms.total_cmp(&b.1.rms))
+    };
+    let (coarse, _) = best_fit(&mut (0..=34).map(|i| 0.8 + 0.1 * i as f64))?;
+    let (cycles, fit) = best_fit(&mut (-5..=5).map(|i| coarse + 0.01 * i as f64))?;
+    // Fitting a little past the acceptance interval prevents an incomplete wave from locking to its edge.
+    let amp = fit.amplitude();
+    if !(0.95..=4.05).contains(&cycles) || amp < 6.0 || fit.rms > 0.11 * amp {
+        return None;
+    }
+
+    let errors: [f64; STEPS + 1] = std::array::from_fn(|i| ys[i] - fit.eval(ts[i]));
+    let reach = (STEPS as f64 / (20.0 * cycles)).round().max(1.0) as usize;
+    if errors.iter().any(|err| err.abs() > 0.22 * amp)
+        || (reach..=STEPS - reach).any(|i| {
+            let bend = errors[i] - (errors[i - reach] + errors[i + reach]) / 2.0;
+            // Even a good average fit may have the sharp crests of a triangular wave.
+            bend.abs() > 0.15 * amp
+        })
+    {
+        return None;
+    }
+
+    wave_shape(&fit.wave(x0, x1, y0))
+}
+
+/// A recognized wave as a `CURVE` shape.
+fn wave_shape(wave: &crate::wave::Wave) -> Option<RecognizedShape> {
+    let points = wave.points();
+    points
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some(RecognizedShape {
+            kind: "CURVE",
+            points,
+        })
+}
+
+/// Hand-drawn sine or cosine wave that [`recognize_wave`] finds too irregular: uneven half periods, flat crests,
+/// pointed troughs or a varying amplitude (user wish 2026-12-13: one in twenty held waves became a curve). Only asked
+/// after every other held shape, so semicircles, arrows and angles keep their meaning.
+///
+/// The ink is sampled along x, its turning points found with a hysteresis of a quarter of its height, and the clean
+/// wave placed through them: the turning points give the half period and phase, their mean heights amplitude and
+/// offset. A single turning point needs a least-squares fit of at least 0.7 periods, so a lone arch stays ink. Straight
+/// runs between the turning points (a zigzag) and ink lower than 40 points (handwriting) stay ink too. Constant work: 129 samples, at most 56 small fits.
+pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape> {
+    const STEPS: usize = 128;
+    const MAX_TURNS: usize = 16;
+    let &[x0, y0, _] = points.first()?;
+    let &[x1, _, _] = points.last()?;
+    let dx = x1 - x0;
+    let width = dx.abs();
+    if points.len() < 12 || !width.is_finite() || width < 64.0 || !y0.is_finite() {
+        return None;
+    }
+
+    // Sample y at even steps of x. Ink that runs backwards (a hook, a small loop) is skipped, up to a limit.
+    let mut raw = [0.0; STEPS + 1];
+    let mut next = 1;
+    let mut backward = 0.0;
+    let mut reached = [0.0, 0.0];
+    let mut last_t = 0.0;
+    for &[x, y, _] in &points[1..] {
+        let (t, y) = ((x - x0) / dx, y - y0);
+        if !t.is_finite() || !y.is_finite() {
+            return None;
+        }
+        backward += (last_t - t).max(0.0);
+        last_t = t;
+        if t <= reached[0] {
+            continue;
+        }
+        while next <= STEPS && next as f64 <= t * STEPS as f64 {
+            let fraction = (next as f64 / STEPS as f64 - reached[0]) / (t - reached[0]);
+            raw[next] = reached[1] + fraction * (y - reached[1]);
+            next += 1;
+        }
+        reached = [t, y];
+    }
+    if backward > 0.15 || next <= STEPS {
+        return None;
+    }
+    // A light moving average takes out the pen's jitter before the turning points are searched.
+    let ys: [f64; STEPS + 1] = std::array::from_fn(|i| {
+        let (a, b) = (i.saturating_sub(2), (i + 2).min(STEPS));
+        raw[a..=b].iter().sum::<f64>() / (b - a + 1) as f64
+    });
+    let (low, high) = ys
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+    let height = high - low;
+    // Taller than handwriting: a pause after a cursive "mmm" or "www" must not turn the word into a wave.
+    if !(40.0..=1.2 * width).contains(&height) {
+        return None;
+    }
+
+    // Turning points inside the stroke (its two ends do not count).
+    let threshold = 0.25 * height;
+    let mut turns = [0usize; MAX_TURNS];
+    let mut count = 0;
+    let (mut dir, mut hi, mut lo) = (0i8, 0, 0);
+    for i in 1..=STEPS {
+        if ys[i] > ys[hi] {
+            hi = i;
+        }
+        if ys[i] < ys[lo] {
+            lo = i;
+        }
+        let turn = if dir >= 0 && ys[i] < ys[hi] - threshold {
+            let turn = (dir == 1).then_some(hi);
+            (dir, lo) = (-1, i);
+            turn
+        } else if dir <= 0 && ys[i] > ys[lo] + threshold {
+            let turn = (dir == -1).then_some(lo);
+            (dir, hi) = (1, i);
+            turn
+        } else {
+            None
+        };
+        if let Some(turn) = turn {
+            *turns.get_mut(count)? = turn;
+            count += 1;
+        }
+    }
+    let turns = &turns[..count];
+    if turns.is_empty() {
+        return None;
+    }
+
+    // Each run between turning points (and the two ends) must bend like a wave; a zigzag has straight runs.
+    let mut bends = 0.0;
+    let mut runs = 0;
+    let ends = std::iter::once(0)
+        .chain(turns.iter().copied())
+        .chain(std::iter::once(STEPS));
+    for (a, b) in ends.clone().zip(ends.skip(1)) {
+        let rise = ys[b] - ys[a];
+        if b - a < 4 || rise.abs() < threshold {
+            continue;
+        }
+        let off_chord = (a..=b)
+            .map(|i| (ys[i] - ys[a] - rise * (i - a) as f64 / (b - a) as f64).abs())
+            .fold(0.0, f64::max);
+        bends += off_chord / rise.abs();
+        runs += 1;
+    }
+    if runs == 0 || bends / f64::from(runs) < 0.08 {
+        return None;
+    }
+
+    let t_of = |i: usize| i as f64 / STEPS as f64;
+    let wave = if let [_] = turns {
+        // One turning point: about a full period (crest to crest) or three quarters of one, never a lone arch.
+        let ts: [f64; STEPS + 1] = std::array::from_fn(|i| 2.0 * t_of(i) - 1.0);
+        let (cycles, fit) = (0..=55)
+            .map(|i| 0.5 + 0.02 * i as f64)
+            .filter_map(|cycles| fit_sine_at(&ts, &ys, PI * cycles).map(|fit| (cycles, fit)))
+            .min_by(|a, b| a.1.rms.total_cmp(&b.1.rms))?;
+        let amp = fit.amplitude();
+        if cycles < 0.7 || amp < 6.0 || fit.rms > 0.2 * amp {
+            return None;
+        }
+        fit.wave(x0, x1, y0)
+    } else {
+        // Turning points of a wave lie half a period apart: a straight line through their positions gives both.
+        let n = turns.len() as f64;
+        let mean_i = (n - 1.0) / 2.0;
+        let mean_t = turns.iter().map(|&i| t_of(i)).sum::<f64>() / n;
+        let (mut cov, mut var) = (0.0, 0.0);
+        for (k, &i) in turns.iter().enumerate() {
+            cov += (k as f64 - mean_i) * (t_of(i) - mean_t);
+            var += (k as f64 - mean_i).powi(2);
+        }
+        let half = cov / var;
+        if half.is_nan() || half <= 0.0 {
+            return None;
+        }
+        let first = mean_t - half * mean_i;
+        let regular = turns.windows(2).all(|w| {
+            let gap = (t_of(w[1]) - t_of(w[0])) / half;
+            (0.5..=1.6).contains(&gap)
+        }) && turns
+            .iter()
+            .enumerate()
+            .all(|(k, &i)| (t_of(i) - first - half * k as f64).abs() <= 0.35 * half);
+        let cycles = 0.5 / half;
+        if !regular || !(0.6..=8.0).contains(&cycles) {
+            return None;
+        }
+        // A hand drifts while it draws: the middle line runs through the midpoints between neighbouring turning
+        // points and may slope. Crests and troughs must alternate around it.
+        let (mut sum_t, mut sum_y, mut sum_tt, mut sum_ty) = (0.0, 0.0, 0.0, 0.0);
+        for w in turns.windows(2) {
+            let (t, y) = ((t_of(w[0]) + t_of(w[1])) / 2.0, (ys[w[0]] + ys[w[1]]) / 2.0);
+            (sum_t, sum_y, sum_tt, sum_ty) = (sum_t + t, sum_y + y, sum_tt + t * t, sum_ty + t * y);
+        }
+        let pairs = (turns.len() - 1) as f64;
+        let spread = sum_tt - sum_t * sum_t / pairs;
+        let slope = if turns.len() > 2 && spread > 1e-9 {
+            (sum_ty - sum_t * sum_y / pairs) / spread
+        } else {
+            0.0
+        };
+        let base = (sum_y - slope * sum_t) / pairs;
+        let middle = move |t: f64| base + slope * t;
+        let first_high = ys[turns[0]] > middle(t_of(turns[0]));
+        let sign = if first_high { 1.0 } else { -1.0 };
+        let swings = turns.iter().enumerate().map(|(k, &i)| {
+            let alternate = if k % 2 == 0 { sign } else { -sign };
+            alternate * (ys[i] - middle(t_of(i)))
+        });
+        let amp = swings.clone().sum::<f64>() / turns.len() as f64;
+        if amp < 6.0 || swings.clone().any(|swing| swing < 0.3 * amp) {
+            return None;
+        }
+        let through_turns = crate::wave::Wave {
+            start: x0,
+            end: x1,
+            middle: y0 + base,
+            slope: slope / dx,
+            amplitude: amp,
+            period: width / cycles,
+            phase: crate::wave::phase_for_extreme(sign, first * cycles),
+        };
+        // A least-squares wave near the same frequency often lies closer to evenly drawn ink; take the closer one.
+        let ts: [f64; STEPS + 1] = std::array::from_fn(|i| 2.0 * t_of(i) - 1.0);
+        let level: [f64; STEPS + 1] = std::array::from_fn(|i| ys[i] - middle(t_of(i)));
+        let rms = |wave: &crate::wave::Wave| {
+            (ys.iter()
+                .enumerate()
+                .map(|(i, y)| (y0 + y - wave.y(x0 + dx * t_of(i))).powi(2))
+                .sum::<f64>()
+                / (STEPS + 1) as f64)
+                .sqrt()
+        };
+        let nearby = (-10..=10)
+            .filter_map(|k| fit_sine_at(&ts, &level, PI * cycles * (1.0 + 0.025 * f64::from(k))))
+            .filter(|fit| fit.amplitude() >= 0.6 * amp)
+            .min_by(|a, b| a.rms.total_cmp(&b.rms))
+            .map(|fit| crate::wave::Wave {
+                slope: slope / dx,
+                ..fit.wave(x0, x1, y0 + base)
+            });
+        match nearby {
+            Some(fit) if rms(&fit) < rms(&through_turns) => fit,
+            _ => through_turns,
+        }
+    };
+
+    wave_shape(&wave)
+}
+
 /// Arrow in one stroke with a bent shaft: smooth curve up to the tip, then the head like on a straight arrow.
 pub(crate) fn recognize_curve_arrow(points: &[Point]) -> Option<RecognizedShape> {
     let samples = resample(points, SAMPLES)?;
@@ -779,6 +1091,232 @@ mod tests {
         let [x, y] = *vertices.last().unwrap();
         out.extend([x, y, 0.5]);
         out
+    }
+
+    #[test]
+    fn held_wave_follows_the_ink_phase_and_direction() {
+        use std::f64::consts::{FRAC_PI_2, TAU};
+
+        // Nonuniform pen samples with noise and an arbitrary phase. Screen y grows downwards.
+        let x0 = -320.0;
+        let y0 = 840.0;
+        let width = 251.0;
+        for phase in [0.0, FRAC_PI_2, -0.79] {
+            let clean_y = |t: f64| y0 + 26.0 * (1.34 * TAU * t + phase).sin();
+            let points: Vec<_> = (0..=85)
+                .map(|i| {
+                    let t = (i as f64 / 85.0).powf(1.4);
+                    [x0 + width * t, clean_y(t) + (i as f64 * 1.73).sin(), 0.5]
+                })
+                .collect();
+            for reverse in [false, true] {
+                let mut points = points.clone();
+                if reverse {
+                    points.reverse();
+                }
+                let found = recognize_wave(&points).expect("a full wave");
+                assert_eq!(found.kind, "CURVE");
+                assert!(crate::wave::Wave::from_curve(&found.points).is_some());
+                let samples = found.points.as_chunks::<2>().0;
+                assert_eq!(samples[0][0], points[0][0]);
+                assert_eq!(samples.last().unwrap()[0], points.last().unwrap()[0]);
+                assert!(samples.windows(2).all(|pair| {
+                    let dx = pair[1][0] - pair[0][0];
+                    if reverse {
+                        dx < 0.0
+                    } else {
+                        dx > 0.0
+                    }
+                }));
+                for [x, y] in samples {
+                    assert!((y - clean_y((x - x0) / width)).abs() < 1.25);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn held_wave_keeps_small_marks_arches_and_zigzags_as_ink() {
+        use std::f64::consts::{PI, TAU};
+
+        let make = |width, y: &dyn Fn(f64) -> f64| -> Vec<[f64; 3]> {
+            (0..=100)
+                .map(|i| {
+                    let t = i as f64 / 100.0;
+                    [width * t, y(t), 0.5]
+                })
+                .collect()
+        };
+        let cases = [
+            ("short wave", make(55.0, &|t| 12.0 * (1.5 * TAU * t).sin())),
+            ("one arch", make(201.0, &|t| 32.0 * (PI * t).sin())),
+            (
+                "part of a wave",
+                make(200.0, &|t| 25.0 * (0.78 * TAU * t).sin()),
+            ),
+            ("shallow wobble", make(201.0, &|t| 3.0 * (TAU * t).sin())),
+            (
+                "zigzag",
+                make(201.0, &|t| {
+                    30.0 * (4.0 * ((2.0 * t).fract() - 0.5).abs() - 1.0)
+                }),
+            ),
+        ];
+        for (name, points) in cases {
+            assert!(recognize_wave(&points).is_none(), "{name}");
+        }
+    }
+
+    /// A wave as a hand draws it: uneven half periods and heights, a flat crest, pointed troughs, a drifting middle
+    /// line, pen jitter and a short hook back at the end. `turns` are the x positions of the turning points.
+    fn hand_wave(turns: &[f64], heights: &[f64], drift: f64, width: f64) -> Vec<[f64; 3]> {
+        let mut knots = vec![(0.0, 0.0)];
+        knots.extend(
+            turns
+                .iter()
+                .zip(heights)
+                .enumerate()
+                .map(|(k, (&t, &h))| (t, if k % 2 == 0 { -h } else { h })),
+        );
+        let last = knots.last().unwrap().1;
+        knots.push((1.0, -0.5 * last));
+        let mut points: Vec<[f64; 3]> = (0..=240)
+            .map(|i| {
+                let t = i as f64 / 240.0;
+                let k = knots
+                    .windows(2)
+                    .position(|w| t <= w[1].0)
+                    .unwrap_or(knots.len() - 2);
+                let ((ta, ya), (tb, yb)) = (knots[k], knots[k + 1]);
+                // Cosine easing between turning points, flattened at crests and sharpened in troughs.
+                let u = (t - ta) / (tb - ta);
+                let eased = (1.0 - (std::f64::consts::PI * u).cos()) / 2.0;
+                let shaped = if yb < ya {
+                    eased.powf(1.3)
+                } else {
+                    eased.powf(0.8)
+                };
+                let y = ya + (yb - ya) * shaped + drift * t + 1.5 * (i as f64 * 1.9).sin();
+                [100.0 + width * t, 500.0 + y, 0.5]
+            })
+            .collect();
+        let &[x, y, _] = points.last().unwrap();
+        points.extend((1..=4).map(|i| [x - 1.5 * i as f64, y - 3.0 * i as f64, 0.5]));
+        points
+    }
+
+    #[test]
+    fn hand_drawn_uneven_waves_become_smooth_waves() {
+        let cases = [
+            (
+                "one period",
+                hand_wave(&[0.27, 0.74], &[60.0, 52.0], 0.0, 340.0),
+            ),
+            (
+                "three quarters, crest first",
+                hand_wave(&[0.03, 0.62], &[55.0, 55.0], 0.0, 230.0),
+            ),
+            (
+                "three uneven periods",
+                hand_wave(
+                    &[0.1, 0.3, 0.47, 0.66, 0.8, 0.95],
+                    &[30.0, 45.0, 25.0, 40.0, 34.0, 28.0],
+                    0.0,
+                    520.0,
+                ),
+            ),
+            (
+                "drifting middle line",
+                hand_wave(
+                    &[0.15, 0.33, 0.52, 0.7, 0.88],
+                    &[35.0, 30.0, 38.0, 28.0, 33.0],
+                    70.0,
+                    480.0,
+                ),
+            ),
+        ];
+        for (name, points) in cases {
+            for reverse in [false, true] {
+                let mut points = points.clone();
+                if reverse {
+                    points.reverse();
+                }
+                let found = recognize_hand_wave(&points).unwrap_or_else(|| panic!("{name}"));
+                assert_eq!(found.kind, "CURVE", "{name}");
+                // Ready to be edited as a wave later (lengthen, type amplitude and period).
+                assert!(
+                    crate::wave::Wave::from_curve(&found.points).is_some(),
+                    "{name}"
+                );
+                let curve = found.points.as_chunks::<2>().0;
+                assert_eq!(curve[0][0], points[0][0], "{name}");
+                assert_eq!(
+                    curve.last().unwrap()[0],
+                    points.last().unwrap()[0],
+                    "{name}"
+                );
+                // The clean wave stays near the ink on average: compare at the ink's own x positions.
+                let (x0, x1) = (curve[0][0], curve.last().unwrap()[0]);
+                let ink = &points[..points.len() - 4];
+                let (low, high) = ink
+                    .iter()
+                    .fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+                let off = ink.iter().map(|&[x, y, _]| {
+                    let at = ((x - x0) / (x1 - x0) * (curve.len() - 1) as f64).round() as usize;
+                    (curve[at.min(curve.len() - 1)][1] - y).abs()
+                });
+                let mean = off.sum::<f64>() / ink.len() as f64;
+                assert!(
+                    mean < 0.2 * (high - low),
+                    "{name}: {mean} of {}",
+                    high - low
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hand_wave_keeps_zigzags_arches_and_handwriting_as_ink() {
+        use std::f64::consts::PI;
+        let make = |width: f64, y: &dyn Fn(f64) -> f64| -> Vec<[f64; 3]> {
+            (0..=120)
+                .map(|i| {
+                    let t = i as f64 / 120.0;
+                    [width * t, y(t), 0.5]
+                })
+                .collect()
+        };
+        let cases = [
+            (
+                "zigzag",
+                make(300.0, &|t| {
+                    40.0 * (4.0 * ((3.0 * t).fract() - 0.5).abs() - 1.0)
+                }),
+            ),
+            ("lone arch", make(240.0, &|t| 60.0 * (PI * t).sin())),
+            ("V", make(200.0, &|t| 90.0 * (2.0 * t - 1.0).abs())),
+            (
+                "cursive mmm",
+                make(150.0, &|t| 12.0 * (3.0 * 2.0 * PI * t).cos()),
+            ),
+            ("too narrow", make(55.0, &|t| 25.0 * (2.0 * PI * t).sin())),
+            (
+                "loop",
+                (0..=120)
+                    .map(|i| {
+                        let a = 2.0 * PI * i as f64 / 100.0;
+                        [
+                            200.0 * i as f64 / 120.0 + 60.0 * a.cos(),
+                            60.0 * a.sin(),
+                            0.5,
+                        ]
+                    })
+                    .collect(),
+            ),
+        ];
+        for (name, points) in cases {
+            assert!(recognize_hand_wave(&points).is_none(), "{name}");
+        }
     }
 
     /// Slightly shaky arc around (200, 200).

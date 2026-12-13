@@ -69,6 +69,9 @@ struct Info {
     view: Option<editor::CanvasOptions>,
     /// Connected cloud provider (OneDrive, Nextcloud), `None` without one.
     cloud: Option<&'static str>,
+    /// Git: `Some(None)` on the desktop without a repository, `Some(Some(root))` with one; `None` where Git is not
+    /// offered (Android, browser).
+    git: Option<Option<String>>,
 }
 #[derive(Default)]
 struct PageResult {
@@ -88,6 +91,9 @@ struct PageResult {
     export_looks: Option<(String, String)>,
     /// "Cloud-Abgleich": open the cloud window (sign-in, sync, conflicts).
     open_cloud: bool,
+    /// Git: sync now, or open the clone dialog.
+    git_sync: bool,
+    git_clone: bool,
     /// All settings: choose a file to take over, or save them (file name, content).
     import_settings: bool,
     export_settings: Option<(String, String)>,
@@ -115,8 +121,23 @@ impl App {
         }
     }
 
+    /// A dialog opened from the settings page lies over it (cloud, subjects, Git clone); Escape closes that first.
+    fn dialog_over_settings(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.onedrive.open || self.locations_ui.open {
+            return true;
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if self.git_clone.is_some() {
+            return true;
+        }
+        false
+    }
+
     pub(super) fn settings(&mut self, ctx: &egui::Context, th: &Theme) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if !self.dialog_over_settings()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.settings_open = false;
             self.learn_pen = false;
             search::clear(ctx);
@@ -147,6 +168,10 @@ impl App {
             browser: cfg!(target_arch = "wasm32"),
             view: self.editor.as_ref().map(Editor::canvas_options),
             cloud: self.lib.cloud_provider(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git: Some(self.git_root().map(|root| root.display().to_string())),
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            git: None,
         };
         let mut state = PageState {
             section: self.settings_section,
@@ -158,6 +183,7 @@ impl App {
         let full_rect = ctx.content_rect();
         egui::Window::new(crate::i18n::t("Einstellungen"))
             .id(egui::Id::unique("settings_page"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .resizable(false)
             .movable(false)
@@ -168,20 +194,7 @@ impl App {
                 // drag area and window buttons sit flush at the window edges (mouse, touch, and stylus).
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let full = full_rect.size();
-                if custom_frame {
-                    crate::title_bar::begin_frame();
-                    let (bar, _) = ui.allocate_exact_size(
-                        vec2(full.x, crate::notebook_tabs::HEAD_HEIGHT),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().rect_filled(bar, 0.0, th.head);
-                    crate::title_bar::drag_area(ui, bar);
-                    let cap_left = crate::title_bar::caption_buttons(ui, bar, th);
-                    let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
-                    crate::title_bar::add_caption_rect(drag);
-                    ui.painter()
-                        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
-                }
+                let back = custom_frame && settings_title_bar(ui, full.x, th, &mut self.icons);
                 let pad_y = if custom_frame { 14 } else { 18 };
                 let body_h = if custom_frame {
                     (full.y - crate::notebook_tabs::HEAD_HEIGHT - 2.0 * pad_y as f32).max(0.0)
@@ -199,8 +212,9 @@ impl App {
                             &info,
                             th,
                             &mut self.icons,
-                            custom_frame.then_some(full_rect),
+                            !custom_frame,
                         );
+                        actions.close |= back;
                     });
             });
         self.settings_section = state.section;
@@ -228,10 +242,20 @@ impl App {
         if let Some((name, text)) = actions.export_looks {
             self.export_looks(ctx, name, text);
         }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            if actions.git_sync {
+                self.git_due = true;
+                self.toast("Git-Abgleich läuft …");
+            }
+            if actions.git_clone {
+                // Over the settings page, which stays open behind it (user feedback 2026-12-13).
+                self.open_git_clone();
+            }
+        }
         if actions.open_cloud {
-            // The cloud window lies under the settings page: close it, the window opens over the library or notebook.
-            self.settings_open = false;
-            search::clear(ctx);
+            // The cloud dialog opens over the settings page, which stays open behind it: closing the page jumped back
+            // into the notebook (user feedback 2026-12-13).
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.onedrive.open = true;
@@ -261,8 +285,6 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if actions.open_locations {
-            self.settings_open = false;
-            self.learn_pen = false;
             self.locations_ui.open = true;
         }
         if let Some(editor) = &mut self.editor {
@@ -296,6 +318,44 @@ impl App {
     }
 }
 
+fn settings_title_bar(ui: &mut egui::Ui, width: f32, th: &Theme, icons: &mut Icons) -> bool {
+    crate::title_bar::begin_frame();
+    let (bar, _) = ui.allocate_exact_size(
+        vec2(width, crate::notebook_tabs::HEAD_HEIGHT),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(bar, 0.0, th.head);
+    ui.painter()
+        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
+    let caption_left = crate::title_bar::caption_buttons(ui, bar, th);
+    let title_area = Rect::from_min_max(
+        pos2(bar.left() + 8.0, bar.top()),
+        pos2(caption_left, bar.bottom()),
+    );
+    let mut title = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(title_area)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    title.spacing_mut().item_spacing.x = 4.0;
+    let back = crate::widgets::icon_button(&mut title, th, icons, "r_chevl", false, "Zurück (Esc)");
+    let label = title.add(
+        egui::Label::new(
+            egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(16.0, W::Semi)),
+        )
+        .truncate(),
+    );
+    let drag = Rect::from_min_max(
+        pos2(label.rect.right() + 8.0, bar.top()),
+        pos2(caption_left, bar.bottom()),
+    );
+    if drag.width() > 0.0 {
+        crate::title_bar::drag_area(ui, drag);
+        crate::title_bar::add_caption_rect(drag);
+    }
+    back.clicked()
+}
+
 fn render_page(
     ui: &mut egui::Ui,
     settings: &mut Settings,
@@ -303,7 +363,7 @@ fn render_page(
     info: &Info,
     th: &Theme,
     icons: &mut Icons,
-    custom_frame: Option<Rect>,
+    show_page_header: bool,
 ) -> PageResult {
     let mut result = PageResult::default();
     let mut search = search::take(ui.ctx());
@@ -311,34 +371,22 @@ fn render_page(
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = vec2(10., 10.);
         ui.spacing_mut().interact_size.y = 32.;
-        // Header: back, title, and (with Kritzel's own window frame) drag strip + window buttons.
-        let mut back_rect = Rect::NOTHING;
-        let header = ui.horizontal(|ui| {
-            let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
-            back_rect = rect;
-            if back.hovered() {
-                ui.painter().rect_filled(rect, 10., th.hover());
-            }
-            icons.paint(ui.painter(), rect.center(), 22., "r_chevl", th.ink);
-            if back.on_hover_text(crate::i18n::t("Zurück (Esc)")).clicked() {
-                result.close = true;
-            }
-            ui.label(egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)));
-        });
-        if let Some(full) = custom_frame {
-            // Also make the empty space to the right of the "Einstellungen" title draggable for convenience.
-            let drag_right = Rect::from_min_max(
-                pos2(back_rect.right() + 4.0, header.response.rect.top()),
-                pos2(full.right() - 24.0, header.response.rect.bottom()),
-            );
-            if drag_right.width() > 0.0 && drag_right.height() > 0.0 {
-                ui.push_id("settings_header_drag", |ui| {
-                    crate::title_bar::drag_area(ui, drag_right);
-                });
-                crate::title_bar::add_caption_rect(drag_right);
-            }
+        if show_page_header {
+            ui.horizontal(|ui| {
+                let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
+                if back.hovered() {
+                    ui.painter().rect_filled(rect, 10., th.hover());
+                }
+                icons.paint(ui.painter(), rect.center(), 22., "r_chevl", th.ink);
+                if back.on_hover_text(crate::i18n::t("Zurück (Esc)")).clicked() {
+                    result.close = true;
+                }
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)),
+                );
+            });
+            ui.add_space(6.);
         }
-        ui.add_space(6.);
         // Wide: the search sits at the top of the category column, which stays while searching (nothing jumps);
         // narrow: under the title, above the category chips (user wish 2026-12-12: the field hung on its own).
         let wide = ui.available_width() >= 860.;
@@ -2247,7 +2295,7 @@ fn render_section(
                 c.switch(
                     &mut s.shape_recognition,
                     "Form beim Halten",
-                    Some("Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen."),
+                    Some("Linien, Pfeile, Kreise, Winkel und ganze Sinus- oder Kosinuswellen werden glatt, wenn der Stift am Strichende kurz stillhält. Die Form lässt sich danach ziehen und drehen."),
                 );
                 c.preview_beside(
                     Anim::DrawHold(s.shape_recognition),
@@ -2445,6 +2493,11 @@ fn render_section(
                     _ => 1,
                 };
                 c.preview(Anim::Lasso(lasso));
+                c.row(
+                    "Handschrift ausrichten",
+                    Some("Wähle mit dem Lasso nur Handschrift aus und tippe in der Auswahlleiste auf „Handschrift ausrichten“."),
+                    |_| {},
+                );
             });
             card(ui, "Neue Textfelder", th, result, |c| {
                 text_defaults_card(c, s, th);
@@ -2661,6 +2714,7 @@ fn render_section(
                     );
                 });
                 let mut open_cloud = false;
+                let (mut git_sync, mut git_clone) = (false, false);
                 card(ui, "Sicherung und Cloud", th, result, |c| {
                     // Set up here and in the library (user wish 2026-12-12: only the cloud symbol of the library led
                     // there, nobody looks for it in the library).
@@ -2687,6 +2741,39 @@ fn render_section(
                             .clicked();
                         },
                     );
+                    if let Some(git) = &info.git {
+                        // Git needs no command line (user question 2026-12-13): a repository around the notebook
+                        // folder is found by itself, and "Einrichten …" creates one or clones one.
+                        let detail = match git {
+                            Some(root) => crate::i18n::trs(format!(
+                                "Erkannt: Die Hefte liegen im Git-Repository {root}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt."
+                            )),
+                            None => crate::i18n::t("Kein Repository gefunden. Liegt der Ordner der Hefte in einem Git-Repository, erkennt Kritzel es von selbst. Sonst hier einrichten oder ein vorhandenes klonen.").to_string(),
+                        };
+                        c.row("Git-Repository", Some(&detail), |ui| {
+                            let kind = crate::widgets::Kind::Secondary;
+                            if git.is_some() {
+                                git_sync = crate::widgets::button(
+                                    ui,
+                                    th,
+                                    icons,
+                                    kind,
+                                    Some("r_sync"),
+                                    "Jetzt abgleichen",
+                                    true,
+                                )
+                                .clicked();
+                            }
+                            let label = if git.is_some() {
+                                "Klonen …"
+                            } else {
+                                "Einrichten …"
+                            };
+                            git_clone =
+                                crate::widgets::button(ui, th, icons, kind, None, label, true)
+                                    .clicked();
+                        });
+                    }
                     c.row(
                         "Fertige PDFs in der Cloud",
                         Some("Mit Ordnern: wie in Android Alt Kritzel/<Fach>/<Titel>.pdf. Flach: alle direkt in „Kritzel“. Nur Hefte ohne PDF-Hintergrund oder Endlosfläche; die übrigen behalten ihre PDF aus Android Alt."),
@@ -2706,8 +2793,27 @@ fn render_section(
                     c.switch(
                         &mut s.backup_to_cloud,
                         "Sicherung wöchentlich in die Cloud legen",
-                        Some("Ein ZIP aller Hefte im Ordner Kritzel/_backup (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB."),
+                        Some("Ein ZIP aller Hefte im Ordner unten (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB."),
                     );
+                    if s.backup_to_cloud {
+                        let folder = kritzel_core::sync_all::backup_dir(&s.cloud_backup_folder);
+                        c.row(
+                            "Ordner für die Sicherung",
+                            Some(match &folder {
+                                Ok(_) => "Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup. Andere Dateien in diesem Ordner fasst Kritzel nicht an.",
+                                Err(error) => error,
+                            }),
+                            |ui| {
+                                crate::widgets::text_field(
+                                    ui,
+                                    th,
+                                    &mut s.cloud_backup_folder,
+                                    kritzel_core::sync_all::BACKUP_DIR,
+                                    200.0,
+                                );
+                            },
+                        );
+                    }
                     c.switch(
                         &mut s.one_drive_pdf_always,
                         "PDFs bei jedem Hochladen aktualisieren",
@@ -2717,6 +2823,8 @@ fn render_section(
                 result.pick_root = pick;
                 result.open_locations = locations;
                 result.open_cloud = open_cloud;
+                result.git_sync = git_sync;
+                result.git_clone = git_clone;
             }
             let (mut import, mut export) = (false, false);
             card(ui, "Einstellungen übertragen", th, result, |c| {
@@ -3799,6 +3907,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: None,
         };
         let mut icons = crate::icons::Icons::default();
         let mut output = None;
@@ -3810,7 +3919,7 @@ mod tests {
             output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
                 egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
                     ui.set_min_size(egui::vec2(w, h));
-                    render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                    render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, true);
                 });
             }));
         }
@@ -3846,6 +3955,7 @@ mod tests {
                 browser: false,
                 view: None,
                 cloud: None,
+                git: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -3856,7 +3966,7 @@ mod tests {
                 }
                 output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
                     egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
-                        render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                        render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, true);
                     });
                 }));
             }
@@ -3930,6 +4040,7 @@ mod tests {
                     browser: false,
                     view: None,
                     cloud: None,
+                    git: Some(Some("/home/k/Notizen".into())),
                 };
                 let mut icons = crate::icons::Icons::default();
                 let mut output = None;
@@ -3949,7 +4060,7 @@ mod tests {
                                     &info,
                                     &th,
                                     &mut icons,
-                                    None,
+                                    true,
                                 );
                             });
                     }));
@@ -4004,6 +4115,7 @@ mod tests {
                 browser: false,
                 view: None,
                 cloud: None,
+                git: None,
             };
             let mut icons = crate::icons::Icons::default();
             let height = 4064.;
@@ -4024,7 +4136,7 @@ mod tests {
                                 &info,
                                 &th,
                                 &mut icons,
-                                None,
+                                true,
                             );
                         });
                 }));
@@ -4084,6 +4196,7 @@ mod tests {
                 browser: false,
                 view: None,
                 cloud: None,
+                git: None,
             };
             let mut icons = crate::icons::Icons::default();
             let mut output = None;
@@ -4124,7 +4237,7 @@ mod tests {
                                 &info,
                                 &th,
                                 &mut icons,
-                                None,
+                                true,
                             );
                         });
                 }));
@@ -4197,6 +4310,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: None,
         };
         let mut icons = crate::icons::Icons::default();
         for events in steps {
@@ -4207,7 +4321,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    render_page(ui, settings, state, &info, &th, &mut icons, None);
+                    render_page(ui, settings, state, &info, &th, &mut icons, true);
                 },
             );
             output.textures_delta.clear();
@@ -4424,6 +4538,7 @@ mod tests {
                     browser: false,
                     view: None,
                     cloud: None,
+                    git: None,
                 };
                 let mut result = PageResult::default();
                 let mut output = ctx.run_ui(
@@ -4441,7 +4556,7 @@ mod tests {
                                 &info,
                                 &Theme::LIGHT,
                                 &mut crate::icons::Icons::default(),
-                                None,
+                                true,
                             );
                         });
                     },
@@ -4466,27 +4581,61 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn settings_back_button_moves_into_the_custom_window_caption() {
+        use egui::{Event, Modifiers, PointerButton};
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        for (system_frame, back) in [(false, pos2(25.0, 20.0)), (true, pos2(45.0, 38.0))] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut app = App::build(
+                crate::Config::default(),
+                crate::pen::PenInput::empty(),
+                None,
+            );
+            app.cfg.settings.system_frame = system_frame;
+            app.settings_open = true;
+            for events in [
+                vec![],
+                vec![],
+                vec![
+                    Event::PointerMoved(back),
+                    Event::PointerButton {
+                        pos: back,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                vec![Event::PointerButton {
+                    pos: back,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            ] {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.settings(ui.ctx(), &Theme::LIGHT),
+                );
+                out.textures_delta.clear();
+            }
+            assert!(
+                !app.settings_open,
+                "back button with system frame: {system_frame}"
+            );
+        }
+    }
+
+    #[test]
     fn dragging_settings_header_moves_window_with_custom_frame() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
-        let mut settings = Settings::default();
-        let mut state = PageState {
-            section: 0,
-            learn: false,
-            palette: PaletteUi::default(),
-        };
-        let info = Info {
-            root: String::new(),
-            crash_log: None,
-            backend: String::new(),
-            last_signal: String::new(),
-            press_gap: None,
-            browser: false,
-            error: None,
-            view: None,
-            cloud: None,
-        };
         let mut icons = crate::icons::Icons::default();
         let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {
             let mut out = ctx.run_ui(
@@ -4505,29 +4654,7 @@ mod tests {
                         .frame(egui::Frame::NONE.fill(Theme::LIGHT.bg))
                         .show(ui.ctx(), |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            crate::title_bar::begin_frame();
-                            let (bar, _) = ui.allocate_exact_size(
-                                vec2(screen.width(), crate::notebook_tabs::HEAD_HEIGHT),
-                                egui::Sense::hover(),
-                            );
-                            crate::title_bar::drag_area(ui, bar);
-                            let cap_left =
-                                crate::title_bar::caption_buttons(ui, bar, &Theme::LIGHT);
-                            let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
-                            crate::title_bar::add_caption_rect(drag);
-                            egui::Frame::NONE
-                                .inner_margin(egui::Margin::symmetric(24, 14))
-                                .show(ui, |ui| {
-                                    let _ = render_page(
-                                        ui,
-                                        &mut settings,
-                                        &mut state,
-                                        &info,
-                                        &Theme::LIGHT,
-                                        &mut icons,
-                                        Some(screen),
-                                    );
-                                });
+                            settings_title_bar(ui, screen.width(), &Theme::LIGHT, &mut icons);
                         });
                 },
             );

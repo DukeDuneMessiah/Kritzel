@@ -49,6 +49,10 @@ mod native_present_linux;
 mod native_wet;
 mod widgets;
 // Nextcloud sync (WebDAV): not in the browser, where CORS blocks the calls (`docs/NEXTCLOUD.md`).
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod git_ablage;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod git_ui;
 mod new_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod nextcloud_ablage;
@@ -64,6 +68,8 @@ mod onedrive_host;
 mod onedrive_ui;
 mod onenote_import;
 mod reading_views;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod versions_ui;
 // In the browser `std::fs` returns nothing: the list of custom templates stays empty there.
 mod page_templates_host;
 mod paper_picker;
@@ -363,6 +369,24 @@ struct App {
     /// frame.
     #[cfg(not(target_arch = "wasm32"))]
     ablage: nextcloud_ablage::AblageSync,
+    /// Sync of a notebook folder that lies in a Git repository (desktop only).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git: git_ablage::GitSync,
+    /// A Git sync is wanted as soon as no notebook or note is open.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_due: bool,
+    /// Dialog "Git-Repository klonen".
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_clone: Option<git_ui::GitClone>,
+    /// Dialog "Frühere Fassungen".
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_history: Option<git_ui::GitHistory>,
+    /// Change view: versions from Git or a conflict copy on the pages (`versions_ui.rs`).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    versions: Option<versions_ui::VersionView>,
+    /// Notebook folder and the Git repository it lies in (looked up once per folder).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    git_root_for: Option<(PathBuf, Option<PathBuf>)>,
     #[cfg(not(target_arch = "wasm32"))]
     ablage_due: bool,
     /// The trash has already been checked for expired notebooks (30 days) in this session.
@@ -512,8 +536,10 @@ struct App {
     opening: Option<Opening>,
     /// Left notebooks still saving in the background.
     retiring: Vec<Editor>,
-    /// A PDF alongside stays open while switching between tabs, including a standalone note.
-    alongside_pdf: Option<editor::AlongsidePdf>,
+    /// Open PDFs of inactive notebooks; the key is the owning notebook's path.
+    alongside_pdfs: std::collections::HashMap<PathBuf, editor::AlongsidePdf>,
+    /// Only panes with pending saves need to be polled while another notebook is open.
+    alongside_saving: std::collections::HashSet<PathBuf>,
     new_notebook_dialog: Option<library_notebooks::NewNotebookDialog>,
     #[cfg(not(target_arch = "wasm32"))]
     locations_ui: locations_ui::LocationsUi,
@@ -682,7 +708,8 @@ impl App {
             onenote_import: None,
             opening: None,
             retiring: Vec::new(),
-            alongside_pdf: None,
+            alongside_pdfs: Default::default(),
+            alongside_saving: Default::default(),
             new_notebook_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             locations_ui: Default::default(),
@@ -693,6 +720,18 @@ impl App {
             onedrive: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             ablage: Default::default(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git: Default::default(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_due: false,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_clone: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_history: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            versions: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            git_root_for: None,
             #[cfg(not(target_arch = "wasm32"))]
             ablage_due: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -901,6 +940,52 @@ impl App {
         }
     }
 
+    /// Git storage location: sync once no notebook or note is open (never touches an open file), then show the result.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn git_sync_step(&mut self, ctx: &egui::Context) {
+        if self.git_due && self.editor.is_none() && self.note.is_none() && !self.git.running() {
+            self.git_due = false;
+            if let Some(dir) = self.lib.data_dir()
+                && git_ablage::repo_root(dir).is_some()
+            {
+                self.git.start(ctx, dir.to_path_buf());
+            }
+        }
+        let Some((dir, result)) = self.git.poll() else {
+            return;
+        };
+        let name = dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        match result {
+            Ok(report) => {
+                if self.lib.data_dir() == Some(dir.as_path()) {
+                    self.lib
+                        .set_git_states(git_ablage::absolute_states(&dir, &report));
+                    if report.changed_local() {
+                        self.lib.scan();
+                    }
+                }
+                let incoming = git_ablage::absolute_incoming(&dir, &report);
+                let new_from_others = !incoming.is_empty();
+                if let Some(before) = &report.before {
+                    self.lib.add_git_incoming(incoming, before, now_ms());
+                }
+                if let Some(text) = report.summary(&name) {
+                    self.toast(if new_from_others {
+                        format!(
+                            "{text} · {}",
+                            crate::i18n::t("Neues von anderen ist grün markiert")
+                        )
+                    } else {
+                        text
+                    });
+                }
+            }
+            Err(error) => self.toast(format!("Git „{name}“: {error}")),
+        }
+    }
+
     /// Take over the result of a storage location sync: show changed files, notice on changes or errors.
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_ablage_sync(&mut self) {
@@ -938,9 +1023,10 @@ impl App {
         if let Some(ed) = &mut self.editor {
             ed.save()?;
         }
-        if let Some(pdf) = &mut self.alongside_pdf {
+        for pdf in self.alongside_pdfs.values_mut() {
             pdf.save()?;
         }
+        self.alongside_saving.clear();
         self.save_notes_now()
     }
 
@@ -968,7 +1054,7 @@ impl App {
             ed.look_at_notes_again();
             self.retire_current();
             self.pen_router.cancel();
-            ed.attach_alongside_pdf(&mut self.alongside_pdf);
+            self.restore_alongside_pdf(&mut ed);
             self.editor = Some(ed);
             // Its tab may have been closed meanwhile (closed with ×, or left unused): it gets one again.
             if !self.cfg.settings.one_note_layout {
@@ -1013,12 +1099,31 @@ impl App {
             if let Err(error) = current.save_in_background() {
                 self.toast(error);
             }
-            if self.alongside_pdf.is_none() {
-                self.alongside_pdf = current.take_alongside_pdf();
-            }
+            self.park_alongside_pdf(&mut current);
             self.retiring.push(current);
         }
         self.retire_note();
+    }
+
+    fn park_alongside_pdf(&mut self, editor: &mut Editor) {
+        let Some(path) = editor.path.clone() else {
+            return;
+        };
+        if let Some(pdf) = editor.take_alongside_pdf() {
+            if pdf.needs_save() {
+                self.alongside_saving.insert(path.clone());
+            }
+            self.alongside_pdfs.insert(path, pdf);
+        }
+    }
+
+    fn restore_alongside_pdf(&mut self, editor: &mut Editor) {
+        if let Some(path) = editor.path.as_deref()
+            && let Some(pdf) = self.alongside_pdfs.remove(path)
+        {
+            self.alongside_saving.remove(path);
+            editor.attach_alongside_pdf(pdf);
+        }
     }
 
     /// For tests: open and wait until the notebook has been read and taken over.
@@ -1125,7 +1230,7 @@ impl App {
                 // notebook, see
                 // `Library::mark_opened`).
                 self.lib.mark_opened(&ed.file.meta.id);
-                ed.attach_alongside_pdf(&mut self.alongside_pdf);
+                self.restore_alongside_pdf(&mut ed);
                 self.editor = Some(ed);
             }
             Ok(_) => self.toast("Das Heft hat keine Seiten."),
@@ -1136,11 +1241,16 @@ impl App {
     /// Finish saving left notebooks (in the background); release them afterwards.
     fn poll_retiring(&mut self, ctx: &egui::Context) {
         let mut errors = Vec::new();
-        if let Some(pdf) = &mut self.alongside_pdf
-            && let Some(error) = pdf.poll_save(ctx)
-        {
-            errors.push(error);
-        }
+        self.alongside_saving.retain(|path| {
+            let Some(pdf) = self.alongside_pdfs.get_mut(path) else {
+                return false;
+            };
+            if let Some(error) = pdf.poll_save(ctx) {
+                errors.push(error);
+                return false;
+            }
+            pdf.needs_save()
+        });
         self.retiring.retain_mut(|ed| {
             if let Some(error) = ed.poll_background_save() {
                 errors.push(error);
@@ -1274,13 +1384,6 @@ impl App {
             self.quick_leave = Some(ed.file.meta.id.clone());
             return;
         }
-        if let Some(pdf) = &mut self.alongside_pdf {
-            if let Err(error) = pdf.save() {
-                self.toast(error);
-                return;
-            }
-            self.alongside_pdf = None;
-        }
         self.pen_router.cancel();
         if let Some(folder) = self.note_folder() {
             if self.cfg.settings.one_note_layout {
@@ -1297,6 +1400,7 @@ impl App {
                 self.editor = Some(ed);
                 return;
             }
+            self.park_alongside_pdf(&mut ed);
             self.reading_views.remember(&ed, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
@@ -1327,6 +1431,7 @@ impl App {
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &editor);
             }
+            self.park_alongside_pdf(&mut editor);
         }
     }
 
@@ -1836,9 +1941,15 @@ impl eframe::App for App {
                 None => self.editor.as_ref().and_then(|ed| ed.path.as_deref()),
             });
             if std::mem::take(&mut self.ablage_due) {
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.git_due = true;
+                }
                 self.start_ablage_sync(&ctx);
             }
             self.poll_ablage_sync();
+            #[cfg(not(target_os = "android"))]
+            self.git_sync_step(&ctx);
             let sync_status = self.onedrive.status().or(self.ablage.status());
             self.lib.set_sync_status(sync_status);
             // Notebook opened while sync is running: say briefly that it is paused (otherwise one wonders).
@@ -1898,7 +2009,9 @@ impl eframe::App for App {
                             });
                     });
             }
-            let updates = self.onedrive.ui(&ctx, &th, &mut client, data, pdf);
+            let updates = self
+                .onedrive
+                .ui(&ctx, &th, &mut self.icons, &mut client, data, pdf);
             for path in &updates.files {
                 self.lib.add_file(path);
             }
@@ -2117,6 +2230,10 @@ impl eframe::App for App {
             ui.disable();
         }
         let navigation_was_modal = self.navigation.modal_open();
+        let history_in_head = self.uses_notebook_navigation();
+        if let Some(ed) = &mut self.editor {
+            ed.history_in_head = history_in_head;
+        }
         let mut navigation_body;
         let ui = if self.uses_notebook_navigation() && self.navigation.is_expanded() {
             navigation_body = self.notebook_navigation_ui(ui, &th);
@@ -2131,7 +2248,25 @@ impl eframe::App for App {
         let navigation_modal = navigation_was_modal || self.navigation.modal_open();
         let exporting = self.exporting();
         let mut full_view_request = None;
-        if let Some(ed) = self.editor.as_mut() {
+        // "Verlauf" in the notebook: only for notebooks in the Git repository of the storage location.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let git_tracked = match (
+            self.git_root(),
+            self.editor.as_ref().and_then(|ed| ed.path.as_ref()),
+        ) {
+            (Some(root), Some(path)) => path.starts_with(&root),
+            _ => false,
+        };
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let git_tracked = false;
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let versions_open = self.versions.is_some();
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let versions_open = false;
+        if versions_open {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            self.versions_ui(ui, &th, &pen);
+        } else if let Some(ed) = self.editor.as_mut() {
             ed.smoothing = self.cfg.settings.smoothing_level();
             ed.stylus_only = self.cfg.settings.stylus_only;
             ed.finger_undo = self.cfg.settings.finger_undo;
@@ -2210,6 +2345,11 @@ impl eframe::App for App {
             ed.hold_animation = self.cfg.settings.hold_animation;
             ed.show_icon_labels = self.cfg.settings.show_icon_labels;
             ed.ribbon_draw_tools = self.cfg.settings.ribbon_draw_tools;
+            ed.git_tracked = git_tracked;
+            ed.git_incoming = ed
+                .path
+                .as_deref()
+                .is_some_and(|p| self.lib.has_git_incoming(p));
             kritzel_core::ink_style::set_level(kritzel_core::ink_style::StyleLevel::from_setting(
                 &self.cfg.settings.ink_style,
             ));
@@ -2219,7 +2359,7 @@ impl eframe::App for App {
             ed.tap_action.clone_from(&self.cfg.settings.tap_action);
             ed.clip_stays = self.cfg.settings.clip_stays;
             ed.pdf_read_only = self.cfg.settings.pdf_read_only;
-            ed.set_split_view(self.cfg.settings.split_view);
+            ed.set_split_view_defaults(self.cfg.settings.split_view);
             ed.mouse_selects_pdf_text = self.cfg.settings.mouse_selects_pdf_text;
             // Eraser filter (the tool row's eraser menu writes back through `store_preferences`).
             ed.erase_filter = kritzel_core::eraser::EraseFilter {
@@ -2273,6 +2413,8 @@ impl eframe::App for App {
             // Pen looks export from the sets menu: the file dialog starts after the editor section.
             let mut pen_looks_export: Option<String> = None;
             let mut open_note: Option<PathBuf> = None;
+            let mut open_history: Option<(PathBuf, KritzelFile)> = None;
+            let mut open_incoming: Option<PathBuf> = None;
             match preference_result {
                 Ok(changed) => preferences_changed = changed,
                 Err(error) => msg = Some(error),
@@ -2401,6 +2543,28 @@ impl eframe::App for App {
                         msg = Some(e);
                     }
                 }
+                Some(EdAction::RibbonDrawTools(tools)) => {
+                    self.cfg.settings.ribbon_draw_tools = tools;
+                    ed.ribbon_draw_tools = tools;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                // Only the change view's own editor shows its bar (`versions_ui.rs`).
+                Some(EdAction::Changes(_)) => {}
+                Some(EdAction::GitIncoming(look)) => {
+                    if look {
+                        open_incoming = ed.path.clone();
+                    } else if let Some(path) = &ed.path {
+                        self.lib.take_git_incoming(path);
+                    }
+                }
+                Some(EdAction::GitHistory) => {
+                    if let Err(e) = ed.save_in_background() {
+                        msg = Some(e);
+                    }
+                    open_history = ed.path.clone().map(|path| (path, ed.file.clone()));
+                }
                 Some(EdAction::StylusOnly(on)) => {
                     self.cfg.settings.stylus_only = on;
                     ed.stylus_only = on;
@@ -2521,6 +2685,7 @@ impl eframe::App for App {
                     self.cfg.settings.page_view = if scroll { "scroll" } else { "flip" }.into();
                     // The general switch applies to both halves again.
                     self.cfg.settings.split_view.scroll = None;
+                    ed.clear_split_scroll_override();
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
@@ -2926,6 +3091,16 @@ impl eframe::App for App {
             if let Some(path) = open_note {
                 self.open(&path);
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            if let Some((path, file)) = open_history {
+                self.open_versions(&ctx, path, versions_ui::Target::Index(0), Some(file));
+            }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            if let Some(path) = open_incoming {
+                self.open_incoming(&ctx, path);
+            }
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            let _ = (open_history, open_incoming);
         } else if self.note.is_some() {
             let page = ui.max_rect();
             self.note_ui(ui, &th);
@@ -2983,10 +3158,22 @@ impl eframe::App for App {
                     });
                 }
                 Some(Action::Duplicate(path)) => self.duplicate_notebook(&path),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Action::GitHistory(path)) => self.open_git_history(&ctx, path),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Action::GitIncoming(path)) => self.open_incoming(&ctx, path),
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+                Some(Action::GitIncoming(_)) => {}
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+                Some(Action::GitHistory(_)) => {}
                 Some(Action::ExportArchive(path)) => self.start_archive_export(&ctx, &path),
                 Some(Action::Solve(path)) => self.open_solve_dialog(path),
                 Some(Action::Correct(path)) => self.create_task_notebook(&path, true),
                 Some(Action::AppendQuick(note, target)) => self.append_quick_note(&note, &target),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Action::Conflict(library::ConflictChoice::Compare, path, id)) => {
+                    self.open_conflict_view(&path, &id)
+                }
                 Some(Action::Conflict(choice, path, id)) => {
                     self.resolve_conflict(choice, &path, &id)
                 }
@@ -3077,6 +3264,10 @@ impl eframe::App for App {
         self.folder_dialog_ui(&ctx, &th);
         self.missing_companion_ui(&ctx, &th);
         self.solve_dialog_ui(&ctx, &th);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.git_clone_ui(&ctx, &th);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.git_history_ui(&ctx, &th);
         self.onenote_import_ui(&ctx, &th);
         self.new_notebook_dialog_ui(&ctx, &th);
         self.quick_leave_ui(&ctx, &th);

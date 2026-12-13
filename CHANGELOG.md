@@ -3,6 +3,63 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.6.0
+
+### New
+
+- **Presenting an infinite canvas frame by frame** (like Prezi): when the canvas has output frames (Share › print
+  preview), the presentation shows them one after another in their order. The view glides from frame to frame and
+  draws back on the way between distant ones. Arrow keys, space and Page Up/Down or the ‹ › at the bottom step.
+- **Git as a storage location** (desktop): if your notebook folder is in a Git repository, Kritzel saves the
+  changes as a commit when you close a notebook, pulls and pushes. A notebook changed on two devices is merged
+  stroke by stroke; what cannot be merged stays as a conflict copy. Cards show whether a file is saved, pushed or
+  changed. Settings › Storage and backup sets up a repository in the notebook folder, syncs now or clones one as a
+  new subject, without the command line. Signing in is left to Git (credential helper or SSH key). "Earlier versions …" in a notebook's menu brings an older version from the
+  history beside it as a copy that you can keep or drop.
+- **See what changed, right in the notebook (desktop, Git):** "History" in the notebook or "View" in "Earlier
+  versions" shows a version on its pages: new strokes green, changed ones amber with their earlier shape, removed
+  ones as red ghosts. Step from change to change and from version to version; notes show changed lines.
+- **New from others (desktop, Git):** after a sync, notebooks that others changed are marked green in the library
+  and in the open notebook; "View" shows exactly what the others added since your last state.
+- **Compare a conflict copy in the notebook (desktop):** "Compare in the notebook" marks what the other version adds;
+  tap to leave something out, then take over the rest into the original.
+- **Merge conflict copies:** "Merge" in a conflict copy's menu keeps the strokes and pages of both versions in the
+  original; strokes changed on both sides are kept twice, the copy goes to the trash.
+- **Drag tools into the Draw ribbon:** drag a tool from "⋯" (More commands) onto the bar to keep it there, or drag
+  a tool off the bar to put it back into the menu.
+- **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
+  and ink turn light, colors keep their hue and highlighters stay bright.
+- **Sine and cosine with Draw and Hold:** draw a wave and hold the tip still to make a smooth curve, also in
+  Math mode. Uneven hand-drawn waves work too: flat crests, pointed troughs, unequal periods or a sloping middle line.
+
+### Improved
+
+- Calmer header in the Ribbon view: the open notebook is a pill lightly tinted in its color, the chosen section a
+  light pill; the line in the notebook color stays. The tab menu can sort the tabs by name or date.
+- The open tab no longer shows ⋮: right-click it (or tap it again, or hold it on the tablet) for its menu.
+- With the navigation list in the Ribbon view the header starts with the navigation switch, undo, redo and the
+  sections Draw, Insert, Page and Study. The subject picker, with the way to the library, sits on top of the list.
+- Cloud sync, "Manage storages" and Git open over the settings instead of jumping back into the notebook.
+- The cloud sync dialog is clearer: choose Nextcloud or OneDrive as a card, then the few fields it needs. The
+  subjects dialog has the look of the other dialogs.
+- Git without the command line: Kritzel still finds a repository by itself, and now sets one up in the notebook
+  folder too (optionally with the address of an empty repository, which the first sync uploads to).
+- The weekly cloud backup can go into a folder of your choice (Settings › Storage and backup).
+- The lasso shows **Straighten handwriting** by name. Settings search also finds instructions for it.
+- With Kritzel's own window frame, the Settings title and back button share the row with the window buttons.
+- Draw and Hold angles snap at 45° as well as 90°. The preview shows the interior angle.
+
+### Fixed
+
+- PDFs opened alongside stay with the notebook that opened them. Switching tabs preserves each pane's page and reading
+  options, and a new notebook starts with no companion PDF.
+- Pages fit when the PDF pane is narrowed with both reading locks on. Widening it restores the locked zoom as space permits.
+- The toolbar of a PDF alongside no longer appears over Settings on Android, and the file picker follows the app language.
+- A narrow, open two-leg angle no longer becomes a closed triangle.
+- Dotted and dashed lines keep the pen's line thickness when Draw and Hold straightens them.
+- Tagged Android releases require the configured release key so they can be installed over the previous signed version.
+- The browser version builds again.
+
 ## v0.5.0
 
 ### New

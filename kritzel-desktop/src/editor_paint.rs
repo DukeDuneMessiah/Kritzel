@@ -118,6 +118,13 @@ impl Editor {
         cx: &CanvasFrame,
     ) {
         self.under_slots = None;
+        if self.night != self.night_drawn {
+            self.night_drawn = self.night;
+            self.textures.retain(|key, _| !key.starts_with("pdf:"));
+            self.media.forget_details();
+            self.strip_cache.clear();
+            self.invalidate_shapes();
+        }
         if cx.endless {
             let view = cx.view;
             let to_screen = move |x, y| view.to_screen(x, y);
@@ -129,9 +136,7 @@ impl Editor {
             if paper.is_positive() {
                 let painter = painter.with_clip_rect(paper);
                 let color = self.endless_config().paper;
-                let fill = color.map_or(Color32::WHITE, |c| {
-                    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
-                });
+                let fill = self.paper_shown(paper_fill(color));
                 painter.rect_filled(paper, CornerRadius::ZERO, fill);
                 self.pdf_background(ui.ctx(), &painter, &self.page_ref().clone(), cx.rect, false);
                 // Endless canvas: markers above the paper, below template and ink.
@@ -165,10 +170,18 @@ impl Editor {
                 Color32::from_black_alpha(if th.dark { 90 } else { 28 }),
             );
             let color = kritzel_core::page_template::paper(page);
-            painter.rect_filled(page_rect, CornerRadius::ZERO, paper_fill(color));
+            painter.rect_filled(
+                page_rect,
+                CornerRadius::ZERO,
+                self.paper_shown(paper_fill(color)),
+            );
             // PDF pages: white background under the transparent PDF image, also on colored paper.
             if page.extra.contains_key("src") && color.is_some() {
-                painter.rect_filled(page_rect, CornerRadius::ZERO, Color32::WHITE);
+                painter.rect_filled(
+                    page_rect,
+                    CornerRadius::ZERO,
+                    self.paper_shown(Color32::WHITE),
+                );
             }
         }
         self.under_slots = Some((painter.add(Shape::Noop), painter.add(Shape::Noop)));
@@ -875,7 +888,7 @@ impl Editor {
                     &self.textures,
                 ));
             }
-            // Held straight line: show the angle on every page (not only in diagrams), so the 45° steps are visible.
+            // The badge shows a held line's heading or the interior angle of two joined legs.
             if let [Element::Shape(line)] = self.held_shapes.as_slice()
                 && matches!(line.k.as_str(), "LINE" | "ARROW" | "DOUBLE_ARROW")
                 && line.p.len() >= 4
@@ -887,6 +900,15 @@ impl Editor {
                     (line.p[2], line.p[3]),
                     zoom,
                 );
+            } else if let [Element::Shape(first), Element::Shape(second)] =
+                self.held_shapes.as_slice()
+                && first.k == "LINE"
+                && second.k == "LINE"
+                && let ([ax, ay, bx, by], [_, _, cx, cy]) = (&first.p[..], &second.p[..])
+            {
+                let degrees =
+                    kritzel_core::shape_recognition::angle([*ax, *ay], [*bx, *by], [*cx, *cy]);
+                Self::paint_degree_badge(painter, to_screen(*bx as f32, *by as f32), degrees);
             }
             return;
         }
@@ -1147,11 +1169,13 @@ impl Editor {
         if deg.abs() < 0.05 {
             deg = 0.0;
         }
-        let label = format!("{deg:.1}°").replace('.', ",");
-        let end = to_screen(b.0 as f32, b.1 as f32);
+        Self::paint_degree_badge(painter, to_screen(b.0 as f32, b.1 as f32), deg);
+    }
+
+    fn paint_degree_badge(painter: &egui::Painter, end: Pos2, degrees: f64) {
+        let label = kritzel_core::locale::decimal(&format!("{degrees:.1}°"));
         let at = end + vec2(14.0, -18.0);
-        let galley =
-            painter.layout_no_wrap(crate::i18n::tx(&label), font(13.0, W::Semi), Color32::WHITE);
+        let galley = painter.layout_no_wrap(label, font(13.0, W::Semi), Color32::WHITE);
         let rect = Rect::from_min_size(at, galley.size()).expand2(vec2(6.0, 3.0));
         painter.rect_filled(rect, 6.0, Color32::from_black_alpha(190));
         painter.galley(at, galley, Color32::WHITE);
@@ -1393,6 +1417,18 @@ impl Editor {
             ) as f32
                 * zoom;
             painter.circle_stroke(pos, radius, Stroke::new(1.5, th.acc));
+        }
+    }
+}
+
+impl Editor {
+    /// Paper as shown: in the dark reading view with turned-over lightness.
+    pub(super) fn paper_shown(&self, fill: Color32) -> Color32 {
+        if self.night {
+            let [r, g, b] = kritzel_core::paper::night([fill.r(), fill.g(), fill.b()]);
+            Color32::from_rgb(r, g, b)
+        } else {
+            fill
         }
     }
 }

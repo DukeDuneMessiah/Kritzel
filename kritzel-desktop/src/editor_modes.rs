@@ -267,6 +267,16 @@ impl Editor {
                     self.active_mut().start_presentation();
                     ui.close();
                 }
+                if self.git_tracked
+                    && pointer::menu_row(ui, icons, th, "r_history", "Verlauf …", "", true)
+                        .on_hover_text(crate::i18n::t(
+                            "Frühere Fassungen aus Git mit den Änderungen auf den Seiten",
+                        ))
+                        .clicked()
+                {
+                    act = Some(EdAction::GitHistory);
+                    ui.close();
+                }
             });
         act
     }

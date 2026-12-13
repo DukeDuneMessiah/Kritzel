@@ -26,6 +26,8 @@ pub const QUICK_FOLDER: &str = "Schnelle Notizen";
 #[path = "library_select.rs"]
 mod select;
 const RECENT_MAX: usize = 12;
+/// Green of "Neu von anderen" (as the new marks of the change view).
+const INCOMING: Color32 = Color32::from_rgb(0x1F, 0xA2, 0x5E);
 /// Grid like `GridCells.Adaptive(190.dp)` with a 24 dp margin and 20 dp spacing.
 const CELL_MIN: f32 = 190.0;
 const PAD: f32 = 24.0;
@@ -223,6 +225,10 @@ pub enum Action {
     Favorite(PathBuf, bool),
     /// Create a copy of the notebook ("<Titel> (Kopie)").
     Duplicate(PathBuf),
+    /// "Frühere Fassungen …": the Git history of a notebook or note.
+    GitHistory(PathBuf),
+    /// "Neu von anderen": show what the last Git syncs brought into this file.
+    GitIncoming(PathBuf),
     /// Save a notebook as a `.kritzel` file ("Save as", exchange with the legacy Android app, PC and other tablets).
     ExportArchive(PathBuf),
     /// Bulk action on the selection (Android selection bar).
@@ -249,6 +255,10 @@ pub enum ConflictChoice {
     DropCopy,
     /// "Beide behalten" (keep both): only the mark is removed.
     KeepBoth,
+    /// "Zusammenführen" (merge): everything from the copy joins the original, the copy goes to the trash.
+    Merge,
+    /// "Im Heft vergleichen …" (desktop): the change view of the copy against the original (`versions_ui.rs`).
+    Compare,
 }
 
 /// What the selection bar does with the selected notebooks (paths) and folders.
@@ -309,6 +319,11 @@ pub struct Library {
     cloud_name: Option<&'static str>,
     #[cfg(not(target_arch = "wasm32"))]
     client: ClientView,
+    /// State of each file in a Git storage location (`git_ablage`), by absolute path; empty without Git.
+    git_states: std::collections::HashMap<PathBuf, kritzel_core::git_store::GitState>,
+    /// "Neu von anderen": files the last Git syncs brought from others, with this device's commit before the first
+    /// of them and when it came (until the change view showed them or the mark was dismissed).
+    git_incoming: std::collections::HashMap<PathBuf, (String, i64)>,
     /// OneDrive sync status per notebook (`None`: not connected), for the clouds on cards and the header bar.
     sync: Option<std::sync::Arc<kritzel_core::sync_state::SyncState>>,
     /// Notebooks this device has opened (ID → ms), for "Zuletzt geöffnet" (recently opened) (`recent.json`).
@@ -577,6 +592,8 @@ impl Library {
             cloud_name: None,
             #[cfg(not(target_arch = "wasm32"))]
             client: ClientView::default(),
+            git_states: Default::default(),
+            git_incoming: Default::default(),
             sync: None,
             opened_local: load_recent(),
             sync_status: None,
@@ -752,14 +769,22 @@ impl Library {
         }
     }
 
-    /// Name of the connected provider (OneDrive, Nextcloud) for the hints at the cloud.
-    #[cfg(not(target_arch = "wasm32"))]
-    /// For the settings: the connected cloud provider, `None` when no provider is connected.
+    /// For the settings: the connected cloud provider, `None` when no provider is connected (always in the browser,
+    /// which has no cloud sync).
     pub fn cloud_provider(&self) -> Option<&'static str> {
-        (self.cloud != crate::onedrive_ui::CloudState::Off)
-            .then_some(self.cloud_name.unwrap_or("OneDrive"))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            (self.cloud != crate::onedrive_ui::CloudState::Off)
+                .then_some(self.cloud_name.unwrap_or("OneDrive"))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
     }
 
+    /// Name of the connected provider (OneDrive, Nextcloud) for the hints at the cloud.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn set_cloud_name(&mut self, name: Option<&'static str>) {
         self.cloud_name = name;
     }
@@ -801,6 +826,34 @@ impl Library {
             }
             None => list.push(entry),
         }
+    }
+
+    /// Marks `paths` as "Neu von anderen" since commit `before`. A file already marked keeps its earlier commit, so
+    /// the view shows everything new since it was last looked at.
+    pub fn add_git_incoming(&mut self, paths: Vec<PathBuf>, before: &str, time: i64) {
+        for path in paths {
+            self.git_incoming
+                .entry(path)
+                .and_modify(|(_, at)| *at = time)
+                .or_insert_with(|| (before.to_string(), time));
+        }
+    }
+
+    pub fn has_git_incoming(&self, path: &std::path::Path) -> bool {
+        self.git_incoming.contains_key(path)
+    }
+
+    /// The mark of `path` (commit before, when), removed: it was looked at or dismissed.
+    pub fn take_git_incoming(&mut self, path: &std::path::Path) -> Option<(String, i64)> {
+        self.git_incoming.remove(path)
+    }
+
+    /// States of the files of a Git storage location after its sync.
+    pub fn set_git_states(
+        &mut self,
+        states: std::collections::HashMap<PathBuf, kritzel_core::git_store::GitState>,
+    ) {
+        self.git_states = states;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -846,6 +899,34 @@ impl Library {
                 ));
             }
             _ => {}
+        }
+        if self.git_incoming.contains_key(&e.path) {
+            return Some((
+                "r_history",
+                INCOMING,
+                "Neu von anderen: im Menü „Neues von anderen ansehen“",
+            ));
+        }
+        if let Some(state) = self.git_states.get(&e.path) {
+            use kritzel_core::git_store::GitState;
+            return Some(match state {
+                GitState::Clean => ("a_cloudDone", SYNCED, "In Git gespeichert"),
+                GitState::Unpushed => (
+                    "a_cloudUpload",
+                    th.acc,
+                    "In Git gespeichert, noch nicht hochgeladen",
+                ),
+                GitState::Changed => (
+                    "a_cloudUpload",
+                    th.muted,
+                    "Geändert, wird beim Schließen in Git gespeichert",
+                ),
+                GitState::Conflict => (
+                    "lib_warn",
+                    th.err,
+                    "Konflikt in Git: bitte im Repository lösen",
+                ),
+            });
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1111,6 +1192,7 @@ impl Library {
 
     pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
         if self.directory != directory || self.location != name {
+            self.git_states.clear();
             self.directory = directory;
             self.location = name;
             self.folder.clear();
@@ -3287,6 +3369,49 @@ impl Library {
             let c = pos2(bx + 13.0, thumb.top() + 19.0);
             p.circle_filled(c, 13.0, badge_bg);
             icons.paint(p, c, 18.0, "g_quick", th.muted);
+            bx += 32.0;
+        }
+        // "Neu von anderen" (Git): a green pill that opens the change view.
+        let mut incoming_clicked = false;
+        if self.git_incoming.contains_key(&e.path) && !self.in_trash && !self.selecting() {
+            let label = crate::i18n::t("Neu von anderen");
+            let tw = p
+                .layout_no_wrap(label.into(), font(12.0, W::Semi), Color32::WHITE)
+                .size()
+                .x;
+            let pill = Rect::from_min_size(
+                pos2(bx, thumb.top() + 6.0),
+                vec2(8.0 + 16.0 + 4.0 + tw + 10.0, 26.0),
+            )
+            .intersect(thumb);
+            let hit = ui
+                .interact(
+                    pill,
+                    ui.scope_id().with(("incoming", &e.path)),
+                    Sense::click(),
+                )
+                .on_hover_text(crate::i18n::t("Im Heft zeigen, was andere geändert haben"));
+            let fill = if hit.hovered() {
+                INCOMING.gamma_multiply(0.85)
+            } else {
+                INCOMING
+            };
+            p.rect_filled(pill, CornerRadius::same(13), fill);
+            icons.paint(
+                p,
+                pill.left_center() + vec2(16.0, 0.0),
+                15.0,
+                "r_history",
+                Color32::WHITE,
+            );
+            p.text(
+                pill.left_center() + vec2(28.0, 0.0),
+                Align2::LEFT_CENTER,
+                label,
+                font(12.0, W::Semi),
+                Color32::WHITE,
+            );
+            incoming_clicked = hit.clicked();
         }
         // bottom left: page count as a light pill
         let n = if note {
@@ -3472,7 +3597,10 @@ impl Library {
                 self.sel_dialog = chosen_dialog;
             }
         }
-        self.notebook_row_action(ui, th, e, &resp, None)
+        if incoming_clicked {
+            return Some(Action::GitIncoming(e.path.clone()));
+        }
+        self.notebook_row_action(ui, th, icons, e, &resp, None)
     }
 
     fn notebook_list(
@@ -3547,7 +3675,7 @@ impl Library {
                     th,
                 );
             }
-            if let Some(a) = self.notebook_row_action(ui, th, e, &resp, Some(&button)) {
+            if let Some(a) = self.notebook_row_action(ui, th, icons, e, &resp, Some(&button)) {
                 action = Some(a);
             }
         }
@@ -3558,6 +3686,7 @@ impl Library {
         &mut self,
         ui: &mut Ui,
         th: &Theme,
+        icons: &mut Icons,
         e: &Entry,
         resp: &egui::Response,
         more: Option<&egui::Response>,
@@ -3711,10 +3840,16 @@ impl Library {
                     ui.separator();
                     ui.label(egui::RichText::new(crate::i18n::t("Konfliktkopie")).color(th.muted).small());
                     for (label, choice) in [
+                        ("Im Heft vergleichen …", ConflictChoice::Compare),
+                        ("Zusammenführen", ConflictChoice::Merge),
                         ("Diese Fassung behalten", ConflictChoice::KeepCopy),
                         ("Original behalten", ConflictChoice::DropCopy),
                         ("Beide behalten", ConflictChoice::KeepBoth),
                     ] {
+                        // The change view is desktop only (like Git); the tablet merges in one tap.
+                        if choice == ConflictChoice::Compare && cfg!(any(target_arch = "wasm32", target_os = "android")) {
+                            continue;
+                        }
                         if ui.button(crate::i18n::tx(label)).clicked() {
                             act = Some(Action::Conflict(choice, e.path.clone(), e.meta.id.clone()));
                             ui.close();
@@ -3807,6 +3942,37 @@ impl Library {
                 }
                 if ui.button(crate::i18n::t("Duplizieren")).clicked() {
                     act = Some(Action::Duplicate(e.path.clone()));
+                    ui.close();
+                }
+                if self.git_incoming.contains_key(&e.path)
+                    && crate::editor::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "r_history",
+                        "Neues von anderen ansehen",
+                        "",
+                        true,
+                    )
+                    .clicked()
+                {
+                    act = Some(Action::GitIncoming(e.path.clone()));
+                    ui.close();
+                }
+                if self.git_states.contains_key(&e.path)
+                    && crate::editor::menu_row(
+                        ui,
+                        icons,
+                        th,
+                        "r_undo",
+                        "Frühere Fassungen …",
+                        "",
+                        true,
+                    )
+                    .on_hover_text(crate::i18n::t("Aus dem Git-Verlauf als Kopie neben das Heft holen"))
+                    .clicked()
+                {
+                    act = Some(Action::GitHistory(e.path.clone()));
                     ui.close();
                 }
                 let save_as = if is_note {

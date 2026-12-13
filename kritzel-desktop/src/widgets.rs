@@ -96,6 +96,8 @@ pub(crate) fn button(
             Sense::hover()
         },
     );
+    // Screen readers (and the headless tests) find the button by its text.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, galley.text()));
     let pill = pill_rect(r);
     let radius = CornerRadius::same((PILL_H / 2.0) as u8);
     let p = ui.painter();
@@ -403,4 +405,87 @@ pub(crate) fn file_row(
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     response
+}
+
+/// One choice of a few, as a card: radio ring, title and a muted explanation that wraps (provider of the cloud sync,
+/// "set up here" or "clone" for Git). The chosen one has an accent border. Clicked: choose it.
+pub(crate) fn option_card(
+    ui: &mut Ui,
+    th: &Theme,
+    title: &str,
+    detail: &str,
+    on: bool,
+    width: f32,
+) -> Response {
+    let width = width.min(ui.available_width());
+    let text_w = (width - 54.0).max(40.0);
+    let title_g = ui
+        .painter()
+        .layout(crate::i18n::tx(title), font(14.0, W::Semi), th.ink, text_w);
+    let detail_g = ui.painter().layout(
+        crate::i18n::tx(detail),
+        font(12.5, W::Regular),
+        th.muted,
+        text_w,
+    );
+    let height = (title_g.size().y + detail_g.size().y + 26.0).max(row_height() + 12.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, crate::i18n::tx(title))
+    });
+    let radius = CornerRadius::same(12);
+    let p = ui.painter();
+    if on {
+        p.rect_filled(r, radius, th.acc.gamma_multiply(0.12));
+    } else if resp.hovered() {
+        p.rect_filled(r, radius, th.hover());
+    }
+    p.rect_stroke(
+        r.shrink(0.5),
+        radius,
+        if on {
+            Stroke::new(1.5, th.acc)
+        } else {
+            Stroke::new(1.0, th.line2)
+        },
+        StrokeKind::Inside,
+    );
+    let ring = pos2(r.left() + 22.0, r.top() + 13.0 + title_g.size().y / 2.0);
+    p.circle_stroke(
+        ring,
+        8.0,
+        Stroke::new(1.6, if on { th.acc } else { th.muted }),
+    );
+    if on {
+        p.circle_filled(ring, 4.5, th.acc);
+    }
+    let x = r.left() + 42.0;
+    let title_h = title_g.size().y;
+    p.galley(pos2(x, r.top() + 13.0), title_g, th.ink);
+    p.galley(pos2(x, r.top() + 15.0 + title_h), detail_g, th.muted);
+    resp
+}
+
+/// Buttons at the bottom right of a dialog, in the given order from left to right (`Kind::Primary` last, by
+/// convention). Returns the index of the clicked one.
+pub(crate) fn dialog_buttons(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    buttons: &[(&str, Kind)],
+) -> Option<usize> {
+    let mut hit = None;
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), row_height()),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (i, (label, kind)) in buttons.iter().enumerate().rev() {
+                if button(ui, th, icons, *kind, None, label, true).clicked() {
+                    hit = Some(i);
+                }
+            }
+        },
+    );
+    hit
 }

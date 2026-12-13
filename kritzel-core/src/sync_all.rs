@@ -314,11 +314,31 @@ pub fn cloud_backup_due(enabled: bool, last_ms: i64, now_ms: i64) -> bool {
     enabled && now_ms.saturating_sub(last_ms) >= CLOUD_BACKUP_INTERVAL_MS
 }
 
-/// Old cloud backups (names) that get deleted: only `.zip`, sorted by name descending, the newest three stay.
-pub fn old_cloud_backups(items: &[RemoteItem]) -> Vec<&RemoteItem> {
+/// Folder of the cloud backup from the setting `cloudBackupFolder`: a path from the top of the cloud, `/` or `\`
+/// between the parts; empty means [`BACKUP_DIR`]. `.` and `..` are refused.
+pub fn backup_dir(setting: &str) -> Result<String, String> {
+    let parts: Vec<&str> = setting
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.iter().any(|p| *p == "." || *p == "..") {
+        return Err("Der Ordner darf kein „.“ oder „..“ enthalten.".into());
+    }
+    Ok(if parts.is_empty() {
+        BACKUP_DIR.to_owned()
+    } else {
+        parts.join("/")
+    })
+}
+
+/// Old cloud backups (names) that get deleted: only `.zip`, sorted by name descending, the newest three stay. In a
+/// folder of the user's choice (`own_folder`) only Kritzel's own `kritzel-….zip` count, other ZIPs there stay.
+pub fn old_cloud_backups(items: &[RemoteItem], own_folder: bool) -> Vec<&RemoteItem> {
     let mut zips: Vec<&RemoteItem> = items
         .iter()
         .filter(|i| !i.is_folder && i.name.ends_with(".zip"))
+        .filter(|i| !own_folder || i.name.starts_with("kritzel-"))
         .collect();
     zips.sort_by(|a, b| b.name.cmp(&a.name));
     zips.into_iter().skip(CLOUD_BACKUPS_KEEP).collect()
@@ -656,7 +676,35 @@ mod tests {
         .enumerate()
         .map(|(i, n)| item(&i.to_string(), n))
         .collect();
-        let old = old_cloud_backups(&items);
+        let old = old_cloud_backups(&items, false);
+        assert_eq!(
+            old.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+            ["kritzel-2026-09-01.zip"]
+        );
+    }
+
+    /// The backup can go into a folder of the user's choice (user wish 2026-12-13); other ZIPs there stay.
+    #[test]
+    fn the_cloud_backup_folder_is_chosen_and_foreign_zips_stay() {
+        assert_eq!(backup_dir("").unwrap(), BACKUP_DIR);
+        assert_eq!(backup_dir("  ").unwrap(), BACKUP_DIR);
+        assert_eq!(
+            backup_dir("/Backups\\Kritzel/ ").unwrap(),
+            "Backups/Kritzel"
+        );
+        assert!(backup_dir("Backups/../x").is_err());
+        let items: Vec<RemoteItem> = [
+            "kritzel-2026-11-01.zip",
+            "kritzel-2026-11-08.zip",
+            "kritzel-2026-10-01.zip",
+            "kritzel-2026-09-01.zip",
+            "urlaubsfotos.zip",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| item(&i.to_string(), n))
+        .collect();
+        let old = old_cloud_backups(&items, true);
         assert_eq!(
             old.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
             ["kritzel-2026-09-01.zip"]

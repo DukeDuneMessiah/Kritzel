@@ -527,6 +527,15 @@ Planned design on top of the existing `.kritzel` v1 format (no v2 format migrati
 - Reuse stable per-element IDs and the existing element-level 3-way merge in `kritzel-core/src/merge.rs` (`base`, `ours`, `theirs`), plus a 2-way ID diff fallback when no local `base` snapshot is available (e.g. external Nextcloud Desktop client conflict files).
 - Highlight elements on the page by provenance: unchanged (normal), only in my version, only in the other version, or modified on both sides.
 - Let the user decide per stroke/element—and in bulk via lasso selection or a one-click "keep all additions from both"—whether to keep mine, keep theirs, keep both, or discard, then save the merged notebook and clean up the conflict copy.
+- **Done 2026-12-13 (one-click part):** "Zusammenführen" in a conflict copy's menu keeps all additions from both
+  (`kritzel_core::conflict::merge_copy`, 2-way: what both hold alike is the base). Elements changed differently on both
+  sides stay twice (the copy's under a new ID), the copy goes to the trash. Works for Kritzel's own, OneDrive/Nextcloud
+  and Git conflict copies.
+- **Done 2026-12-13 (view inside the notebook, desktop):** "Im Heft vergleichen …" in a conflict copy's menu opens the
+  original with everything the copy adds marked on its pages (green new, amber "2" for elements both sides changed);
+  a tap leaves an element out (dashed red ×) or takes it again, "Übernehmen" writes the result into the original and
+  trashes the copy, "Original behalten" drops the copy. `versions_ui.rs`, `editor_changes.rs`. Still open: lasso to
+  leave out many at once, a 3-way view with the Git merge base for Git conflicts, the same view on the tablet.
 
 ## 2026-12-12: Tools from "Weitere Befehle" into the bar by drag and drop
 
@@ -535,7 +544,12 @@ choosing the Draw ribbon tools in the settings ("Draw ribbon tools" chips). Done
 entry with its icon and a switch for on/off, in the interface language (a missing "✓" glyph and an untranslated
 prefix had mixed languages and boxes).
 
-Plan: long press or drag a row out of the menu; while dragging, the bar shows the drop position between its groups;
+**Done 2026-12-13:** a Draw tool row in "Weitere Befehle" can be dragged onto the bar (it is pinned, the bar is
+outlined while it would take it); a pinned tool button dragged off the bar goes back into the menu. A ghost under the
+pointer names the tool and what releasing does. Both write `ribbonDrawTools` like the chips in the settings. The
+tools keep their fixed places in the bar (no own order yet). `editor_ribbon.rs` (`tool_drag_step`).
+
+Plan (first draft): long press or drag a row out of the menu; while dragging, the bar shows the drop position between its groups;
 dropping sets the bit in `ribbonDrawTools` and the order; dragging a bar button into the menu (or off the bar) unpins
 it. Touch: long press starts the drag (48 dp targets). Keep it cheap: no work per frame unless a drag is running.
 
@@ -551,7 +565,27 @@ Done 2026-12-12:
 - Cards and list show the state of each file with an explanation: synced, waiting to sync, only in the cloud
   (downloaded when opened), and the states of the Nextcloud desktop client.
 
-Planned for Git (not started):
+**Done 2026-12-13 (desktop):** a notebook folder inside a Git working tree is a Git storage location. When a notebook
+or note is closed (or "Jetzt abgleichen" in Settings › Storage and backup) Kritzel commits the changed files of that
+folder, fetches, merges and pushes with the system `git` in a background thread (`git_ablage.rs`, rules in
+`kritzel_core::git_store`). A notebook changed on both sides is merged element by element with the merge base; what
+cannot be merged cleanly stays as "ours" and "theirs" becomes a conflict copy the library resolves; other files keep
+"ours" with a conflict copy next to them. Cards show "In Git gespeichert", "noch nicht hochgeladen", "Geändert" and
+"Konflikt". "Klonen …" clones a repository beside the Kritzel folder (`Kritzel-Git/`) and links it as a subject. No
+credentials in Kritzel: Git's credential helper or SSH agent, never a prompt. History: "Frühere Fassungen …" in a
+card's menu lists the versions of that file (`git log --follow`); one comes as a copy beside it, marked like a
+conflict copy so the library offers to keep it in place of the current one. **Change view (2026-12-13):** "Ansehen"
+in that dialog, or "Verlauf" in the notebook (Ribbon Page › view group, classic modes menu; only for notebooks in
+Git), opens the version on its pages with what changed against the version before it: new elements green, changed
+ones amber with their earlier stroke dashed, removed ones as red ghosts; nearby marks form one step, "Änderung 2 / 5"
+(or Space) jumps from step to step with a pulsing ring, ‹ › (or ←/→) go to the older/newer version, the state not yet
+in Git leads. Notes show a line comparison instead (`kritzel_core::changes`). **New from others (2026-12-13):** a
+sync that pulls remembers this device's commit before it and the files that came in; their cards get a green pill
+"Neu von anderen" (and the menu entry "Neues von anderen ansehen"), an open notebook a green hint with "Ansehen" and
+×. Ansehen opens the change view of HEAD against that commit, so it shows what the others added; looking or × takes
+the mark off. The marks live in memory until the app closes. Still open: `.gitattributes` merge driver for merges outside Kritzel, Git LFS for large PDFs, Android.
+
+Planned for Git (first plan):
 - **Provider like OneDrive/Nextcloud** behind the same sync interface (`sync_all`, `sync_state`): a local clone per
   storage location, commit on save in the background (never on the UI thread, see `PERFORMANCE_RULES.md`), pull and
   push on the existing sync triggers, credentials only through the system's Git credential helper or SSH agent.
@@ -643,7 +677,9 @@ style. It now excludes patterned ink. The same recording shows the subject-butto
 the line-hold recording shows long lines with small hooks while the pen settles. Fixed the tooltip and expanded
 line recognition without changing how short formula strokes are handled.
 
-- Consider optional presentation frames on endless canvases. Straightening handwriting exists ("Handschrift
+- Consider optional presentation frames on endless canvases. **Done 2026-12-12:** the presentation of an endless
+  canvas uses its output frames as slides, moving and drawing back between them (`print_frames::camera_between`).
+  **Done 2026-12-12:** dark view of the document alongside ("Dunkel anzeigen" in its reading menu, `paper::night`). Straightening handwriting exists ("Handschrift
   ausrichten" in the selection bar). **Done 2026-12-12:** a held angle with two long legs becomes an angle, close to
   90° a right angle (not in math mode, where it is the sign ∠).
 - Make the continuous page view easier to discover when adding paper pages ("Blättern oder Scrollen"). **Done
@@ -792,3 +828,50 @@ written back). Cards are limited to 512 KB.
 - **Markdown footnotes:** `[^name]` becomes a small raised number in the order of the first reference (a link within
   the note), the definitions stand numbered at the end below a rule (`markdown_doc`, `Block::anchor`). A card ignores
   links within its text instead of handing `#…` to the browser.
+- **Ribbon view header, look "H4"** (user choice among sketches, 2026-12-12): the open notebook is a pill tinted in
+  its color (text in ink drawn toward that color) instead of a solid blue pill; the chosen section (Zeichnen, …) is a
+  light pill in the ribbon's color instead of an underline; ▾ and + stand without a circle; the full-width line in
+  the notebook color stays. Rounded rectangles (radius 9) instead of capsules. `notebook_tabs.rs` (`tab_tint`,
+  `tab_text`, `PILL_R`); a test keeps the text on every tint at 4.5:1 or better.
+- **Sorting the ribbon tabs:** besides dragging, the tab menu offers "Tabs sortieren" (by name, last changed,
+  last created); it writes the own order once (`library::sort_tabs`), pinned tabs stay first.
+- **No ⋮ on the open Ribbon tab** (2026-12-12): its menu opens with a right-click, a click on the open tab itself or a
+  long touch (tablet); the tooltip says so. Not on hover, so a gliding pen cannot open it. The tab is narrower, so
+  more tabs fit.
+
+## 2026-12-13: Android feedback on v0.5.0
+
+- **PDF alongside:** consider a resizable floating reading pane that stays at the chosen spot while scrolling.
+  Offer to restore an individual notebook's linked PDF after restarting, subject to the device's file access.
+- **Geometry:** editable angle values, angle marks (arc, right-angle square and a semicircle for a straight angle),
+  and an optional custom color for shapes from draw-and-hold, possibly per shape family.
+- **Laser pointer:** offer color and effect presets alongside pen presets for online teaching. The Draw ribbon already
+  lets users keep the existing laser pointer visible by dragging it out of More commands.
+- **Handwriting:** preview aligning words or letters individually to a baseline. The current lasso action rotates
+  the whole selection.
+- **Paper:** add an engineering blueprint template with a white grid on a blue background.
+- **Tracing practice:** import and crop an image or generate a handwriting example from a font and sample text. Draw
+  separate attempts over it with optional viewport lock, progressively reduce the reference opacity, and compare attempts.
+
+## 2026-12-13: Periodic signals for electrical engineering
+
+- **Extend a selected wave:** offer a quarter, half or full period at either end, keeping wavelength, amplitude,
+  phase and vertical offset. The existing Sinus tool's repetition setting changes the number of waves inside its frame.
+- **Insert signals into coordinate systems:** enter the function and domain or use editable sine and cosine presets
+  with amplitude, period or frequency, phase, and x/y offsets. Keep numeric translations such as x + 2 in axis units.
+  Consider piecewise and other signals from signals and systems courses after defining the expression and axis model.
+- **A wave is its own kind of object** (user wish 2026-12-13): a wave from draw and hold or the Sinus tool is handled as
+  a wave everywhere, not as a generic curve. Tap it to lengthen it by ¼, ½ or a whole period at either end, or to type
+  amplitude, period (or frequency), phase and offset like in a small solver; the drawing updates at once.
+- **Carry a wave into a coordinate system:** from the selected wave, "In ein Koordinatensystem" puts it into a compact
+  2D axis frame whose numbers (amplitude, period time, phase shift, offset) can be typed and stay linked to the curve.
+  Fits the signal plots above; one axis model for both.
+- **Hand-drawn look for clean shapes:** recognized shapes (waves, lines, circles, angles …) can be shown slightly
+  uneven so they match the handwriting around them instead of looking too perfect. A switch per shape ("handschriftlich")
+  and a default in the settings. Builds on F09 (sketchy shapes with a stored seed, so zoom and reload do not re-roll
+  the wobble); the clean numbers stay underneath for editing.
+- **Prepared (2026-12-13):** `kritzel_core::wave::Wave` holds start, end, middle line (also sloping), amplitude, period
+  and phase. `Wave::from_curve` recovers it exactly from any stored wave polyline (Sinus tool, draw and hold) without a
+  file format change, `Wave::extended` lengthens or shortens by partial periods, and both wave recognizers build their
+  curve from a `Wave`. Still missing: the UI (tap menu, typed values), the coordinate-system object and the
+  hand-drawn rendering.

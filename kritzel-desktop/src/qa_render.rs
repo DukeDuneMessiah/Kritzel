@@ -52,6 +52,9 @@ pub fn upload(output: &mut egui::FullOutput) {
             renderer.update_texture(&gpu.device, &gpu.queue, id, &delta);
         }
     }
+    for id in output.textures_delta.free.drain() {
+        renderer.free_texture(&id);
+    }
 }
 
 /// Draws the output at image size `width` × `height` points and writes it as PNG.

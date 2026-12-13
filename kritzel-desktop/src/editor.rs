@@ -169,12 +169,15 @@ mod pen_sets;
 mod pointer;
 /// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
 pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
+#[path = "editor_changes.rs"]
+mod changes;
 #[path = "editor_presets.rs"]
 mod presets;
 #[path = "editor_quick_clip.rs"]
 mod quick_clip;
 #[path = "editor_read_only.rs"]
 mod read_only;
+pub use changes::{ChangeMarks, ChangeStep};
 #[path = "editor_ribbon.rs"]
 mod ribbon;
 #[path = "editor_task_picker.rs"]
@@ -396,6 +399,14 @@ pub enum EdAction {
     SplitView(kritzel_core::settings::SplitView),
     /// Setting "Nur der Stift zeichnet" (only the pen draws) from the ribbon.
     StylusOnly(bool),
+    /// The bar of the change view (`editor_changes.rs`).
+    Changes(changes::ChangeStep),
+    /// "Verlauf": the versions of this notebook from Git (the app opens `versions_ui.rs`).
+    GitHistory,
+    /// "Neu von anderen" › "Ansehen" (`true`) or dismissed with × (`false`).
+    GitIncoming(bool),
+    /// Tools pinned in the Draw ribbon (`ribbonDrawTools`), changed by dragging between the bar and its menu.
+    RibbonDrawTools(u16),
     /// Setting "Zeichnen und Halten" (draw and hold) from the ribbon.
     ShapeRecognition(bool),
     /// Setting "Kritzeln zum Radieren" (scribble to erase) from the modes or the ribbon.
@@ -864,6 +875,8 @@ pub struct Editor {
     inset_seen: bool,
     show_pages: bool,
     pub(super) navigation_pages: bool,
+    /// Undo and redo sit in the app header (navigation layout), so the ribbon leaves them out.
+    pub(crate) history_in_head: bool,
     /// Page bar: scroll position of the previews and the running press (scroll, reorder or tap).
     strip_scroll: f32,
     strip_press: Option<StripPress>,
@@ -873,6 +886,10 @@ pub struct Editor {
     /// The page bar's scrollbar is being dragged: distance of the pointer from the start of the thumb.
     strip_bar_grab: Option<f32>,
     pub one_note_layout: bool,
+    /// The notebook lies in a Git repository: "Verlauf" shows (set by the app, desktop).
+    pub git_tracked: bool,
+    /// The last Git sync brought changes from others into this notebook: a green hint offers to show them.
+    pub git_incoming: bool,
     /// Full view (OneNote view): no header bar and ribbon, the pens float at the top edge (`editor_full_view.rs`).
     pub full_view: bool,
     /// Full view as last laid out: the page then starts flush at the top edge instead of 16 pt below it.
@@ -904,6 +921,8 @@ pub struct Editor {
     pen_dash: i64,
     /// Running presentation (page in full screen), see `editor_presentation.rs`.
     presentation: Option<presentation::Presentation>,
+    /// Change view (Git history, conflict copy): marks and bar, `editor_changes.rs`.
+    changes: Option<Box<changes::ChangeMarks>>,
     /// Preview of the output frames of the endless canvas (`editor_print_frames.rs`).
     frame_edit: Option<frame_edit::FrameEdit>,
     /// "Exportieren …" in the frame preview: the next export request goes straight to the dialog.
@@ -985,8 +1004,14 @@ pub struct Editor {
     /// Notebook or PDF alongside: pinching and Ctrl + wheel do not zoom, the page only moves up and down.
     lock_zoom: bool,
     lock_sideways: bool,
+    /// Dark reading view of the document alongside: paper, PDF pages and ink with turned-over lightness.
+    pub(super) night: bool,
+    /// `night` as the caches were built (a change throws away PDF images and laid-out ink).
+    night_drawn: bool,
     /// Canvas width in the last frame, for [`Self::keep_sideways_framing`].
     sideways_width: Option<f32>,
+    /// Unconstrained zoom to restore when a pane limited by both reading locks grows again.
+    sideways_locked_zoom: Option<f32>,
     /// Writing sheet in a comment: zoom at which the sheet fills its box (100 %), set by the comment window.
     locked_view: Option<f32>,
     comment_color: i32,
@@ -1188,7 +1213,10 @@ impl Editor {
             view_locked: false,
             lock_zoom: false,
             lock_sideways: false,
+            night: false,
+            night_drawn: false,
             sideways_width: None,
+            sideways_locked_zoom: None,
             locked_view: None,
             comment_color: kritzel_core::comments::DEFAULT_COLOR as i32,
             object_touch: None,
@@ -1418,6 +1446,7 @@ impl Editor {
             inset_seen: false,
             show_pages: true,
             navigation_pages: false,
+            history_in_head: false,
             strip_scroll: 0.0,
             strip_press: None,
             strip_tracker: Default::default(),
@@ -1440,6 +1469,9 @@ impl Editor {
             overlay_top: 0.0,
             pen_dash: 0,
             presentation: None,
+            git_tracked: false,
+            git_incoming: false,
+            changes: None,
             frame_edit: None,
             export_confirmed: false,
             pen_hover: None,
@@ -2045,7 +2077,8 @@ impl Editor {
             || self.delete_page_prompt
             || self.presentation.as_ref().is_some_and(|p| p.asking)
             || self.pointer.menu.is_some();
-        let present = self.presentation.is_some();
+        // The change view shows the page without bars, like a presentation.
+        let present = self.presentation.is_some() || self.changes.is_some();
         let mut act = None;
         self.settle_held_tool();
         let full = ui.max_rect();
@@ -2452,6 +2485,8 @@ impl Editor {
         self.flip_hint(ui, canvas);
         self.add_page_hold(ui, canvas, th, icons);
         self.presentation_ui(ui, canvas, th, icons);
+        self.changes_ui(ui, canvas, th, icons);
+        self.incoming_ui(ui, canvas, th, icons);
     }
 
     /// IconButton 38 dp (top bar).
@@ -5645,6 +5680,7 @@ impl Editor {
         let endless = self.page_ref().endless == Some(true);
         let fitting = self.fit_pending;
         self.fit_if_pending(rect, pw, endless);
+        self.present_camera(ui, rect);
         if fitting && std::mem::take(&mut self.flip_bottom) && !self.scroll_mode() && !endless {
             // Back to the previous page: show its bottom end (like the legacy Android app's `showPageBottom`).
             let ph = self.page_ref().h as f32 * self.zoom;
@@ -5794,6 +5830,7 @@ impl Editor {
         let mut shapes = self.paint_finished(ui, &painter, rect, view);
         self.push_live_shapes(&painter, view, &mut shapes);
         painter.extend(shapes);
+        self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);
         self.show_keep_ink(ui, rect);
         self.show_focus_timer(ui, rect, th);
@@ -5838,6 +5875,7 @@ impl Editor {
         self.inline_table_ui(ui, th, view);
         self.text_toolbar(ui, rect, th);
         self.text_history_observe(ui.ctx());
+        self.changes_tap();
         self.link_ui(ui, rect, th, view);
         self.alignment_ui(ui, th);
         self.diagram_ui(ui, th);

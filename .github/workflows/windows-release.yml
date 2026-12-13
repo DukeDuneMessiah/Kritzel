@@ -134,6 +134,9 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore")
             export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::Published Android APKs require the release signing key so users can update in place."
+            exit 1
           else
             echo "::warning::Android signing secrets are missing. This APK uses a runner-generated debug key and cannot update an APK with a different certificate."
           fi

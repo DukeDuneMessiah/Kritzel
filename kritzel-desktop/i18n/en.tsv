@@ -448,7 +448,7 @@ Auf der PDF kann wieder geschrieben werden.	You can write on the PDF again.
 Ordner nicht lesbar: {}	Folder not readable: {}
 Ordner gibt es im Browser nicht.	Folders do not exist in the browser.
 Daneben öffnen	Open alongside
-Ein Heft oder eine Datei für die rechte Seite	A notebook or a file for the right side
+Ein Heft oder eine Datei neben diesem Heft	A notebook or file to open alongside this notebook
 Kritzel-Hefte	Kritzel notebooks
 Ordner „{}“	Folder “{}”
 Hefte durchsuchen …	Search notebooks …
@@ -1183,6 +1183,7 @@ Ganz	Whole
 Zur Hälfte	Half
 Berührt	Touched
 Lasso wählt aus	Lasso selects
+Wähle mit dem Lasso nur Handschrift aus und tippe in der Auswahlleiste auf „Handschrift ausrichten“.	Select only handwriting with the lasso, then tap “Straighten handwriting” in the selection bar.
 Ganz: alles muss im Lasso liegen. Zur Hälfte: wie bei Android. Berührt: ein Teil genügt.	Whole: everything must lie inside the lasso. Half: as on Android. Touched: a part is enough.
 Automatisch	Automatic
 Automatisch folgt der Sprache des Systems.	Automatic follows the language of the system.
@@ -2050,7 +2051,7 @@ Form beim Halten: Stift am Ende ruhig halten macht eine Form (Ring zeigt die Zei
 Einrasten (Magnet)	Snapping (magnet)
 Einrasten (Magnet): Linien in 45°-Schritten, Formen an anderen Formen, mit Führungslinien	Snapping (magnet): lines in 45° steps, shapes snap to other shapes, with guide lines
 Formen und Einrasten	Shapes and snapping
-Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen.	Keep the pen still for a moment at the end of a stroke: it becomes a line, arrow, circle, semicircle, rectangle … Afterwards you can still drag and rotate the shape.
+Linien, Pfeile, Kreise, Winkel und ganze Sinus- oder Kosinuswellen werden glatt, wenn der Stift am Strichende kurz stillhält. Die Form lässt sich danach ziehen und drehen.	Hold the pen still briefly at the end to clean up lines, arrows, circles, angles and full sine or cosine waves. You can then drag and rotate the shape.
 Haltezeit	Hold time
 Kurz	Short
 Lang	Long
@@ -2843,3 +2844,137 @@ Hintergrund-PDF wählen	Choose background PDF
 „{}“ nennt die PDF „{}“ als Hintergrund, sie liegt aber nicht daneben. Wähle die PDF, dann kommen die Seiten mit Hintergrund.	“{}” names the PDF “{}” as its background, but it is not beside it. Choose the PDF and the pages come with their background.
 Gruppe aufklappen · ziehen verschiebt sie	Expand group · drag to move it
 Gruppe zuklappen · ziehen verschiebt sie	Collapse group · drag to move it
+Tabs sortieren	Sort tabs
+Nach Name	By name
+Zuletzt geändert zuerst	Last changed first
+Zuletzt erstellt zuerst	Last created first
+Rechtsklick: Heft verwalten	Right-click: manage notebook
+Lange drücken: Heft verwalten	Long press: manage notebook
+Rahmen {} / {}	Frame {} / {}
+Vorheriger Rahmen	Previous frame
+Nächster Rahmen	Next frame
+Dunkel anzeigen	Show dark
+Git-Repository klonen	Clone a Git repository
+Adresse des Repositorys (HTTPS oder SSH). Die Anmeldung kommt von Git selbst, über den Anmeldehelfer oder einen SSH-Schlüssel. Das Repository wird als neues Fach verknüpft; beim Schließen eines Heftes speichert, holt und lädt Kritzel.	Address of the repository (HTTPS or SSH). Signing in is left to Git itself, through its credential helper or an SSH key. The repository is linked as a new subject; when a notebook is closed, Kritzel commits, pulls and pushes.
+Wird geklont …	Cloning …
+Klonen	Clone
+Klonen …	Clone …
+Bitte eine Adresse eingeben.	Please enter an address.
+Kein Ordner für das Repository gefunden.	No folder found for the repository.
+Git-Abgleich läuft …	Git sync running …
+Git-Repository	Git repository
+Die Hefte liegen im Git-Repository {}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt.	The notebooks are in the Git repository {}. When a notebook is closed, Kritzel commits the changes, pulls and pushes; a notebook changed on both sides is merged stroke by stroke.
+Liegt der Ordner der Hefte in einem Git-Repository, gleicht Kritzel ihn darüber ab. Oder ein Repository klonen und als Fach verknüpfen.	If the notebook folder is in a Git repository, Kritzel syncs it through Git. Or clone a repository and link it as a subject.
+In Git gespeichert	Saved in Git
+In Git gespeichert, noch nicht hochgeladen	Saved in Git, not pushed yet
+Geändert, wird beim Schließen in Git gespeichert	Changed, saved in Git when closed
+Konflikt in Git: bitte im Repository lösen	Conflict in Git: please resolve it in the repository
+Git „{}“: {}	Git “{}”: {}
+Git ist auf diesem Gerät nicht installiert.	Git is not installed on this device.
+Der Ordner liegt in keinem Git-Repository.	The folder is not in a Git repository.
+Im Repository ist ein Zusammenführen offen. Bitte zuerst in Git abschließen.	A merge is in progress in the repository. Please finish it in Git first.
+Holen fehlgeschlagen: {}	Pull failed: {}
+Hochladen fehlgeschlagen: {}	Push failed: {}
+Die Adresse nennt kein Repository.	The address does not name a repository.
+„{}“ gibt es in diesem Ordner schon.	“{}” already exists in this folder.
+Frühere Fassungen	Earlier versions
+Frühere Fassungen …	Earlier versions …
+Aus dem Git-Verlauf als Kopie neben das Heft holen	Bring a version from the Git history beside the notebook as a copy
+„{}“ im Git-Verlauf. Eine Fassung kommt als Kopie neben das Heft; in der Bibliothek kannst du sie behalten oder verwerfen.	“{}” in the Git history. A version comes as a copy beside the notebook; in the library you can keep it or drop it.
+Verlauf wird gelesen …	Reading the history …
+Noch keine Fassung in Git gespeichert.	No version saved in Git yet.
+Als Kopie holen	Get as a copy
+Fassung wird geholt …	Getting the version …
+„{}“ liegt neben dem Heft	“{}” is beside the notebook
+Die Datei liegt in keinem Git-Repository.	The file is not in a Git repository.
+Loslassen: in die Leiste	Release: into the bar
+In die Leiste ziehen	Drag into the bar
+Loslassen: in «Weitere Befehle» verschieben	Release: move to More commands
+Zu «Weitere Befehle» ziehen	Drag to More commands
+Zusammenführen	Merge
+Zusammengeführt. Die Kopie liegt im Papierkorb.	Merged. The copy is in the trash.
+Zusammengeführt; {} in beiden geänderte Elemente liegen doppelt. Die Kopie liegt im Papierkorb.	Merged; {} elements changed in both are there twice. The copy is in the trash.
+Das Original der Konfliktkopie fehlt.	The original of the conflict copy is missing.
+Verlauf	History
+Verlauf …	History …
+Frühere Fassungen aus Git mit den Änderungen auf den Seiten	Earlier versions from Git with the changes on the pages
+Ansehen	View
+Im Heft zeigen, was sich in dieser Fassung geändert hat	Show in the notebook what changed in this version
+Im Heft vergleichen …	Compare in the notebook …
+Ältere Fassung	Older version
+Neuere Fassung	Newer version
+{} übernommen	{} taken
+{} weggelassen	{} left out
+{} doppelt	{} twice
+{} neu	{} new
+{} geändert	{} changed
+{} entfernt	{} removed
+{} neue Seiten	{} new pages
+{} Seiten entfernt	{} pages removed
+Keine Änderungen auf den Seiten	No changes on the pages
+Fassung wird geladen …	Loading the version …
+Tippe auf Grünes, um es wegzulassen	Tap something green to leave it out
+Änderung {} / {}	Change {} / {}
+Nächste Änderung	Next change
+Zur nächsten Änderung (Leertaste)	To the next change (Space)
+Aktueller Stand	Current state
+Noch nicht in Git gespeichert	Not yet saved in Git
+Konflikt in „{}“	Conflict in “{}”
+{} Zeilen neu	{} lines new
+{} Zeilen entfernt	{} lines removed
+Übernommen. Die Kopie liegt im Papierkorb.	Taken over. The copy is in the trash.
+Vergleich nicht möglich: {}	Comparison not possible: {}
+Datei nicht lesbar: {}	File not readable: {}
+Schließen	Close
+Neu von anderen	New from others
+Im Heft zeigen, was andere geändert haben	Show in the notebook what others changed
+Hinweis ausblenden	Hide this hint
+Neues von anderen ansehen	View what is new from others
+Neu von anderen: im Menü „Neues von anderen ansehen“	New from others: “View what is new from others” in the menu
+Neues von anderen ist grün markiert	What is new from others is marked green
+Neu von anderen  ·  {}	New from others  ·  {}
+Verglichen mit deinem Stand vor dem Abgleich	Compared with your state before the sync
+Bibliothek öffnen, Fach wechseln	Open library, change subject
+Hochladen fehlgeschlagen: {}. Hat das Repository dort schon Inhalt, es mit „Klonen …“ holen.	Upload failed: {}. If the repository there already has content, get it with “Clone …”.
+Der Ordner liegt schon im Git-Repository {}.	The folder is already in the Git repository {}.
+Git eingerichtet in {}. Kritzel speichert beim Schließen eines Heftes.	Git set up in {}. Kritzel saves when you close a notebook.
+Git hält jede Fassung der Hefte fest und gleicht sie über ein Repository ab, etwa auf GitHub oder GitLab. Kritzel erkennt ein Repository von selbst, wenn der Ordner der Hefte darin liegt; die Befehlszeile braucht es nicht.	Git keeps every version of your notebooks and syncs them through a repository, for example on GitHub or GitLab. Kritzel finds a repository by itself when the notebook folder lies inside one; no command line needed.
+Holt ein Repository, das es schon gibt, in einen neuen Ordner und verknüpft es als Fach. Beim Schließen eines Heftes speichert, holt und lädt Kritzel.	Gets an existing repository into a new folder and links it as a subject. When you close a notebook, Kritzel saves, pulls and pushes.
+Git einrichten	Set up Git
+In diesem Ordner einrichten	Set up in this folder
+Die Hefte bleiben, wo sie sind: {}. Mit der Adresse eines leeren Repositorys lädt Kritzel sie dorthin hoch.	The notebooks stay where they are: {}. With the address of an empty repository Kritzel uploads them there.
+Vorhandenes Repository klonen	Clone an existing repository
+Holt ein Repository, das es schon gibt (z. B. vom anderen Gerät), in einen neuen Ordner und verknüpft es als Fach.	Gets an existing repository (for example from your other device) into a new folder and links it as a subject.
+Adresse des Repositorys (HTTPS oder SSH)	Repository address (HTTPS or SSH)
+Adresse des Repositorys (optional)	Repository address (optional)
+Die Anmeldung kommt von Git selbst (Anmeldehelfer oder SSH-Schlüssel).	Sign-in comes from Git itself (credential helper or SSH key).
+Ohne Adresse bleiben die Fassungen auf diesem Gerät; eine Adresse lässt sich später hier nachtragen.	Without an address the versions stay on this device; you can add an address here later.
+Wird eingerichtet …	Setting up …
+Einrichten	Set up
+Jedes Fach ist ein Ordner, z. B. Mathe. Kritzel legt seine Hefte darin im Unterordner „{}“ ab; PDFs und andere Unterlagen bleiben, wo sie sind. Das gewählte Fach zeigt die Bibliothek.	Each subject is a folder, e.g. Math. Kritzel keeps its notebooks there in the subfolder “{}”; PDFs and other material stay where they are. The library shows the chosen subject.
+Fach hinzufügen …	Add subject …
+Aus der Nextcloud …	From Nextcloud …
+Anmeldung läuft …	Signing in …
+Abgleich läuft …	Syncing …
+Deine Hefte auf allen Geräten: Kritzel gleicht seinen Ordner mit deiner Cloud ab.	Your notebooks on all devices: Kritzel syncs its folder with your cloud.
+1  Cloud wählen	1  Choose a cloud
+Eigene, Firmen- oder Hochschul-Cloud. Anmeldung im Browser, auch mit Zwei-Faktor.	Your own, company or university cloud. Sign-in in the browser, two-factor works too.
+Microsoft-Konto. Braucht eine Anwendungs-ID (Client-ID) aus dem Azure-Portal, dieselbe wie in Android Alt.	Microsoft account. Needs an application ID (client ID) from the Azure portal, the same as in Android Alt.
+Angemeldet bei Nextcloud	Signed in to Nextcloud
+Gilt für Nextcloud-Ablagen (Fächer direkt in der Nextcloud). Der Kritzel-Ordner gleicht damit noch nicht ab.	Used for Nextcloud storages (subjects directly in Nextcloud). The Kritzel folder does not sync with it yet.
+2  Anmelden	2  Sign in
+Danach mit dem Microsoft-Konto anmelden, mit dem auch Android Alt abgleicht. Hefte aus „Kritzel/_data“ erscheinen dann hier.	Then sign in with the Microsoft account that Android Alt syncs with. Notebooks from “Kritzel/_data” then appear here.
+Bitte zuerst die Anwendungs-ID eintragen.	Please enter the application ID first.
+2  Adresse eingeben und anmelden	2  Enter the address and sign in
+Für Nextcloud-Ablagen anmelden	Sign in for Nextcloud storages
+Ordner in der Nextcloud, den Kritzel abgleicht	Folder in Nextcloud that Kritzel syncs
+Die Anmeldung läuft im Browser. Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.	You sign in in the browser. Kritzel gets its own app password, which you can revoke any time in Nextcloud under Settings › Security.
+Im Browser anmelden	Sign in in the browser
+Ordner: {}/_data	Folder: {}/_data
+Kritzel lädt neue Hefte, lädt Änderungen hoch und gleicht beim Schließen eines Heftes ab. Haben beide Seiten dasselbe Heft geändert, bleibt die Fassung von {} als Konfliktkopie erhalten.	Kritzel downloads new notebooks, uploads changes and syncs when you close a notebook. If both sides changed the same notebook, the version from {} is kept as a conflict copy.
+Erkannt: Die Hefte liegen im Git-Repository {}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt.	Found: the notebooks are in the Git repository {}. When you close a notebook, Kritzel commits the changes, pulls and pushes; a notebook changed on both sides is merged stroke by stroke.
+Kein Repository gefunden. Liegt der Ordner der Hefte in einem Git-Repository, erkennt Kritzel es von selbst. Sonst hier einrichten oder ein vorhandenes klonen.	No repository found. If the notebook folder lies in a Git repository, Kritzel finds it by itself. Otherwise set one up here or clone an existing one.
+Ein ZIP aller Hefte im Ordner unten (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB.	A ZIP of all notebooks in the folder below (the last three are kept). That is a lot of data: several hundred MB with many notebooks.
+Ordner für die Sicherung	Folder for the backup
+Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup. Andere Dateien in diesem Ordner fasst Kritzel nicht an.	From the top folder of your cloud, e.g. Backups/Kritzel. Empty: Kritzel/_backup. Kritzel leaves other files in this folder alone.
+Der Ordner darf kein „.“ oder „..“ enthalten.	The folder must not contain “.” or “..”.

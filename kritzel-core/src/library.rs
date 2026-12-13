@@ -158,6 +158,18 @@ pub fn move_tab(order: &[String], ids: &[&str], moved: &str, before: Option<&str
     out
 }
 
+/// New stored order after sorting the tabs of the current group (tab menu "Tabs sortieren", 2026-12-12): `sorted`
+/// are its tab IDs in their new order; the order of other groups in `order` stays.
+pub fn sort_tabs(order: &[String], sorted: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = order
+        .iter()
+        .filter(|o| !sorted.contains(&o.as_str()))
+        .cloned()
+        .collect();
+    out.extend(sorted.iter().map(|id| (*id).to_owned()));
+    out
+}
+
 /// Custom tab color of a notebook (0xRRGGBB), stored as `"tabColor": "#rrggbb"`.
 pub fn tab_color(meta: &DocMeta) -> Option<u32> {
     let text = meta.extra.get("tabColor")?.as_str()?.strip_prefix('#')?;
@@ -721,5 +733,13 @@ mod unarchive_tests {
         assert_eq!(tab_order(&ids2, &with_other), vec![0, 3, 1, 2, 4]);
         let moved = move_tab(&with_other, &["a", "d", "b", "c", "e"], "a", None);
         assert_eq!(moved, vec!["x", "y", "d", "b", "c", "e", "a"]);
+    }
+
+    #[test]
+    fn sorting_the_tabs_of_a_group_keeps_other_groups() {
+        let order: Vec<String> = ["x", "c", "y", "a"].map(String::from).to_vec();
+        let sorted = sort_tabs(&order, &["a", "b", "c"]);
+        assert_eq!(sorted, vec!["x", "y", "a", "b", "c"]);
+        assert_eq!(tab_order(&["c", "b", "a"], &sorted), vec![2, 1, 0]);
     }
 }

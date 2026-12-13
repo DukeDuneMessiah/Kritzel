@@ -126,6 +126,8 @@ pub(super) enum Cmd {
     HideAll,
     TaskSolution,
     FocusTimer,
+    /// The notebook's versions from Git, with the changes on the pages (`versions_ui.rs`).
+    History,
 }
 
 // Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
@@ -332,6 +334,7 @@ impl Cmd {
             Self::HideAll => ("r_tape", "Alles zudecken", true, false),
             Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
             Self::FocusTimer => ("r_study", "Fokus-Timer", true, true),
+            Self::History => ("r_history", "Verlauf", true, false),
         };
         Info {
             icon,
@@ -375,6 +378,16 @@ pub(super) struct RibbonState {
     props_seq: u64,
     /// Dragged pen (index in the set).
     drag: Option<usize>,
+    /// A Draw tool dragged between "Weitere Befehle" and the bar: the tool and whether it goes into the bar
+    /// (`true`, from the menu) or out of it (`false`, from the bar).
+    tool_drag: Option<(Cmd, bool)>,
+    /// Where the bar lay in the last frame (drop target).
+    bar: Option<Rect>,
+}
+
+/// Bit of a Draw tool in `ribbonDrawTools`; `None` for other commands.
+fn draw_tool_bit(cmd: Cmd) -> Option<u16> {
+    draw_tools().find(|(_, c)| *c == cmd).map(|(bit, _)| bit)
 }
 
 impl RibbonState {
@@ -436,6 +449,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::HideAll => "Zudecken",
         Cmd::TaskSolution => "Aufgabe",
         Cmd::FocusTimer => "Fokus",
+        Cmd::History => "Verlauf",
         Cmd::Lasso
         | Cmd::Text
         | Cmd::Shapes
@@ -610,6 +624,10 @@ impl Editor {
                     view.push(ViewMode);
                 }
                 view.extend([Fit, Comments]);
+                // Only for notebooks in a Git repository (desktop storage location with Git).
+                if self.git_tracked {
+                    view.push(History);
+                }
                 let mut groups = vec![paper, cmds(&pages)];
                 if a.has_page_navigation() {
                     groups.push(if self.navigation_pages {
@@ -633,6 +651,20 @@ impl Editor {
                 groups.push(cmds(&[TaskSolution, FocusTimer]));
                 groups
             }
+        }
+    }
+
+    /// Whether undo and redo can run now, for buttons outside the ribbon (the app header).
+    pub(crate) fn history_enabled(&self) -> (bool, bool) {
+        (self.cmd_enabled(Cmd::Undo), self.cmd_enabled(Cmd::Redo))
+    }
+
+    /// Undo (or redo) from a button outside the ribbon, like the ribbon's own buttons.
+    pub(crate) fn history_step(&mut self, redo: bool) {
+        if redo {
+            self.active_mut().do_redo();
+        } else {
+            self.active_mut().do_undo();
         }
     }
 
@@ -872,6 +904,7 @@ impl Editor {
                 self.active_mut().media.overview = true;
                 Ok(None)
             }
+            Cmd::History => Ok(Some(EdAction::GitHistory)),
             Cmd::Sidebar => {
                 self.show_pages = !self.show_pages;
                 Ok(None)
@@ -1331,10 +1364,12 @@ impl Editor {
                 crate::i18n::tx(info.label)
             }
         };
-        let sense = if enabled {
-            Sense::click()
-        } else {
+        let sense = if !enabled {
             Sense::hover()
+        } else if self.ribbon == Ribbon::Draw && draw_tool_bit(cmd).is_some() {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
         };
         let resp = Self::toolbar_tooltip(
             ui.interact(rect, ui.scope_id().with(("ribbon", cmd)), sense),
@@ -1430,6 +1465,10 @@ impl Editor {
         };
         let rect = Rect::from_min_size(pos2(x, cy - h / 2.0), vec2(w, h));
         let resp = self.cmd_button(ui, rect, cmd, labeled, th, icons);
+        // Only pinned Draw tools have drag sense on their button.
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            self.ribbon_state.tool_drag = Some((cmd, false));
+        }
         let mut act = None;
         match cmd {
             Cmd::Shapes => {
@@ -2981,13 +3020,16 @@ impl Editor {
                 *act = a;
             }
         }
-        // Left, always the same
-        for (i, group) in [
-            &[Cmd::Undo, Cmd::Redo][..],
-            &[Cmd::Hand, Cmd::Lasso, Cmd::Text][..],
-        ]
-        .iter()
-        .enumerate()
+        // Left, always the same; undo and redo move into the header in the navigation layout.
+        let history: &[Cmd] = if self.history_in_head {
+            &[]
+        } else {
+            &[Cmd::Undo, Cmd::Redo]
+        };
+        for (i, group) in [history, &[Cmd::Hand, Cmd::Lasso, Cmd::Text][..]]
+            .iter()
+            .filter(|group| !group.is_empty())
+            .enumerate()
         {
             if i > 0 {
                 x = Self::separator(ui, x, cy, th);
@@ -3186,7 +3228,9 @@ impl Editor {
             .collect();
         let draw_hidden = self.ribbon == Ribbon::Draw
             && self.ribbon_draw_tools & DRAW_TOOL_MASK != DRAW_TOOL_MASK;
-        let always_more = draw_hidden || !extra.is_empty();
+        // Keep an unpin target available when every tool fits in the bar.
+        let dragging_from_bar = self.ribbon_state.tool_drag.is_some_and(|(_, pin)| !pin);
+        let always_more = draw_hidden || dragging_from_bar || !extra.is_empty();
         let fit = fit_groups(&widths, mid.width(), pens_total, always_more);
         let cy = mid.center().y;
         let mut x = mid.left();
@@ -3210,9 +3254,11 @@ impl Editor {
                 x = nx;
             }
         }
+        let mut more = None;
         if fit.shown < groups.len() || always_more {
             x = Self::separator(ui, x, cy, th);
             let rect = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
+            more = Some(rect.intersect(ui.clip_rect()));
             let resp = ui
                 .interact(rect, ui.scope_id().with("ribbon_more"), Sense::click())
                 .on_hover_text(crate::i18n::t("Weitere Befehle"));
@@ -3221,33 +3267,137 @@ impl Editor {
                     .rect_filled(rect, CornerRadius::same(7), th.hover());
             }
             icons.paint(ui.painter(), rect.center(), 20.0, "r_more", th.ink);
-            egui::Popup::menu(&resp).app_menu().show(|ui| {
-                let pinned = self.ribbon_draw_tools;
-                let unpinned = draw_tools()
-                    .filter(|(bit, _)| draw_hidden && pinned & *bit == 0)
-                    .map(|(_, cmd)| Item::Cmd(cmd));
-                let items: Vec<Item> = groups[fit.shown..]
-                    .iter()
-                    .flatten()
-                    .copied()
-                    .chain(unpinned)
-                    .chain(extra.iter().map(|&c| Item::Cmd(c)))
-                    .collect();
-                // One width for all rows, with room for the switches.
-                let labels = items.iter().filter_map(|item| match item {
-                    Item::Cmd(cmd) => Some((cmd.info().label, "")),
-                    _ => None,
-                });
-                ui.set_width(super::pointer::menu_width(ui, labels) + 48.0);
-                for item in items {
-                    let a = self.overflow_entry(ui, item, th);
-                    if a.is_some() {
-                        act = a;
+            egui::Popup::menu(&resp)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .app_menu()
+                .show(|ui| {
+                    let pinned = self.ribbon_draw_tools;
+                    let unpinned = draw_tools()
+                        .filter(|(bit, _)| draw_hidden && pinned & *bit == 0)
+                        .map(|(_, cmd)| Item::Cmd(cmd));
+                    let items: Vec<Item> = groups[fit.shown..]
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .chain(unpinned)
+                        .chain(extra.iter().map(|&c| Item::Cmd(c)))
+                        .collect();
+                    // One width for all rows, with room for the switches.
+                    let labels = items.iter().filter_map(|item| match item {
+                        Item::Cmd(cmd) => Some((cmd.info().label, "")),
+                        _ => None,
+                    });
+                    ui.set_width(super::pointer::menu_width(ui, labels) + 48.0);
+                    for item in items {
+                        let a = self.overflow_entry(ui, item, th);
+                        if a.is_some() {
+                            act = a;
+                        }
                     }
-                }
-            });
+                });
+        }
+        self.ribbon_state.bar = Some(mid);
+        if let Some(a) = self.tool_drag_step(ui, mid, more, th, icons) {
+            act = Some(a);
         }
         act
+    }
+
+    /// Highlight the drop target of a Draw tool and update the pinned tools on release.
+    fn tool_drag_step(
+        &mut self,
+        ui: &Ui,
+        bar: Rect,
+        more: Option<Rect>,
+        th: &Theme,
+        icons: &mut Icons,
+    ) -> Option<EdAction> {
+        let (cmd, pin) = self.ribbon_state.tool_drag?;
+        let bit = draw_tool_bit(cmd)?;
+        let (pointer, released) = ui.input(|i| {
+            let released = i.pointer.button_released(egui::PointerButton::Primary);
+            let pos = if released {
+                // Touch releases also send PointerGone, so use the position of the release itself.
+                i.pointer.interact_pos()
+            } else if i.pointer.primary_down() && !i.key_pressed(egui::Key::Escape) {
+                i.pointer.latest_pos()
+            } else {
+                None
+            };
+            (pos, released)
+        });
+        let Some(pointer) = pointer else {
+            self.ribbon_state.tool_drag = None;
+            return None;
+        };
+        let target = if pin { Some(bar) } else { more };
+        let target = target.filter(|rect| rect.contains(pointer));
+        if released {
+            self.ribbon_state.tool_drag = None;
+            target?;
+            let tools = if pin {
+                self.ribbon_draw_tools | bit
+            } else {
+                self.ribbon_draw_tools & !bit
+            };
+            self.ribbon_draw_tools = tools;
+            egui::Popup::close_all(ui.ctx());
+            return Some(EdAction::RibbonDrawTools(tools));
+        }
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("ribbon_tool_drag"),
+        ));
+        if let Some(target) = target {
+            painter.rect_stroke(
+                target.shrink(2.0),
+                CornerRadius::same(8),
+                Stroke::new(2.0, th.acc),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let info = cmd.info();
+        let drops = target.is_some();
+        let hint = match (pin, drops) {
+            (true, true) => "Loslassen: in die Leiste",
+            (true, false) => "In die Leiste ziehen",
+            (false, true) => "Loslassen: in «Weitere Befehle» verschieben",
+            (false, false) => "Zu «Weitere Befehle» ziehen",
+        };
+        let label = painter.layout_no_wrap(
+            crate::i18n::tx(info.label).to_string(),
+            font(13.0, W::Semi),
+            th.ink,
+        );
+        let note = painter.layout_no_wrap(
+            crate::i18n::tx(hint).to_string(),
+            font(11.5, W::Medium),
+            if drops { th.acc } else { th.muted },
+        );
+        let w = 10.0 + 20.0 + 8.0 + label.size().x.max(note.size().x) + 12.0;
+        let r = Rect::from_min_size(pointer + vec2(14.0, 10.0), vec2(w, 46.0));
+        painter.rect_filled(
+            r.translate(vec2(0.0, 3.0)),
+            CornerRadius::same(10),
+            Color32::from_black_alpha(40),
+        );
+        painter.rect_filled(r, CornerRadius::same(10), th.surface);
+        painter.rect_stroke(
+            r,
+            CornerRadius::same(10),
+            Stroke::new(1.0, if drops { th.acc } else { th.line2 }),
+            egui::StrokeKind::Inside,
+        );
+        icons.paint(
+            &painter,
+            pos2(r.left() + 20.0, r.center().y),
+            20.0,
+            info.icon,
+            th.ink,
+        );
+        painter.galley(pos2(r.left() + 38.0, r.top() + 6.0), label, th.ink);
+        painter.galley(pos2(r.left() + 38.0, r.top() + 26.0), note, th.muted);
+        None
     }
 
     fn overflow_entry(&mut self, ui: &mut Ui, item: Item, th: &Theme) -> Option<EdAction> {
@@ -3266,7 +3416,15 @@ impl Editor {
         let mut act = None;
         match cmd {
             Cmd::Shapes => {
-                ui.menu_button(crate::i18n::tx(info.label), |ui| self.shape_items(ui, th));
+                let row =
+                    ui.menu_button(crate::i18n::tx(info.label), |ui| self.shape_items(ui, th));
+                if row
+                    .response
+                    .interact(Sense::drag())
+                    .drag_started_by(egui::PointerButton::Primary)
+                {
+                    self.ribbon_state.tool_drag = Some((cmd, true));
+                }
             }
             Cmd::Split => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
@@ -3337,6 +3495,16 @@ impl Editor {
                     }
                 };
                 self.text_icons = icons;
+                // Use the same response so egui can distinguish a click from a drag on the row.
+                let resp = if self.ribbon == Ribbon::Draw && draw_tool_bit(cmd).is_some() {
+                    let resp = resp.interact(Sense::drag());
+                    if resp.drag_started_by(egui::PointerButton::Primary) {
+                        self.ribbon_state.tool_drag = Some((cmd, true));
+                    }
+                    resp
+                } else {
+                    resp
+                };
                 if enabled && resp.clicked() {
                     act = self.run_cmd(cmd, ui.ctx());
                     // A switch stays in its menu so several can be set in a row; a command closes it.
@@ -3427,8 +3595,18 @@ mod tests {
         width: f32,
         events: Vec<egui::Event>,
     ) -> Option<EdAction> {
+        frame_with_output(ed, ctx, width, events).0
+    }
+
+    fn frame_with_output(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> (Option<EdAction>, egui::FullOutput, egui::Id) {
         let mut icons = Icons::default();
         let mut act = None;
+        let mut ribbon_id = egui::Id::NULL;
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0))),
@@ -3436,6 +3614,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
+                ribbon_id = ui.scope_id().with(egui::IdSalt::new("ribbon_middle"));
                 act = ed.editor_ui(
                     ui,
                     &Theme::DARK,
@@ -3449,28 +3628,49 @@ mod tests {
             },
         );
         out.textures_delta.clear();
-        act
+        (act, out, ribbon_id)
     }
 
     fn click(ed: &mut Editor, ctx: &egui::Context, width: f32, pos: Pos2) -> Option<EdAction> {
         frame(ed, ctx, width, vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
-            let act = frame(
-                ed,
-                ctx,
-                width,
-                vec![egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: Default::default(),
-                }],
-            );
+            let act = frame(ed, ctx, width, vec![pointer_button(pos, pressed)]);
             if !pressed {
                 return act;
             }
         }
         None
+    }
+
+    fn pointer_button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    fn touch_drag(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        width: f32,
+        from: Pos2,
+        to: Pos2,
+    ) -> Option<EdAction> {
+        frame(
+            ed,
+            ctx,
+            width,
+            vec![egui::Event::PointerMoved(from), pointer_button(from, true)],
+        );
+        frame(ed, ctx, width, vec![egui::Event::PointerMoved(to)]);
+        frame(
+            ed,
+            ctx,
+            width,
+            vec![pointer_button(to, false), egui::Event::PointerGone],
+        )
     }
 
     fn onenote_editor() -> (Editor, egui::Context) {
@@ -3486,6 +3686,160 @@ mod tests {
     /// Left edge of the section middle: undo, redo | hand, lasso, text |.
     fn middle_left() -> f32 {
         4.0 + 2.0 * (BTN + GAP) + SEP + 3.0 * (BTN + GAP) + SEP
+    }
+
+    fn open_draw_overflow(ed: &mut Editor, ctx: &egui::Context, width: f32) -> egui::Id {
+        // `read_response` reports the previous pass, so let a changed layout settle first.
+        frame(ed, ctx, width, vec![]);
+        let (_, _, ribbon_id) = frame_with_output(ed, ctx, width, vec![]);
+        let more = ribbon_button(ctx, ribbon_id.with("ribbon_more"));
+        click(ed, ctx, width, more);
+        assert!(egui::Popup::is_any_open(ctx));
+        ribbon_id
+    }
+
+    fn ribbon_button(ctx: &egui::Context, id: egui::Id) -> Pos2 {
+        ctx.read_response(id)
+            .expect("visible ribbon button")
+            .rect
+            .center()
+    }
+
+    fn overflow_label(ed: &mut Editor, ctx: &egui::Context, width: f32, cmd: Cmd) -> Pos2 {
+        let (_, output, _) = frame_with_output(ed, ctx, width, vec![]);
+        let label = crate::i18n::tx(cmd.info().label);
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("visible command in the More commands menu")
+    }
+
+    #[test]
+    fn draw_overflow_switch_toggles_in_both_directions_and_keeps_menu_open() {
+        let (mut ed, ctx) = onenote_editor();
+        let width = 1400.0;
+        ed.ribbon_draw_tools &= !draw_tool_bit(Cmd::Ruler).unwrap();
+        open_draw_overflow(&mut ed, &ctx, width);
+        for on in [true, false] {
+            let ruler = overflow_label(&mut ed, &ctx, width, Cmd::Ruler);
+            click(&mut ed, &ctx, width, ruler);
+            assert_eq!(ed.ruler.is_some(), on);
+            assert!(egui::Popup::is_any_open(&ctx));
+        }
+    }
+
+    #[test]
+    fn draw_overflow_laser_click_runs_the_command_and_closes_the_menu() {
+        let (mut ed, ctx) = onenote_editor();
+        let width = 1400.0;
+        open_draw_overflow(&mut ed, &ctx, width);
+        let laser = overflow_label(&mut ed, &ctx, width, Cmd::Laser);
+        click(&mut ed, &ctx, width, laser);
+        assert!(ed.tool == Tool::Laser);
+        assert!(!egui::Popup::is_any_open(&ctx));
+    }
+
+    #[test]
+    fn pinned_draw_tools_open_shapes_and_toggle_snap_on_click() {
+        let (mut ed, ctx) = onenote_editor();
+        let width = 1400.0;
+        let (_, _, ribbon_id) = frame_with_output(&mut ed, &ctx, width, vec![]);
+        let snap = ribbon_button(&ctx, ribbon_id.with(("ribbon", Cmd::Snap)));
+        let before = ed.snap_enabled;
+        let act = click(&mut ed, &ctx, width, snap);
+        assert!(matches!(act, Some(EdAction::Snap(on)) if on != before));
+
+        let shapes = ribbon_button(&ctx, ribbon_id.with(("ribbon", Cmd::Shapes)));
+        click(&mut ed, &ctx, width, shapes);
+        assert!(ed.tool == Tool::Shape);
+        assert!(ed.shape_menu);
+    }
+
+    #[test]
+    fn draw_tool_unpins_only_on_more_commands_and_can_be_pinned_again() {
+        let (mut ed, ctx) = onenote_editor();
+        let width = 1400.0;
+        let start = ed.ribbon_draw_tools;
+        let (_, _, ribbon_id) = frame_with_output(&mut ed, &ctx, width, vec![]);
+        let shapes = ribbon_button(&ctx, ribbon_id.with(("ribbon", Cmd::Shapes)));
+        let bar = ed.ribbon_state.bar.expect("ribbon");
+        let canvas = shapes + vec2(0.0, 200.0);
+        assert!(touch_drag(&mut ed, &ctx, width, shapes, canvas).is_none());
+        assert_eq!(ed.ribbon_draw_tools, start);
+        assert!(!ed.shape_menu);
+
+        let more = ribbon_button(&ctx, ribbon_id.with("ribbon_more"));
+        let unpinned = start & !draw_tool_bit(Cmd::Shapes).unwrap();
+        let act = touch_drag(&mut ed, &ctx, width, shapes, more);
+        assert!(matches!(act, Some(EdAction::RibbonDrawTools(tools)) if tools == unpinned));
+        assert_eq!(ed.ribbon_draw_tools, unpinned);
+
+        open_draw_overflow(&mut ed, &ctx, width);
+        let shapes = overflow_label(&mut ed, &ctx, width, Cmd::Shapes);
+        let act = touch_drag(&mut ed, &ctx, width, shapes, bar.center());
+        assert!(matches!(act, Some(EdAction::RibbonDrawTools(tools)) if tools == start));
+        assert_eq!(ed.ribbon_draw_tools, start);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert!(ed.ribbon_state.tool_drag.is_none());
+    }
+
+    /// Picture of a tool being dragged from the menu into the bar: `cargo test -p kritzel-desktop --lib
+    /// ribbon_tool_drag_snapshot -- --ignored`, `target/onenote-qa/ribbon-werkzeug-ziehen.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn ribbon_tool_drag_snapshot() {
+        use crate::qa_render;
+        let (mut ed, ctx) = onenote_editor();
+        ed.ribbon = Ribbon::Draw;
+        ed.ribbon_draw_tools = kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS;
+        let th = Theme::LIGHT;
+        th.apply(&ctx);
+        let mut icons = Icons::default();
+        let mut output = None;
+        for frame in 0..4 {
+            if let Some(out) = output.as_mut() {
+                qa_render::upload(out);
+            }
+            let mut input = qa_render::input(1024.0, 320.0, frame);
+            if let Some(bar) = ed.ribbon_state.bar {
+                let at = pos2(bar.center().x + 80.0, bar.center().y);
+                ed.ribbon_state.tool_drag = Some((Cmd::Grid, true));
+                input.events.push(egui::Event::PointerMoved(at));
+                if frame == 2 {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            output = Some(ctx.run_ui(input, |ui| {
+                ed.editor_ui(
+                    ui,
+                    &th,
+                    &mut icons,
+                    &PenFrame {
+                        samples: vec![],
+                        near: false,
+                    },
+                    false,
+                );
+            }));
+        }
+        qa_render::save(
+            &ctx,
+            output.unwrap(),
+            1024.0,
+            320.0,
+            "ribbon-werkzeug-ziehen",
+        );
     }
 
     /// Every command with "labels under icons" keeps its label inside its own button, next to the neighbours and inside
@@ -4434,6 +4788,7 @@ mod tests {
             HideAll,
             TaskSolution,
             FocusTimer,
+            History,
         ] {
             let info = cmd.info();
             assert!(

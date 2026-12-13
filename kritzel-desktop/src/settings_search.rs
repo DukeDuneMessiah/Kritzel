@@ -274,6 +274,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: Some(None),
         };
         let mut search = Search::default();
         let mut out = ctx.run_ui(
@@ -301,6 +302,12 @@ mod tests {
                 .iter()
                 .any(|e| e.section == 0 && e.title == "Sprache · Language")
         );
+        assert!(search.entries.iter().any(|entry| {
+            entry.group == "Auswahl"
+                && entry.title == "Handschrift ausrichten"
+                && entry.words.contains("straighten handwriting")
+                && entry.words.contains("lasso")
+        }));
     }
 
     fn texts(shapes: &[egui::Shape], out: &mut Vec<(String, egui::Rect)>) {
@@ -375,6 +382,7 @@ mod tests {
             browser: false,
             view: None,
             cloud: None,
+            git: Some(None),
         };
         let mut t = 0.0;
         let mut run = |events: Vec<egui::Event>| {
@@ -397,7 +405,7 @@ mod tests {
                         &info,
                         th,
                         &mut icons,
-                        None,
+                        true,
                     );
                 },
             );

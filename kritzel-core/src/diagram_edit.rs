@@ -136,35 +136,40 @@ pub fn snap_lines(
 }
 
 /// Least squares: coefficients `c` with `Σ c[i] * rows[k][i] ≈ ys[k]`; `None` on numerical problems.
-fn lsq(rows: &[Vec<f64>], ys: &[f64]) -> Option<Vec<f64>> {
-    let n = rows.first()?.len();
-    let mut m = vec![vec![0.0; n + 1]; n];
-    for (r, y) in rows.iter().zip(ys) {
-        for i in 0..n {
-            for j in 0..n {
+pub(crate) fn lsq<const N: usize>(
+    rows: impl Iterator<Item = [f64; N]>,
+    ys: &[f64],
+) -> Option<[f64; N]> {
+    let mut m = [[0.0; N]; N];
+    let mut rhs = [0.0; N];
+    for (r, y) in rows.zip(ys) {
+        for i in 0..N {
+            for j in 0..N {
                 m[i][j] += r[i] * r[j];
             }
-            m[i][n] += r[i] * y;
+            rhs[i] += r[i] * y;
         }
     }
-    for c in 0..n {
-        let piv = (c..n).fold(c, |p, r| if m[r][c].abs() > m[p][c].abs() { r } else { p });
+    for c in 0..N {
+        let piv = (c..N).fold(c, |p, r| if m[r][c].abs() > m[p][c].abs() { r } else { p });
         if m[piv][c].abs() < 1e-9 {
             return None;
         }
         m.swap(c, piv);
-        for r in 0..n {
+        rhs.swap(c, piv);
+        for r in 0..N {
             if r == c {
                 continue;
             }
             let f = m[r][c] / m[c][c];
-            let pivot_row = m[c].clone();
-            for (cell, pv) in m[r][c..=n].iter_mut().zip(&pivot_row[c..=n]) {
+            let pivot_row = m[c];
+            for (cell, pv) in m[r][c..].iter_mut().zip(&pivot_row[c..]) {
                 *cell -= f * pv;
             }
+            rhs[r] -= f * rhs[c];
         }
     }
-    Some((0..n).map(|i| m[i][n] / m[i][i]).collect())
+    Some(std::array::from_fn(|i| rhs[i] / m[i][i]))
 }
 
 struct CurveFit {
@@ -177,12 +182,9 @@ fn rms_of(ts: &[f64], ys: &[f64], f: &dyn Fn(f64) -> f64) -> f64 {
     (sum / ts.len() as f64).sqrt()
 }
 
-fn fit_poly(ts: &[f64], ys: &[f64], deg: usize) -> Option<CurveFit> {
-    let rows: Vec<Vec<f64>> = ts
-        .iter()
-        .map(|t| (0..=deg).map(|i| t.powi(i as i32)).collect())
-        .collect();
-    let c = lsq(&rows, ys)?;
+fn fit_poly<const N: usize>(ts: &[f64], ys: &[f64]) -> Option<CurveFit> {
+    let rows = ts.iter().map(|t| std::array::from_fn(|i| t.powi(i as i32)));
+    let c = lsq::<N>(rows, ys)?;
     let f = move |t: f64| c.iter().rev().fold(0.0, |v, ci| v * t + ci);
     Some(CurveFit {
         rms: rms_of(ts, ys, &f),
@@ -190,9 +192,59 @@ fn fit_poly(ts: &[f64], ys: &[f64], deg: usize) -> Option<CurveFit> {
     })
 }
 
+/// A sinusoid with arbitrary phase and vertical offset, at one fixed angular frequency.
+pub(crate) struct SineFit {
+    pub(crate) rms: f64,
+    omega: f64,
+    coefficients: [f64; 3],
+}
+
+impl SineFit {
+    /// The fitted wave in page terms when `t` runs from -1 at `start` to 1 at `end`; `base` is added to its middle.
+    pub(crate) fn wave(&self, start: f64, end: f64, base: f64) -> crate::wave::Wave {
+        let [a, b, c] = self.coefficients;
+        crate::wave::Wave {
+            start,
+            end,
+            middle: base + c,
+            slope: 0.0,
+            amplitude: a.hypot(b),
+            // t covers two units, so one period of `omega` in t is half as long along the span.
+            period: (end - start).abs() * std::f64::consts::PI / self.omega,
+            phase: (b.atan2(a) - self.omega).rem_euclid(std::f64::consts::TAU),
+        }
+    }
+
+    pub(crate) fn eval(&self, t: f64) -> f64 {
+        let [a, b, c] = self.coefficients;
+        let (sin, cos) = (self.omega * t).sin_cos();
+        a * sin + b * cos + c
+    }
+
+    pub(crate) fn amplitude(&self) -> f64 {
+        self.coefficients[0].hypot(self.coefficients[1])
+    }
+}
+
+/// Shared least-squares sine fit for chart smoothing and held ink. Each sweep uses a fixed 3 × 3 matrix.
+pub(crate) fn fit_sine_at(ts: &[f64], ys: &[f64], omega: f64) -> Option<SineFit> {
+    let rows = ts.iter().map(|t| {
+        let (sin, cos) = (omega * t).sin_cos();
+        [sin, cos, 1.0]
+    });
+    let coefficients = lsq(rows, ys)?;
+    let mut fit = SineFit {
+        rms: 0.0,
+        omega,
+        coefficients,
+    };
+    fit.rms = rms_of(ts, ys, &|t| fit.eval(t));
+    Some(fit)
+}
+
 /// Sine `y = a sin(wt) + b cos(wt) + c`; `w` is searched over 0.5 to 6 half periods.
 fn fit_sine(ts: &[f64], ys: &[f64]) -> Option<CurveFit> {
-    let mut best: Option<CurveFit> = None;
+    let mut best: Option<SineFit> = None;
     let mut step = 0;
     loop {
         let p = 0.5 + step as f64 * 0.05;
@@ -201,22 +253,16 @@ fn fit_sine(ts: &[f64], ys: &[f64]) -> Option<CurveFit> {
         }
         step += 1;
         let w = std::f64::consts::PI * p;
-        let rows: Vec<Vec<f64>> = ts
-            .iter()
-            .map(|t| vec![(w * t).sin(), (w * t).cos(), 1.0])
-            .collect();
-        if let Some(c) = lsq(&rows, ys) {
-            let f = move |t: f64| c[0] * (w * t).sin() + c[1] * (w * t).cos() + c[2];
-            let r = rms_of(ts, ys, &f);
-            if best.as_ref().is_none_or(|b| r < b.rms) {
-                best = Some(CurveFit {
-                    rms: r,
-                    eval: Box::new(f),
-                });
+        if let Some(fit) = fit_sine_at(ts, ys, w) {
+            if best.as_ref().is_none_or(|b| fit.rms < b.rms) {
+                best = Some(fit);
             }
         }
     }
-    best
+    best.map(|fit| CurveFit {
+        rms: fit.rms,
+        eval: Box::new(move |t| fit.eval(t)),
+    })
 }
 
 /// Smooths drawn curves in the chart: line, parabola, cubic curve or sine, whichever fits best.
@@ -252,11 +298,11 @@ pub fn smooth_curves(
                     .collect();
             let ys: Vec<f64> = st.p.as_chunks::<3>().0.iter().map(|p| p[1]).collect();
             let tol = 0.03 * dx.max(dy);
-            let mut fit = (1..=2)
-                .filter_map(|deg| fit_poly(&ts, &ys, deg))
-                .find(|f| f.rms <= tol);
+            let mut fit = fit_poly::<2>(&ts, &ys)
+                .filter(|f| f.rms <= tol)
+                .or_else(|| fit_poly::<3>(&ts, &ys).filter(|f| f.rms <= tol));
             if fit.is_none() {
-                let cubic = fit_poly(&ts, &ys, 3);
+                let cubic = fit_poly::<4>(&ts, &ys);
                 let sine = fit_sine(&ts, &ys).map(|s| CurveFit {
                     rms: s.rms * 1.15,
                     eval: s.eval,

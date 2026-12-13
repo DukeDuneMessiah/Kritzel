@@ -568,6 +568,215 @@ mod tests {
         ed
     }
 
+    /// Endless canvas with three hand-placed "slides": a title, a sketch far to the right and a summary below.
+    fn framed_editor() -> Editor {
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-praesentation", "title": "Beispiel: Präsentation",
+            "pages": [kritzel_core::endless::new_page("ep".into())]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(kritzel_core::KritzelFile::new(meta), None);
+        let el = |v: serde_json::Value| -> Element { serde_json::from_value(v).unwrap() };
+        let mut elements = vec![
+            el(
+                serde_json::json!({"t":"x","id":"t1","text":"Wasserkreislauf","x":120,"y":120,"size":44,"c":-14540254}),
+            ),
+            el(
+                serde_json::json!({"t":"x","id":"t1b","text":"Pfeiltasten oder ‹ › blättern von Rahmen zu Rahmen","x":120,"y":200,"size":18,"c":-10066330}),
+            ),
+            el(
+                serde_json::json!({"t":"f","id":"sonne","k":"ELLIPSE","pen":"BALLPOINT","c":-26368,"w":4,"p":[1700,120,1820,120,1700,240]}),
+            ),
+            el(
+                serde_json::json!({"t":"f","id":"wolke","k":"ELLIPSE","pen":"BALLPOINT","c":-12627531,"w":4,"p":[1950,180,2200,180,1950,280]}),
+            ),
+            el(
+                serde_json::json!({"t":"x","id":"t2","text":"Verdunstung → Wolken → Regen","x":1680,"y":660,"size":22,"c":-14540254}),
+            ),
+            el(
+                serde_json::json!({"t":"x","id":"t3","text":"Zusammenfassung","x":620,"y":1320,"size":34,"c":-14540254}),
+            ),
+            el(
+                serde_json::json!({"t":"x","id":"t3b","text":"1. Sonne erwärmt das Meer\n2. Dampf steigt auf und kühlt ab\n3. Regen fällt zurück","x":620,"y":1400,"size":20,"c":-12303292}),
+            ),
+        ];
+        // Handwritten wave under the title.
+        let wave: Vec<f64> = (0..40)
+            .flat_map(|i| {
+                let x = 120.0 + f64::from(i) * 15.0;
+                [x, 280.0 + (f64::from(i) * 0.6).sin() * 12.0, 0.5]
+            })
+            .collect();
+        elements.push(el(serde_json::json!({"t":"s","id":"welle","pen":"BALLPOINT","c":-14575885,"w":3,"p":wave})));
+        // The sea on the second slide.
+        let sea: Vec<f64> = (0..41)
+            .flat_map(|i| {
+                let x = 1650.0 + f64::from(i) * 15.0;
+                [x, 560.0 + (f64::from(i) * 0.8).sin() * 14.0, 0.5]
+            })
+            .collect();
+        elements.push(el(
+            serde_json::json!({"t":"s","id":"meer","pen":"BALLPOINT","c":-14575885,"w":5,"p":sea}),
+        ));
+        *ed.elements_mut() = elements;
+        let frame = |n: f64, x: f64, y: f64, w: f64, h: f64| -> Frame {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("r{n}"), "x": x, "y": y, "w": w, "h": h, "n": n, "fmt": "A4q"
+            }))
+            .unwrap()
+        };
+        ed.store_frames(vec![
+            frame(1.0, 60.0, 40.0, 842.0, 595.0),
+            frame(2.0, 1580.0, 60.0, 760.0, 680.0),
+            frame(3.0, 560.0, 1240.0, 842.0, 595.0),
+        ]);
+        ed
+    }
+
+    fn present_frame(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        frame: u32,
+        keys: &[egui::Key],
+    ) -> egui::FullOutput {
+        let mut input = crate::qa_render::input(1024.0, 640.0, frame);
+        for key in keys {
+            input.events.push(egui::Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+        }
+        let mut icons = crate::icons::Icons::default();
+        ctx.run_ui(input, |ui| {
+            ed.editor_ui(
+                ui,
+                &Theme::LIGHT,
+                &mut icons,
+                &PenFrame {
+                    samples: vec![],
+                    near: false,
+                },
+                false,
+            );
+        })
+    }
+
+    /// Presenting an endless canvas with output frames shows them one by one (GitHub #2, "Prezi"-like).
+    #[test]
+    fn presenting_an_endless_canvas_moves_from_frame_to_frame() {
+        let mut ed = framed_editor();
+        let slides = print_frames::slides(&ed.endless_config().frames);
+        assert!(
+            slides.len() >= 2,
+            "the example content needs several frames"
+        );
+        ed.start_presentation();
+        let ctx = egui::Context::default();
+        present_frame(&mut ed, &ctx, 0, &[]).textures_delta.clear();
+        let canvas = ed.canvas_rect.expect("canvas drawn");
+        let size = [f64::from(canvas.width()), f64::from(canvas.height())];
+        let camera = |ed: &Editor| {
+            (
+                f64::from(ed.zoom),
+                [f64::from(ed.offset.x), f64::from(ed.offset.y)],
+            )
+        };
+        let near = |a: print_frames::Camera, b: print_frames::Camera| {
+            (a.0 - b.0).abs() < 1e-3
+                && (a.1[0] - b.1[0]).abs() < 0.5
+                && (a.1[1] - b.1[1]).abs() < 0.5
+        };
+        assert!(near(
+            camera(&ed),
+            print_frames::frame_camera(&slides[0], size, 24.0)
+        ));
+        present_frame(&mut ed, &ctx, 1, &[egui::Key::ArrowRight])
+            .textures_delta
+            .clear();
+        // Finish the move at once.
+        if let Some(p) = &mut ed.presentation
+            && let Some((_, since)) = &mut p.moving
+        {
+            *since -= std::time::Duration::from_secs(2);
+        }
+        present_frame(&mut ed, &ctx, 2, &[]).textures_delta.clear();
+        assert!(near(
+            camera(&ed),
+            print_frames::frame_camera(&slides[1], size, 24.0)
+        ));
+        // Back with the left arrow; a paper notebook keeps the old presentation.
+        present_frame(&mut ed, &ctx, 3, &[egui::Key::ArrowLeft])
+            .textures_delta
+            .clear();
+        assert_eq!(ed.presentation.as_ref().map(|p| p.slide), Some(0));
+    }
+
+    /// Picture of a presentation half-way between two frames: `cargo test -p kritzel-desktop --lib
+    /// presentation_slides_snapshot -- --ignored`, `target/onenote-qa/praesentation-rahmen*.png`.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
+    fn presentation_slides_snapshot() {
+        let mut ed = framed_editor();
+        ed.start_presentation();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut output = None;
+        for (frame, name) in [
+            (0, ""),
+            (1, ""),
+            (2, ""),
+            (3, "praesentation-rahmen"),
+            (4, ""),
+            (5, ""),
+            (6, "praesentation-rahmen-weg"),
+        ] {
+            if let Some(out) = output.as_mut() {
+                crate::qa_render::upload(out);
+            }
+            let keys: &[egui::Key] = if frame == 4 {
+                &[egui::Key::ArrowRight]
+            } else {
+                &[]
+            };
+            if frame == 6
+                && let Some(p) = &mut ed.presentation
+                && let Some((_, since)) = &mut p.moving
+            {
+                // Half-way through the move.
+                *since = web_time::Instant::now() - std::time::Duration::from_millis(375);
+            }
+            if frame == 5 || frame == 6 {
+                ed.invalidate_shapes();
+            }
+            let out = present_frame(&mut ed, &ctx, frame, keys);
+            if name.is_empty() {
+                output = Some(out);
+            } else {
+                crate::qa_render::save(&ctx, out, 1024.0, 640.0, name);
+                output = None;
+            }
+        }
+    }
+
+    /// Example notebook for the presentation of an endless canvas: `cargo test -p kritzel-desktop --lib
+    /// example_notebook_presentation -- --ignored`, written to `claude/beispiele/praesentation/`.
+    #[test]
+    #[ignore = "Schreibt das Beispielheft ins Repo"]
+    fn example_notebook_presentation() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/praesentation");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ed = framed_editor();
+        let path = dir.join("Beispiel Präsentation.kritzel");
+        kritzel_core::storage::save_archive(&ed.file, &path).unwrap();
+        let back = kritzel_core::storage::read_archive(&path).unwrap();
+        assert_eq!(back.endless_data().unwrap().export_frames("ep").len(), 3);
+    }
+
     #[test]
     fn exporting_an_endless_notebook_shows_the_page_preview_first() {
         let mut ed = endless_editor();

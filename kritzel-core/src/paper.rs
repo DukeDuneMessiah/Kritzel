@@ -9,6 +9,29 @@
 //! Tempo: [`marks`] computes once per page (A4 graph paper about 470 lines, dot grid about 2300 dots, under
 //! 0.1 ms); the UI keeps the result per format in memory and only draws the visible part per frame.
 
+/// Dark reading view ("Dunkel anzeigen", GitHub #2): the lightness of a color is turned over while hue and
+/// saturation stay (in HSL: `L → 1 − L`), then squeezed between a soft black and a soft white. White paper becomes
+/// dark gray, black text light gray, a yellow highlight stays yellow, dark blue ink becomes light blue.
+pub fn night([r, g, b]: [u8; 3]) -> [u8; 3] {
+    const LOW: u16 = 0x1E;
+    const HIGH: u16 = 0xE4;
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let shift = 255 - i16::from(max) - i16::from(min);
+    let turn = |c: u8| {
+        let c = (i16::from(c) + shift).clamp(0, 255) as u16;
+        (LOW + c * (HIGH - LOW) / 255) as u8
+    };
+    [turn(r), turn(g), turn(b)]
+}
+
+/// [`night`] for a buffer of RGBA pixels (alpha unchanged).
+pub fn night_rgba(rgba: &mut [u8]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let [r, g, b] = night([px[0], px[1], px[2]]);
+        px[..3].copy_from_slice(&[r, g, b]);
+    }
+}
+
 /// Page points per millimeter (pages are measured in PDF points, A4 = 595 × 842).
 pub const PT_PER_MM: f64 = 72.0 / 25.4;
 
@@ -815,6 +838,23 @@ fn style_handwriting(p: &mut Page, xh: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_night_view_turns_lightness_and_keeps_the_hue() {
+        assert_eq!(
+            night([255, 255, 255]),
+            [0x1E; 3],
+            "white paper becomes dark gray"
+        );
+        assert_eq!(night([0, 0, 0]), [0xE4; 3], "black text becomes light gray");
+        // Yellow (lightness 50 %) keeps its color; dark blue becomes light blue.
+        assert_eq!(night([255, 255, 0]), [0xE4, 0xE4, 0x1E]);
+        let [r, g, b] = night([0, 0, 120]);
+        assert!(b > r && b > g && r > 100, "light blue, got {r} {g} {b}");
+        let mut px = [255, 255, 255, 7];
+        night_rgba(&mut px);
+        assert_eq!(px, [0x1E, 0x1E, 0x1E, 7]);
+    }
 
     #[test]
     fn every_style_is_known_and_new_styles_have_marks() {

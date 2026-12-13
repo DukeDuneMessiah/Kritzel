@@ -30,7 +30,7 @@ pub(crate) struct Split {
     pub open: bool,
     pub editor: Option<Box<Editor>>,
     pub active: bool,
-    /// A PDF opened alongside follows notebook tabs.
+    /// Keep a PDF alongside when returning to the notebook that opened it.
     pdf: bool,
     docs: Vec<Entry>,
     last_tools: Option<Tools>,
@@ -61,6 +61,12 @@ impl Split {
             editor.save()?;
         }
         Ok(())
+    }
+
+    pub(crate) fn needs_save(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.dirty || editor.saving_in_background())
     }
 
     pub(crate) fn poll_save(&mut self, ctx: &egui::Context) -> Option<String> {
@@ -184,18 +190,17 @@ impl Editor {
             return None;
         }
         let mut split = std::mem::take(&mut self.split);
+        if let Some(editor) = &mut split.editor {
+            editor.release_pen_hold();
+        }
         split.active = false;
         split.last_tools = None;
         Some(split)
     }
 
-    pub(crate) fn attach_alongside_pdf(&mut self, saved: &mut Option<Split>) {
-        if self.split.editor.is_none()
-            && let Some(split) = saved.take()
-        {
-            self.split = split;
-            self.fit_pending = true;
-        }
+    pub(crate) fn attach_alongside_pdf(&mut self, split: Split) {
+        self.split = split;
+        self.fit_pending = true;
     }
 
     /// How far the notebook starts right of `rect` (the canvas): 0 unless the document alongside is on the left.
@@ -217,6 +222,16 @@ impl Editor {
             self.split.ratio = 1.0 - self.split.ratio;
         }
         self.split.view = view;
+    }
+
+    pub fn set_split_view_defaults(&mut self, view: SplitView) {
+        if self.split.editor.is_none() {
+            self.set_split_view(view);
+        }
+    }
+
+    pub fn clear_split_scroll_override(&mut self) {
+        self.split.view.scroll = None;
     }
 
     pub fn toggle_split(&mut self, docs: Vec<Entry>) -> Result<(), String> {
@@ -742,6 +757,9 @@ impl Split {
                 if toggle(ui, "r_split", "Links statt rechts anzeigen", view.on_left) {
                     view.on_left = !view.on_left;
                 }
+                if toggle(ui, "r_moon", "Dunkel anzeigen", view.dark) {
+                    view.dark = !view.dark;
+                }
             });
     }
 
@@ -942,6 +960,7 @@ impl Split {
             ed.scroll_pages = self.view.scroll.unwrap_or(primary.scroll_pages);
             ed.lock_zoom = self.view.lock_zoom;
             ed.lock_sideways = self.view.lock_sideways;
+            ed.night = self.view.dark;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
             ed.scribble_erase = primary.scribble_erase;
@@ -994,14 +1013,21 @@ impl Split {
                     .collect(),
                 near: pen.near,
             };
+            let day = crate::ink::set_night(ed.night);
             ed.canvas_ui(&mut child, right, th, icons, &filtered, eraser, allow);
+            crate::ink::set_night(day);
             // A tape palette chosen in this pane's tape bar is stored by the main editor (`store_preferences`).
             if let Some(index) = ed.pending_tape_palette.take() {
                 primary.choose_tape_palette(index);
             }
             let mut view = self.view;
-            let (badge_action, pressed) =
-                Self::pane_header(ed, &mut child, head, &mut view, th, icons);
+            // On the tablet the header is a foreground area. A full settings page or another
+            // app-level overlay must cover it and receive its taps.
+            let (badge_action, pressed) = if primary.input_blocked {
+                (None, None)
+            } else {
+                Self::pane_header(ed, &mut child, head, &mut view, th, icons)
+            };
             if view != self.view {
                 if view.on_left != self.view.on_left {
                     self.ratio = 1.0 - share;

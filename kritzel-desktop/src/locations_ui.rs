@@ -190,30 +190,26 @@ impl App {
         let mut close = false;
         let active = self.cfg.locations.active.clone();
         let width = (ctx.content_rect().width() - 56.0).clamp(260.0, 600.0);
-        let modal = egui::Modal::new(egui::Id::unique("kritzel_notebook_locations"))
-            .frame(
-                egui::Frame::new()
-                    .fill(crate::material::dialog_fill(th, th.bg))
-                    .stroke(crate::material::dialog_stroke(Stroke::new(1.0, th.line2)))
-                    .corner_radius(crate::material::dialog_radius(20.0))
-                    .inner_margin(egui::Margin::same(22)),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                crate::material::style_if_android(ui, th);
+        // The look of the newer dialogs (`material::card`, `widgets`), user feedback 2026-12-13.
+        let icons = &mut self.icons;
+        let modal = crate::material::card(
+            ctx,
+            th,
+            egui::Id::unique("kritzel_notebook_locations"),
+            width,
+            |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                ui.label(egui::RichText::new(crate::i18n::t("Fächer und Ablagen")).font(font(21.0, W::Semi)).color(th.ink));
                 let sub = self.cfg.settings.notebook_subfolder.trim().to_string();
-                ui.label(
-                    egui::RichText::new(crate::i18n::trs(format!(
+                crate::material::card_title(
+                    ui,
+                    th,
+                    "Fächer und Ablagen",
+                    Some(&crate::i18n::trs(format!(
                         "Jedes Fach ist ein Ordner, z. B. Mathe. Kritzel legt seine Hefte darin im Unterordner „{}“ ab; \
-                         PDFs und andere Unterlagen bleiben, wo sie sind.",
+                         PDFs und andere Unterlagen bleiben, wo sie sind. Das gewählte Fach zeigt die Bibliothek.",
                         if sub.is_empty() { "00_Kritzel" } else { &sub }
-                    )))
-                    .font(font(13.0, W::Regular))
-                    .color(th.muted),
+                    ))),
                 );
-                ui.add_space(6.0);
                 if let Some(browser) = &mut self.locations_ui.remote {
                     if remote_browser_ui(ui, ctx, th, browser, &client, &mut action) {
                         self.locations_ui.remote = None;
@@ -225,11 +221,20 @@ impl App {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         if let Some(root) = &self.cfg.root {
-                            let mut path = kritzel_core::file_browser::display_path(&root.join("_data"));
+                            let mut path =
+                                kritzel_core::file_browser::display_path(&root.join("_data"));
                             if let Some(note) = nextcloud_note(None, &root.join("_data"), &client) {
                                 path = format!("{note} · {path}");
                             }
-                            match location_card(ui, th, "Bisheriger Kritzel-Ordner", &path, active.is_none(), None, &mut Vec::new()) {
+                            match location_card(
+                                ui,
+                                th,
+                                "Bisheriger Kritzel-Ordner",
+                                &path,
+                                active.is_none(),
+                                None,
+                                &mut Vec::new(),
+                            ) {
                                 Some(CardAction::Select) => action = Some(Action::Select(None)),
                                 Some(CardAction::Unlink | CardAction::Move(_)) | None => {}
                             }
@@ -241,34 +246,64 @@ impl App {
                                 .data_path()
                                 .map(|p| kritzel_core::file_browser::display_path(&p))
                                 .unwrap_or_default();
-                            if let Some(note) = nextcloud_note(Some(location), &location.parent, &client) {
-                                path = if location.remote().is_some() { note } else { format!("{note} · {path}") };
+                            if let Some(note) =
+                                nextcloud_note(Some(location), &location.parent, &client)
+                            {
+                                path = if location.remote().is_some() {
+                                    note
+                                } else {
+                                    format!("{note} · {path}")
+                                };
                             }
                             let selected = active.as_deref() == Some(location.id.as_str());
-                            match location_card(ui, th, &location.name, &path, selected, Some((&location.id, i, total)), &mut rows) {
+                            match location_card(
+                                ui,
+                                th,
+                                &location.name,
+                                &path,
+                                selected,
+                                Some((&location.id, i, total)),
+                                &mut rows,
+                            ) {
                                 Some(CardAction::Select) => {
                                     action = Some(Action::Select(Some(location.id.clone())))
                                 }
-                                Some(CardAction::Unlink) => action = Some(Action::Unlink(location.id.clone())),
-                                Some(CardAction::Move(to)) => action = Some(Action::Reorder(location.id.clone(), to)),
+                                Some(CardAction::Unlink) => {
+                                    action = Some(Action::Unlink(location.id.clone()))
+                                }
+                                Some(CardAction::Move(to)) => {
+                                    action = Some(Action::Reorder(location.id.clone(), to))
+                                }
                                 None => {}
                             }
                         }
                         if let Some((from, to)) = location_drop(ui, th, &rows) {
-                            action = Some(Action::Reorder(self.cfg.locations.entries[from].id.clone(), to));
+                            action = Some(Action::Reorder(
+                                self.cfg.locations.entries[from].id.clone(),
+                                to,
+                            ));
                         }
                         if self.cfg.locations.entries.is_empty() && self.cfg.root.is_none() {
-                            ui.label(egui::RichText::new(crate::i18n::t("Noch kein Fach verknüpft.")).color(th.muted));
+                            ui.label(
+                                egui::RichText::new(crate::i18n::t("Noch kein Fach verknüpft."))
+                                    .color(th.muted),
+                            );
                         }
                     });
                 ui.add_space(4.0);
                 // Subfolder for new subjects (same setting as under Settings › storage location).
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(crate::i18n::t("Unterordner für neue Fächer")).font(font(13.5, W::Medium)).color(th.ink));
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(&mut self.cfg.settings.notebook_subfolder)
-                            .hint_text(crate::i18n::t("00_Kritzel"))
-                            .desired_width(150.0),
+                crate::widgets::row(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Unterordner für neue Fächer"))
+                            .font(font(13.0, W::Medium))
+                            .color(th.ink),
+                    );
+                    let edit = crate::widgets::text_field(
+                        ui,
+                        th,
+                        &mut self.cfg.settings.notebook_subfolder,
+                        "00_Kritzel",
+                        160.0,
                     );
                     if edit.changed() {
                         self.locations_ui.subfolder_dirty = true;
@@ -285,49 +320,55 @@ impl App {
                     self.cfg.settings.notebook_subfolder.trim(),
                 );
                 if let Err(error) = &valid {
-                    ui.label(egui::RichText::new(crate::i18n::tx(error)).font(font(12.0, W::Regular)).color(th.err));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tx(error))
+                            .font(font(12.0, W::Regular))
+                            .color(th.err),
+                    );
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let add = ui
-                        .add_enabled(
-                            self.locations_ui.picker.is_none() && valid.is_ok(),
-                            egui::Button::new(
-                                egui::RichText::new(crate::i18n::t("+  Fach hinzufügen …")).font(font(14.0, W::Semi)).color(th.onacc),
-                            )
-                            .fill(th.acc)
-                            .corner_radius(18.0)
-                            .min_size(vec2(0.0, 36.0)),
-                        )
-                        .on_hover_text(crate::i18n::t("Ordner wählen, z. B. Mathe. Der Unterordner für Hefte wird angelegt."));
+                crate::widgets::row(ui, |ui| {
+                    use crate::widgets::Kind::{Primary, Secondary};
+                    let add = crate::widgets::button(
+                        ui,
+                        th,
+                        icons,
+                        Primary,
+                        Some("m_add"),
+                        "Fach hinzufügen …",
+                        self.locations_ui.picker.is_none() && valid.is_ok(),
+                    )
+                    .on_hover_text(crate::i18n::t(
+                        "Ordner wählen, z. B. Mathe. Der Unterordner für Hefte wird angelegt.",
+                    ));
                     if add.clicked() {
                         action = Some(Action::Pick);
                     }
-                    let remote = ui
-                        .add_enabled(
-                            valid.is_ok(),
-                            egui::Button::new(
-                                egui::RichText::new(crate::i18n::t("Nextcloud-Ordner …")).font(font(14.0, W::Semi)),
-                            )
-                            .corner_radius(18.0)
-                            .min_size(vec2(0.0, 36.0)),
-                        )
-                        .on_hover_text(
-                            crate::i18n::t("Ein Fach direkt aus der Nextcloud, ohne Nextcloud-Client (z. B. am Tablet): gleiche Ordner und Dateinamen wie am PC."),
-                        );
+                    let remote = crate::widgets::button(
+                        ui,
+                        th,
+                        icons,
+                        Secondary,
+                        Some("a_cloud"),
+                        "Aus der Nextcloud …",
+                        valid.is_ok(),
+                    )
+                    .on_hover_text(
+                        crate::i18n::t("Ein Fach direkt aus der Nextcloud, ohne Nextcloud-Client (z. B. am Tablet): gleiche Ordner und Dateinamen wie am PC."),
+                    );
                     if remote.clicked() {
                         action = Some(Action::BrowseRemote);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new(egui::RichText::new(crate::i18n::t("Fertig")).font(font(14.0, W::Medium))).corner_radius(18.0).min_size(vec2(84.0, 36.0)))
+                        if crate::widgets::button(ui, th, icons, Secondary, None, "Fertig", true)
                             .clicked()
                         {
                             close = true;
                         }
                     });
                 });
-            });
+            },
+        );
         if close || modal.should_close() {
             self.locations_ui.open = false;
             self.locations_ui.client_folders = None;
@@ -418,7 +459,7 @@ impl App {
     }
 
     /// Links the chosen subject folder with the configured subfolder (default `00_Kritzel`).
-    fn link_location(
+    pub(super) fn link_location(
         &mut self,
         mut locations: NotebookLocations,
         parent: PathBuf,
