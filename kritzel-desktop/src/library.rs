@@ -769,14 +769,22 @@ impl Library {
         }
     }
 
-    /// Name of the connected provider (OneDrive, Nextcloud) for the hints at the cloud.
-    #[cfg(not(target_arch = "wasm32"))]
-    /// For the settings: the connected cloud provider, `None` when no provider is connected.
+    /// For the settings: the connected cloud provider, `None` when no provider is connected (always in the browser,
+    /// which has no cloud sync).
     pub fn cloud_provider(&self) -> Option<&'static str> {
-        (self.cloud != crate::onedrive_ui::CloudState::Off)
-            .then_some(self.cloud_name.unwrap_or("OneDrive"))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            (self.cloud != crate::onedrive_ui::CloudState::Off)
+                .then_some(self.cloud_name.unwrap_or("OneDrive"))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
     }
 
+    /// Name of the connected provider (OneDrive, Nextcloud) for the hints at the cloud.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn set_cloud_name(&mut self, name: Option<&'static str>) {
         self.cloud_name = name;
     }
