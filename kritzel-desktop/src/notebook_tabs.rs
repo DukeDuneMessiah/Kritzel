@@ -1085,9 +1085,10 @@ impl App {
             .and_then(|inner| inner.inner)
     }
 
-    /// Header of the navigation layout (user wish 2026-12-13), from the left: undo and redo of the open notebook,
-    /// the navigation switch, then the sections of the ribbon. The subject picker moves into the navigation; only
-    /// while the navigation is hidden it stays here, after the switch. The rest of the header moves the window.
+    /// Header of the navigation layout (user wish 2026-12-13), from the left: the navigation switch at the edge (as in
+    /// other apps), undo and redo of the open notebook, then the sections of the ribbon. The subject picker moves into
+    /// the navigation; only while the navigation is hidden it stays here, after undo and redo. The rest of the header
+    /// moves the window.
     fn navigation_head_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -1102,7 +1103,8 @@ impl App {
         } else {
             34.0
         };
-        let mut x = bar.left() + 4.0;
+        let toggle = self.navigation_toggle(ui, bar.left() + 6.0, bar, th);
+        let mut x = toggle.right() + 4.0;
         if let Some(ed) = &self.editor {
             let (can_undo, can_redo) = ed.history_enabled();
             for (redo, enabled, icon, tip) in [
@@ -1115,10 +1117,8 @@ impl App {
                 }
                 x = r.right();
             }
-            x += 4.0;
         }
-        let toggle = self.navigation_toggle(ui, x, bar, th);
-        x = toggle.right() + 6.0;
+        x += 6.0;
         if !self.navigation.is_expanded() {
             x = self.fach_button(ui, x, bar, th, &mut act).right() + 6.0;
         }

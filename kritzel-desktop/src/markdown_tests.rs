@@ -843,7 +843,7 @@ fn pages_are_added_named_moved_and_deleted_in_the_list() {
     assert!(!b.app.cfg.settings.navigation_pages);
 }
 
-/// User wish 2026-12-13: in the navigation layout the header starts with undo, redo, the navigation switch and the
+/// User wish 2026-12-13: in the navigation layout the header starts with the navigation switch, undo, redo and the
 /// ribbon sections; the subject picker (with the way to the library) sits on top of the navigation instead.
 #[test]
 fn navigation_header_holds_history_and_sections_and_the_navigation_the_subject_picker() {
@@ -864,7 +864,11 @@ fn navigation_header_holds_history_and_sections_and_the_navigation_the_subject_p
     b.click("Seite hinzufügen");
     assert_eq!(pages(&mut b), before + 1);
     let undo = b.at("Rückgängig");
-    assert!(undo.x < 60.0 && undo.y < head, "{undo:?}");
+    let toggle = b.at("Navigation ausblenden");
+    assert!(
+        toggle.x < undo.x && undo.x < 120.0 && undo.y < head,
+        "{toggle:?} {undo:?}"
+    );
     b.press(undo, egui::PointerButton::Primary);
     assert_eq!(pages(&mut b), before);
     // The ribbon leaves undo out; it is in the header.

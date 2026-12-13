@@ -38,7 +38,7 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - Calmer header in the Ribbon view: the open notebook is a pill lightly tinted in its color, the chosen section a
   light pill; the line in the notebook color stays. The tab menu can sort the tabs by name or date.
 - The open tab no longer shows ⋮: right-click it (or tap it again, or hold it on the tablet) for its menu.
-- With the navigation list in the Ribbon view the header starts with undo, redo, the navigation switch and the
+- With the navigation list in the Ribbon view the header starts with the navigation switch, undo, redo and the
   sections Draw, Insert, Page and Study. The subject picker, with the way to the library, sits on top of the list.
 
 - The lasso shows **Straighten handwriting** by name. Settings search also finds instructions for it.
