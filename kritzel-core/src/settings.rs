@@ -184,6 +184,9 @@ pub struct Settings {
     pub backup_to_cloud: bool,
     #[serde(rename = "lastCloudBackup")]
     pub last_cloud_backup: i64,
+    /// Folder of the weekly cloud backup, from the top of the cloud (empty: `Kritzel/_backup`).
+    #[serde(rename = "cloudBackupFolder")]
+    pub cloud_backup_folder: String,
     #[serde(rename = "lastBackup")]
     pub last_backup: i64,
     #[serde(rename = "penAction")]
@@ -595,6 +598,7 @@ impl Default for Settings {
             auto_backup: true,
             backup_to_cloud: true,
             last_cloud_backup: 0,
+            cloud_backup_folder: String::new(),
             last_backup: 0,
             pen_action: "ERASER".into(),
             palette_index: 0,

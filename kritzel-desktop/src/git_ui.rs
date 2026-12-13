@@ -4,11 +4,15 @@
 use super::*;
 use std::sync::mpsc;
 
-/// Dialog "Git-Repository klonen".
+/// Dialog "Git einrichten": make the notebook folder a repository (`here`), or clone one as a new subject.
 #[derive(Default)]
 pub(super) struct GitClone {
     url: String,
     error: String,
+    /// The notebook folder when it is not in a repository yet: the dialog offers to set it up there.
+    here: Option<PathBuf>,
+    /// Clone instead of setting up `here`.
+    cloning: bool,
     job: Option<mpsc::Receiver<Result<PathBuf, String>>>,
 }
 
@@ -219,8 +223,17 @@ impl App {
         self.git_history = Some(dialog);
     }
 
+    /// Opens "Git einrichten". Without a repository around the notebook folder it starts with "set up here".
     pub(super) fn open_git_clone(&mut self) {
-        self.git_clone = Some(GitClone::default());
+        let here = match self.git_root() {
+            Some(_) => None,
+            None => self.lib.data_dir().map(Path::to_path_buf),
+        };
+        self.git_clone = Some(GitClone {
+            cloning: here.is_none(),
+            here,
+            ..Default::default()
+        });
     }
 
     pub(super) fn git_clone_ui(&mut self, ctx: &egui::Context, th: &Theme) {
@@ -229,6 +242,16 @@ impl App {
         };
         if let Some(rx) = &dialog.job {
             match rx.try_recv() {
+                Ok(Ok(folder)) if !dialog.cloning => {
+                    // Set up here: the next sync commits the notebooks (and pushes them with a remote).
+                    self.git_root_for = None;
+                    self.git_due = true;
+                    self.toast(crate::i18n::trs(format!(
+                        "Git eingerichtet in {}. Kritzel speichert beim Schließen eines Heftes.",
+                        folder.display()
+                    )));
+                    return;
+                }
                 Ok(Ok(folder)) => {
                     let locations = self.cfg.locations.clone();
                     match self.link_location(locations, folder) {
@@ -247,28 +270,100 @@ impl App {
         }
         let busy = dialog.job.is_some();
         let mut choice = None;
-        let modal = material::card(ctx, th, egui::Id::unique("git_clone"), 440.0, |ui| {
-            material::card_title(
+        let icons = &mut self.icons;
+        let modal = material::card(ctx, th, egui::Id::unique("git_clone"), 460.0, |ui| {
+            if dialog.here.is_some() {
+                material::card_title(
+                    ui,
+                    th,
+                    "Git einrichten",
+                    Some(
+                        "Git hält jede Fassung der Hefte fest und gleicht sie über ein Repository ab, etwa auf GitHub oder GitLab. Kritzel erkennt ein Repository von selbst, wenn der Ordner der Hefte darin liegt; die Befehlszeile braucht es nicht.",
+                    ),
+                );
+            } else {
+                material::card_title(
+                    ui,
+                    th,
+                    "Git-Repository klonen",
+                    Some(
+                        "Holt ein Repository, das es schon gibt, in einen neuen Ordner und verknüpft es als Fach. Beim Schließen eines Heftes speichert, holt und lädt Kritzel.",
+                    ),
+                );
+            }
+            if let Some(here) = &dialog.here {
+                let width = ui.available_width();
+                let path = kritzel_core::file_browser::display_path(here);
+                if crate::widgets::option_card(
+                    ui,
+                    th,
+                    "In diesem Ordner einrichten",
+                    &crate::i18n::trs(format!(
+                        "Die Hefte bleiben, wo sie sind: {path}. Mit der Adresse eines leeren Repositorys lädt Kritzel sie dorthin hoch."
+                    )),
+                    !dialog.cloning,
+                    width,
+                )
+                .clicked()
+                    && !busy
+                {
+                    dialog.cloning = false;
+                    dialog.error.clear();
+                }
+                if crate::widgets::option_card(
+                    ui,
+                    th,
+                    "Vorhandenes Repository klonen",
+                    "Holt ein Repository, das es schon gibt (z. B. vom anderen Gerät), in einen neuen Ordner und verknüpft es als Fach.",
+                    dialog.cloning,
+                    width,
+                )
+                .clicked()
+                    && !busy
+                {
+                    dialog.cloning = true;
+                    dialog.error.clear();
+                }
+                ui.add_space(6.0);
+            }
+            crate::widgets::group_label(
                 ui,
                 th,
-                "Git-Repository klonen",
-                Some(
-                    "Adresse des Repositorys (HTTPS oder SSH). Die Anmeldung kommt von Git selbst, über den Anmeldehelfer oder einen SSH-Schlüssel. Das Repository wird als neues Fach verknüpft; beim Schließen eines Heftes speichert, holt und lädt Kritzel.",
-                ),
+                if dialog.cloning {
+                    "Adresse des Repositorys (HTTPS oder SSH)"
+                } else {
+                    "Adresse des Repositorys (optional)"
+                },
             );
-            ui.add_space(8.0);
             let field = crate::widgets::text_field(
                 ui,
                 th,
                 &mut dialog.url,
                 "https://github.com/name/notizen.git",
-                400.0,
+                420.0,
             );
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !busy {
-                choice = Some(true);
+                choice = Some(1);
             }
+            ui.label(
+                egui::RichText::new(crate::i18n::t(if dialog.cloning {
+                    "Die Anmeldung kommt von Git selbst (Anmeldehelfer oder SSH-Schlüssel)."
+                } else {
+                    "Ohne Adresse bleiben die Fassungen auf diesem Gerät; eine Adresse lässt sich später hier nachtragen."
+                }))
+                .font(theme::font(12.0, theme::W::Regular))
+                .color(th.muted),
+            );
             let note = if busy {
-                Some((crate::i18n::t("Wird geklont …").to_string(), th.muted))
+                Some((
+                    crate::i18n::t(if dialog.cloning {
+                        "Wird geklont …"
+                    } else {
+                        "Wird eingerichtet …"
+                    })
+                    .to_string(),
+                    th.muted,
+                ))
             } else if dialog.error.is_empty() {
                 None
             } else {
@@ -282,30 +377,55 @@ impl App {
                         .color(color),
                 );
             }
-            ui.add_space(6.0);
-            if let Some(hit) = material::card_buttons(ui, th, Some("Abbrechen"), "Klonen", false) {
+            ui.add_space(8.0);
+            let confirm = if dialog.cloning {
+                "Klonen"
+            } else {
+                "Einrichten"
+            };
+            if let Some(hit) = crate::widgets::dialog_buttons(
+                ui,
+                th,
+                icons,
+                &[
+                    ("Abbrechen", crate::widgets::Kind::Secondary),
+                    (confirm, crate::widgets::Kind::Primary),
+                ],
+            ) {
                 choice = Some(hit);
             }
         });
         match choice {
-            Some(true) if !busy => {
+            Some(1) if !busy => {
                 let url = dialog.url.trim().to_string();
-                match clone_parent(self.cfg.root.as_deref()) {
-                    Some(parent) if !url.is_empty() => {
-                        let (tx, rx) = mpsc::channel();
-                        let repaint = ctx.clone();
+                let (tx, rx) = mpsc::channel();
+                let repaint = ctx.clone();
+                match (&dialog.here, dialog.cloning) {
+                    (Some(here), false) => {
+                        let here = here.clone();
                         std::thread::spawn(move || {
-                            let _ = tx.send(crate::git_ablage::clone(&url, &parent));
+                            let remote = (!url.is_empty()).then_some(url.as_str());
+                            let _ = tx.send(crate::git_ablage::init(&here, remote));
                             repaint.request_repaint();
                         });
                         dialog.error.clear();
                         dialog.job = Some(rx);
                     }
-                    Some(_) => dialog.error = "Bitte eine Adresse eingeben.".into(),
-                    None => dialog.error = "Kein Ordner für das Repository gefunden.".into(),
+                    _ => match clone_parent(self.cfg.root.as_deref()) {
+                        Some(parent) if !url.is_empty() => {
+                            std::thread::spawn(move || {
+                                let _ = tx.send(crate::git_ablage::clone(&url, &parent));
+                                repaint.request_repaint();
+                            });
+                            dialog.error.clear();
+                            dialog.job = Some(rx);
+                        }
+                        Some(_) => dialog.error = "Bitte eine Adresse eingeben.".into(),
+                        None => dialog.error = "Kein Ordner für das Repository gefunden.".into(),
+                    },
                 }
             }
-            Some(false) => return,
+            Some(0) if !busy => return,
             _ if modal.should_close() && !busy => return,
             _ => {}
         }
@@ -317,42 +437,47 @@ impl App {
 mod tests {
     use super::*;
 
-    /// Picture of the clone dialog with an error: `cargo test -p kritzel-desktop --lib git_clone_snapshot --
-    /// --ignored`, `target/onenote-qa/git-klonen.png`.
+    /// Pictures of "Git einrichten" and of cloning with an error: `cargo test -p kritzel-desktop --lib
+    /// git_clone_snapshot -- --ignored`, `target/onenote-qa/git-einrichten.png` and `git-klonen.png`.
     #[test]
     #[ignore = "Fensterlose GPU-Aufnahme; benötigt lokalen wgpu-Adapter"]
     fn git_clone_snapshot() {
         use crate::qa_render;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/git-clone")
-            .join(format!("{}", std::process::id()));
+        // Outside any repository, so the dialog offers "set up here" (`git-einrichten`) besides cloning.
+        let root = std::env::temp_dir().join(format!("kritzel-git-clone-{}", std::process::id()));
         std::fs::create_dir_all(root.join("_data")).unwrap();
         let cfg = Config {
             root: Some(root.clone()),
             ..Default::default()
         };
         let mut app = App::build(cfg, crate::pen::PenInput::empty(), None);
-        app.open_git_clone();
-        if let Some(dialog) = &mut app.git_clone {
-            dialog.url = "git@github.com:name/notizen.git".into();
-            dialog.error = "Die Adresse nennt kein Repository.".into();
-        }
+        app.lib.set_location(Some(root.join("_data")), None);
         let th = Theme::LIGHT;
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         th.apply(&ctx);
-        let mut output = None;
-        for frame in 0..4 {
-            if let Some(out) = output.as_mut() {
-                qa_render::upload(out);
+        for (name, cloning) in [("git-einrichten", false), ("git-klonen", true)] {
+            app.open_git_clone();
+            let dialog = app.git_clone.as_mut().unwrap();
+            assert!(dialog.here.is_some());
+            if cloning {
+                dialog.cloning = true;
+                dialog.url = "git@github.com:name/notizen.git".into();
+                dialog.error = "Die Adresse nennt kein Repository.".into();
             }
-            output = Some(ctx.run_ui(qa_render::input(800.0, 500.0, frame), |ui| {
-                ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
-                app.git_clone_ui(ui.ctx(), &th);
-            }));
+            let mut output = None;
+            for frame in 0..4 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(800.0, 640.0, frame), |ui| {
+                    ui.painter().rect_filled(ui.max_rect(), 0.0, th.bg);
+                    app.git_clone_ui(ui.ctx(), &th);
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), 800.0, 640.0, name);
+            assert!(app.git_clone.is_some());
         }
-        qa_render::save(&ctx, output.unwrap(), 800.0, 500.0, "git-klonen");
-        assert!(app.git_clone.is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

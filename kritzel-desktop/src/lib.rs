@@ -2009,7 +2009,9 @@ impl eframe::App for App {
                             });
                     });
             }
-            let updates = self.onedrive.ui(&ctx, &th, &mut client, data, pdf);
+            let updates = self
+                .onedrive
+                .ui(&ctx, &th, &mut self.icons, &mut client, data, pdf);
             for path in &updates.files {
                 self.lib.add_file(path);
             }

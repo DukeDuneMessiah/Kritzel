@@ -121,8 +121,23 @@ impl App {
         }
     }
 
+    /// A dialog opened from the settings page lies over it (cloud, subjects, Git clone); Escape closes that first.
+    fn dialog_over_settings(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.onedrive.open || self.locations_ui.open {
+            return true;
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if self.git_clone.is_some() {
+            return true;
+        }
+        false
+    }
+
     pub(super) fn settings(&mut self, ctx: &egui::Context, th: &Theme) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if !self.dialog_over_settings()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.settings_open = false;
             self.learn_pen = false;
             search::clear(ctx);
@@ -234,15 +249,13 @@ impl App {
                 self.toast("Git-Abgleich läuft …");
             }
             if actions.git_clone {
-                self.settings_open = false;
-                search::clear(ctx);
+                // Over the settings page, which stays open behind it (user feedback 2026-12-13).
                 self.open_git_clone();
             }
         }
         if actions.open_cloud {
-            // The cloud window lies under the settings page: close it, the window opens over the library or notebook.
-            self.settings_open = false;
-            search::clear(ctx);
+            // The cloud dialog opens over the settings page, which stays open behind it: closing the page jumped back
+            // into the notebook (user feedback 2026-12-13).
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.onedrive.open = true;
@@ -272,8 +285,6 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if actions.open_locations {
-            self.settings_open = false;
-            self.learn_pen = false;
             self.locations_ui.open = true;
         }
         if let Some(editor) = &mut self.editor {
@@ -2731,11 +2742,13 @@ fn render_section(
                         },
                     );
                     if let Some(git) = &info.git {
+                        // Git needs no command line (user question 2026-12-13): a repository around the notebook
+                        // folder is found by itself, and "Einrichten …" creates one or clones one.
                         let detail = match git {
                             Some(root) => crate::i18n::trs(format!(
-                                "Die Hefte liegen im Git-Repository {root}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt."
+                                "Erkannt: Die Hefte liegen im Git-Repository {root}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt."
                             )),
-                            None => crate::i18n::t("Liegt der Ordner der Hefte in einem Git-Repository, gleicht Kritzel ihn darüber ab. Oder ein Repository klonen und als Fach verknüpfen.").to_string(),
+                            None => crate::i18n::t("Kein Repository gefunden. Liegt der Ordner der Hefte in einem Git-Repository, erkennt Kritzel es von selbst. Sonst hier einrichten oder ein vorhandenes klonen.").to_string(),
                         };
                         c.row("Git-Repository", Some(&detail), |ui| {
                             let kind = crate::widgets::Kind::Secondary;
@@ -2751,8 +2764,13 @@ fn render_section(
                                 )
                                 .clicked();
                             }
+                            let label = if git.is_some() {
+                                "Klonen …"
+                            } else {
+                                "Einrichten …"
+                            };
                             git_clone =
-                                crate::widgets::button(ui, th, icons, kind, None, "Klonen …", true)
+                                crate::widgets::button(ui, th, icons, kind, None, label, true)
                                     .clicked();
                         });
                     }
@@ -2775,8 +2793,27 @@ fn render_section(
                     c.switch(
                         &mut s.backup_to_cloud,
                         "Sicherung wöchentlich in die Cloud legen",
-                        Some("Ein ZIP aller Hefte im Ordner Kritzel/_backup (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB."),
+                        Some("Ein ZIP aller Hefte im Ordner unten (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB."),
                     );
+                    if s.backup_to_cloud {
+                        let folder = kritzel_core::sync_all::backup_dir(&s.cloud_backup_folder);
+                        c.row(
+                            "Ordner für die Sicherung",
+                            Some(match &folder {
+                                Ok(_) => "Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup. Andere Dateien in diesem Ordner fasst Kritzel nicht an.",
+                                Err(error) => error,
+                            }),
+                            |ui| {
+                                crate::widgets::text_field(
+                                    ui,
+                                    th,
+                                    &mut s.cloud_backup_folder,
+                                    kritzel_core::sync_all::BACKUP_DIR,
+                                    200.0,
+                                );
+                            },
+                        );
+                    }
                     c.switch(
                         &mut s.one_drive_pdf_always,
                         "PDFs bei jedem Hochladen aktualisieren",

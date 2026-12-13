@@ -881,6 +881,68 @@ fn navigation_header_holds_history_and_sections_and_the_navigation_the_subject_p
     assert!(b.app.editor.is_none());
 }
 
+/// User feedback 2026-12-13: the cloud, subject and Git dialogs open over the settings page; it stays open behind
+/// them instead of jumping back into the notebook, and Escape closes only the dialog.
+#[test]
+fn dialogs_from_the_settings_open_over_the_settings_page() {
+    let mut b = Bench::new("settings-dialogs", true);
+    b.app.open_wait(&b.data.join("nb1.kritzel"));
+    b.app.settings_open = true;
+    b.app.settings_section = 5;
+    b.settle();
+    // A new window is laid out invisibly in its first frame.
+    b.run(vec![]);
+    b.run(vec![]);
+    b.click("Ablagen verwalten …");
+    assert!(b.app.settings_open && b.app.locations_ui.open);
+    b.key(Key::Escape, Modifiers::NONE);
+    assert!(b.app.settings_open && !b.app.locations_ui.open);
+    // The closed dialog's backdrop still takes the next frame's input.
+    b.run(vec![]);
+    let cloud = b
+        .find("Einrichten …")
+        .or_else(|| b.find("Verwalten …"))
+        .unwrap();
+    b.press(cloud, egui::PointerButton::Primary);
+    assert!(b.app.settings_open && b.app.onedrive.open);
+    b.key(Key::Escape, Modifiers::NONE);
+    assert!(b.app.settings_open && !b.app.onedrive.open);
+}
+
+/// Pictures of the dialogs from the "Ablage und Sicherung" settings, as [`markdown_snapshots`].
+#[test]
+#[ignore]
+fn storage_dialog_snapshots() {
+    for (name, label) in [
+        ("einst-ablage", None),
+        ("einst-cloud", Some("Einrichten …")),
+        ("einst-faecher", Some("Ablagen verwalten …")),
+        ("einst-git", Some("Klonen …")),
+        ("einst-cloud-nextcloud", Some("Einrichten …##nextcloud")),
+    ] {
+        let scene = || {
+            let mut b = Bench::new(name, true);
+            b.app.cfg.settings.dark_mode = 2;
+            b.app.open_wait(&b.data.join("nb1.kritzel"));
+            b.app.settings_open = true;
+            b.app.settings_section = 5;
+            b
+        };
+        let at = label.map(|label| {
+            let mut b = scene();
+            b.settle();
+            b.run(vec![]);
+            b.run(vec![]);
+            b.at(label.split_once("##").map_or(label, |(label, _)| label))
+        });
+        let mut b = scene();
+        if label.is_some_and(|l| l.ends_with("##nextcloud")) {
+            b.app.onedrive.choose_nextcloud_for_test();
+        }
+        b.picture(name, at);
+    }
+}
+
 /// The section navigation with its menus, as [`markdown_snapshots`].
 #[test]
 #[ignore]

@@ -2935,3 +2935,46 @@ Neues von anderen ist grün markiert	What is new from others is marked green
 Neu von anderen  ·  {}	New from others  ·  {}
 Verglichen mit deinem Stand vor dem Abgleich	Compared with your state before the sync
 Bibliothek öffnen, Fach wechseln	Open library, change subject
+Hochladen fehlgeschlagen: {}. Hat das Repository dort schon Inhalt, es mit „Klonen …“ holen.	Upload failed: {}. If the repository there already has content, get it with “Clone …”.
+Der Ordner liegt schon im Git-Repository {}.	The folder is already in the Git repository {}.
+Git eingerichtet in {}. Kritzel speichert beim Schließen eines Heftes.	Git set up in {}. Kritzel saves when you close a notebook.
+Git hält jede Fassung der Hefte fest und gleicht sie über ein Repository ab, etwa auf GitHub oder GitLab. Kritzel erkennt ein Repository von selbst, wenn der Ordner der Hefte darin liegt; die Befehlszeile braucht es nicht.	Git keeps every version of your notebooks and syncs them through a repository, for example on GitHub or GitLab. Kritzel finds a repository by itself when the notebook folder lies inside one; no command line needed.
+Holt ein Repository, das es schon gibt, in einen neuen Ordner und verknüpft es als Fach. Beim Schließen eines Heftes speichert, holt und lädt Kritzel.	Gets an existing repository into a new folder and links it as a subject. When you close a notebook, Kritzel saves, pulls and pushes.
+Git einrichten	Set up Git
+In diesem Ordner einrichten	Set up in this folder
+Die Hefte bleiben, wo sie sind: {}. Mit der Adresse eines leeren Repositorys lädt Kritzel sie dorthin hoch.	The notebooks stay where they are: {}. With the address of an empty repository Kritzel uploads them there.
+Vorhandenes Repository klonen	Clone an existing repository
+Holt ein Repository, das es schon gibt (z. B. vom anderen Gerät), in einen neuen Ordner und verknüpft es als Fach.	Gets an existing repository (for example from your other device) into a new folder and links it as a subject.
+Adresse des Repositorys (HTTPS oder SSH)	Repository address (HTTPS or SSH)
+Adresse des Repositorys (optional)	Repository address (optional)
+Die Anmeldung kommt von Git selbst (Anmeldehelfer oder SSH-Schlüssel).	Sign-in comes from Git itself (credential helper or SSH key).
+Ohne Adresse bleiben die Fassungen auf diesem Gerät; eine Adresse lässt sich später hier nachtragen.	Without an address the versions stay on this device; you can add an address here later.
+Wird eingerichtet …	Setting up …
+Einrichten	Set up
+Jedes Fach ist ein Ordner, z. B. Mathe. Kritzel legt seine Hefte darin im Unterordner „{}“ ab; PDFs und andere Unterlagen bleiben, wo sie sind. Das gewählte Fach zeigt die Bibliothek.	Each subject is a folder, e.g. Math. Kritzel keeps its notebooks there in the subfolder “{}”; PDFs and other material stay where they are. The library shows the chosen subject.
+Fach hinzufügen …	Add subject …
+Aus der Nextcloud …	From Nextcloud …
+Anmeldung läuft …	Signing in …
+Abgleich läuft …	Syncing …
+Deine Hefte auf allen Geräten: Kritzel gleicht seinen Ordner mit deiner Cloud ab.	Your notebooks on all devices: Kritzel syncs its folder with your cloud.
+1  Cloud wählen	1  Choose a cloud
+Eigene, Firmen- oder Hochschul-Cloud. Anmeldung im Browser, auch mit Zwei-Faktor.	Your own, company or university cloud. Sign-in in the browser, two-factor works too.
+Microsoft-Konto. Braucht eine Anwendungs-ID (Client-ID) aus dem Azure-Portal, dieselbe wie in Android Alt.	Microsoft account. Needs an application ID (client ID) from the Azure portal, the same as in Android Alt.
+Angemeldet bei Nextcloud	Signed in to Nextcloud
+Gilt für Nextcloud-Ablagen (Fächer direkt in der Nextcloud). Der Kritzel-Ordner gleicht damit noch nicht ab.	Used for Nextcloud storages (subjects directly in Nextcloud). The Kritzel folder does not sync with it yet.
+2  Anmelden	2  Sign in
+Danach mit dem Microsoft-Konto anmelden, mit dem auch Android Alt abgleicht. Hefte aus „Kritzel/_data“ erscheinen dann hier.	Then sign in with the Microsoft account that Android Alt syncs with. Notebooks from “Kritzel/_data” then appear here.
+Bitte zuerst die Anwendungs-ID eintragen.	Please enter the application ID first.
+2  Adresse eingeben und anmelden	2  Enter the address and sign in
+Für Nextcloud-Ablagen anmelden	Sign in for Nextcloud storages
+Ordner in der Nextcloud, den Kritzel abgleicht	Folder in Nextcloud that Kritzel syncs
+Die Anmeldung läuft im Browser. Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.	You sign in in the browser. Kritzel gets its own app password, which you can revoke any time in Nextcloud under Settings › Security.
+Im Browser anmelden	Sign in in the browser
+Ordner: {}/_data	Folder: {}/_data
+Kritzel lädt neue Hefte, lädt Änderungen hoch und gleicht beim Schließen eines Heftes ab. Haben beide Seiten dasselbe Heft geändert, bleibt die Fassung von {} als Konfliktkopie erhalten.	Kritzel downloads new notebooks, uploads changes and syncs when you close a notebook. If both sides changed the same notebook, the version from {} is kept as a conflict copy.
+Erkannt: Die Hefte liegen im Git-Repository {}. Beim Schließen eines Heftes speichert Kritzel die Änderungen, holt und lädt hoch; ein Heft, das auf beiden Seiten geändert wurde, wird Strich für Strich zusammengeführt.	Found: the notebooks are in the Git repository {}. When you close a notebook, Kritzel commits the changes, pulls and pushes; a notebook changed on both sides is merged stroke by stroke.
+Kein Repository gefunden. Liegt der Ordner der Hefte in einem Git-Repository, erkennt Kritzel es von selbst. Sonst hier einrichten oder ein vorhandenes klonen.	No repository found. If the notebook folder lies in a Git repository, Kritzel finds it by itself. Otherwise set one up here or clone an existing one.
+Ein ZIP aller Hefte im Ordner unten (die letzten drei bleiben). Das ist viel Datenmenge: bei vielen Heften mehrere hundert MB.	A ZIP of all notebooks in the folder below (the last three are kept). That is a lot of data: several hundred MB with many notebooks.
+Ordner für die Sicherung	Folder for the backup
+Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup. Andere Dateien in diesem Ordner fasst Kritzel nicht an.	From the top folder of your cloud, e.g. Backups/Kritzel. Empty: Kritzel/_backup. Kritzel leaves other files in this folder alone.
+Der Ordner darf kein „.“ oder „..“ enthalten.	The folder must not contain “.” or “..”.

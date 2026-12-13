@@ -40,6 +40,12 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - The open tab no longer shows ⋮: right-click it (or tap it again, or hold it on the tablet) for its menu.
 - With the navigation list in the Ribbon view the header starts with the navigation switch, undo, redo and the
   sections Draw, Insert, Page and Study. The subject picker, with the way to the library, sits on top of the list.
+- Cloud sync, "Manage storages" and Git open over the settings instead of jumping back into the notebook.
+- The cloud sync dialog is clearer: choose Nextcloud or OneDrive as a card, then the few fields it needs. The
+  subjects dialog has the look of the other dialogs.
+- Git without the command line: Kritzel still finds a repository by itself, and now sets one up in the notebook
+  folder too (optionally with the address of an empty repository, which the first sync uploads to).
+- The weekly cloud backup can go into a folder of your choice (Settings › Storage and backup).
 
 - The lasso shows **Straighten handwriting** by name. Settings search also finds instructions for it.
 - With Kritzel's own window frame, the Settings title and back button share the row with the window buttons.

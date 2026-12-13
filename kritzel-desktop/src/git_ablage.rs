@@ -163,6 +163,13 @@ pub fn sync(dir: &Path) -> Result<Report, String> {
             run(&root, &["push", "-q"]).map_err(|e| format!("Hochladen fehlgeschlagen: {e}"))?;
             report.pushed = true;
         }
+    } else if has_origin(&root) && run(&root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok() {
+        // A remote without upstream (set up in Kritzel or by hand): the first push links the branch to it, so
+        // nobody has to run `git push -u` in a terminal.
+        run(&root, &["push", "-q", "-u", "origin", "HEAD"]).map_err(|e| {
+            format!("Hochladen fehlgeschlagen: {e}. Hat das Repository dort schon Inhalt, es mit „Klonen …“ holen.")
+        })?;
+        report.pushed = true;
     } else {
         report.local_only = true;
     }
@@ -189,6 +196,29 @@ pub fn sync(dir: &Path) -> Result<Report, String> {
     };
     report.states = rules::file_states(&rel, &tracked, &changes, &unpushed);
     Ok(report)
+}
+
+fn has_origin(root: &Path) -> bool {
+    run(root, &["remote"]).is_ok_and(|names| names.lines().any(|name| name.trim() == "origin"))
+}
+
+/// Makes `dir` (the folder of the notebooks) a Git repository on branch `main`, with `remote` as `origin` if given.
+/// The next sync commits the notebooks and, with a remote, pushes them there. Returns the repository folder.
+pub fn init(dir: &Path, remote: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(root) = repo_root(dir) {
+        return Err(format!(
+            "Der Ordner liegt schon im Git-Repository {}.",
+            root.display()
+        ));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    run(dir, &["init", "-q"])?;
+    // `git init -b` needs Git 2.28; this works with older versions too.
+    let _ = run(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    if let Some(url) = remote.map(str::trim).filter(|url| !url.is_empty()) {
+        run(dir, &["remote", "add", "origin", url])?;
+    }
+    Ok(dir.to_path_buf())
 }
 
 fn ahead_behind(root: &Path) -> Result<(usize, usize), String> {
@@ -484,6 +514,38 @@ mod tests {
         file.write().unwrap()
     }
 
+    /// "Git einrichten" in Kritzel: a plain folder becomes a repository; with a remote the first sync uploads to it.
+    #[test]
+    fn a_folder_set_up_for_git_pushes_to_its_remote_on_the_first_sync() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let tmp =
+            std::env::temp_dir().join(format!("kritzel-git-init-{}", crate::library::now_ms()));
+        let (bare, dir) = (tmp.join("bare.git"), tmp.join("Physik").join("00_Kritzel"));
+        std::fs::create_dir_all(&tmp).unwrap();
+        git_ok(&tmp, &["init", "-q", "--bare", "-b", "main", "bare.git"]);
+        assert_eq!(init(&dir, Some(bare.to_str().unwrap())).unwrap(), dir);
+        assert_eq!(repo_root(&dir).as_deref(), Some(dir.as_path()));
+        assert!(init(&dir, None).is_err(), "a second set-up is refused");
+        git_ok(&dir, &["config", "user.name", "Test"]);
+        git_ok(&dir, &["config", "user.email", "test@localhost"]);
+        std::fs::write(dir.join("n.kritzel"), notebook("n1", &["s1"])).unwrap();
+        let report = sync(&dir).unwrap();
+        assert!(report.committed == 1 && report.pushed, "{report:?}");
+        let log = Command::new("git")
+            .arg("-C")
+            .arg(&bare)
+            .args(["log", "--oneline", "main"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&log.stdout).lines().count(), 1);
+        // Later syncs use the upstream that the first push set.
+        std::fs::write(dir.join("n.kritzel"), notebook("n1", &["s1", "s2"])).unwrap();
+        assert!(sync(&dir).unwrap().pushed);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// Two devices (clones of one bare repository) change the same notebook: the second sync merges both
     /// strokes element by element, pushes, and the first device gets the merged notebook back.
     #[test]
@@ -502,10 +564,10 @@ mod tests {
         let dir_a = a.join("Physik");
         std::fs::create_dir_all(&dir_a).unwrap();
         std::fs::write(dir_a.join("n.kritzel"), notebook("n1", &["s1"])).unwrap();
+        // The first sync pushes and links the branch to the remote by itself (no `git push -u` by hand).
         let report = sync(&dir_a).unwrap();
         assert_eq!(report.committed, 1);
-        assert!(report.local_only);
-        git_ok(&a, &["push", "-q", "-u", "origin", "HEAD"]);
+        assert!(report.pushed && !report.local_only);
         git_ok(&tmp, &["clone", "-q", bare.to_str().unwrap(), "b"]);
         git_ok(&b, &["config", "user.name", "Test"]);
         git_ok(&b, &["config", "user.email", "test@localhost"]);
