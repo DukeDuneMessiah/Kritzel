@@ -136,7 +136,10 @@ pub fn snap_lines(
 }
 
 /// Least squares: coefficients `c` with `Σ c[i] * rows[k][i] ≈ ys[k]`; `None` on numerical problems.
-fn lsq<const N: usize>(rows: impl Iterator<Item = [f64; N]>, ys: &[f64]) -> Option<[f64; N]> {
+pub(crate) fn lsq<const N: usize>(
+    rows: impl Iterator<Item = [f64; N]>,
+    ys: &[f64],
+) -> Option<[f64; N]> {
     let mut m = [[0.0; N]; N];
     let mut rhs = [0.0; N];
     for (r, y) in rows.zip(ys) {
@@ -197,6 +200,21 @@ pub(crate) struct SineFit {
 }
 
 impl SineFit {
+    /// The fitted wave in page terms when `t` runs from -1 at `start` to 1 at `end`; `base` is added to its middle.
+    pub(crate) fn wave(&self, start: f64, end: f64, base: f64) -> crate::wave::Wave {
+        let [a, b, c] = self.coefficients;
+        crate::wave::Wave {
+            start,
+            end,
+            middle: base + c,
+            slope: 0.0,
+            amplitude: a.hypot(b),
+            // t covers two units, so one period of `omega` in t is half as long along the span.
+            period: (end - start).abs() * std::f64::consts::PI / self.omega,
+            phase: (b.atan2(a) - self.omega).rem_euclid(std::f64::consts::TAU),
+        }
+    }
+
     pub(crate) fn eval(&self, t: f64) -> f64 {
         let [a, b, c] = self.coefficients;
         let (sin, cos) = (self.omega * t).sin_cos();

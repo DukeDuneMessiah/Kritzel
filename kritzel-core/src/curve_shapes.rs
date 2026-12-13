@@ -756,13 +756,19 @@ pub(crate) fn recognize_wave(points: &[[f64; 3]]) -> Option<RecognizedShape> {
         return None;
     }
 
-    let segments = (cycles * 64.0).ceil() as usize;
-    let curve = (0..=segments).map(|i| {
-        let t = i as f64 / segments as f64;
-        let x = if i == segments { x1 } else { x0 + dx * t };
-        [x, y0 + fit.eval(2.0 * t - 1.0)]
-    });
-    Some(shape("CURVE", curve))
+    wave_shape(&fit.wave(x0, x1, y0))
+}
+
+/// A recognized wave as a `CURVE` shape.
+fn wave_shape(wave: &crate::wave::Wave) -> Option<RecognizedShape> {
+    let points = wave.points();
+    points
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some(RecognizedShape {
+            kind: "CURVE",
+            points,
+        })
 }
 
 /// Hand-drawn sine or cosine wave that [`recognize_wave`] finds too irregular: uneven half periods, flat crests,
@@ -879,7 +885,7 @@ pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape
     }
 
     let t_of = |i: usize| i as f64 / STEPS as f64;
-    let wave: Box<dyn Fn(f64) -> f64> = if let [_] = turns {
+    let wave = if let [_] = turns {
         // One turning point: about a full period (crest to crest) or three quarters of one, never a lone arch.
         let ts: [f64; STEPS + 1] = std::array::from_fn(|i| 2.0 * t_of(i) - 1.0);
         let (cycles, fit) = (0..=55)
@@ -890,7 +896,7 @@ pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape
         if cycles < 0.7 || amp < 6.0 || fit.rms > 0.2 * amp {
             return None;
         }
-        Box::new(move |t| fit.eval(2.0 * t - 1.0))
+        fit.wave(x0, x1, y0)
     } else {
         // Turning points of a wave lie half a period apart: a straight line through their positions gives both.
         let n = turns.len() as f64;
@@ -943,14 +949,22 @@ pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape
         if amp < 6.0 || swings.clone().any(|swing| swing < 0.3 * amp) {
             return None;
         }
-        let through_turns = move |t: f64| middle(t) + sign * amp * (PI * (t - first) / half).cos();
+        let through_turns = crate::wave::Wave {
+            start: x0,
+            end: x1,
+            middle: y0 + base,
+            slope: slope / dx,
+            amplitude: amp,
+            period: width / cycles,
+            phase: crate::wave::phase_for_extreme(sign, first * cycles),
+        };
         // A least-squares wave near the same frequency often lies closer to evenly drawn ink; take the closer one.
         let ts: [f64; STEPS + 1] = std::array::from_fn(|i| 2.0 * t_of(i) - 1.0);
         let level: [f64; STEPS + 1] = std::array::from_fn(|i| ys[i] - middle(t_of(i)));
-        let rms = |f: &dyn Fn(f64) -> f64| {
+        let rms = |wave: &crate::wave::Wave| {
             (ys.iter()
                 .enumerate()
-                .map(|(i, y)| (y - f(t_of(i))).powi(2))
+                .map(|(i, y)| (y0 + y - wave.y(x0 + dx * t_of(i))).powi(2))
                 .sum::<f64>()
                 / (STEPS + 1) as f64)
                 .sqrt()
@@ -958,23 +972,18 @@ pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape
         let nearby = (-10..=10)
             .filter_map(|k| fit_sine_at(&ts, &level, PI * cycles * (1.0 + 0.025 * f64::from(k))))
             .filter(|fit| fit.amplitude() >= 0.6 * amp)
-            .min_by(|a, b| a.rms.total_cmp(&b.rms));
+            .min_by(|a, b| a.rms.total_cmp(&b.rms))
+            .map(|fit| crate::wave::Wave {
+                slope: slope / dx,
+                ..fit.wave(x0, x1, y0 + base)
+            });
         match nearby {
-            Some(fit) if fit.rms < rms(&through_turns) => {
-                Box::new(move |t| middle(t) + fit.eval(2.0 * t - 1.0))
-            }
-            _ => Box::new(through_turns),
+            Some(fit) if rms(&fit) < rms(&through_turns) => fit,
+            _ => through_turns,
         }
     };
 
-    let cycles_hint = (count as f64 / 2.0 + 0.5).max(1.0);
-    let segments = ((cycles_hint * 64.0).ceil() as usize).clamp(48, 600);
-    let curve = (0..=segments).map(|i| {
-        let t = i as f64 / segments as f64;
-        let x = if i == segments { x1 } else { x0 + dx * t };
-        [x, y0 + wave(t)]
-    });
-    Some(shape("CURVE", curve))
+    wave_shape(&wave)
 }
 
 /// Arrow in one stroke with a bent shaft: smooth curve up to the tip, then the head like on a straight arrow.
@@ -1107,6 +1116,7 @@ mod tests {
                 }
                 let found = recognize_wave(&points).expect("a full wave");
                 assert_eq!(found.kind, "CURVE");
+                assert!(crate::wave::Wave::from_curve(&found.points).is_some());
                 let samples = found.points.as_chunks::<2>().0;
                 assert_eq!(samples[0][0], points[0][0]);
                 assert_eq!(samples.last().unwrap()[0], points.last().unwrap()[0]);
@@ -1233,6 +1243,11 @@ mod tests {
                 }
                 let found = recognize_hand_wave(&points).unwrap_or_else(|| panic!("{name}"));
                 assert_eq!(found.kind, "CURVE", "{name}");
+                // Ready to be edited as a wave later (lengthen, type amplitude and period).
+                assert!(
+                    crate::wave::Wave::from_curve(&found.points).is_some(),
+                    "{name}"
+                );
                 let curve = found.points.as_chunks::<2>().0;
                 assert_eq!(curve[0][0], points[0][0], "{name}");
                 assert_eq!(

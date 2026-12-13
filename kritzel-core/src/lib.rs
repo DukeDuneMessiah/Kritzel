@@ -117,6 +117,7 @@ pub mod text_marker;
 pub mod tip_gestures;
 pub mod tool_bar;
 pub mod toolbar;
+pub mod wave;
 
 pub use archive::{read_meta, ArchiveError, KritzelFile};
 pub use model::{DocMeta, Element, Page, PageRef};

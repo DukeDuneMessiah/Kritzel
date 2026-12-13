@@ -860,3 +860,18 @@ written back). Cards are limited to 512 KB.
 - **Insert signals into coordinate systems:** enter the function and domain or use editable sine and cosine presets
   with amplitude, period or frequency, phase, and x/y offsets. Keep numeric translations such as x + 2 in axis units.
   Consider piecewise and other signals from signals and systems courses after defining the expression and axis model.
+- **A wave is its own kind of object** (user wish 2026-12-13): a wave from draw and hold or the Sinus tool is handled as
+  a wave everywhere, not as a generic curve. Tap it to lengthen it by ¼, ½ or a whole period at either end, or to type
+  amplitude, period (or frequency), phase and offset like in a small solver; the drawing updates at once.
+- **Carry a wave into a coordinate system:** from the selected wave, "In ein Koordinatensystem" puts it into a compact
+  2D axis frame whose numbers (amplitude, period time, phase shift, offset) can be typed and stay linked to the curve.
+  Fits the signal plots above; one axis model for both.
+- **Hand-drawn look for clean shapes:** recognized shapes (waves, lines, circles, angles …) can be shown slightly
+  uneven so they match the handwriting around them instead of looking too perfect. A switch per shape ("handschriftlich")
+  and a default in the settings. Builds on F09 (sketchy shapes with a stored seed, so zoom and reload do not re-roll
+  the wobble); the clean numbers stay underneath for editing.
+- **Prepared (2026-12-13):** `kritzel_core::wave::Wave` holds start, end, middle line (also sloping), amplitude, period
+  and phase. `Wave::from_curve` recovers it exactly from any stored wave polyline (Sinus tool, draw and hold) without a
+  file format change, `Wave::extended` lengthens or shortens by partial periods, and both wave recognizers build their
+  curve from a `Wave`. Still missing: the UI (tap menu, typed values), the coordinate-system object and the
+  hand-drawn rendering.
