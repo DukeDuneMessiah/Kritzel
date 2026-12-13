@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AppStream metadata, shared by the Flatpak and the Arch package (see packaging/README.md for how to validate it). -->
 <component type="desktop-application">
-  <id>ch.kritzel.desktop</id>
+  <id>io.github.DukeDuneMessiah.Kritzel</id>
   <name>Kritzel</name>
   <summary>Handwritten notes, PDFs and endless canvases with the pen</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -9,7 +9,7 @@
   <developer id="ch.kritzel">
     <name>The Kritzel contributors</name>
   </developer>
-  <launchable type="desktop-id">ch.kritzel.desktop.desktop</launchable>
+  <launchable type="desktop-id">io.github.DukeDuneMessiah.Kritzel.desktop</launchable>
   <description>
     <p>
       Kritzel is a pen-first note app for laptops with a pen, convertibles and tablets. Write the solution right onto a

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # KDE Plasma (KWin): frame flips without waiting (tearing) for Kritzel in a normal window, as on Windows.
 #
-#   bash tools/ink/kde_tearing.sh an      # window rule "force tearing" for ch.kritzel.desktop, VRR rule off
+#   bash tools/ink/kde_tearing.sh an      # window rule "force tearing" for io.github.DukeDuneMessiah.Kritzel, VRR rule off
 #   bash tools/ink/kde_tearing.sh aus     # remove the rule, VRR rule on again
 #   bash tools/ink/kde_tearing.sh status
 #
@@ -26,7 +26,7 @@ case "${1:-status}" in
   an)
     bash tools/ink/kde_vrr.sh aus >/dev/null
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key Description "Kritzel: Tearing im Fenster"
-    kwriteconfig6 --file "$RULES" --group "$GROUP" --key wmclass "ch.kritzel.desktop"
+    kwriteconfig6 --file "$RULES" --group "$GROUP" --key wmclass "io.github.DukeDuneMessiah.Kritzel"
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key wmclassmatch 1
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key tearing true
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key tearingrule 2

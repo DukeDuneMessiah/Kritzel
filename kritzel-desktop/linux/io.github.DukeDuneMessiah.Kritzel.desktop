@@ -4,10 +4,10 @@ Name=Kritzel
 GenericName=Handschriftliche Notizen
 Comment=Notizen, Endlosflächen und PDFs mit dem Stift
 Exec="@BIN@" %f
-Icon=ch.kritzel.desktop
+Icon=io.github.DukeDuneMessiah.Kritzel
 Terminal=false
 Categories=Office;
-StartupWMClass=ch.kritzel.desktop
+StartupWMClass=io.github.DukeDuneMessiah.Kritzel
 Actions=screen-clip;
 
 [Desktop Action screen-clip]

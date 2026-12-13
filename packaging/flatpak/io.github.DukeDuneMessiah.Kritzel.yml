@@ -1,7 +1,7 @@
 # Flatpak manifest for Flathub. Build and test locally: see packaging/README.md.
 # Deliberately sandboxed in the normal way: no access to /dev/input or /dev/hidraw, so the pen is read through the
 # compositor (octotablet / winit). That is a bit slower than the native build (AUR); the settings say so.
-app-id: ch.kritzel.desktop
+app-id: io.github.DukeDuneMessiah.Kritzel
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
@@ -32,11 +32,11 @@ modules:
       - cargo --offline fetch --locked
       - cargo --offline build --release --locked -p kritzel-desktop --bin kritzel-desktop
       - install -Dm755 target/release/kritzel-desktop -t /app/bin
-      - sed 's|@BIN@|kritzel-desktop|g' kritzel-desktop/linux/ch.kritzel.desktop.desktop > ch.kritzel.desktop.desktop
-      - install -Dm644 ch.kritzel.desktop.desktop -t /app/share/applications
-      - install -Dm644 kritzel-desktop/linux/ch.kritzel.desktop.metainfo.xml -t /app/share/metainfo
-      - install -Dm644 kritzel-desktop/assets/icon.png /app/share/icons/hicolor/256x256/apps/ch.kritzel.desktop.png
-      - install -Dm644 kritzel-desktop/assets/icon.svg /app/share/icons/hicolor/scalable/apps/ch.kritzel.desktop.svg
+      - sed 's|@BIN@|kritzel-desktop|g' kritzel-desktop/linux/io.github.DukeDuneMessiah.Kritzel.desktop > io.github.DukeDuneMessiah.Kritzel.desktop
+      - install -Dm644 io.github.DukeDuneMessiah.Kritzel.desktop -t /app/share/applications
+      - install -Dm644 kritzel-desktop/linux/io.github.DukeDuneMessiah.Kritzel.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 kritzel-desktop/assets/icon.png /app/share/icons/hicolor/256x256/apps/io.github.DukeDuneMessiah.Kritzel.png
+      - install -Dm644 kritzel-desktop/assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.DukeDuneMessiah.Kritzel.svg
     sources:
       - type: git
         url: https://github.com/DukeDuneMessiah/Kritzel.git

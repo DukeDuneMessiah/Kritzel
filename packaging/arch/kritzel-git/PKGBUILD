@@ -42,14 +42,14 @@ build() {
 package() {
   cd kritzel
   install -Dm755 target/release/kritzel-desktop "$pkgdir/usr/bin/kritzel-desktop"
-  sed 's|@BIN@|kritzel-desktop|g' kritzel-desktop/linux/ch.kritzel.desktop.desktop \
-    | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/ch.kritzel.desktop.desktop"
-  install -Dm644 kritzel-desktop/linux/ch.kritzel.desktop.metainfo.xml \
-    "$pkgdir/usr/share/metainfo/ch.kritzel.desktop.metainfo.xml"
+  sed 's|@BIN@|kritzel-desktop|g' kritzel-desktop/linux/io.github.DukeDuneMessiah.Kritzel.desktop \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/io.github.DukeDuneMessiah.Kritzel.desktop"
+  install -Dm644 kritzel-desktop/linux/io.github.DukeDuneMessiah.Kritzel.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.DukeDuneMessiah.Kritzel.metainfo.xml"
   install -Dm644 kritzel-desktop/assets/icon.png \
-    "$pkgdir/usr/share/icons/hicolor/256x256/apps/ch.kritzel.desktop.png"
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/io.github.DukeDuneMessiah.Kritzel.png"
   install -Dm644 kritzel-desktop/assets/icon.svg \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/ch.kritzel.desktop.svg"
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.DukeDuneMessiah.Kritzel.svg"
   # Lets the logged-in user read the pen digitizer directly (the shortest pen path). The systemd pacman hook reloads udev.
   install -Dm644 kritzel-desktop/tools/70-kritzel-stift.rules \
     "$pkgdir/usr/lib/udev/rules.d/70-kritzel-stift.rules"

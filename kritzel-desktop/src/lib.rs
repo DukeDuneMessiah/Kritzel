@@ -3752,7 +3752,7 @@ pub fn run_native() -> eframe::Result {
             // Own title bar with the tabs (`title_bar`), unless "Systemrahmen verwenden" is on.
             .with_decorations(!title_bar::custom_frame(&Config::load().settings))
             .with_fullscreen(start_fullscreen)
-            .with_app_id("ch.kritzel.desktop")
+            .with_app_id("io.github.DukeDuneMessiah.Kritzel")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
                     .expect("Kritzel-Symbol (assets/icon.png) ist kein gültiges PNG"),
