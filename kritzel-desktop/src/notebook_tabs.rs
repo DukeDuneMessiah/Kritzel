@@ -651,7 +651,12 @@ impl App {
             editor.save()?;
             self.lib.update_cached_notebook_meta(&editor.file.meta);
         }
+        if let Some(pdf) = self.alongside_pdfs.get_mut(path) {
+            pdf.save()?;
+        }
         self.set_notebook_trashed(id, true)?;
+        self.alongside_pdfs.remove(path);
+        self.alongside_saving.remove(path);
         self.notebook_tabs.forget(path);
         self.classic_tab_forget(path);
         self.fresh_quick.remove(id);
@@ -691,6 +696,12 @@ impl App {
         }
         if let Some(ed) = &mut self.editor {
             ed.moved(path, &target);
+        }
+        if let Some(pdf) = self.alongside_pdfs.remove(path) {
+            self.alongside_pdfs.insert(target.clone(), pdf);
+        }
+        if self.alongside_saving.remove(path) {
+            self.alongside_saving.insert(target.clone());
         }
         self.notebook_tabs.moved(path, &target);
         self.classic_tab_moved(path, &target);

@@ -536,8 +536,10 @@ struct App {
     opening: Option<Opening>,
     /// Left notebooks still saving in the background.
     retiring: Vec<Editor>,
-    /// A PDF alongside stays open while switching between tabs, including a standalone note.
-    alongside_pdf: Option<editor::AlongsidePdf>,
+    /// Open PDFs of inactive notebooks; the key is the owning notebook's path.
+    alongside_pdfs: std::collections::HashMap<PathBuf, editor::AlongsidePdf>,
+    /// Only panes with pending saves need to be polled while another notebook is open.
+    alongside_saving: std::collections::HashSet<PathBuf>,
     new_notebook_dialog: Option<library_notebooks::NewNotebookDialog>,
     #[cfg(not(target_arch = "wasm32"))]
     locations_ui: locations_ui::LocationsUi,
@@ -706,7 +708,8 @@ impl App {
             onenote_import: None,
             opening: None,
             retiring: Vec::new(),
-            alongside_pdf: None,
+            alongside_pdfs: Default::default(),
+            alongside_saving: Default::default(),
             new_notebook_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             locations_ui: Default::default(),
@@ -1020,9 +1023,10 @@ impl App {
         if let Some(ed) = &mut self.editor {
             ed.save()?;
         }
-        if let Some(pdf) = &mut self.alongside_pdf {
+        for pdf in self.alongside_pdfs.values_mut() {
             pdf.save()?;
         }
+        self.alongside_saving.clear();
         self.save_notes_now()
     }
 
@@ -1050,7 +1054,7 @@ impl App {
             ed.look_at_notes_again();
             self.retire_current();
             self.pen_router.cancel();
-            ed.attach_alongside_pdf(&mut self.alongside_pdf);
+            self.restore_alongside_pdf(&mut ed);
             self.editor = Some(ed);
             // Its tab may have been closed meanwhile (closed with ×, or left unused): it gets one again.
             if !self.cfg.settings.one_note_layout {
@@ -1095,12 +1099,31 @@ impl App {
             if let Err(error) = current.save_in_background() {
                 self.toast(error);
             }
-            if self.alongside_pdf.is_none() {
-                self.alongside_pdf = current.take_alongside_pdf();
-            }
+            self.park_alongside_pdf(&mut current);
             self.retiring.push(current);
         }
         self.retire_note();
+    }
+
+    fn park_alongside_pdf(&mut self, editor: &mut Editor) {
+        let Some(path) = editor.path.clone() else {
+            return;
+        };
+        if let Some(pdf) = editor.take_alongside_pdf() {
+            if pdf.needs_save() {
+                self.alongside_saving.insert(path.clone());
+            }
+            self.alongside_pdfs.insert(path, pdf);
+        }
+    }
+
+    fn restore_alongside_pdf(&mut self, editor: &mut Editor) {
+        if let Some(path) = editor.path.as_deref()
+            && let Some(pdf) = self.alongside_pdfs.remove(path)
+        {
+            self.alongside_saving.remove(path);
+            editor.attach_alongside_pdf(pdf);
+        }
     }
 
     /// For tests: open and wait until the notebook has been read and taken over.
@@ -1207,7 +1230,7 @@ impl App {
                 // notebook, see
                 // `Library::mark_opened`).
                 self.lib.mark_opened(&ed.file.meta.id);
-                ed.attach_alongside_pdf(&mut self.alongside_pdf);
+                self.restore_alongside_pdf(&mut ed);
                 self.editor = Some(ed);
             }
             Ok(_) => self.toast("Das Heft hat keine Seiten."),
@@ -1218,11 +1241,16 @@ impl App {
     /// Finish saving left notebooks (in the background); release them afterwards.
     fn poll_retiring(&mut self, ctx: &egui::Context) {
         let mut errors = Vec::new();
-        if let Some(pdf) = &mut self.alongside_pdf
-            && let Some(error) = pdf.poll_save(ctx)
-        {
-            errors.push(error);
-        }
+        self.alongside_saving.retain(|path| {
+            let Some(pdf) = self.alongside_pdfs.get_mut(path) else {
+                return false;
+            };
+            if let Some(error) = pdf.poll_save(ctx) {
+                errors.push(error);
+                return false;
+            }
+            pdf.needs_save()
+        });
         self.retiring.retain_mut(|ed| {
             if let Some(error) = ed.poll_background_save() {
                 errors.push(error);
@@ -1356,13 +1384,6 @@ impl App {
             self.quick_leave = Some(ed.file.meta.id.clone());
             return;
         }
-        if let Some(pdf) = &mut self.alongside_pdf {
-            if let Err(error) = pdf.save() {
-                self.toast(error);
-                return;
-            }
-            self.alongside_pdf = None;
-        }
         self.pen_router.cancel();
         if let Some(folder) = self.note_folder() {
             if self.cfg.settings.one_note_layout {
@@ -1379,6 +1400,7 @@ impl App {
                 self.editor = Some(ed);
                 return;
             }
+            self.park_alongside_pdf(&mut ed);
             self.reading_views.remember(&ed, false);
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &ed);
@@ -1409,6 +1431,7 @@ impl App {
             if self.cfg.settings.one_note_layout {
                 self.notebook_tabs.remember(self.lib.data_dir(), &editor);
             }
+            self.park_alongside_pdf(&mut editor);
         }
     }
 
@@ -2330,7 +2353,7 @@ impl eframe::App for App {
             ed.tap_action.clone_from(&self.cfg.settings.tap_action);
             ed.clip_stays = self.cfg.settings.clip_stays;
             ed.pdf_read_only = self.cfg.settings.pdf_read_only;
-            ed.set_split_view(self.cfg.settings.split_view);
+            ed.set_split_view_defaults(self.cfg.settings.split_view);
             ed.mouse_selects_pdf_text = self.cfg.settings.mouse_selects_pdf_text;
             // Eraser filter (the tool row's eraser menu writes back through `store_preferences`).
             ed.erase_filter = kritzel_core::eraser::EraseFilter {
@@ -2656,6 +2679,7 @@ impl eframe::App for App {
                     self.cfg.settings.page_view = if scroll { "scroll" } else { "flip" }.into();
                     // The general switch applies to both halves again.
                     self.cfg.settings.split_view.scroll = None;
+                    ed.clear_split_scroll_override();
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

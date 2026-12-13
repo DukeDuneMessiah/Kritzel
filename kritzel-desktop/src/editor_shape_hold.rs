@@ -54,7 +54,12 @@ impl Editor {
             .then(|| self.with_snap_grid(kritzel_core::snap::Scene::new(self.elements())));
             // Width like the stroke just drawn (`finish_live_stroke`), without page scale: otherwise the shape gets
             // several times thicker than the chosen pen on wide pages (PDF slides) (user report, 2026-11-16).
-            let width = self.width();
+            let pen = self.pen_name();
+            let mut width = self.width();
+            if self.pen_dash != 0 && !self.hl() {
+                // The shape stores its geometric width, while patterned ink uses the pen's medium-pressure width.
+                width = f64::from(ink::patterned_width(pen, width as f32));
+            }
             self.held_shapes = result
                 .shapes()
                 .iter()
@@ -75,7 +80,7 @@ impl Editor {
                         })
                         .unwrap_or_else(|| shape.points.clone());
                     let mut element =
-                        shape.as_element(ctrl, self.pen_name(), self.color() as i32 as i64, width);
+                        shape.as_element(ctrl, pen, self.color() as i32 as i64, width);
                     // The held shape keeps the line style of the pen (dashed, dotted, dash-dot).
                     self.apply_pen_dash(&mut element);
                     element
@@ -449,6 +454,28 @@ mod tests {
     }
 
     #[test]
+    fn a_held_patterned_line_keeps_the_ink_width_of_the_pen() {
+        for (pen, dash) in [("CRAYON", 1), ("FOUNTAIN", 2), ("PENCIL", 3)] {
+            let mut ed = editor_pages(1, Tool::Pen(pen));
+            ed.set_width(5.0);
+            ed.pen_dash = dash;
+            let ctx = egui::Context::default();
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 481, vec![]);
+            let [Element::Shape(preview)] = ed.held_shapes.as_slice() else {
+                panic!("shape preview expected");
+            };
+            let ink_width = 5.0 * ink::width_factor(pen, 0.5);
+            assert!((preview.w - f64::from(ink_width)).abs() < 1e-6, "{pen}");
+            frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+            let Some(Element::Shape(saved)) = ed.elements().last() else {
+                panic!("shape expected");
+            };
+            assert!((saved.w - f64::from(ink_width)).abs() < 1e-6, "{pen}");
+        }
+    }
+
+    #[test]
     fn a_new_marker_carries_the_overlap_mode_chosen_in_the_marker_options() {
         let merge_of = |element: &Element| match element {
             Element::Shape(s) => kritzel_core::marker::merges(&s.extra),
@@ -541,6 +568,34 @@ mod tests {
             texts.iter().any(|t| t.contains('°')),
             "Winkel fehlt: {texts:?}"
         );
+    }
+
+    #[test]
+    fn a_held_angle_shows_its_interior_angle_until_lift_off() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        draw(&mut ed, &ctx, 0);
+        for i in 1..=10 {
+            frame(
+                &mut ed,
+                &ctx,
+                100 + i * 10,
+                vec![sample(
+                    Phase::Move,
+                    240.0 - i as f32 * 6.0,
+                    140.0 + i as f32 * 7.0,
+                )],
+            );
+        }
+        let texts = painted_texts(&mut ed, &ctx, 590, vec![]);
+        assert_eq!(ed.held_shapes.len(), 2);
+        assert!(
+            texts.iter().any(|t| t == "45,0°" || t == "45.0°"),
+            "{texts:?}"
+        );
+        let texts = painted_texts(&mut ed, &ctx, 600, vec![sample(Phase::Up, 180.0, 210.0)]);
+        assert!(!texts.iter().any(|t| t.contains('°')), "{texts:?}");
     }
 
     #[test]
@@ -1053,25 +1108,30 @@ mod tests {
             text("titel".into(), "Winkel beim Halten", 40.0, 30.0, 20.0),
             text(
                 "hinweis".into(),
-                "Zwei gerade Schenkel zeichnen und den Stift am Ende ruhig halten.\nFast 90° wird ein rechter Winkel. Im Mathe-Modus bleibt ein Winkel Handschrift (∠).",
+                "Zwei gerade Schenkel zeichnen und den Stift am Ende ruhig halten.\nDie Gradzahl erscheint am Scheitelpunkt. Winkel nahe 45° oder 90° rasten ein.\nIm Mathe-Modus bleibt ein Winkel Handschrift (∠).",
                 40.0,
                 64.0,
                 11.0,
             ),
         ];
-        let rows: [(&str, [[f64; 2]; 3]); 3] = [
+        let rows = [
             (
                 "Rechter Winkel",
                 [[60.0, 0.0], [60.0, 110.0], [200.0, 112.0]],
             ),
             ("Schief, 84°", [[50.0, 0.0], [130.0, 30.0], [108.0, 115.0]]),
+            ("Fast 45°", [[45.0, 105.0], [158.0, 105.0], [90.0, 27.0]]),
             (
                 "Offener Winkel, 60°",
                 [[40.0, 110.0], [180.0, 110.0], [110.0, 0.0]],
             ),
+            (
+                "Spitzer Winkel",
+                [[195.0, 18.0], [56.0, 59.0], [195.0, 69.0]],
+            ),
         ];
         for (i, (label, corners)) in rows.into_iter().enumerate() {
-            let top = 130.0 + i as f64 * 200.0;
+            let top = 130.0 + i as f64 * 145.0;
             elements.push(text(format!("t{i}"), label, 40.0, top - 25.0, 12.0));
             let corners = corners.map(|[x, y]| [x, y + top]);
             let stroke = hand(corners);
@@ -1086,13 +1146,11 @@ mod tests {
                 ))
                 .unwrap(),
             );
-            for (j, leg) in legs.iter().enumerate() {
-                let moved: Vec<f64> = leg
-                    .points
-                    .chunks(2)
-                    .flat_map(|p| [p[0] + 270.0, p[1]])
-                    .collect();
-                let mut result = leg.as_element(moved, "BALLPOINT", ink, 2.5);
+            for (j, mut leg) in legs.into_iter().enumerate() {
+                for x in leg.points.iter_mut().step_by(2) {
+                    *x += 270.0;
+                }
+                let mut result = leg.as_element(leg.points.clone(), "BALLPOINT", ink, 2.5);
                 result.set_id(format!("f{i}-{j}"));
                 elements.push(result);
             }

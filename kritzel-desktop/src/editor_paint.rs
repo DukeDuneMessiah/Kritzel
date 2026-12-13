@@ -888,7 +888,7 @@ impl Editor {
                     &self.textures,
                 ));
             }
-            // Held straight line: show the angle on every page (not only in diagrams), so the 45° steps are visible.
+            // The badge shows a held line's heading or the interior angle of two joined legs.
             if let [Element::Shape(line)] = self.held_shapes.as_slice()
                 && matches!(line.k.as_str(), "LINE" | "ARROW" | "DOUBLE_ARROW")
                 && line.p.len() >= 4
@@ -900,6 +900,15 @@ impl Editor {
                     (line.p[2], line.p[3]),
                     zoom,
                 );
+            } else if let [Element::Shape(first), Element::Shape(second)] =
+                self.held_shapes.as_slice()
+                && first.k == "LINE"
+                && second.k == "LINE"
+                && let ([ax, ay, bx, by], [_, _, cx, cy]) = (&first.p[..], &second.p[..])
+            {
+                let degrees =
+                    kritzel_core::shape_recognition::angle([*ax, *ay], [*bx, *by], [*cx, *cy]);
+                Self::paint_degree_badge(painter, to_screen(*bx as f32, *by as f32), degrees);
             }
             return;
         }
@@ -1160,11 +1169,13 @@ impl Editor {
         if deg.abs() < 0.05 {
             deg = 0.0;
         }
-        let label = format!("{deg:.1}°").replace('.', ",");
-        let end = to_screen(b.0 as f32, b.1 as f32);
+        Self::paint_degree_badge(painter, to_screen(b.0 as f32, b.1 as f32), deg);
+    }
+
+    fn paint_degree_badge(painter: &egui::Painter, end: Pos2, degrees: f64) {
+        let label = kritzel_core::locale::decimal(&format!("{degrees:.1}°"));
         let at = end + vec2(14.0, -18.0);
-        let galley =
-            painter.layout_no_wrap(crate::i18n::tx(&label), font(13.0, W::Semi), Color32::WHITE);
+        let galley = painter.layout_no_wrap(label, font(13.0, W::Semi), Color32::WHITE);
         let rect = Rect::from_min_size(at, galley.size()).expand2(vec2(6.0, 3.0));
         painter.rect_filled(rect, 6.0, Color32::from_black_alpha(190));
         painter.galley(at, galley, Color32::WHITE);

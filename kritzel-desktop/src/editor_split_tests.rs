@@ -33,30 +33,70 @@ fn draw(
     output.textures_delta.clear();
 }
 #[test]
-fn alongside_pdf_follows_a_different_notebook_without_reopening() {
-    let mut original = editor("original");
-    let mut next = editor("next");
-    original.split.open = true;
-    original.split.pdf = true;
-    original.split.view.lock_sideways = true;
-    original.split.editor = Some(Box::new(editor("document")));
-    let document = original.split.editor.as_mut().unwrap();
-    let identity = std::ptr::from_ref(document.as_ref());
-    document.zoom = 1.7;
-    document.offset = vec2(-30.0, -150.0);
-    original.split.active = true;
+fn alongside_pdfs_stay_with_their_own_notebooks_across_tab_switches() {
+    let dir = std::env::temp_dir().join(format!(
+        "kritzel-alongside-tabs-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = dir.join("original.kritzel");
+    let next = dir.join("next.kritzel");
+    for (id, path) in [("original", &original), ("next", &next)] {
+        host::save_notebook(&editor(id).file, path).unwrap();
+    }
+    let mut app = crate::App::build(
+        crate::Config {
+            root: Some(dir.clone()),
+            ..Default::default()
+        },
+        crate::pen::PenInput::empty(),
+        None,
+    );
+    let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf");
+    let first_pdf = dir.join("first.pdf");
+    let second_pdf = dir.join("second.pdf");
+    std::fs::write(&first_pdf, bytes).unwrap();
+    std::fs::write(&second_pdf, bytes).unwrap();
 
-    let mut transfer = original.take_alongside_pdf();
-    next.attach_alongside_pdf(&mut transfer);
+    app.open_wait(&original);
+    let first = app.editor.as_mut().unwrap();
+    first
+        .open_split_pdf_direct(first_pdf.clone(), bytes.to_vec())
+        .unwrap();
+    first.split.view.lock_sideways = true;
+    first.split.editor.as_mut().unwrap().offset = vec2(-30.0, -150.0);
 
-    assert!(original.split.editor.is_none());
-    assert!(transfer.is_none());
-    assert!(!next.split.active);
-    assert!(next.split.view.lock_sideways);
-    let document = next.split.editor.as_deref().unwrap();
-    assert_eq!(std::ptr::from_ref(document), identity);
-    assert_eq!(document.zoom, 1.7);
-    assert_eq!(document.offset, vec2(-30.0, -150.0));
+    app.open_wait(&next);
+    let second = app.editor.as_mut().unwrap();
+    assert!(
+        !second.split.open,
+        "the first PDF is only shown with its owner"
+    );
+    second
+        .open_split_pdf_direct(second_pdf.clone(), bytes.to_vec())
+        .unwrap();
+    app.poll_retiring(&egui::Context::default());
+
+    app.open_wait(&original);
+    let first = app.editor.as_ref().unwrap();
+    let pdf = first.split.editor.as_ref().unwrap();
+    assert_eq!(pdf.pdf_direct.as_ref(), Some(&first_pdf));
+    assert_eq!(pdf.offset, vec2(-30.0, -150.0));
+    assert!(first.split.view.lock_sideways);
+
+    app.open_wait(&next);
+    let second = app.editor.as_mut().unwrap();
+    assert_eq!(
+        second.split.editor.as_ref().unwrap().pdf_direct.as_ref(),
+        Some(&second_pdf)
+    );
+    second.close_split().unwrap();
+    app.open_wait(&original);
+    assert!(app.editor.as_ref().unwrap().split.open);
+    app.open_wait(&next);
+    assert!(!app.editor.as_ref().unwrap().split.open);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -614,12 +654,13 @@ fn a_locked_document_keeps_its_framing_when_the_window_width_changes() {
     ed.fit_pending = false;
     ed.zoom = 1.2;
     ed.offset = vec2(40.0, -300.0);
+    let still_fits = Rect::from_min_size(pos2(0.0, 0.0), vec2(740.0, 600.0));
     ed.keep_sideways_framing(wide);
-    ed.keep_sideways_framing(narrow);
+    ed.keep_sideways_framing(still_fits);
     assert_eq!(ed.zoom, 1.2);
     assert_eq!(
         ed.offset,
-        vec2(-160.0, -300.0),
+        vec2(10.0, -300.0),
         "with the zoom locked the page stays centered"
     );
 
@@ -633,4 +674,25 @@ fn a_locked_document_keeps_its_framing_when_the_window_width_changes() {
         (1.2, vec2(40.0, -300.0)),
         "without the lock nothing changes"
     );
+}
+
+#[test]
+fn a_pdf_fits_a_narrower_pane_with_both_locks_and_recovers_its_zoom() {
+    let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 600.0));
+    let mut ed = editor("document");
+    ed.lock_sideways = true;
+    ed.lock_zoom = true;
+    ed.fit_pending = false;
+    ed.zoom = 1.2;
+    ed.offset = vec2(40.0, -300.0);
+    ed.keep_sideways_framing(wide);
+    ed.keep_sideways_framing(narrow);
+    assert_eq!(ed.zoom, 0.5, "both sides of the PDF fit");
+    assert_eq!(ed.offset, vec2(0.0, -125.0), "keep the line at the top");
+
+    ed.keep_sideways_framing(wide);
+    assert_eq!(ed.zoom, 1.2, "restore the locked zoom when it fits again");
+    assert!((ed.offset.x - 40.0).abs() < 0.001);
+    assert!((ed.offset.y + 300.0).abs() < 0.001);
 }

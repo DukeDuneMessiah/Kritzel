@@ -369,12 +369,24 @@ impl ShapeHold {
         let points = &*self.without_rest(points);
         // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
         // Only known shapes are recognized, and angles with two long legs; other polylines stay ink.
-        crate::math_symbols::recognize_math(points)
-            .or_else(|| recognize_shape(points))
-            .map(Recognition::Shape)
-            // Angles only from holding: drawn freely, two legs are as likely an "L" or a "V".
-            .or_else(|| recognize_angle(points).map(Recognition::Polyline))
-            .filter(|found| self.math.is_none_or(|rules| rules.allows(found, points)))
+        let found = if let Some(symbol) = crate::math_symbols::recognize_math(points) {
+            Some(Recognition::Shape(symbol))
+        } else {
+            let (triples, rest) = points.as_chunks::<3>();
+            if !rest.is_empty() {
+                return None;
+            }
+            if let Some(wave) = crate::curve_shapes::recognize_wave(triples) {
+                // A large, clearly periodic wave also belongs in math mode. Ordinary curves and
+                // small formula marks still go through the shape restrictions below.
+                return Some(Recognition::Shape(wave));
+            }
+            recognize_shape(points)
+                .map(Recognition::Shape)
+                // Angles only from holding: drawn freely, two legs are as likely an "L" or a "V".
+                .or_else(|| recognize_angle(points).map(Recognition::Polyline))
+        };
+        found.filter(|found| self.math.is_none_or(|rules| rules.allows(found, points)))
     }
 
     /// The ink without the trembling of the resting pen (GitHub #2: held lines stayed ink on the tablet). While the
@@ -549,7 +561,10 @@ mod tests {
         assert!((leg - 22.0_f64.hypot(85.0)).abs() < 1.0);
         // An open 60° angle stays 60°.
         let open = ink(&[[0., 100.], [100., 100.], [50., 13.4]]);
-        assert!(matches!(held(&open), Some(Recognition::Polyline(_))));
+        let Some(Recognition::Polyline(legs)) = held(&open) else {
+            panic!("angle missing")
+        };
+        assert_eq!(legs[1].points, [100., 100., 50., 13.4]);
         // Handwriting-sized "L" and "V" and a tick stay ink.
         for small in [
             ink(&[[0., 0.], [0., 30.], [22., 30.]]),
@@ -557,6 +572,47 @@ mod tests {
             ink(&[[0., 11.], [6., 20.], [23., 0.]]),
         ] {
             assert!(held(&small).is_none(), "{small:?}");
+        }
+    }
+
+    #[test]
+    fn a_held_angle_close_to_45_degrees_snaps_on_either_side_of_its_first_leg() {
+        for side in [-1.0, 1.0] {
+            let (a, b, c) = ([0., 0.], [80., side * 30.], [52., side * -55.]);
+            let mut hold = ShapeHold::default();
+            hold.moved(0, c[0], c[1]);
+            let Some(Recognition::Polyline(legs)) = hold.tick(380, &ink(&[a, b, c])) else {
+                panic!("angle missing");
+            };
+            assert_eq!(legs[0].points, [a[0], a[1], b[0], b[1]]);
+            assert_eq!(legs[1].points[..2], b);
+            let (x, y) = (legs[1].points[2] - b[0], legs[1].points[3] - b[1]);
+            let (u, v) = (a[0] - b[0], a[1] - b[1]);
+            let dot = u * x + v * y;
+            let cross = u * y - v * x;
+            assert!((dot - side * cross).abs() < 1e-6, "45°: {legs:?}");
+            assert!((x.hypot(y) - (c[0] - b[0]).hypot(c[1] - b[1])).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn close_tips_do_not_turn_held_acute_angles_into_triangles() {
+        // Two examples from the reported drawing, and a rounded version of the sharper corner.
+        for vertices in [
+            &[[139., -41.], [0., 0.], [139., 10.]][..],
+            &[[188., -79.], [0., 0.], [198., 16.]],
+            &[[139., -41.], [12., -5.], [0., 0.], [9., 3.], [139., 10.]],
+        ] {
+            let mut hold = ShapeHold::default();
+            let end = vertices.last().unwrap();
+            hold.moved(0, end[0], end[1]);
+            let found = hold.tick(380, &ink(vertices));
+            let Some(Recognition::Polyline(legs)) = found else {
+                panic!("expected an open angle: {found:?}");
+            };
+            assert_eq!(legs.len(), 2);
+            assert_eq!(legs[0].points[2..], legs[1].points[..2]);
+            assert!((legs[0].points[1] - legs[1].points[3]).abs() > 40.0);
         }
     }
 

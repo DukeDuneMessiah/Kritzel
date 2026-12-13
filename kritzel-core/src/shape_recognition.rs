@@ -354,7 +354,8 @@ fn edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
         .zip(points.iter().copied().cycle().skip(1))
 }
 
-fn angle(a: Point, b: Point, c: Point) -> f64 {
+/// Interior angle in degrees between the rays from `b` through `a` and `c`.
+pub fn angle(a: Point, b: Point, c: Point) -> f64 {
     let (u, v) = ([a[0] - b[0], a[1] - b[1]], [c[0] - b[0], c[1] - b[1]]);
     let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
     if lu < 1e-3 || lv < 1e-3 {
@@ -369,30 +370,33 @@ fn angle(a: Point, b: Point, c: Point) -> f64 {
 fn polygon(points: &[Point], xy: &[f64], epsilon: f64, extent: f64) -> Option<Vec<Point>> {
     let indices = simplify_indices(xy, epsilon).ok()?;
     let mut v: Vec<_> = indices.into_iter().map(|i| points[i]).collect();
-    if v.len() < 3 {
+    // Three samples only trace two sides, even if the tips of a narrow angle nearly meet.
+    if v.len() < 4 {
         return None;
     }
-    // Only drop/merge the last vertex when the stroke actually closed near its start; on slightly-open
-    // rectangles or triangles, blindly popping the last point deletes a real corner.
-    if distance(v[0], *v.last()?) < 2.2 * epsilon {
-        if v.len() > 3 {
-            let last = v.pop()?;
+    const ALIGNED: f64 = 150.0;
+    let n = v.len();
+    if distance(v[0], v[n - 1]) < 2.2 * epsilon {
+        // Keep the actual start of a triangle when the last side already heads straight there. Averaging the
+        // endpoints in a narrow triangle can shorten its only short edge enough to lose the corner.
+        let closing_triangle = n == 4 && angle(v[n - 2], v[n - 1], v[0]) > 170.0;
+        let last = v.pop()?;
+        if !closing_triangle {
             v[0] = midpoint(v[0], last);
-        } else {
-            v.pop();
         }
-    } else if v.len() >= 4 {
-        let n = v.len();
-        if let Some(corner) = close_missing_corner(v[1], v[0], v[n - 2], v[n - 1], epsilon, extent)
-        {
-            v[0] = corner;
-            v.pop();
-        }
+    } else if let Some(corner) =
+        close_missing_corner(v[1], v[0], v[n - 2], v[n - 1], epsilon, extent)
+    {
+        v[0] = corner;
+        v.pop();
+    } else if angle(v[n - 2], v[n - 1], v[0]) <= ALIGNED && angle(v[n - 1], v[0], v[1]) <= ALIGNED {
+        // A wider gap must continue an edge the pen actually drew.
+        return None;
     }
-    while v.len() >= 4 && angle(v[v.len() - 1], v[0], v[1]) > 150.0 {
+    while v.len() >= 4 && angle(v[v.len() - 1], v[0], v[1]) > ALIGNED {
         v.remove(0);
     }
-    while v.len() >= 4 && angle(v[v.len() - 2], v[v.len() - 1], v[0]) > 150.0 {
+    while v.len() >= 4 && angle(v[v.len() - 2], v[v.len() - 1], v[0]) > ALIGNED {
         v.pop();
     }
     while v.len() > 3 {
@@ -959,35 +963,54 @@ fn resample(points: &[Point]) -> Option<[Point; 72]> {
 /// Shortest leg of a held angle, in recognition units (about screen points): clearly longer than the strokes of an
 /// "L", a "V" or a tick in handwriting, which stay ink.
 const ANGLE_LEG_MIN: f64 = 44.0;
-/// A corner this close to 90° becomes exactly a right angle.
-const RIGHT_ANGLE_SNAP: f64 = 10.0;
+/// Long, held angles can be acute. A near reversal with barely separated tips still stays ink.
+const ANGLE_MIN: f64 = 15.0;
+/// A corner this close to 45° or 90° snaps exactly to it.
+const CORNER_SNAP_TOLERANCE: f64 = 10.0;
 
 /// Two straight legs meeting at one corner, an angle (GitHub #2: "New shape request: Angle. Specially, right
-/// angle"). Legs close to the axes become level or upright, a corner close to 90° exactly a right angle (the second
-/// leg turns about the corner and keeps its length).
+/// angle"). Legs close to the axes become level or upright; a corner close to 45° or 90° snaps exactly to it (the
+/// second leg turns about the corner and keeps its length).
 pub fn recognize_angle(input: &[f64]) -> Option<Vec<RecognizedShape>> {
-    let lines = recognize_polyline(input)?;
-    let [first, second] = lines.as_slice() else {
+    let vertices = polyline_vertices(input, ANGLE_MIN)?;
+    let [a, b, mut c] = vertices[..] else {
         return None;
     };
-    let (a, b) = (
-        [first.points[0], first.points[1]],
-        [first.points[2], first.points[3]],
-    );
-    let mut c = [second.points[2], second.points[3]];
     let (leg_a, leg_c) = (distance(a, b), distance(b, c));
     if leg_a.min(leg_c) < ANGLE_LEG_MIN {
         return None;
     }
-    if (angle(a, b, c) - 90.0).abs() <= RIGHT_ANGLE_SNAP {
+    let degrees = angle(a, b, c);
+    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+    let target = if (degrees - 90.0).abs() <= CORNER_SNAP_TOLERANCE {
+        Some((0.0, 1.0))
+    } else if (degrees - 45.0).abs() <= CORNER_SNAP_TOLERANCE {
+        Some((diagonal, diagonal))
+    } else {
+        None
+    };
+    if let Some((cos, sin)) = target {
         let u = [(a[0] - b[0]) / leg_a, (a[1] - b[1]) / leg_a];
-        let side = (u[0] * (c[1] - b[1]) - u[1] * (c[0] - b[0])).signum();
-        c = [b[0] - side * u[1] * leg_c, b[1] + side * u[0] * leg_c];
+        let sin = sin * (u[0] * (c[1] - b[1]) - u[1] * (c[0] - b[0])).signum();
+        c = [
+            b[0] + (cos * u[0] - sin * u[1]) * leg_c,
+            b[1] + (sin * u[0] + cos * u[1]) * leg_c,
+        ];
     }
     Some(vec![shape("LINE", [a, b]), shape("LINE", [b, c])])
 }
 
 pub fn recognize_polyline(input: &[f64]) -> Option<Vec<RecognizedShape>> {
+    let vertices = polyline_vertices(input, 30.0)?;
+    Some(
+        vertices
+            .windows(2)
+            .map(|p| shape("LINE", [p[0], p[1]]))
+            .collect(),
+    )
+}
+
+fn polyline_vertices(input: &[f64], min_angle: f64) -> Option<Vec<Point>> {
     let (points, len) = stroke(input)?;
     if len < 60.0 || distance(points[0], *points.last()?) < 0.12 * len {
         return None;
@@ -1001,7 +1024,8 @@ pub fn recognize_polyline(input: &[f64]) -> Option<Vec<RecognizedShape>> {
     if v.windows(2).any(|p| distance(p[0], p[1]) < 0.08 * len)
         || v.windows(3).any(|p| {
             // Tight direction changes like those in handwriting zigzags stay as ink.
-            !(30.0..=(std::f64::consts::PI - 0.45).to_degrees()).contains(&angle(p[0], p[1], p[2]))
+            !(min_angle..=(std::f64::consts::PI - 0.45).to_degrees())
+                .contains(&angle(p[0], p[1], p[2]))
         })
     {
         return None;
@@ -1018,7 +1042,7 @@ pub fn recognize_polyline(input: &[f64]) -> Option<Vec<RecognizedShape>> {
             v[i][0] = m[0];
         }
     }
-    Some(v.windows(2).map(|p| shape("LINE", [p[0], p[1]])).collect())
+    Some(v)
 }
 
 #[cfg(test)]
@@ -1185,6 +1209,18 @@ mod tests {
             [0., 0.]
         ]))
         .is_none());
+    }
+
+    #[test]
+    fn a_narrow_triangle_requires_a_drawn_third_side() {
+        let (a, b, c) = ([139., -41.], [0., 0.], [139., 10.]);
+        assert!(recognize_shape(&ink(&[a, b, c])).is_none());
+        for end in [a, [139., -34.]] {
+            let triangle = recognize_shape(&ink(&[a, b, c, end]))
+                .unwrap_or_else(|| panic!("drawn triangle ending at {end:?}"));
+            assert_eq!(triangle.kind, "POLY");
+            assert_eq!(triangle.points.len(), 6);
+        }
     }
 
     #[test]

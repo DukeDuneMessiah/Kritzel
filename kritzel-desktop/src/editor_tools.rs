@@ -960,13 +960,56 @@ mod tests {
         crate::host::save_notebook(&ed.file, &dir.join("Beispiel Pfeile.kritzel")).unwrap();
     }
 
+    fn hand_wave(left: f64, center: f64, phase: f64, periods: f64) -> Vec<f64> {
+        (0..=80)
+            .flat_map(|i| {
+                let t = f64::from(i) / 80.0;
+                let angle = phase + std::f64::consts::TAU * periods * t;
+                let y = center - 34.0 * angle.sin() + 1.0 * (42.0 * t).cos();
+                [left + 220.0 * t, y, 0.5]
+            })
+            .collect()
+    }
+
+    fn hold_wave(ed: &mut Editor, points: Vec<f64>) {
+        let end = &points[points.len() - 3..];
+        ed.shape_hold.moved_at(0, end[0], end[1], points.len() / 3);
+        ed.live = Some(points);
+        ed.tick_shape_hold(&egui::Context::default(), 1000);
+    }
+
+    #[test]
+    fn drawing_and_holding_sine_or_cosine_commits_a_smooth_curve() {
+        for (phase, math) in [(0.0, false), (std::f64::consts::FRAC_PI_2, true)] {
+            let mut ed = editor();
+            ed.select_tool(Tool::Pen("BALLPOINT"));
+            ed.shape_recognition = true;
+            ed.math_mode = math;
+            let points = hand_wave(40.0, 200.0, phase, 1.0);
+            hold_wave(&mut ed, points);
+            assert!(
+                matches!(ed.held_shapes.as_slice(), [Element::Shape(shape)] if shape.k == "CURVE"),
+                "the held wave should be previewed in math mode={math}"
+            );
+            let ink = ed.live.take().unwrap();
+            ed.commit_held_shapes(ink);
+            let [Element::Shape(shape)] = ed.elements() else {
+                panic!("the preview should commit as one object")
+            };
+            assert!((shape.p[1] - (200.0 - 34.0 * phase.sin())).abs() < 3.0);
+            ed.do_undo();
+            assert!(ed.elements().is_empty());
+        }
+    }
+
     /// Example `claude/beispiele/sinus/`: `cargo test -p kritzel-desktop --lib example_notebook_sine -- --ignored`.
     #[test]
     #[ignore]
     fn example_notebook_sine() {
         let meta: DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-sinus", "title": "Beispiel Sinus", "pages": [
-                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"},
+                {"id": "p2", "w": 595, "h": 842, "tpl": "GRID"}
             ]
         }))
         .unwrap();
@@ -1001,6 +1044,42 @@ mod tests {
             .filter(|e| matches!(e, Element::Shape(s) if s.k == "CURVE"))
             .count();
         assert_eq!(waves, 3);
+        ed.go(1);
+        ed.elements_mut().push(note(
+            "t2",
+            "Form beim Halten: Eine ganze Sinus- oder Kosinuswelle zeichnen und den Stift am Ende kurz ruhig halten. Links Freihand, rechts die erkannte Kurve.",
+            40.0,
+        ));
+        ed.select_tool(Tool::Pen("BALLPOINT"));
+        ed.shape_recognition = true;
+        for (i, (phase, periods)) in [(0.0, 1.0), (std::f64::consts::FRAC_PI_2, 1.0), (0.0, 2.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let center = 140.0 + i as f64 * 140.0;
+            let freehand = hand_wave(40.0, center, phase, periods);
+            ed.elements_mut()
+                .push(Element::Stroke(kritzel_core::model::Stroke {
+                    id: format!("wavestroke{i}"),
+                    pen: "BALLPOINT".into(),
+                    c: -9079435,
+                    w: 2.0,
+                    p: freehand.clone(),
+                    d: None,
+                    extra: Default::default(),
+                }));
+            let mut right = freehand;
+            right.iter_mut().step_by(3).for_each(|x| *x += 280.0);
+            hold_wave(&mut ed, right);
+            let [Element::Shape(shape)] = ed.held_shapes.as_mut_slice() else {
+                panic!("the example wave must be recognized")
+            };
+            shape.id = format!("waveform{i}");
+            let shape = ed.held_shapes.pop().unwrap();
+            ed.live = None;
+            ed.cancel_shape_hold();
+            ed.elements_mut().push(shape);
+        }
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/sinus");
         std::fs::create_dir_all(&dir).unwrap();

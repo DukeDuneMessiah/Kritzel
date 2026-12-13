@@ -1008,6 +1008,8 @@ pub struct Editor {
     night_drawn: bool,
     /// Canvas width in the last frame, for [`Self::keep_sideways_framing`].
     sideways_width: Option<f32>,
+    /// Unconstrained zoom to restore when a pane limited by both reading locks grows again.
+    sideways_locked_zoom: Option<f32>,
     /// Writing sheet in a comment: zoom at which the sheet fills its box (100 %), set by the comment window.
     locked_view: Option<f32>,
     comment_color: i32,
@@ -1212,6 +1214,7 @@ impl Editor {
             night: false,
             night_drawn: false,
             sideways_width: None,
+            sideways_locked_zoom: None,
             locked_view: None,
             comment_color: kritzel_core::comments::DEFAULT_COLOR as i32,
             object_touch: None,

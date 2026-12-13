@@ -498,8 +498,13 @@ pub(crate) fn dash_pattern(kind: i64, w: f32) -> Vec<f32> {
 /// Pressure whose width a dashed, dotted or dash-dotted stroke gets ([`dashed_stroke_mesh`]).
 const DASH_PRESSURE: f32 = 0.5;
 
-/// Dashed, dotted or dash-dotted stroke in one pass with constant width (the mean of the
-/// pressure width), round caps like the solid line. The pattern runs in page points and grows with zoom.
+/// Actual width of patterned ink, shared by freehand strokes and shapes recognized from them.
+pub(crate) fn patterned_width(pen: &str, width: f32) -> f32 {
+    width * width_factor(pen, DASH_PRESSURE)
+}
+
+/// Dashed, dotted or dash-dotted stroke in one pass with constant width and round caps like the solid
+/// line. The pattern runs in page points and grows with zoom.
 #[allow(clippy::too_many_arguments)]
 pub fn dashed_stroke_mesh(
     pts: &[f64],
@@ -520,7 +525,7 @@ pub fn dashed_stroke_mesh(
     // Width at medium pressure, not the mean pressure of the points so far: the pattern runs along the arc length,
     // so with a mean every new point rescaled all dashes and dots behind the pen and they crawled along the line while
     // writing (user report 2026-12-12, worst with fountain pen and brush, whose width follows the pressure most).
-    let w = width as f32 * width_factor(pen, DASH_PRESSURE);
+    let w = patterned_width(pen, width as f32);
     let (radius, alpha) =
         kritzel_core::ink_geometry::zoomed_out(w * zoom / 2.0, zoom, min_radius, feather);
     let line: Vec<Pos2> = raw

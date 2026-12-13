@@ -168,6 +168,7 @@ impl App {
         let full_rect = ctx.content_rect();
         egui::Window::new(crate::i18n::t("Einstellungen"))
             .id(egui::Id::unique("settings_page"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .resizable(false)
             .movable(false)
@@ -178,20 +179,7 @@ impl App {
                 // drag area and window buttons sit flush at the window edges (mouse, touch, and stylus).
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let full = full_rect.size();
-                if custom_frame {
-                    crate::title_bar::begin_frame();
-                    let (bar, _) = ui.allocate_exact_size(
-                        vec2(full.x, crate::notebook_tabs::HEAD_HEIGHT),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().rect_filled(bar, 0.0, th.head);
-                    crate::title_bar::drag_area(ui, bar);
-                    let cap_left = crate::title_bar::caption_buttons(ui, bar, th);
-                    let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
-                    crate::title_bar::add_caption_rect(drag);
-                    ui.painter()
-                        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
-                }
+                let back = custom_frame && settings_title_bar(ui, full.x, th, &mut self.icons);
                 let pad_y = if custom_frame { 14 } else { 18 };
                 let body_h = if custom_frame {
                     (full.y - crate::notebook_tabs::HEAD_HEIGHT - 2.0 * pad_y as f32).max(0.0)
@@ -209,8 +197,9 @@ impl App {
                             &info,
                             th,
                             &mut self.icons,
-                            custom_frame.then_some(full_rect),
+                            !custom_frame,
                         );
+                        actions.close |= back;
                     });
             });
         self.settings_section = state.section;
@@ -318,6 +307,44 @@ impl App {
     }
 }
 
+fn settings_title_bar(ui: &mut egui::Ui, width: f32, th: &Theme, icons: &mut Icons) -> bool {
+    crate::title_bar::begin_frame();
+    let (bar, _) = ui.allocate_exact_size(
+        vec2(width, crate::notebook_tabs::HEAD_HEIGHT),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(bar, 0.0, th.head);
+    ui.painter()
+        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
+    let caption_left = crate::title_bar::caption_buttons(ui, bar, th);
+    let title_area = Rect::from_min_max(
+        pos2(bar.left() + 8.0, bar.top()),
+        pos2(caption_left, bar.bottom()),
+    );
+    let mut title = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(title_area)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    title.spacing_mut().item_spacing.x = 4.0;
+    let back = crate::widgets::icon_button(&mut title, th, icons, "r_chevl", false, "Zurück (Esc)");
+    let label = title.add(
+        egui::Label::new(
+            egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(16.0, W::Semi)),
+        )
+        .truncate(),
+    );
+    let drag = Rect::from_min_max(
+        pos2(label.rect.right() + 8.0, bar.top()),
+        pos2(caption_left, bar.bottom()),
+    );
+    if drag.width() > 0.0 {
+        crate::title_bar::drag_area(ui, drag);
+        crate::title_bar::add_caption_rect(drag);
+    }
+    back.clicked()
+}
+
 fn render_page(
     ui: &mut egui::Ui,
     settings: &mut Settings,
@@ -325,7 +352,7 @@ fn render_page(
     info: &Info,
     th: &Theme,
     icons: &mut Icons,
-    custom_frame: Option<Rect>,
+    show_page_header: bool,
 ) -> PageResult {
     let mut result = PageResult::default();
     let mut search = search::take(ui.ctx());
@@ -333,34 +360,22 @@ fn render_page(
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = vec2(10., 10.);
         ui.spacing_mut().interact_size.y = 32.;
-        // Header: back, title, and (with Kritzel's own window frame) drag strip + window buttons.
-        let mut back_rect = Rect::NOTHING;
-        let header = ui.horizontal(|ui| {
-            let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
-            back_rect = rect;
-            if back.hovered() {
-                ui.painter().rect_filled(rect, 10., th.hover());
-            }
-            icons.paint(ui.painter(), rect.center(), 22., "r_chevl", th.ink);
-            if back.on_hover_text(crate::i18n::t("Zurück (Esc)")).clicked() {
-                result.close = true;
-            }
-            ui.label(egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)));
-        });
-        if let Some(full) = custom_frame {
-            // Also make the empty space to the right of the "Einstellungen" title draggable for convenience.
-            let drag_right = Rect::from_min_max(
-                pos2(back_rect.right() + 4.0, header.response.rect.top()),
-                pos2(full.right() - 24.0, header.response.rect.bottom()),
-            );
-            if drag_right.width() > 0.0 && drag_right.height() > 0.0 {
-                ui.push_id("settings_header_drag", |ui| {
-                    crate::title_bar::drag_area(ui, drag_right);
-                });
-                crate::title_bar::add_caption_rect(drag_right);
-            }
+        if show_page_header {
+            ui.horizontal(|ui| {
+                let (rect, back) = ui.allocate_exact_size(vec2(40., 40.), egui::Sense::click());
+                if back.hovered() {
+                    ui.painter().rect_filled(rect, 10., th.hover());
+                }
+                icons.paint(ui.painter(), rect.center(), 22., "r_chevl", th.ink);
+                if back.on_hover_text(crate::i18n::t("Zurück (Esc)")).clicked() {
+                    result.close = true;
+                }
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Einstellungen")).font(font(22., W::Semi)),
+                );
+            });
+            ui.add_space(6.);
         }
-        ui.add_space(6.);
         // Wide: the search sits at the top of the category column, which stays while searching (nothing jumps);
         // narrow: under the title, above the category chips (user wish 2026-12-12: the field hung on its own).
         let wide = ui.available_width() >= 860.;
@@ -2269,7 +2284,7 @@ fn render_section(
                 c.switch(
                     &mut s.shape_recognition,
                     "Form beim Halten",
-                    Some("Stift am Strichende kurz ruhig halten macht daraus eine Linie, einen Pfeil, Kreis, Halbkreis, ein Rechteck … Danach lässt sich die Form noch ziehen und drehen."),
+                    Some("Linien, Pfeile, Kreise, Winkel und ganze Sinus- oder Kosinuswellen werden glatt, wenn der Stift am Strichende kurz stillhält. Die Form lässt sich danach ziehen und drehen."),
                 );
                 c.preview_beside(
                     Anim::DrawHold(s.shape_recognition),
@@ -2467,6 +2482,11 @@ fn render_section(
                     _ => 1,
                 };
                 c.preview(Anim::Lasso(lasso));
+                c.row(
+                    "Handschrift ausrichten",
+                    Some("Wähle mit dem Lasso nur Handschrift aus und tippe in der Auswahlleiste auf „Handschrift ausrichten“."),
+                    |_| {},
+                );
             });
             card(ui, "Neue Textfelder", th, result, |c| {
                 text_defaults_card(c, s, th);
@@ -3862,7 +3882,7 @@ mod tests {
             output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
                 egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
                     ui.set_min_size(egui::vec2(w, h));
-                    render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                    render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, true);
                 });
             }));
         }
@@ -3909,7 +3929,7 @@ mod tests {
                 }
                 output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
                     egui::Frame::NONE.fill(th.bg).show(ui, |ui| {
-                        render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, None);
+                        render_page(ui, &mut settings, &mut state, &info, &th, &mut icons, true);
                     });
                 }));
             }
@@ -4003,7 +4023,7 @@ mod tests {
                                     &info,
                                     &th,
                                     &mut icons,
-                                    None,
+                                    true,
                                 );
                             });
                     }));
@@ -4079,7 +4099,7 @@ mod tests {
                                 &info,
                                 &th,
                                 &mut icons,
-                                None,
+                                true,
                             );
                         });
                 }));
@@ -4180,7 +4200,7 @@ mod tests {
                                 &info,
                                 &th,
                                 &mut icons,
-                                None,
+                                true,
                             );
                         });
                 }));
@@ -4264,7 +4284,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    render_page(ui, settings, state, &info, &th, &mut icons, None);
+                    render_page(ui, settings, state, &info, &th, &mut icons, true);
                 },
             );
             output.textures_delta.clear();
@@ -4499,7 +4519,7 @@ mod tests {
                                 &info,
                                 &Theme::LIGHT,
                                 &mut crate::icons::Icons::default(),
-                                None,
+                                true,
                             );
                         });
                     },
@@ -4524,28 +4544,61 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn settings_back_button_moves_into_the_custom_window_caption() {
+        use egui::{Event, Modifiers, PointerButton};
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        for (system_frame, back) in [(false, pos2(25.0, 20.0)), (true, pos2(45.0, 38.0))] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut app = App::build(
+                crate::Config::default(),
+                crate::pen::PenInput::empty(),
+                None,
+            );
+            app.cfg.settings.system_frame = system_frame;
+            app.settings_open = true;
+            for events in [
+                vec![],
+                vec![],
+                vec![
+                    Event::PointerMoved(back),
+                    Event::PointerButton {
+                        pos: back,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                vec![Event::PointerButton {
+                    pos: back,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            ] {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.settings(ui.ctx(), &Theme::LIGHT),
+                );
+                out.textures_delta.clear();
+            }
+            assert!(
+                !app.settings_open,
+                "back button with system frame: {system_frame}"
+            );
+        }
+    }
+
+    #[test]
     fn dragging_settings_header_moves_window_with_custom_frame() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
-        let mut settings = Settings::default();
-        let mut state = PageState {
-            section: 0,
-            learn: false,
-            palette: PaletteUi::default(),
-        };
-        let info = Info {
-            root: String::new(),
-            crash_log: None,
-            backend: String::new(),
-            last_signal: String::new(),
-            press_gap: None,
-            browser: false,
-            error: None,
-            view: None,
-            cloud: None,
-            git: None,
-        };
         let mut icons = crate::icons::Icons::default();
         let mut run = |events: Vec<egui::Event>| -> Vec<egui::ViewportCommand> {
             let mut out = ctx.run_ui(
@@ -4564,29 +4617,7 @@ mod tests {
                         .frame(egui::Frame::NONE.fill(Theme::LIGHT.bg))
                         .show(ui.ctx(), |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            crate::title_bar::begin_frame();
-                            let (bar, _) = ui.allocate_exact_size(
-                                vec2(screen.width(), crate::notebook_tabs::HEAD_HEIGHT),
-                                egui::Sense::hover(),
-                            );
-                            crate::title_bar::drag_area(ui, bar);
-                            let cap_left =
-                                crate::title_bar::caption_buttons(ui, bar, &Theme::LIGHT);
-                            let drag = Rect::from_min_max(bar.min, pos2(cap_left, bar.bottom()));
-                            crate::title_bar::add_caption_rect(drag);
-                            egui::Frame::NONE
-                                .inner_margin(egui::Margin::symmetric(24, 14))
-                                .show(ui, |ui| {
-                                    let _ = render_page(
-                                        ui,
-                                        &mut settings,
-                                        &mut state,
-                                        &info,
-                                        &Theme::LIGHT,
-                                        &mut icons,
-                                        Some(screen),
-                                    );
-                                });
+                            settings_title_bar(ui, screen.width(), &Theme::LIGHT, &mut icons);
                         });
                 },
             );

@@ -1151,8 +1151,8 @@ fn dash_marks(points: Vec<Pos2>, kind: i64, width: f32, zoom: f32) -> Vec<Vec<Po
 
 /// Polyline of a shape, with the chosen line style (1 dashed, 2 dotted, 3 dash-dot) using a pattern like Android.
 ///
-/// Rendered with round end caps and round corner joins (`ink::polyline_mesh`), matching freehand pen strokes and PDF
-/// export (`1 J 1 j`), so open lines do not end flat and acute polygon vertices do not spike.
+/// Rendered with soft-edged dots, round end caps and round corner joins (`ink::polyline_mesh`), matching freehand
+/// ink, so open lines do not end flat and acute polygon vertices do not spike.
 fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: f32) -> Vec<Shape> {
     let radius = (stroke.width / 2.0).max(0.5);
     // Zoomed out, thin outlines get lighter instead of thicker, like freehand strokes (`ink_geometry::zoomed_out`).
@@ -1172,7 +1172,7 @@ fn stroke_lines(points: Vec<Pos2>, stroke: Stroke, kind: i64, width: f32, zoom: 
         .filter(|v| !v.is_empty())
         .map(|v| {
             let length: f32 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-            if length < 1e-3 {
+            if length < 1e-3 && kind == 0 {
                 Shape::circle_filled(v[0], radius, stroke.color)
             } else {
                 Shape::mesh(ink::polyline_mesh(&v, stroke.width, stroke.color, zoom))
@@ -1261,30 +1261,52 @@ mod dash_fit_tests {
     }
 
     #[test]
-    fn dotted_lines_are_round_discs_of_the_stroke_width() {
-        let shapes = stroke_lines(
-            vec![
-                Pos2::new(0.0, 0.0),
-                Pos2::new(100.0, 0.0),
-                Pos2::new(100.0, 60.0),
-            ],
-            Stroke::new(3.0, Color32::BLACK),
-            2,
-            3.0,
-            1.0,
-        );
-        let discs: Vec<_> = shapes
-            .iter()
-            .filter_map(|s| match s {
-                Shape::Circle(c) => Some(c.radius),
-                _ => None,
-            })
-            .collect();
-        assert!(discs.len() > 8 && discs.iter().all(|r| (*r - 1.5).abs() < 1e-6));
-        assert!(
-            shapes.iter().all(|s| matches!(s, Shape::Circle(_))),
-            "no square dashes"
-        );
+    fn held_dotted_shapes_match_the_soft_width_of_dotted_ink_at_every_zoom() {
+        for (width, zoom) in [(3.0, 1.0), (3.0, 0.75), (1.0, 0.5), (0.5, 0.25)] {
+            let ink = ink::dashed_stroke_mesh(
+                &[0., 0., 0.5, 100., 0., 0.5],
+                "BALLPOINT",
+                0xFF_000000,
+                f64::from(width),
+                2,
+                zoom,
+                |x, y| Pos2::new(x * zoom, y * zoom),
+                0.35,
+                kritzel_core::ink_geometry::FEATHER,
+            );
+            let ink_radius = ink
+                .vertices
+                .iter()
+                .map(|v| v.pos.y.abs())
+                .fold(0., f32::max);
+            let ink_alpha = ink.vertices.iter().map(|v| v.color.a()).max().unwrap();
+            let marks = stroke_lines(
+                vec![Pos2::ZERO, Pos2::new(100.0 * zoom, 0.0)],
+                Stroke::new((width * zoom).max(0.5), Color32::BLACK),
+                2,
+                width,
+                zoom,
+            );
+            assert!(marks.len() > 2);
+            for mark in marks {
+                let Shape::Mesh(mesh) = mark else {
+                    panic!("dotted shapes should have the same feather as dotted ink");
+                };
+                let radius = mesh
+                    .vertices
+                    .iter()
+                    .map(|v| v.pos.y.abs())
+                    .fold(0., f32::max);
+                assert!(
+                    (radius - ink_radius).abs() < 0.03,
+                    "width {width}, zoom {zoom}"
+                );
+                assert_eq!(
+                    mesh.vertices.iter().map(|v| v.color.a()).max(),
+                    Some(ink_alpha)
+                );
+            }
+        }
     }
 
     #[test]

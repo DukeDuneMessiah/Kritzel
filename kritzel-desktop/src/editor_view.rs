@@ -338,21 +338,39 @@ impl Editor {
         }
     }
 
-    /// Reading lock "move up and down only": when the window gets wider or narrower (divider, rotating the tablet,
-    /// split screen) the view scales with it, so the same width of the page stays in view; with the zoom locked too
-    /// the page stays centered. Without this the page stayed where it was, partly outside, and the lock kept it there
-    /// (GitHub #2: the sideways lock "stops working when that window size changed after the lock").
+    /// Resizing under the sideways lock preserves the part of the page in view. When the zoom
+    /// is locked too, keep it unless the pane gets too narrow, then restore it as space permits.
     pub(super) fn keep_sideways_framing(&mut self, rect: Rect) {
         let width = rect.width();
         let before = self.sideways_width.replace(width);
+        if !self.lock_zoom || !self.lock_sideways || self.fit_pending {
+            self.sideways_locked_zoom = None;
+        }
         if !self.lock_sideways || self.fit_pending {
             return;
         }
-        let Some(before) = before.filter(|b| *b > 1.0 && (b - width).abs() > 0.5) else {
+        let Some(before) = before.filter(|b| *b > 1.0 && width > 1.0 && (b - width).abs() > 0.5)
+        else {
             return;
         };
         if self.lock_zoom {
-            self.offset.x += (width - before) / 2.0;
+            let zoom = self.sideways_locked_zoom.unwrap_or(self.zoom);
+            let page = self.page_ref();
+            let page_width = (page.w as f32).max(1.0);
+            let fitted = if page.endless == Some(true) {
+                zoom
+            } else {
+                zoom.min(width / page_width)
+            };
+            let scale = fitted / self.zoom;
+            self.sideways_locked_zoom = (fitted < zoom).then_some(zoom);
+            self.offset.x = if fitted < zoom {
+                (width - page_width * fitted) / 2.0
+            } else {
+                (self.offset.x - before / 2.0) * scale + width / 2.0
+            };
+            self.offset.y *= scale;
+            self.zoom = fitted;
         } else {
             let zoom = (self.zoom * width / before).clamp(0.1, 8.0);
             // Scaled around the top left corner: the line at the top stays the line at the top.

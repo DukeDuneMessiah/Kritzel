@@ -102,3 +102,11 @@ findable:
 Reproduce the active Rust predictor and its desktop use with the earlier recordings. Investigate time assumptions, short
 strokes/ends, online learning and full-stroke recomputation separately. Concrete analysis and measurement results continue in the
 folder `stift-latenz/`; no second Kotlin/TS implementation and no layout redesign for this step.
+
+## Android feedback on v0.5.0
+
+[GitHub issue #2 follow-up](https://github.com/DukeDuneMessiah/Kritzel/issues/2#issuecomment-7665724117) reports on a
+Galaxy Tab S7 FE running Android 14. Its screenshots show untranslated labels in the file picker and the foreground
+PDF toolbar over Settings. The PDF pane also shared a single active document between tabs and could clip a page when both
+reading locks were on. Further requests for floating PDF reference panes, angle annotations, laser presets, baseline
+alignment, blueprint paper and tracing practice are recorded in [FEATURE_WISHES.md](FEATURE_WISHES.md).

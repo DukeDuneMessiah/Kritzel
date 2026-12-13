@@ -838,3 +838,25 @@ written back). Cards are limited to 512 KB.
 - **No ⋮ on the open Ribbon tab** (2026-12-12): its menu opens with a right-click, a click on the open tab itself or a
   long touch (tablet); the tooltip says so. Not on hover, so a gliding pen cannot open it. The tab is narrower, so
   more tabs fit.
+
+## 2026-12-13: Android feedback on v0.5.0
+
+- **PDF alongside:** consider a resizable floating reading pane that stays at the chosen spot while scrolling.
+  Offer to restore an individual notebook's linked PDF after restarting, subject to the device's file access.
+- **Geometry:** editable angle values, angle marks (arc, right-angle square and a semicircle for a straight angle),
+  and an optional custom color for shapes from draw-and-hold, possibly per shape family.
+- **Laser pointer:** offer color and effect presets alongside pen presets for online teaching. The Draw ribbon already
+  lets users keep the existing laser pointer visible by dragging it out of More commands.
+- **Handwriting:** preview aligning words or letters individually to a baseline. The current lasso action rotates
+  the whole selection.
+- **Paper:** add an engineering blueprint template with a white grid on a blue background.
+- **Tracing practice:** import and crop an image or generate a handwriting example from a font and sample text. Draw
+  separate attempts over it with optional viewport lock, progressively reduce the reference opacity, and compare attempts.
+
+## 2026-12-13: Periodic signals for electrical engineering
+
+- **Extend a selected wave:** offer a quarter, half or full period at either end, keeping wavelength, amplitude,
+  phase and vertical offset. The existing Sinus tool's repetition setting changes the number of waves inside its frame.
+- **Insert signals into coordinate systems:** enter the function and domain or use editable sine and cosine presets
+  with amplitude, period or frequency, phase, and x/y offsets. Keep numeric translations such as x + 2 in axis units.
+  Consider piecewise and other signals from signals and systems courses after defining the expression and axis model.

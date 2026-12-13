@@ -141,7 +141,7 @@ impl Picker {
         ui.painter().text(
             pos2(area.left(), area.top() + 36.0),
             Align2::LEFT_CENTER,
-            crate::i18n::t("Ein Heft oder eine Datei für die rechte Seite"),
+            crate::i18n::t("Ein Heft oder eine Datei neben diesem Heft"),
             font(12.5, W::Regular),
             th.muted,
         );
@@ -164,11 +164,10 @@ impl Picker {
         let seg = Rect::from_min_size(pos2(area.left(), seg_top), vec2(width.min(460.0), 38.0));
         ui.painter()
             .rect_filled(seg, CornerRadius::same(19), th.surface2);
-        let labels: Vec<String> = if self.has_files() {
-            vec!["Kritzel-Hefte".into(), format!("Ordner „{}“", self.label)]
-        } else {
-            vec!["Kritzel-Hefte".into()]
-        };
+        let mut labels = vec![crate::i18n::t("Kritzel-Hefte").to_owned()];
+        if self.has_files() {
+            labels.push(crate::i18n::trs(format!("Ordner „{}“", self.label)));
+        }
         let part = seg.width() / labels.len() as f32;
         for (i, label) in labels.iter().enumerate() {
             let r = Rect::from_min_size(
@@ -520,7 +519,7 @@ impl Picker {
                         icon,
                         tint,
                         &item.label,
-                        &item.detail,
+                        &crate::i18n::tr(&item.detail),
                         item.kind == Kind::Folder,
                         th,
                         icons,

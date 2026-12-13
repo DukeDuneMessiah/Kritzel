@@ -30,11 +30,28 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
   and ink turn light, colors keep their hue and highlighters stay bright.
 
+- **Sine and cosine with Draw and Hold:** draw a full wave and hold the tip still to make a smooth curve,
+  also in Math mode.
+
 ### Improved
 
 - Calmer header in the Ribbon view: the open notebook is a pill lightly tinted in its color, the chosen section a
   light pill; the line in the notebook color stays. The tab menu can sort the tabs by name or date.
 - The open tab no longer shows ⋮: right-click it (or tap it again, or hold it on the tablet) for its menu.
+
+- The lasso shows **Straighten handwriting** by name. Settings search also finds instructions for it.
+- With Kritzel's own window frame, the Settings title and back button share the row with the window buttons.
+- Draw and Hold angles snap at 45° as well as 90°. The preview shows the interior angle.
+
+### Fixed
+
+- PDFs opened alongside stay with the notebook that opened them. Switching tabs preserves each pane's page and reading
+  options, and a new notebook starts with no companion PDF.
+- Pages fit when the PDF pane is narrowed with both reading locks on. Widening it restores the locked zoom as space permits.
+- The toolbar of a PDF alongside no longer appears over Settings on Android, and the file picker follows the app language.
+- A narrow, open two-leg angle no longer becomes a closed triangle.
+- Dotted and dashed lines keep the pen's line thickness when Draw and Hold straightens them.
+- Tagged Android releases require the configured release key so they can be installed over the previous signed version.
 
 ## v0.5.0
 
