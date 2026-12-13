@@ -35,11 +35,13 @@ Needs `flatpak-builder` and the SDK extension:
 flatpak install flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
 ```
 
-1. `cargo-sources.json` (offline crates, Flathub builds without network) from the tool in
+1. `cargo-sources.json` (offline crates, already generated for the current `Cargo.lock`; regenerate after every dependency change, Flathub builds without network) from the tool in
    <https://github.com/flatpak/flatpak-builder-tools> (`cargo/flatpak-cargo-generator.py`):
    `python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json`
 2. Fill in `commit:` in the manifest (`git rev-parse v0.6.0^{commit}`).
 3. `cd packaging/flatpak && flatpak-builder --user --install --force-clean build-dir ch.kritzel.desktop.yml`
+   (before the tag exists, test with a copy of the manifest whose source is `type: git`, `path: ../..`, `branch: dev`;
+   built offline and started in the sandbox on 2026-12-13)
 4. `flatpak run ch.kritzel.desktop`, then check: file dialog, saving, pen input, the hint in the settings.
 5. Lint: `flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest ch.kritzel.desktop.yml` and
    `appstreamcli validate --pedantic --no-net kritzel-desktop/linux/ch.kritzel.desktop.metainfo.xml`.
