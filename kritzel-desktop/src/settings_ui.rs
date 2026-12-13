@@ -2288,6 +2288,26 @@ fn render_section(
                 }
             });
             // Switch left, its hold time right (user wish 2026-12-11).
+            // Laser pointer: trail or dot and its color (GitHub #2), also for the Ribbon view, whose laser button has
+            // no options row.
+            card(ui, "Laserpointer", th, result, |c| {
+                c.switch(
+                    &mut s.laser_line,
+                    "Spur als Linie",
+                    Some("Aus: nur ein Punkt folgt dem Stift."),
+                );
+                let current = s.laser_color;
+                c.row("Farbe des Laserpointers", None, |ui| {
+                    // The control area lays out right to left.
+                    for &rgb in kritzel_core::settings::LASER_COLORS.iter().rev() {
+                        if crate::widgets::color_swatch(ui, th, 0xFF00_0000 | rgb, rgb == current)
+                            .clicked()
+                        {
+                            s.laser_color = rgb;
+                        }
+                    }
+                });
+            });
             card(ui, "Stiftrad", th, result, |c| {
                 c.switch(
                     &mut s.pen_wheel,
@@ -2333,6 +2353,13 @@ fn render_section(
                         );
                     },
                 );
+                c.choice(
+                    &mut s.shape_sketch,
+                    &[(0, "Glatt"), (1, "Handgezeichnet"), (2, "Skizze")],
+                    "Aussehen der Formen",
+                    Some("Wie neue Formen aus dem Halten und dem Formen-Werkzeug aussehen: glatt oder wie von Hand gezeichnet (ähnlich Excalidraw). Ausgewählte Formen schaltest du in der Auswahlleiste um."),
+                );
+                shape_color_rows(c, &mut s.shape_colors);
                 // The other modes as picture tiles; the animation below shows the tile under the pointer or the one
                 // switched last (user wish 2026-12-11).
                 let shown_id = egui::Id::unique("settings_modes_preview");
@@ -3782,6 +3809,80 @@ impl App {
             if let Err(error) = crate::web::download(text.as_bytes(), &name) {
                 self.toast(format!("Palette nicht gespeichert: {error:?}"));
             }
+        }
+    }
+}
+
+/// Colors offered for recognized shapes: red first (the default), then colors that read apart from black and blue ink.
+const SHAPE_COLORS: [u32; 8] = [
+    kritzel_core::shape_colors::DEFAULT_COLOR,
+    0xFF1E_88E5,
+    0xFF43_A047,
+    0xFFFB_8C00,
+    0xFF8E_24AA,
+    0xFF00_897B,
+    0xFFD8_1B60,
+    0xFF21_2121,
+];
+
+/// One row of color swatches; returns the color tapped. The control area lays out right to left, so the swatches
+/// are added in reverse to read left to right.
+fn shape_swatches(ui: &mut egui::Ui, th: &Theme, current: u32) -> Option<u32> {
+    let mut picked = None;
+    for &color in SHAPE_COLORS.iter().rev() {
+        if crate::widgets::color_swatch(ui, th, color, color == current).clicked() {
+            picked = Some(color);
+        }
+    }
+    picked
+}
+
+/// "Formen einfärben" in the modes card: held shapes in a color of their own (GitHub #2), for all or per family.
+fn shape_color_rows(c: &mut Card<'_>, colors: &mut kritzel_core::shape_colors::ShapeColors) {
+    use kritzel_core::shape_colors::Family;
+    let th = c.th;
+    c.switch(
+        &mut colors.on,
+        "Formen einfärben",
+        Some("Was beim Halten zur Form wird, bekommt eine eigene Farbe, damit sich Formen und Handschrift unterscheiden. Textmarker behalten ihre Farbe."),
+    );
+    if !colors.on {
+        return;
+    }
+    let all = colors.all;
+    c.row("Farbe der Formen", None, |ui| {
+        if let Some(color) = shape_swatches(ui, th, all) {
+            colors.all = color;
+        }
+    });
+    let mut per_family = !colors.families.is_empty();
+    c.switch(
+        &mut per_family,
+        "Je Formart eine eigene Farbe",
+        Some("Linien, Winkel, geschlossene Formen, Kurven und Mathe-Zeichen getrennt einfärben."),
+    );
+    if !per_family {
+        colors.families.clear();
+        return;
+    }
+    for (family, title) in [
+        (Family::Lines, "Linien und Pfeile"),
+        (Family::Angles, "Winkel"),
+        (Family::Closed, "Geschlossene Formen"),
+        (Family::Curves, "Kurven und Wellen"),
+        (Family::Math, "Mathe-Zeichen"),
+    ] {
+        let current = colors.family_color(family);
+        c.row(title, None, |ui| {
+            if let Some(color) = shape_swatches(ui, th, current) {
+                colors.set_family(family, Some(color));
+            }
+        });
+    }
+    // Switched on just now: every family starts with the common color, stored so the switch stays on.
+    if colors.families.is_empty() {
+        for family in Family::ALL {
+            colors.set_family(family, Some(colors.all));
         }
     }
 }

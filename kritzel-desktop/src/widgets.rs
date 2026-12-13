@@ -296,6 +296,27 @@ pub(crate) fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// Small muted heading above a group of controls in a dialog (a menu has the editor's `menu_caption`).
+/// A color to choose, like the tool row's swatches (docs/UI_STYLE.md): a filled circle of radius 11 with a hairline
+/// edge and an accent ring when chosen; a 44 dp target on the tablet. `argb` is the stored color.
+pub(crate) fn color_swatch(ui: &mut Ui, th: &Theme, argb: u32, on: bool) -> Response {
+    let side = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        30.0
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let painter = ui.painter();
+    let fill = Color32::from_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8);
+    painter.circle_filled(rect.center(), 11.0, fill);
+    painter.circle_stroke(rect.center(), 11.0, Stroke::new(0.5, th.line2));
+    if on {
+        painter.circle_stroke(rect.center(), 14.0, Stroke::new(2.5, th.acc));
+    } else if response.hovered() {
+        painter.circle_stroke(rect.center(), 14.0, Stroke::new(1.0, th.line2));
+    }
+    response
+}
+
 pub(crate) fn group_label(ui: &mut Ui, th: &Theme, text: &str) {
     ui.label(
         egui::RichText::new(crate::i18n::tx(text))

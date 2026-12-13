@@ -143,6 +143,86 @@ impl Wave {
     }
 }
 
+/// Millimetres per page point (pages are measured in points of 1/72 inch), for showing wave sizes to people.
+pub const MM_PER_POINT: f64 = 25.4 / 72.0;
+
+impl Wave {
+    /// The same wave described from its left end to its right end (a stored polyline may run either way).
+    pub fn left_to_right(&self) -> Self {
+        if self.end >= self.start {
+            return *self;
+        }
+        // Measured from the other end the distance runs backwards: sin(φ + τ(L − d)/P) = sin(π − φ − τL/P + τd/P).
+        let length = self.start - self.end;
+        Self {
+            start: self.end,
+            end: self.start,
+            middle: self.middle + self.slope * (self.end - self.start),
+            slope: self.slope,
+            amplitude: self.amplitude,
+            period: self.period,
+            phase: (PI - self.phase - TAU * length / self.period).rem_euclid(TAU),
+        }
+    }
+
+    /// Phase at the left end as in mathematics, where y points up (pages point down): 0° for a sine that rises
+    /// first, 90° for a cosine that starts on a crest. 0 ≤ value < 360.
+    pub fn math_phase_degrees(&self) -> f64 {
+        let degrees = (self.left_to_right().phase + PI)
+            .rem_euclid(TAU)
+            .to_degrees();
+        if degrees >= 359.9995 {
+            0.0
+        } else {
+            degrees
+        }
+    }
+
+    /// The wave with new numbers, described from its left end: `amplitude` and `period` in page points, the phase as
+    /// in [`Self::math_phase_degrees`] and the length in periods. The left end and the middle line stay where they
+    /// are. None for values that make no wave (not positive, less than a tenth of a period, not finite).
+    pub fn with_values(
+        &self,
+        amplitude: f64,
+        period: f64,
+        math_phase_degrees: f64,
+        periods: f64,
+    ) -> Option<Self> {
+        let valid = |v: f64| v.is_finite() && v > 0.0;
+        if !valid(amplitude)
+            || !valid(period)
+            || !math_phase_degrees.is_finite()
+            || !periods.is_finite()
+            || periods < 0.1
+            || periods * period > 1e6
+        {
+            return None;
+        }
+        let base = self.left_to_right();
+        Some(Self {
+            start: base.start,
+            end: base.start + periods * period,
+            middle: base.middle,
+            slope: base.slope,
+            amplitude,
+            period,
+            phase: (math_phase_degrees.to_radians() - PI).rem_euclid(TAU),
+        })
+    }
+
+    /// Writes the wave into a stored curve: its polyline (rounded like saved files) replaces the old one. The marks of
+    /// a sine from the shape menu (its fixed number of repetitions) and of the pixel eraser no longer fit and go.
+    pub fn store(&self, shape: &mut crate::model::Shape) {
+        shape.p = self
+            .points()
+            .into_iter()
+            .map(|v| (v * 100.0).round() / 100.0)
+            .collect();
+        shape.extra.remove(crate::shapes::SINE_KEY);
+        shape.extra.remove(crate::geom::CUT_KEY);
+    }
+}
+
 /// Phase that puts a cosine-shaped crest (`sign` 1) or trough (`sign` -1) at `at_periods` periods from the start.
 pub(crate) fn phase_for_extreme(sign: f64, at_periods: f64) -> f64 {
     let crest = PI / 2.0 - TAU * at_periods;
@@ -224,6 +304,75 @@ mod tests {
             assert!((longer.y(x) - wave.y(x)).abs() < 1e-9);
         }
         assert!(wave.extended(0.0, -1.95).is_none());
+    }
+
+    #[test]
+    fn a_wave_read_from_the_left_is_the_same_wave_with_the_math_phase_of_its_left_end() {
+        let wave = Wave {
+            start: 420.0,
+            end: 40.0,
+            middle: 300.0,
+            slope: 0.05,
+            amplitude: 37.0,
+            period: 151.0,
+            phase: 1.2,
+        };
+        let left = wave.left_to_right();
+        assert_eq!((left.start, left.end), (40.0, 420.0));
+        for x in [40.0, 97.0, 250.0, 420.0] {
+            assert!((left.y(x) - wave.y(x)).abs() < 1e-9, "{x}");
+        }
+        // The sine of the shape menu rises first: 0° as in mathematics.
+        let Some(crate::model::Element::Shape(sine)) = crate::shapes::shape_from_drag(
+            "SINE",
+            (100.0, 200.0),
+            (400.0, 280.0),
+            "s",
+            "BALLPOINT",
+            0,
+            2.0,
+        ) else {
+            panic!("sine shape");
+        };
+        let phase = Wave::from_curve(&sine.p).unwrap().math_phase_degrees();
+        assert!(phase.min(360.0 - phase) < 0.5, "{phase}");
+    }
+
+    #[test]
+    fn typed_numbers_make_a_new_wave_from_the_same_left_end() {
+        let wave = Wave {
+            start: 300.0,
+            end: 100.0,
+            middle: 50.0,
+            slope: 0.0,
+            amplitude: 20.0,
+            period: 100.0,
+            phase: 0.3,
+        };
+        let changed = wave.with_values(10.0, 40.0, 90.0, 2.5).unwrap();
+        assert_eq!((changed.start, changed.end), (100.0, 200.0));
+        assert!((changed.math_phase_degrees() - 90.0).abs() < 1e-9);
+        // A cosine starts on a crest: the top of the page is the smallest y.
+        assert!((changed.y(100.0) - 40.0).abs() < 1e-9);
+        assert!(wave.with_values(0.0, 40.0, 0.0, 1.0).is_none());
+        assert!(wave.with_values(10.0, 40.0, 0.0, 0.05).is_none());
+        let mut shape = crate::model::Shape {
+            id: "w".into(),
+            k: "CURVE".into(),
+            pen: "BALLPOINT".into(),
+            c: 0,
+            w: 2.0,
+            p: wave.points(),
+            d: None,
+            f: None,
+            extra: [(crate::shapes::SINE_KEY.to_owned(), 2.into())]
+                .into_iter()
+                .collect(),
+        };
+        changed.store(&mut shape);
+        assert!(!shape.extra.contains_key(crate::shapes::SINE_KEY));
+        let back = Wave::from_curve(&shape.p).expect("still a wave");
+        assert!((back.amplitude - 10.0).abs() < 0.01 && (back.period - 40.0).abs() < 0.05);
     }
 
     #[test]

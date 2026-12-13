@@ -278,7 +278,7 @@ impl Default for Config {
 }
 
 /// Suggested paper colors for endless surfaces (0xRRGGBB, name).
-pub const PAPER_COLORS: [(u32, &str); 8] = [
+pub const PAPER_COLORS: [(u32, &str); 9] = [
     (0xFFFFFF, "Weiss"),
     (0xFBF6E9, "Creme"),
     (0xEEF0F3, "Hellgrau"),
@@ -286,6 +286,7 @@ pub const PAPER_COLORS: [(u32, &str); 8] = [
     (0xE7F0FB, "Himmelblau"),
     (0x2B2F36, "Schiefer"),
     (0x1F3A2E, "Tafelgrün"),
+    (crate::paper::BLUEPRINT_PAPER, "Blaupause"),
     (0x111214, "Schwarz"),
 ];
 

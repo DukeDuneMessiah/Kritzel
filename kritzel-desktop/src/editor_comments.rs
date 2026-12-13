@@ -102,6 +102,7 @@ impl CommentDraft {
         !self.ink.media.has_dialog()
             && self.ink.pointer.menu.is_none()
             && self.ink.size_dialog.is_none()
+            && self.ink.geometry_dialog.is_none()
     }
 
     /// Id of the open comment (tests).

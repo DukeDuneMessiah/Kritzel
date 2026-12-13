@@ -74,6 +74,108 @@ impl InkAlignment {
     }
 }
 
+impl InkAlignment {
+    /// Like [`Self::preview`], then each word of the line moves up or down onto one common baseline (GitHub #2:
+    /// "all words should be moved to be on an invisible straight line"). Words are never turned or squeezed, so the
+    /// handwriting stays itself. When the strokes do not form one line of several words, only the rotation applies.
+    pub fn preview_words(self, elements: &[Element], degrees: f64) -> Result<Vec<Element>, String> {
+        let mut turned = self.preview(elements, degrees)?;
+        if let Some(shifts) = word_shifts(&turned) {
+            for (element, dy) in turned.iter_mut().zip(shifts) {
+                if dy == 0.0 {
+                    continue;
+                }
+                let Element::Stroke(stroke) = element else {
+                    continue;
+                };
+                for point in stroke.p.as_chunks_mut::<3>().0 {
+                    point[1] = ((point[1] + dy) * 100.0).round() / 100.0;
+                }
+            }
+        }
+        Ok(turned)
+    }
+}
+
+/// Whether [`InkAlignment::preview_words`] can move words in this (already level) line of strokes.
+pub fn has_words(elements: &[Element]) -> bool {
+    word_shifts(elements).is_some()
+}
+
+/// The vertical move of each stroke that puts every word of one level writing line on a common baseline, in the order
+/// of `strokes`. A word is a run of strokes with gaps narrower than half the median stroke height; its baseline is the
+/// height below which 85 % of its ink lies, so i-dots, accents and the tails of g, p and y barely count. `None` for
+/// fewer than two words or words further apart in height than a line (more than one line selected).
+pub fn word_shifts(strokes: &[Element]) -> Option<Vec<f64>> {
+    let boxes: Vec<(usize, Bounds)> = strokes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e {
+            Element::Stroke(_) => selection::bounds(e).map(|b| (i, b)),
+            _ => None,
+        })
+        .collect();
+    if boxes.len() != strokes.len() || boxes.len() < 2 {
+        return None;
+    }
+    let height = median(&mut boxes.iter().map(|(_, b)| b.b - b.t).collect::<Vec<_>>())?;
+    if !height.is_finite() || height <= 0.0 {
+        return None;
+    }
+    let mut order: Vec<&(usize, Bounds)> = boxes.iter().collect();
+    order.sort_by(|a, b| a.1.l.total_cmp(&b.1.l));
+    let mut words: Vec<Vec<usize>> = Vec::new();
+    let mut right = f64::NEG_INFINITY;
+    for &&(index, bounds) in &order {
+        match words.last_mut() {
+            Some(word) if bounds.l - right <= 0.5 * height => {
+                word.push(index);
+                right = right.max(bounds.r);
+            }
+            _ => {
+                words.push(vec![index]);
+                right = bounds.r;
+            }
+        }
+    }
+    if words.len() < 2 {
+        return None;
+    }
+    let baselines: Vec<f64> = words
+        .iter()
+        .map(|word| {
+            let mut ys: Vec<f64> = word
+                .iter()
+                .filter_map(|&i| match &strokes[i] {
+                    Element::Stroke(s) => Some(s.p.as_chunks::<3>().0.iter().map(|p| p[1])),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            ys.sort_unstable_by(f64::total_cmp);
+            ys.get(((ys.len() as f64 - 1.0) * 0.85).round() as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        })
+        .collect();
+    let target = median(&mut baselines.clone())?;
+    if baselines
+        .iter()
+        .any(|b| !b.is_finite() || (b - target).abs() > height)
+    {
+        return None;
+    }
+    let mut shifts = vec![0.0; strokes.len()];
+    for (word, baseline) in words.iter().zip(&baselines) {
+        let dy = target - baseline;
+        let dy = if dy.abs() < 0.05 { 0.0 } else { dy };
+        for &i in word {
+            shifts[i] = dy;
+        }
+    }
+    Some(shifts)
+}
+
 fn median(values: &mut [f64]) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -215,5 +317,79 @@ mod tests {
             .unwrap(),
         ];
         assert!(InkAlignment::for_selection(&mixed, &["20-0".into(), "text".into()]).is_none());
+    }
+
+    /// Three words of two strokes each, written level but each at another height (`baselines`), `gap` apart.
+    fn words(baselines: &[f64]) -> Vec<Element> {
+        baselines
+            .iter()
+            .enumerate()
+            .flat_map(|(w, &base)| {
+                (0..2).map(move |l| {
+                    let x = w as f64 * 70.0 + l as f64 * 16.0;
+                    // A letter from the x-height down to the baseline, ink mostly near the line.
+                    let mut p = Vec::new();
+                    for k in 0..=10 {
+                        let t = k as f64 / 10.0;
+                        p.extend([x + 12.0 * t, base - 12.0 * (1.0 - t).powi(2), 0.5]);
+                    }
+                    Element::Stroke(Stroke {
+                        id: format!("w{w}-{l}"),
+                        pen: "BALLPOINT".into(),
+                        c: -1,
+                        w: 1.5,
+                        p,
+                        d: None,
+                        extra: Default::default(),
+                    })
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_word_moves_onto_one_baseline_without_turning() {
+        let elements = words(&[100.0, 104.0, 97.0]);
+        let alignment = alignment(&elements);
+        let aligned = alignment.preview_words(&elements, 0.0).unwrap();
+        let bottom = |e: &Element| crate::selection::bounds(e).unwrap().b;
+        let bottoms: Vec<f64> = aligned.iter().map(bottom).collect();
+        assert!(
+            bottoms.iter().all(|b| (b - bottoms[0]).abs() < 0.05),
+            "{bottoms:?}"
+        );
+        // Each word only moved up or down: the shape of a stroke stays.
+        for (a, b) in elements.iter().zip(&aligned) {
+            let (Element::Stroke(a), Element::Stroke(b)) = (a, b) else {
+                unreachable!()
+            };
+            let dy = b.p[1] - a.p[1];
+            for (p, q) in a.p.as_chunks::<3>().0.iter().zip(b.p.as_chunks::<3>().0) {
+                assert_eq!(p[0], q[0]);
+                assert!((q[1] - p[1] - dy).abs() < 0.011);
+            }
+        }
+        assert!(has_words(&elements));
+    }
+
+    #[test]
+    fn one_word_or_two_lines_are_not_moved_word_by_word() {
+        let one = words(&[100.0]);
+        assert!(word_shifts(&one).is_none());
+        let mut two_lines = words(&[100.0, 101.0]);
+        two_lines.extend(words(&[160.0]).into_iter().map(|mut e| {
+            if let Element::Stroke(s) = &mut e {
+                s.id.push_str("-second");
+            }
+            e
+        }));
+        assert!(word_shifts(&two_lines).is_none());
+        let elements = handwriting(&[20.0], 8);
+        let alignment = alignment(&elements);
+        // Without words the result is the plain rotation.
+        assert_eq!(
+            alignment.preview_words(&elements[..1], 3.0).unwrap(),
+            alignment.preview(&elements[..1], 3.0).unwrap()
+        );
     }
 }

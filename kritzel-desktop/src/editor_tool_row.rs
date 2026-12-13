@@ -1902,7 +1902,7 @@ impl Editor {
     }
 
     fn row_laser(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) {
-        let red = Color32::from_rgb(0xFF, 0x2D, 0x2D);
+        let red = super::laser::laser_rgb(self.laser_color);
         for (line, label) in [(false, "Punkt"), (true, "Linie")] {
             let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(96.0, BTN));
             let on = self.laser_line == line;
@@ -1939,6 +1939,29 @@ impl Editor {
                 self.lasso_prefs_changed = true;
             }
             x += 100.0;
+        }
+        // Colors for online teaching (GitHub #2), swatches like the pen colors.
+        x += 8.0;
+        for rgb in kritzel_core::settings::LASER_COLORS {
+            let r = Rect::from_center_size(pos2(x + 15.0, cy), vec2(30.0, BTN));
+            let resp = ui.interact(
+                r,
+                egui::Id::unique(("row_laser_color", rgb)),
+                Sense::click(),
+            );
+            let on = self.laser_color == rgb;
+            p.circle_filled(r.center(), 11.0, super::laser::laser_rgb(rgb));
+            p.circle_stroke(r.center(), 11.0, Stroke::new(0.5, th.line2));
+            if on {
+                p.circle_stroke(r.center(), 14.0, Stroke::new(2.5, th.acc));
+            } else if resp.hovered() {
+                p.circle_stroke(r.center(), 14.0, Stroke::new(1.0, th.line2));
+            }
+            if resp.clicked() && !on {
+                self.laser_color = rgb;
+                self.lasso_prefs_changed = true;
+            }
+            x += 32.0;
         }
     }
 

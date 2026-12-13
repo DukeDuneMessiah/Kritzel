@@ -564,6 +564,8 @@ impl Editor {
                         if let Some(pick) = self.wire_marks_button(ui, lk, th) {
                             mark_pick = Some(pick);
                         }
+                        self.geometry_buttons(ui, lk);
+                        self.sketch_button(ui, lk);
                         separator(ui, lk);
                         for entry in layout.common {
                             if common_button(ui, &mut self.text_icons, entry, lk) {
@@ -921,6 +923,9 @@ impl Editor {
                 // runs, and the menu stays open when it is toggled.
                 let mut solid = self.fill_solid.unwrap_or(solid_now);
                 let solid_start = solid;
+                // Hand-drawn shapes: how the fill is drawn (hatched, crossed or solid, like Excalidraw).
+                let pattern_now = self.sel_fill_pattern();
+                let mut pattern_pick = None;
                 // Menu rows and a switch like the other app menus (docs/UI_STYLE.md), swatches like the tool row.
                 let icons = &mut self.text_icons;
                 egui::Popup::menu(&resp)
@@ -929,6 +934,21 @@ impl Editor {
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         ui.set_width(220.0);
+                        if let Some(current) = pattern_now {
+                            use kritzel_core::sketch::FillStyle;
+                            let styles = [FillStyle::Hachure, FillStyle::Cross, FillStyle::Solid];
+                            let chosen = styles.iter().position(|s| *s == current).unwrap_or(0);
+                            if let Some(i) = pointer::menu_segments(
+                                ui,
+                                th,
+                                "Muster",
+                                &["Schraffur", "Kreuz", "Voll"],
+                                chosen,
+                                None,
+                            ) {
+                                pattern_pick = Some(styles[i]);
+                            }
+                        }
                         pointer::menu_caption(ui, th, "Füllfarbe");
                         if pointer::menu_toggle(
                             ui,
@@ -999,6 +1019,9 @@ impl Editor {
                     });
                 if solid != solid_start {
                     self.fill_solid = Some(solid);
+                }
+                if let Some(style) = pattern_pick {
+                    self.set_selection_fill_pattern(style);
                 }
                 command
             }

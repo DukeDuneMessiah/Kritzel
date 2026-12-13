@@ -1082,6 +1082,7 @@ impl Editor {
         if let Some(draft) = &self.shape_draft {
             if let Some(mut element) = draft.element(String::new()) {
                 self.apply_pen_dash(&mut element);
+                self.apply_shape_look(&mut element, draft.seed);
                 shapes.push(render::element(
                     &element,
                     zoom,

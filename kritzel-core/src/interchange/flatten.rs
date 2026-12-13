@@ -455,9 +455,10 @@ fn flatten_element<'a>(
                 used.insert((Content::Shapes, true));
                 let tool = tool_of(&s.pen);
                 let width = s.w * f64::from(width_factor(&s.pen, 0.5));
-                for path in
-                    crate::geom::visible_paths(s).unwrap_or_else(|| crate::geom::base_paths(s))
-                {
+                // Hand-drawn shapes go out as drawn (`sketch`).
+                let clean =
+                    crate::geom::visible_paths(s).unwrap_or_else(|| crate::geom::base_paths(s));
+                for path in crate::sketch::drawn_paths(s, clean) {
                     if path.is_empty() {
                         continue;
                     }

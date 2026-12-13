@@ -101,6 +101,9 @@ pub fn show(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2], max_he
                         if tile(ui, th, choice, style, size) {
                             if choice.tpl != style.id {
                                 choice.mm = 0.0;
+                                // The blueprint brings its blue paper (and takes it away when left).
+                                choice.paper =
+                                    paper::paper_for_template(style.id, &choice.tpl, choice.paper);
                             }
                             choice.tpl = style.id.to_owned();
                         }
@@ -150,7 +153,12 @@ fn tile(ui: &mut Ui, th: &Theme, choice: &Choice, style: &paper::Style, size: [f
         tpl: style.id,
         spacing: if on { choice.spacing_pt() as f32 } else { 0.0 },
         size,
-        paper: choice.paper,
+        // The blueprint's tile shows the paper it would bring.
+        paper: if on {
+            choice.paper
+        } else {
+            paper::paper_for_template(style.id, &choice.tpl, choice.paper)
+        },
     };
     sheet(ui, th, &bg, style.label, on, tile_width(), 12.0)
         .on_hover_text(crate::i18n::tx(style.label))
@@ -430,8 +438,12 @@ mod tests {
             Option<&'static str>,
             &'static str,
         );
+        // The blueprint on its own blue paper, as the picker gives it.
         let mut pages: Vec<Variant> = paper::styles()
-            .map(|s| (s.id, 595.0, 842.0, 0.0, None, ""))
+            .map(|s| {
+                let paper = (s.id == "BLUEPRINT").then_some("#1d4e89");
+                (s.id, 595.0, 842.0, 0.0, paper, "")
+            })
             .collect();
         pages.extend([
             ("DOTS", 595.0, 842.0, mm(5.0), None, " · 5 mm"),

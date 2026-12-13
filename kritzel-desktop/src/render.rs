@@ -796,7 +796,7 @@ fn paper_style(
     if marks.is_empty() {
         return;
     }
-    let colors = paper::colors(bg.paper.unwrap_or(0xFF_FFFF));
+    let colors = paper::colors_for(bg.tpl, bg.paper.unwrap_or(0xFF_FFFF));
     let color = |role| paper_color(colors.of(role));
     let (vl, vt) = to_page(visible.min);
     let (vr, vb) = to_page(visible.max);
@@ -871,7 +871,12 @@ fn paper_style(
 /// Does the rendering contain text galleys? These are only valid until egui clears the font atlas and must not
 /// be kept across several frames.
 pub fn has_galleys(e: &Element) -> bool {
-    matches!(e, Element::Text(_) | Element::Comment(_))
+    match e {
+        Element::Text(_) | Element::Comment(_) => true,
+        // The value of an angle is text.
+        Element::Shape(s) => s.k == kritzel_core::angle_shape::KIND,
+        _ => false,
+    }
 }
 
 /// Rendering of a stored element.
@@ -1438,6 +1443,28 @@ fn wire_marks(
     )
 }
 
+/// The value of an angle beside its mark ("90°"), in the angle's color, centered where the core places it.
+fn angle_label(
+    s: &kritzel_core::model::Shape,
+    zoom: f32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+    painter: &egui::Painter,
+) -> Shape {
+    use kritzel_core::angle_shape;
+    let Some(angle) = angle_shape::Angle::of(s).filter(|_| angle_shape::shows_label(s)) else {
+        return Shape::Noop;
+    };
+    let Some(([x, y], _)) = angle_shape::label_box(s) else {
+        return Shape::Noop;
+    };
+    let size = angle_shape::label_size(s);
+    let text = kritzel_core::locale::decimal(&angle_shape::label_text(angle.degrees()));
+    let color = ink::color(s.c, &s.pen);
+    let galley = painter.layout_no_wrap(text, FontId::proportional(size as f32 * zoom), color);
+    let at = to_screen(x as f32, y as f32) - galley.size() / 2.0;
+    Shape::galley(at, galley, color)
+}
+
 pub fn element(
     e: &Element,
     zoom: f32,
@@ -1447,6 +1474,9 @@ pub fn element(
 ) -> Shape {
     let base = element_base(e, zoom, to_screen, painter, textures);
     match e {
+        Element::Shape(s) if s.k == kritzel_core::angle_shape::KIND => {
+            Shape::Vec(vec![base, angle_label(s, zoom, to_screen, painter)])
+        }
         Element::Shape(s) if kritzel_core::schematic::has_marks(e) => {
             // An empty ring hides the wire inside it: draw the wire only up to the ring.
             let line = kritzel_core::schematic::trimmed_for_marks(e)
@@ -1555,6 +1585,45 @@ fn element_base(
                         .collect(),
                 )
             };
+            // Hand-drawn look (user wish 2026-12-13, like Excalidraw): wobbly double strokes from the clean paths,
+            // the fill keeps the clean outline. Built once per element and zoom (the page layer caches it).
+            if let Some(sketch) = kritzel_core::sketch::Sketch::of(s) {
+                let clean = cut.clone().unwrap_or_else(|| geom::base_paths(s));
+                let mut v = Vec::new();
+                // Pattern fill (hatched or crossed lines, like Excalidraw) under the outline.
+                let pattern = kritzel_core::sketch::pattern_fill(s);
+                if let Some((lines, color, line_width)) = &pattern {
+                    let fill_stroke =
+                        Stroke::new((*line_width as f32 * zoom).max(0.5), ink::color(*color, ""));
+                    for line in lines {
+                        v.extend(stroke_lines(
+                            line.iter()
+                                .map(|&[x, y]| to_screen(x as f32, y as f32))
+                                .collect(),
+                            fill_stroke,
+                            0,
+                            *line_width as f32,
+                            zoom,
+                        ));
+                    }
+                }
+                if let Some(f) = s.f
+                    && pattern.is_none()
+                    && fills(&s.k)
+                {
+                    let pts: Vec<Pos2> = geom::shape_outline_at_scale(s, f64::from(zoom))
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|q| to_screen(q[0] as f32, q[1] as f32))
+                        .collect();
+                    if pts.len() > 2 {
+                        v.push(fill_star_shaped(&pts, ink::color(f, "")));
+                    }
+                }
+                v.push(drawn(sketch.paths(s, &clean)));
+                return Shape::Vec(v);
+            }
             if cut.is_none() {
                 if let Some(paths) = geom::paths_of(s) {
                     return drawn(paths);

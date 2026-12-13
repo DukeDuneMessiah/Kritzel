@@ -271,6 +271,7 @@ impl Editor {
         self.pointer.part_button = None;
         self.pointer.pinch = None;
         self.comment_drag = None;
+        self.angle_tap = None;
         self.quick_clip = None;
         self.cancel_object_touch();
         self.study.cancel_input();

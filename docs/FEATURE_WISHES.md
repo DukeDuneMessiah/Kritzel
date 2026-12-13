@@ -844,12 +844,25 @@ written back). Cards are limited to 512 KB.
 - **PDF alongside:** consider a resizable floating reading pane that stays at the chosen spot while scrolling.
   Offer to restore an individual notebook's linked PDF after restarting, subject to the device's file access.
 - **Geometry:** editable angle values, angle marks (arc, right-angle square and a semicircle for a straight angle),
-  and an optional custom color for shapes from draw-and-hold, possibly per shape family.
+  and an optional custom color for shapes from draw-and-hold, possibly per shape family. **Done 2026-12-13:** a
+  held angle is one object (shape `ANGLE`, `kritzel_core::angle_shape`) with its mark and value; a tap on the value
+  (pen, mouse, finger) or "Winkel …" in the selection bar opens a dialog to type the value (also reflex, straight
+  180° with a half circle), choose the mark (automatic, arc, none) and hide the value. After the hold the pen keeps
+  turning the second leg; leg handles snap the value. In circuits a held angle stays two wires. "Formen einfärben"
+  (Settings › Modi, `shapeColors`): held shapes in their own color, one for all or one per family (lines, angles,
+  closed shapes, curves and waves, math signs); highlighters keep theirs.
 - **Laser pointer:** offer color and effect presets alongside pen presets for online teaching. The Draw ribbon already
-  lets users keep the existing laser pointer visible by dragging it out of More commands.
+  lets users keep the existing laser pointer visible by dragging it out of More commands. **Done 2026-12-13
+  (colors):** six laser colors (red, green, blue, orange, violet, pink, setting `laserColor`) in the classic tool
+  row's laser options and in Settings › Laserpointer (with "Spur als Linie"), so the Ribbon view reaches them too.
+  Still open: several laser presets side by side with the pen presets, and other effects.
 - **Handwriting:** preview aligning words or letters individually to a baseline. The current lasso action rotates
-  the whole selection.
-- **Paper:** add an engineering blueprint template with a white grid on a blue background.
+  the whole selection. **Done 2026-12-13 (words):** "Handschrift ausrichten" has "Wörter auf eine Linie setzen" (on
+  when the line has several words): after the turn each word moves up or down onto the common baseline, unturned
+  (`ink_alignment::word_shifts`). Letters one by one are still open (descenders and cursive joins make it risky).
+- **Paper:** add an engineering blueprint template with a white grid on a blue background. **Done 2026-12-13:**
+  template "Blaupause" (`BLUEPRINT`, Mathe und Technik): fine grid, every fifth line stronger, a drawing frame;
+  chosen on white paper it brings the blueprint blue (also a paper color of its own), leaving it takes the blue away.
 - **Tracing practice:** import and crop an image or generate a handwriting example from a font and sample text. Draw
   separate attempts over it with optional viewport lock, progressively reduce the reference opacity, and compare attempts.
 
@@ -869,9 +882,26 @@ written back). Cards are limited to 512 KB.
 - **Hand-drawn look for clean shapes:** recognized shapes (waves, lines, circles, angles …) can be shown slightly
   uneven so they match the handwriting around them instead of looking too perfect. A switch per shape ("handschriftlich")
   and a default in the settings. Builds on F09 (sketchy shapes with a stored seed, so zoom and reload do not re-roll
-  the wobble); the clean numbers stay underneath for editing.
+  the wobble); the clean numbers stay underneath for editing. **Done 2026-12-13** (user wish: "like Excalidraw"):
+  `kritzel_core::sketch` ports rough.js (Excalidraw's renderer, MIT): straight pieces drawn twice as slightly bowed
+  curves, ellipses as an overlapping jittered loop, smooth runs (waves, arcs, rounded corners) with a gentle wobble of
+  our own (rough.js's point jitter put kinks into tight wave crests). Looks "Glatt", "Handgezeichnet" (Excalidraw's
+  Artist: corners kept) and "Skizze" (Cartoonist: ends overshoot); small shapes wobble less, dashed shapes get one
+  stroke. Chosen in the shape menu ("Aussehen", both views) or Settings › Modi; applies to new shapes from holding and
+  the shape tool; "Handgezeichnet" in the selection bar switches existing shapes (one undo step). Stored per shape as
+  `sketch: {seed, rough}`; screen, PDF, SVG and the other exporters draw it, older versions draw the clean shape.
+  Not hand-drawn: highlighters, typeset math signs, circuit wires. **Fills (2026-12-13):** a filled hand-drawn shape is
+  hatched by default like Excalidraw (lines four line widths apart at -41°, half the line width, each a short sketchy
+  double line), or cross-hatched or solid ("Muster" in the fill menu of the selection bar); hatch lines are at least
+  75 % opaque. After the first comparison with rough.js (`target/sketch-compare/`, research note in `RESEARCH.md`)
+  straight lines and arrow shafts are two unbent strokes between slightly shifted ends, and arrow heads stay at
+  hand-drawn roughness even on "Skizze", as in Excalidraw.
 - **Prepared (2026-12-13):** `kritzel_core::wave::Wave` holds start, end, middle line (also sloping), amplitude, period
   and phase. `Wave::from_curve` recovers it exactly from any stored wave polyline (Sinus tool, draw and hold) without a
   file format change, `Wave::extended` lengthens or shortens by partial periods, and both wave recognizers build their
   curve from a `Wave`. Still missing: the UI (tap menu, typed values), the coordinate-system object and the
-  hand-drawn rendering.
+  hand-drawn rendering. **Done 2026-12-13:** a selected wave (one curve that `Wave::from_curve` recognizes, cached per
+  curve) shows "Welle …" in the selection bar: lengthen or shorten by ¼, ½ or a whole period at the left or right
+  end, and type amplitude and period (mm), phase (as in mathematics, 0° sine, 90° cosine; chips for ±sine and
+  ±cosine) and the number of periods, one undo step each (`Wave::left_to_right`, `with_values`, `store`). Still open:
+  the coordinate-system object, the vertical offset in axis units and the hand-drawn rendering.

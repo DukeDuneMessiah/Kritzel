@@ -186,7 +186,7 @@ fn pattern(out: &mut String, tpl: &str, w: f64, h: f64, spacing: f64, paper: u32
     if marks.is_empty() {
         return;
     }
-    let colors = crate::paper::colors(paper);
+    let colors = crate::paper::colors_for(tpl, paper);
     out.push_str("<g fill=\"none\" stroke-linecap=\"butt\">\n");
     for mark in marks {
         match mark {
@@ -365,7 +365,21 @@ fn shape(out: &mut String, s: &Shape) {
         }
     }
     let paths = crate::geom::base_paths(s);
-    if let (Some(fill), Some(first)) = (s.f, paths.first()) {
+    // A hand-drawn shape with a pattern fill: hatch lines instead of a filled area (`sketch`).
+    let pattern = crate::sketch::pattern_fill(s);
+    if let Some((lines, color, line_width)) = &pattern {
+        let (stroke, stroke_alpha) = paint(units::rgba(*color));
+        for line in lines.iter().filter(|l| l.len() >= 2) {
+            let _ = writeln!(
+                out,
+                "<path d=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{}\" stroke-linecap=\"round\"{}/>",
+                path_data(line),
+                num(*line_width),
+                opacity_attr("stroke-opacity", stroke_alpha)
+            );
+        }
+    }
+    if let (Some(fill), Some(first), None) = (s.f, paths.first(), &pattern) {
         let closed = first.len() > 2
             && first
                 .first()
@@ -399,7 +413,7 @@ fn shape(out: &mut String, s: &Shape) {
         ),
         _ => String::new(),
     };
-    let drawn = crate::geom::visible_paths(s).unwrap_or(paths);
+    let drawn = crate::sketch::drawn_paths(s, crate::geom::visible_paths(s).unwrap_or(paths));
     for path in drawn.iter().filter(|p| p.len() >= 2) {
         let _ = writeln!(
             out,

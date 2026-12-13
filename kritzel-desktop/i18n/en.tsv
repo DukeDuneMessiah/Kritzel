@@ -2980,3 +2980,54 @@ Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup.
 Der Ordner darf kein „.“ oder „..“ enthalten.	The folder must not contain “.” or “..”.
 Kritzel läuft als Flatpak	Kritzel runs as a Flatpak
 Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.	The sandbox blocks direct access to the pen, so the stroke follows the pen slightly later. For the fastest writing, install Kritzel from the AUR (Arch, CachyOS, Manjaro) or as the program from the download.
+# Angles and waves edited as numbers (editor_geometry.rs)
+Winkel …	Angle …
+Welle …	Wave …
+Gradzahl, Markierung und Anzeige des Winkels	Value, mark and label of the angle
+Welle verlängern, Amplitude, Periode und Phase eingeben	Lengthen the wave, enter amplitude, period and phase
+Der erste Schenkel bleibt, der zweite dreht sich um den Scheitel.	The first leg stays, the second turns about the vertex.
+Markierung am Scheitel	Mark at the vertex
+Bogen	Arc
+Gradzahl anzeigen	Show the value
+Gib einen Winkel zwischen 0° und 360° ein.	Enter an angle between 0° and 360°.
+OK	OK
+Welle	Wave
+Von links gelesen; die Phase wie in der Mathematik: 0° Sinus, 90° Kosinus.	Read from the left; the phase as in mathematics: 0° sine, 90° cosine.
+Verlängern	Lengthen
+Kosinus	Cosine
+−Sinus	−Sine
+−Kosinus	−Cosine
+Amplitude	Amplitude
+Periode	Period
+Phase	Phase
+Perioden	Periods
+Amplitude, Periode und Perioden müssen grösser als null sein.	Amplitude, period and periods must be greater than zero.
+# Recognized shapes in a color of their own (settings_ui.rs, shape_colors)
+Formen einfärben	Color shapes
+Was beim Halten zur Form wird, bekommt eine eigene Farbe, damit sich Formen und Handschrift unterscheiden. Textmarker behalten ihre Farbe.	What becomes a shape by holding gets a color of its own, so shapes and handwriting stand apart. Highlighters keep their color.
+Farbe der Formen	Shape color
+Je Formart eine eigene Farbe	A color for each kind of shape
+Linien, Winkel, geschlossene Formen, Kurven und Mathe-Zeichen getrennt einfärben.	Color lines, angles, closed shapes, curves and math signs separately.
+Linien und Pfeile	Lines and arrows
+Geschlossene Formen	Closed shapes
+Kurven und Wellen	Curves and waves
+# Engineering blueprint paper (paper.rs, endless.rs)
+Blaupause	Blueprint
+# Word by word handwriting alignment (editor_alignment.rs)
+Wörter auf eine Linie setzen	Put the words on one line
+# Laser pointer card (settings_ui.rs)
+Spur als Linie	Trail as a line
+Aus: nur ein Punkt folgt dem Stift.	Off: only a dot follows the pen.
+Farbe des Laserpointers	Laser pointer color
+# Hand-drawn look of shapes (editor_tools.rs, settings_ui.rs, editor_geometry.rs)
+Aussehen	Look
+Glatt	Clean
+Handgezeichnet	Hand-drawn
+Skizze	Sketchy
+Aussehen der Formen	Look of shapes
+Wie neue Formen aus dem Halten und dem Formen-Werkzeug aussehen: glatt oder wie von Hand gezeichnet (ähnlich Excalidraw). Ausgewählte Formen schaltest du in der Auswahlleiste um.	How new shapes from holding and from the shape tool look: clean or as if drawn by hand (like Excalidraw). Switch selected shapes in the selection bar.
+Formen wie von Hand gezeichnet oder glatt	Shapes drawn as if by hand, or clean
+# Fill pattern of hand-drawn shapes (editor_sel_bar.rs)
+Muster	Pattern
+Schraffur	Hatched
+Voll	Solid

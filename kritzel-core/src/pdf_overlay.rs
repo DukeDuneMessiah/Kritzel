@@ -157,7 +157,7 @@ fn template_content(o: &mut Overlay, page: &PageRef) {
     } else {
         template_step(&page.tpl)
     };
-    let colors = crate::paper::colors(paper.unwrap_or(0xFF_FFFF));
+    let colors = crate::paper::colors_for(&page.tpl, paper.unwrap_or(0xFF_FFFF));
     let line = [196.0 / 255.0, 208.0 / 255.0, 222.0 / 255.0];
     match page.tpl.as_str() {
         "LINED" => {
@@ -1734,7 +1734,13 @@ Q
 fn draw(o: &mut Overlay, element: &Element, file: &KritzelFile) {
     match element {
         Element::Stroke(s) => stroke(o, s),
-        Element::Shape(s) => shape(o, s),
+        Element::Shape(s) => {
+            shape(o, s);
+            // The value of an angle stands beside its mark, as on screen.
+            if let Some(label) = crate::angle_shape::label_as_text(s) {
+                text(o, &label);
+            }
+        }
         Element::Text(t) => text(o, t),
         Element::Image(i) => image(o, i, file),
         // Comments, charts and unknown elements stay only in the embedded notebook.
@@ -1856,6 +1862,8 @@ fn shape(o: &mut Overlay, s: &Shape) {
     });
     // Stretches taken away by the pixel eraser: the fill stays, the outline has gaps.
     let drawn = crate::geom::visible_paths(s).unwrap_or_else(|| paths.clone());
+    // Hand-drawn shapes are written as drawn on screen (`sketch`); the fill keeps the clean outline.
+    let drawn = crate::sketch::drawn_paths(s, drawn);
     let path_ops = |path: &[[f64; 2]]| {
         let mut ops = String::new();
         for (i, p) in path.iter().enumerate() {
@@ -1886,7 +1894,20 @@ fn shape(o: &mut Overlay, s: &Shape) {
         return;
     }
     o.content.push_str("q 1 J 1 j\n");
-    if let (Some(fill), Some(first)) = (s.f, paths.first()) {
+    // A hand-drawn shape with a pattern fill: hatch lines instead of a filled area (`sketch`).
+    let pattern = crate::sketch::pattern_fill(s);
+    if let Some((lines, color, line_width)) = &pattern {
+        let (frgb, falpha) = argb(*color);
+        set_alpha(o, falpha);
+        color_op(o, frgb, "RG");
+        let _ = write!(o.content, "{} w", fmt(*line_width));
+        for line in lines.iter().filter(|l| l.len() >= 2) {
+            o.content.push_str(&path_ops(line));
+            o.content.push_str(" S");
+        }
+        o.content.push('\n');
+    }
+    if let (Some(fill), Some(first), None) = (s.f, paths.first(), &pattern) {
         let closed = first.len() > 2
             && first
                 .first()

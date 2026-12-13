@@ -963,6 +963,10 @@ impl Split {
             ed.night = self.view.dark;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
+            ed.shape_sketch = primary.shape_sketch;
+            if ed.shape_colors != primary.shape_colors {
+                ed.shape_colors.clone_from(&primary.shape_colors);
+            }
             ed.scribble_erase = primary.scribble_erase;
             ed.scribble_erase_turns = primary.scribble_erase_turns;
             ed.math_mode = primary.math_mode;

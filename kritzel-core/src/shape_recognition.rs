@@ -965,39 +965,33 @@ fn resample(points: &[Point]) -> Option<[Point; 72]> {
 const ANGLE_LEG_MIN: f64 = 44.0;
 /// Long, held angles can be acute. A near reversal with barely separated tips still stays ink.
 const ANGLE_MIN: f64 = 15.0;
-/// A corner this close to 45° or 90° snaps exactly to it.
-const CORNER_SNAP_TOLERANCE: f64 = 10.0;
-
 /// Two straight legs meeting at one corner, an angle (GitHub #2: "New shape request: Angle. Specially, right
-/// angle"). Legs close to the axes become level or upright; a corner close to 45° or 90° snaps exactly to it (the
-/// second leg turns about the corner and keeps its length).
+/// angle"), as one [`crate::angle_shape`] object. Legs close to the axes become level or upright; the corner snaps
+/// ([`crate::angle_shape::snap`]: exactly 45° or 90° from 10° away) while the leg drawn last turns about the corner
+/// and keeps its length.
 pub fn recognize_angle(input: &[f64]) -> Option<Vec<RecognizedShape>> {
     let vertices = polyline_vertices(input, ANGLE_MIN)?;
-    let [a, b, mut c] = vertices[..] else {
+    let [a, b, c] = vertices[..] else {
         return None;
     };
     let (leg_a, leg_c) = (distance(a, b), distance(b, c));
     if leg_a.min(leg_c) < ANGLE_LEG_MIN {
         return None;
     }
-    let degrees = angle(a, b, c);
-    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
-    let target = if (degrees - 90.0).abs() <= CORNER_SNAP_TOLERANCE {
-        Some((0.0, 1.0))
-    } else if (degrees - 45.0).abs() <= CORNER_SNAP_TOLERANCE {
-        Some((diagonal, diagonal))
+    // One angle object (GitHub #2): legs, mark and value. The value snaps (right angles and 45° from 10° away, other
+    // steps of 15° a little, else whole degrees); the leg drawn last turns, the one drawn first stays where it was.
+    use crate::angle_shape::{snap, Angle};
+    let drawn = Angle::between(a, b, c);
+    let snapped = snap(drawn.degrees());
+    let angle = if drawn.first == a {
+        drawn.with_degrees(snapped)?
     } else {
-        None
+        drawn.swapped().with_degrees(360.0 - snapped)?.swapped()
     };
-    if let Some((cos, sin)) = target {
-        let u = [(a[0] - b[0]) / leg_a, (a[1] - b[1]) / leg_a];
-        let sin = sin * (u[0] * (c[1] - b[1]) - u[1] * (c[0] - b[0])).signum();
-        c = [
-            b[0] + (cos * u[0] - sin * u[1]) * leg_c,
-            b[1] + (sin * u[0] + cos * u[1]) * leg_c,
-        ];
-    }
-    Some(vec![shape("LINE", [a, b]), shape("LINE", [b, c])])
+    Some(vec![shape(
+        crate::angle_shape::KIND,
+        [angle.first, angle.vertex, angle.second],
+    )])
 }
 
 pub fn recognize_polyline(input: &[f64]) -> Option<Vec<RecognizedShape>> {

@@ -512,6 +512,7 @@ impl Editor {
 
     pub(super) fn move_object_touch(&mut self, source: Source, pos: Pos2, x: f32, y: f32) -> bool {
         let snap_radius = self.snap_radius_at(16.0);
+        let angle_magnet = self.snap_angle_on();
         if let Some(touch) = &mut self.shape_touch
             && let ShapeTouchMode::Grip {
                 grip,
@@ -540,6 +541,13 @@ impl Editor {
                 {
                     preview.p = out;
                     self.snap_hint = (hint != Default::default()).then_some(hint);
+                }
+                // A leg of an angle snaps its value (right angles, steps of 15°, whole degrees) with the magnet on.
+                if let Some(index @ (0 | 2)) = grip.endpoint_index()
+                    && preview.k == kritzel_core::angle_shape::KIND
+                    && angle_magnet
+                {
+                    kritzel_core::angle_shape::snap_leg(&mut preview, index);
                 }
                 // Frame handles (rectangle, triangle, diamond, star, ellipse): a corner or side snaps to edges and
                 // corners of other shapes.

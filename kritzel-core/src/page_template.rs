@@ -37,7 +37,17 @@ pub fn set(meta: &mut DocMeta, page_id: &str, template: &str) -> Result<bool, St
     if page.tpl == template {
         return Ok(false);
     }
-    page.tpl = template.into();
+    let before = std::mem::replace(&mut page.tpl, template.into());
+    // The blueprint comes with its blue paper and takes it along when left (`paper::paper_for_template`).
+    match crate::paper::paper_for_template(template, &before, paper(page)) {
+        Some(c) if c != 0xFF_FFFF => {
+            page.extra
+                .insert("paper".into(), format!("#{c:06x}").into());
+        }
+        _ => {
+            page.extra.remove("paper");
+        }
+    }
     Ok(true)
 }
 
@@ -402,5 +412,23 @@ mod tests {
         );
         assert_eq!(spacing(&m.pages[0]), 0.0);
         assert!(set_range_spaced(&mut m, 0, 0, "GRID", Some(-1.0)).is_err());
+    }
+
+    #[test]
+    fn the_blueprint_template_brings_its_paper_and_takes_it_away_again() {
+        let mut meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "d", "title": "Heft", "pages": [
+                {"id": "a", "w": 595, "h": 842, "tpl": "GRID"},
+                {"id": "b", "w": 595, "h": 842, "tpl": "LINED", "paper": "#fbf6e9"}
+            ]
+        }))
+        .unwrap();
+        assert!(set(&mut meta, "a", "BLUEPRINT").unwrap());
+        assert_eq!(paper(&meta.pages[0]), Some(crate::paper::BLUEPRINT_PAPER));
+        assert!(set(&mut meta, "a", "GRID").unwrap());
+        assert_eq!(paper(&meta.pages[0]), None);
+        // A page with its own paper color keeps it.
+        assert!(set(&mut meta, "b", "BLUEPRINT").unwrap());
+        assert_eq!(paper(&meta.pages[1]), Some(0xFBF6E9));
     }
 }

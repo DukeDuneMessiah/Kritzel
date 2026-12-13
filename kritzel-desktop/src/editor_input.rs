@@ -261,6 +261,10 @@ impl Editor {
         if !eraser && self.begin_comment_drag(s, x, y) {
             return false;
         }
+        // The value of an angle: a tap opens its dialog (pen and mouse; a finger's tap comes through panning).
+        if !eraser && here && self.begin_angle_tap(s, x, y) {
+            return false;
+        }
         // Comment tool: this gesture becomes a comment (tap, drag over PDF text or an area).
         if !eraser && self.begin_comment_tool(s.pos, x, y) {
             return false;
@@ -555,6 +559,9 @@ impl Editor {
     fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
         self.move_press_hold(s.pos);
         self.move_pen_wheel_arm(s.pos);
+        if self.move_angle_tap(s.pos) {
+            return false;
+        }
         if self.move_comment_tool(x, y)
             || self.move_comment_drag(s, x, y)
             || self.frame_edit_move(x, y)
@@ -713,6 +720,9 @@ impl Editor {
         use kritzel_core::tip_gestures::TapResult;
         self.pointer.hold = None;
         self.pointer.wheel_arm = None;
+        if self.finish_angle_tap(s.pos) {
+            return false;
+        }
         if self.finish_comment_drag(x, y) || self.frame_edit_up() {
             return false;
         }

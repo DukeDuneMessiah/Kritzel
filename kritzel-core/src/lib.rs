@@ -2,6 +2,7 @@
 //!
 //! Rules are in `ARCHITECTURE.md`: no UI, no platform API, input/output via bytes and structs.
 
+pub mod angle_shape;
 pub mod archive;
 pub mod assets;
 pub mod backup;
@@ -97,10 +98,12 @@ pub mod search;
 pub mod selection;
 pub mod selection_bar;
 pub mod settings;
+pub mod shape_colors;
 pub mod shape_hold;
 pub mod shape_recognition;
 pub mod shapes;
 mod sidecar;
+pub mod sketch;
 pub mod snap;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod storage;

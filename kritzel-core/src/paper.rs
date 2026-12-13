@@ -142,7 +142,7 @@ pub const GROUPS: [&str; 4] = ["Einfach", "Schreiben", "Mathe und Technik", "Mus
 
 /// All templates in picker order. The first four are the older templates (legacy Android app), whose
 /// spacings in points apply as before: "Liniert" (lined) 28 pt, "Kariert" (grid) and "Gepunktet" (dotted) 20 pt.
-pub const STYLES: [Style; 16] = [
+pub const STYLES: [Style; 17] = [
     Style {
         id: "BLANK",
         label: "Leer",
@@ -220,6 +220,13 @@ pub const STYLES: [Style; 16] = [
         label: "Millimeterpapier",
         group: "Mathe und Technik",
         spacing: None,
+    },
+    // Engineering blueprint (GitHub #2): white grid on blue paper, a stronger line every five squares and a frame.
+    Style {
+        id: "BLUEPRINT",
+        label: "Blaupause",
+        group: "Mathe und Technik",
+        spacing: sp("Häuschengrösse", 5.0, 3.0, 10.0),
     },
     Style {
         id: "ISOMETRIC",
@@ -361,6 +368,46 @@ pub fn colors(paper: u32) -> Colors {
     }
 }
 
+/// Classic blueprint blue (0xRRGGBB), the paper the "Blaupause" template comes with.
+pub const BLUEPRINT_PAPER: u32 = 0x1D4E89;
+
+/// Line colors for template `tpl` on `paper`: like [`colors`], except that a blueprint on dark paper draws clearly
+/// white lines (on blue the usual faint lines would almost vanish).
+pub fn colors_for(tpl: &str, paper: u32) -> Colors {
+    let base = colors(paper);
+    if tpl != "BLUEPRINT" || luminance(rgb_of(paper)) > 0.35 {
+        return base;
+    }
+    let bg = rgb_of(paper);
+    let mix = |t: f64| hex([0, 1, 2].map(|i| bg[i] + (0.97 - bg[i]) * t));
+    Colors {
+        line: mix(0.35),
+        major: mix(0.6),
+        accent: mix(0.9),
+    }
+}
+
+fn rgb_of(paper: u32) -> [f64; 3] {
+    [
+        ((paper >> 16) & 255) as f64 / 255.0,
+        ((paper >> 8) & 255) as f64 / 255.0,
+        (paper & 255) as f64 / 255.0,
+    ]
+}
+
+/// Paper color after choosing template `tpl` instead of `before` on paper `paper` (`None` = white): the blueprint
+/// brings its blue onto white paper, and leaving it takes that blue away again. Every other choice stays.
+pub fn paper_for_template(tpl: &str, before: &str, paper: Option<u32>) -> Option<u32> {
+    let white = paper.is_none_or(|c| c == 0xFF_FFFF);
+    if tpl == "BLUEPRINT" && before != "BLUEPRINT" && white {
+        return Some(BLUEPRINT_PAPER);
+    }
+    if before == "BLUEPRINT" && tpl != "BLUEPRINT" && paper == Some(BLUEPRINT_PAPER) {
+        return None;
+    }
+    paper
+}
+
 fn luminance(rgb: [f64; 3]) -> f64 {
     let lin = |c: f64| {
         if c <= 0.04045 {
@@ -402,6 +449,7 @@ pub fn marks(tpl: &str, w_pt: f64, h_pt: f64, sp_pt: f64) -> Option<Vec<Mark>> {
         "RULED_NARROW" | "RULED_WIDE" => ruled(&mut p, s),
         "SQUARED" => style_squared(&mut p, s),
         "GRAPH_MM" => style_graph_mm(&mut p),
+        "BLUEPRINT" => style_blueprint(&mut p, s),
         "ISOMETRIC" => style_isometric(&mut p, s),
         "CORNELL" => style_cornell(&mut p, s),
         "LEGAL" => style_legal(&mut p, s),
@@ -670,6 +718,38 @@ fn style_squared(p: &mut Page, step: f64) {
     }
 }
 
+/// Blueprint: a fine grid, every fifth line stronger, inside a drawing frame 8 mm from the edge.
+fn style_blueprint(p: &mut Page, step: f64) {
+    let (xs, ys) = (grid(p.w, step, 8.0), grid(p.h, step, 8.0));
+    let (Some(&x0), Some(&x1), Some(&y0), Some(&y1)) =
+        (xs.first(), xs.last(), ys.first(), ys.last())
+    else {
+        return;
+    };
+    for (i, &x) in xs.iter().enumerate() {
+        let (role, width) = if i % 5 == 0 {
+            (Role::Major, 0.3)
+        } else {
+            (Role::Line, 0.15)
+        };
+        p.vline(x, y0, y1, role, width);
+    }
+    for (i, &y) in ys.iter().enumerate() {
+        let (role, width) = if i % 5 == 0 {
+            (Role::Major, 0.3)
+        } else {
+            (Role::Line, 0.15)
+        };
+        p.hline(y, x0, x1, role, width);
+    }
+    // The drawing frame a little outside the grid.
+    let (l, t, r, b) = (x0 - 2.0, y0 - 2.0, x1 + 2.0, y1 + 2.0);
+    p.hline(t, l, r, Role::Accent, 0.5);
+    p.hline(b, l, r, Role::Accent, 0.5);
+    p.vline(l, t, b, Role::Accent, 0.5);
+    p.vline(r, t, b, Role::Accent, 0.5);
+}
+
 fn style_graph_mm(p: &mut Page) {
     let (xs, ys) = (grid(p.w, 10.0, 8.0), grid(p.h, 10.0, 8.0));
     let (Some(&x0), Some(&x1), Some(&y0), Some(&y1)) =
@@ -869,7 +949,7 @@ mod tests {
         }
         assert!(!known(""));
         assert!(marks("UNBEKANNT", 595.0, 842.0, 0.0).is_none());
-        assert_eq!(styles().count(), 16);
+        assert_eq!(styles().count(), 17);
         assert!(styles().all(|s| GROUPS.contains(&s.group)));
     }
 
@@ -908,7 +988,7 @@ mod tests {
     #[test]
     fn json_for_mobile_hosts() {
         let list: serde_json::Value = serde_json::from_str(&styles_json()).unwrap();
-        assert_eq!(list.as_array().unwrap().len(), 16);
+        assert_eq!(list.as_array().unwrap().len(), 17);
         assert_eq!(list[6]["id"], "CORNELL");
         assert_eq!(list[12]["spacing"], serde_json::Value::Null);
         let m: serde_json::Value =
@@ -933,6 +1013,52 @@ mod tests {
         assert_eq!(
             visible(&all, [-10.0, -10.0, 1000.0, 1000.0]).count(),
             all.len()
+        );
+    }
+
+    /// GitHub #2: "classic blueprint format" (white on blue).
+    #[test]
+    fn a_blueprint_is_a_white_grid_on_blue_paper_with_a_frame() {
+        let marks = marks("BLUEPRINT", 595.0, 842.0, 0.0).unwrap();
+        let roles = |role: Role| {
+            marks
+                .iter()
+                .filter(|m| matches!(m, Mark::Line { role: r, .. } if *r == role))
+                .count()
+        };
+        assert_eq!(roles(Role::Accent), 4, "frame");
+        assert!(
+            roles(Role::Major) * 3 < roles(Role::Line),
+            "every fifth line stronger"
+        );
+        let colors = colors_for("BLUEPRINT", BLUEPRINT_PAPER);
+        let light = |c: u32| (c >> 16 & 255) + (c >> 8 & 255) + (c & 255);
+        assert!(
+            light(colors.line) > light(BLUEPRINT_PAPER) + 150,
+            "lines read white"
+        );
+        assert!(light(colors.major) > light(colors.line));
+        assert_eq!(
+            colors_for("GRID", BLUEPRINT_PAPER),
+            self::colors(BLUEPRINT_PAPER)
+        );
+        assert_eq!(colors_for("BLUEPRINT", 0xFF_FFFF), self::colors(0xFF_FFFF));
+        // The template brings its paper onto white and takes it away again.
+        assert_eq!(
+            paper_for_template("BLUEPRINT", "GRID", None),
+            Some(BLUEPRINT_PAPER)
+        );
+        assert_eq!(
+            paper_for_template("BLUEPRINT", "GRID", Some(0x2B2F36)),
+            Some(0x2B2F36)
+        );
+        assert_eq!(
+            paper_for_template("GRID", "BLUEPRINT", Some(BLUEPRINT_PAPER)),
+            None
+        );
+        assert_eq!(
+            paper_for_template("GRID", "LINED", Some(0xFBF6E9)),
+            Some(0xFBF6E9)
         );
     }
 }

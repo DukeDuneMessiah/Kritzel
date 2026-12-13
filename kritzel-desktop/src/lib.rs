@@ -2274,6 +2274,11 @@ impl eframe::App for App {
             ed.scroll_pages = self.cfg.settings.page_view == "scroll";
             ed.endless_canvas_mode = self.cfg.settings.endless_canvas_mode;
             ed.shape_recognition = self.cfg.settings.shape_recognition;
+            // Compared first: this runs every frame and should not clone the setting each time.
+            ed.shape_sketch = self.cfg.settings.shape_sketch;
+            if ed.shape_colors != self.cfg.settings.shape_colors {
+                ed.shape_colors.clone_from(&self.cfg.settings.shape_colors);
+            }
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
@@ -2382,6 +2387,7 @@ impl eframe::App for App {
             };
             ed.select_tape = self.cfg.settings.select_tape;
             ed.laser_line = self.cfg.settings.laser_line;
+            ed.laser_color = self.cfg.settings.laser_color;
             ed.row_modern = self.cfg.settings.tool_row_modern;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
             // Raw pen input bypasses egui: block it while a dialog is open, while another notebook is loading,
