@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata, shared by the Flatpak and the Arch package (see packaging/README.md for how to validate it). -->
+<component type="desktop-application">
+  <id>ch.kritzel.desktop</id>
+  <name>Kritzel</name>
+  <summary>Handwritten notes, PDFs and endless canvases with the pen</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="ch.kritzel">
+    <name>The Kritzel contributors</name>
+  </developer>
+  <launchable type="desktop-id">ch.kritzel.desktop.desktop</launchable>
+  <description>
+    <p>
+      Kritzel is a pen-first note app for laptops with a pen, convertibles and tablets. Write the solution right onto a
+      PDF exercise sheet, keep lecture notes on lined or squared pages and plan the semester on an endless canvas.
+    </p>
+    <p>
+      No account and no cloud lock-in: your notebooks are files in a folder you choose, optionally synced with your own
+      Nextcloud, OneDrive or a Git repository.
+    </p>
+    <p>
+      The Flatpak cannot read the pen device directly, so the stroke follows the pen slightly later than in the native
+      build (AUR, download). Everything else works the same.
+    </p>
+  </description>
+  <categories>
+    <category>Office</category>
+    <category>Education</category>
+  </categories>
+  <keywords>
+    <keyword>notes</keyword>
+    <keyword>handwriting</keyword>
+    <keyword>pen</keyword>
+    <keyword>PDF</keyword>
+    <keyword>whiteboard</keyword>
+  </keywords>
+  <url type="homepage">https://github.com/DukeDuneMessiah/Kritzel</url>
+  <url type="bugtracker">https://github.com/DukeDuneMessiah/Kritzel/issues</url>
+  <url type="vcs-browser">https://github.com/DukeDuneMessiah/Kritzel</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/DukeDuneMessiah/Kritzel/main/docs/media/library-new.png</image>
+      <caption>The library with your notebooks</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/DukeDuneMessiah/Kritzel/main/docs/media/onenote-import.png</image>
+      <caption>Importing a OneNote notebook</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <provides>
+    <binary>kritzel-desktop</binary>
+  </provides>
+  <releases>
+    <release version="0.6.0" date="2026-12-13">
+      <description>
+        <p>Presenting an infinite canvas frame by frame, Git as a storage location, a visual diff of notebook versions and merging of conflict copies.</p>
+      </description>
+      <url type="details">https://github.com/DukeDuneMessiah/Kritzel/blob/main/CHANGELOG.md</url>
+    </release>
+  </releases>
+</component>

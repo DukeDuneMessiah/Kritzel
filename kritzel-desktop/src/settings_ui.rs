@@ -645,6 +645,17 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
     changed
 }
 
+/// True inside a Flatpak sandbox (`/.flatpak-info` exists, Flatpak also sets `FLATPAK_ID`). Looked up once, because the
+/// settings page calls this in every frame.
+fn run_in_flatpak() -> bool {
+    static FLATPAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLATPAK.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && (std::env::var_os("FLATPAK_ID").is_some()
+                || std::path::Path::new("/.flatpak-info").exists())
+    })
+}
+
 /// Where a card row puts its control.
 #[derive(Clone, Copy)]
 enum Place {
@@ -2169,6 +2180,17 @@ fn render_section(
                     if mode != s.present_mode {
                         s.present_mode = mode;
                     }
+                }
+                // Flatpak: the sandbox cannot read the pen device directly, so the pen path is a bit longer. Only a
+                // hint row; nothing is measured or drawn per frame.
+                if run_in_flatpak() {
+                    c.row(
+                        "Kritzel läuft als Flatpak",
+                        Some(
+                            "Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.",
+                        ),
+                        |_| {},
+                    );
                 }
             });
             card(ui, "Stifteffekte", th, result, |c| {

@@ -1,0 +1,46 @@
+# Flatpak manifest for Flathub. Build and test locally: see packaging/README.md.
+# Deliberately sandboxed in the normal way: no access to /dev/input or /dev/hidraw, so the pen is read through the
+# compositor (octotablet / winit). That is a bit slower than the native build (AUR); the settings say so.
+app-id: ch.kritzel.desktop
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: kritzel-desktop
+
+finish-args:
+  - --share=ipc                  # X11 shared memory (fallback-x11)
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri                 # GPU (wgpu / Vulkan)
+  - --share=network              # Nextcloud, OneDrive, Git remotes
+  - --filesystem=xdg-documents   # default place for notebooks; other folders through the file chooser portal
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/kritzel/cargo
+    CARGO_NET_OFFLINE: 'true'
+    # Shown in the settings and the crash log (the tarball has no git history).
+    KRITZEL_VERSION: v0.6.0
+
+modules:
+  - name: kritzel
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --locked
+      - cargo --offline build --release --locked -p kritzel-desktop --bin kritzel-desktop
+      - install -Dm755 target/release/kritzel-desktop -t /app/bin
+      - sed 's|@BIN@|kritzel-desktop|g' kritzel-desktop/linux/ch.kritzel.desktop.desktop > ch.kritzel.desktop.desktop
+      - install -Dm644 ch.kritzel.desktop.desktop -t /app/share/applications
+      - install -Dm644 kritzel-desktop/linux/ch.kritzel.desktop.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 kritzel-desktop/assets/icon.png /app/share/icons/hicolor/256x256/apps/ch.kritzel.desktop.png
+      - install -Dm644 kritzel-desktop/assets/icon.svg /app/share/icons/hicolor/scalable/apps/ch.kritzel.desktop.svg
+    sources:
+      - type: git
+        url: https://github.com/DukeDuneMessiah/Kritzel.git
+        tag: v0.6.0
+        # commit: <fill in with `git rev-parse v0.6.0^{commit}` once the tag exists>
+      # Generated from Cargo.lock, see packaging/README.md. Commit it next to this file.
+      - cargo-sources.json

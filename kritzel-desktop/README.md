@@ -30,6 +30,15 @@ full screen) and `--vsync` change this; see `docs/stift-latenz/PERFORMANCE_RULES
 download and unpack the matching artifact for Windows or Linux. On every push to `main`, the **Windows release** workflow also builds the Windows program and publishes `kritzel-desktop.exe` on the GitHub Releases page. Its tag combines the package major/minor version with the unique GitHub Actions run ID. The programs are called `kritzel-desktop.exe` and
 `kritzel-desktop`.
 
+## Installing on Linux from a package
+
+- **Arch, CachyOS, Manjaro (AUR):** `kritzel` (release) or `kritzel-git` (`dev`). Native build including the udev rule for the
+  shortest pen path.
+- **Flatpak (Flathub):** works everywhere, but the sandbox blocks the direct pen device, so the stroke follows the pen
+  slightly later. The settings say so.
+
+Build files and publishing steps: [`packaging/README.md`](../packaging/README.md).
+
 ## Start menu, icon and screen clip (Linux)
 
 `kritzel-desktop/linux/install-desktop-entry.sh` (after `cargo build --release -p kritzel-desktop`) installs Kritzel for the
