@@ -1046,9 +1046,17 @@ fn a_lifted_finger_leaves_no_hovering_pointer() {
 #[test]
 fn no_view_repaints_by_itself() {
     let quiet = |b: &mut Bench, what: &str| {
-        // Opening, animations and background jobs may need some frames.
-        for _ in 0..60 {
+        // Opening, animations and background jobs (card layout, saving) may need some frames, and on a slow CI
+        // runner some real time: wait until a frame asks for no early repaint (at most 3 s). A view that repaints
+        // all the time never gets there and fails below all the same.
+        let start = std::time::Instant::now();
+        for i in 0.. {
             b.run(vec![]);
+            if (i >= 60 && b.next >= Duration::from_millis(100))
+                || start.elapsed() > Duration::from_secs(3)
+            {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
         let mut delays = Vec::new();
