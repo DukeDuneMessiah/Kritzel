@@ -381,10 +381,16 @@ impl ShapeHold {
                 // small formula marks still go through the shape restrictions below.
                 return Some(Recognition::Shape(wave));
             }
-            recognize_shape(points)
+            let found = recognize_shape(points)
                 .map(Recognition::Shape)
                 // Angles only from holding: drawn freely, two legs are as likely an "L" or a "V".
                 .or_else(|| recognize_angle(points).map(Recognition::Polyline))
+                .filter(|found| self.math.is_none_or(|rules| rules.allows(found, points)));
+            // A hand-drawn, uneven wave comes last, so it never takes a stroke from another shape. Like the
+            // clean wave above it is allowed in math mode.
+            return found.or_else(|| {
+                crate::curve_shapes::recognize_hand_wave(triples).map(Recognition::Shape)
+            });
         };
         found.filter(|found| self.math.is_none_or(|rules| rules.allows(found, points)))
     }
@@ -614,6 +620,42 @@ mod tests {
             assert_eq!(legs[0].points[2..], legs[1].points[..2]);
             assert!((legs[0].points[1] - legs[1].points[3]).abs() > 40.0);
         }
+    }
+
+    #[test]
+    fn a_held_uneven_hand_wave_becomes_a_curve_after_the_other_shapes() {
+        // One period with a flat crest and a pointed trough, too uneven for the clean-wave fit.
+        let wave: Vec<[f64; 2]> = (0..=60)
+            .map(|i| {
+                let t = i as f64 / 60.0;
+                let y = if t < 0.45 {
+                    -70.0 * (std::f64::consts::PI * t / 0.45).sin().powf(0.5)
+                } else {
+                    80.0 * (std::f64::consts::PI * (t - 0.45) / 0.55).sin().powf(1.6)
+                };
+                [300.0 * t, y]
+            })
+            .collect();
+        let mut hold = ShapeHold::default();
+        let end = wave.last().unwrap();
+        hold.moved(0, end[0], end[1]);
+        let Some(Recognition::Shape(found)) = hold.tick(380, &ink(&wave)) else {
+            panic!("wave missing");
+        };
+        assert_eq!(found.kind, "CURVE");
+        // A semicircle is still a semicircle.
+        let arc: Vec<[f64; 2]> = (0..=40)
+            .map(|i| {
+                let a = std::f64::consts::PI * i as f64 / 40.0;
+                [100.0 - 100.0 * a.cos(), -100.0 * a.sin()]
+            })
+            .collect();
+        let mut hold = ShapeHold::default();
+        hold.moved(0, 200.0, 0.0);
+        let Some(Recognition::Shape(found)) = hold.tick(380, &ink(&arc)) else {
+            panic!("semicircle missing");
+        };
+        assert_ne!(found.kind, "CURVE");
     }
 
     #[test]

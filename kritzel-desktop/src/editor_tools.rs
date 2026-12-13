@@ -971,6 +971,27 @@ mod tests {
             .collect()
     }
 
+    /// Two periods as a hand draws them: flat crests, pointed troughs and unequal half periods.
+    fn uneven_wave(left: f64, center: f64) -> Vec<f64> {
+        (0..=120)
+            .flat_map(|i| {
+                let t = f64::from(i) / 120.0;
+                let warped = t + 0.05 * (3.0 * std::f64::consts::PI * t).sin();
+                let s = (std::f64::consts::TAU * 2.0 * warped).sin();
+                let shaped = if s > 0.0 {
+                    s.powf(0.6)
+                } else {
+                    -(-s).powf(1.6)
+                };
+                [
+                    left + 220.0 * t,
+                    center - 34.0 * shaped + 1.5 * (37.0 * t).sin(),
+                    0.5,
+                ]
+            })
+            .collect()
+    }
+
     fn hold_wave(ed: &mut Editor, points: Vec<f64>) {
         let end = &points[points.len() - 3..];
         ed.shape_hold.moved_at(0, end[0], end[1], points.len() / 3);
@@ -1047,17 +1068,17 @@ mod tests {
         ed.go(1);
         ed.elements_mut().push(note(
             "t2",
-            "Form beim Halten: Eine ganze Sinus- oder Kosinuswelle zeichnen und den Stift am Ende kurz ruhig halten. Links Freihand, rechts die erkannte Kurve.",
+            "Form beim Halten: Eine Sinus- oder Kosinuswelle zeichnen und den Stift am Ende kurz ruhig halten, auch ungleichmässig wie die unterste. Links Freihand, rechts die erkannte Kurve.",
             40.0,
         ));
         ed.select_tool(Tool::Pen("BALLPOINT"));
         ed.shape_recognition = true;
-        for (i, (phase, periods)) in [(0.0, 1.0), (std::f64::consts::FRAC_PI_2, 1.0), (0.0, 2.0)]
+        let waves = [(0.0, 1.0), (std::f64::consts::FRAC_PI_2, 1.0), (0.0, 2.0)]
             .into_iter()
             .enumerate()
-        {
-            let center = 140.0 + i as f64 * 140.0;
-            let freehand = hand_wave(40.0, center, phase, periods);
+            .map(|(i, (phase, periods))| hand_wave(40.0, 140.0 + i as f64 * 140.0, phase, periods))
+            .chain([uneven_wave(40.0, 560.0)]);
+        for (i, freehand) in waves.enumerate() {
             ed.elements_mut()
                 .push(Element::Stroke(kritzel_core::model::Stroke {
                     id: format!("wavestroke{i}"),

@@ -30,8 +30,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **Dark view of the PDF or notebook alongside** ("⋯" › "Show dark"): paper and PDF pages turn dark, black text
   and ink turn light, colors keep their hue and highlighters stay bright.
 
-- **Sine and cosine with Draw and Hold:** draw a full wave and hold the tip still to make a smooth curve,
-  also in Math mode.
+- **Sine and cosine with Draw and Hold:** draw a wave and hold the tip still to make a smooth curve, also in
+  Math mode. Uneven hand-drawn waves work too: flat crests, pointed troughs, unequal periods or a sloping middle line.
 
 ### Improved
 
