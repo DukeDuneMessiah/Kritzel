@@ -875,6 +875,8 @@ pub struct Editor {
     inset_seen: bool,
     show_pages: bool,
     pub(super) navigation_pages: bool,
+    /// Undo and redo sit in the app header (navigation layout), so the ribbon leaves them out.
+    pub(crate) history_in_head: bool,
     /// Page bar: scroll position of the previews and the running press (scroll, reorder or tap).
     strip_scroll: f32,
     strip_press: Option<StripPress>,
@@ -1444,6 +1446,7 @@ impl Editor {
             inset_seen: false,
             show_pages: true,
             navigation_pages: false,
+            history_in_head: false,
             strip_scroll: 0.0,
             strip_press: None,
             strip_tracker: Default::default(),

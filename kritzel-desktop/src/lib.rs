@@ -2228,6 +2228,10 @@ impl eframe::App for App {
             ui.disable();
         }
         let navigation_was_modal = self.navigation.modal_open();
+        let history_in_head = self.uses_notebook_navigation();
+        if let Some(ed) = &mut self.editor {
+            ed.history_in_head = history_in_head;
+        }
         let mut navigation_body;
         let ui = if self.uses_notebook_navigation() && self.navigation.is_expanded() {
             navigation_body = self.notebook_navigation_ui(ui, &th);

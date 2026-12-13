@@ -992,6 +992,7 @@ impl App {
         ui.painter().rect_filled(line, 0.0, color);
         area.min.y = line.bottom();
         let mut action = None;
+        let mut head = None;
         let mut toast = None;
         {
             let division = if pages {
@@ -1015,13 +1016,25 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let buttons = if self.editor.is_some() { 2.0 } else { 1.0 };
                 let width = ui.available_width() - buttons * (row + 4.0);
-                if ui
-                    .add_sized([width, row], egui::Button::new(t("Bibliothek")).truncate())
-                    .on_hover_text(t("Bibliothek öffnen"))
-                    .clicked()
-                {
-                    action = Some(SectionAction::Library);
-                }
+                // The subject picker leads to the library and to other subjects (user wish 2026-12-13: it moved here
+                // from the header). New notebooks come from the "+" beside it.
+                let name = self.fach_name();
+                let picker = crate::widgets::dropdown(ui, th, &mut self.icons, &name, false, width);
+                let picker = if cfg!(target_os = "android") {
+                    picker
+                } else {
+                    picker.on_hover_text(t("Bibliothek öffnen, Fach wechseln"))
+                };
+                ui.add_space((width - picker.rect.width()).max(0.0));
+                egui::Popup::menu(&picker)
+                    .app_menu()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        if let Some(chosen) = self.subject_menu(ui, th, None) {
+                            head = Some(chosen);
+                            ui.close();
+                        }
+                    });
                 let menu = NewMenu {
                     folder: &folder,
                     ..menu
@@ -1068,7 +1081,19 @@ impl App {
             }
             if self.editor.as_ref().is_some_and(Editor::drawing) {
                 action = None;
+                head = None;
             }
+        }
+        match head {
+            Some(notebook_tabs::HeadAction::Library) => action = Some(SectionAction::Library),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(notebook_tabs::HeadAction::Locations) => self.locations_ui.open = true,
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(notebook_tabs::HeadAction::SelectLocation(id)) => {
+                let ctx = ui.ctx().clone();
+                self.select_location(&ctx, id);
+            }
+            _ => {}
         }
         if let Some(ed) = &mut self.editor {
             ed.navigation_pages = true;

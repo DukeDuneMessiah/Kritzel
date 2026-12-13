@@ -275,7 +275,7 @@ pub(super) fn fit_tabs(widths: &[f32], active: Option<usize>, avail: f32) -> Vec
     shown
 }
 
-enum HeadAction {
+pub(super) enum HeadAction {
     Open(PathBuf),
     Rename(PathBuf, String),
     Color(PathBuf, Option<u32>),
@@ -288,6 +288,8 @@ enum HeadAction {
     Library,
     New(New),
     Ribbon(Ribbon),
+    /// Undo (false) or redo (true) in the open notebook, from the header of the navigation layout.
+    History(bool),
     #[cfg(not(target_arch = "wasm32"))]
     Locations,
     #[cfg(not(target_arch = "wasm32"))]
@@ -434,6 +436,11 @@ impl App {
                 let ctx = ui.ctx().clone();
                 let folder = self.tab_group.clone();
                 self.create(&ctx, new, &folder, true);
+            }
+            Some(HeadAction::History(redo)) => {
+                if let Some(ed) = &mut self.editor {
+                    ed.history_step(redo);
+                }
             }
             Some(HeadAction::Ribbon(ribbon)) => {
                 self.ribbon = ribbon;
@@ -781,11 +788,11 @@ impl App {
     }
 
     /// Menu behind the subject name: to the library, to another subject, then everything new.
-    fn subject_menu(
+    pub(super) fn subject_menu(
         &mut self,
         ui: &mut egui::Ui,
         th: &Theme,
-        menu: NewMenu<'_>,
+        menu: Option<NewMenu<'_>>,
     ) -> Option<HeadAction> {
         use crate::i18n::t;
         use crate::new_menu::{Extra, caption, row};
@@ -828,15 +835,13 @@ impl App {
                 act = Some(HeadAction::Locations);
             }
         }
-        menu.show(ui, th, icons).map(HeadAction::New).or(act)
+        menu.and_then(|menu| menu.show(ui, th, icons))
+            .map(HeadAction::New)
+            .or(act)
     }
 
-    fn head_row(&mut self, ui: &mut egui::Ui, bar: Rect, th: &Theme) -> Option<HeadAction> {
-        let mut act = None;
-        let tiny = bar.width() < TINY;
-        let cy = bar.center().y;
-        // ---------------- Subject
-        // Name of the storage location, otherwise the name of the existing Kritzel folder.
+    /// Name of the storage location, otherwise the name of the existing Kritzel folder.
+    pub(super) fn fach_name(&self) -> String {
         let root_name = self
             .cfg
             .root
@@ -856,13 +861,30 @@ impl App {
             let _ = root_name;
             String::from("Kritzel")
         };
+        fach_name
+    }
+
+    /// The subject (storage location) button at `x`: its name and a menu to the library, other subjects and new
+    /// notebooks. Returns its rectangle.
+    fn fach_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        x: f32,
+        bar: Rect,
+        th: &Theme,
+        act: &mut Option<HeadAction>,
+    ) -> Rect {
+        let tiny = bar.width() < TINY;
+        let cy = bar.center().y;
+        // ---------------- Subject
+        let fach_name = self.fach_name();
         let (name, name_w) = truncate(ui, &fach_name, 150.0, 13.0);
         let fach_w = if tiny {
             12.0 + 18.0 + 6.0 + 14.0 + 8.0
         } else {
             12.0 + 18.0 + 8.0 + name_w + 6.0 + 14.0 + 10.0
         };
-        let fach = Rect::from_min_size(bar.min, vec2(fach_w, bar.height()));
+        let fach = Rect::from_min_size(pos2(x, bar.top()), vec2(fach_w, bar.height()));
         let resp = ui.interact(fach, ui.scope_id().with("head_fach"), egui::Sense::click());
         let label = crate::i18n::t("Fach wechseln, Bibliothek, neues Heft");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -910,90 +932,290 @@ impl App {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 crate::new_menu::scrolling(ui, 270.0, |ui| {
-                    if let Some(action) = self.subject_menu(ui, th, menu) {
-                        act = Some(action);
+                    if let Some(action) = self.subject_menu(ui, th, Some(menu)) {
+                        *act = Some(action);
                         ui.close();
                     }
                 });
             });
+        fach
+    }
+
+    /// The button that shows or hides the navigation (sections and pages) at `left`. Returns its rectangle.
+    fn navigation_toggle(&mut self, ui: &mut egui::Ui, left: f32, bar: Rect, th: &Theme) -> Rect {
+        // Match the header height on Android so the toggle has a 48 dp touch target.
+        let width = if cfg!(target_os = "android") {
+            HEAD_HEIGHT
+        } else {
+            30.0
+        };
+        let toggle = Rect::from_min_size(pos2(left, bar.top()), vec2(width, bar.height()));
+        let expanded = self.navigation.is_expanded();
+        let label = crate::i18n::t(if expanded {
+            "Navigation ausblenden"
+        } else {
+            "Navigation anzeigen"
+        });
+        let response = ui.interact(
+            toggle,
+            ui.scope_id().with("notebook_navigation_toggle"),
+            egui::Sense::click(),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), expanded, label)
+        });
+        let response = response.on_hover_text(label);
+        if expanded || response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(
+                toggle.shrink2(vec2(2.0, 4.0)),
+                6.0,
+                if expanded { th.accc } else { th.hover() },
+            );
+        }
+        let center = toggle.center();
+        let panel = Rect::from_center_size(center, vec2(16.0, 14.0));
+        let stroke = Stroke::new(1.25, if expanded { th.acc } else { th.ink });
+        ui.painter()
+            .rect_stroke(panel, 3.0, stroke, egui::StrokeKind::Inside);
+        ui.painter().line_segment(
+            [
+                pos2(panel.left() + 5.5, panel.top() + 1.0),
+                pos2(panel.left() + 5.5, panel.bottom() - 1.0),
+            ],
+            stroke,
+        );
+        if response.clicked() && !self.editor.as_ref().is_some_and(Editor::drawing) {
+            self.navigation.toggle();
+        }
+        toggle
+    }
+
+    fn ribbon_tab_width(&self, ui: &egui::Ui, ribbon: Ribbon) -> f32 {
+        let on = self.ribbon == ribbon;
+        let galley = ui.painter().layout_no_wrap(
+            crate::i18n::tx(ribbon.label()),
+            font(13.0, if on { W::Bold } else { W::Medium }),
+            Color32::WHITE,
+        );
+        galley.size().x + 22.0
+    }
+
+    /// One section tab (Zeichnen, Einfügen, Seite, Lernen) in `r`: the chosen one a light pill, the others plain text.
+    /// True when it was clicked.
+    fn ribbon_tab(&mut self, ui: &mut egui::Ui, r: Rect, ribbon: Ribbon, th: &Theme) -> bool {
+        let on = self.ribbon == ribbon;
+        let galley = ui.painter().layout_no_wrap(
+            crate::i18n::tx(ribbon.label()),
+            font(13.0, if on { W::Bold } else { W::Medium }),
+            th.ink,
+        );
+        let resp = ui.interact(
+            r,
+            ui.scope_id().with(("head_ribbon", ribbon)),
+            egui::Sense::click(),
+        );
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                on,
+                crate::i18n::tx(ribbon.label()),
+            )
+        });
+        let color = if on || resp.hovered() {
+            th.ink
+        } else {
+            th.muted
+        };
+        // The chosen section is a light pill in the ribbon's color (look "H4"), the others plain text.
+        let pill = Rect::from_center_size(r.center(), vec2(r.width() - 4.0, PILL_H));
+        if on {
+            ui.painter()
+                .rect_filled(pill, CornerRadius::same(PILL_R), th.toolbar);
+        } else if resp.hovered() {
+            ui.painter()
+                .rect_filled(pill, CornerRadius::same(PILL_R), th.hover());
+        }
+        ui.painter().galley(
+            pos2(r.left() + 11.0, r.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+        resp.clicked()
+    }
+
+    fn ribbon_picker_width(&self, ui: &egui::Ui) -> f32 {
+        let label = self.ribbon.label();
+        16.0 + ui
+            .painter()
+            .layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Semi), Color32::WHITE)
+            .size()
+            .x
+            + 20.0
+    }
+
+    /// Narrow windows: the chosen section with a menu of all sections, in `r`.
+    fn ribbon_picker(&mut self, ui: &mut egui::Ui, r: Rect, th: &Theme) -> Option<HeadAction> {
+        let label = self.ribbon.label();
+        let cy = r.center().y;
+        let resp = ui
+            .interact(
+                r,
+                ui.scope_id().with("head_ribbon_pick"),
+                egui::Sense::click(),
+            )
+            .on_hover_text(crate::i18n::t("Bereich wählen"));
+        ui.painter().text(
+            pos2(r.left() + 8.0, cy),
+            Align2::LEFT_CENTER,
+            crate::i18n::tx(label),
+            font(13.0, W::Semi),
+            th.ink,
+        );
+        self.icons.paint(
+            ui.painter(),
+            pos2(r.right() - 12.0, cy),
+            12.0,
+            "r_chev",
+            th.ink,
+        );
+        egui::Popup::menu(&resp)
+            .app_menu()
+            .show(|ui| self.ribbon_pick_items(ui, th))
+            .and_then(|inner| inner.inner)
+    }
+
+    /// Header of the navigation layout (user wish 2026-12-13), from the left: undo and redo of the open notebook,
+    /// the navigation switch, then the sections of the ribbon. The subject picker moves into the navigation; only
+    /// while the navigation is hidden it stays here, after the switch. The rest of the header moves the window.
+    fn navigation_head_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        th: &Theme,
+    ) -> Option<HeadAction> {
+        let mut act = None;
+        let tiny = bar.width() < TINY;
+        // Header-high buttons on the tablet give 48 dp touch targets.
+        let button_w = if cfg!(target_os = "android") {
+            HEAD_HEIGHT
+        } else {
+            34.0
+        };
+        let mut x = bar.left() + 4.0;
+        if let Some(ed) = &self.editor {
+            let (can_undo, can_redo) = ed.history_enabled();
+            for (redo, enabled, icon, tip) in [
+                (false, can_undo, "r_undo", "Rückgängig"),
+                (true, can_redo, "r_redo", "Wiederholen"),
+            ] {
+                let r = Rect::from_min_size(pos2(x, bar.top()), vec2(button_w, bar.height()));
+                if self.head_icon(ui, r, icon, tip, enabled, th) {
+                    act = Some(HeadAction::History(redo));
+                }
+                x = r.right();
+            }
+            x += 4.0;
+        }
+        let toggle = self.navigation_toggle(ui, x, bar, th);
+        x = toggle.right() + 6.0;
+        if !self.navigation.is_expanded() {
+            x = self.fach_button(ui, x, bar, th, &mut act).right() + 6.0;
+        }
+        if self.editor.is_some() {
+            if tiny {
+                let r = Rect::from_min_size(
+                    pos2(x, bar.top()),
+                    vec2(self.ribbon_picker_width(ui), bar.height()),
+                );
+                if let Some(pick) = self.ribbon_picker(ui, r, th) {
+                    act = Some(pick);
+                }
+                x = r.right();
+            } else {
+                for ribbon in Ribbon::ALL {
+                    let r = Rect::from_min_size(
+                        pos2(x, bar.top()),
+                        vec2(self.ribbon_tab_width(ui, ribbon), bar.height()),
+                    );
+                    if self.ribbon_tab(ui, r, ribbon, th) {
+                        act = Some(HeadAction::Ribbon(ribbon));
+                    }
+                    x = r.right();
+                }
+            }
+        }
+        // The sections list names the open notebook and offers its menu: the header stays free to move the window.
+        if bar.right() - x > 12.0 {
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(x + 6.0, bar.top()),
+                bar.max,
+            ));
+        }
+        act
+    }
+
+    /// A plain icon button of header height; a disabled one is muted and ignores clicks. True when clicked.
+    fn head_icon(
+        &mut self,
+        ui: &mut egui::Ui,
+        r: Rect,
+        icon: &'static str,
+        tip: &'static str,
+        enabled: bool,
+        th: &Theme,
+    ) -> bool {
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let label = crate::i18n::t(tip);
+        let resp = ui.interact(r, ui.scope_id().with(("head_icon", icon)), sense);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let resp = if cfg!(target_os = "android") {
+            resp
+        } else {
+            resp.on_hover_text(label)
+        };
+        if enabled && resp.hovered() {
+            ui.painter()
+                .rect_filled(r.shrink2(vec2(2.0, 4.0)), 6.0, th.hover());
+        }
+        let ink = if enabled {
+            th.ink
+        } else {
+            th.muted.gamma_multiply(0.6)
+        };
+        self.icons.paint(ui.painter(), r.center(), 18.0, icon, ink);
+        enabled && resp.clicked()
+    }
+
+    fn head_row(&mut self, ui: &mut egui::Ui, bar: Rect, th: &Theme) -> Option<HeadAction> {
+        let mut act = None;
+        let tiny = bar.width() < TINY;
+        let cy = bar.center().y;
+        if self.uses_notebook_navigation() {
+            return self.navigation_head_row(ui, bar, th);
+        }
+        let fach = self.fach_button(ui, bar.left(), bar, th, &mut act);
         // ---------------- Sections on the right
         let editor_open = self.editor.is_some();
         let mut right = bar.right() - 6.0;
         if editor_open {
             if tiny {
-                let label = self.ribbon.label();
-                let w = 16.0
-                    + ui.painter()
-                        .layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Semi), th.ink)
-                        .size()
-                        .x
-                    + 20.0;
+                let w = self.ribbon_picker_width(ui);
                 let r = Rect::from_min_max(pos2(right - w, bar.top()), pos2(right, bar.bottom()));
-                let resp = ui
-                    .interact(
-                        r,
-                        ui.scope_id().with("head_ribbon_pick"),
-                        egui::Sense::click(),
-                    )
-                    .on_hover_text(crate::i18n::t("Bereich wählen"));
-                ui.painter().text(
-                    pos2(r.left() + 8.0, cy),
-                    Align2::LEFT_CENTER,
-                    crate::i18n::tx(label),
-                    font(13.0, W::Semi),
-                    th.ink,
-                );
-                self.icons.paint(
-                    ui.painter(),
-                    pos2(r.right() - 12.0, cy),
-                    12.0,
-                    "r_chev",
-                    th.ink,
-                );
-                if let Some(inner) = egui::Popup::menu(&resp)
-                    .app_menu()
-                    .show(|ui| self.ribbon_pick_items(ui, th))
-                    && let Some(pick) = inner.inner
-                {
+                if let Some(pick) = self.ribbon_picker(ui, r, th) {
                     act = Some(pick);
                 }
                 right = r.left() - 4.0;
             } else {
                 for ribbon in Ribbon::ALL.iter().rev() {
-                    let on = self.ribbon == *ribbon;
-                    let galley = ui.painter().layout_no_wrap(
-                        crate::i18n::tx(ribbon.label()),
-                        font(13.0, if on { W::Bold } else { W::Medium }),
-                        th.ink,
-                    );
-                    let w = galley.size().x + 22.0;
+                    let w = self.ribbon_tab_width(ui, *ribbon);
                     let r =
                         Rect::from_min_max(pos2(right - w, bar.top()), pos2(right, bar.bottom()));
-                    let resp = ui.interact(
-                        r,
-                        ui.scope_id().with(("head_ribbon", *ribbon)),
-                        egui::Sense::click(),
-                    );
-                    let color = if on || resp.hovered() {
-                        th.ink
-                    } else {
-                        th.muted
-                    };
-                    // The chosen section is a light pill in the ribbon's color (look "H4"), the others plain text.
-                    let pill = Rect::from_center_size(r.center(), vec2(r.width() - 4.0, PILL_H));
-                    if on {
-                        ui.painter()
-                            .rect_filled(pill, CornerRadius::same(PILL_R), th.toolbar);
-                    } else if resp.hovered() {
-                        ui.painter()
-                            .rect_filled(pill, CornerRadius::same(PILL_R), th.hover());
-                    }
-                    ui.painter().galley(
-                        pos2(r.left() + 11.0, cy - galley.size().y / 2.0),
-                        galley,
-                        color,
-                    );
-                    if resp.clicked() {
+                    if self.ribbon_tab(ui, r, *ribbon, th) {
                         act = Some(HeadAction::Ribbon(*ribbon));
                     }
                     right = r.left();
@@ -1003,58 +1225,6 @@ impl App {
         }
         // ---------------- Tabs in between
         let left = fach.right() + 8.0;
-        if self.uses_notebook_navigation() {
-            // Match the header height on Android so the toggle has a 48 dp touch target.
-            let width = if cfg!(target_os = "android") {
-                HEAD_HEIGHT
-            } else {
-                30.0
-            };
-            let toggle = Rect::from_min_size(pos2(left, bar.top()), vec2(width, bar.height()));
-            let expanded = self.navigation.is_expanded();
-            let label = crate::i18n::t(if expanded {
-                "Navigation ausblenden"
-            } else {
-                "Navigation anzeigen"
-            });
-            let response = ui.interact(
-                toggle,
-                ui.scope_id().with("notebook_navigation_toggle"),
-                egui::Sense::click(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), expanded, label)
-            });
-            let response = response.on_hover_text(label);
-            if expanded || response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(
-                    toggle.shrink2(vec2(2.0, 4.0)),
-                    6.0,
-                    if expanded { th.accc } else { th.hover() },
-                );
-            }
-            let center = toggle.center();
-            let panel = Rect::from_center_size(center, vec2(16.0, 14.0));
-            let stroke = Stroke::new(1.25, if expanded { th.acc } else { th.ink });
-            ui.painter()
-                .rect_stroke(panel, 3.0, stroke, egui::StrokeKind::Inside);
-            ui.painter().line_segment(
-                [
-                    pos2(panel.left() + 5.5, panel.top() + 1.0),
-                    pos2(panel.left() + 5.5, panel.bottom() - 1.0),
-                ],
-                stroke,
-            );
-            if response.clicked() && !self.editor.as_ref().is_some_and(Editor::drawing) {
-                self.navigation.toggle();
-            }
-            // The sections list names the open notebook and offers its menu: the header stays free to move the window.
-            crate::title_bar::add_caption_rect(Rect::from_min_max(
-                pos2(toggle.right() + 6.0, bar.top()),
-                pos2(right, bar.bottom()),
-            ));
-            return act;
-        }
         let avail = (right - left).max(0.0);
         let (tabs, groups) = self.lib.tab_model(&self.tab_group);
         // Own order from dragging (`tabOrder`), pinned tabs always stay first, new notebooks at the end.

@@ -427,7 +427,9 @@ fn the_section_navigation_stays_next_to_a_note() {
     b.run(vec![]);
     assert!(b.app.note.is_some());
     b.run(vec![]);
-    b.click("Bibliothek");
+    // The way to the library is in the subject picker on top of the navigation.
+    b.click("Bibliothek öffnen, Fach wechseln");
+    b.click("Bibliothek öffnen");
     assert!(!b.app.document_open());
 }
 
@@ -839,6 +841,40 @@ fn pages_are_added_named_moved_and_deleted_in_the_list() {
     b.run(vec![]);
     assert!(b.find("Seite hinzufügen").is_none());
     assert!(!b.app.cfg.settings.navigation_pages);
+}
+
+/// User wish 2026-12-13: in the navigation layout the header starts with undo, redo, the navigation switch and the
+/// ribbon sections; the subject picker (with the way to the library) sits on top of the navigation instead.
+#[test]
+fn navigation_header_holds_history_and_sections_and_the_navigation_the_subject_picker() {
+    let mut b = Bench::new("nav-head", true);
+    b.app.cfg.settings.show_notebook_navigation = true;
+    b.app.cfg.settings.navigation_pages = true;
+    b.app.open_wait(&b.data.join("nb1.kritzel"));
+    b.settle();
+    let head = crate::notebook_tabs::HEAD_HEIGHT;
+    let sections = b.at("Zeichnen");
+    assert!(sections.x < 300.0 && sections.y < head, "{sections:?}");
+    let picker = b.at("Bibliothek öffnen, Fach wechseln");
+    assert!(picker.y > head && picker.x < 200.0, "{picker:?}");
+
+    // The undo button at the left edge of the header undoes like Ctrl+Z.
+    let pages = |b: &mut Bench| b.editor().file.meta.pages.len();
+    let before = pages(&mut b);
+    b.click("Seite hinzufügen");
+    assert_eq!(pages(&mut b), before + 1);
+    let undo = b.at("Rückgängig");
+    assert!(undo.x < 60.0 && undo.y < head, "{undo:?}");
+    b.press(undo, egui::PointerButton::Primary);
+    assert_eq!(pages(&mut b), before);
+    // The ribbon leaves undo out; it is in the header.
+    assert!(b.app.editor.as_ref().unwrap().history_in_head);
+
+    // The subject picker leads to the library.
+    b.press(picker, egui::PointerButton::Primary);
+    b.click("Bibliothek öffnen");
+    b.settle();
+    assert!(b.app.editor.is_none());
 }
 
 /// The section navigation with its menus, as [`markdown_snapshots`].

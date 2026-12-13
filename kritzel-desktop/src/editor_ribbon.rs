@@ -654,6 +654,20 @@ impl Editor {
         }
     }
 
+    /// Whether undo and redo can run now, for buttons outside the ribbon (the app header).
+    pub(crate) fn history_enabled(&self) -> (bool, bool) {
+        (self.cmd_enabled(Cmd::Undo), self.cmd_enabled(Cmd::Redo))
+    }
+
+    /// Undo (or redo) from a button outside the ribbon, like the ribbon's own buttons.
+    pub(crate) fn history_step(&mut self, redo: bool) {
+        if redo {
+            self.active_mut().do_redo();
+        } else {
+            self.active_mut().do_undo();
+        }
+    }
+
     fn cmd_enabled(&self, cmd: Cmd) -> bool {
         let a = self.active();
         match cmd {
@@ -3006,13 +3020,16 @@ impl Editor {
                 *act = a;
             }
         }
-        // Left, always the same
-        for (i, group) in [
-            &[Cmd::Undo, Cmd::Redo][..],
-            &[Cmd::Hand, Cmd::Lasso, Cmd::Text][..],
-        ]
-        .iter()
-        .enumerate()
+        // Left, always the same; undo and redo move into the header in the navigation layout.
+        let history: &[Cmd] = if self.history_in_head {
+            &[]
+        } else {
+            &[Cmd::Undo, Cmd::Redo]
+        };
+        for (i, group) in [history, &[Cmd::Hand, Cmd::Lasso, Cmd::Text][..]]
+            .iter()
+            .filter(|group| !group.is_empty())
+            .enumerate()
         {
             if i > 0 {
                 x = Self::separator(ui, x, cy, th);
