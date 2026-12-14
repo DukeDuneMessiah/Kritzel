@@ -1754,6 +1754,22 @@ fn element_base(
             }
             shapes.extend(strokes.iter().map(|s| {
                 let kind = ink::dash_kind(s.d);
+                if geo.spec.signals.is_some() && kind == 0 {
+                    // A pulse needs exact corners. The handwriting mesh smooths its jumps.
+                    let points: Vec<_> =
+                        s.p.as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|p| to_screen(p[0] as f32, p[1] as f32))
+                            .collect();
+                    let width = s.w as f32 * ink::width_factor(&s.pen, 0.5) * zoom;
+                    return Shape::mesh(ink::polyline_mesh(
+                        &points,
+                        width,
+                        ink::color(s.c, &s.pen),
+                        zoom,
+                    ));
+                }
                 Shape::mesh(if kind != 0 {
                     ink::dashed_stroke_mesh(
                         &s.p,

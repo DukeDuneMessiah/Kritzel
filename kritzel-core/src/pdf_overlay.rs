@@ -689,12 +689,7 @@ fn comment_pages(
 }
 
 /// Chart: white background as in the app, axes, grid and digits drawn on top as strokes.
-fn diagram(
-    o: &mut Overlay,
-    d: &crate::model::Diagram,
-    file: &KritzelFile,
-    glyphs: &crate::diagram::Glyphs,
-) {
+fn diagram(o: &mut Overlay, d: &crate::model::Diagram, glyphs: &crate::diagram::Glyphs) {
     let geo = crate::diagram::Geo::from_element(d);
     let corners = [
         (geo.x, geo.y),
@@ -717,7 +712,7 @@ fn diagram(
         o.content.push_str("h f Q\n");
     }
     for st in crate::diagram::build(&geo, glyphs) {
-        draw(o, &Element::Stroke(st), file);
+        stroke(o, &st, geo.spec.signals.is_none());
     }
 }
 
@@ -862,12 +857,9 @@ pub fn export_mixed(
                     continue;
                 }
                 match element {
-                    Element::Diagram(d) => diagram(
-                        &mut o,
-                        d,
-                        file,
-                        options.glyphs.as_ref().unwrap_or(&no_glyphs),
-                    ),
+                    Element::Diagram(d) => {
+                        diagram(&mut o, d, options.glyphs.as_ref().unwrap_or(&no_glyphs));
+                    }
                     Element::Comment(c) if options.comments => comment_badge(&mut o, c),
                     other => draw(&mut o, other, file),
                 }
@@ -1733,7 +1725,7 @@ Q
 
 fn draw(o: &mut Overlay, element: &Element, file: &KritzelFile) {
     match element {
-        Element::Stroke(s) => stroke(o, s),
+        Element::Stroke(s) => stroke(o, s, true),
         Element::Shape(s) => {
             shape(o, s);
             // The value of an angle stands beside its mark, as on screen.
@@ -1748,7 +1740,7 @@ fn draw(o: &mut Overlay, element: &Element, file: &KritzelFile) {
     }
 }
 
-fn stroke(o: &mut Overlay, s: &Stroke) {
+fn stroke(o: &mut Overlay, s: &Stroke, smooth: bool) {
     let (rgb, mut alpha) = argb(s.c);
     let marker = s.pen == "HIGHLIGHTER";
     if marker {
@@ -1772,7 +1764,11 @@ fn stroke(o: &mut Overlay, s: &Stroke) {
     if points.is_empty() || alpha <= 0.0 {
         return;
     }
-    let line = if marker { points } else { centerline(&points) };
+    let line = if marker || !smooth {
+        points
+    } else {
+        centerline(&points)
+    };
     let at = |p: &Point| {
         format!(
             "{} {}",

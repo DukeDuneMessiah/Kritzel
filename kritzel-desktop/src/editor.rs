@@ -1755,6 +1755,7 @@ impl Editor {
             || self.endless_menu_open
             || self.media.has_dialog()
             || self.alignment.is_some()
+            || self.diagram.signal.is_some()
             || self.comment.is_some()
             || self.link_prompt.is_some()
             || self.comment_list.is_some()
@@ -2089,6 +2090,7 @@ impl Editor {
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
             || self.geometry_dialog.is_some()
+            || self.diagram.signal.is_some()
             || self.alignment.is_some()
             // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).
             || self.split.editor.as_ref().is_some_and(|right| {
@@ -2097,6 +2099,7 @@ impl Editor {
                     || right.media.has_dialog()
                     || right.size_dialog.is_some()
                     || right.geometry_dialog.is_some()
+                    || right.diagram.signal.is_some()
             })
             || self.link_prompt.is_some()
             || self.delete_page_prompt
@@ -3154,6 +3157,7 @@ impl Editor {
     }
 
     fn do_undo(&mut self) {
+        self.diagram.signal = None;
         // An open comment takes undo and redo of the main toolbar (its sheet has its own history).
         if self.comment_history(false) {
             return;
@@ -3186,6 +3190,7 @@ impl Editor {
         }
     }
     fn do_redo(&mut self) {
+        self.diagram.signal = None;
         if self.comment_history(true) {
             return;
         }
