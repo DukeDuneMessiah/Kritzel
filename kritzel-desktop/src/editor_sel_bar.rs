@@ -565,7 +565,6 @@ impl Editor {
                             mark_pick = Some(pick);
                         }
                         self.geometry_buttons(ui, lk);
-                        self.signal_selection_button(ui, lk);
                         self.sketch_button(ui, lk);
                         separator(ui, lk);
                         for entry in layout.common {

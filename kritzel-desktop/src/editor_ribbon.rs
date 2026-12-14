@@ -100,7 +100,6 @@ pub(super) enum Cmd {
     Blocks,
     Table,
     Diagram,
-    SignalDiagram,
     Markdown,
     Format,
     Paper,
@@ -309,7 +308,6 @@ impl Cmd {
             Self::Blocks => ("r_block", "Baustein", true, false),
             Self::Table => ("r_table", "Tabelle", true, true),
             Self::Diagram => ("r_diagram", "Diagramm", true, false),
-            Self::SignalDiagram => ("mi_ShowChart", "Signaldiagramm", true, false),
             Self::Markdown => ("a_description", "Markdown", true, true),
             Self::Format => ("r_format", "Endlosblatt", true, true),
             Self::Paper => ("r_palette", "Papierfarbe", true, true),
@@ -461,7 +459,6 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         | Cmd::Blocks
         | Cmd::Table
         | Cmd::Diagram
-        | Cmd::SignalDiagram
         | Cmd::Markdown
         | Cmd::Cover
         | Cmd::StudyMode => cmd.info().label,
@@ -599,7 +596,7 @@ impl Editor {
             Ribbon::Insert => vec![
                 cmds(&[Image, MediaClip, PdfPages, Snip, ScreenClip, PdfSelect]),
                 cmds(&[Comment, CommentList, Blocks]),
-                cmds(&[Table, Diagram, SignalDiagram, Markdown]),
+                cmds(&[Table, Diagram, Markdown]),
             ],
             Ribbon::Page if a.is_endless_page() => {
                 let mut groups = vec![
@@ -842,10 +839,6 @@ impl Editor {
                 0.0
             }))),
             Cmd::Stylus => Ok(Some(EdAction::StylusOnly(!self.stylus_only))),
-            Cmd::SignalDiagram => {
-                self.active_mut().begin_signal_diagram();
-                Ok(None)
-            }
             Cmd::Diagram => {
                 self.active_mut().begin_diagram();
                 Ok(None)
@@ -4770,7 +4763,6 @@ mod tests {
             Blocks,
             Table,
             Diagram,
-            SignalDiagram,
             Format,
             Paper,
             AddPage,

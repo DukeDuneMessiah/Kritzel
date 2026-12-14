@@ -173,20 +173,6 @@ impl Sketch {
         out
     }
 
-    /// A single drawn line for a plot. Using one stroke keeps closely spaced ticks and traces legible.
-    pub(crate) fn plot_path(self, points: &[Point]) -> Vec<Vec<Point>> {
-        let mut options = Options {
-            roughness: self.roughness,
-            preserve_vertices: true,
-            multi_stroke: false,
-            curve_fitting: 0.95,
-            rng: Rng::new(self.seed),
-        };
-        let mut drawn = Vec::new();
-        sketch_path(points, &mut options, &mut drawn);
-        drawn
-    }
-
     /// Hatched or crossed lines filling a filled shape (`None` for solid fills or no fill), drawn like its outline but
     /// at half its width in the fill color (Excalidraw's `fillWeight`). Lines about four line widths apart at -41°
     /// (rough.js `hachureAngle`), each a short double line.

@@ -1402,7 +1402,6 @@ impl Editor {
                     (2, "r_image", "Bild einfügen", true),
                     (32, "mi_AttachFile", "Audio / Video einfügen …", true),
                     (17, "r_diagram", "Diagramm einfügen …", true),
-                    (36, "mi_ShowChart", "Signaldiagramm", true),
                     (14, "r_table", "Neue Excel-Tabelle …", true),
                     (15, "r_table", "Neue CSV-Tabelle …", true),
                     (11, "r_table", "Tabelle (Excel/CSV) verknüpfen", true),
@@ -1611,10 +1610,6 @@ impl Editor {
             }
             13 => return Some(EdAction::ExportPdf),
             26 => return Some(EdAction::SharePageImage),
-            36 => {
-                self.active_mut().begin_signal_diagram();
-                Ok(())
-            }
             17 => {
                 self.active_mut().begin_diagram();
                 Ok(())

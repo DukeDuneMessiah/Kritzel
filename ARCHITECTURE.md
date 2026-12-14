@@ -123,11 +123,6 @@ Workflow for a new feature:
   - Hand-drawn shapes (2026-12-13): a shape with `"sketch": {"seed": n, "rough": r}` is drawn as if by hand (`sketch`,
     rough.js method, `r` 1 hand-drawn, 2 sketchy; optional `"fill": "cross" | "solid"`, absent = hatched); its points
     stay clean for editing. Older versions draw it clean.
-  - Signal plots are ordinary `g` diagrams with a `signals` array and optional `signalSum` flag in `s`.
-    Components store their parameters in axis units. Optional `signalTraces` hold the original samples and source
-    style in the same axes, `signalLook` and `signalSeed` control the deterministic ink rendering, and
-    `signalCorrelation` stores the moving operand and lag. The shared core draws the same strokes on screen and in
-    exports. Older versions display the axes and preserve the unfamiliar settings during a normal save.
   - Page template `BLUEPRINT` (2026-12-13): a white grid on the page's paper color (blue when chosen on white).
     Older versions show blank paper in that color.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is

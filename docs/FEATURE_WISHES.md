@@ -903,29 +903,5 @@ written back). Cards are limited to 512 KB.
   hand-drawn rendering. **Done 2026-12-13:** a selected wave (one curve that `Wave::from_curve` recognizes, cached per
   curve) shows "Welle …" in the selection bar: lengthen or shorten by ¼, ½ or a whole period at the left or right
   end, and type amplitude and period (mm), phase (as in mathematics, 0° sine, 90° cosine; chips for ±sine and
-  ±cosine) and the number of periods, one undo step each (`Wave::left_to_right`, `with_values`, `store`). The
-  coordinate-system placement and hand-drawn signal plots are described below.
-
-## Signal diagrams
-
-- Select a single recognized hand-drawn wave or a wave from draw-and-hold and choose **In ein Koordinatensystem**.
-  The source stays at its page position and size. The diagram stores the original pen trace in axis units and layers
-  transparent axes around it. One original period and amplitude define the initial units. **Glatt** shows the
-  analytic fit; **Handgezeichnet** keeps the ink, and **Skizze** adds the shared sketch strokes. The axis labels use
-  the recorded digits or a built-in stroke alphabet, with one zero clear of the axis crossing.
-- **Einfügen › Signaldiagramm** starts with an editable empty chart. The controls attach to the chart, and its time
-  and amplitude fields sit on the graph. Drag the handle on the time axis to shift the selected signal. Add or
-  duplicate a signal in the same chart, choose the appearance and axis limits in **Achsen**, or close the controls
-  with **Fertig**. The shared controls work in Ribbon and Classic. A conversion and its initial edits are one undo
-  step. Existing linear x/y charts can also take signals on their current axes.
-- Up to eight components: sine/cosine, Dirac impulse, step, rectangular or triangular pulse, square wave, ramp and
-  causal exponential decay. Wave traces follow time shifts, scaling and mirroring while the underlying waveform
-  parameters match the capture. **Summe einblenden** adds an editable overlay, including separate Dirac weights.
-- **Kreuzkorrelation** makes one component y(t − τ); the remaining components add up to x(t). Drag its handle or
-  enter τ, see the product on the main axes, and read its integral. Rectangular and triangular pulses also get a
-  draggable correlation curve with their edge alignments included. Bounded sampled sine waves use numerical
-  integration. Supported inputs have finite duration.
-
-Future coursework ideas: convolution with a mirrored operand, stem diagrams for discrete-time sequences, and
-linked time and Laplace plots with poles, zeros and the region of convergence. Keep course material out of the
-repository; use synthetic examples.
+  ±cosine) and the number of periods, one undo step each (`Wave::left_to_right`, `with_values`, `store`). Still open:
+  the coordinate-system object, the vertical offset in axis units and the hand-drawn rendering.

@@ -3,7 +3,6 @@
 //! that the host draws like handwriting. The host holds the cache; the pure geometry is here.
 
 use crate::model::{Diagram, Stroke};
-use crate::signal::{self, Signal};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -38,13 +37,6 @@ pub struct Spec {
     /// Bode plot (key `bd`): 0 = no, 1 = magnitude, 2 = phase. Frame with dotted grid and axis titles
     /// instead of axes with arrows; older versions show an ordinary chart.
     pub bode: i64,
-    /// Present for a continuous-time diagram, including one with no signals.
-    pub signals: Option<Vec<Signal>>,
-    pub signal_sum: bool,
-    pub signal_look: u8,
-    pub signal_seed: u32,
-    pub traces: Vec<Option<signal::Trace>>,
-    pub correlation: Option<signal::Correlation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,12 +67,6 @@ impl Default for Spec {
             transparent: false,
             y_imag: false,
             bode: 0,
-            signals: None,
-            signal_sum: false,
-            signal_look: 0,
-            signal_seed: 1,
-            traces: Vec::new(),
-            correlation: None,
         }
     }
 }
@@ -134,36 +120,6 @@ impl Spec {
         }
     }
 
-    pub fn signal_plot(signals: Vec<Signal>) -> Self {
-        Self {
-            x: Axis {
-                min: -2.0,
-                max: 6.0,
-                step: 1.0,
-            },
-            y: Axis {
-                min: -2.0,
-                max: 2.0,
-                step: 1.0,
-            },
-            signals: Some(signals),
-            ..Self::default()
-        }
-    }
-
-    /// Signals use a linear time and amplitude plane with a usable range on each axis.
-    pub fn accepts_signals(&self) -> bool {
-        self.kind == 0
-            && !self.x_log
-            && !self.y_log
-            && !self.y_imag
-            && self.bode == 0
-            && self.grid != 3
-            && [self.x, self.y]
-                .into_iter()
-                .all(|a| (a.max - a.min).is_finite() && a.max > a.min)
-    }
-
     /// Reads `s` leniently with the legacy Android default values.
     pub fn from_map(s: &Map<String, Value>) -> Spec {
         let d = Spec::default();
@@ -201,41 +157,6 @@ impl Spec {
             transparent: flag("tr"),
             y_imag: flag("yi"),
             bode: int("bd", 0),
-            signals: s.get("signals").and_then(Value::as_array).map(|items| {
-                items
-                    .iter()
-                    .take(signal::MAX_SIGNALS)
-                    .filter_map(|value| {
-                        let signal: Signal = serde_json::from_value(value.clone()).ok()?;
-                        signal.valid().then_some(signal)
-                    })
-                    .collect()
-            }),
-            signal_sum: flag("signalSum"),
-            signal_look: int("signalLook", 0).clamp(0, 2) as u8,
-            signal_seed: u32::try_from(int("signalSeed", 1)).unwrap_or(1),
-            traces: s.get("signalTraces").and_then(Value::as_array).map_or_else(
-                Vec::new,
-                |traces| {
-                    traces
-                        .iter()
-                        .take(signal::MAX_SIGNALS)
-                        .map(|value| {
-                            serde_json::from_value::<signal::Trace>(value.clone())
-                                .ok()
-                                .filter(|trace| {
-                                    trace.points.len() <= 513
-                                        && (0.0..=1000.0).contains(&trace.width)
-                                })
-                        })
-                        .collect()
-                },
-            ),
-            correlation: s.get("signalCorrelation").and_then(|value| {
-                serde_json::from_value::<signal::Correlation>(value.clone())
-                    .ok()
-                    .filter(|corr| corr.reference < signal::MAX_SIGNALS && corr.lag.abs() <= 1e6)
-            }),
         }
     }
 
@@ -260,22 +181,6 @@ impl Spec {
         ];
         for (k, v) in pairs {
             s.insert(k.into(), v);
-        }
-        if let Some(signals) = &self.signals {
-            s.insert("signals".into(), json!(signals));
-            s.insert("signalSum".into(), json!(self.signal_sum));
-            s.insert("signalLook".into(), json!(self.signal_look));
-            s.insert("signalSeed".into(), json!(self.signal_seed));
-            if self.traces.iter().any(Option::is_some) {
-                s.insert("signalTraces".into(), json!(self.traces));
-            } else {
-                s.remove("signalTraces");
-            }
-            if let Some(correlation) = self.correlation {
-                s.insert("signalCorrelation".into(), json!(correlation));
-            } else {
-                s.remove("signalCorrelation");
-            }
         }
         if self.help_grid {
             s.insert("hg".into(), true.into());
@@ -546,21 +451,6 @@ impl Glyphs {
         self.map.contains_key(&c)
     }
 
-    /// A readable single-line alphabet for signal plots when no personal digits have been recorded.
-    fn for_signals(&self) -> Self {
-        let mut glyphs = self.clone();
-        for (digit, width, lines) in plot_digits() {
-            glyphs.map.entry(*digit).or_insert_with(|| Glyph {
-                width: *width,
-                strokes: lines
-                    .iter()
-                    .map(|line| line.iter().flat_map(|&(x, y)| [x, y]).collect())
-                    .collect(),
-            });
-        }
-        glyphs
-    }
-
     /// Reads `glyphJson` from the settings. Empty or damaged gives an empty set.
     pub fn from_json(raw: &str) -> Glyphs {
         let Ok(Value::Object(root)) = serde_json::from_str::<Value>(raw) else {
@@ -707,7 +597,6 @@ struct Out {
     color: i64,
     /// Grid lines get thinner in small charts.
     grid_k: f64,
-    plot_ink: Option<(u32, f64)>,
 }
 
 impl Out {
@@ -730,21 +619,6 @@ impl Out {
         } else {
             w0
         };
-        if let Some((seed, rough)) = self
-            .plot_ink
-            .filter(|_| ![GRID_MAIN, GRID_FINE, GRID_LOG].contains(&col))
-        {
-            let sketch =
-                crate::sketch::Sketch::new(seed.wrapping_add(self.list.len() as u32), rough);
-            for path in sketch.plot_path(p.as_chunks::<2>().0) {
-                self.push(
-                    col,
-                    w,
-                    path.into_iter().flat_map(|[x, y]| [x, y, 0.5]).collect(),
-                );
-            }
-            return;
-        }
         let pts = p
             .as_chunks::<2>()
             .0
@@ -989,37 +863,6 @@ pub fn plot_of(d: &Geo) -> Option<Plot> {
     (p.pw >= 20.0 && p.ph >= 20.0).then_some(p)
 }
 
-/// Page position of a linear diagram's time/amplitude value.
-pub fn position_at(d: &Geo, time: f64, value: f64) -> Option<(f64, f64)> {
-    let p = plot_of(d)?;
-    Some(d.to_world(
-        p.px + (time - d.spec.x.min) / (d.spec.x.max - d.spec.x.min) * p.pw,
-        p.py + (d.spec.y.max - value) / (d.spec.y.max - d.spec.y.min) * p.ph,
-    ))
-}
-
-/// Place a diagram so the fitted wave's time zero and amplitude scale coincide with the source ink.
-pub fn capture_bounds(spec: &Spec, wave: crate::wave::Wave) -> crate::geom::Bounds {
-    let wave = wave.left_to_right();
-    let width = (spec.x.max - spec.x.min) * wave.period;
-    let height = (spec.y.max - spec.y.min) * wave.amplitude;
-    let left = wave.start + spec.x.min * wave.period;
-    let top = wave.middle - spec.y.max * wave.amplitude;
-    // Solve the label sizing rule with the margins included. Margins depend linearly on the label size.
-    let (l, t, r, b) = margins(spec, 1.0);
-    let label = spec.label_size.min(
-        (width / (12.0 - l - r))
-            .min(height / (9.0 - t - b))
-            .max(4.0),
-    );
-    crate::geom::Bounds {
-        l: left - l * label,
-        t: top - t * label,
-        r: left + width + r * label,
-        b: top + height + b * label,
-    }
-}
-
 /// Axis values (x, y) at a place on the page; `None` outside the plot area.
 pub fn value_at(d: &Geo, wx: f64, wy: f64) -> Option<(f64, f64)> {
     let p = plot_of(d)?;
@@ -1132,16 +975,11 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
         list: Vec::new(),
         color: sp.color,
         grid_k: (size / sp.label_size).clamp(0.3, 1.0),
-        plot_ink: (sp.signals.is_some() && sp.signal_look != 0)
-            .then_some((sp.signal_seed, f64::from(sp.signal_look))),
     };
     let lw = 0.45f64.max(size * 0.09);
     let axis_w = 0.6f64.max(size * 0.12);
     if sp.kind == 1 {
         make_xyz(d, glyphs, &mut o, size, lw, axis_w);
-    } else if let Some(signals) = &sp.signals {
-        make_xy(d, &glyphs.for_signals(), &mut o, size, lw, axis_w);
-        draw_signals(d, &mut o, signals, size);
     } else {
         make_xy(d, glyphs, &mut o, size, lw, axis_w);
     }
@@ -1160,138 +998,6 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
     list
 }
 
-pub const SIGNAL_COLORS: [u32; signal::MAX_SIGNALS] = [
-    0xff1769aa, 0xffcb3a31, 0xff11805a, 0xff8b48ad, 0xffa75c00, 0xff007f91, 0xffa03165, 0xff5f6b26,
-];
-
-pub const CORRELATION_COLOR: u32 = 0xff886022;
-
-pub fn signal_color(spec: &Spec, index: usize) -> i64 {
-    spec.traces.get(index).and_then(Option::as_ref).map_or_else(
-        || SIGNAL_COLORS[index % SIGNAL_COLORS.len()] as i32 as i64,
-        |trace| trace.color,
-    )
-}
-
-fn draw_signals(d: &Geo, out: &mut Out, signals: &[Signal], size: f64) {
-    let s = &d.spec;
-    let Some(p) = plot_of(d) else {
-        return;
-    };
-    if !s.accepts_signals() {
-        return;
-    }
-    let world = |[t, y]: [f64; 2]| {
-        [
-            p.px + (t - s.x.min) / (s.x.max - s.x.min) * p.pw,
-            p.py + (s.y.max - y) / (s.y.max - s.y.min) * p.ph,
-        ]
-    };
-    let width = (size * 0.16).max(1.0);
-    let draw_impulse = |out: &mut Out, t: f64, weight: f64, color: i64, width: f64| {
-        if weight == 0.0 || !(s.x.min..=s.x.max).contains(&t) {
-            return;
-        }
-        let Some([a, b]) = signal::clip_y([t, 0.0], [t, weight], s.y.min, s.y.max) else {
-            return;
-        };
-        let ([x, start], [_, end]) = (world(a), world(b));
-        out.line(x, start, x, end, width, Some(color));
-        if b[1] == weight {
-            let arrow = (end - start).abs().min(size * 0.7);
-            let back = end + weight.signum() * arrow;
-            out.poly(
-                width,
-                color,
-                &[x - arrow * 0.42, back, x, end, x + arrow * 0.42, back],
-            );
-        }
-    };
-    let draw_path = |out: &mut Out, points: &[[f64; 2]], color: i64, width: f64| {
-        let mut path = Vec::new();
-        let mut last = None;
-        for pair in points.windows(2) {
-            let clip = signal::clip_y(pair[0], pair[1], s.y.min, s.y.max).and_then(|[a, b]| {
-                let swap = |[t, y]: [f64; 2]| [y, t];
-                signal::clip_y(swap(a), swap(b), s.x.min, s.x.max).map(|[a, b]| [swap(a), swap(b)])
-            });
-            if last.is_some() && clip.is_none_or(|[a, _]| Some(a) != last) {
-                out.poly(width, color, &path);
-                path.clear();
-            }
-            if let Some([a, b]) = clip {
-                if path.is_empty() {
-                    path.extend(world(a));
-                }
-                path.extend(world(b));
-                last = Some(b);
-            } else {
-                last = None;
-            }
-        }
-        if !path.is_empty() {
-            out.poly(width, color, &path);
-        }
-    };
-    let mut paths = Vec::new();
-    let comparison = s
-        .correlation
-        .and_then(|mode| Some((mode, mode.shifted(signals)?)));
-    for (index, signal) in signals
-        .iter()
-        .filter(|s| s.valid())
-        .take(signal::MAX_SIGNALS)
-        .enumerate()
-    {
-        let color = signal_color(s, index);
-        let shifted = comparison
-            .filter(|(mode, _)| mode.reference == index)
-            .map(|(_, y)| y);
-        let signal = shifted.unwrap_or(*signal);
-        let preserved = s
-            .traces
-            .get(index)
-            .and_then(Option::as_ref)
-            .filter(|_| s.signal_look != 0)
-            .and_then(|trace| Some((trace.width, trace.for_signal(signal)?)));
-        if let Some((trace_width, points)) = preserved {
-            let ink = out.plot_ink.take();
-            draw_path(out, &points, color, trace_width);
-            out.plot_ink = ink;
-            if s.signal_look == 2 {
-                draw_path(out, &points, color, trace_width * 0.48);
-            }
-            if s.signal_sum {
-                paths.push(signal.points(s.x.min, s.x.max));
-            }
-            continue;
-        }
-        if signal.kind == signal::Kind::Dirac {
-            draw_impulse(out, signal.delay, signal.impulse_weight(), color, width);
-        } else {
-            let points = signal.points(s.x.min, s.x.max);
-            draw_path(out, &points, color, width);
-            if s.signal_sum {
-                paths.push(points);
-            }
-        }
-    }
-    if let Some((mode, _)) = comparison {
-        if let Some((points, _)) = mode.product(signals) {
-            let ink = out.plot_ink.take();
-            draw_path(out, &points, CORRELATION_COLOR as i32 as i64, width * 0.82);
-            out.plot_ink = ink;
-        }
-    } else if s.signal_sum && signals.len() > 1 {
-        // Paint the result slightly thinner, so the individual colors remain visible where curves coincide.
-        let sum = signal::sum_paths(paths.into_iter(), s.x.min, s.x.max);
-        draw_path(out, &sum, s.color, width * 0.7);
-        for (t, weight) in signal::sum_impulses(signals) {
-            draw_impulse(out, t, weight, s.color, width * 0.7);
-        }
-    }
-}
-
 fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
     let sp = &d.spec;
     let axes_only = sp.grid == 3;
@@ -1302,20 +1008,6 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         return;
     }
     let (xa, ya) = (sp.x, sp.y);
-    let axis_ticks = |axis: Axis, step: f64| {
-        let span = axis.max - axis.min;
-        if sp.signals.is_some() && step > 0.0 && span / step <= 500.0 {
-            // Tick multiples are tied to the time origin, not to the current viewport limits.
-            let first = (axis.min / step - 1e-9).ceil() * step;
-            if first > axis.max {
-                Vec::new()
-            } else {
-                ticks(first, axis.max, step)
-            }
-        } else {
-            ticks(axis.min, axis.max, step)
-        }
-    };
     let fx = |v: f64| px + frac(v, xa.min, xa.max, sp.x_log) * pw;
     let fy = |v: f64| py + ph - frac(v, ya.min, ya.max, sp.y_log) * ph;
     let x_axis_y = if !bode && !sp.y_log && ya.min < 0.0 && ya.max > 0.0 {
@@ -1380,13 +1072,13 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 }
             }
         } else {
-            for (i, v) in axis_ticks(xa, xa.step).into_iter().enumerate() {
+            for (i, v) in ticks(xa.min, xa.max, xa.step).into_iter().enumerate() {
                 if i % gxm == 0 {
                     o.line(fx(v), py, fx(v), py + ph, 0.6, m);
                 }
             }
             if sp.grid >= 2 && x_step_px / 5.0 >= 4.0 {
-                for v in axis_ticks(xa, xa.step / 5.0) {
+                for v in ticks(xa.min, xa.max, xa.step / 5.0) {
                     o.line(fx(v), py, fx(v), py + ph, 0.3, Some(GRID_FINE));
                 }
             }
@@ -1411,13 +1103,13 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 }
             }
         } else {
-            for (i, v) in axis_ticks(ya, ya.step).into_iter().enumerate() {
+            for (i, v) in ticks(ya.min, ya.max, ya.step).into_iter().enumerate() {
                 if i % gym == 0 {
                     o.line(px, fy(v), px + pw, fy(v), 0.6, m);
                 }
             }
             if sp.grid >= 2 && y_step_px / 5.0 >= 4.0 {
-                for v in axis_ticks(ya, ya.step / 5.0) {
+                for v in ticks(ya.min, ya.max, ya.step / 5.0) {
                     o.line(px, fy(v), px + pw, fy(v), 0.3, Some(GRID_FINE));
                 }
             }
@@ -1454,24 +1146,6 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, size * 0.55, axis_w);
         o.line(y_axis_x, py + ph, y_axis_x, py - ext, axis_w, None);
         o.arrow(y_axis_x, py - ext, 0.0, -1.0, size * 0.55, axis_w);
-        if sp.signals.is_some() {
-            emit_title(
-                o,
-                "t",
-                (px + pw + ext, x_axis_y + size * 1.2),
-                size,
-                lw,
-                false,
-            );
-            emit_title(
-                o,
-                "x(t)",
-                (y_axis_x + size * 0.4, py - ext + size * 0.6),
-                size,
-                lw,
-                false,
-            );
-        }
     }
 
     if axes_only {
@@ -1493,24 +1167,19 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             }
         }
     } else {
-        for (i, v) in axis_ticks(xa, xa.step).into_iter().enumerate() {
+        for (i, v) in ticks(xa.min, xa.max, xa.step).into_iter().enumerate() {
             let xx = fx(v);
             if i % txm == 0 {
                 o.line(xx, x_axis_y - tick, xx, x_axis_y + tick, axis_w * 0.8, None);
             }
-            let zero = sp.signals.is_some() && v.abs() <= 1e-9 && !sp.y_log;
-            if i % xm != 0 && !zero {
+            if i % xm != 0 {
                 continue;
             }
-            let label = fmt(if zero { 0.0 } else { v }, xa.step);
+            let s = fmt(v, xa.step);
             g.emit(
                 o,
-                &label,
-                if zero {
-                    xx - tick - size * 0.28 - g.width(&label, size)
-                } else {
-                    xx - g.width(&label, size) / 2.0
-                },
+                &s,
+                xx - g.width(&s, size) / 2.0,
                 x_axis_y + tick + size * 1.15,
                 size,
                 lw,
@@ -1534,7 +1203,7 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         }
     } else {
         let x_has_zero = !sp.x_log && xa.min <= 0.0 && xa.max >= 0.0;
-        for (i, v) in axis_ticks(ya, ya.step).into_iter().enumerate() {
+        for (i, v) in ticks(ya.min, ya.max, ya.step).into_iter().enumerate() {
             let yy = fy(v);
             if i % tym == 0 {
                 o.line(y_axis_x - tick, yy, y_axis_x + tick, yy, axis_w * 0.8, None);
@@ -1647,155 +1316,6 @@ fn bode_grid(
 /// Pen strokes of a character as points.
 type Lines = &'static [&'static [(f64, f64)]];
 
-fn plot_digits() -> &'static [(char, f64, Lines)] {
-    &[
-        (
-            '0',
-            0.61,
-            &[&[
-                (0.32, 0.02),
-                (0.16, 0.09),
-                (0.08, 0.28),
-                (0.05, 0.57),
-                (0.10, 0.83),
-                (0.23, 0.98),
-                (0.40, 0.99),
-                (0.53, 0.84),
-                (0.57, 0.59),
-                (0.55, 0.30),
-                (0.46, 0.08),
-                (0.32, 0.02),
-            ]],
-        ),
-        ('1', 0.45, &[&[(0.06, 0.22), (0.28, 0.04), (0.28, 0.99)]]),
-        (
-            '2',
-            0.60,
-            &[&[
-                (0.06, 0.19),
-                (0.17, 0.06),
-                (0.37, 0.02),
-                (0.52, 0.13),
-                (0.54, 0.31),
-                (0.40, 0.51),
-                (0.08, 0.88),
-                (0.04, 0.98),
-                (0.55, 0.98),
-            ]],
-        ),
-        (
-            '3',
-            0.59,
-            &[&[
-                (0.07, 0.14),
-                (0.23, 0.04),
-                (0.41, 0.05),
-                (0.52, 0.17),
-                (0.49, 0.33),
-                (0.35, 0.45),
-                (0.23, 0.48),
-                (0.43, 0.50),
-                (0.55, 0.66),
-                (0.52, 0.85),
-                (0.40, 0.98),
-                (0.20, 1.0),
-                (0.06, 0.90),
-            ]],
-        ),
-        (
-            '4',
-            0.65,
-            &[
-                &[(0.40, 0.04), (0.05, 0.64), (0.60, 0.64)],
-                &[(0.44, 0.25), (0.44, 1.0)],
-            ],
-        ),
-        (
-            '5',
-            0.60,
-            &[&[
-                (0.54, 0.05),
-                (0.12, 0.05),
-                (0.09, 0.47),
-                (0.26, 0.41),
-                (0.43, 0.45),
-                (0.54, 0.58),
-                (0.55, 0.77),
-                (0.46, 0.93),
-                (0.28, 0.99),
-                (0.09, 0.91),
-            ]],
-        ),
-        (
-            '6',
-            0.60,
-            &[&[
-                (0.49, 0.05),
-                (0.29, 0.09),
-                (0.14, 0.29),
-                (0.07, 0.51),
-                (0.08, 0.78),
-                (0.19, 0.95),
-                (0.36, 0.99),
-                (0.51, 0.91),
-                (0.56, 0.73),
-                (0.51, 0.55),
-                (0.37, 0.46),
-                (0.20, 0.49),
-                (0.08, 0.61),
-            ]],
-        ),
-        (
-            '7',
-            0.57,
-            &[&[(0.03, 0.06), (0.54, 0.06), (0.33, 0.48), (0.19, 0.98)]],
-        ),
-        (
-            '8',
-            0.60,
-            &[&[
-                (0.32, 0.48),
-                (0.48, 0.31),
-                (0.52, 0.15),
-                (0.42, 0.04),
-                (0.23, 0.02),
-                (0.10, 0.12),
-                (0.10, 0.28),
-                (0.25, 0.44),
-                (0.47, 0.58),
-                (0.55, 0.76),
-                (0.49, 0.92),
-                (0.31, 0.99),
-                (0.13, 0.93),
-                (0.06, 0.78),
-                (0.12, 0.60),
-                (0.32, 0.48),
-            ]],
-        ),
-        (
-            '9',
-            0.60,
-            &[&[
-                (0.53, 0.39),
-                (0.40, 0.50),
-                (0.22, 0.51),
-                (0.08, 0.39),
-                (0.06, 0.22),
-                (0.16, 0.06),
-                (0.35, 0.02),
-                (0.49, 0.11),
-                (0.55, 0.34),
-                (0.49, 0.65),
-                (0.34, 0.87),
-                (0.16, 0.98),
-            ]],
-        ),
-        ('-', 0.49, &[&[(0.04, 0.50), (0.44, 0.49)]]),
-        (',', 0.20, &[&[(0.16, 0.90), (0.07, 1.13)]]),
-        ('.', 0.20, &[&[(0.09, 0.98), (0.12, 1.0)]]),
-    ]
-}
-
 /// Single-stroke handwriting for the titles: digit height 1, y = 0 top edge, y = 1 baseline.
 fn title_glyph(c: char) -> Option<(f64, Lines)> {
     Some(match c {
@@ -1857,17 +1377,6 @@ fn title_glyph(c: char) -> Option<(f64, Lines)> {
                 (0.51, 0.97),
                 (0.73, 0.98),
             ]],
-        ),
-        't' => (
-            0.40,
-            &[
-                &[(0.24, 0.10), (0.15, 0.85), (0.19, 1.0), (0.36, 0.91)],
-                &[(0.04, 0.42), (0.4, 0.42)],
-            ],
-        ),
-        'x' => (
-            0.44,
-            &[&[(0.05, 0.39), (0.39, 1.0)], &[(0.36, 0.39), (0.03, 1.0)]],
         ),
         'i' => (
             0.14,

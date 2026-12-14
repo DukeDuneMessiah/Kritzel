@@ -1,8 +1,6 @@
 //! Function diagrams (Android `DiagramUi.kt`): record handwritten digits, create and edit diagrams,
 //! bar with axes, tidy up, delete. All rules live in the core (`diagram`, `diagram_edit`).
 use super::*;
-#[path = "editor_signal.rs"]
-mod signal_ui;
 use crate::pen::Phase;
 use eframe::egui::{Align2, Area, CornerRadius, Frame, Margin, Order, Pos2, Sense, Stroke, vec2};
 use kritzel_core::curve_warp::{self, Warp};
@@ -19,7 +17,6 @@ pub(super) struct DiagramState {
     pub bar_open: bool,
     pub(super) dialog: Option<Dialog>,
     pub(super) setup: Option<GlyphSetup>,
-    pub(super) signal: Option<signal_ui::SignalEditor>,
     /// After recording the digits, open the creation window right away.
     then_new: bool,
     /// The requested top-left corner and page for a diagram opened from the canvas menu.
@@ -168,38 +165,21 @@ impl Editor {
     }
 
     pub(super) fn create_diagram(&mut self, spec: &Spec) {
-        self.create_diagram_replacing(spec, None);
-    }
-
-    fn create_diagram_replacing(
-        &mut self,
-        spec: &Spec,
-        replace: Option<(&str, kritzel_core::geom::Bounds)>,
-    ) {
         let insert_at = self.diagram.insert_at.take();
         let page = self.page_ref();
         let (pw, ph) = (page.w, page.h);
-        let (w, h) = replace.map_or_else(
+        let w = 400.0;
+        let h = diagram::equal_scale_height(spec, w).unwrap_or(300.0);
+        let (x, y) = insert_at.filter(|(id, _)| *id == page.id).map_or_else(
             || {
-                let w = 400.0;
-                (w, diagram::equal_scale_height(spec, w).unwrap_or(300.0))
-            },
-            |(_, b)| (b.r - b.l, b.b - b.t),
-        );
-        let (x, y) = replace
-            .map(|(_, b)| (b.l, b.t))
-            .or_else(|| {
-                insert_at
-                    .filter(|(id, _)| *id == page.id)
-                    .map(|(_, point)| point)
-            })
-            .unwrap_or_else(|| {
                 let (x, y) = self.canvas_rect.map_or((pw / 2.0, ph / 3.0), |rect| {
                     let (x, y) = self.view(rect).to_page(rect.center());
                     (x as f64, y as f64)
                 });
                 (x - w / 2.0, y - h / 2.0)
-            });
+            },
+            |(_, position)| position,
+        );
         let mut s = serde_json::Map::new();
         spec.write_into(&mut s);
         let id = self.fresh_id();
@@ -208,17 +188,10 @@ impl Editor {
         let others: Vec<kritzel_core::geom::Bounds> = self
             .elements()
             .iter()
-            .filter(|e| {
-                (spec.signals.is_some() || !matches!(e, Element::Diagram(_)))
-                    && replace.is_none_or(|(id, _)| e.id() != Some(id))
-            })
+            .filter(|e| !matches!(e, Element::Diagram(_)))
             .filter_map(kritzel_core::geom::element_bounds)
             .collect();
-        let (x, y) = if replace.is_some() {
-            (x, y)
-        } else {
-            diagram::free_spot((x.max(0.0), y.max(0.0)), (w, h), (pw, ph), &others)
-        };
+        let (x, y) = diagram::free_spot((x.max(0.0), y.max(0.0)), (w, h), (pw, ph), &others);
         let d = Diagram {
             id: id.clone(),
             x,
@@ -229,21 +202,7 @@ impl Editor {
             s,
             extra: Default::default(),
         };
-        let replace_index = replace.and_then(|(id, _)| {
-            self.elements()
-                .iter()
-                .position(|element| element.id() == Some(id))
-        });
-        if let Some(index) = replace_index {
-            self.snapshot();
-            let element = Element::Diagram(d);
-            if let Some(edge) = &mut self.endless_edge {
-                edge.include_element(&element);
-            }
-            self.elements_mut()[index] = element;
-        } else {
-            self.append_element(Element::Diagram(d));
-        }
+        self.append_element(Element::Diagram(d));
         self.sel = vec![id];
         self.dirty = true;
         self.invalidate_shapes();
@@ -263,11 +222,13 @@ impl Editor {
             format!("{base}-{counter}")
         });
         self.snapshot();
+        let mut s = serde_json::Map::new();
+        spec.write_into(&mut s);
         for e in self.elements_mut() {
             if let Element::Diagram(d) = e
                 && d.id == id
             {
-                spec.write_into(&mut d.s);
+                d.s = s.clone();
             }
         }
         let removed: HashSet<String> = edit.removed.into_iter().collect();
@@ -596,7 +557,6 @@ impl Editor {
         }
         self.glyph_setup_ui(ui, th);
         self.diagram_dialog_ui(ui, th);
-        self.signal_inline_ui(ui, th);
         self.diagram_bar_ui(ui, th);
     }
 
@@ -796,7 +756,6 @@ impl Editor {
                     );
                 }
             }
-            let signals = spec.signals.is_some();
             let axes: &mut [(&str, bool)] = &mut [("x", true), ("y", true), ("z", spec.kind == 1)];
             for (name, show) in axes.iter_mut() {
                 if !*show {
@@ -825,7 +784,7 @@ impl Editor {
                             .range(0.0001..=1.0e9)
                             .prefix(crate::i18n::t("Schritt ")),
                     );
-                    if !signals && let Some(log) = log {
+                    if let Some(log) = log {
                         ui.checkbox(log, crate::i18n::t("log"));
                     }
                 });
@@ -833,9 +792,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::t("Gitter"));
                 for (v, label) in [(0, "Kein"), (1, "Grob"), (2, "Fein"), (3, "Nur Achsen")] {
-                    if !signals || v != 3 {
-                        ui.selectable_value(&mut spec.grid, v, crate::i18n::tx(label));
-                    }
+                    ui.selectable_value(&mut spec.grid, v, crate::i18n::tx(label));
                 }
             });
             ui.horizontal(|ui| {
@@ -880,10 +837,6 @@ impl Editor {
             close = true;
         }
         if accept {
-            if dialog.spec.signals.is_some() && !dialog.spec.accepts_signals() {
-                self.pending_toast = Some("Die Achsengrenzen müssen aufsteigend sein.".into());
-                return;
-            }
             let Some(d) = self.diagram.dialog.take() else {
                 return;
             };
@@ -1012,7 +965,6 @@ impl Editor {
         match name {
             "Diagramm" => self.diagram.bar_open = true,
             "Zuklappen" => self.diagram.bar_open = false,
-            "Achsen" if dg.s.contains_key("signals") => self.edit_signal_axes(dg),
             "Achsen" => {
                 self.diagram.dialog = Some(Dialog {
                     id: Some(dg.id.clone()),

@@ -117,7 +117,7 @@ fn number(value: f64, decimals: usize) -> String {
 }
 
 /// Reads a typed number with a decimal point or comma.
-pub(super) fn parse_number(text: &str) -> Option<f64> {
+fn parse_number(text: &str) -> Option<f64> {
     text.trim()
         .replace(',', ".")
         .parse::<f64>()
@@ -127,7 +127,8 @@ pub(super) fn parse_number(text: &str) -> Option<f64> {
 
 /// Identity of a curve's points for the wave cache: recognizing a wave is a few hundred small fits, so it is done
 /// once per selected curve and kept until the curve changes.
-fn curve_key(p: &[f64]) -> (usize, [u64; 4]) {
+fn curve_key(shape: &kritzel_core::model::Shape) -> (usize, [u64; 4]) {
+    let p = &shape.p;
     let at = |i: usize| p.get(i).copied().unwrap_or(0.0).to_bits();
     let n = p.len();
     (
@@ -252,7 +253,7 @@ impl Editor {
         let shape = self
             .shape_by_id(id)
             .filter(|s| s.k == "CURVE" && s.p.len() >= 32)?;
-        let key = curve_key(&shape.p);
+        let key = curve_key(shape);
         if let Some((cached, cached_key, wave)) = &self.wave_cache
             && cached == id
             && *cached_key == key
@@ -263,24 +264,6 @@ impl Editor {
         let id = id.clone();
         self.wave_cache = Some((id.clone(), key, wave));
         wave.map(|w| (id, w))
-    }
-
-    /// Raw handwritten waves can go straight to a plot. Fitting is cached for the selection.
-    fn selected_ink_wave(&mut self, id: &str) -> Option<Wave> {
-        let stroke = self.elements().iter().find_map(|e| match e {
-            Element::Stroke(s) if s.id == id && s.pen != "HIGHLIGHTER" && !e.locked() => Some(s),
-            _ => None,
-        })?;
-        let key = curve_key(&stroke.p);
-        if let Some((cached, cached_key, wave)) = &self.wave_cache
-            && cached == id
-            && *cached_key == key
-        {
-            return *wave;
-        }
-        let wave = kritzel_core::signal::Signal::wave_from_ink(stroke.p.as_chunks::<3>().0);
-        self.wave_cache = Some((id.to_owned(), key, wave));
-        wave
     }
 
     fn open_wave_dialog(&mut self) {
@@ -400,19 +383,12 @@ impl Editor {
         let angle = self
             .shape_by_id(&id)
             .is_some_and(|s| s.k == angle_shape::KIND);
-        let wave = if angle {
-            None
-        } else {
-            self.selected_wave()
-                .map(|(_, wave)| wave)
-                .or_else(|| self.selected_ink_wave(&id))
-        };
         let (label, tip) = if angle {
             ("Winkel …", "Gradzahl, Markierung und Anzeige des Winkels")
-        } else if wave.is_some() {
+        } else if self.selected_wave().is_some() {
             (
-                "In ein Koordinatensystem",
-                "Handgezeichnete Welle als Signal übernehmen",
+                "Welle …",
+                "Welle verlängern, Amplitude, Periode und Phase eingeben",
             )
         } else {
             return;
@@ -429,23 +405,9 @@ impl Editor {
         if resp.clicked() {
             if angle {
                 self.open_angle_dialog(&id);
-            } else if let Some(wave) = wave {
-                self.wave_into_signal_diagram(&id, wave);
+            } else {
+                self.open_wave_dialog();
             }
-        }
-        if wave.is_some()
-            && self.shape_by_id(&id).is_some()
-            && sel_bar::text_button(
-                ui,
-                0.0,
-                egui::RichText::new(crate::i18n::t("Welle …")),
-                self.geometry_dialog.is_some(),
-                lk,
-                "Welle verlängern, Amplitude, Periode und Phase eingeben",
-            )
-            .clicked()
-        {
-            self.open_wave_dialog();
         }
     }
 
@@ -603,7 +565,6 @@ impl Editor {
         let wave = dialog.wave;
         let mut done = false;
         let mut extend = None;
-        let mut into_diagram = None;
         let mut apply = None;
         let anchor = self.wave_anchor(&dialog.id);
         let (_, outside) = floating_panel(
@@ -693,25 +654,6 @@ impl Editor {
                 let values = dialog
                     .values()
                     .and_then(|(a, p, phase, n)| wave.with_values(a, p, phase, n));
-                if let Some(values) = values
-                    && crate::widgets::button(
-                        ui,
-                        th,
-                        &mut self.text_icons,
-                        crate::widgets::Kind::Secondary,
-                        Some("mi_ShowChart"),
-                        "In ein Koordinatensystem",
-                        true,
-                    )
-                    .clicked()
-                {
-                    let original = WaveDialog::new(dialog.id.clone(), &wave);
-                    let unchanged = dialog.amplitude == original.amplitude
-                        && dialog.period == original.period
-                        && dialog.phase == original.phase
-                        && dialog.periods == original.periods;
-                    into_diagram = Some(if unchanged { wave } else { values });
-                }
                 if values.is_none() {
                     ui.label(
                         egui::RichText::new(crate::i18n::t(
@@ -734,10 +676,6 @@ impl Editor {
                 }
             },
         );
-        if let Some(wave) = into_diagram {
-            self.wave_into_signal_diagram(&dialog.id, wave);
-            return;
-        }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             done = true;
         } else if outside {
