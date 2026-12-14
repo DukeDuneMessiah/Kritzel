@@ -7,7 +7,8 @@
 //! - Current page = page under the pointer, otherwise the one in the middle of the window; the boundary lies in the
 //!   middle of the gap between two pages.
 //! - The whole notebook stays in the window: margin [`MARGIN`]; if it fits, it is centered.
-//! - Momentum when swiping with a finger ([`FlingTracker`], [`Fling`]); mouse wheel notches glide ([`WheelGlide`]).
+//! - Momentum when swiping with a finger ([`FlingTracker`], [`Fling`]) or a touchpad ([`TouchpadScroll`]); mouse wheel
+//!   notches glide ([`WheelGlide`]).
 //!
 //! Coordinates: notebook points (like page points, origin at the top left of the notebook surface); the UI converts
 //! to screen points with origin and zoom.
@@ -194,6 +195,54 @@ impl FlingTracker {
     }
 }
 
+/// Without a step for this long, the fingers on the touchpad count as lifted (Windows sends a step about every
+/// 8–16 ms while they move).
+pub const TOUCHPAD_LIFT_MS: f64 = 50.0;
+
+/// Touchpad scrolling where the system adds no momentum of its own (user report 2026-12-14: on Windows the classic
+/// wheel message arrives only while the fingers move, so the page stopped dead on lifting them). The steps move the
+/// view at once; once none came for [`TOUCHPAD_LIFT_MS`], the speed of the last 100 ms carries on as a [`Fling`],
+/// like a finger swipe on the screen. Positions are the summed steps in screen points.
+#[derive(Clone, Debug, Default)]
+pub struct TouchpadScroll {
+    tracker: FlingTracker,
+    pos: (f64, f64),
+    last_ms: Option<f64>,
+}
+
+impl TouchpadScroll {
+    /// A step of `(dx, dy)` screen points at `t_ms`.
+    pub fn step(&mut self, t_ms: f64, dx: f64, dy: f64) {
+        self.pos.0 += dx;
+        self.pos.1 += dy;
+        self.tracker.push(t_ms, self.pos.0, self.pos.1);
+        self.last_ms = Some(t_ms);
+    }
+
+    /// Time in ms until [`Self::lift`] can tell whether the fingers were lifted; `None` without running steps.
+    pub fn waiting_ms(&self, t_ms: f64) -> Option<f64> {
+        self.last_ms
+            .map(|last| (last + TOUCHPAD_LIFT_MS - t_ms).max(0.0))
+    }
+
+    /// Once no step came for [`TOUCHPAD_LIFT_MS`]: the momentum to carry on with, if the steps were fast enough.
+    /// Ends the running steps either way.
+    pub fn lift(&mut self, t_ms: f64) -> Option<Fling> {
+        let last = self.last_ms?;
+        if t_ms - last < TOUCHPAD_LIFT_MS {
+            return None;
+        }
+        let fling = self.tracker.release(last);
+        self.cancel();
+        fling
+    }
+
+    /// Something else took over the view: no momentum from these steps.
+    pub fn cancel(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Running momentum (screen points per second).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fling {
@@ -363,6 +412,33 @@ mod tests {
         let a: f64 = (0..24).map(|_| fast.step(1.0 / 240.0).1).sum();
         let b: f64 = (0..6).map(|_| slow.step(1.0 / 60.0).1).sum();
         assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+    }
+
+    #[test]
+    fn a_fast_touchpad_swipe_carries_on_after_the_fingers_lift() {
+        let mut pad = TouchpadScroll::default();
+        // 12 steps of 20 points every 8 ms: 2500 points per second.
+        for k in 0..12 {
+            pad.step(k as f64 * 8.0, 0.0, -20.0);
+        }
+        let last = 11.0 * 8.0;
+        assert_eq!(pad.waiting_ms(last + 10.0), Some(TOUCHPAD_LIFT_MS - 10.0));
+        assert!(pad.lift(last + 20.0).is_none(), "fingers may still move");
+        let fling = pad.lift(last + TOUCHPAD_LIFT_MS).expect("momentum");
+        assert!((fling.vy + 2500.0).abs() < 1.0, "{fling:?}");
+        assert_eq!(fling.vx, 0.0);
+        assert_eq!(pad.waiting_ms(last + 100.0), None, "over");
+    }
+
+    #[test]
+    fn a_slow_touchpad_movement_stops_where_the_fingers_stop() {
+        let mut pad = TouchpadScroll::default();
+        // 1 point every 16 ms: about 60 points per second, below the momentum threshold.
+        for k in 0..20 {
+            pad.step(k as f64 * 16.0, 0.0, 1.0);
+        }
+        assert!(pad.lift(19.0 * 16.0 + TOUCHPAD_LIFT_MS).is_none());
+        assert_eq!(pad.waiting_ms(1000.0), None);
     }
 
     #[test]

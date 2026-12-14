@@ -482,7 +482,7 @@ impl Editor {
         if let Some((zoom, [x, y])) = fit {
             self.fit_pending = false;
             self.fling = None;
-            self.wheel_glide = None;
+            self.stop_wheel_motion();
             self.zoom = zoom as f32;
             self.offset = vec2(x as f32, y as f32);
             self.invalidate_shapes();
@@ -535,7 +535,8 @@ impl Editor {
         // which jumps and then stands still until the next notch; touchpad steps still move the view at once.
         // egui's smoothed delta is left out entirely there, also in the frames after a notch where it is still smoothing.
         let mut notches = Vec2::ZERO;
-        if self.wheel_glides() {
+        let glides = self.wheel_glides();
+        if glides {
             let wheel = ui.input(|i| {
                 i.events
                     .iter()
@@ -591,6 +592,11 @@ impl Editor {
         } else if scroll != Vec2::ZERO || notches != Vec2::ZERO {
             if scroll != Vec2::ZERO {
                 self.pan_view(scroll);
+                // Touchpad steps (only these move at once in the continuous view): momentum after the lift.
+                if glides && self.scroll_mode() {
+                    let now_ms = ui.input(|i| i.time) * 1000.0;
+                    self.touchpad.step(now_ms, scroll.x as f64, scroll.y as f64);
+                }
             }
             if notches != Vec2::ZERO {
                 self.wheel_glide
@@ -611,8 +617,27 @@ impl Editor {
         self.scroll_mode() || self.page_ref().endless == Some(true)
     }
 
-    /// Moves the view along the running wheel glide, once per frame. Constant work; repaints only while it moves.
+    /// Stops wheel glide and touchpad momentum: something else (pen, finger, zoom, a jump) takes over the view.
+    pub(super) fn stop_wheel_motion(&mut self) {
+        self.wheel_glide = None;
+        self.touchpad.cancel();
+    }
+
+    /// Once per frame: moves the view along the running wheel glide and, once the fingers left the touchpad, starts
+    /// its momentum. Constant work; repaints only while something moves or a lift is still to be seen.
     pub(super) fn wheel_glide_step(&mut self, ctx: &egui::Context, rect: Rect) {
+        let now_ms = ctx.input(|i| i.time) * 1000.0;
+        if let Some(wait) = self.touchpad.waiting_ms(now_ms) {
+            if self.live.is_some() || !self.scroll_mode() {
+                self.touchpad.cancel();
+            } else if wait > 0.0 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait / 1000.0));
+            } else if let Some(fling) = self.touchpad.lift(now_ms) {
+                // Carried on by `fling_step` like a finger swipe.
+                self.fling = Some(fling);
+                ctx.request_repaint();
+            }
+        }
         let Some(mut glide) = self.wheel_glide else {
             return;
         };

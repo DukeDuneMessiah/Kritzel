@@ -742,6 +742,64 @@ mod tests {
         assert!(ed.wheel_glide.is_some(), "a wheel notch glides");
     }
 
+    /// User report 2026-12-14 (third recording): on Windows the touchpad page stopped dead when the fingers lifted,
+    /// because the classic wheel message brings no momentum. A fast swipe now carries on like a finger swipe.
+    #[test]
+    fn a_fast_touchpad_swipe_carries_on_after_the_fingers_lift() {
+        let (mut ed, ctx) = scrolling(6);
+        let at = ed.canvas_rect.unwrap().center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        let step = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -0.5),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Position in the notebook (the offset is relative to the current page, which changes on the way).
+        let y = |ed: &Editor| ed.doc_origin(&ed.doc_layout()).y;
+        let start = y(&ed);
+        // 12 steps of 20 points every 8 ms (2500 points per second), then the fingers lift.
+        let mut t = 1008;
+        for _ in 0..12 {
+            frame_at(&mut ed, &ctx, Some(t), vec![step.clone()], vec![]);
+            t += 8;
+        }
+        let swiped = start - y(&ed);
+        assert!(
+            (swiped - 240.0).abs() < 0.01,
+            "steps move at once: {swiped}"
+        );
+        // Within 50 ms after the last step the fingers may still move: no momentum yet.
+        let last = t - 8;
+        while t < last + 40 {
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+            assert!(ed.fling.is_none(), "{} ms after the last step", t - last);
+            t += 8;
+        }
+        // After the lift the page carries on and then comes to rest.
+        let mut out = None;
+        for _ in 0..250 {
+            t += 8;
+            out = Some(frame_at(&mut ed, &ctx, Some(t), vec![], vec![]));
+        }
+        let carried = start - y(&ed) - swiped;
+        assert!(carried > 300.0, "momentum after the lift: {carried} points");
+        assert!(ed.fling.is_none(), "comes to rest");
+        let resting = out
+            .unwrap()
+            .viewport_output
+            .values()
+            .all(|v| !v.repaint_delay.is_zero());
+        assert!(resting, "no frames at rest");
+    }
+
     #[test]
     fn umschalten_behaelt_die_seite() {
         let (mut ed, ctx) = scrolling(3);

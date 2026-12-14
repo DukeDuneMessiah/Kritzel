@@ -810,7 +810,7 @@ impl Editor {
         self.hand_tap = None;
         self.pan_from = None;
         self.fling = None;
-        self.wheel_glide = None;
+        self.stop_wheel_motion();
         self.fling_tracker.clear();
         self.pinch_target = Some(target);
         Some(target)

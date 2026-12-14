@@ -273,7 +273,7 @@ impl Editor {
             if endless {
                 self.offset.y = 24.0 - y as f32 * self.zoom;
                 self.fling = None;
-                self.wheel_glide = None;
+                self.stop_wheel_motion();
             } else if self.scroll_mode() {
                 self.offset.y -= (y as f32 * self.zoom - 24.0).max(0.0);
                 if let Some(rect) = self.canvas_rect {

@@ -48,7 +48,7 @@ impl Editor {
         self.offset = a - (a - self.offset) * (nz / self.zoom);
         self.zoom = nz;
         self.fling = None;
-        self.wheel_glide = None;
+        self.stop_wheel_motion();
     }
 
     /// Next preset step up or down from the current zoom.
