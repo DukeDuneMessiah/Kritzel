@@ -268,7 +268,22 @@ impl View {
                 if response.clicked()
                     && let Some(at) = response.interact_pointer_pos()
                 {
-                    w.out.clicked = Some((Unit::Block(i), at));
+                    if ui.input(|i| i.modifiers.shift) {
+                        w.out.shift_click = Some(i);
+                    } else {
+                        w.out.clicked = Some((Unit::Block(i), at));
+                    }
+                }
+            }
+            if let Some(w) = writing.as_deref_mut() {
+                let rect = Rect::from_min_max(pos2(left, start), pos2(left + width, end));
+                w.out.rects.push((i, rect));
+                if w.selects(i) {
+                    ui.painter().rect_filled(
+                        rect.expand2(vec2(6.0, 2.0)),
+                        CornerRadius::same(6),
+                        th.acc.gamma_multiply(0.16),
+                    );
                 }
             }
             let within_list = block.lists > 0 && next.is_some_and(|n| n.lists > 0);
@@ -757,10 +772,19 @@ fn table(
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                 }
-                if response.clicked()
-                    && let Some(at) = response.interact_pointer_pos()
+                let at = response.interact_pointer_pos();
+                if (response.secondary_clicked() || response.long_touched())
+                    && let Some(at) = at
                 {
-                    w.out.clicked = Some((unit, at));
+                    w.out.menu = Some((unit, at));
+                } else if response.clicked()
+                    && let Some(at) = at
+                {
+                    if let (true, Unit::Cell(i, ..)) = (ui.input(|i| i.modifiers.shift), unit) {
+                        w.out.shift_click = Some(i);
+                    } else {
+                        w.out.clicked = Some((unit, at));
+                    }
                 }
             }
         }

@@ -49,6 +49,12 @@ pub(crate) struct Out {
     pub(crate) clicked: Option<(Unit, Pos2)>,
     /// The laid out field and its place, for the slash menu.
     pub(crate) galley: Option<(Arc<egui::Galley>, Pos2)>,
+    /// Every block drawn, with its place: a drag from one to another selects the blocks between.
+    pub(crate) rects: Vec<(usize, Rect)>,
+    /// A click with Shift on block `i`: the blocks from the one written in up to it are selected.
+    pub(crate) shift_click: Option<usize>,
+    /// Right click or long press on a table cell: its menu, at this place.
+    pub(crate) menu: Option<(Unit, Pos2)>,
 }
 
 pub(crate) struct Writing {
@@ -76,6 +82,11 @@ pub(crate) struct Writing {
     plain: bool,
     /// The block is an empty line kept on purpose ([`BLANK`]).
     blank: bool,
+    /// Blocks selected together (first chosen, last chosen), when a selection reaches over the edge of a block: copy,
+    /// cut, delete and typing work on their Markdown.
+    pub(crate) selected: Option<(usize, usize)>,
+    /// The open menu of a table cell.
+    menu: Option<(Unit, Pos2)>,
 }
 
 impl Writing {
@@ -97,7 +108,15 @@ impl Writing {
             bottom: false,
             plain: false,
             blank: false,
+            selected: None,
+            menu: None,
         }
+    }
+
+    /// Is block `i` among the blocks selected together?
+    pub(crate) fn selects(&self, i: usize) -> bool {
+        self.selected
+            .is_some_and(|(a, b)| a.min(b) <= i && i <= a.max(b))
     }
 
     /// The field shows typed text as it is, not yet the format its marker will give (see `plain`).
@@ -178,6 +197,12 @@ impl Writing {
             ctx.request_repaint();
         }
         self.out.changed |= out.response.changed();
+        if (out.response.secondary_clicked() || out.response.long_touched())
+            && let (Some(unit @ Unit::Cell(..)), Some(at)) =
+                (self.unit, out.response.interact_pointer_pos())
+        {
+            self.out.menu = Some((unit, at));
+        }
         let selection = TextEditState::load(&ctx, id)
             .and_then(|s| s.cursor.char_range())
             .map(|r| {
@@ -579,6 +604,9 @@ impl Note {
             self.undo(ctx, false);
             return true;
         }
+        if self.writing.selected.is_some() {
+            return self.selected_keys(ctx);
+        }
         let Some(unit) = self.writing.unit else {
             return false;
         };
@@ -595,6 +623,70 @@ impl Note {
         let cell = matches!(unit, Unit::Cell(..));
         let at = self.selection(ctx).end;
         let plain = |key| ctx.input(|i| i.key_pressed(key) && i.modifiers.is_none());
+        // Selecting over the edge of the block selects whole blocks.
+        if let Some(here) = self.current_block() {
+            let count = self.reading.blocks().len();
+            // From the key event, which carries the Shift.
+            let shifted = |key| {
+                ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. }
+                            if *k == key && modifiers.shift_only())
+                    })
+                })
+            };
+            let all = len == 0 || field == (0..len);
+            let over = if shifted(Key::ArrowDown) && self.writing.bottom && field.end == len {
+                take(Modifiers::SHIFT, Key::ArrowDown);
+                Some((here, (here + 1).min(count - 1)))
+            } else if shifted(Key::ArrowUp) && self.writing.top && field.start == 0 {
+                take(Modifiers::SHIFT, Key::ArrowUp);
+                Some((here, here.saturating_sub(1)))
+            } else if all && take(CMD, Key::A) {
+                Some((0, count - 1))
+            } else {
+                None
+            };
+            if let Some(selected) = over.filter(|_| count > 0) {
+                self.writing.selected = Some(selected);
+                return true;
+            }
+        }
+        if plain(Key::Delete)
+            && empty
+            && field.end == len
+            && !cell
+            && self.writing.slot != Slot::Code
+        {
+            take(Modifiers::NONE, Key::Delete);
+            if self.writing.blank {
+                let edit = rules::remove_lines(&self.text, self.writing.range.clone(), true);
+                self.apply(ctx, edit);
+                self.writing.unit = None;
+                self.writing.blank = false;
+            } else if !gap && let Some(edit) = rules::join_next(&self.text, at) {
+                self.apply(ctx, edit);
+            }
+            return true;
+        }
+        if plain(Key::Enter)
+            && self.writing.slot == Slot::Code
+            && empty
+            && field.end == len
+            && (self.writing.field.ends_with('\n') || self.writing.field.is_empty())
+            && let Some(i) = self.current_block()
+        {
+            // Enter on the empty last line of a code block: the line goes, writing goes on below the block.
+            take(Modifiers::NONE, Key::Enter);
+            if let Some(code) = self.writing.field.strip_suffix('\n') {
+                let text = rules::put(&self.text, self.writing.range.clone(), code, Slot::Code);
+                let selection = self.selection(ctx);
+                self.apply(ctx, rules::Edit { text, selection });
+                self.refresh_reading();
+            }
+            self.leave_block(i);
+            return true;
+        }
         if plain(Key::Enter) && self.writing.slot != Slot::Code {
             take(Modifiers::NONE, Key::Enter);
             if let Unit::Gap(_, at) = unit {
@@ -661,8 +753,24 @@ impl Note {
                 }
                 return true;
             }
-            if cell {
-                return false;
+            if let Unit::Cell(i, r, c) = unit {
+                // In an empty row, the row goes.
+                let empty_row = self
+                    .reading
+                    .blocks()
+                    .get(i)
+                    .and_then(|b| b.cells.get(r))
+                    .is_some_and(|row| {
+                        row.iter()
+                            .all(|range| self.text[range.clone()].trim().is_empty())
+                    });
+                if r == 0 || !empty_row {
+                    return false;
+                }
+                take(Modifiers::NONE, Key::Backspace);
+                self.edit_table(ctx, i, r, c, rules::TableEdit::DeleteRow);
+                self.go(ctx, Unit::Cell(i, r - 1, c), true, None);
+                return true;
             }
             take(Modifiers::NONE, Key::Backspace);
             if self.writing.blank {
@@ -709,6 +817,15 @@ impl Note {
             .or_else(|| edge(Key::ArrowDown, false, self.writing.bottom))
             .or_else(|| edge(Key::ArrowLeft, true, field.start == 0))
             .or_else(|| edge(Key::ArrowRight, false, field.end == len));
+        let last = !gap && self.neighbor(false).is_none();
+        if step.is_none() && last && plain(Key::ArrowDown) && empty && self.writing.bottom {
+            // Below the last block: an empty line to write on.
+            take(Modifiers::NONE, Key::ArrowDown);
+            if let Some(i) = self.current_block() {
+                self.leave_block(i);
+            }
+            return true;
+        }
         if let Some((next, back)) = step {
             for key in [
                 Key::ArrowUp,
@@ -743,6 +860,17 @@ impl Note {
         else {
             return;
         };
+        if r > 0
+            && row
+                .iter()
+                .all(|range| self.text[range.clone()].trim().is_empty())
+        {
+            // Enter in an empty last row: the row goes and writing goes on below the table.
+            self.edit_table(ctx, i, r, c, rules::TableEdit::DeleteRow);
+            self.refresh_reading();
+            self.leave_block(i);
+            return;
+        }
         let Some(last) = row.last() else { return };
         let (text, at) = rules::add_table_row(&self.text, last.end, columns);
         let cursor = chars_of(&text[..at]);
@@ -843,6 +971,13 @@ impl Note {
                 (click, below.clicked())
             });
         let (click, below) = out.inner;
+        if let Some(menu) = self.writing.out.menu.take() {
+            self.writing.menu = Some(menu);
+        }
+        self.select_blocks(&ctx);
+        if self.writing.selected.is_some() {
+            self.writing.out.clicked = None;
+        }
         if let Some((unit, at)) = self.writing.out.clicked.take() {
             self.go(&ctx, unit, true, Some(at));
         } else if below {
@@ -861,7 +996,267 @@ impl Note {
                 .translate(at.to_vec2());
             self.slash_ui(&ctx, th, icons, anchor);
         }
+        self.table_menu(&ctx, th, icons);
         self.clicked(&ctx, click)
+    }
+
+    /// Block of the part written in (for a table its block, for an empty line the block above).
+    fn current_block(&self) -> Option<usize> {
+        match self.writing.unit? {
+            Unit::Block(i) | Unit::Cell(i, ..) => Some(i),
+            Unit::Gap(after, _) => after,
+        }
+    }
+
+    /// Selecting whole blocks with the pointer: a drag from one block to another, or a click with Shift. A new press
+    /// without Shift ends it.
+    fn select_blocks(&mut self, ctx: &egui::Context) {
+        let (shift, pressed, down, origin, at) = ctx.input(|i| {
+            (
+                i.modifiers.shift,
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.press_origin(),
+                i.pointer.latest_pos(),
+            )
+        });
+        if let Some(to) = self.writing.out.shift_click.take() {
+            if let Some(from) = self
+                .writing
+                .selected
+                .map(|(a, _)| a)
+                .or(self.current_block())
+            {
+                self.writing.selected = Some((from, to));
+                self.writing.focus = true;
+            }
+            return;
+        }
+        if pressed && !shift {
+            self.writing.selected = None;
+        }
+        // The block at a height: the last one that starts above it.
+        let block_at = |p: Pos2| {
+            let rects = &self.writing.out.rects;
+            rects
+                .iter()
+                .filter(|(_, r)| r.top() <= p.y)
+                .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+                .map(|(i, _)| *i)
+        };
+        if down
+            && let (Some(origin), Some(at)) = (origin, at)
+            && let (Some(from), Some(to)) = (block_at(origin), block_at(at))
+            && from != to
+        {
+            self.writing.selected = Some((from, to));
+            self.writing.focus = true;
+        }
+    }
+
+    /// Where block `i` ends in the source (bytes): where the next one in the file begins, without the blank lines
+    /// between.
+    fn block_end(&self, i: usize) -> usize {
+        let blocks = self.reading.blocks();
+        let Some(block) = blocks.get(i) else {
+            return self.text.len();
+        };
+        let next = blocks
+            .iter()
+            .map(|b| b.at)
+            .filter(|&at| at > block.at)
+            .min();
+        let to = next.map_or(self.text.len(), |at| {
+            self.text[..at].rfind('\n').map_or(0, |i| i + 1)
+        });
+        self.text[..to]
+            .trim_end_matches(['\n', ' ', '\t', '\r'])
+            .len()
+            .max(block.at)
+    }
+
+    /// An empty line to write on right after block `i` (leaving a code block, a table or the last block).
+    fn leave_block(&mut self, i: usize) {
+        let end = rules::whole_lines(&self.text, self.block_end(i)..self.block_end(i)).end;
+        let at = chars_of(&self.text[..end]);
+        self.open_gap(Some(i), at);
+    }
+
+    /// The source of the blocks selected together, as whole lines (bytes).
+    fn selected_lines(&self) -> Option<Range<usize>> {
+        let (a, b) = self.writing.selected?;
+        let blocks = self.reading.blocks();
+        let (lo, hi) = (a.min(b), a.max(b).min(blocks.len().checked_sub(1)?));
+        let start = blocks[lo..=hi].iter().map(|b| b.at).min()?;
+        let end = (lo..=hi).map(|i| self.block_end(i)).max()?;
+        Some(rules::whole_lines(&self.text, start..end.max(start)))
+    }
+
+    /// Keys while blocks are selected together: copy, cut, delete, typing replaces them, Shift and the arrows change
+    /// the selection, anything else ends it.
+    fn selected_keys(&mut self, ctx: &egui::Context) -> bool {
+        let Some(lines) = self.selected_lines() else {
+            self.writing.selected = None;
+            return false;
+        };
+        let (mut copy, mut cut, mut typed) = (false, false, String::new());
+        // The field must not see these: the selection is not its own.
+        ctx.input_mut(|i| {
+            i.events.retain(|event| match event {
+                egui::Event::Copy => {
+                    copy = true;
+                    false
+                }
+                egui::Event::Cut => {
+                    cut = true;
+                    false
+                }
+                egui::Event::Paste(text) | egui::Event::Text(text) => {
+                    typed.push_str(text);
+                    false
+                }
+                _ => true,
+            })
+        });
+        if copy || cut {
+            ctx.copy_text(self.text[lines.clone()].to_owned());
+        }
+        let take = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        let count = self.reading.blocks().len();
+        let Some((anchor, head)) = self.writing.selected else {
+            return false;
+        };
+        let removed = cut
+            || !typed.is_empty()
+            || take(Modifiers::NONE, Key::Backspace)
+            || take(Modifiers::NONE, Key::Delete);
+        if removed {
+            let mut edit = rules::remove_lines(&self.text, lines, true);
+            if !typed.is_empty() {
+                edit = rules::insert_paragraph(&edit.text, edit.selection.start, &typed);
+            }
+            self.apply(ctx, edit);
+            self.writing.selected = None;
+            self.writing.unit = None;
+            self.writing.focus = true;
+        } else if take(Modifiers::SHIFT, Key::ArrowDown) {
+            self.writing.selected = Some((anchor, (head + 1).min(count.saturating_sub(1))));
+        } else if take(Modifiers::SHIFT, Key::ArrowUp) {
+            self.writing.selected = Some((anchor, head.saturating_sub(1)));
+        } else if take(Modifiers::COMMAND, Key::A) {
+            self.writing.selected = Some((0, count.saturating_sub(1)));
+        } else if [
+            Key::Escape,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::Enter,
+        ]
+        .into_iter()
+        .any(|key| take(Modifiers::NONE, key))
+        {
+            self.writing.selected = None;
+            self.writing.focus = true;
+        }
+        true
+    }
+
+    /// Source lines of the table in block `i` (bytes).
+    fn table_lines(&self, i: usize) -> Option<Range<usize>> {
+        let block = self.reading.blocks().get(i)?;
+        let end = block.cells.last()?.last()?.end;
+        Some(rules::whole_lines(&self.text, block.at..end))
+    }
+
+    /// Changes rows or columns of the table in block `i` at cell (`r`, `c`) and goes on in the cell it names.
+    fn edit_table(
+        &mut self,
+        ctx: &egui::Context,
+        i: usize,
+        r: usize,
+        c: usize,
+        edit: rules::TableEdit,
+    ) {
+        let Some(lines) = self.table_lines(i) else {
+            return;
+        };
+        let Some((text, r, c)) = rules::edit_table(&self.text, lines, r, c, edit) else {
+            return;
+        };
+        let selection = self.selection(ctx);
+        self.apply(ctx, rules::Edit { text, selection });
+        self.refresh_reading();
+        self.writing.unit = Some(Unit::Cell(i, r, c));
+        self.go(ctx, Unit::Cell(i, r, c), true, None);
+    }
+
+    /// Menu of a table cell: rows and columns in and out, the whole table away.
+    fn table_menu(&mut self, ctx: &egui::Context, th: &Theme, icons: &mut icons::Icons) {
+        use rules::TableEdit as E;
+        let Some((Unit::Cell(i, r, c), at)) = self.writing.menu else {
+            self.writing.menu = None;
+            return;
+        };
+        let rows: [(&'static str, &str, Option<E>, bool); 7] = [
+            ("r_up", "Zeile darüber einfügen", Some(E::RowAbove), r > 0),
+            ("r_down", "Zeile darunter einfügen", Some(E::RowBelow), true),
+            ("r_del", "Zeile löschen", Some(E::DeleteRow), r > 0),
+            ("m_left", "Spalte links einfügen", Some(E::ColumnLeft), true),
+            (
+                "m_right",
+                "Spalte rechts einfügen",
+                Some(E::ColumnRight),
+                true,
+            ),
+            ("r_del", "Spalte löschen", Some(E::DeleteColumn), true),
+            ("r_del", "Tabelle löschen", None, true),
+        ];
+        let mut chosen = None;
+        let area = egui::Area::new(egui::Id::unique(("markdown_table_menu", self.serial)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .constrain(true)
+            .show(ctx, |ui| {
+                editor::menu_frame(ui, th).show(ui, |ui| {
+                    let width = editor::menu_width(ui, rows.iter().map(|row| (row.1, "")));
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (n, (icon, label, edit, enabled)) in rows.iter().enumerate() {
+                        if n == 3 || n == 6 {
+                            editor::menu_separator(ui, th);
+                        }
+                        if editor::menu_row(ui, icons, th, icon, label, "", *enabled).clicked() {
+                            chosen = Some(*edit);
+                        }
+                    }
+                });
+            });
+        let outside = ctx.input(|i| {
+            i.pointer.primary_pressed()
+                && i.pointer
+                    .latest_pos()
+                    .is_some_and(|p| !area.response.rect.contains(p))
+        });
+        if outside || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.writing.menu = None;
+        }
+        match chosen {
+            Some(Some(edit)) => {
+                self.writing.menu = None;
+                self.edit_table(ctx, i, r, c, edit);
+            }
+            Some(None) => {
+                self.writing.menu = None;
+                if let Some(lines) = self.table_lines(i) {
+                    let edit = rules::remove_lines(&self.text, lines, false);
+                    self.apply(ctx, edit);
+                    self.writing.unit = None;
+                    self.writing.focus = true;
+                }
+            }
+            None => {}
+        }
     }
 
     /// A click below the note: on at the end of a last paragraph, otherwise on an empty line after everything.

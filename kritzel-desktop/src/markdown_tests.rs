@@ -611,6 +611,114 @@ fn tab_nests_list_entries_while_writing() {
 }
 
 #[test]
+fn delete_joins_the_next_block() {
+    let mut b = writing("write-delete", "Eins\n\n## Zwei\n\n---\n\nDrei\n", 4);
+    keys(&mut b, &[Key::Delete]);
+    assert_eq!(b.note().text, "EinsZwei\n\n---\n\nDrei\n");
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, 8..8);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Delete]);
+    assert_eq!(b.note().text, "EinsZwei\n\nDrei\n", "the divider goes");
+}
+
+/// Copied text of the last frames.
+fn copied(b: &mut Bench, events: Vec<egui::Event>) -> Option<String> {
+    let mut input = crate::qa_render::input(b.size.x, b.size.y, b.frame);
+    b.frame += 1;
+    input.events = events;
+    let mut frame = eframe::Frame::_new_kittest();
+    let app = &mut b.app;
+    let mut out = b
+        .ctx
+        .run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+    out.textures_delta.clear();
+    out.platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn blocks_are_selected_together_over_their_edges() {
+    let text = "# Titel\n\n- eins\n- zwei\n- drei\n\nEnde\n";
+    let mut b = writing("write-select", text, 16);
+    assert_eq!(b.note().writing.shown(), "eins");
+    // Shift+Down at the end of an entry selects it and the next one.
+    b.key(Key::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(b.note().writing.selected, Some((1, 2)));
+    let copy = copied(&mut b, vec![egui::Event::Copy]);
+    assert_eq!(copy.as_deref(), Some("- eins\n- zwei"));
+    // Deleting keeps the rest of the list one list.
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "# Titel\n\n- drei\n\nEnde\n");
+    assert!(b.note().writing.selected.is_none());
+    // A drag from one block to another selects them; typing replaces them.
+    b.run(vec![]);
+    b.run(vec![]);
+    let (from, to) = (b.at("Titel"), b.at("Ende"));
+    b.run(vec![
+        egui::Event::PointerMoved(from),
+        egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    b.run(vec![egui::Event::PointerMoved(to)]);
+    b.run(vec![egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert_eq!(b.note().writing.selected, Some((0, 2)));
+    let cut = copied(&mut b, vec![egui::Event::Cut]);
+    assert_eq!(cut.as_deref(), Some("# Titel\n\n- drei\n\nEnde"));
+    assert_eq!(b.note().text, "");
+    typed(&mut b, "Neu");
+    assert_eq!(b.note().text, "Neu");
+}
+
+#[test]
+fn quotes_code_and_tables_are_left_with_enter() {
+    let mut b = writing("write-leave", "> Zitat\n", 7);
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "weiter");
+    assert_eq!(b.note().text, "> Zitat\n>\n> weiter\n");
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "danach");
+    assert_eq!(b.note().text, "> Zitat\n>\n> weiter\n\ndanach\n");
+
+    let mut b = writing("write-code", "```\na\n```\n", 5);
+    assert_eq!(b.note().writing.shown(), "a");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "b");
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "Text");
+    assert_eq!(b.note().text, "```\na\nb\n```\n\nText\n");
+    // Below the last block, the arrow opens an empty line.
+    keys(&mut b, &[Key::ArrowUp, Key::ArrowUp]);
+    let end = 9;
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, end..end);
+    b.run(vec![]);
+
+    let mut b = writing("write-rows", "| A |\n| --- |\n| 1 |\n", 17);
+    assert_eq!(b.note().writing.shown(), "1");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "2");
+    keys(&mut b, &[Key::Enter]);
+    // Backspace in the new empty row takes it away again.
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "| A |\n| --- |\n| 1 |\n| 2 |\n");
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "Text");
+    assert_eq!(b.note().text, "| A |\n| --- |\n| 1 |\n| 2 |\n\nText\n");
+}
+
+#[test]
 fn enter_on_an_empty_line_keeps_it() {
     let mut b = writing("write-blank", "Eins\n", 4);
     keys(&mut b, &[Key::Enter, Key::Enter, Key::Enter]);
@@ -680,6 +788,39 @@ fn writing_snapshot() {
     b.note().select(&ctx, at..at);
     b.note().focus = Some(Focus::Text);
     b.picture("markdown-schreiben-direkt", None);
+}
+
+#[test]
+#[ignore]
+fn writing_menu_and_selection_snapshots() {
+    let text = "# Plan\n\nErste Zeile.\n\n| Thema | Wer |\n| --- | --- |\n| Alpha | Beta |\n\nZweite Zeile.\n";
+    let open = |name: &str| {
+        let mut b = Bench::new(name, true);
+        b.app.cfg.settings.dark_mode = 1;
+        b.app.cfg.settings.markdown_view = "write".into();
+        b.size = vec2(960.0, 560.0);
+        b.file("Notiz.md", text);
+        b.app.lib.scan();
+        b.app.open_wait(&b.data.join("Notiz.md"));
+        let ctx = b.ctx.clone();
+        b.note().select(&ctx, 8..8);
+        b.note().focus = Some(Focus::Text);
+        b
+    };
+    // Where the cell is, from a run of its own (the picture needs a fresh window).
+    let mut probe = open("markdown-probe");
+    probe.run(vec![]);
+    probe.run(vec![]);
+    let cell = probe.at("Beta");
+    let mut b = open("markdown-tabellenmenue");
+    b.picture_after(
+        "markdown-tabellenmenue",
+        Some(cell),
+        egui::PointerButton::Secondary,
+    );
+    let mut b = open("markdown-bloecke-markiert");
+    b.note().writing.selected = Some((1, 2));
+    b.picture("markdown-bloecke-markiert", None);
 }
 
 #[test]

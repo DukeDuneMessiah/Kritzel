@@ -1167,6 +1167,28 @@ pub fn split(text: &str, cursor: usize) -> Split {
             None => keep(false),
         };
     }
+    if matches!(found, Some((Marker::Quote, _))) && at >= content {
+        // `> ` and nested `> > ` in front of the text, and the line between two paragraphs of the quote.
+        let prefix_len = row.len() - row.trim_start_matches(['>', ' ', '\t']).len();
+        let prefix = &row[..prefix_len];
+        let between = prefix.trim_end();
+        if row[prefix_len..].trim().is_empty() {
+            // An empty paragraph of the quote ends it: the line goes, the new paragraph comes after the quote.
+            let above = text[..line.start].trim_end_matches('\n');
+            let above = above
+                .strip_suffix(between)
+                .unwrap_or(above)
+                .trim_end_matches('\n');
+            let out = format!("{above}{}", &text[line.end..]);
+            return edit(out, above.len(), true);
+        }
+        let before = text[..at].trim_end_matches([' ', '\t']);
+        let after = text[at..line.end].trim_start_matches([' ', '\t']);
+        let after = if after.is_empty() { BLANK } else { after };
+        let new = format!("\n{between}\n{prefix}");
+        let out = format!("{before}{new}{after}{}", &text[line.end..]);
+        return edit(out, before.len() + new.len(), false);
+    }
     let next_blank = text[line.end..]
         .strip_prefix('\n')
         .is_none_or(|rest| rest.split('\n').next().is_none_or(|l| l.trim().is_empty()));
@@ -1321,6 +1343,189 @@ pub fn nest(text: &str, cursor: usize, back: bool) -> Edit {
         text: out,
         selection: cursor..cursor,
     }
+}
+
+/// Delete at `cursor` (characters) at the end of the text of a block while writing in the rendered note: the text of
+/// the next block joins it (its marker goes), a divider or an empty line below goes away. `None`: the cursor is not at
+/// the end of its line, or code or a table follows.
+pub fn join_next(text: &str, cursor: usize) -> Option<Edit> {
+    let at = byte_at(text, cursor);
+    let line = touched(text, &(at..at));
+    if !text[at..line.end].trim_matches([' ', '\t']).is_empty() || in_code_block(text, at) {
+        return None;
+    }
+    let next = lines(text)
+        .skip_while(|l| l.start <= line.start)
+        .find(|l| !text[l.clone()].trim_matches([' ', '\t']).is_empty())?;
+    let row = &text[next.clone()];
+    if in_code_block(text, next.start) || row.trim_start().starts_with('|') {
+        return None;
+    }
+    let (indent, found) = marker(row);
+    let gone = found.is_none() && (row.trim().is_empty() || is_rule(row));
+    let cut = if gone {
+        line.end..next.end
+    } else {
+        at..next.start + found.map_or(indent, |(_, end)| end)
+    };
+    Some(Edit {
+        text: replaced(text, cut, ""),
+        selection: cursor..cursor,
+    })
+}
+
+/// Whole lines from the line of `range.start` to the line of `range.end` (bytes).
+pub fn whole_lines(text: &str, range: Range<usize>) -> Range<usize> {
+    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[range.end..]
+        .find('\n')
+        .map_or(text.len(), |i| range.end + i);
+    start..end.max(start)
+}
+
+/// Takes the whole lines of `range` (bytes) out, e.g. blocks selected together. The blocks around keep their
+/// separation, so a list or table stays one when its middle goes. The cursor goes to the end of what is above, with
+/// `forward` to the start of what follows.
+pub fn remove_lines(text: &str, range: Range<usize>, forward: bool) -> Edit {
+    let range = whole_lines(text, range);
+    let before = &text[..range.start];
+    let after = &text[range.end..];
+    let above = before.trim_end_matches('\n');
+    let below = after.trim_start_matches('\n');
+    let single = |s: &str| s.matches('\n').count() == 1;
+    let tight = single(&before[above.len()..]) && single(&after[..after.len() - below.len()]);
+    let gap = if above.is_empty() || below.is_empty() {
+        ""
+    } else if tight {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let tail = if below.is_empty() && !above.is_empty() && text.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    let out = format!("{above}{gap}{below}{tail}");
+    let at = if forward {
+        above.len() + gap.len()
+    } else {
+        above.len()
+    };
+    let cursor = chars(&out[..at]);
+    Edit {
+        text: out,
+        selection: cursor..cursor,
+    }
+}
+
+/// A change to the rows or columns of a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableEdit {
+    RowAbove,
+    RowBelow,
+    DeleteRow,
+    ColumnLeft,
+    ColumnRight,
+    DeleteColumn,
+}
+
+/// Cells of a table line without the pipes at its edges, each trimmed; `\|` stays inside its cell.
+fn table_cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut escaped = false;
+    for c in line.chars() {
+        if c == '|' && !escaped {
+            cells.push(std::mem::take(&mut cell));
+        } else {
+            cell.push(c);
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    cells.push(cell);
+    if line.starts_with('|') {
+        cells.remove(0);
+    }
+    if line.ends_with('|') && !line.ends_with("\\|") && !cells.is_empty() {
+        cells.pop();
+    }
+    cells.into_iter().map(|c| c.trim().to_owned()).collect()
+}
+
+/// A table line as Kritzel writes it: `| a | b |`, an empty cell `|  |`.
+fn table_line(cells: &[String]) -> String {
+    let mut out = String::new();
+    for cell in cells {
+        out.push_str("| ");
+        out.push_str(cell);
+        out.push(' ');
+    }
+    out.push('|');
+    out
+}
+
+/// Changes the rows or columns of the table whose lines `table` (bytes) covers, at cell (`row`, `column`); row 0 is the
+/// header, which stays. Returns the text and the cell to write in next. `None`: nothing to change (the header row or
+/// the last column cannot go, no row above the header).
+pub fn edit_table(
+    text: &str,
+    table: Range<usize>,
+    row: usize,
+    column: usize,
+    edit: TableEdit,
+) -> Option<(String, usize, usize)> {
+    let table = whole_lines(text, table);
+    let mut rows: Vec<String> = text[table.clone()].split('\n').map(str::to_owned).collect();
+    let columns = table_cells(rows.first()?).len().max(1);
+    // Line of each row: the header, then the body after the delimiter line.
+    let line = if row == 0 { 0 } else { row + 1 };
+    if line >= rows.len() {
+        return None;
+    }
+    let empty = || table_line(&vec![String::new(); columns]);
+    let target = match edit {
+        TableEdit::RowAbove if row == 0 => return None,
+        TableEdit::RowAbove => {
+            rows.insert(line, empty());
+            (row, column)
+        }
+        TableEdit::RowBelow => {
+            rows.insert(if row == 0 { 2 } else { line + 1 }.min(rows.len()), empty());
+            (row + 1, column)
+        }
+        TableEdit::DeleteRow if row == 0 => return None,
+        TableEdit::DeleteRow => {
+            rows.remove(line);
+            let body = rows.len().saturating_sub(2);
+            (row.min(body), column)
+        }
+        TableEdit::DeleteColumn if columns <= 1 => return None,
+        TableEdit::ColumnLeft | TableEdit::ColumnRight | TableEdit::DeleteColumn => {
+            let at = match edit {
+                TableEdit::ColumnRight => column + 1,
+                _ => column,
+            };
+            for (i, line) in rows.iter_mut().enumerate() {
+                let mut cells = table_cells(line);
+                cells.resize(columns, String::new());
+                let at = at.min(cells.len());
+                if edit == TableEdit::DeleteColumn {
+                    cells.remove(at.min(cells.len() - 1));
+                } else {
+                    cells.insert(at, if i == 1 { "---".into() } else { String::new() });
+                }
+                *line = table_line(&cells);
+            }
+            let next = match edit {
+                TableEdit::DeleteColumn => column.min(columns - 2),
+                _ => at,
+            };
+            (row, next)
+        }
+    };
+    Some((replaced(text, table, &rows.join("\n")), target.0, target.1))
 }
 
 fn n_is_one(kind: Marker) -> bool {
@@ -1538,7 +1743,11 @@ mod tests {
         enters("eins\nzw|ei", "eins\nzw\n\n|ei");
         enters("eins|\nzwei", "eins\n\n|zwei");
         enters("Text\n\n|Mehr", "Text\n\n¶Mehr");
-        enters("> Zitat|", "> Zitat¶");
+        enters("> Zitat|", "> Zitat\n>\n> |\u{a0}");
+        enters("> Zi|tat", "> Zi\n>\n> |tat");
+        enters("> eins\n>\n> |\u{a0}", "> eins¶");
+        enters("> > tief|", "> > tief\n> >\n> > |\u{a0}");
+        enters("> eins\n>\n> |\u{a0}\n\nText", "> eins¶\n\nText");
         enters("- eins|", "- eins\n- |");
         enters("- eins\n- |\n\nText", "- eins\n¶\n\nText");
         enters("```\na|\n```", "```\na\n|\n```");
@@ -1605,6 +1814,76 @@ mod tests {
             nested("1. a\n   1. b\n   2. |c", true),
             "1. a\n   1. b\n2. |c"
         );
+    }
+
+    #[test]
+    fn delete_at_the_end_of_a_block_joins_the_next() {
+        let deleted = |before: &str| {
+            let (text, sel) = parse(before);
+            join_next(&text, sel.start).map(|e| show(&e))
+        };
+        assert_eq!(deleted("eins|\n\nzwei").as_deref(), Some("eins|zwei"));
+        assert_eq!(deleted("eins|\n\n## zwei").as_deref(), Some("eins|zwei"));
+        assert_eq!(deleted("- a|\n  - b\n- c").as_deref(), Some("- a|b\n- c"));
+        assert_eq!(
+            deleted("eins|\n\n---\n\nzwei").as_deref(),
+            Some("eins|\n\nzwei")
+        );
+        assert_eq!(
+            deleted("eins|\n\n\u{a0}\n\nzwei").as_deref(),
+            Some("eins|\n\nzwei")
+        );
+        assert_eq!(deleted("ei|ns\n\nzwei"), None);
+        assert_eq!(deleted("eins|"), None);
+        assert_eq!(deleted("eins|\n\n| a |\n|---|"), None);
+        assert_eq!(deleted("eins|\n\n```\nx\n```"), None);
+    }
+
+    #[test]
+    fn removing_selected_blocks_keeps_lists_and_tables_together() {
+        let removed = |text: &str, what: &str| {
+            let at = text.find(what).unwrap();
+            remove_lines(text, at..at + what.len(), false).text
+        };
+        assert_eq!(removed("- a\n- b\n- c\n", "- b"), "- a\n- c\n");
+        assert_eq!(
+            removed("Text\n\n- a\n- b\n\nMehr\n", "- a\n- b"),
+            "Text\n\nMehr\n"
+        );
+        assert_eq!(removed("# T\n\nText\n", "# T"), "Text\n");
+        assert_eq!(removed("Text\n\n---\n", "---"), "Text\n");
+        let edit = remove_lines("eins\n\nzwei\n\ndrei", 6..10, true);
+        assert_eq!(show(&edit), "eins\n\n|drei");
+    }
+
+    #[test]
+    fn rows_and_columns_of_a_table_change() {
+        let table = "Vor\n\n| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |\n\nNach";
+        let range = 5..table.find("\n\nNach").unwrap();
+        let edited = |row, column, edit| edit_table(table, range.clone(), row, column, edit);
+        let (out, r, c) = edited(1, 0, TableEdit::DeleteRow).unwrap();
+        assert_eq!(out, "Vor\n\n| A | B |\n| --- | ---: |\n| 3 | 4 |\n\nNach");
+        assert_eq!((r, c), (1, 0));
+        let (out, r, _) = edited(2, 1, TableEdit::RowAbove).unwrap();
+        assert_eq!(
+            out,
+            "Vor\n\n| A | B |\n| --- | ---: |\n| 1 | 2 |\n|  |  |\n| 3 | 4 |\n\nNach"
+        );
+        assert_eq!(r, 2);
+        let (out, r, _) = edited(0, 0, TableEdit::RowBelow).unwrap();
+        assert!(out.contains("| --- | ---: |\n|  |  |\n| 1 | 2 |"), "{out}");
+        assert_eq!(r, 1);
+        let (out, _, c) = edited(1, 0, TableEdit::ColumnRight).unwrap();
+        assert_eq!(
+            out,
+            "Vor\n\n| A |  | B |\n| --- | --- | ---: |\n| 1 |  | 2 |\n| 3 |  | 4 |\n\nNach"
+        );
+        assert_eq!(c, 1);
+        let (out, _, c) = edited(1, 1, TableEdit::DeleteColumn).unwrap();
+        assert_eq!(out, "Vor\n\n| A |\n| --- |\n| 1 |\n| 3 |\n\nNach");
+        assert_eq!(c, 0);
+        assert_eq!(edited(0, 0, TableEdit::DeleteRow), None, "the header stays");
+        assert_eq!(table_cells("| a\\|b | c |"), ["a\\|b", "c"]);
     }
 
     #[test]

@@ -955,5 +955,14 @@ Plan, in this order:
    blocks are written in monospace on their grey ground.
 4. **Tables and inline formats.** **Done 2026-12-14:** cells are written one by one (Tab and Shift+Tab move, Enter
    goes down, Tab or Enter after the last row adds a row; a typed `|` is escaped); bold, italic, code and links show
-   their markers only next to the cursor. Still open: adding and removing columns, selecting across blocks, the view
-   on Markdown cards in notebooks, Enter in a code block that leaves it.
+   their markers only next to the cursor. Still open: the view on Markdown cards in notebooks, selecting part of a
+   block together with other blocks (a selection over the edge of a block takes whole blocks).
+5. **Second round of feedback.** **Done 2026-12-14:** spaces stay as typed; `#`, `-`, `1.`, `>` become their format
+   only with the space after them; Enter on an empty line keeps it (a paragraph of a no-break space, `BLANK`); Tab and
+   Shift+Tab nest list entries (`markdown::nest`); Delete at the end of a block joins the next one
+   (`markdown::join_next`); a selection over the edge of a block selects whole blocks, as in Notion (Shift+arrows, a
+   drag from block to block, Shift+click, Ctrl+A twice): copy and cut give their Markdown, Delete removes them,
+   typing replaces them (`markdown::remove_lines`); right click or long press on a table cell opens a menu for rows
+   and columns and deleting the table (`markdown::edit_table`), Backspace in an empty row removes it; Enter continues a
+   quote, and Enter on an empty quote paragraph, an empty last code line or an empty last table row leaves the block,
+   as does the down arrow below the last block.
