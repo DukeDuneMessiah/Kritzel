@@ -656,8 +656,8 @@ impl Editor {
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
 
 /// This frame's wheel input for the canvas in points: `(at once, glide)`. Converted and turned like egui does it
-/// (lines, pages, Shift for sideways, nothing while the zoom modifier is held, which zooms). Like egui's rule, small
-/// point steps (touchpad) move at once and wheel notches (lines, pages, large point steps) glide.
+/// (lines, pages, Shift for sideways, nothing while the zoom modifier is held, which zooms). Touchpad steps move at
+/// once, mouse wheel notches glide ([`is_wheel_notch`]).
 fn wheel_input(
     i: &egui::InputState,
     options: &egui::InputOptions,
@@ -690,17 +690,35 @@ fn wheel_input(
         } else if upright && !sideways {
             d = vec2(0.0, d.x + d.y);
         }
-        let wheel = matches!(
-            source,
-            egui::MouseWheelSource::Wheel | egui::MouseWheelSource::Unknown
-        );
-        if wheel && (*unit != egui::MouseWheelUnit::Point || d.length() >= 8.0) {
+        if is_wheel_notch(*unit, *delta, *source) {
             notches += d;
         } else {
             direct += d;
         }
     }
     (direct, notches)
+}
+
+/// Whether a wheel event is a mouse wheel notch (glides) rather than a touchpad step (moves at once).
+///
+/// Windows reports touchpads with the same message as mouse wheels; winit turns both into lines, with a source the
+/// app cannot see (user report 2026-12-14: touchpad scrolling glided behind the fingers and then caught up with
+/// Windows' own momentum, so one swipe felt like two scrolls). A mouse wheel notch is a whole number of lines
+/// (`WHEEL_DELTA`, also on Wayland's discrete steps), a touchpad or a high-resolution wheel sends fractions, which
+/// are already smooth; browsers tell them apart the same way. Point steps glide only where they stand for notches:
+/// a known wheel, or the browser host, whose wheels report about 100 points per notch.
+fn is_wheel_notch(unit: egui::MouseWheelUnit, delta: Vec2, source: egui::MouseWheelSource) -> bool {
+    use egui::{MouseWheelSource as Source, MouseWheelUnit as Unit};
+    if matches!(source, Source::Trackpad | Source::Momentum) {
+        return false;
+    }
+    let whole = |v: f32| (v - v.round()).abs() < 1e-3;
+    match unit {
+        Unit::Line | Unit::Page => delta != Vec2::ZERO && whole(delta.x) && whole(delta.y),
+        Unit::Point => {
+            delta.length() >= 8.0 && (source == Source::Wheel || cfg!(target_arch = "wasm32"))
+        }
+    }
 }
 
 /// View in which the finished shapes were last laid out: origin and zoom.

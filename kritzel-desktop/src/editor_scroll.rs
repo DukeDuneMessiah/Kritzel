@@ -700,6 +700,48 @@ mod tests {
         assert!(peak < 0.1 * 120.0, "no jump: {peak}");
     }
 
+    /// User report 2026-12-14: on Windows a touchpad arrives as fractions of wheel lines. Those steps are already smooth
+    /// (Windows adds its own momentum) and must move the view at once; gliding them lagged behind the fingers and then
+    /// caught up, so one swipe felt like two scrolls.
+    #[test]
+    fn touchpad_steps_move_the_view_at_once_without_gliding() {
+        let (mut ed, ctx) = scrolling(3);
+        let at = ed.canvas_rect.unwrap().center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        let step = |lines: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for (k, lines) in [-0.25f32, -0.4, -0.15].into_iter().enumerate() {
+            let before = ed.offset.y;
+            frame_at(
+                &mut ed,
+                &ctx,
+                Some(1008 + k as u64 * 8),
+                vec![step(lines)],
+                vec![],
+            );
+            let moved = ed.offset.y - before;
+            assert!(
+                (moved - lines * 40.0).abs() < 0.01,
+                "{lines} lines move {moved} points at once"
+            );
+            assert!(ed.wheel_glide.is_none(), "no glide for touchpad steps");
+        }
+        // A whole notch in the same view still glides.
+        frame_at(&mut ed, &ctx, Some(1040), vec![step(-1.0)], vec![]);
+        assert!(ed.wheel_glide.is_some(), "a wheel notch glides");
+    }
+
     #[test]
     fn umschalten_behaelt_die_seite() {
         let (mut ed, ctx) = scrolling(3);
