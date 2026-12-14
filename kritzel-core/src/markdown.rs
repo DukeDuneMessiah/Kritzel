@@ -958,6 +958,156 @@ pub fn preview(text: &str, max: usize) -> Vec<PreviewLine> {
     out
 }
 
+/// Entry of the slash menu: what it does and the words that find it (German and English, lowercase).
+pub struct SlashCommand {
+    pub format: Format,
+    pub words: &'static [&'static str],
+}
+
+/// Everything the slash menu offers, in the order it shows them.
+pub const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        format: Format::Heading(1),
+        words: &["überschrift 1", "h1", "heading 1", "titel", "title"],
+    },
+    SlashCommand {
+        format: Format::Heading(2),
+        words: &["überschrift 2", "h2", "heading 2"],
+    },
+    SlashCommand {
+        format: Format::Heading(3),
+        words: &["überschrift 3", "h3", "heading 3"],
+    },
+    SlashCommand {
+        format: Format::Bullets,
+        words: &["liste", "aufzählung", "punkte", "list", "bullets"],
+    },
+    SlashCommand {
+        format: Format::Numbers,
+        words: &[
+            "nummerierte liste",
+            "nummern",
+            "zahlen",
+            "numbered list",
+            "ordered",
+        ],
+    },
+    SlashCommand {
+        format: Format::Tasks,
+        words: &[
+            "aufgaben",
+            "checkliste",
+            "kästchen",
+            "todo",
+            "tasks",
+            "checkbox",
+            "checklist",
+        ],
+    },
+    SlashCommand {
+        format: Format::Table,
+        words: &["tabelle", "table"],
+    },
+    SlashCommand {
+        format: Format::Rule,
+        words: &[
+            "trennlinie",
+            "linie",
+            "strich",
+            "divider",
+            "line",
+            "rule",
+            "hr",
+        ],
+    },
+    SlashCommand {
+        format: Format::Quote,
+        words: &["zitat", "quote"],
+    },
+    SlashCommand {
+        format: Format::CodeBlock,
+        words: &["codeblock", "code"],
+    },
+    SlashCommand {
+        format: Format::Link,
+        words: &["link", "verweis", "url"],
+    },
+];
+
+/// A `/` being typed to choose a block from the slash menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slash {
+    /// From the `/` to the cursor, in characters.
+    pub range: Range<usize>,
+    /// What was typed after the `/`.
+    pub query: String,
+}
+
+/// Longest word after `/` that still counts as a search in the slash menu.
+const SLASH_QUERY: usize = 24;
+
+/// The slash command typed right before `cursor` (characters): a `/` at the start of a line or after a space,
+/// followed only by letters and digits. Never in code, so paths and `a/b` stay plain text.
+pub fn slash(text: &str, cursor: usize) -> Option<Slash> {
+    let at = byte_at(text, cursor);
+    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let before = &text[line..at];
+    let query = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_alphanumeric())
+        .last()
+        .map_or(before.len(), |(i, _)| i);
+    let mark = before[..query].strip_suffix('/')?;
+    if !(mark.is_empty() || mark.ends_with([' ', '\t'])) || chars(&before[query..]) > SLASH_QUERY {
+        return None;
+    }
+    // Inline code is open while an odd number of backticks stands before the `/`.
+    if mark.matches('`').count() % 2 == 1 || in_code_block(text, at) {
+        return None;
+    }
+    let start = chars(&text[..line + mark.len()]);
+    Some(Slash {
+        range: start..cursor,
+        query: before[query..].to_owned(),
+    })
+}
+
+/// Commands that fit what was typed after the `/`, in the order of [`SLASH_COMMANDS`]. A word fits when it starts
+/// with the query; from three letters on, the query may also stand inside a word. Spaces in a word do not count.
+pub fn slash_matches(query: &str) -> Vec<Format> {
+    let query = query.to_lowercase();
+    SLASH_COMMANDS
+        .iter()
+        .filter(|command| {
+            command.words.iter().any(|word| {
+                let word = word.replace(' ', "");
+                word.starts_with(&query) || (query.chars().count() >= 3 && word.contains(&query))
+            })
+        })
+        .map(|command| command.format)
+        .collect()
+}
+
+/// Takes the typed `/command` (`slash`: characters) out of the text and applies `format` where it stood. A line
+/// format (heading, list, quote) changes the line; a table, line or code block goes below what is written.
+pub fn slash_apply(text: &str, slash: &Range<usize>, format: Format) -> Edit {
+    let mut start = byte_at(text, slash.start);
+    let end = byte_at(text, slash.end);
+    let block = matches!(format, Format::Table | Format::Rule | Format::CodeBlock);
+    if block {
+        // The space before the `/` would stay alone at the end of the line.
+        let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        let kept = text[line..start].trim_end_matches([' ', '\t']).len();
+        if kept > 0 {
+            start = line + kept;
+        }
+    }
+    let out = replaced(text, start..end, "");
+    let at = chars(&out[..start]);
+    apply(&out, at..at, format)
+}
+
 /// All places of `query` in character positions, without regard to case.
 pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -1006,6 +1156,85 @@ mod tests {
     fn check(before: &str, format: Format, after: &str) {
         let (text, sel) = parse(before);
         assert_eq!(show(&apply(&text, sel, format)), after);
+    }
+
+    /// The slash command found at the cursor `|`, as the text it covers and the query.
+    fn found(marked: &str) -> Option<(String, String)> {
+        let (text, sel) = parse(marked);
+        slash(&text, sel.start).map(|s| {
+            let covered: String = text
+                .chars()
+                .skip(s.range.start)
+                .take(s.range.len())
+                .collect();
+            (covered, s.query)
+        })
+    }
+
+    #[test]
+    fn a_slash_opens_the_menu_only_where_a_block_can_start() {
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(found("/|"), pair("/", ""));
+        assert_eq!(found("eins\n/tab|"), pair("/tab", "tab"));
+        assert_eq!(found("- /über|"), pair("/über", "über"));
+        assert_eq!(found("Text /h1|"), pair("/h1", "h1"));
+        assert_eq!(found("eins\n  /|"), pair("/", ""));
+        // Paths, fractions and links stay text.
+        assert_eq!(found("a/b|"), None);
+        assert_eq!(found("1/2|"), None);
+        assert_eq!(found("https://x|"), None);
+        // A space after the word or the cursor elsewhere ends it.
+        assert_eq!(found("/tab |"), None);
+        assert_eq!(found("/ta|b"), pair("/ta", "ta"));
+        // Not in code.
+        assert_eq!(found("```\n/|\n```"), None);
+        assert_eq!(found("`a /|"), None);
+        assert_eq!(found("`a` /|"), pair("/", ""));
+        assert_eq!(found("/abcdefghijklmnopqrstuvwxyz|"), None);
+    }
+
+    #[test]
+    fn the_slash_menu_filters_in_both_languages() {
+        let all = slash_matches("");
+        assert_eq!(all.len(), SLASH_COMMANDS.len());
+        assert_eq!(slash_matches("tab"), vec![Format::Table]);
+        assert_eq!(slash_matches("TABLE"), vec![Format::Table]);
+        assert_eq!(slash_matches("h2"), vec![Format::Heading(2)]);
+        assert_eq!(
+            slash_matches("überschrift"),
+            vec![Format::Heading(1), Format::Heading(2), Format::Heading(3)]
+        );
+        assert_eq!(slash_matches("heading3"), vec![Format::Heading(3)]);
+        assert_eq!(
+            slash_matches("liste"),
+            vec![Format::Bullets, Format::Numbers, Format::Tasks]
+        );
+        assert_eq!(slash_matches("todo"), vec![Format::Tasks]);
+        assert!(slash_matches("xyz").is_empty());
+    }
+
+    #[track_caller]
+    fn slashed(before: &str, format: Format, after: &str) {
+        let (text, sel) = parse(before);
+        let found = slash(&text, sel.start).expect("slash command at the cursor");
+        assert_eq!(show(&slash_apply(&text, &found.range, format)), after);
+    }
+
+    #[test]
+    fn a_slash_command_replaces_what_was_typed() {
+        slashed("/h1|", Format::Heading(1), "# |");
+        slashed("Titel /h2|", Format::Heading(2), "## Titel |");
+        slashed("eins\n/todo|", Format::Tasks, "eins\n- [ ] |");
+        slashed("eins\n- /|", Format::Numbers, "eins\n1. |");
+        slashed("eins\n/|\nzwei", Format::Rule, "eins\n\n---\n|\nzwei");
+        slashed("eins /hr|", Format::Rule, "eins\n\n---\n|");
+        slashed(
+            "/tab|",
+            Format::Table,
+            "| ⟨Spalte 1⟩ | Spalte 2 |\n| --- | --- |\n|  |  |",
+        );
+        slashed("/code|", Format::CodeBlock, "```\n|\n```");
+        slashed("Siehe /link|", Format::Link, "Siehe [Text](⟨https://⟩)");
     }
 
     #[test]

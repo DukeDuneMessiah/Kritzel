@@ -394,6 +394,90 @@ fn keys_write_markdown() {
 }
 
 #[test]
+fn the_slash_menu_inserts_blocks() {
+    let mut b = Bench::new("slash", true);
+    b.file("Notiz.md", "Einkauf\n");
+    b.open("Notiz.md");
+    // Typed letter by letter, the menu follows; Enter takes the first entry that fits.
+    let entries = |b: &mut Bench| b.note().slash.found.as_ref().map(|(_, m)| m.clone());
+    b.type_at(8, "/");
+    assert_eq!(
+        entries(&mut b).map(|m| m.len()),
+        Some(rules::SLASH_COMMANDS.len())
+    );
+    b.run(vec![egui::Event::Text("tab".into())]);
+    assert_eq!(entries(&mut b), Some(vec![Format::Table]));
+    b.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(
+        b.note().text,
+        "Einkauf\n\n| Spalte 1 | Spalte 2 |\n| --- | --- |\n|  |  |"
+    );
+    assert!(entries(&mut b).is_none());
+    // Arrow keys choose, Escape closes and leaves the text as typed.
+    let end = b.note().text.chars().count();
+    b.type_at(end, "\n/");
+    b.key(Key::ArrowDown, Modifiers::NONE);
+    b.key(Key::Escape, Modifiers::NONE);
+    assert!(b.note().slash.found.is_none());
+    assert!(b.note().text.ends_with("\n/"));
+    b.run(vec![egui::Event::Text("h".into())]);
+    assert!(b.note().text.ends_with("\n/h"), "{:?}", b.note().text);
+    assert!(
+        b.note().slash.found.is_none(),
+        "closed until the slash is gone"
+    );
+    b.key(Key::Backspace, Modifiers::NONE);
+    b.key(Key::Backspace, Modifiers::NONE);
+    b.run(vec![egui::Event::Text("/".into())]);
+    b.key(Key::ArrowDown, Modifiers::NONE);
+    b.key(Key::Enter, Modifiers::NONE);
+    assert!(b.note().text.ends_with("\n## "), "{:?}", b.note().text);
+    // A click on an entry works like Enter; one undo brings the typed text back.
+    b.run(vec![egui::Event::Text("Liste /".into())]);
+    // The entry in the menu, not the button of the same name in the toolbar.
+    let tasks = b
+        .labels
+        .iter()
+        .filter(|(text, _)| text == "Aufgaben")
+        .map(|(_, rect)| rect.center())
+        .max_by(|a, c| a.y.total_cmp(&c.y))
+        .unwrap();
+    b.press(tasks, egui::PointerButton::Primary);
+    assert!(
+        b.note().text.ends_with("\n- [ ] Liste "),
+        "{:?}",
+        b.note().text
+    );
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert!(
+        b.note().text.ends_with("\n## Liste /"),
+        "{:?}",
+        b.note().text
+    );
+    // Paths stay text.
+    b.run(vec![egui::Event::Text("a/b".into())]);
+    assert!(b.note().slash.found.is_none());
+}
+
+#[test]
+#[ignore]
+fn slash_menu_snapshot() {
+    let mut b = Bench::new("markdown-slash", true);
+    b.app.cfg.settings.dark_mode = 1;
+    b.app.cfg.settings.markdown_view = "edit".into();
+    b.size = vec2(960.0, 640.0);
+    let text = "# Einkauf\n\nFür das Wochenende:\n\n/";
+    b.file("Notiz.md", text);
+    b.app.lib.scan();
+    b.app.open_wait(&b.data.join("Notiz.md"));
+    let ctx = b.ctx.clone();
+    let end = text.chars().count();
+    b.note().select(&ctx, end..end);
+    b.note().focus = Some(Focus::Text);
+    b.picture("markdown-slash", None);
+}
+
+#[test]
 fn a_note_outside_the_library_is_edited_in_place() {
     let mut b = Bench::new("place", true);
     let path = b.root.join("README.markdown");

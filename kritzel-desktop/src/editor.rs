@@ -172,7 +172,9 @@ mod pointer;
 #[path = "editor_signal.rs"]
 mod signal_ui;
 /// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
-pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
+pub(crate) use pointer::{
+    menu_caption, menu_choice, menu_frame, menu_row, menu_row_marked, menu_separator, menu_width,
+};
 #[path = "editor_changes.rs"]
 mod changes;
 #[path = "editor_presets.rs"]

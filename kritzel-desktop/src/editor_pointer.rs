@@ -1751,16 +1751,51 @@ pub(crate) fn menu_row(
     hint: &str,
     enabled: bool,
 ) -> egui::Response {
+    row_at(ui, icons, th, (icon, label, hint), enabled, 32.0, false)
+}
+
+/// Menu entry that can also be the one chosen with the arrow keys (`marked`), e.g. in a menu that follows typing.
+/// 44 dp tall on the tablet.
+pub(crate) fn menu_row_marked(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    hint: &str,
+    marked: bool,
+) -> egui::Response {
+    let height = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        32.0
+    };
+    let resp = row_at(ui, icons, th, (icon, label, hint), true, height, marked);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, marked, crate::i18n::tx(label))
+    });
+    resp
+}
+
+fn row_at(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    (icon, label, hint): (&'static str, &str, &str),
+    enabled: bool,
+    height: f32,
+    marked: bool,
+) -> egui::Response {
     // As wide as the menu (set by the caller with `menu_width`), at least as wide as this row's own text.
     let (r, resp) = ui.allocate_exact_size(
-        vec2(ui.available_width().max(row_width(ui, label, hint)), 32.0),
+        vec2(ui.available_width().max(row_width(ui, label, hint)), height),
         if enabled {
             Sense::click()
         } else {
             Sense::hover()
         },
     );
-    if enabled && resp.hovered() {
+    if enabled && (resp.hovered() || marked) {
         ui.painter()
             .rect_filled(r, CornerRadius::same(8), th.hover());
     }

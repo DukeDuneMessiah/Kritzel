@@ -925,3 +925,24 @@ written back). Cards are limited to 512 KB.
 - Open: sum and cross-correlation of signals (the earlier signal diagram had them), convolution with a mirrored
   operand, discrete-time stem plots, typed values at a handle, axis names editable in place.
 
+
+## 2026-12-14: Markdown without Markdown (slash menu, writing in the rendered view)
+
+User wish: non-technical users do not want to write Markdown code and look at the result on another page. They want to
+write right in the rendered view (a new mode that does not show the Markdown), and to reach headings, lines, tables and
+check boxes by typing `/`, which opens a small menu of all options (like Goodnotes' text mode or Notion).
+
+Plan, in this order:
+1. **Slash menu.** **Done 2026-12-14:** typing `/` at the start of a line or after a space opens a menu at the
+   cursor (headings 1–3, list, numbered list, tasks, table, divider, quote, code block, link). Typing on filters it
+   (German and English words, `/tab`, `/h2`, `/todo`); arrow keys choose, Enter or Tab takes the entry, Escape closes
+   it until that `/` is gone, a click works like Enter. The typed `/word` is replaced, one undo brings it back. Never
+   inside code, so paths and `a/b` stay text. Works on the note page and on cards in a notebook. Core:
+   `markdown::slash`, `slash_matches`, `slash_apply`, `SLASH_COMMANDS`; UI: `markdown.rs` (`SlashMenu`).
+2. **Source ranges in the core:** every block, span and table cell of `markdown_doc` knows its byte range in the file,
+   plus rules that replace the content of one block (the rest of the file stays as it is).
+3. **Writing mode in the rendered view** (fourth mode next to Schreiben, Beides, Lesen): the page looks like the
+   reading view, a click makes only that block editable without its markers; Enter continues the block kind, Backspace
+   at the start of an empty entry turns it back into text. Headings, paragraphs, lists, tasks and dividers first;
+   anything the mode cannot show (HTML, footnote definitions) stays a locked block that opens its own source.
+4. **Tables as a grid of cells, then bold and italic without visible markers.**
