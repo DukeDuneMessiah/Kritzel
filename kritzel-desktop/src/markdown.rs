@@ -99,12 +99,19 @@ enum Job {
     Check(Receiver<Option<Vec<u8>>>),
 }
 
+#[path = "markdown_write.rs"]
+pub(crate) mod write;
+use write::Writing;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Mode {
+    /// The Markdown source.
     #[default]
     Edit,
     Both,
     Read,
+    /// Writing right in the rendered note, without seeing Markdown (`markdown_write`).
+    Write,
 }
 
 impl Mode {
@@ -112,6 +119,7 @@ impl Mode {
         match value {
             "edit" => Self::Edit,
             "read" => Self::Read,
+            "write" => Self::Write,
             _ => Self::Both,
         }
     }
@@ -121,6 +129,7 @@ impl Mode {
             Self::Edit => "edit",
             Self::Both => "both",
             Self::Read => "read",
+            Self::Write => "write",
         }
     }
 }
@@ -339,6 +348,9 @@ pub(super) struct Note {
     reveal: bool,
     colored: Colored,
     slash: SlashMenu,
+    /// The field of the view "Schreiben", and whether that view is on screen.
+    writing: Writing,
+    reads_rendered: bool,
     reading: Reading,
     reading_revision: Option<u64>,
     stats: Option<(u64, rules::Stats)>,
@@ -352,9 +364,10 @@ impl Note {
     pub(super) fn new(path: PathBuf, loaded: Loaded) -> Self {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let title = files::title(&file_name(&path)).to_owned();
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             path,
-            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            serial,
             text: loaded.text,
             encoding: loaded.encoding,
             base: loaded.bytes,
@@ -373,6 +386,8 @@ impl Note {
             reveal: false,
             colored: Colored::default(),
             slash: SlashMenu::default(),
+            writing: Writing::new(serial),
+            reads_rendered: false,
             reading: Reading::default(),
             reading_revision: None,
             stats: None,
@@ -713,6 +728,9 @@ impl Note {
     }
 
     fn format(&mut self, ctx: &egui::Context, format: Format) {
+        if self.format_in_gap(ctx, format) {
+            return;
+        }
         let edit = rules::apply(&self.text, self.selection(ctx), format);
         self.apply(ctx, edit);
         self.focus = Some(Focus::Text);
@@ -740,10 +758,10 @@ impl Note {
         if !self.card && take(CMD, Key::F) {
             return self.open_find(mode, wide);
         }
-        if self.read_only || !ctx.memory(|m| m.has_focus(self.text_id())) {
+        if self.read_only || !self.typing(ctx) {
             return None;
         }
-        if self.slash_keys(ctx) {
+        if self.slash_keys(ctx) || mode == Mode::Write && self.writing_keys(ctx) {
             return None;
         }
         for (modifiers, key, format) in [
@@ -785,7 +803,7 @@ impl Note {
 
     /// Looks for a `/` command at the cursor; only after the text or the cursor moved, so a quiet frame costs nothing.
     fn find_slash(&mut self, ctx: &egui::Context) {
-        let focused = !self.read_only && ctx.memory(|m| m.has_focus(self.text_id()));
+        let focused = !self.read_only && self.typing(ctx);
         if !focused {
             if !self.slash.hovered {
                 self.slash.found = None;
@@ -941,6 +959,7 @@ impl Note {
             mode => mode,
         };
         self.reads = mode == Mode::Read;
+        self.reads_rendered = mode == Mode::Write;
         let mut act = None;
         if ui.is_enabled() {
             act = self.keys(&ctx, mode, wide);
@@ -987,6 +1006,12 @@ impl Note {
         place: Rect,
         letters: f32,
     ) -> Inline {
+        // Cards keep the source and the rendered text; writing in place is the page of a note.
+        let mode = if mode == Mode::Write {
+            Mode::Edit
+        } else {
+            mode
+        };
         let ctx = ui.ctx().clone();
         let mut act = None;
         if ui.is_enabled() {
@@ -1108,6 +1133,7 @@ impl Note {
                 self.source(ui, th, icons, body);
                 None
             }
+            Mode::Write => self.written(ui, th, icons, body),
             Mode::Read => {
                 let click = self.preview(ui, th, body).0;
                 self.clicked(&ctx, click)
@@ -1248,7 +1274,8 @@ impl Note {
                 for (view, label) in [
                     (Mode::Read, "Lesen"),
                     (Mode::Both, "Beides"),
-                    (Mode::Edit, "Schreiben"),
+                    (Mode::Edit, "Markdown"),
+                    (Mode::Write, "Schreiben"),
                 ] {
                     if view == Mode::Both && !wide {
                         continue;

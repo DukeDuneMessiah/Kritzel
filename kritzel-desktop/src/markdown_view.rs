@@ -1,6 +1,7 @@
 //! Reading view of a Markdown note: draws the blocks of `kritzel_core::markdown_doc` as egui text. Only blocks on
 //! screen are laid out; of all others the height is remembered, so a frame costs the same in a long note.
 use super::*;
+use crate::markdown::write::{FieldLook, Unit, Writing, look_of};
 use kritzel_core::markdown_doc::{self as doc, Block, Body, Marker, Span};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -104,6 +105,10 @@ impl View {
         }
     }
 
+    pub(super) fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+
     /// Headings for the outline: level, title and place in the source in bytes.
     pub(super) fn headings(&self) -> impl Iterator<Item = (u8, String, usize)> {
         self.blocks.iter().filter_map(|b| match &b.body {
@@ -167,6 +172,41 @@ impl View {
         th: &Theme,
         dir: Option<&Path>,
     ) -> Option<Click> {
+        self.draw(ui, th, dir, None)
+    }
+
+    /// Draws the note for writing in it: the block or cell being written becomes the field of `writing`, a click on
+    /// another one goes into `writing.out.clicked`.
+    pub(super) fn ui_writing(
+        &mut self,
+        ui: &mut egui::Ui,
+        th: &Theme,
+        dir: Option<&Path>,
+        writing: &mut Writing,
+    ) -> Option<Click> {
+        self.draw(ui, th, dir, Some(writing))
+    }
+
+    /// The empty line of `writing` to write a new paragraph into.
+    fn gap(&self, ui: &mut egui::Ui, th: &Theme, writing: &mut Writing) {
+        let look = FieldLook {
+            size: SIZE * self.scale,
+            bold: false,
+            color: th.ink,
+            code: false,
+        };
+        let hint = crate::i18n::t("Schreib weiter oder tippe / für Überschrift, Liste, Tabelle …");
+        writing.field(ui, th, look, hint);
+        ui.add_space(SIZE * 0.7 * self.scale);
+    }
+
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        th: &Theme,
+        dir: Option<&Path>,
+        mut writing: Option<&mut Writing>,
+    ) -> Option<Click> {
         let k = self.scale;
         let width = ui.available_width();
         if (width - self.width).abs() > 0.5 {
@@ -178,12 +218,19 @@ impl View {
         let mut click = None;
         // The blocks stay out of `self` while drawing, pictures are loaded on the way.
         let blocks = std::mem::take(&mut self.blocks);
+        if let Some(w) = writing.as_deref_mut().filter(|w| w.gap_after(None)) {
+            self.gap(ui, th, w);
+        }
         for (i, block) in blocks.iter().enumerate() {
             let top = ui.cursor().top();
             let wanted = self.target == Some(i);
+            // The field is always drawn, or it would lose the cursor.
+            let active = writing.as_deref().is_some_and(|w| {
+                w.is(Unit::Block(i)) || matches!(w.unit, Some(Unit::Cell(b, ..)) if b == i)
+            });
             if let Some(height) = self.heights[i] {
                 let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
-                if !ui.is_rect_visible(rect) && !wanted {
+                if !ui.is_rect_visible(rect) && !wanted && !active {
                     ui.advance_cursor_after_rect(rect);
                     continue;
                 }
@@ -203,10 +250,27 @@ impl View {
                             pos2(x, start),
                             pos2(left + width, f32::INFINITY),
                         )),
-                    |ui| self.block(ui, th, dir, block),
+                    |ui| self.block(ui, th, dir, block, i, writing.as_deref_mut()),
                 )
                 .inner;
             let end = ui.cursor().top();
+            if let Some(w) = writing.as_deref_mut()
+                && !active
+                && block.content.is_some()
+            {
+                // A click anywhere on the block writes in it; the check box beside it stays its own.
+                let rect = Rect::from_min_max(pos2(x, start), pos2(left + width, end));
+                let response =
+                    ui.interact(rect, ui.scope_id().with(("write", i)), egui::Sense::click());
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                }
+                if response.clicked()
+                    && let Some(at) = response.interact_pointer_pos()
+                {
+                    w.out.clicked = Some((Unit::Block(i), at));
+                }
+            }
             let within_list = block.lists > 0 && next.is_some_and(|n| n.lists > 0);
             ui.add_space(if within_list {
                 3.0 * k
@@ -248,6 +312,9 @@ impl View {
                 );
             }
             self.heights[i] = Some(bottom - top);
+            if let Some(w) = writing.as_deref_mut().filter(|w| w.gap_after(Some(i))) {
+                self.gap(ui, th, w);
+            }
         }
         self.blocks = blocks;
         click
@@ -259,6 +326,8 @@ impl View {
         th: &Theme,
         dir: Option<&Path>,
         block: &Block,
+        index: usize,
+        writing: Option<&mut Writing>,
     ) -> Option<Click> {
         let k = self.scale;
         let size = SIZE * k;
@@ -273,7 +342,18 @@ impl View {
                 th.ink
             },
         };
+        let field = writing.as_deref().is_some_and(|w| w.is(Unit::Block(index)));
         let mut click = match &block.body {
+            _ if field => {
+                let hint = match &block.body {
+                    Body::Heading { level, .. } => crate::i18n::trs(format!("Überschrift {level}")),
+                    _ => String::new(),
+                };
+                if let Some(w) = writing {
+                    w.field(ui, th, look_of(block, th, size, k), &hint);
+                }
+                None
+            }
             Body::Heading { level, spans, .. } => {
                 let size = match level {
                     1 => 26.0 * k,
@@ -293,7 +373,9 @@ impl View {
                 code_block(ui, th, code, k);
                 None
             }
-            Body::Table { align, rows } => table(ui, th, align, rows, look, k).map(Click::Link),
+            Body::Table { align, rows } => {
+                table(ui, th, align, rows, look, k, writing.map(|w| (w, index))).map(Click::Link)
+            }
             Body::Image { src, alt } => self.image(ui, th, dir, src, alt).map(Click::Link),
             Body::Rule => {
                 let width = ui.available_width();
@@ -546,6 +628,14 @@ fn rich(ui: &mut egui::Ui, th: &Theme, spans: &[Span], look: Look) -> Option<Str
     clicked
 }
 
+/// Tells the cells of a table apart for their click areas.
+fn unit_key(unit: Unit) -> (usize, usize) {
+    match unit {
+        Unit::Cell(_, r, c) => (r, c),
+        _ => (usize::MAX, usize::MAX),
+    }
+}
+
 fn code_block(ui: &mut egui::Ui, th: &Theme, code: &str, k: f32) {
     egui::Frame::new()
         .fill(th.surface2.lerp_to_gamma(th.line, 0.3))
@@ -575,6 +665,7 @@ fn table(
     rows: &[Vec<Vec<Span>>],
     look: Look,
     k: f32,
+    mut writing: Option<(&mut Writing, usize)>,
 ) -> Option<String> {
     let (pad_x, pad_y) = (10.0 * k, 5.0 * k);
     let cols = rows.iter().map(Vec::len).max()?;
@@ -605,6 +696,7 @@ fn table(
         let fill = ui.painter().add(egui::Shape::Noop);
         let mut x = origin.x;
         let mut height = look.size * 1.5;
+        let mut spots = Vec::new();
         for (c, cell) in row.iter().enumerate() {
             let rect = Rect::from_min_max(
                 pos2(x + pad_x, y + pad_y),
@@ -620,11 +712,44 @@ fn table(
                         _ => egui::Align::Min,
                     })),
             );
-            clicked = rich(&mut child, th, cell, of_row(r)).or(clicked);
+            match writing.as_mut() {
+                Some((w, i)) if w.is(Unit::Cell(*i, r, c)) => {
+                    let look = FieldLook {
+                        size: look.size,
+                        bold: r == 0,
+                        color: look.color,
+                        code: false,
+                    };
+                    w.field(&mut child, th, look, "");
+                }
+                Some((_, i)) => {
+                    rich(&mut child, th, cell, of_row(r));
+                    spots.push((Unit::Cell(*i, r, c), x, widths[c]));
+                }
+                None => clicked = rich(&mut child, th, cell, of_row(r)).or(clicked),
+            }
             height = height.max(child.min_rect().height());
             x += widths[c];
         }
         let rect = Rect::from_min_size(pos2(origin.x, y), vec2(total, height + 2.0 * pad_y));
+        if let Some((w, _)) = writing.as_mut() {
+            for (unit, x, width) in spots {
+                let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
+                let response = ui.interact(
+                    cell,
+                    ui.scope_id().with(("cell", unit_key(unit))),
+                    egui::Sense::click(),
+                );
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                }
+                if response.clicked()
+                    && let Some(at) = response.interact_pointer_pos()
+                {
+                    w.out.clicked = Some((unit, at));
+                }
+            }
+        }
         if r == 0 {
             ui.painter().set(
                 fill,

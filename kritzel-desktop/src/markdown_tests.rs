@@ -459,6 +459,124 @@ fn the_slash_menu_inserts_blocks() {
     assert!(b.note().slash.found.is_none());
 }
 
+/// A note in the view "Schreiben", the cursor at `at` (characters of the source).
+fn writing(name: &str, text: &str, at: usize) -> Bench {
+    let mut b = Bench::new(name, true);
+    b.app.cfg.settings.markdown_view = "write".into();
+    b.file("Notiz.md", text);
+    b.open("Notiz.md");
+    b.type_at(at, "");
+    b
+}
+
+fn keys(b: &mut Bench, keys: &[Key]) {
+    for key in keys {
+        b.key(*key, Modifiers::NONE);
+    }
+}
+
+fn typed(b: &mut Bench, text: &str) {
+    b.run(vec![egui::Event::Text(text.into())]);
+}
+
+#[test]
+fn writing_in_the_rendered_note_changes_only_its_text() {
+    let mut b = writing("write-text", "# Titel\n\nText hier\n", 18);
+    assert_eq!(
+        b.note().writing.shown(),
+        "Text hier",
+        "the field holds the text only"
+    );
+    typed(&mut b, "!");
+    assert_eq!(b.note().text, "# Titel\n\nText hier!\n");
+    // Enter at the end: an empty line; what is typed there becomes a paragraph.
+    keys(&mut b, &[Key::Enter]);
+    assert_eq!(b.note().text, "# Titel\n\nText hier!\n");
+    typed(&mut b, "Neu");
+    assert_eq!(b.note().text, "# Titel\n\nText hier!\n\nNeu\n");
+    // Markdown typed at the start becomes the format at once.
+    keys(&mut b, &[Key::Enter]);
+    typed(&mut b, "- ");
+    typed(&mut b, "eins");
+    assert_eq!(b.note().writing.shown(), "eins");
+    keys(&mut b, &[Key::Enter]);
+    typed(&mut b, "zwei");
+    assert!(
+        b.note().text.ends_with("\n\n- eins\n- zwei\n"),
+        "{:?}",
+        b.note().text
+    );
+    // An empty entry ends the list.
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed(&mut b, "/h2");
+    keys(&mut b, &[Key::Enter]);
+    typed(&mut b, "Zwei");
+    assert!(
+        b.note().text.ends_with("- zwei\n\n## Zwei\n"),
+        "{:?}",
+        b.note().text
+    );
+    assert_eq!(b.note().writing.shown(), "Zwei");
+    // Backspace at the start of the heading makes text of it again; undo brings the heading back.
+    let ctx = b.ctx.clone();
+    let at = b.note().text.chars().count() - 5;
+    b.note().select(&ctx, at..at);
+    b.run(vec![]);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Backspace]);
+    assert!(
+        b.note().text.ends_with("- zwei\n\nZwei\n"),
+        "{:?}",
+        b.note().text
+    );
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert!(
+        b.note().text.ends_with("- zwei\n\n## Zwei\n"),
+        "{:?}",
+        b.note().text
+    );
+}
+
+#[test]
+fn writing_in_a_table_moves_from_cell_to_cell() {
+    let text = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    let mut b = writing("write-table", text, 27);
+    assert_eq!(b.note().writing.shown(), "1");
+    typed(&mut b, "0");
+    assert_eq!(b.note().text, "| A | B |\n| --- | --- |\n| 10 | 2 |\n");
+    keys(&mut b, &[Key::Tab]);
+    assert_eq!(b.note().writing.shown(), "2");
+    typed(&mut b, "|3");
+    assert_eq!(b.note().text, "| A | B |\n| --- | --- |\n| 10 | 2\\|3 |\n");
+    // Tab after the last cell adds a row.
+    keys(&mut b, &[Key::Tab]);
+    typed(&mut b, "x");
+    assert_eq!(
+        b.note().text,
+        "| A | B |\n| --- | --- |\n| 10 | 2\\|3 |\n| x |  |\n"
+    );
+}
+
+#[test]
+#[ignore]
+fn writing_snapshot() {
+    let text = include_str!("../../claude/beispiele/markdown/Beispiel Markdown.md");
+    let mut b = Bench::new("markdown-schreiben-direkt", true);
+    b.app.cfg.settings.dark_mode = 1;
+    b.app.cfg.settings.markdown_view = "write".into();
+    b.file("Vorlesung 3.md", text);
+    b.app.lib.scan();
+    b.app.open_wait(&b.data.join("Vorlesung 3.md"));
+    let ctx = b.ctx.clone();
+    // The cursor in the first paragraph, after "hervorheben**".
+    let text = b.note().text.clone();
+    let at = text.find("hervorheben**").unwrap() + "hervorheben**".len();
+    let at = text[..at].chars().count();
+    b.note().select(&ctx, at..at);
+    b.note().focus = Some(Focus::Text);
+    b.picture("markdown-schreiben-direkt", None);
+}
+
 #[test]
 #[ignore]
 fn slash_menu_snapshot() {

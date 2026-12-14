@@ -939,10 +939,21 @@ Plan, in this order:
    it until that `/` is gone, a click works like Enter. The typed `/word` is replaced, one undo brings it back. Never
    inside code, so paths and `a/b` stay text. Works on the note page and on cards in a notebook. Core:
    `markdown::slash`, `slash_matches`, `slash_apply`, `SLASH_COMMANDS`; UI: `markdown.rs` (`SlashMenu`).
-2. **Source ranges in the core:** every block, span and table cell of `markdown_doc` knows its byte range in the file,
-   plus rules that replace the content of one block (the rest of the file stays as it is).
-3. **Writing mode in the rendered view** (fourth mode next to Schreiben, Beides, Lesen): the page looks like the
-   reading view, a click makes only that block editable without its markers; Enter continues the block kind, Backspace
-   at the start of an empty entry turns it back into text. Headings, paragraphs, lists, tasks and dividers first;
-   anything the mode cannot show (HTML, footnote definitions) stays a locked block that opens its own source.
-4. **Tables as a grid of cells, then bold and italic without visible markers.**
+2. **Source ranges in the core:** **Done 2026-12-14:** every block of `markdown_doc` knows where its text stands in the
+   file (`Block::content`), a table every cell (`Block::cells`); empty headings, entries and quotes are blocks too.
+   Rules for writing in place in `markdown.rs`: `split`, `join`, `insert_paragraph`, `insert_format`, `put`,
+   `add_table_row`, `inline_spans`.
+3. **Writing mode in the rendered view.** **Done 2026-12-14:** the view "Schreiben" (`markdown_write.rs`); the source
+   view is now called "Markdown" (Schreiben · Markdown · Beides · Lesen). The page looks like the reading view; the
+   block with the cursor is a text field with only its text, a window onto its part of the file, so only that part
+   changes. A click puts the cursor where it was clicked. Enter: next list entry, split a block, or an empty line
+   after it (what is typed there becomes a paragraph; Markdown has no empty paragraphs, so one at a time); an empty
+   entry ends the list. Backspace at the start: a nested entry moves out, a heading, entry or quote becomes text, a
+   paragraph joins the one above, a divider above goes away. Arrow keys at the edges go to the neighboring block.
+   Markdown typed at the start (`# `, `- `) becomes the format at once. Toolbar, slash menu, search and undo work as
+   in the source view and share its history. Pictures and HTML blocks show their source while written in; code
+   blocks are written in monospace on their grey ground.
+4. **Tables and inline formats.** **Done 2026-12-14:** cells are written one by one (Tab and Shift+Tab move, Enter
+   goes down, Tab or Enter after the last row adds a row; a typed `|` is escaped); bold, italic, code and links show
+   their markers only next to the cursor. Still open: adding and removing columns, selecting across blocks, the view
+   on Markdown cards in notebooks, Enter in a code block that leaves it.
