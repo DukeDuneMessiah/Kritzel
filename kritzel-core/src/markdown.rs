@@ -1108,6 +1108,229 @@ pub fn slash_apply(text: &str, slash: &Range<usize>, format: Format) -> Edit {
     apply(&out, at..at, format)
 }
 
+// ------------------------------------------------------------ Writing in the rendered note
+//
+// There every block is a window onto its text in the source (`markdown_doc::Block::content`). Typing changes that
+// part of the source only; Enter and Backspace at the edges of a block follow these rules, so the file stays plain
+// Markdown that other programs read the same way.
+
+/// Result of Enter while writing in the rendered note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Split {
+    pub edit: Edit,
+    /// The cursor stands where a new paragraph begins that has no text yet (Markdown has no empty paragraphs): the
+    /// page shows an empty line there, and [`insert_paragraph`] makes a block of what is typed into it.
+    pub gap: bool,
+}
+
+/// Enter at `cursor` (characters) while writing in the rendered note. In a list the next entry starts (an empty entry
+/// ends the list), at the end of a heading, paragraph or quote an empty line follows, in the middle the block splits
+/// in two, at its start an empty line comes before it. In code it is a plain line break.
+pub fn split(text: &str, cursor: usize) -> Split {
+    let at = byte_at(text, cursor);
+    let keep = |gap: bool| Split {
+        edit: Edit {
+            text: text.to_owned(),
+            selection: cursor..cursor,
+        },
+        gap,
+    };
+    let edit = |out: String, at: usize, gap: bool| {
+        let cursor = chars(&out[..at]);
+        Split {
+            edit: Edit {
+                text: out,
+                selection: cursor..cursor,
+            },
+            gap,
+        }
+    };
+    if in_code_block(text, at) {
+        return edit(replaced(text, at..at, "\n"), at + 1, false);
+    }
+    let line = touched(text, &(at..at));
+    let row = &text[line.clone()];
+    let (indent, found) = marker(row);
+    let content = line.start + found.map_or(indent, |(_, end)| end);
+    let list = matches!(
+        found,
+        Some((Marker::Bullet(_) | Marker::Number(..) | Marker::Task(..), _))
+    );
+    if list && at >= content {
+        return match enter(text, cursor) {
+            // An empty entry ends the list; its line is the place of the new paragraph.
+            Some(e) if e.text.len() < text.len() => Split { edit: e, gap: true },
+            Some(e) => Split {
+                edit: e,
+                gap: false,
+            },
+            None => keep(false),
+        };
+    }
+    let next_blank = text[line.end..]
+        .strip_prefix('\n')
+        .is_none_or(|rest| rest.split('\n').next().is_none_or(|l| l.trim().is_empty()));
+    if text[at..line.end].trim().is_empty() && next_blank {
+        return edit(text.to_owned(), line.end, true);
+    }
+    let first_line = text[..line.start].trim_end_matches([' ', '\t']).is_empty()
+        || text[..line.start].ends_with("\n\n")
+        || found.is_some();
+    if at <= content && first_line && !text[content..line.end].trim().is_empty() {
+        return edit(text.to_owned(), line.start, true);
+    }
+    let before = text[..at].trim_end_matches([' ', '\t']);
+    let after = text[at..].trim_start_matches([' ', '\t']);
+    // At the end of a line of the paragraph, the next line starts the new one.
+    let after = after
+        .strip_prefix('\n')
+        .map_or(after, |rest| rest.trim_start_matches([' ', '\t']));
+    let out = format!("{before}\n\n{after}");
+    edit(out, before.len() + 2, false)
+}
+
+/// `new` as a paragraph of its own at `at` (characters, the place of an empty line, see [`Split::gap`]), with a blank
+/// line before and after it. The cursor goes to its end.
+pub fn insert_paragraph(text: &str, at: usize, new: &str) -> Edit {
+    let at = byte_at(text, at);
+    let before = text[..at].trim_end_matches(['\n', ' ', '\t']);
+    let after = text[at..].trim_start_matches(['\n', ' ', '\t']);
+    let lead = if before.is_empty() { "" } else { "\n\n" };
+    let tail = if after.is_empty() {
+        if text.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        }
+    } else {
+        "\n\n"
+    };
+    let out = format!("{before}{lead}{new}{tail}{after}");
+    let cursor = chars(&out[..before.len() + lead.len() + new.len()]);
+    Edit {
+        text: out,
+        selection: cursor..cursor,
+    }
+}
+
+/// A format chosen while the cursor stands on an empty line (see [`Split::gap`]): an empty heading, list entry or
+/// quote to write in, or a table, line or code block.
+pub fn insert_format(text: &str, at: usize, format: Format) -> Edit {
+    let empty = insert_paragraph(text, at, "");
+    apply(&empty.text, empty.selection, format)
+}
+
+/// Backspace at `cursor` (characters) at the start of the text of a block while writing in the rendered note: a
+/// nested entry moves out one level, a heading, entry or quote becomes a plain paragraph, a plain paragraph joins the
+/// block above (a line above goes away). `None`: the cursor is not at the start of a block, or nothing is above.
+pub fn join(text: &str, cursor: usize) -> Option<Edit> {
+    let at = byte_at(text, cursor);
+    let line = touched(text, &(at..at));
+    let row = &text[line.clone()];
+    let (indent, found) = marker(row);
+    if let Some((kind, end)) = found {
+        if at != line.start + end {
+            return None;
+        }
+        if indent > 0 && !matches!(kind, Marker::Heading(_) | Marker::Quote) {
+            return Some(self::indent(text, cursor..cursor, true));
+        }
+        let before = &text[..line.start];
+        let lead = if before.is_empty() || before.ends_with("\n\n") {
+            ""
+        } else {
+            "\n"
+        };
+        let out = format!("{before}{lead}{}", &text[line.start + end..]);
+        let cursor = chars(&out[..line.start + lead.len()]);
+        return Some(Edit {
+            text: out,
+            selection: cursor..cursor,
+        });
+    }
+    let start = text[..line.start].trim_end_matches(['\n', ' ', '\t']).len();
+    if at != line.start + indent || start == 0 || !text[..line.start].ends_with("\n\n") {
+        return None;
+    }
+    let above = touched(text, &(start..start));
+    let prev = &text[above.clone()];
+    let cursor = chars(&text[..start]);
+    if found.is_none() && is_rule(prev) && marker(prev).1.is_none() {
+        let out = replaced(text, above.start..line.start, "");
+        let cursor = chars(&out[..above.start]);
+        return Some(Edit {
+            text: out,
+            selection: cursor..cursor,
+        });
+    }
+    if in_code_block(text, start - 1) || prev.trim_start().starts_with('|') {
+        return None;
+    }
+    Some(Edit {
+        text: replaced(text, start..line.start + indent, ""),
+        selection: cursor..cursor,
+    })
+}
+
+/// What a text field of the rendered note writes into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Text,
+    /// Lines of a code block.
+    Code,
+    /// A table cell: one line, a `|` in it is kept from ending the cell.
+    Cell,
+}
+
+/// The source with `range` (bytes, a [`markdown_doc::Block::content`](crate::markdown_doc::Block)) replaced by `new`.
+pub fn put(text: &str, range: Range<usize>, new: &str, slot: Slot) -> String {
+    let new = match slot {
+        Slot::Text => new.to_owned(),
+        // The closing fence stays on a line of its own.
+        Slot::Code
+            if range.is_empty() && !new.is_empty() && !text[range.end..].starts_with('\n') =>
+        {
+            format!("{new}\n")
+        }
+        Slot::Code => new.to_owned(),
+        Slot::Cell => {
+            let mut out = String::with_capacity(new.len());
+            let mut escaped = false;
+            for c in new.chars() {
+                match c {
+                    '\n' | '\r' => out.push(' '),
+                    '|' if !escaped => out.push_str("\\|"),
+                    c => out.push(c),
+                }
+                escaped = c == '\\' && !escaped;
+            }
+            out
+        }
+    };
+    replaced(text, range, &new)
+}
+
+/// A new empty row below the table row that ends at byte `row_end` (the end of its line), with `columns` cells.
+/// Returns the text and the place of its first cell in bytes.
+pub fn add_table_row(text: &str, row_end: usize, columns: usize) -> (String, usize) {
+    let end = text[row_end..]
+        .find('\n')
+        .map_or(text.len(), |i| row_end + i);
+    let row = format!("\n|{}", "  |".repeat(columns.max(1)));
+    (replaced(text, end..end, &row), end + 3)
+}
+
+/// Emphasis, code and links of a piece of text without line markers (the text of a block), as consecutive spans.
+pub fn inline_spans(text: &str) -> Vec<(Range<usize>, Kind)> {
+    let mut out = Vec::new();
+    for line in lines(text) {
+        spans(text, line.clone(), Kind::Text, &mut out);
+        let next = (line.end + 1).min(text.len());
+        push(&mut out, line.end..next, Kind::Text);
+    }
+    out
+}
+
 /// All places of `query` in character positions, without regard to case.
 pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -1235,6 +1458,115 @@ mod tests {
         );
         slashed("/code|", Format::CodeBlock, "```\n|\n```");
         slashed("Siehe /link|", Format::Link, "Siehe [Text](⟨https://⟩)");
+    }
+
+    /// Enter in the rendered note: the text after it, `¶` where the cursor is on an empty line.
+    #[track_caller]
+    fn enters(before: &str, after: &str) {
+        let (text, sel) = parse(before);
+        let out = split(&text, sel.start);
+        let shown = show(&out.edit);
+        let shown = if out.gap {
+            shown.replace('|', "¶")
+        } else {
+            shown
+        };
+        assert_eq!(shown, after);
+    }
+
+    #[test]
+    fn enter_in_the_rendered_note_splits_blocks_or_opens_an_empty_line() {
+        enters("# Titel|\n\nText", "# Titel¶\n\nText");
+        enters("Text|", "Text¶");
+        enters("# Ti|tel", "# Ti\n\n|tel");
+        enters("ein |Satz", "ein\n\n|Satz");
+        enters("eins\nzw|ei", "eins\nzw\n\n|ei");
+        enters("eins|\nzwei", "eins\n\n|zwei");
+        enters("Text\n\n|Mehr", "Text\n\n¶Mehr");
+        enters("> Zitat|", "> Zitat¶");
+        enters("- eins|", "- eins\n- |");
+        enters("- eins\n- |\n\nText", "- eins\n¶\n\nText");
+        enters("```\na|\n```", "```\na\n|\n```");
+    }
+
+    #[test]
+    fn typing_on_an_empty_line_makes_a_paragraph_of_its_own() {
+        let typed = |before: &str, new: &str| {
+            let (text, sel) = parse(before);
+            show(&insert_paragraph(&text, sel.start, new))
+        };
+        assert_eq!(typed("# Titel|\n\nText", "neu"), "# Titel\n\nneu|\n\nText");
+        assert_eq!(typed("- eins\n|\nText", "x"), "- eins\n\nx|\n\nText");
+        assert_eq!(typed("|", "x"), "x|");
+        assert_eq!(typed("|Text\n", "x"), "x|\n\nText\n");
+        assert_eq!(typed("Text\n|", "x"), "Text\n\nx|\n");
+        let (text, sel) = parse("Text|\n\nMehr");
+        assert_eq!(
+            show(&insert_format(&text, sel.start, Format::Heading(2))),
+            "Text\n\n## |\n\nMehr"
+        );
+        assert_eq!(
+            show(&insert_format(&text, sel.start, Format::Rule)),
+            "Text\n\n---\n|\n\nMehr"
+        );
+    }
+
+    #[track_caller]
+    fn joins(before: &str, after: Option<&str>) {
+        let (text, sel) = parse(before);
+        assert_eq!(join(&text, sel.start).map(|e| show(&e)).as_deref(), after);
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_a_block() {
+        joins("# |Titel", Some("|Titel"));
+        joins("Text\n- |eins", Some("Text\n\n|eins"));
+        joins("- a\n  - |b", Some("- a\n- |b"));
+        joins("> |Zitat", Some("|Zitat"));
+        joins("eins\n\n|zwei", Some("eins|zwei"));
+        joins("eins\n\n---\n\n|zwei", Some("eins\n\n|zwei"));
+        joins("|erste", None);
+        joins("eins\n|zwei", None);
+        joins("ei|ns", None);
+        joins("```\na\n```\n\n|b", None);
+    }
+
+    #[test]
+    fn cells_and_code_keep_their_form() {
+        assert_eq!(put("|  |", 2..2, "a|b\nc", Slot::Cell), "| a\\|b c |");
+        assert_eq!(put("| x |", 2..3, "a\\|b", Slot::Cell), "| a\\|b |");
+        assert_eq!(put("```\n```", 4..4, "x", Slot::Code), "```\nx\n```");
+        assert_eq!(put("```\na\n```", 4..5, "b", Slot::Code), "```\nb\n```");
+        assert_eq!(put("# a", 2..3, "b", Slot::Text), "# b");
+        let (out, at) = add_table_row("| A | B |\n|---|---|\n| 1 | 2 |\nText", 25, 2);
+        assert_eq!(out, "| A | B |\n|---|---|\n| 1 | 2 |\n|  |  |\nText");
+        assert_eq!(
+            &out[at - 2..at + 1],
+            "|  ",
+            "in the middle of the empty cell"
+        );
+    }
+
+    #[test]
+    fn inline_spans_of_a_block() {
+        let text = "a **b** [c](d)";
+        let kinds: Vec<_> = inline_spans(text)
+            .into_iter()
+            .map(|(r, k)| (&text[r], k))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("a ", Kind::Text),
+                ("**", Kind::Mark),
+                ("b", Kind::Strong),
+                ("**", Kind::Mark),
+                (" ", Kind::Text),
+                ("[", Kind::Mark),
+                ("c", Kind::Link),
+                ("](d)", Kind::Mark),
+            ]
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! A Markdown text as a flat list of blocks, ready to draw. The reading view of a note and its card in a notebook
 //! (`markdown_card`) both draw this list, so they always agree on what a text means.
 
-use pulldown_cmark::{Alignment, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{collections::HashMap, ops::Range};
 
 /// Text with one look. A `\n` in it is a line break.
@@ -69,6 +69,12 @@ pub struct Block {
     pub at: usize,
     /// Target of links within the note other than headings: `fn-<name>` on the first block of a footnote.
     pub anchor: Option<String>,
+    /// Where the text of the block stands in the source (bytes), for writing right in the rendered note: what follows
+    /// its marker, inline markers included (`**`, `[…](…)`). A picture or an HTML block is its whole source, code the
+    /// lines between the fences. `None`: nothing to write in (a rule, a table, whose cells are in `cells`).
+    pub content: Option<Range<usize>>,
+    /// The text of every cell of a table in the source, row by row (header first), like `content`.
+    pub cells: Vec<Vec<Range<usize>>>,
 }
 
 pub fn plain(spans: &[Span]) -> String {
@@ -201,10 +207,26 @@ struct Builder {
     note: Option<(String, usize)>,
     /// Finished footnotes, shown at the end of the note.
     note_blocks: Vec<(String, Vec<Block>)>,
+    /// Source of the running text: from its first to its last inline piece.
+    inline: Option<Range<usize>>,
+    /// Source of the next block pushed, if not the running text.
+    content: Option<Range<usize>>,
+    /// Number of blocks when each open quote started (an empty quote still gets a block).
+    quote_starts: Vec<usize>,
 }
 
 impl Builder {
     fn push(&mut self, body: Body) {
+        let content = self.content.take();
+        self.push_with(body, content, Vec::new());
+    }
+
+    fn push_with(
+        &mut self,
+        body: Body,
+        content: Option<Range<usize>>,
+        cells: Vec<Vec<Range<usize>>>,
+    ) {
         self.out.push(Block {
             lists: self.lists.len(),
             quotes: self.quotes,
@@ -212,6 +234,16 @@ impl Builder {
             body,
             at: self.at,
             anchor: None,
+            content,
+            cells,
+        });
+    }
+
+    /// The running text reaches over `range` of the source.
+    fn widen(&mut self, range: &Range<usize>) {
+        self.inline = Some(match self.inline.take() {
+            Some(seen) => seen.start.min(range.start)..seen.end.max(range.end),
+            None => range.clone(),
         });
     }
 
@@ -246,6 +278,8 @@ impl Builder {
                     body: Body::Text(Vec::new()),
                     at: end,
                     anchor: None,
+                    content: None,
+                    cells: Vec::new(),
                 });
             }
             blocks[0].marker = Some(Marker::Number(number));
@@ -260,6 +294,7 @@ impl Builder {
         if self.spans.is_empty() {
             return;
         }
+        self.content = self.inline.take().or(self.content.take());
         let spans = std::mem::take(&mut self.spans);
         let body = match self.heading {
             Some(level) => {
@@ -276,6 +311,41 @@ impl Builder {
             None => Body::Text(spans),
         };
         self.push(body);
+    }
+}
+
+/// Start of the text of an empty entry, heading or quote at `at`: after the markers of its line (`> `, `- [ ] `, `## `).
+fn after_markers(text: &str, at: usize) -> usize {
+    let line = text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[line..].find('\n').map_or(text.len(), |i| line + i);
+    let mut i = line;
+    let bytes = text.as_bytes();
+    let space = |i: &mut usize| {
+        while *i < end && matches!(bytes[*i], b' ' | b'\t') {
+            *i += 1;
+        }
+    };
+    loop {
+        space(&mut i);
+        let rest = &text[i..end];
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let bullet = rest.starts_with(['-', '*', '+'])
+            && (rest.len() == 1 || rest[1..].starts_with([' ', '\t']));
+        let len = if rest.starts_with('>') || bullet {
+            1
+        } else if digits > 0 && rest[digits..].starts_with(['.', ')']) {
+            digits + 1
+        } else if rest.starts_with('#') {
+            let hashes = rest.len() - rest.trim_start_matches('#').len();
+            i += hashes;
+            space(&mut i);
+            return i;
+        } else if rest.starts_with("[ ]") || rest.starts_with("[x]") || rest.starts_with("[X]") {
+            3
+        } else {
+            return i;
+        };
+        i += len;
     }
 }
 
@@ -299,6 +369,15 @@ pub fn parse(text: &str) -> Vec<Block> {
     let mut align: Vec<Align> = Vec::new();
     let mut image: Option<(String, String)> = None;
     let mut hidden = false;
+    // Sources for `Block::content`: of the open code block (and whether it is fenced), its lines, an HTML block,
+    // a picture, the cell being read and the cells read so far.
+    let mut code_source: Option<(Range<usize>, bool)> = None;
+    let mut code_lines: Option<Range<usize>> = None;
+    let mut html_source = 0..0;
+    let mut image_source = 0..0;
+    let mut cell_source = 0..0;
+    let mut cells: Vec<Vec<Range<usize>>> = Vec::new();
+    let mut heading_at = 0;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         if hidden {
             hidden = !matches!(event, Event::End(TagEnd::MetadataBlock(_)));
@@ -306,6 +385,21 @@ pub fn parse(text: &str) -> Vec<Block> {
         }
         if b.spans.is_empty() && table.is_none() && code.is_none() {
             b.at = range.start;
+        }
+        let inline = match &event {
+            Event::Text(_) | Event::Code(_) => code.is_none() && image.is_none(),
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_) => image.is_none(),
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. })
+            | Event::End(
+                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
+            ) => true,
+            _ => false,
+        };
+        if inline {
+            b.widen(&range);
         }
         let add = |b: &mut Builder, text: &str, is_code: bool| {
             let span = Span {
@@ -327,6 +421,7 @@ pub fn parse(text: &str) -> Vec<Block> {
                 Tag::Heading { level, .. } => {
                     b.flush();
                     b.at = range.start;
+                    heading_at = range.start;
                     b.heading = Some(match level {
                         HeadingLevel::H1 => 1,
                         HeadingLevel::H2 => 2,
@@ -353,15 +448,19 @@ pub fn parse(text: &str) -> Vec<Block> {
                 Tag::BlockQuote(_) => {
                     b.flush();
                     b.quotes += 1;
+                    b.quote_starts.push(b.out.len());
                 }
-                Tag::CodeBlock(_) => {
+                Tag::CodeBlock(kind) => {
                     b.flush();
                     b.at = range.start;
                     code = Some(String::new());
+                    code_source = Some((range.clone(), matches!(kind, CodeBlockKind::Fenced(_))));
+                    code_lines = None;
                 }
                 Tag::HtmlBlock => {
                     b.flush();
                     html.clear();
+                    html_source = range.clone();
                 }
                 Tag::MetadataBlock(_) => hidden = true,
                 Tag::FootnoteDefinition(name) => {
@@ -380,11 +479,17 @@ pub fn parse(text: &str) -> Vec<Block> {
                     b.flush();
                     b.at = range.start;
                     table = Some(Vec::new());
+                    cells.clear();
                 }
                 Tag::TableHead | Tag::TableRow => {
                     if let Some(table) = &mut table {
                         table.push(Vec::new());
+                        cells.push(Vec::new());
                     }
+                }
+                Tag::TableCell => {
+                    cell_source = range.clone();
+                    b.inline = None;
                 }
                 Tag::Emphasis => italic += 1,
                 Tag::Strong => bold += 1,
@@ -392,12 +497,22 @@ pub fn parse(text: &str) -> Vec<Block> {
                 Tag::Link { dest_url, .. } => link = Some(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => {
                     image = Some((dest_url.to_string(), String::new()));
+                    image_source = range.clone();
                 }
                 _ => {}
             },
             Event::End(tag) => match tag {
                 TagEnd::Paragraph => b.flush(),
                 TagEnd::Heading(_) => {
+                    if b.spans.is_empty() {
+                        // An empty heading is still a place to write.
+                        b.content = Some(after_markers(text, heading_at)).map(|at| at..at);
+                        b.push(Body::Heading {
+                            level: b.heading.unwrap_or(1),
+                            slug: String::new(),
+                            spans: Vec::new(),
+                        });
+                    }
                     b.flush();
                     b.heading = None;
                 }
@@ -405,6 +520,8 @@ pub fn parse(text: &str) -> Vec<Block> {
                     b.flush();
                     if b.marker.is_some() {
                         // An entry without text still shows its symbol.
+                        let at = after_markers(text, range.start);
+                        b.content = Some(at..at);
                         b.push(Body::Text(Vec::new()));
                     }
                 }
@@ -413,10 +530,32 @@ pub fn parse(text: &str) -> Vec<Block> {
                 }
                 TagEnd::BlockQuote(_) => {
                     b.flush();
+                    if b.quote_starts.pop() == Some(b.out.len()) {
+                        // An empty quote is still a place to write.
+                        let at = after_markers(text, range.start);
+                        b.at = range.start;
+                        b.content = Some(at..at);
+                        b.push(Body::Text(Vec::new()));
+                    }
                     b.quotes = b.quotes.saturating_sub(1);
                 }
                 TagEnd::CodeBlock => {
                     if let Some(code) = code.take() {
+                        b.content = match (code_lines.take(), code_source.take()) {
+                            // Without the line break before the closing fence.
+                            (Some(lines), _) => {
+                                let end =
+                                    lines.end - usize::from(text[..lines.end].ends_with('\n'));
+                                Some(lines.start..end.max(lines.start))
+                            }
+                            (None, Some((whole, true))) => {
+                                let at = text[whole.clone()]
+                                    .find('\n')
+                                    .map_or(whole.end, |i| whole.start + i + 1);
+                                Some(at..at)
+                            }
+                            (None, _) => None,
+                        };
                         b.push(Body::Code(code.trim_end_matches('\n').into()));
                     }
                 }
@@ -424,11 +563,22 @@ pub fn parse(text: &str) -> Vec<Block> {
                     let shown = strip_tags(&html);
                     if !shown.is_empty() {
                         add(&mut b, &shown, false);
+                        let end =
+                            html_source.end - usize::from(text[..html_source.end].ends_with('\n'));
+                        b.inline = Some(html_source.start..end.max(html_source.start));
                         b.flush();
                     }
                 }
                 TagEnd::TableCell => {
                     let cell = std::mem::take(&mut b.spans);
+                    let source = b.inline.take().unwrap_or_else(|| {
+                        // An empty cell: in the middle of its spaces.
+                        let at = cell_source.start + usize::from(!cell_source.is_empty());
+                        at..at
+                    });
+                    if let Some(row) = cells.last_mut() {
+                        row.push(source);
+                    }
                     if let Some(row) = table.as_mut().and_then(|t| t.last_mut()) {
                         row.push(cell);
                     }
@@ -436,7 +586,11 @@ pub fn parse(text: &str) -> Vec<Block> {
                 TagEnd::Table => {
                     if let Some(rows) = table.take() {
                         let align = std::mem::take(&mut align);
-                        b.push(Body::Table { align, rows });
+                        b.push_with(
+                            Body::Table { align, rows },
+                            None,
+                            std::mem::take(&mut cells),
+                        );
                     }
                 }
                 TagEnd::Emphasis => italic -= 1,
@@ -454,8 +608,10 @@ pub fn parse(text: &str) -> Vec<Block> {
                     if let Some((src, alt)) = image.take() {
                         if table.is_some() {
                             add(&mut b, &alt, false);
+                            b.widen(&image_source);
                         } else {
                             b.flush();
+                            b.content = Some(image_source.clone());
                             b.push(Body::Image { src, alt });
                         }
                     }
@@ -474,13 +630,17 @@ pub fn parse(text: &str) -> Vec<Block> {
                     add(&mut b, "\n", false);
                 }
             }
-            Event::Text(text) => {
+            Event::Text(part) => {
                 if let Some(code) = &mut code {
-                    code.push_str(&text);
+                    code_lines = Some(match code_lines.take() {
+                        Some(seen) => seen.start..range.end,
+                        None => range.clone(),
+                    });
+                    code.push_str(&part);
                 } else if let Some((_, alt)) = &mut image {
-                    alt.push_str(&text);
+                    alt.push_str(&part);
                 } else {
-                    add(&mut b, &text, false);
+                    add(&mut b, &part, false);
                 }
             }
             Event::Code(text) => match &mut image {
@@ -517,6 +677,62 @@ mod tests {
             Body::Code(code) => code.clone(),
             other => format!("{other:?}"),
         }
+    }
+
+    /// Every block with the source of its text (`|` for an empty place), cells joined with `¦`.
+    fn sources(source: &str) -> Vec<String> {
+        let show = |r: &Range<usize>| {
+            if r.is_empty() {
+                format!("|@{}", r.start)
+            } else {
+                source[r.clone()].to_owned()
+            }
+        };
+        parse(source)
+            .iter()
+            .map(|b| match &b.content {
+                Some(r) => show(r),
+                None if !b.cells.is_empty() => b
+                    .cells
+                    .iter()
+                    .map(|row| row.iter().map(show).collect::<Vec<_>>().join("¦"))
+                    .collect::<Vec<_>>()
+                    .join(" / "),
+                None => "-".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_block_knows_where_its_text_stands() {
+        assert_eq!(
+            sources("# Über **uns** #\n\nEin [Link](x.md) und\nmehr.\n\n---\n\n> Zitat\n"),
+            ["Über **uns**", "Ein [Link](x.md) und\nmehr.", "-", "Zitat"]
+        );
+        assert_eq!(
+            sources("- eins\n  - zwei\n- [ ] drei\n1. vier\n"),
+            ["eins", "zwei", "drei", "vier"]
+        );
+        // Empty places still have a block to write in.
+        assert_eq!(
+            sources("# \n\n- \n- [ ] \n\n> \n\n> - [x] \n"),
+            ["|@2", "|@6", "|@13", "|@17", "|@27"]
+        );
+        assert_eq!(
+            sources("| A | **B** |\n|---|--|\n|  | x |\n"),
+            ["A¦**B** / |@25¦x"]
+        );
+        assert_eq!(
+            sources("```rs\na\n\nb\n```\n\n```\n```\n\nText ![Bild](b.png) da\n\n<div>h</div>\n"),
+            [
+                "a\n\nb",
+                "|@20",
+                "Text ",
+                "![Bild](b.png)",
+                " da",
+                "<div>h</div>"
+            ]
+        );
     }
 
     #[test]
