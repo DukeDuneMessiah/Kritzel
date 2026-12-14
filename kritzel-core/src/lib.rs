@@ -13,6 +13,7 @@ pub mod block_sync;
 pub mod blocks;
 pub mod changes;
 pub mod chart;
+pub mod chart_proposal;
 pub mod clip;
 pub mod clip_text;
 pub mod clipboard;
@@ -86,6 +87,7 @@ pub mod pen_presets;
 pub mod pen_sets;
 pub mod pen_shortcuts;
 pub mod pen_symbol;
+pub mod plot_expression;
 #[path = "ink_predictor.rs"]
 pub mod predict;
 pub mod print_frames;

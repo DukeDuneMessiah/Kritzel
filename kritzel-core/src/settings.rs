@@ -133,6 +133,11 @@ pub struct Settings {
     /// hand-drawn, 2 sketchy (`sketch`).
     #[serde(rename = "shapeSketch")]
     pub shape_sketch: u8,
+    /// Brief, optional actions for sketches on empty paper and held angles.
+    #[serde(rename = "chartSuggestions")]
+    pub chart_suggestions: bool,
+    #[serde(rename = "angleSuggestions")]
+    pub angle_suggestions: bool,
     /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
     #[serde(rename = "scribbleErase")]
     pub scribble_erase: bool,
@@ -595,6 +600,8 @@ impl Default for Settings {
             shape_recognition: true,
             shape_colors: Default::default(),
             shape_sketch: 0,
+            chart_suggestions: true,
+            angle_suggestions: true,
             scribble_erase: true,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,

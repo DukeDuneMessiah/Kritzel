@@ -131,6 +131,10 @@ Workflow for a new feature:
     whole axis). It belongs to the chart (`g`) it lies in, by position. Older versions draw the polyline (impulses as
     lines without heads). A chart's `s` may hold `"sk": {"seed", "rough"}` (hand-drawn axes) and `"xn"`, `"yn"` (axis
     names); older versions ignore them.
+    A plotted equation uses `sig.f = "eq"` with the source in the shape's `expr` string. Optional `breaks` lists
+    point indices where a new visible run starts after clipping. `phaseAnchor` stores a pinned time in axis units.
+    Older readers can display the sampled polyline but may join separate runs. The shape's normal color, width
+    and dash fields apply to signals too. The settings `chartSuggestions` and `angleSuggestions` default to true.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

@@ -18,6 +18,13 @@ pub(super) struct SignalState {
     /// The x/y coordinate systems of the open page with their signals: page id, change generation, charts.
     charts: Option<(String, u64, Vec<ChartInfo>)>,
     drag: Option<Drag>,
+    /// Last signal contact in axis units. Hover never moves an already selected set of handles.
+    contact: Option<(String, f64)>,
+    hover_t: Option<f64>,
+    pub(super) offer: Option<ChartOffer>,
+    pub(super) picker: Option<crate::color_picker::ColorPicker>,
+    entry: Option<Entry>,
+
     /// What holds the handle (pen, mouse or finger); other sources do not move it.
     source: Option<Source>,
     /// The coordinate system the pen or mouse is over, or was last pressed in (touch has no hover): its axis ends
@@ -27,6 +34,31 @@ pub(super) struct SignalState {
     near: Option<String>,
     /// A pen stroke runs in this coordinate system: its helper lines show while drawing.
     drawing_in: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Equation,
+    Period,
+    Height,
+    Anchor,
+}
+
+struct Entry {
+    id: String,
+    text: String,
+    kind: Field,
+    focus: bool,
+    error: bool,
+}
+
+pub(super) struct ChartOffer {
+    proposal: kritzel_core::chart_proposal::Proposal,
+    page: String,
+    ids: Vec<String>,
+    undo: usize,
+    until: u64,
+    at: [f64; 2],
 }
 
 /// A coordinate system of the open page and the signals in it (cached per change).
@@ -159,22 +191,19 @@ impl Editor {
             .chart_cache()
             .iter()
             .rev()
-            .find(|c| c.axes.contains(p, pad))
+            .find(|c| {
+                c.axes
+                    .contains(p, pad + diagram::eff_size(c.axes.geo()) * 0.8)
+            })
             .map(|c| {
                 let near = c
                     .signals
                     .iter()
                     .filter_map(|shape| {
-                        let line = shape
-                            .p
-                            .as_chunks::<2>()
-                            .0
-                            .windows(2)
-                            .map(|w| geom::seg_dist(p[0], p[1], w[0][0], w[0][1], w[1][0], w[1][1]))
-                            .fold(f64::INFINITY, f64::min);
+                        let line = signal::distance(shape, p);
                         let grips = Signal::of(shape)
                             .map(|sig| {
-                                sig.grips(&c.axes)
+                                sig.grips_near(&c.axes, Some(c.axes.axis(p)[0]), 0.)
                                     .iter()
                                     .map(|g| (g.point[0] - p[0]).hypot(g.point[1] - p[1]))
                                     .fold(f64::INFINITY, f64::min)
@@ -185,11 +214,11 @@ impl Editor {
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(id, _)| id);
-                (c.axes.id().to_owned(), near)
+                (c.axes.id().to_owned(), near, c.axes.axis(p)[0])
             });
-        (self.signal.focus, self.signal.near) = match found {
-            Some((chart, near)) => (Some(chart), near),
-            None => (None, None),
+        (self.signal.focus, self.signal.near, self.signal.hover_t) = match found {
+            Some((chart, near, t)) => (Some(chart), near, Some(t)),
+            None => (None, None, None),
         };
     }
 
@@ -235,12 +264,11 @@ impl Editor {
             .iter()
             .rev()
             .find(|c| c.axes.contains(middle, 10.0))
-            .cloned()
         else {
             return false;
         };
-        self.signal.focus = Some(chart.axes.id().to_owned());
-        let axes = &chart.axes;
+        // Keep paths in the cache even when there are many dense graphs on this page.
+        let axes = &chart.axes.clone();
         // A small head drawn at the tip of an impulse: the impulse already has one.
         if (b.r - b.l).max(b.b - b.t) * zoom < 30.0 {
             let tip_near = chart.signals.iter().any(|s| {
@@ -254,12 +282,14 @@ impl Editor {
                 return true;
             }
         }
+        self.signal.focus = Some(axes.id().to_owned());
         let Some(found) = kritzel_core::signal_recognition::recognize(&stroke.p, axes, zoom) else {
             return false;
         };
         self.next_id += 1;
         let id = format!("sg{}-{}", now_ms(), self.next_id);
         let mut shape = found.shape(axes, id.clone(), &stroke.pen, stroke.c, stroke.w);
+        shape.d = stroke.d;
         if let Some((seed, rough)) = axes.geo().spec.sketch {
             let seed = kritzel_core::sketch::seed(i64::from(seed), self.next_id);
             kritzel_core::sketch::Sketch::new(seed, rough).store(&mut shape);
@@ -267,15 +297,25 @@ impl Editor {
         // Drawn again over a signal of the same color and kind of line: the new one replaces it.
         let span =
             |s: &DocShape| geom::element_bounds(&Element::Shape(s.clone())).map(|b| (b.l, b.r));
+        let Some(chart) = self.cached_chart(axes.id()) else {
+            return false;
+        };
         let replaced: Vec<String> = span(&shape)
             .map(|(l, r)| {
                 chart
                     .signals
                     .iter()
-                    .filter(|old| old.c == shape.c)
                     .filter(|old| {
-                        Signal::of(old)
-                            .is_some_and(|o| (o.form == Form::Dirac) == (found.form == Form::Dirac))
+                        old.c == shape.c
+                            && crate::ink::dash_kind(old.d) == crate::ink::dash_kind(shape.d)
+                    })
+                    .filter(|old| {
+                        Signal::of(old).is_some_and(|o| {
+                            o.form == found.form
+                                && o.period == found.period
+                                && (o.base - found.base).abs() < axes.step_y() * 0.5
+                                && (o.t0 - found.t0).abs() <= axes.step_x() * 0.55
+                        })
                     })
                     .filter(|old| {
                         span(old).is_some_and(|(ol, or)| {
@@ -288,56 +328,89 @@ impl Editor {
                     .collect()
             })
             .unwrap_or_default();
+        let replaced = if replaced.len() == 1 {
+            replaced
+        } else {
+            Vec::new()
+        };
         self.append_element(element.clone());
-        self.snapshot();
+        if replaced.is_empty() {
+            self.undo.push(
+                kritzel_core::history::ElementEdit::SwapLast(Box::new(element.clone())).into(),
+            );
+        } else {
+            self.snapshot();
+        }
         let els = self.elements_mut();
         if let Some(last) = els.last_mut() {
             *last = Element::Shape(shape);
         }
-        els.retain(|e| !e.id().is_some_and(|i| replaced.iter().any(|r| r == i)));
+        if !replaced.is_empty() {
+            els.retain(|e| !e.id().is_some_and(|i| replaced.iter().any(|r| r == i)));
+        }
         self.sel.retain(|s| !replaced.contains(s));
         self.selection_scene = None;
         self.invalidate_shapes();
         true
     }
 
-    /// The topmost signal (or coordinate system, by its axis lines) under a pen tap, for selecting it.
-    pub(super) fn signal_tap_target(&self, x: f64, y: f64) -> Option<String> {
-        let reach = 8.0 / f64::from(self.zoom.max(0.05));
-        let on_line = |p: &[f64]| {
-            p.as_chunks::<2>()
-                .0
-                .windows(2)
-                .any(|w| geom::seg_dist(x, y, w[0][0], w[0][1], w[1][0], w[1][1]) <= reach)
-        };
-        for e in self.elements().iter().rev() {
-            match e {
-                Element::Shape(s) if s.k == signal::KIND && !e.locked() && on_line(&s.p) => {
-                    return Some(s.id.clone());
-                }
-                Element::Diagram(d) if !e.locked() => {
-                    if let Some(axes) = Axes::of(d) {
-                        let (x0, x1) = axes.x_range();
-                        let (y0, y1) = axes.y_range();
-                        let (zx, zy) = (0f64.clamp(x0, x1), 0f64.clamp(y0, y1));
-                        let lines = [
-                            axes.page([x0, zy]),
-                            axes.page([x1, zy]),
-                            axes.page([zx, y0]),
-                            axes.page([zx, y1]),
-                        ];
-                        let hit = |a: [f64; 2], b: [f64; 2]| {
-                            geom::seg_dist(x, y, a[0], a[1], b[0], b[1]) <= reach * 0.75
-                        };
-                        if hit(lines[0], lines[1]) || hit(lines[2], lines[3]) {
-                            return Some(d.id.clone());
-                        }
-                    }
-                }
-                _ => {}
-            }
+    /// Closest visible path wins before either axis, independent of the order in the file.
+    pub(super) fn signal_tap_target(&mut self, x: f64, y: f64) -> Option<String> {
+        self.chart_target([x, y], 10.)
+    }
+
+    pub(super) fn chart_target(&mut self, p: [f64; 2], pixels: f64) -> Option<String> {
+        let reach = pixels / f64::from(self.zoom.max(0.05));
+        let charts = self.chart_cache();
+        let nearest = charts
+            .iter()
+            .rev()
+            .flat_map(|c| c.signals.iter().rev().map(move |s| (s, c)))
+            .filter(|(_, c)| c.axes.contains(p, reach))
+            .map(|(s, c)| (s, c, signal::distance(s, p)))
+            .filter(|(s, _, d)| *d <= reach + s.w * 0.5)
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some((s, c, _)) = nearest {
+            let id = s.id.clone();
+            self.signal.contact = Some((id.clone(), c.axes.axis(p)[0]));
+            return Some(id);
         }
-        None
+        charts
+            .iter()
+            .rev()
+            .find(|c| c.axes.axis_hit(p, reach * 0.65))
+            .map(|c| c.axes.id().to_owned())
+    }
+
+    pub(super) fn chart_selection(&self) -> bool {
+        let [id] = self.sel.as_slice() else {
+            return false;
+        };
+        self.elements().iter().any(|e| match e {
+            Element::Shape(s) => s.id == *id && s.k == signal::KIND,
+            Element::Diagram(d) => d.id == *id && Axes::of(d).is_some(),
+            _ => false,
+        })
+    }
+
+    fn contact(&self, id: &str) -> Option<f64> {
+        self.signal
+            .contact
+            .as_ref()
+            .filter(|(s, _)| s == id)
+            .map(|(_, t)| *t)
+    }
+
+    fn spacing(&self) -> f64 {
+        (if cfg!(target_os = "android") {
+            50.
+        } else {
+            28.
+        }) / f64::from(self.zoom.max(0.05))
+    }
+
+    pub(super) fn signal_owner(&self) -> Option<Source> {
+        self.signal.drag.as_ref().and(self.signal.source)
     }
 
     /// The selected signal with its axes, when exactly one signal in a coordinate system is selected.
@@ -355,7 +428,7 @@ impl Editor {
     }
 
     /// The selected coordinate system, when exactly one unturned x/y one is selected.
-    fn selected_coordinate_system(&self) -> Option<(Diagram, Axes)> {
+    pub(super) fn selected_coordinate_system(&self) -> Option<(Diagram, Axes)> {
         let [id] = &self.sel[..] else {
             return None;
         };
@@ -399,15 +472,46 @@ impl Editor {
     /// 2026-12-14): pressing where a handle is means dragging it; pressing anywhere else draws as usual. A pen press in
     /// a coordinate system shows its helper lines while drawing. Pen, mouse and finger.
     pub(super) fn begin_signal_drag(&mut self, src: Source, x: f32, y: f32) -> bool {
-        if self.read_only || self.signal.drag.is_some() {
+        if self.read_only
+            || self.signal.drag.is_some()
+            || self.hl()
+            || !matches!(
+                self.tool,
+                Tool::Pen(_) | Tool::Lasso | Tool::Hand | Tool::Shape
+            )
+        {
             return false;
         }
         self.signal.source = Some(src);
         let (x, y) = (f64::from(x), f64::from(y));
         let reach = self.reach(src);
         if let Some((shape, sig, axes)) = self.selected_signal()
-            && let Some((role, at)) = signal::hit(&shape, &axes, x, y, reach)
+            && let Some((role, at)) = signal::hit_near(
+                &shape,
+                &axes,
+                [x, y],
+                reach,
+                self.contact(&shape.id),
+                self.spacing(),
+            )
+            && (role != Role::Shift
+                || (sig.form != Form::Equation
+                    && self.chart_target([x, y], 10.).as_ref() == Some(&shape.id)))
         {
+            // At low zoom the last value and the arrow tip may be closer than one pen target.
+            if matches!(role, Role::End | Role::Start | Role::Shift)
+                && let Some(end) = Self::axis_end_at(&axes, x, y, reach)
+                && let Some((_, tip)) = Self::axis_ends(&axes).into_iter().find(|(e, _)| *e == end)
+                && (x - tip[0]).hypot(y - tip[1]) < signal::distance(&shape, [x, y])
+                && let Some(Element::Diagram(chart)) = self
+                    .elements()
+                    .iter()
+                    .find(|e| e.id() == Some(axes.id()) && !e.locked())
+                    .cloned()
+            {
+                self.start_axis_grab(chart, end, [x, y]);
+                return true;
+            }
             self.start_signal_grab(shape, sig, axes, role, at, [x, y]);
             return true;
         }
@@ -422,7 +526,7 @@ impl Editor {
         let focus = self.signal.focus.clone();
         if let Some(chart_id) = &focus {
             // Smaller reach than for a selected object, so strokes that start near a handle still draw.
-            let reach = reach * 0.8;
+            let grip_reach = reach * 0.75;
             let axes = self.cached_chart(chart_id).map(|c| c.axes.clone());
             if let Some(axes) = axes
                 && let Some(end) = Self::axis_end_at(&axes, x, y, reach)
@@ -442,9 +546,17 @@ impl Editor {
             });
             if let Some((shape, axes)) = near
                 && let Some(sig) = Signal::of(&shape)
-                && let Some((role, at)) = signal::hit(&shape, &axes, x, y, reach)
+                && let Some((role, at)) = signal::hit_near(
+                    &shape,
+                    &axes,
+                    [x, y],
+                    grip_reach,
+                    self.signal.hover_t,
+                    self.spacing(),
+                )
                 && !matches!(role, Role::Shift | Role::Start | Role::End)
             {
+                self.signal.contact = Some((shape.id.clone(), axes.axis([x, y])[0]));
                 self.sel = vec![shape.id.clone()];
                 self.sel_bar = None;
                 self.start_signal_grab(shape, sig, axes, role, at, [x, y]);
@@ -476,6 +588,10 @@ impl Editor {
         press: [f64; 2],
     ) {
         let grab = axes.axis(press);
+        self.signal.contact = Some((
+            shape.id.clone(),
+            if role == Role::Shift { grab[0] } else { at[0] },
+        ));
         self.signal.drag = Some(Drag::Signal(Box::new(SignalDrag {
             id: shape.id.clone(),
             role,
@@ -523,11 +639,37 @@ impl Editor {
             return false;
         };
         let (x, y) = (f64::from(x), f64::from(y));
+        // Do not snap anything on a tap. Pen jitter and a palm cancelling a second pointer are common.
+        let (start, stepped) = match &drag {
+            Drag::Signal(d) => (d.axes.page(d.grab), d.stepped),
+            Drag::Axis(d) => (d.grab, d.stepped),
+        };
+        let threshold = if self.signal.source == Some(Source::Touch) {
+            9.
+        } else {
+            5.
+        };
+        if !stepped && (x - start[0]).hypot(y - start[1]) * f64::from(self.zoom) < threshold {
+            self.signal.drag = Some(drag);
+            return true;
+        }
         let drag = match drag {
             Drag::Signal(mut d) => {
                 let now = d.axes.axis([x, y]);
                 let unit = d.axes.unit(f64::from(self.zoom), DRAG_SNAP_PX);
-                let mut next = d.original.dragged(d.role, d.grip, d.grab, now, unit);
+                let mut next = if d.role == Role::Period {
+                    d.original.drag_period(
+                        d.grip[0],
+                        now[0] - d.grab[0],
+                        unit[0],
+                        signal::pin(&d.original_shape),
+                    )
+                } else {
+                    d.original.dragged(d.role, d.grip, d.grab, now, unit)
+                };
+                if d.role == Role::Period || d.role == Role::Shift {
+                    self.signal.contact = Some((d.id.clone(), d.grip[0] + now[0] - d.grab[0]));
+                }
                 if matches!(d.role, Role::Start | Role::End) {
                     next = next.fit_range(&d.axes);
                 }
@@ -544,6 +686,11 @@ impl Editor {
                         .find(|e| e.id() == Some(id.as_str()))
                     {
                         next.apply(shape, &axes);
+                        if d.role == Role::Shift
+                            && let Some(a) = signal::pin(&d.original_shape)
+                        {
+                            signal::set_pin(shape, Some(a + next.t0 - d.original.t0));
+                        }
                     }
                     self.selection_scene = None;
                     self.invalidate_shapes();
@@ -562,7 +709,7 @@ impl Editor {
                         d.stepped = true;
                     }
                     let axes = Axes::of(&chart);
-                    let originals = d.signals.clone();
+                    let originals = &d.signals;
                     for e in self.elements_mut().iter_mut() {
                         match e {
                             Element::Diagram(c) if c.id == d.id => *c = chart.clone(),
@@ -642,6 +789,12 @@ impl Editor {
         let Some(drag) = self.signal.drag.take() else {
             return true;
         };
+        if let Drag::Axis(d) = &drag
+            && !d.stepped
+        {
+            self.sel = vec![d.id.clone()];
+            self.sel_bar = None;
+        }
         if let Drag::Signal(d) = drag
             && d.stepped
         {
@@ -709,7 +862,15 @@ impl Editor {
             Some(role) => role,
             None => {
                 if let Some((shape, _, axes)) = self.selected_signal() {
-                    signal::hit(&shape, &axes, x, y, reach)?.0
+                    signal::hit_near(
+                        &shape,
+                        &axes,
+                        [x, y],
+                        reach,
+                        self.contact(&shape.id),
+                        self.spacing(),
+                    )?
+                    .0
                 } else {
                     let (_, axes) = self.selected_coordinate_system()?;
                     let end = Self::axis_ends(&axes)
@@ -815,52 +976,82 @@ impl Editor {
             }
             return;
         }
-        let paint_grips = |sig: &Signal, axes: &Axes, active: Option<Role>, faint: bool| {
-            // The faint copy that makes a single pulse periodic (selected only, it would be busy on hover).
-            if !faint
-                && active.is_none_or(|r| r == Role::Repeat)
-                && let Some(ghost) = sig.ghost(axes)
-            {
-                let pts: Vec<Pos2> = ghost.into_iter().map(to_screen).collect();
-                painter.extend(Shape::dashed_line(
-                    &pts,
-                    Stroke::new(1.5, accent.gamma_multiply(0.55)),
-                    5.0,
-                    4.0,
-                ));
-            }
-            for g in sig.grips(axes) {
-                let p = to_screen(g.point);
-                let on = active == Some(g.role);
-                match g.role {
-                    Role::Start | Role::End if faint => {}
-                    Role::Start | Role::End => handle(p, on, true, false),
-                    Role::Repeat => {
-                        let a = if faint { 0.5 } else { 1.0 };
-                        painter.circle(
-                            p,
-                            8.0,
-                            th.surface.gamma_multiply(a),
-                            Stroke::new(1.5, accent.gamma_multiply(a)),
-                        );
-                        painter.text(
-                            p,
-                            Align2::CENTER_CENTER,
-                            "+",
-                            font(14.0, W::Semi),
-                            accent.gamma_multiply(a),
-                        );
-                    }
-                    _ => handle(p, on, false, faint),
+        let paint_grips =
+            |sig: &Signal, axes: &Axes, active: Option<Role>, faint: bool, near: Option<f64>| {
+                // The faint copy that makes a single pulse periodic (selected only, it would be busy on hover).
+                if !faint
+                    && active.is_none_or(|r| r == Role::Repeat)
+                    && let Some(ghost) = sig.ghost(axes)
+                {
+                    let pts: Vec<Pos2> = ghost.into_iter().map(to_screen).collect();
+                    painter.extend(Shape::dashed_line(
+                        &pts,
+                        Stroke::new(1.5, accent.gamma_multiply(0.55)),
+                        5.0,
+                        4.0,
+                    ));
                 }
-            }
-        };
+                for g in sig.grips_near(axes, near, self.spacing()) {
+                    let p = to_screen(g.point);
+                    let on = active == Some(g.role);
+                    let actual = to_screen(axes.page(g.at));
+                    if !faint && p.distance(actual) > 1. {
+                        painter.line_segment([actual, p], Stroke::new(1., accent));
+                    }
+                    match g.role {
+                        Role::Start | Role::End if faint => {}
+                        Role::Start | Role::End => handle(p, on, true, false),
+                        Role::Repeat => {
+                            let a = if faint { 0.5 } else { 1.0 };
+                            painter.circle(
+                                p,
+                                8.0,
+                                th.surface.gamma_multiply(a),
+                                Stroke::new(1.5, accent.gamma_multiply(a)),
+                            );
+                            painter.text(
+                                p,
+                                Align2::CENTER_CENTER,
+                                "+",
+                                font(14.0, W::Semi),
+                                accent.gamma_multiply(a),
+                            );
+                        }
+                        Role::Period | Role::Height if !faint => {
+                            let r = if cfg!(target_os = "android") {
+                                15.
+                            } else if on {
+                                12.
+                            } else {
+                                10.
+                            };
+                            painter.circle(p, r, accent, Stroke::new(1.5, th.surface));
+                            painter.text(
+                                p,
+                                Align2::CENTER_CENTER,
+                                if g.role == Role::Period { "T" } else { "A" },
+                                font(12., W::Semi),
+                                th.onacc,
+                            );
+                        }
+                        _ => handle(p, on, false, faint),
+                    }
+                }
+            };
         if let Some((shape, sig, axes)) = self.selected_signal() {
             let active = match dragging {
                 Some(Drag::Signal(d)) if d.id == shape.id => Some(d.role),
                 _ => None,
             };
-            paint_grips(&sig, &axes, active, false);
+            if let Some(a) = signal::pin(&shape).filter(|_| sig.period.is_some()) {
+                let [x, y] = axes.page([a, sig.value(a, true)]);
+                let p = to_screen([x, y]);
+                let (lo, hi) = axes.y_range();
+                let path = [to_screen(axes.page([a, lo])), to_screen(axes.page([a, hi]))];
+                painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, th.acc), 5., 4.));
+                painter.circle_stroke(p, 14., Stroke::new(2., th.acc));
+            }
+            paint_grips(&sig, &axes, active, false, self.contact(&shape.id));
             if let Some(Drag::Signal(d)) = dragging
                 && d.id == shape.id
             {
@@ -896,7 +1087,7 @@ impl Editor {
             .and_then(|id| chart.signals.iter().find(|s| s.id == id))
             && let Some(sig) = Signal::of(shape)
         {
-            paint_grips(&sig, &chart.axes, None, true);
+            paint_grips(&sig, &chart.axes, None, true, self.signal.hover_t);
         }
     }
 
@@ -973,7 +1164,7 @@ impl Editor {
                 }
             }
             _ => sig
-                .grips(&d.axes)
+                .grips_near(&d.axes, self.contact(&d.id), self.spacing())
                 .into_iter()
                 .find(|g| g.role == d.role)
                 .map_or(d.grip, |g| g.at),
@@ -1120,6 +1311,7 @@ impl Editor {
             self.pen_color as i32 as i64,
             2.0,
         );
+        shape.d = (self.pen_dash != 0).then_some(self.pen_dash);
         if let Some((seed, rough)) = axes.geo().spec.sketch {
             kritzel_core::sketch::Sketch::new(
                 kritzel_core::sketch::seed(i64::from(seed), self.next_id),
@@ -1134,11 +1326,301 @@ impl Editor {
         self.invalidate_shapes();
     }
 
+    fn enter_value(&mut self, id: &str, kind: Field, text: String) {
+        self.signal.entry = Some(Entry {
+            id: id.to_owned(),
+            kind,
+            text,
+            focus: true,
+            error: false,
+        });
+    }
+
+    fn save_entry(&mut self, entry: &Entry) -> bool {
+        if self.read_only || self.sel.as_slice() != [entry.id.as_str()] {
+            return false;
+        }
+        if entry.kind == Field::Equation {
+            let (mut shape, axes, insert) =
+                if let Some((_, axes)) = self.selected_coordinate_system() {
+                    self.next_id += 1;
+                    let mut shape = Signal::new(Form::Equation, 0., 1.).shape(
+                        &axes,
+                        format!("sg{}-{}", now_ms(), self.next_id),
+                        "BALLPOINT",
+                        self.pen_color as i32 as i64,
+                        self.width(),
+                    );
+                    shape.d = (self.pen_dash != 0).then_some(self.pen_dash);
+                    if let Some((seed, rough)) = axes.geo().spec.sketch {
+                        kritzel_core::sketch::Sketch::new(seed, rough).store(&mut shape);
+                    }
+                    (shape, axes, true)
+                } else if let Some((shape, sig, axes)) = self.selected_signal()
+                    && sig.form == Form::Equation
+                {
+                    (shape, axes, false)
+                } else {
+                    return false;
+                };
+            if !Signal::set_equation(&mut shape, &axes, &entry.text) {
+                return false;
+            }
+            if insert {
+                self.sel = vec![shape.id.clone()];
+                self.append_element(Element::Shape(shape));
+            } else {
+                self.replace_signal(shape);
+            }
+            self.selection_scene = None;
+            self.invalidate_shapes();
+            return true;
+        }
+        let Ok(v) = entry
+            .text
+            .trim()
+            .replace(',', ".")
+            .replace('−', "-")
+            .parse::<f64>()
+        else {
+            return false;
+        };
+        if !v.is_finite() {
+            return false;
+        }
+        let Some((mut shape, sig, axes)) = self.selected_signal() else {
+            return false;
+        };
+        match entry.kind {
+            Field::Period => {
+                let Some(next) = sig.with_period(v) else {
+                    return false;
+                };
+                let next = sig.pin_period(next, signal::pin(&shape));
+                self.change_signal(|_, _| next);
+            }
+            Field::Height => {
+                if v.abs() < 1e-6 || v.abs() > 1e9 {
+                    return false;
+                }
+                self.change_signal(|s, _| Signal { height: v, ..s });
+            }
+            Field::Anchor => {
+                let (lo, hi) = axes.x_range();
+                if !(lo..=hi).contains(&v) {
+                    return false;
+                }
+                signal::set_pin(&mut shape, Some(v));
+                self.replace_signal(shape);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn replace_signal(&mut self, shape: DocShape) {
+        if let Some(i) = self
+            .elements()
+            .iter()
+            .position(|e| e.id() == Some(&shape.id) && !e.locked())
+            && !matches!(&self.elements()[i],Element::Shape(s) if *s==shape)
+        {
+            self.snapshot();
+            self.elements_mut()[i] = Element::Shape(shape);
+            self.selection_scene = None;
+            self.invalidate_shapes();
+        }
+    }
+
+    /// The entry replaces the parameter chips within the bar. Outside presses discard incomplete input.
+    fn entry_ui(&mut self, ui: &mut Ui, lk: sel_bar::Look, th: &Theme) -> bool {
+        let Some(mut e) = self.signal.entry.take() else {
+            return false;
+        };
+        if self.sel.as_slice() != [e.id.as_str()] {
+            return false;
+        }
+        let equation = e.kind == Field::Equation;
+        let name = match e.kind {
+            Field::Equation => "f(x)",
+            Field::Period => "T",
+            Field::Height => "A",
+            Field::Anchor => "t",
+        };
+        ui.label(
+            egui::RichText::new(name)
+                .font(font(13., W::Semi))
+                .color(lk.ink),
+        );
+        let edit = crate::widgets::text_field(
+            ui,
+            th,
+            &mut e.text,
+            if equation { "2·sin(π·t)" } else { "1" },
+            if equation { 210. } else { 90. },
+        );
+        if e.focus {
+            edit.request_focus();
+            e.focus = false;
+        }
+        if edit.changed() {
+            e.error = false;
+        }
+        let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ok = sel_bar::text_button(ui, 0., egui::RichText::new("✓"), true, lk, "Übernehmen")
+            .clicked()
+            || submit;
+        let close = sel_bar::text_button(ui, 0., egui::RichText::new("×"), false, lk, "Abbrechen")
+            .clicked()
+            || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if e.kind == Field::Anchor
+            && let Some((mut shape, _, _)) = self.selected_signal()
+            && signal::pin(&shape).is_some()
+            && sel_bar::text_button(
+                ui,
+                0.,
+                egui::RichText::new(crate::i18n::t("Lösen")),
+                false,
+                lk,
+                "Anker lösen",
+            )
+            .clicked()
+        {
+            signal::set_pin(&mut shape, None);
+            self.replace_signal(shape);
+            return true;
+        }
+        if ok && !self.save_entry(&e) {
+            e.error = true;
+            e.focus = true;
+        } else if ok || close {
+            return true;
+        }
+        if e.error {
+            let msg = match e.kind {
+                Field::Equation => "Formel prüfen – kein sichtbarer Graph",
+                Field::Period => "T muss positiv sein und zum Puls passen",
+                Field::Height => "Amplitude ungleich null eingeben",
+                Field::Anchor => "Wert auf der Zeitachse wählen",
+            };
+            ui.label(egui::RichText::new(crate::i18n::tx(msg)).color(lk.ink));
+        }
+        self.signal.entry = Some(e);
+        true
+    }
+
+    /// A deterministic way to reach coincident signals and curves clipped completely out of view.
+    fn cycle_signal(
+        &mut self,
+        ui: &mut Ui,
+        lk: sel_bar::Look,
+        chart: &str,
+        current: Option<&str>,
+    ) -> bool {
+        if self.signal.drag.is_some() {
+            return false;
+        }
+        let Some(c) = self.chart_cache().iter().find(|c| c.axes.id() == chart) else {
+            return false;
+        };
+        let n = c.signals.len();
+        if n == 0 || (n == 1 && current.is_some()) {
+            return false;
+        }
+        let index = c
+            .signals
+            .iter()
+            .position(|s| Some(s.id.as_str()) == current);
+        let label = match index {
+            Some(i) => format!("{}/{} →", i + 1, n),
+            None => format!("{} ({n})", crate::i18n::t("Signale")),
+        };
+        if sel_bar::text_button(
+            ui,
+            0.,
+            egui::RichText::new(label),
+            false,
+            lk,
+            "Nächstes Signal auswählen",
+        )
+        .clicked()
+        {
+            let next = &c.signals[index.map_or(0, |i| (i + 1) % n)];
+            self.sel = vec![next.id.clone()];
+            self.sel_bar = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn signal_style(&mut self, ui: &mut Ui, lk: sel_bar::Look, th: &Theme, shape: &DocShape) {
+        let dash = crate::ink::dash_kind(shape.d);
+        let preview = |p: &egui::Painter, r: Rect, kind, color| {
+            super::tool_row::line_preview(
+                p,
+                pos2(r.left() + 7., r.center().y),
+                pos2(r.right() - 7., r.center().y),
+                2.,
+                kind,
+                color,
+            );
+        };
+        let resp = sel_bar::button(ui, 52., false, lk, "Strichart", |p, r| {
+            preview(p, r, dash, lk.ink)
+        });
+        let mut chosen = None;
+        sel_bar::menu(&resp, |ui| {
+            super::pointer::menu_caption(ui, th, "Strichart");
+            ui.horizontal(|ui| {
+                for (i, name) in super::tool_row::DASH_NAMES.iter().enumerate() {
+                    let kind = i as i64;
+                    let look = sel_bar::Look::menu(th);
+                    if sel_bar::button(ui, 60., dash == kind, look, name, |p, r| {
+                        preview(p, r, kind, th.ink)
+                    })
+                    .clicked()
+                    {
+                        chosen = Some(kind);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        if let Some(kind) = chosen
+            && kind != dash
+        {
+            self.apply_touch_command(kritzel_core::selection::Command::Dash { kind });
+        }
+    }
+
     /// Selection bar: "Signal" for a selected signal (form, periodic) and "Koordinatensystem" plus "Handgezeichnet"
     /// for a selected coordinate system (both views).
     pub(super) fn signal_buttons(&mut self, ui: &mut Ui, lk: sel_bar::Look, th: &Theme) {
-        if let Some((_, sig, axes)) = self.selected_signal() {
+        if self.entry_ui(ui, lk, th) {
+            return;
+        }
+        let action = |ui: &mut Ui, label: &str, on: bool, tip: &str| {
+            sel_bar::text_button(ui, 0., egui::RichText::new(label), on, lk, tip).clicked()
+        };
+        if let Some((shape, sig, axes)) = self.selected_signal() {
+            if self.cycle_signal(ui, lk, axes.id(), Some(&shape.id)) {
+                return;
+            }
             sel_bar::separator(ui, lk);
+            self.signal_style(ui, lk, th, &shape);
+            if sig.form == Form::Equation {
+                let src = signal::equation(&shape).unwrap_or_default();
+                let label = if src.chars().count() > 25 {
+                    format!("{}…", src.chars().take(24).collect::<String>())
+                } else {
+                    src.to_owned()
+                };
+                if action(ui, &label, false, "Gleichung bearbeiten") {
+                    self.enter_value(&shape.id, Field::Equation, src.to_owned());
+                }
+                return;
+            }
             let label = format!("{} ▾", crate::i18n::tx(sig.form.label()));
             let resp = sel_bar::text_button(
                 ui,
@@ -1149,7 +1631,7 @@ impl Editor {
                 "Art des Signals und periodisch",
             );
             let mut pick: Option<Form> = None;
-            let mut repeat: Option<bool> = None;
+            let full = sig.fills_axis();
             sel_bar::menu(&resp, |ui| {
                 ui.set_width(330.0);
                 super::pointer::menu_caption(ui, th, "Signal");
@@ -1163,26 +1645,50 @@ impl Editor {
                     }
                 });
             });
-            // Periodic on and off with one tap, right in the bar (no menu).
-            if sig.form.repeats()
-                && sel_bar::text_button(
+            if sig.form.repeats() || sig.form.periodic() {
+                if action(
                     ui,
-                    0.0,
-                    egui::RichText::new(crate::i18n::t("Periodisch")),
-                    sig.period.is_some(),
-                    lk,
+                    crate::i18n::t("Periodisch"),
+                    full,
                     "Wiederholen oder einmal",
+                ) {
+                    self.change_signal(|s, a| s.repeat_on_axis(!full, a));
+                }
+                if let Some(t) = sig.period {
+                    let t = signal::format_value(t);
+                    if action(ui, &format!("T = {t}"), false, "Periode eingeben") {
+                        self.enter_value(&shape.id, Field::Period, t);
+                    }
+                    let a = signal::format_value(sig.height);
+                    if action(ui, &format!("A = {a}"), false, "Amplitude eingeben") {
+                        self.enter_value(&shape.id, Field::Height, a);
+                    }
+                    let pin = signal::pin(&shape);
+                    let label = crate::i18n::t("Anker");
+                    let label = pin.map_or_else(
+                        || label.to_owned(),
+                        |a| format!("{label} {}", signal::format_value(a)),
+                    );
+                    if action(ui, &label, pin.is_some(), "Phase an dieser Stelle fixieren") {
+                        let v = self.contact(&shape.id).or(pin).unwrap_or(sig.t0);
+                        self.enter_value(&shape.id, Field::Anchor, signal::format_value(v));
+                    }
+                }
+            } else if matches!(sig.form, Form::Ramp | Form::Step | Form::Exp)
+                && action(
+                    ui,
+                    crate::i18n::t("Bis zum Rand"),
+                    sig.to.is_none(),
+                    "Bis zum Rand",
                 )
-                .clicked()
             {
-                repeat = Some(sig.period.is_none());
+                self.change_signal(|s, _| Signal {
+                    to: s.to.is_none().then_some(s.t0 + s.width),
+                    ..s
+                });
             }
             if let Some(form) = pick {
                 self.change_signal(|s, _| s.with_form(form));
-            }
-            if let Some(on) = repeat {
-                let step = axes.step_x();
-                self.change_signal(|s, _| s.with_repeat(on, step));
             }
             return;
         }
@@ -1190,6 +1696,9 @@ impl Editor {
             return;
         };
         let spec = Spec::from_map(&chart.s);
+        if self.cycle_signal(ui, lk, &chart.id, None) {
+            return;
+        }
         sel_bar::separator(ui, lk);
         let resp = sel_bar::text_button(
             ui,
@@ -1203,7 +1712,6 @@ impl Editor {
             Preset(Spec),
             Grid(i64),
             Add(Form),
-            Digits,
         }
         let mut pick: Option<Pick> = None;
         sel_bar::menu(&resp, |ui| {
@@ -1252,13 +1760,18 @@ impl Editor {
                     }
                 });
             }
-            super::pointer::menu_caption(ui, th, "Ziffern");
-            row(ui, &mut |ui| {
-                if crate::widgets::chip(ui, th, false, "Eigene Ziffern aufnehmen …").clicked() {
-                    pick = Some(Pick::Digits);
-                }
-            });
         });
+        if action(ui, crate::i18n::t("Gleichung"), false, "Gleichung einfügen") {
+            self.enter_value(&chart.id, Field::Equation, String::new());
+        }
+        if action(
+            ui,
+            crate::i18n::t("Eigene Ziffern"),
+            false,
+            "Eigene Ziffern aufnehmen …",
+        ) {
+            self.begin_digit_recording();
+        }
         // Helper lines in the background on and off with one tap (user wish 2026-12-14: no pop-ups).
         let lines = (1..=2).contains(&spec.grid);
         if sel_bar::text_button(
@@ -1305,7 +1818,6 @@ impl Editor {
             }),
             Some(Pick::Grid(value)) => self.change_coordinate_system(|s, _| s.grid = value),
             Some(Pick::Add(form)) => self.add_signal(form),
-            Some(Pick::Digits) => self.begin_digit_recording(),
             None => {}
         }
     }
@@ -1343,6 +1855,223 @@ impl Editor {
         self.invalidate_shapes();
     }
 
+    pub(super) fn cancel_signal_entry(&mut self) {
+        self.signal.entry = None;
+    }
+
+    /// Hold recognition may have split a rectangular pulse into several lines. Keep the
+    /// entire chain together, whether the user accepts conversion or restores the ink.
+    pub(super) fn held_pulse(&mut self, parts: &[Element], ink: &mut Vec<f64>, now: u64) -> bool {
+        if self.read_only
+            || self.hl()
+            || self.schematic_mode
+            || self.no_wire
+            || !parts
+                .iter()
+                .all(|e| matches!(e,Element::Shape(s) if s.k=="LINE"))
+        {
+            return false;
+        }
+        let Some(Element::Shape(s)) = parts.last() else {
+            return false;
+        };
+        let source = Element::Stroke(kritzel_core::model::Stroke {
+            id: s.id.clone(),
+            pen: s.pen.clone(),
+            c: s.c,
+            w: s.w,
+            d: s.d,
+            p: std::mem::take(ink),
+            extra: Default::default(),
+        });
+        if self.try_signal(&source) {
+            return true;
+        }
+        if self.chart_suggestions
+            && let Some(b) = geom::element_bounds(&source)
+            && !self
+                .chart_cache()
+                .iter()
+                .any(|c| c.axes.contains([b.center().0, b.center().1], 6.))
+            && let Some(proposal) =
+                kritzel_core::chart_proposal::propose(&source, None, self.zoom.into())
+        {
+            self.signal.offer = Some(ChartOffer {
+                proposal,
+                page: self.page_ref().id.clone(),
+                ids: parts
+                    .iter()
+                    .rev()
+                    .filter_map(Element::id)
+                    .map(str::to_owned)
+                    .collect(),
+                undo: self.undo.len() + 1,
+                until: now + 2000,
+                at: [b.center().0, b.t],
+            });
+        }
+        if let Element::Stroke(stroke) = source {
+            *ink = stroke.p;
+        }
+        false
+    }
+
+    /// The hold recognizer and the shape tool both produce CURVE instead of ink. Reuse the chart
+    /// directly under such a wave. Off the chart, leave ink untouched until explicitly accepted.
+    pub(super) fn after_sketch(&mut self, now: u64) -> bool {
+        use kritzel_core::chart_proposal;
+        if self.valid_chart_offer(now) {
+            return true;
+        }
+        if self.read_only || self.schematic_mode || self.hl() || self.no_wire {
+            return false;
+        }
+        let Some(last) = self.elements().last() else {
+            return false;
+        };
+        let curve = matches!(last, Element::Shape(s) if s.k == "CURVE");
+        if !curve
+            && (!self.chart_suggestions
+                || !matches!(last, Element::Stroke(_) | Element::Shape(_))
+                || matches!(last, Element::Shape(s) if s.k != "LINE"))
+        {
+            return false;
+        }
+        let Some(b) = geom::element_bounds(last) else {
+            return false;
+        };
+        if !curve && (b.r - b.l).max(b.b - b.t) * f64::from(self.zoom) < 60. {
+            return false;
+        }
+        let (x, y) = b.center();
+        let axes = self
+            .chart_cache()
+            .iter()
+            .rev()
+            .find(|c| c.axes.contains([x, y], 6.))
+            .map(|c| c.axes.clone());
+        let Some(last) = self.elements().last() else {
+            return false;
+        };
+        if let Some(axes) = axes {
+            if let Element::Shape(shape) = last
+                && curve
+                && let Some(wave) = kritzel_core::wave::Wave::from_curve(&shape.p)
+                && let Some(sig) = chart_proposal::wave_signal(wave, &axes)
+                && let Some(signal) = chart_proposal::as_signal(last, sig, &axes)
+            {
+                self.undo.push(
+                    kritzel_core::history::ElementEdit::SwapLast(Box::new(last.clone())).into(),
+                );
+                if let Some(slot) = self.elements_mut().last_mut() {
+                    *slot = Element::Shape(signal);
+                }
+                self.selection_scene = None;
+                self.keep_ink = None;
+                self.invalidate_shapes();
+                return true;
+            }
+            return false;
+        }
+        if !self.chart_suggestions {
+            return false;
+        }
+        let Some(proposal) =
+            chart_proposal::propose(last, self.elements().iter().rev().nth(1), self.zoom.into())
+        else {
+            return false;
+        };
+        let count = if proposal.signal.is_some() { 1 } else { 2 };
+        let ids = self
+            .elements()
+            .iter()
+            .rev()
+            .take(count)
+            .filter_map(Element::id)
+            .map(str::to_owned)
+            .collect();
+        self.signal.offer = Some(ChartOffer {
+            proposal,
+            page: self.page_ref().id.clone(),
+            ids,
+            undo: self.undo.len(),
+            until: now + 2000,
+            at: [x, b.t],
+        });
+        true
+    }
+
+    fn valid_chart_offer(&self, now: u64) -> bool {
+        self.signal.offer.as_ref().is_some_and(|o| {
+            self.chart_suggestions
+                && !self.read_only
+                && o.page == self.page_ref().id
+                && o.undo == self.undo.len()
+                && now < o.until
+                && !o.ids.is_empty()
+                && o.ids.len() <= self.elements().len()
+                && o.ids
+                    .iter()
+                    .zip(self.elements().iter().rev())
+                    .all(|(id, e)| e.id() == Some(id.as_str()) && !e.locked())
+        })
+    }
+
+    pub(super) fn show_chart_offer(&mut self, ui: &Ui, th: &Theme, cx: &CanvasFrame) {
+        if self.signal.offer.is_none() {
+            return;
+        }
+        if !cx.allow_start
+            || self.input_blocked
+            || !ui.is_enabled()
+            || !self.valid_chart_offer(cx.tip_time)
+        {
+            self.signal.offer = None;
+            return;
+        }
+        if let Some(o) = &self.signal.offer
+            && self.sketch_action(ui, th, cx, o.at, o.until, "In Koordinatensystem umwandeln?")
+        {
+            self.accept_chart_offer(cx.tip_time);
+        }
+    }
+
+    fn accept_chart_offer(&mut self, now: u64) {
+        if !self.valid_chart_offer(now) {
+            return;
+        }
+        let Some(o) = self.signal.offer.take() else {
+            return;
+        };
+        let mut chart = o.proposal.chart;
+        self.next_id += 1;
+        chart.id = format!("dg{}-{}", now_ms(), self.next_id);
+        let Some(axes) = Axes::of(&chart) else {
+            return;
+        };
+        let mut selected = chart.id.clone();
+        let mut result = vec![Element::Diagram(chart)];
+        if let Some(sig) = o.proposal.signal {
+            let Some(shape) = self
+                .elements()
+                .last()
+                .and_then(|s| kritzel_core::chart_proposal::as_signal(s, sig, &axes))
+            else {
+                return;
+            };
+            selected = shape.id.clone();
+            result.push(Element::Shape(shape));
+        }
+        self.snapshot();
+        let elements = self.elements_mut();
+        elements.truncate(elements.len() - o.ids.len());
+        elements.extend(result);
+        self.sel = vec![selected];
+        self.keep_ink = None;
+        self.selection_scene = None;
+        self.invalidate_shapes();
+    }
+
     /// "In Koordinatensystem" for a selected free wave: a coordinate system is built around it and the wave becomes a
     /// sine signal with round values (period 2, amplitude 1), in place.
     pub(super) fn wave_to_chart(&mut self) {
@@ -1352,6 +2081,15 @@ impl Editor {
         let Some(shape) = self.shape_by_id(&id).cloned() else {
             return;
         };
+        if let Some(axes) = signal::axes_for(self.elements(), &shape)
+            && let Some(sig) = kritzel_core::chart_proposal::wave_signal(wave, &axes)
+            && let Some(adopted) =
+                kritzel_core::chart_proposal::as_signal(&Element::Shape(shape.clone()), sig, &axes)
+        {
+            self.replace_signal(adopted);
+            self.wave_cache = None;
+            return;
+        }
         let wave = wave.left_to_right();
         if wave.slope.abs() > 0.2 || wave.period <= 0.0 || wave.amplitude <= 0.0 {
             self.pending_toast = Some("Die Welle ist zu schräg für ein Koordinatensystem.".into());
@@ -1400,8 +2138,8 @@ impl Editor {
             height: 1.0,
             base: 0.0,
             period: Some(2.0),
-            from: Some(0.0),
-            to: Some((length * 4.0).round() / 4.0),
+            from: None,
+            to: None,
         }
         .fit_range(&axes);
         let mut new_shape = sig.shape(&axes, shape.id.clone(), &shape.pen, shape.c, shape.w);
@@ -1736,8 +2474,11 @@ mod tests {
             (Form::Sine, Some(2.0), 1.0)
         );
         let after = geom::element_bounds(&Element::Shape(s.clone())).unwrap();
+        // The original wave stays aligned, with additional cycles on both sides.
+        assert!(sig.fills_axis());
+        assert!((charts[0].page([0., 0.])[0] - before.l).abs() < 2.);
         assert!(
-            (after.l - before.l).abs() < 2.0 && (after.t - before.t).abs() < 2.0,
+            after.l < before.l && after.r > before.r && (after.t - before.t).abs() < 2.0,
             "{before:?} {after:?}"
         );
     }
@@ -1798,6 +2539,260 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn the_pen_reaches_both_arrow_tips_even_when_zoomed_and_unselected() {
+        let (mut ed, id) = editor_with_chart();
+        ed.sel.clear();
+        ed.zoom = 8.;
+        for i in [0, 2] {
+            let a = chart_axes(&ed, &id);
+            let [x, y] = Editor::axis_ends(&a)[i].1;
+            let [sx, sy] = a.scale();
+            let pen = Source::Stift;
+            assert!(ed.begin_signal_drag(pen, x as f32, y as f32));
+            assert_eq!(ed.grip_source(), Some(pen));
+            ed.move_signal_drag(Source::Touch, 0., 0.);
+            let (u, v) = if i == 0 { (x + sx, y) } else { (x, y - sy) };
+            ed.finish_signal_drag(pen, u as f32, v as f32);
+            let next = chart_axes(&ed, &id);
+            if i == 0 {
+                assert_eq!(next.x_range().1, 7.);
+            } else {
+                assert_eq!(next.y_range().1, 3.);
+            }
+            assert_eq!(ed.elements().len(), 1);
+        }
+    }
+
+    #[test]
+    fn nearest_line_wins_under_a_selected_chart_and_blank_space_stays_writable() {
+        let (mut ed, id) = editor_with_chart();
+        let a = chart_axes(&ed, &id);
+        let p = a.page([1., 1.]);
+        assert!(!ed.start_selection_drag(Source::Stift, p[0] as f32, p[1] as f32, ed.zoom));
+        for (key, base) in [("near", 0.), ("far", 0.1)] {
+            let sig = Signal {
+                base,
+                ..Signal::new(Form::Step, 0., 1.)
+            };
+            ed.elements_mut().insert(
+                0,
+                Element::Shape(sig.shape(&a, key.into(), "BALLPOINT", 0, 2.)),
+            );
+        }
+        ed.invalidate_shapes();
+        assert_eq!(ed.signal_tap_target(p[0], p[1]).as_deref(), Some("near"));
+        let free = a.page([3., 1.8]);
+        assert!(ed.signal_tap_target(free[0], free[1]).is_none());
+        assert!(
+            ed.query_scene()
+                .touch_object(free[0], free[1], 5.)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn tapping_a_later_replica_does_not_quantize_or_shift_it() {
+        let (mut ed, id) = editor_with_chart();
+        let a = chart_axes(&ed, &id);
+        let sig = Signal {
+            height: 1.13,
+            ..Signal::new(Form::Sine, 0., 1.)
+        };
+        let shape = sig.shape(&a, "s".into(), "BALLPOINT", 0, 2.);
+        ed.elements_mut().push(Element::Shape(shape.clone()));
+        ed.sel = vec![shape.id.clone()];
+        ed.invalidate_shapes();
+        ed.zoom = 2.;
+        let p = a.page([4.5, 1.13]);
+        let steps = ed.undo.len();
+        assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+        ed.finish_signal_drag(Source::Stift, p[0] as f32 + 1., p[1] as f32 + 1.);
+        assert_eq!(ed.undo.len(), steps);
+        assert_eq!(ed.selected_signal().unwrap().0, shape);
+        assert!((ed.contact("s").unwrap() - 4.5).abs() < 0.01);
+        assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+        let target = a.page([4.5, 1.5]);
+        ed.finish_signal_drag(Source::Stift, target[0] as f32, target[1] as f32);
+        assert_eq!(ed.selected_signal().unwrap().1.height, 1.5);
+        assert_eq!(ed.undo.len(), steps + 1);
+    }
+
+    #[test]
+    fn a_held_or_inserted_sine_uses_existing_axes_even_with_suggestions_off() {
+        let (mut ed, id) = editor_with_chart();
+        ed.chart_suggestions = false;
+        let axes = chart_axes(&ed, &id);
+        let [x, y] = axes.page([0., 1.]);
+        let [u, v] = axes.page([4., -1.]);
+        let wave = kritzel_core::shapes::shape_from_drag(
+            "SINE",
+            (x, y),
+            (u, v),
+            "wave",
+            "BALLPOINT",
+            -1,
+            2.,
+        )
+        .unwrap();
+        ed.append_element(wave.clone());
+        assert!(ed.after_sketch(100));
+        ed.sel = vec!["wave".into()];
+        let (_, s, _) = ed.selected_signal().unwrap();
+        assert_eq!(s.form, Form::Sine);
+        assert!(s.fills_axis());
+        assert!((s.period.unwrap() - 2.).abs() < 0.01);
+        assert_eq!(ed.page_charts().len(), 1);
+        ed.do_undo();
+        assert_eq!(ed.elements().last(), Some(&wave));
+    }
+
+    #[test]
+    fn sketch_suggestions_are_timed_opt_in_edits_and_undo_restores_the_source() {
+        let (chart, id) = editor_with_chart();
+        let axes = chart_axes(&chart, &id);
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.zoom = 1.;
+        let pulse = stroke_through(
+            &axes,
+            &[[-1., 0.], [0., 0.], [0., 1.], [2., 1.], [2., 0.], [4., 0.]],
+        );
+        ed.append_element(pulse.clone());
+        ed.chart_suggestions = false;
+        assert!(!ed.after_sketch(100));
+        ed.chart_suggestions = true;
+        assert!(ed.after_sketch(100));
+        assert!(ed.valid_chart_offer(2099));
+        ed.accept_chart_offer(2100);
+        assert_eq!(ed.elements(), std::slice::from_ref(&pulse));
+        assert!(ed.after_sketch(3000));
+        ed.accept_chart_offer(3500);
+        assert_eq!(ed.selected_signal().unwrap().1.form, Form::Rect);
+        ed.do_undo();
+        assert_eq!(ed.elements(), &[pulse]);
+        ed.do_undo();
+        let wave = hand_curve(
+            &axes,
+            |x| (x * std::f64::consts::PI).sin(),
+            0.,
+            4.,
+            "wave",
+            -1,
+        );
+        ed.append_element(wave);
+        assert!(ed.after_sketch(4000));
+        ed.accept_chart_offer(4050);
+        let (_, s, axes) = ed.selected_signal().unwrap();
+        assert_eq!(s.form, Form::Sine);
+        assert!(s.fills_axis());
+        let [x, y] = Editor::axis_ends(&axes)[0].1;
+        assert!(ed.begin_signal_drag(Source::Stift, x as f32, y as f32));
+        ed.finish_signal_drag(Source::Stift, (x + 2. * axes.scale()[0]) as f32, y as f32);
+        let (shape, after, grown) = ed.selected_signal().unwrap();
+        assert!(grown.x_range().1 > axes.x_range().1);
+        assert_eq!(after.period, s.period);
+        assert!(
+            (grown.axis(*shape.p.last_chunk::<2>().unwrap())[0] - grown.x_range().1).abs() < 1e-6
+        );
+    }
+
+    #[test]
+    fn a_held_pulse_converts_as_one_and_restore_bypasses_recognition() {
+        let (mut chart, id) = editor_with_chart();
+        let axes = chart_axes(&chart, &id);
+        let corners = [[-1., 0.], [0., 0.], [0., 1.], [2., 1.], [2., 0.], [4., 0.]];
+        let Element::Stroke(ink) = stroke_through(&axes, &corners) else {
+            unreachable!()
+        };
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.zoom = 1.;
+        for ab in corners.windows(2) {
+            let [x, y] = axes.page(ab[0]);
+            let [u, v] = axes.page(ab[1]);
+            ed.held_shapes.push(
+                kritzel_core::shapes::shape_from_drag(
+                    "LINE",
+                    (x, y),
+                    (u, v),
+                    "",
+                    "BALLPOINT",
+                    -1,
+                    2.,
+                )
+                .unwrap(),
+            );
+        }
+        ed.commit_held_shapes(ink.p.clone(), 100);
+        assert_eq!(ed.elements().len(), 5);
+        assert!(ed.after_sketch(100));
+        ed.accept_chart_offer(300);
+        assert_eq!(ed.elements().len(), 2);
+        assert_eq!(ed.selected_signal().unwrap().1.form, Form::Rect);
+        ed.do_undo();
+        assert_eq!(ed.elements().len(), 5);
+        chart.append_element(ed.elements()[0].clone());
+        chart.offer_ink(ink.p);
+        chart.restore_ink();
+        assert!(matches!(
+            chart.elements(),
+            [Element::Diagram(_), Element::Stroke(_)]
+        ));
+    }
+
+    #[test]
+    fn two_crossing_lines_create_one_reversible_system() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.zoom = 1.;
+        for (id, a, b) in [
+            ("h", (50., 140.), (300., 140.)),
+            ("v", (140., 60.), (140., 260.)),
+        ] {
+            ed.append_element(
+                kritzel_core::shapes::shape_from_drag("LINE", a, b, id, "BALLPOINT", -1, 2.)
+                    .unwrap(),
+            );
+        }
+        assert!(ed.after_sketch(100));
+        ed.accept_chart_offer(300);
+        assert!(matches!(ed.elements(), [Element::Diagram(_)]));
+        ed.do_undo();
+        assert_eq!(ed.elements().len(), 2);
+    }
+
+    #[test]
+    fn equation_and_period_edits_keep_color_dash_and_anchor() {
+        use kritzel_core::selection::Command;
+        let (mut ed, id) = editor_with_chart();
+        let entry = |id: String, kind, text: &str| Entry {
+            id,
+            kind,
+            text: text.to_owned(),
+            focus: false,
+            error: false,
+        };
+        assert!(ed.save_entry(&entry(id.clone(), Field::Equation, "sin(pi*t)")));
+        assert!(!ed.save_entry(&entry(ed.sel[0].clone(), Field::Equation, "1/0")));
+        assert_eq!(
+            signal::equation(&ed.selected_signal().unwrap().0),
+            Some("sin(pi*t)")
+        );
+        ed.sel = vec![id];
+        ed.add_signal(Form::Sine);
+        let key = ed.sel[0].clone();
+        assert!(ed.save_entry(&entry(key.clone(), Field::Anchor, "1,5")));
+        ed.apply_touch_command(Command::Recolor { color: -7654321 });
+        for kind in 0..=3 {
+            ed.apply_touch_command(Command::Dash { kind });
+            assert!(ed.save_entry(&entry(key.clone(), Field::Period, &(kind + 3).to_string())));
+            let (shape, sig, _) = ed.selected_signal().unwrap();
+            assert_eq!(
+                (shape.c, shape.d, signal::pin(&shape)),
+                (-7654321, Some(kind), Some(1.5))
+            );
+            assert_eq!(sig.period, Some((kind + 3) as f64));
+        }
+    }
+
     /// Visual check of coordinate systems and signals.
     /// `cargo test -p kritzel-desktop --lib signal_snapshots -- --ignored --test-threads=1`, images
     /// `target/onenote-qa/signale-*.png`.
@@ -1809,10 +2804,20 @@ mod tests {
         const RED: i64 = 0xFFC62828_u32 as i32 as i64;
         const BLACK: i64 = 0xFF1A1A1A_u32 as i32 as i64;
         let render = |ed: &mut Editor, name: &str, before: &dyn Fn(&mut Editor)| {
+            let height = if name.ends_with("-sinus")
+                || name.ends_with("-ausschnitt")
+                || name.ends_with("-zeitachse")
+            {
+                520.
+            } else {
+                1600.
+            };
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
             Theme::LIGHT.apply(&ctx);
             let mut icons = crate::icons::Icons::default();
+            // Each capture has a fresh egui context and its own texture IDs.
+            ed.text_icons = crate::icons::Icons::default();
             let mut output: Option<egui::FullOutput> = None;
             for i in 0..6 {
                 if let Some(out) = output.as_mut() {
@@ -1821,7 +2826,7 @@ mod tests {
                 if i == 3 {
                     before(ed);
                 }
-                output = Some(ctx.run_ui(qa_render::input(1216.0, 1600.0, i), |ui| {
+                output = Some(ctx.run_ui(qa_render::input(1216.0, height, i), |ui| {
                     ed.editor_ui(
                         ui,
                         &Theme::LIGHT,
@@ -1834,7 +2839,7 @@ mod tests {
                     );
                 }));
             }
-            qa_render::save(&ctx, output.unwrap(), 1216.0, 1600.0, name);
+            qa_render::save(&ctx, output.unwrap(), 1216.0, height, name);
         };
         // Page 1: left what the hand drew, right what Kritzel made of it.
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
@@ -1966,6 +2971,23 @@ mod tests {
             BLUE,
         );
         assert!(ed.try_signal(&sine));
+        let key = ed.elements().last().unwrap().id().unwrap().to_owned();
+        ed.sel = vec![key.clone()];
+        ed.signal.contact = Some((key, 4.5));
+        render(&mut ed, "signale-7-sinus", &|_| {});
+        // The clipped case deliberately tests a shared endpoint and crest.
+        ed.change_signal(|mut s, _| {
+            s.to = Some(4.5);
+            s
+        });
+        render(&mut ed, "signale-8-ausschnitt", &|_| {});
+        ed.change_signal(|s, a| s.repeat_on_axis(true, a));
+        let [x, y] = Editor::axis_ends(&axes)[0].1;
+        assert!(ed.begin_signal_drag(Source::Stift, x as f32, y as f32));
+        ed.finish_signal_drag(Source::Stift, (x + 2. * axes.scale()[0]) as f32, y as f32);
+        render(&mut ed, "signale-9-zeitachse", &|_| {});
+        ed.do_undo();
+        ed.sel.clear();
         let pulse = hand_stroke(
             &axes,
             &[[1.0, 0.0], [1.0, -1.0], [1.5, -1.0], [1.5, 0.0]],
@@ -2059,7 +3081,7 @@ mod tests {
     fn example_notebook_signals() {
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-signale", "title": "Beispiel Signale", "folder": "",
-            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}]
+            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), None);
@@ -2179,6 +3201,49 @@ mod tests {
         add(&mut ed, (40.0, 70.0), false, &[(square, blue)]);
         add(&mut ed, (40.0, 290.0), true, &[(triangle, red)]);
         add(&mut ed, (40.0, 510.0), false, &[(saw, blue)]);
+        ed.go(2);
+        ed.elements_mut()
+            .push(text("title3", "Sinus und Funktionen", 40., 28., 18.));
+        ed.elements_mut().push(text("hint3","Tippe eine Welle an. Ziehe A oder T oder gib den Wert in der Leiste ein.\nDer Anker hält die Phase an der gewählten Stelle fest. Die offenen Griffe begrenzen den Ausschnitt.",40.,56.,10.));
+        add(&mut ed, (40., 110.), false, &[(sine, blue)]);
+        if let Some(Element::Shape(s)) = ed.elements_mut().last_mut() {
+            signal::set_pin(s, Some(0.5));
+        }
+        ed.elements_mut().push(text("hint4","Gleichung • f(x) = 0,5 cos(πx) + 0,5   und   Rampe • Ziehe die Pfeilspitzen der Achsen.",40.,325.,10.));
+        add(
+            &mut ed,
+            (40., 350.),
+            false,
+            &[(
+                Signal {
+                    height: 0.5,
+                    ..Signal::new(Form::Ramp, 0., 1.)
+                },
+                red,
+            )],
+        );
+        let axes = chart_axes(&ed, "ks-350");
+        let mut eq = sine.shape(&axes, "equation".into(), "BALLPOINT", blue, 1.8);
+        assert!(Signal::set_equation(
+            &mut eq,
+            &axes,
+            "f(x) = 0.5*cos(pi*x)+0.5"
+        ));
+        eq.d = Some(1);
+        ed.elements_mut().push(Element::Shape(eq));
+        ed.elements_mut().push(text(
+            "hint5",
+            "Strichart und Farbe • Tippe die Linie an und wähle die Vorschau oder den Farbpunkt.",
+            40.,
+            570.,
+            10.,
+        ));
+        add(&mut ed, (40., 595.), false, &[(square, blue), (comb, red)]);
+        for el in ed.elements_mut().iter_mut().rev().take(2) {
+            if let Element::Shape(s) = el {
+                s.d = Some(if s.c == blue { 3 } else { 2 });
+            }
+        }
         ed.sel.clear();
         ed.go(0);
         let dir =

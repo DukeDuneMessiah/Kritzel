@@ -1203,29 +1203,57 @@ impl Editor {
                 colors.push(c);
             }
         }
-        egui::Popup::menu(&resp).app_menu().show(|ui| {
-            ui.label(RichText::new(crate::i18n::t("Farbe")).color(th.muted));
-            for row in colors.chunks(6) {
-                ui.horizontal(|ui| {
-                    for &c in row {
-                        let (rect, dot) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                        let chosen = (c as u32 & 0xFF_FFFF) == (color as u32 & 0xFF_FFFF);
-                        if chosen {
-                            ui.painter().circle_stroke(
-                                rect.center(),
-                                14.0,
-                                Stroke::new(2.0, th.acc),
-                            );
-                        }
-                        ui.painter().circle_filled(rect.center(), 11.0, swatch(c));
-                        ui.painter()
-                            .circle_stroke(rect.center(), 11.0, Stroke::new(1.0, th.line2));
-                        if dot.clicked() {
-                            command = Some(Command::Recolor { color: c });
-                            ui.close();
-                        }
+        let signal = self
+            .selected_touch_shape()
+            .is_some_and(|s| s.k == kritzel_core::signal::KIND);
+        if resp.clicked() {
+            self.signal.picker = None;
+        }
+        menu(&resp, |ui| {
+            ui.set_width(if cfg!(target_os = "android") {
+                312.
+            } else {
+                260.
+            });
+            super::pointer::menu_caption(ui, th, "Farbe");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                for &c in &colors {
+                    if crate::widgets::color_swatch(
+                        ui,
+                        th,
+                        c as u32,
+                        (c as u32 & 0xffffff) == (color as u32 & 0xffffff),
+                    )
+                    .clicked()
+                    {
+                        command = Some(Command::Recolor { color: c });
+                        ui.close();
                     }
-                });
+                }
+            });
+            if signal {
+                if let Some(picker) = &mut self.signal.picker {
+                    picker.ui(ui, th);
+                    if crate::widgets::button(
+                        ui,
+                        th,
+                        &mut self.text_icons,
+                        crate::widgets::Kind::Primary,
+                        None,
+                        "Übernehmen",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        command = Some(Command::Recolor {
+                            color: picker.color() as i32 as i64,
+                        });
+                        ui.close();
+                    }
+                } else if crate::widgets::chip(ui, th, false, "Weitere Farben …").clicked() {
+                    self.signal.picker = Some(crate::color_picker::ColorPicker::new(color as u32));
+                }
             }
         });
         command

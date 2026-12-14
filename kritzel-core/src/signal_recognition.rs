@@ -93,12 +93,13 @@ impl Ctx<'_> {
         let (a, b) = (a.min(b), a.max(b));
         let (x0, x1) = self.axes.x_range();
         let cover = (b - a) / self.k[0] / (x1 - x0);
-        if cover >= 0.8 && (signal.period.is_some() || signal.form != Form::Rect) {
+        if signal.period.is_some() || (cover >= 0.8 && signal.form != Form::Rect) {
             signal.from = None;
             signal.to = None;
         } else {
             signal.from = Some(self.t(a));
-            signal.to = Some(self.t(b));
+            signal.to =
+                (!matches!(signal.form, Form::Ramp | Form::Step | Form::Exp)).then(|| self.t(b));
         }
     }
 }
@@ -182,12 +183,12 @@ fn sine(c: &Ctx, strict: bool) -> Option<Signal> {
     // The wave recognizers work in screen points of an unrotated, left-to-right page: give them the scaled units with
     // the value downward, like the page.
     let screen: Vec<[f64; 3]> = c.pts.iter().map(|p| [p[0], -p[1], 0.5]).collect();
-    let curve = if strict {
-        crate::curve_shapes::recognize_wave(&screen)
+    let wave = if strict {
+        crate::curve_shapes::fit_wave(&screen)
     } else {
-        crate::curve_shapes::recognize_hand_wave(&screen)
-    }?;
-    let wave = crate::wave::Wave::from_curve(&curve.points)?.left_to_right();
+        crate::curve_shapes::fit_hand_wave(&screen)
+    }?
+    .left_to_right();
     if wave.slope.abs() > 0.15 {
         return None;
     }
@@ -988,6 +989,20 @@ mod tests {
         let s = recognize(&decay, &a, 1.0).unwrap();
         assert_eq!((s.form, s.t0), (Form::Exp, 0.0));
         assert!((s.width - 1.0).abs() <= 0.25, "{}", s.width);
+    }
+
+    #[test]
+    fn a_drawn_ramp_extends_to_the_frame_but_a_pulse_is_finite() {
+        let a = axes();
+        let ramp = recognize(&stroke(&a, &[[0., 0.], [1., 1.]], 0.1), &a, 1.).unwrap();
+        assert_eq!((ramp.form, ramp.to), (Form::Ramp, None));
+        let pulse = recognize(
+            &stroke(&a, &[[0., 0.], [0., 1.], [1., 1.], [1., 0.]], 0.1),
+            &a,
+            1.,
+        )
+        .unwrap();
+        assert_eq!(pulse.to, Some(1.));
     }
 
     #[test]

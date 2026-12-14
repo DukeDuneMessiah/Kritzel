@@ -1812,6 +1812,23 @@ fn stroke(o: &mut Overlay, s: &Stroke) {
     o.content.push_str(" S\nQ\n");
 }
 
+#[test]
+fn signal_dash_styles_are_scoped_to_the_pdf_path() {
+    let Some(Element::Shape(mut s)) =
+        crate::shapes::shape_from_drag("LINE", (0., 0.), (100., 100.), "test", "BALLPOINT", -1, 2.)
+    else {
+        panic!()
+    };
+    s.k = crate::signal::KIND.into();
+    for kind in 0..=3 {
+        s.d = Some(kind);
+        let mut out = Overlay::default();
+        shape(&mut out, &s);
+        assert_eq!(out.content.contains("] 0 d"), kind != 0);
+        assert!(out.content.ends_with("Q\n"));
+    }
+}
+
 fn shape(o: &mut Overlay, s: &Shape) {
     let (rgb, mut alpha) = argb(s.c);
     if s.pen == "HIGHLIGHTER" {
@@ -1924,6 +1941,26 @@ fn shape(o: &mut Overlay, s: &Shape) {
         set_alpha(o, alpha);
         color_op(o, rgb, "RG");
         let _ = write!(o.content, "{} w", fmt(width));
+        if s.k == crate::signal::KIND {
+            match s.d.unwrap_or(0) & 15 {
+                1 => {
+                    let _ = write!(o.content, " [{} {}] 0 d", fmt(width * 6.), fmt(width * 3.));
+                }
+                2 => {
+                    let _ = write!(o.content, " [0 {}] 0 d", fmt(width * 2.));
+                }
+                3 => {
+                    let _ = write!(
+                        o.content,
+                        " [{} {} 0 {}] 0 d",
+                        fmt(width * 6.),
+                        fmt(width * 3.),
+                        fmt(width * 3.)
+                    );
+                }
+                _ => {}
+            }
+        }
         for path in &drawn {
             if path.len() >= 2 {
                 o.content.push_str(&path_ops(path));

@@ -295,6 +295,10 @@ impl Scene {
         let cached = &self.cache[index];
         let Some(b) = cached.bounds else { return false };
         match &self.elements[index] {
+            Element::Shape(s) if s.k == crate::signal::KIND => {
+                let reach = options.shape_tolerance + s.w / 2.;
+                b.expanded(reach).contains(x, y) && crate::signal::distance(s, [x, y]) <= reach
+            }
             Element::Stroke(_) | Element::Shape(_) => {
                 let reach = if matches!(self.elements[index], Element::Shape(_)) {
                     options.shape_tolerance
@@ -317,6 +321,9 @@ impl Scene {
                     .any(|p| geom::seg_dist(x, y, p[0][0], p[0][1], p[1][0], p[1][1]) <= reach)
             }
             Element::Diagram(g) => {
+                if let Some(axes) = crate::signal::Axes::of(g) {
+                    return axes.axis_hit([x, y], options.shape_tolerance);
+                }
                 let (cx, cy) = (g.x + g.w / 2.0, g.y + g.h / 2.0);
                 let local = geom::rotation(cx, cy, -g.rot.unwrap_or(0.0).to_degrees());
                 let (x, y) = local(x, y);

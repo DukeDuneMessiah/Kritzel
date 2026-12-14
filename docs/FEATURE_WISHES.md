@@ -920,11 +920,10 @@ written back). Cards are limited to 512 KB.
 - User wish 2026-12-14 (follow-up): helper lines (grid) in the background switched on and off with one tap, no
   pop-ups; values must be taken over as drawn (1.5 stays 1.5, not 1). **Done 2026-12-14:** "Hilfslinien" and
   "Periodisch" are direct buttons in the selection bar; recognition snaps to half steps (finer when zoomed in).
-- **Later (user wish 2026-12-14): type a formula** into a coordinate system (for example `x(t) = 2·rect((t−1)/2)` or
-  `sin(2πt/T)`) and get the editable signal; and the other way round, show the formula of a selected signal.
-- Open: sum and cross-correlation of signals (the earlier signal diagram had them), convolution with a mirrored
-  operand, discrete-time stem plots, typed values at a handle, axis names editable in place.
-
+- **Implemented 2026-12-14.** Type a formula such as `x(t) = 2·rect((t−1)/2)` in the selection bar to plot it.
+  Select the graph to edit the formula. For periodic signals, tap A, T or the phase anchor to enter a value.
+- Open work includes showing the formula of a hand-drawn signal, symbolic parameters in equations, sum and
+  cross-correlation, convolution with a mirrored operand, discrete-time stem plots and editing axis names in place.
 
 ## 2026-12-14: Markdown without Markdown (slash menu, writing in the rendered view)
 
@@ -966,3 +965,9 @@ Plan, in this order:
    and columns and deleting the table (`markdown::edit_table`), Backspace in an empty row removes it; Enter continues a
    quote, and Enter on an empty quote paragraph, an empty last code line or an empty last table row leaves the block,
    as does the down arrow below the last block.
+
+### 2026-12-14 · Editing coordinate systems with the pen
+
+The requested interaction covers picking a signal under the pen, editing any cycle without losing the endpoints,
+pinning the phase, changing line styles and colors, handwritten digits, equations, adaptive ramps and optional
+two-second suggestions. See [Coordinate systems and signals](COORDINATE_SYSTEMS.md) for the controls and tests.

@@ -472,7 +472,7 @@ fn vector_export_draws_covers_comment_badges_and_diagrams_on_request() {
     study.set_covers("a", vec![cover]).unwrap();
     file.set_entry("study.json", study.write().unwrap());
 
-    // Default: neither cover nor comment marker, chart without numbers but with a white background and axes.
+    // The default chart already labels its axes with built-in handwriting.
     let plain = export_vector(&file).unwrap();
     assert_eq!(px(&plain, 0, 200.0, 50.0, 40.0), [255, 255, 255]);
     assert_eq!(px(&plain, 0, 200.0, 150.0, 40.0), [255, 255, 255]);
@@ -500,7 +500,8 @@ fn vector_export_draws_covers_comment_badges_and_diagrams_on_request() {
         .map(|dx| px(&full, 0, 200.0, 10.0 + dx as f64, axis_y))
         .any(|p| p[0] < 100);
     assert!(dark, "x-Achse sichtbar");
-    // Third level: own digits produce extra drawing commands.
+    // A single vertical line replaces each built-in character. Compare the rendered result:
+    // custom glyphs may need fewer drawing commands than the built-in ones.
     let one = r#"{"w":0.5,"s":[[0.25,0,0.25,1]]}"#;
     let body: Vec<String> = "0123456789-,"
         .chars()
@@ -516,7 +517,21 @@ fn vector_export_draws_covers_comment_badges_and_diagrams_on_request() {
         },
     )
     .unwrap();
-    assert!(with_digits.len() > plain.len());
+    let original = crate::pdf::render_page(Arc::new(plain), 0, 600).unwrap();
+    let custom = crate::pdf::render_page(Arc::new(with_digits), 0, 600).unwrap();
+    let scale = original.width as f64 / 200.;
+    let row = |y: f64| (y * scale) as usize * original.width * 4;
+    let chart = row(120.)..row(240.);
+    assert_eq!(&original.rgba[..chart.start], &custom.rgba[..chart.start]);
+    let changed = original.rgba[chart.clone()]
+        .iter()
+        .zip(&custom.rgba[chart])
+        .filter(|(a, b)| a.abs_diff(**b) > 32)
+        .count();
+    assert!(
+        changed > 50,
+        "custom digits must change visible ink on the chart"
+    );
 }
 
 #[test]

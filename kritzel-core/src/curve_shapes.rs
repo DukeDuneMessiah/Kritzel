@@ -679,6 +679,11 @@ pub(crate) fn recognize_smooth_curve(points: &[Point]) -> Option<RecognizedShape
 /// Fits an open sinusoid with arbitrary phase to held screen-space ink. One pass over the ink followed by at
 /// most 46 fits of 65 equally spaced x positions, using stack storage until a curve is accepted.
 pub(crate) fn recognize_wave(points: &[[f64; 3]]) -> Option<RecognizedShape> {
+    wave_shape(&fit_wave(points)?)
+}
+
+// Charts need the fitted parameters directly, without sampling and fitting again.
+pub(crate) fn fit_wave(points: &[[f64; 3]]) -> Option<crate::wave::Wave> {
     let &[x0, y0, p0] = points.first()?;
     let &[x1, y1, _] = points.last()?;
     let dx = x1 - x0;
@@ -756,7 +761,7 @@ pub(crate) fn recognize_wave(points: &[[f64; 3]]) -> Option<RecognizedShape> {
         return None;
     }
 
-    wave_shape(&fit.wave(x0, x1, y0))
+    Some(fit.wave(x0, x1, y0))
 }
 
 /// A recognized wave as a `CURVE` shape.
@@ -780,6 +785,11 @@ fn wave_shape(wave: &crate::wave::Wave) -> Option<RecognizedShape> {
 /// offset. A single turning point needs a least-squares fit of at least 0.7 periods, so a lone arch stays ink. Straight
 /// runs between the turning points (a zigzag) and ink lower than 40 points (handwriting) stay ink too. Constant work: 129 samples, at most 56 small fits.
 pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape> {
+    wave_shape(&fit_hand_wave(points)?)
+}
+
+// Charts need the fitted parameters directly, without sampling and fitting again.
+pub(crate) fn fit_hand_wave(points: &[[f64; 3]]) -> Option<crate::wave::Wave> {
     const STEPS: usize = 128;
     const MAX_TURNS: usize = 16;
     let &[x0, y0, _] = points.first()?;
@@ -983,7 +993,7 @@ pub(crate) fn recognize_hand_wave(points: &[[f64; 3]]) -> Option<RecognizedShape
         }
     };
 
-    wave_shape(&wave)
+    Some(wave)
 }
 
 /// Arrow in one stroke with a bent shaft: smooth curve up to the tip, then the head like on a straight arrow.

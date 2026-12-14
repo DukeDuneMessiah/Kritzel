@@ -74,7 +74,10 @@ impl Editor {
                     continue;
                 }
             }
-            if (ignore_touch && s.src == Source::Touch)
+            if self
+                .signal_owner()
+                .is_some_and(|owner| owner != s.src || s.phase == Phase::Down)
+                || (ignore_touch && s.src == Source::Touch)
                 || (self.live.is_some()
                     && self.live_src == Some(Source::Stift)
                     && s.src != Source::Stift)
@@ -233,6 +236,8 @@ impl Editor {
     ) -> bool {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
         self.angle_confirmation = None;
+        self.signal.offer = None;
+        self.cancel_signal_entry();
         let zoom = cx.view.zoom;
         // Several pages on screen: the page this press acts on (decided in the input loop, `page_for_press`).
         let press_page = if self.multi_view() {
@@ -812,9 +817,9 @@ impl Editor {
         self.shape_hold.cancel();
         // A pen tap on a signal (or on the axes of a coordinate system) selects it instead of leaving a dot, so its
         // handles show (user wish 2026-12-14).
-        if s.src == Source::Stift
-            && self.live.is_some()
+        if self.live.is_some()
             && self.held_shapes.is_empty()
+            && !self.hl()
             && !self.read_only
             && cx.rect.contains(s.pos)
             && self
@@ -884,7 +889,11 @@ impl Editor {
                 }
             }
         }
+        let before_shape = self.elements().len();
         self.finish_shape(x as f64, y as f64);
+        if self.elements().len() > before_shape && self.after_sketch(cx.tip_time) {
+            ui.ctx().request_repaint();
+        }
         if let Some(tap) = self.hand_tap.take() {
             let tapped = tap.released(s.pos) && cx.rect.contains(s.pos);
             if tapped && self.study.covering {
@@ -925,14 +934,17 @@ impl Editor {
             self.finish_lasso(&poly, cx.view.zoom);
         }
         if let Some(l) = self.live.take() {
+            let before = self.elements().len();
             if self.held_shapes.is_empty() {
                 self.finish_live_stroke(l, tip_result);
             } else {
                 self.adjust_held_shapes(x as f64, y as f64);
                 self.commit_held_shapes(l, cx.tip_time);
-                if self.angle_confirmation.is_some() {
-                    ui.ctx().request_repaint();
-                }
+            }
+            if self.angle_confirmation.is_some()
+                || (self.elements().len() > before && self.after_sketch(cx.tip_time))
+            {
+                ui.ctx().request_repaint();
             }
         }
         true
@@ -963,9 +975,12 @@ impl Editor {
         };
         self.sel = if tapped {
             let hit = self
-                .query_scene()
-                .tap(poly[0], poly[1], tap_options)
-                .map(str::to_owned);
+                .chart_target([poly[0], poly[1]], if finger { 18. } else { 10. })
+                .or_else(|| {
+                    self.query_scene()
+                        .tap(poly[0], poly[1], tap_options)
+                        .map(str::to_owned)
+                });
             hit.filter(|id| {
                 !finger
                     || !self
@@ -1075,8 +1090,12 @@ impl Editor {
         {
             kritzel_core::marker::set_merge(&mut stroke.extra, true);
         }
+        if self.no_wire {
+            // "Keep handwriting" also bypasses signal, marker and formula recognition.
+            self.finish_tip_ink(el, tip_result);
+            return;
+        }
         if self.schematic_mode
-            && !self.no_wire
             && !self.hl()
             && !matches!(
                 tip_result,

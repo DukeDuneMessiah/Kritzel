@@ -88,6 +88,20 @@ impl Editor {
         y: f32,
         zoom: f32,
     ) -> bool {
+        // Only the border moves a selected plot. Its interior remains writable and its signals have their own grips.
+        if self.chart_selection() {
+            let Some((d, _)) = self.selected_coordinate_system() else {
+                return false;
+            };
+            let pad = 7. / f64::from(zoom);
+            if f64::from(x) > d.x + pad
+                && f64::from(x) < d.x + d.w - pad
+                && f64::from(y) > d.y + pad
+                && f64::from(y) < d.y + d.h - pad
+            {
+                return false;
+            }
+        }
         if !self.sel_bounds().is_some_and(|bounds| {
             bounds
                 .expanded(8.0 / zoom as f64)
@@ -413,6 +427,9 @@ impl Editor {
     }
 
     pub(super) fn grip_source(&self) -> Option<Source> {
+        if let Some(src) = self.signal_owner() {
+            return Some(src);
+        }
         if let Some(touch) = &self.image_touch {
             return Some(touch.source);
         }
@@ -461,14 +478,20 @@ impl Editor {
         now: u64,
     ) -> bool {
         let id = self
-            .query_scene()
-            .touch_object_for_context_min(
-                x as f64,
-                y as f64,
-                8.0 / zoom as f64,
-                MIN_TARGET / zoom as f64,
+            .chart_target(
+                [x.into(), y.into()],
+                if source == Source::Touch { 18. } else { 10. },
             )
-            .map(str::to_owned);
+            .or_else(|| {
+                self.query_scene()
+                    .touch_object_for_context_min(
+                        x as f64,
+                        y as f64,
+                        8.0 / zoom as f64,
+                        MIN_TARGET / zoom as f64,
+                    )
+                    .map(str::to_owned)
+            });
         let locked = id.as_deref().is_some_and(|id| {
             self.elements()
                 .iter()
@@ -476,7 +499,8 @@ impl Editor {
         });
         // Inside the selection frame the whole selection drags, even if it is only a thin stroke and the
         // finger or mouse lands next to it (user finding, 2026-11-09: a stroke could not be dragged this way).
-        let within_group = !self.sel.is_empty()
+        let within_group = (!self.chart_selection() || id.is_some())
+            && !self.sel.is_empty()
             && self.sel_bounds().is_some_and(|bounds| {
                 bounds
                     .expanded(8.0 / zoom as f64)

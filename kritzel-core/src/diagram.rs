@@ -509,6 +509,11 @@ impl Glyphs {
         Glyphs { map }
     }
 
+    /// Start a local edit without disturbing the other characters or the saved set on cancel.
+    pub fn recorded(&self) -> &BTreeMap<char, Glyph> {
+        &self.map
+    }
+
     /// All ten digits are present.
     pub fn ready(&self) -> bool {
         CHARS.chars().take(10).all(|c| self.map.contains_key(&c))

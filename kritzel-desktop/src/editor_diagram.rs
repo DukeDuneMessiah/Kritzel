@@ -2,7 +2,7 @@
 //! bar with axes, tidy up, delete. All rules live in the core (`diagram`, `diagram_edit`).
 use super::*;
 use crate::pen::Phase;
-use eframe::egui::{Pos2, Sense, Stroke, vec2};
+use eframe::egui::{Sense, Stroke, vec2};
 use kritzel_core::curve_warp::{self, Warp};
 use kritzel_core::diagram::{self, CHARS, Geo, Glyph, Glyphs, Spec};
 use kritzel_core::diagram_edit::{self, Edit};
@@ -59,25 +59,40 @@ pub(super) struct GlyphSetup {
     done: BTreeMap<char, Glyph>,
     /// Strokes of the current character as x, y, pressure.
     strokes: Vec<Vec<f64>>,
-    heights: Vec<f64>,
+    heights: BTreeMap<char, f64>,
+    invalid: bool,
 }
 
 impl GlyphSetup {
-    fn new() -> Self {
-        GlyphSetup {
+    fn new(saved: &Glyphs) -> Self {
+        Self {
             index: 0,
-            done: BTreeMap::new(),
+            done: saved.recorded().clone(),
             strokes: Vec::new(),
-            heights: Vec::new(),
+            heights: BTreeMap::new(),
+            invalid: false,
         }
     }
-    fn height(&self) -> f64 {
-        let hs = &self.heights;
-        if hs.is_empty() {
-            f64::NAN
-        } else {
-            hs.iter().sum::<f64>() / hs.len() as f64
+    fn store_current(&mut self, c: char) -> bool {
+        if self.strokes.is_empty() {
+            return true;
         }
+        let reference = if self.heights.is_empty() {
+            132.
+        } else {
+            self.heights.values().sum::<f64>() / self.heights.len() as f64
+        };
+        let Some(g) = Glyphs::normalize(c, &self.strokes, reference) else {
+            self.invalid = true;
+            return false;
+        };
+        if c.is_ascii_digit() {
+            self.heights.insert(c, raw_height(&self.strokes));
+        }
+        self.done.insert(c, g);
+        self.strokes.clear();
+        self.invalid = false;
+        true
     }
 }
 
@@ -120,7 +135,7 @@ impl Editor {
 
     /// Record own digits for the axis labels (from the coordinate system's menu).
     pub(super) fn begin_digit_recording(&mut self) {
-        self.diagram.setup = Some(GlyphSetup::new());
+        self.diagram.setup = Some(GlyphSetup::new(&self.diagram.glyphs));
         self.diagram.then_new = false;
     }
 
@@ -549,105 +564,132 @@ impl Editor {
         let mut close = false;
         let mut finished = false;
         let id = ui.scope_id().with("glyph_setup");
-        let modal = crate::material::modal(ui.ctx(), id, |ui| {
-            ui.set_width(300.0);
-            ui.heading(crate::i18n::t("Eigene Ziffern"));
-            ui.label(
-                crate::i18n::t("Zeichne jedes Zeichen einmal so, wie du es in Diagrammen schreibst. Sie werden danach als Beschriftung der Achsen verwendet."),
+        let width = (ui.ctx().content_rect().width() - 60.).clamp(240., 354.);
+        let modal = crate::material::card(ui.ctx(), th, id, width, |ui| {
+            use crate::widgets::{Kind, button, chip};
+            crate::material::card_title(
+                ui,
+                th,
+                "Eigene Ziffern",
+                Some("Zeichen wählen und schreiben. Leere Felder verwenden die Standardschrift."),
             );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(crate::i18n::trs(format!(
-                    "Zeichen {} von {}:  «{}»",
-                    setup.index + 1,
-                    chars.len(),
-                    c
-                )))
-                .strong(),
-            );
-            let (rect, resp) = ui.allocate_exact_size(vec2(300.0, 220.0), Sense::drag());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3., 3.);
+                for (i, &digit) in chars.iter().enumerate() {
+                    let r = chip(ui, th, i == setup.index, &digit.to_string());
+                    if setup.done.contains_key(&digit) {
+                        ui.painter().circle_filled(
+                            r.rect.center_bottom() - vec2(0., 5.),
+                            2.,
+                            if i == setup.index { th.onacc } else { th.acc },
+                        );
+                    }
+                    if r.clicked() && setup.store_current(c) {
+                        setup.index = i;
+                    }
+                }
+            });
+            let (rect, resp) = ui.allocate_exact_size(vec2(width, 180.), Sense::drag());
             let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 8.0, egui::Color32::WHITE);
-            if !c.is_ascii_digit() {
-                // Guide lines: baseline for minus and comma
-                let y = rect.center().y;
+            painter.rect_filled(rect, 10., th.surface2);
+            for y in [rect.top() + 24., rect.bottom() - 24., rect.center().y] {
                 painter.line_segment(
-                    [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                    Stroke::new(1.0, egui::Color32::from_gray(225)),
+                    [pos2(rect.left() + 10., y), pos2(rect.right() - 10., y)],
+                    Stroke::new(1., th.line2),
                 );
             }
-            if resp.drag_started()
-                && let Some(p) = resp.interact_pointer_pos()
-            {
-                setup.strokes.push(vec![
-                    (p.x - rect.left()) as f64,
-                    (p.y - rect.top()) as f64,
-                    0.5,
-                ]);
+            painter.text(
+                rect.left_top() + vec2(12., 10.),
+                Align2::LEFT_TOP,
+                c,
+                font(18., W::Semi),
+                th.muted,
+            );
+            if resp.drag_started() {
+                setup.strokes.push(Vec::new());
+                setup.invalid = false;
             }
-            if resp.dragged()
+            if (resp.dragged() || resp.drag_started())
                 && let (Some(p), Some(s)) = (resp.interact_pointer_pos(), setup.strokes.last_mut())
             {
-                s.extend([(p.x - rect.left()) as f64, (p.y - rect.top()) as f64, 0.5]);
+                let p = rect.clamp(p);
+                let q = [
+                    f64::from(p.x - rect.left()),
+                    f64::from(p.y - rect.top()),
+                    0.5,
+                ];
+                if !s.ends_with(&q) {
+                    s.extend(q);
+                }
             }
-            for s in &setup.strokes {
-                let pts: Vec<Pos2> = s
+            if setup.strokes.is_empty()
+                && let Some(g) = setup.done.get(&c)
+            {
+                let k = 132f32.min((width - 40.) / (g.width as f32).max(0.01));
+                let start = rect.center() - vec2(g.width as f32 * k * 0.5, k * 0.5);
+                for stroke in &g.strokes {
+                    let points = stroke
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|p| start + vec2(p[0] as f32, p[1] as f32) * k)
+                        .collect();
+                    painter.add(egui::Shape::line(points, Stroke::new(3., th.muted)));
+                }
+            }
+            for stroke in &setup.strokes {
+                let points = stroke
                     .as_chunks::<3>()
                     .0
                     .iter()
-                    .map(|p| egui::pos2(rect.left() + p[0] as f32, rect.top() + p[1] as f32))
+                    .map(|p| rect.min + vec2(p[0] as f32, p[1] as f32))
                     .collect();
-                if pts.len() > 1 {
-                    painter.add(egui::Shape::line(
-                        pts,
-                        Stroke::new(3.0, egui::Color32::BLACK),
-                    ));
-                }
+                painter.add(egui::Shape::line(points, Stroke::new(3., th.ink)));
             }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button(crate::i18n::t("Neu zeichnen")).clicked() {
+            if setup.invalid {
+                ui.colored_label(th.err, crate::i18n::t("Bitte etwas grösser schreiben."));
+            }
+            ui.horizontal_wrapped(|ui| {
+                if chip(ui, th, false, "Neu zeichnen").clicked() {
                     setup.strokes.clear();
+                    setup.invalid = false;
                 }
-                if ui
-                    .add_enabled(setup.index > 0, egui::Button::new(crate::i18n::t("Zurück")))
-                    .clicked()
-                {
-                    setup.index -= 1;
+                if chip(ui, th, false, "Standard").clicked() {
                     setup.strokes.clear();
+                    setup.done.remove(&c);
+                    setup.heights.remove(&c);
+                    setup.invalid = false;
                 }
-                let last = setup.index + 1 == chars.len();
-                let label = if last { "Fertig" } else { "Weiter" };
-                if ui
-                    .add_enabled(
-                        !setup.strokes.is_empty(),
-                        egui::Button::new(
-                            egui::RichText::new(crate::i18n::tx(label)).color(th.onacc),
-                        )
-                        .fill(th.acc),
-                    )
-                    .clicked()
+                if chip(ui, th, false, "Weiter").clicked() && setup.store_current(c) {
+                    setup.index = (setup.index + 1) % chars.len();
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    Kind::Secondary,
+                    None,
+                    "Abbrechen",
+                    true,
+                )
+                .clicked()
                 {
-                    let raw = std::mem::take(&mut setup.strokes);
-                    if c.is_ascii_digit() {
-                        setup.heights.push(raw_height(&raw));
-                    }
-                    match Glyphs::normalize(c, &raw, setup.height()) {
-                        Some(g) => {
-                            setup.done.insert(c, g);
-                            if last {
-                                finished = true;
-                            } else {
-                                setup.index += 1;
-                            }
-                        }
-                        None => {
-                            // too small or empty: once more
-                        }
-                    }
-                }
-                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     close = true;
+                }
+                if button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    Kind::Primary,
+                    Some("mi_Check"),
+                    "Speichern",
+                    true,
+                )
+                .clicked()
+                {
+                    finished = setup.store_current(c);
                 }
             });
         });
@@ -883,6 +925,21 @@ impl Editor {
 #[cfg(test)]
 mod angle_tests {
     use super::*;
+
+    #[test]
+    fn digit_edits_keep_other_characters_and_reject_tiny_marks() {
+        let mut setup = GlyphSetup::new(&Glyphs::default());
+        setup.strokes.push(vec![1., 1., 0.5]);
+        assert!(!setup.store_current('1'));
+        setup.strokes[0].extend([1., 101., 0.5]);
+        assert!(setup.store_current('1'));
+        let saved = Glyphs::from_json(&Glyphs::new(setup.done).to_json());
+        let mut edit = GlyphSetup::new(&saved);
+        edit.strokes.push(vec![1., 0., 0.5, 100., 0., 0.5]);
+        assert!(edit.store_current('-'));
+        assert!(edit.done.contains_key(&'1') && edit.done.contains_key(&'-'));
+        assert!(!saved.has('-'));
+    }
 
     fn editor_with_diagram() -> Editor {
         let mut ed = super::super::test_util::editor_pages(1, Tool::Hand);

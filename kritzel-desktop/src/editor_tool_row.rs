@@ -17,7 +17,8 @@ const ROW_PENS: [&str; 7] = [
     "CALLIGRAPHY",
     "CRAYON",
 ];
-const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
+pub(super) const DASH_NAMES: [&str; 4] =
+    ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 const ROW_H: f32 = 44.0;
 /// Width of a folded part (pens, marker mode, colors) in a narrow window: icon and chevron.
 const COMPACT_W: f32 = 62.0;

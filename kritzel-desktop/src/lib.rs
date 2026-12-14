@@ -2279,6 +2279,8 @@ impl eframe::App for App {
             if ed.shape_colors != self.cfg.settings.shape_colors {
                 ed.shape_colors.clone_from(&self.cfg.settings.shape_colors);
             }
+            ed.chart_suggestions = self.cfg.settings.chart_suggestions;
+            ed.angle_suggestions = self.cfg.settings.angle_suggestions;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;

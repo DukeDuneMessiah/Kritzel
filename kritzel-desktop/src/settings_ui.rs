@@ -2432,6 +2432,18 @@ fn render_section(
                     );
                 }
             });
+            card(ui, "Kurze Hinweise", th, result, |c| {
+                c.switch(
+                    &mut s.chart_suggestions,
+                    "Koordinatensystem vorschlagen",
+                    Some("Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten."),
+                );
+                c.switch(
+                    &mut s.angle_suggestions,
+                    "Winkelbeschriftung vorschlagen",
+                    Some("Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten."),
+                );
+            });
             // Everything about snapping in one card: the magnet, its parts as picture tiles (greyed out while the magnet
             // is off), guide lines, grid and catch radius (user wish 2026-12-11).
             card(ui, "Einrasten", th, result, |c| {

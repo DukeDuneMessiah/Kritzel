@@ -726,6 +726,8 @@ pub struct Editor {
     /// Active Pomodoro / focus countdown timer shown on the canvas.
     focus_timer: Option<tools::FocusTimer>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
+    pub chart_suggestions: bool,
+    pub angle_suggestions: bool,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
     pub scribble_erase_turns: u8,
@@ -741,7 +743,7 @@ pub struct Editor {
         std::collections::HashSet<String>,
         Vec<Element>,
     )>,
-    /// While handwriting is restored it must not become a wire again.
+    /// While handwriting is restored it must stay ink.
     no_wire: bool,
     /// Snapping (settings `snapEnabled`, `snapRadius`, `snapGrid`).
     pub snap_enabled: bool,
@@ -1374,6 +1376,8 @@ impl Editor {
             angle_confirmation: None,
             focus_timer: None,
             hold_adjustment: None,
+            chart_suggestions: true,
+            angle_suggestions: true,
             shape_recognition: true,
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
@@ -5850,7 +5854,9 @@ impl Editor {
             tip_time,
         };
 
+        self.show_keep_ink(ui, rect, th);
         self.show_angle_confirmation(ui, th, &cx);
+        self.show_chart_offer(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
@@ -5883,7 +5889,6 @@ impl Editor {
         painter.extend(shapes);
         self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);
-        self.show_keep_ink(ui, rect);
         self.show_focus_timer(ui, rect, th);
         self.paint_study_covers(&painter, &cx, th);
         if endless {

@@ -3074,3 +3074,30 @@ Spalte links einfügen	Insert column left
 Spalte rechts einfügen	Insert column right
 Spalte löschen	Delete column
 Tabelle löschen	Delete table
+Zeichen wählen und schreiben. Leere Felder verwenden die Standardschrift.	Choose a character and write it. Empty fields use the default handwriting.
+Bitte etwas grösser schreiben.	Write a little larger.
+Weitere Farben …	More colors …
+Lösen	Unpin
+Anker lösen	Unpin phase
+Formel prüfen – kein sichtbarer Graph	Check the equation or axis range
+T muss positiv sein und zum Puls passen	T must be positive and fit the pulse
+Amplitude ungleich null eingeben	Enter a nonzero amplitude
+Wert auf der Zeitachse wählen	Choose a value on the time axis
+Anker	Anchor
+Bis zum Rand	Extend to edge
+Gleichung	Equation
+Gleichung einfügen	Insert equation
+Gleichung bearbeiten	Edit equation
+In Koordinatensystem umwandeln?	Convert to coordinate system?
+Kurze Hinweise	Quick suggestions
+Koordinatensystem vorschlagen	Suggest a coordinate system
+Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten.	Offer conversion for two seconds after drawing a sine, rectangular pulse or pair of axes.
+Winkelbeschriftung vorschlagen	Suggest angle labels
+Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten.	Offer a label for two seconds after holding an angle.
+Phase an dieser Stelle fixieren	Keep the phase fixed at this position
+Periode eingeben	Enter period
+Amplitude eingeben	Enter amplitude
+Signale	Signals
+Signal auswählen	Select a signal
+2·sin(π·t)	2·sin(π·t)
+Nächstes Signal auswählen	Select next signal

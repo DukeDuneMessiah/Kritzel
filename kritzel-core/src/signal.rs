@@ -30,6 +30,7 @@ pub enum Form {
     Saw,
     Ramp,
     Exp,
+    Equation,
 }
 
 impl Form {
@@ -55,11 +56,15 @@ impl Form {
             Self::Saw => "saw",
             Self::Ramp => "ramp",
             Self::Exp => "exp",
+            Self::Equation => "eq",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|f| f.key() == key)
+        Self::ALL
+            .into_iter()
+            .chain([Self::Equation])
+            .find(|f| f.key() == key)
     }
 
     /// Name shown in the app (German; the language tables translate it).
@@ -73,6 +78,7 @@ impl Form {
             Self::Saw => "Sägezahn",
             Self::Ramp => "Rampe",
             Self::Exp => "Exponential",
+            Self::Equation => "Gleichung",
         }
     }
 
@@ -268,7 +274,7 @@ impl Signal {
         let u = self.phase(t, right);
         let (b, h, w) = (self.base, self.height, self.width);
         match self.form {
-            Form::Dirac => b,
+            Form::Dirac | Form::Equation => b,
             Form::Step => {
                 if u > 0.0 || (u == 0.0 && right) {
                     b + h
@@ -327,7 +333,7 @@ impl Signal {
             Form::Step | Form::Ramp | Form::Exp | Form::Saw | Form::Dirac => &[0.0],
             Form::Rect => &[0.0, w],
             Form::Triangle => &[0.0, w / 2.0, w],
-            Form::Sine => &[],
+            Form::Sine | Form::Equation => &[],
         };
         let mut out: Vec<f64> = self
             .starts(lo, hi)
@@ -418,13 +424,94 @@ impl Signal {
         out
     }
 
-    /// The drawn polyline (x, y, x, y, … in page points) on these axes: the shape's `p`.
+    /// The drawn polyline on these axes. Equations also need their source (see geometry).
     pub fn polyline(&self, axes: &Axes) -> Vec<f64> {
+        self.geometry(axes, None).0
+    }
+
+    /// Finite visible runs. Clip at the actual boundary, so changing either axis re-exposes
+    /// the function without losing its defining values. Work is bounded per signal.
+    fn geometry(&self, axes: &Axes, equation: Option<&str>) -> (Vec<f64>, Vec<usize>) {
+        let (left, right) = axes.x_range();
         let (lo, hi) = self.range(axes);
-        self.vertices(lo, hi)
-            .into_iter()
-            .flat_map(|q| axes.page(q))
-            .collect()
+        let (lo, hi) = (lo.max(left), hi.min(right));
+        let (bottom, top) = axes.y_range();
+        let mut points = Vec::new();
+        let mut breaks = Vec::new();
+        let mut connected = false;
+        let mut segment = |[x, y]: Point, [u, v]: Point| {
+            if ![y, v, v - y].iter().all(|a| a.is_finite()) || y.max(v) < bottom || y.min(v) > top {
+                connected = false;
+                return;
+            }
+            let crop = |t: f64, z: f64| {
+                let c = z.clamp(bottom, top);
+                let t = if c == z {
+                    t
+                } else {
+                    x + (u - x) * ((c - y) / (v - y))
+                };
+                axes.page([t, c])
+            };
+            let a = crop(x, y);
+            let b = crop(u, v);
+            if a == b {
+                return;
+            }
+            if !connected || !(bottom..=top).contains(&y) {
+                if !points.is_empty() {
+                    breaks.push(points.len() / 2);
+                }
+                points.extend(a);
+            }
+            points.extend(b);
+            connected = true;
+        };
+        if self.form == Form::Equation {
+            if let Some(expr) = equation.and_then(crate::plot_expression::Expression::parse) {
+                let n = (axes.plot.pw.ceil() as usize).clamp(256, 1024);
+                let point = |t: f64| [t, self.base + expr.value(t - self.t0)];
+                let mut a = point(lo);
+                for i in 1..=n {
+                    let b = point(lo + (hi - lo) * i as f64 / n as f64);
+                    // Do not draw a vertical bridge across a pole, including one between samples.
+                    if a[1].min(b[1]) < bottom
+                        && a[1].max(b[1]) > top
+                        && (point((a[0] + b[0]) * 0.5)[1] - (a[1] + b[1]) * 0.5).abs()
+                            > (top - bottom) * 0.5
+                    {
+                        segment([0., f64::NAN], b);
+                    } else {
+                        segment(a, b);
+                    }
+                    a = b;
+                }
+            }
+        } else if self.form == Form::Dirac {
+            for [x, y] in self.vertices(lo, hi) {
+                if (left..=right).contains(&x) {
+                    points.extend(axes.page([x, y.clamp(bottom, top)]));
+                }
+            }
+        } else {
+            for pair in self.vertices(lo, hi).windows(2) {
+                segment(pair[0], pair[1]);
+            }
+        }
+        (points, breaks)
+    }
+
+    /// Replaces only valid, visible input. Invalid edits leave the previous graph intact.
+    pub fn set_equation(shape: &mut Shape, axes: &Axes, source: &str) -> bool {
+        let eq = Self::new(Form::Equation, 0., 1.);
+        let (points, breaks) = eq.geometry(axes, Some(source));
+        if points.is_empty() {
+            return false;
+        }
+        shape.extra.insert("expr".into(), source.trim().into());
+        eq.store(shape);
+        store_points(shape, points, breaks);
+        true
     }
 
     /// A new signal shape.
@@ -447,10 +534,12 @@ impl Signal {
     /// Stores the numbers and redraws the shape's line on these axes.
     pub fn apply(&self, shape: &mut Shape, axes: &Axes) {
         self.store(shape);
-        let p = self.polyline(axes);
-        if p.len() >= 4 && p.iter().all(|v| v.is_finite()) {
-            shape.p = p;
+        let (mut points, breaks) = self.geometry(axes, equation(shape));
+        if points.is_empty() {
+            // Keep an anchor for chart membership so expanding a previously clipped chart restores the graph.
+            points.extend(axes.page([axes.x_range().0, axes.y_range().0]));
         }
+        store_points(shape, points, breaks);
     }
 
     /// The start of the repetition the handles sit on: `t0` while it lies in the range, else the first in it.
@@ -475,7 +564,21 @@ impl Signal {
 
     /// The handles of the signal on these axes (page points).
     pub fn grips(&self, axes: &Axes) -> Vec<Grip> {
+        self.grips_near(axes, None, 0.)
+    }
+
+    /// One set of handles around the user's most recent contact. Work is independent of cycle count.
+    /// Keep range ends at their true coordinates and separate parameter handles in screen space.
+    pub fn grips_near(&self, axes: &Axes, near: Option<f64>, separation: f64) -> Vec<Grip> {
+        if self.form == Form::Equation {
+            return Vec::new();
+        }
         let (lo, hi) = self.range(axes);
+        let (x0, x1) = axes.x_range();
+        let (lo, hi) = (lo.max(x0), hi.min(x1));
+        if lo >= hi {
+            return Vec::new();
+        }
         let ta = self.anchor(lo, hi);
         let (b, h, w) = (self.base, self.height, self.width);
         let inside = |t: f64| t >= lo - 1e-9 && t <= hi + 1e-9;
@@ -517,6 +620,7 @@ impl Signal {
                 let d = (hi - self.t0).min(axes.step_x()) / 2.0;
                 out.push((Role::Height, [self.t0 + d.max(0.0), b + h]));
             }
+            Form::Equation => {}
             Form::Ramp => out.push((Role::Height, [self.t0 + w, b + h])),
             Form::Saw => {
                 let t = period.unwrap_or(1.0);
@@ -542,6 +646,24 @@ impl Signal {
                 out.push((Role::Width, [self.t0 + w, b + h / E]));
             }
         }
+        if let Some(t) = period {
+            if !out.iter().any(|(r, _)| *r == Role::Period) {
+                let y = if matches!(self.form, Form::Rect | Form::Dirac) {
+                    b + h / 2.
+                } else {
+                    b
+                };
+                out.push((Role::Period, [ta, y]));
+            }
+            for (_, p) in &mut out {
+                let min = ((lo - p[0]) / t - 1e-8).ceil();
+                let max = ((hi - p[0]) / t + 1e-8).floor();
+                if min <= max {
+                    let steps = near.map_or(0., |x| ((x - p[0]) / t).round());
+                    p[0] += steps.clamp(min, max) * t;
+                }
+            }
+        }
         // A single pulse offers to repeat: a faint copy one gap to the right.
         let gap = self
             .ghost_period(axes)
@@ -557,21 +679,51 @@ impl Signal {
                 out.push((Role::Repeat, [t, v]));
             }
         }
-        // The ends of the range (not for a single impulse).
         // The ends of the range (not for a single impulse), where the line starts and ends.
         if !(self.form == Form::Dirac && period.is_none()) {
             let first = self.from.is_none();
             let last = self.to.is_some();
             out.push((Role::Start, [lo, self.edge_value(lo, first)]));
-            out.push((Role::End, [hi, self.edge_value(hi, last)]));
+            let edge = if self.form == Form::Ramp {
+                let (min, max) = axes.y_range();
+                let limit = if h > 0.0 { max } else { min };
+                hi.min(self.t0 + w * (limit - b) / h)
+            } else {
+                hi
+            };
+            out.push((Role::End, [edge, self.edge_value(edge, last)]));
         }
-        out.into_iter()
-            .map(|(role, at)| Grip {
-                role,
-                at,
-                point: axes.page(at),
-            })
-            .collect()
+        let (y0, y1) = axes.y_range();
+        // A narrow pulse needs its width handle right on the falling edge.
+        // Range handles keep priority over the crest at a sine endpoint.
+        out.sort_by_key(|(role, _)| *role == Role::Width);
+        let mut grips: Vec<Grip> = Vec::new();
+        for (role, at) in out.into_iter().rev() {
+            if (!inside(at[0]) && role != Role::Repeat) || at[1] < y0 - 1e-8 || at[1] > y1 + 1e-8 {
+                continue;
+            }
+            let mut point = axes.page(at);
+            let mut n = 0;
+            while n < 6
+                && grips
+                    .iter()
+                    .any(|g| (g.point[0] - point[0]).hypot(g.point[1] - point[1]) < separation)
+            {
+                if matches!(role, Role::Start | Role::End) {
+                    point[0] += if role == Role::End {
+                        separation
+                    } else {
+                        -separation
+                    };
+                } else {
+                    point[1] += if at[1] > b { -separation } else { separation };
+                }
+                n += 1;
+            }
+            grips.push(Grip { role, at, point });
+        }
+        grips.reverse();
+        grips
     }
 
     fn edge_value(&self, t: f64, right: bool) -> f64 {
@@ -674,6 +826,8 @@ impl Signal {
                 s.width = w;
             }
             Role::Period => {
+                s.from = None;
+                s.to = None;
                 let ta = grip[0] - self.period.unwrap_or(0.0);
                 let min = match self.form {
                     Form::Rect => self.width + ux,
@@ -750,7 +904,7 @@ impl Signal {
                 s.period = Some(self.period.unwrap_or(span));
                 s.width = s.period.unwrap_or(span);
             }
-            Form::Step | Form::Ramp | Form::Exp => s.period = None,
+            Form::Step | Form::Ramp | Form::Exp | Form::Equation => s.period = None,
             Form::Dirac | Form::Rect | Form::Triangle => {
                 if self.form.periodic() {
                     // From a sine or sawtooth: a pulse train with the same period, half of it high.
@@ -761,12 +915,27 @@ impl Signal {
                 }
             }
         }
+        if form != self.form && s.period.is_some() {
+            s.from = None;
+            s.to = None;
+        }
         s.sane()
+    }
+
+    /// An explicit endpoint marks a user-selected excerpt. Re-enable repetition
+    /// to fill both ends again without changing the existing period.
+    pub fn fills_axis(&self) -> bool {
+        self.period.is_some() && self.from.is_none() && self.to.is_none()
     }
 
     /// Periodic on or off; on: twice the width as period (a square wave of half duty), over the whole axis.
     pub fn with_repeat(&self, on: bool, step: f64) -> Self {
         let mut s = *self;
+        if self.form.periodic() {
+            s.from = (!on).then_some(self.t0);
+            s.to = (!on).then_some(self.t0 + self.period.unwrap_or(step));
+            return s;
+        }
         if !self.form.repeats() {
             return s;
         }
@@ -776,13 +945,79 @@ impl Signal {
             } else {
                 self.width
             };
-            s.period = Some((2.0 * w).max(w + step.max(1e-6)));
+            s.period.get_or_insert((2.0 * w).max(w + step.max(1e-6)));
             s.from = None;
             s.to = None;
         } else {
             s.period = None;
         }
         s.sane()
+    }
+
+    /// Restore the full axis or keep one complete cycle in view, including a cosine's leading quarter.
+    pub fn repeat_on_axis(&self, on: bool, axes: &Axes) -> Self {
+        let mut s = self.with_repeat(on, axes.step_x());
+        if s.form.periodic() && !on {
+            let (lo, hi) = axes.x_range();
+            let span = s.period.unwrap_or(1.0).min(hi - lo);
+            let start = self.anchor(lo, hi).clamp(lo, (hi - span).max(lo));
+            s.from = Some(start);
+            s.to = Some(start + span);
+        }
+        s
+    }
+
+    /// Change T keeping phase at the pinned time. With no pin, a dragged T moves just
+    /// one cycle relative to its predecessor, even far from the first cycle.
+    pub fn pin_period(&self, mut next: Self, anchor: Option<f64>) -> Self {
+        if let (Some(old), Some(new), Some(a)) = (self.period, next.period, anchor) {
+            next.t0 = a + (self.t0 - a) * new / old;
+        }
+        next
+    }
+
+    pub fn drag_period(&self, grip: f64, delta: f64, unit: f64, anchor: Option<f64>) -> Self {
+        let Some(t) = self.period else {
+            return *self;
+        };
+        let a = anchor.unwrap_or(grip - t);
+        let cycles = (grip - a) / t;
+        if anchor.is_some() && cycles.abs() < 0.1 {
+            // The phase crossing itself is fixed. Moving its handle changes the distance to the next one.
+            return self.pin_period(self.drag_period(grip, delta, unit, None), anchor);
+        }
+        let min = match self.form {
+            Form::Rect => self.width + unit,
+            Form::Triangle if self.width != t => self.width,
+            _ => unit,
+        };
+        let snap = unit / cycles.abs().max(1.);
+        let new = ((t + delta / cycles) / snap).round() * snap;
+        let Some(next) = self.with_period(new.max(min)) else {
+            return *self;
+        };
+        self.pin_period(next, Some(a))
+    }
+
+    /// An explicit period should always result in a visible repetition, even for a short drawn pulse.
+    pub fn with_period(&self, t: f64) -> Option<Self> {
+        if !(self.form.repeats() || self.form.periodic())
+            || !(1e-6..=1e9).contains(&t)
+            || (self.form == Form::Rect && t <= self.width)
+        {
+            return None;
+        }
+        let mut s = *self;
+        if s.form == Form::Triangle && s.period == Some(s.width) {
+            s.width = t;
+        }
+        if s.form == Form::Triangle && t < s.width {
+            return None;
+        }
+        s.period = Some(t);
+        s.from = None;
+        s.to = None;
+        Some(s.sane())
     }
 
     /// Name and value shown while a handle is dragged ("T", 2.0). Names are German and go through the language
@@ -934,6 +1169,21 @@ impl Axes {
         ]
     }
 
+    /// Only visible axis lines count as the chart. Empty plot space is paper.
+    pub fn axis_hit(&self, p: Point, reach: f64) -> bool {
+        let (x0, x1) = self.x_range();
+        let (y0, y1) = self.y_range();
+        let (u, v) = (0f64.clamp(x0, x1), 0f64.clamp(y0, y1));
+        let [sx, sy] = self.scale();
+        let ext = diagram::eff_size(self.geo()) * 0.8;
+        let hit = |a, b| {
+            let [x, y] = self.page(a);
+            let [xx, yy] = self.page(b);
+            crate::geom::seg_dist(p[0], p[1], x, y, xx, yy) <= reach
+        };
+        hit([x0, v], [x1 + ext / sx, v]) || hit([u, y0], [u, y1 + ext / sy])
+    }
+
     /// Whether a page point lies in the plot area, with `pad` page points of room around it.
     pub fn contains(&self, [x, y]: Point, pad: f64) -> bool {
         let (x, y) = self.geo.to_local(x, y);
@@ -966,11 +1216,96 @@ pub fn axes_for(elements: &[Element], shape: &Shape) -> Option<Axes> {
     })
 }
 
+fn store_points(shape: &mut Shape, points: Vec<f64>, breaks: Vec<usize>) {
+    if points.iter().all(|v| v.is_finite()) {
+        shape.p = points;
+        if breaks.is_empty() {
+            shape.extra.remove("breaks");
+        } else {
+            shape.extra.insert("breaks".into(), json!(breaks));
+        }
+    }
+}
+
+pub fn equation(shape: &Shape) -> Option<&str> {
+    shape.extra.get("expr")?.as_str()
+}
+
+/// No imaginary connecting lines between impulses or disjoint visible branches.
+pub fn distance(shape: &Shape, [x, y]: Point) -> f64 {
+    let dist = |points: &[Point]| {
+        points
+            .windows(2)
+            .map(|w| crate::geom::seg_dist(x, y, w[0][0], w[0][1], w[1][0], w[1][1]))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let points = shape.p.as_chunks::<2>().0;
+    if shape
+        .extra
+        .get(KEY)
+        .and_then(|v| v.get("f"))
+        .and_then(Value::as_str)
+        == Some("dirac")
+    {
+        return points
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|triplet| dist(triplet))
+            .fold(f64::INFINITY, f64::min);
+    }
+    let Some(breaks) = shape.extra.get("breaks").and_then(Value::as_array) else {
+        return dist(points);
+    };
+    let mut start = 0;
+    let mut best = f64::INFINITY;
+    for end in breaks
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|n| n as usize)
+        .chain([points.len()])
+    {
+        if end > start && end <= points.len() {
+            best = best.min(dist(&points[start..end]));
+            start = end;
+        }
+    }
+    best
+}
+
+/// A pinned phase reference in axis units. Stored on the shape so it survives copying and undo.
+pub fn pin(shape: &Shape) -> Option<f64> {
+    shape
+        .extra
+        .get("phaseAnchor")?
+        .as_f64()
+        .filter(|v| v.is_finite())
+}
+
+pub fn set_pin(shape: &mut Shape, t: Option<f64>) {
+    if let Some(t) = t {
+        shape.extra.insert("phaseAnchor".into(), json!(t));
+    } else {
+        shape.extra.remove("phaseAnchor");
+    }
+}
+
 /// The handle hit at a page point (`reach` page points), handles first, then the line itself ([`Role::Shift`]).
 pub fn hit(shape: &Shape, axes: &Axes, x: f64, y: f64, reach: f64) -> Option<(Role, Point)> {
+    hit_near(shape, axes, [x, y], reach, None, 0.)
+}
+
+pub fn hit_near(
+    shape: &Shape,
+    axes: &Axes,
+    [x, y]: Point,
+    reach: f64,
+    near: Option<f64>,
+    separation: f64,
+) -> Option<(Role, Point)> {
     let signal = Signal::of(shape)?;
     let best = signal
-        .grips(axes)
+        .grips_near(axes, near, separation)
         .into_iter()
         .map(|g| (g, (g.point[0] - x).hypot(g.point[1] - y)))
         .filter(|(_, d)| *d <= reach)
@@ -978,12 +1313,18 @@ pub fn hit(shape: &Shape, axes: &Axes, x: f64, y: f64, reach: f64) -> Option<(Ro
     if let Some((g, _)) = best {
         return Some((g.role, g.at));
     }
-    let near = shape
-        .p
-        .as_chunks::<2>()
-        .0
-        .windows(2)
-        .any(|w| crate::geom::seg_dist(x, y, w[0][0], w[0][1], w[1][0], w[1][1]) <= reach);
+    // An unmarked repetition can be grabbed directly too. Give all visible controls priority.
+    if signal.period.is_some() && separation > 0. {
+        let t = axes.axis([x, y])[0];
+        if let Some(g) = signal
+            .grips_near(axes, Some(t), separation)
+            .into_iter()
+            .find(|g| (g.point[0] - x).hypot(g.point[1] - y) <= reach * 0.75)
+        {
+            return Some((g.role, g.at));
+        }
+    }
+    let near = distance(shape, [x, y]) <= reach;
     near.then(|| (Role::Shift, axes.axis([x, y])))
 }
 
@@ -1016,7 +1357,7 @@ pub fn resync(elements: &mut [Element]) -> bool {
         let Some(axes) = charts.iter().rev().find(|a| a.contains(middle, 6.0)) else {
             continue;
         };
-        let expected = signal.polyline(axes);
+        let expected = signal.geometry(axes, equation(shape)).0;
         let (Some(first), Some(now)) = (expected.first_chunk::<2>(), shape.p.first_chunk::<2>())
         else {
             continue;
@@ -1103,7 +1444,7 @@ pub fn follow(before: &[Element], after: &mut [Element]) -> bool {
             }
             // Moved on its own into (or within) a chart: the move becomes a shift.
             (_, Some(axes)) if moved_alone || old_shape.is_none() => {
-                let expected = signal.polyline(axes);
+                let expected = signal.geometry(axes, equation(shape)).0;
                 let (Some(first), Some(at)) =
                     (expected.first_chunk::<2>(), shape.p.first_chunk::<2>())
                 else {
@@ -1289,6 +1630,26 @@ pub fn paths(shape: &Shape) -> Option<Vec<Vec<Point>>> {
         return None;
     }
     let signal = Signal::of(shape)?;
+    if shape.p.len() < 4 {
+        return Some(vec![]);
+    }
+    if let Some(breaks) = shape.extra.get("breaks").and_then(Value::as_array) {
+        let points = shape.p.as_chunks::<2>().0;
+        let mut start = 0;
+        let mut paths = Vec::new();
+        for end in breaks
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|i| i as usize)
+            .chain([points.len()])
+        {
+            if end > start && end <= points.len() {
+                paths.push(points[start..end].to_vec());
+                start = end;
+            }
+        }
+        return Some(paths);
+    }
     if signal.form != Form::Dirac {
         return None;
     }
@@ -1346,6 +1707,78 @@ mod tests {
         }
     }
 
+    #[test]
+    fn crest_at_range_end_has_two_distinct_controls_and_later_cycles_are_editable() {
+        let a = axes();
+        let mut s = Signal::new(Form::Sine, 0., 1.);
+        s.to = Some(4.5);
+        let grips = s.grips_near(&a, Some(4.5), 26.);
+        let shape = s.shape(&a, "sine".into(), "BALLPOINT", 0, 1.);
+        for role in [Role::Height, Role::Period, Role::End] {
+            let g = grips.iter().find(|g| g.role == role).unwrap();
+            assert!(g.at[0] >= 4.);
+            assert_eq!(
+                hit_near(&shape, &a, g.point, 12., Some(4.5), 26.)
+                    .unwrap()
+                    .0,
+                role
+            );
+        }
+        let moved = s.drag_period(4., 1., 0.25, Some(0.));
+        assert_eq!(moved.period, Some(2.5));
+        let pinned = s.pin_period(s.with_period(3.).unwrap(), Some(2.5));
+        assert!((pinned.value(2.5, true) - 1.).abs() < 1e-8);
+        assert_eq!(s.drag_period(4., 0.5, 0.25, None).period, Some(2.5));
+    }
+
+    #[test]
+    fn clipped_graphs_expand_again_and_keep_their_source() {
+        let axes = axes();
+        let mut a = axes.geo().clone();
+        a.spec.y.min = -3.;
+        a.spec.y.max = 2.;
+        let small = Axes::from_geo(a.clone()).unwrap();
+        let ramp = Signal::new(Form::Ramp, 0., 1.);
+        let p = ramp.polyline(&small);
+        assert_eq!(small.axis(*p.last_chunk::<2>().unwrap()), [2., 2.]);
+        a.spec.y.max = 4.;
+        let large = Axes::from_geo(a).unwrap();
+        let p = ramp.polyline(&large);
+        assert_eq!(large.axis(*p.last_chunk::<2>().unwrap()), [4., 4.]);
+        let mut shape = ramp.shape(&small, "eq".into(), "BALLPOINT", -1, 1.);
+        assert!(Signal::set_equation(&mut shape, &small, "y=x^2"));
+        let original = shape.clone();
+        assert!(!Signal::set_equation(&mut shape, &small, "1/0"));
+        assert_eq!(shape, original);
+        let mut loaded: Shape =
+            serde_json::from_value(serde_json::to_value(&shape).unwrap()).unwrap();
+        let sig = Signal::of(&loaded).unwrap();
+        sig.apply(&mut loaded, &large);
+        assert_eq!(equation(&loaded), Some("y=x^2"));
+        assert_ne!(loaded.p, original.p);
+        assert!(Signal::set_equation(&mut loaded, &small, "1/x"));
+        assert_eq!(paths(&loaded).unwrap().len(), 2);
+        assert!(distance(&loaded, small.page([0., 0.])) > 5.);
+    }
+
+    #[test]
+    fn a_short_sine_can_repeat_and_change_period_even_without_a_visible_grip() {
+        let a = axes();
+        let mut s = Signal::new(Form::Sine, 0., 1.);
+        s.from = Some(0.1);
+        s.to = Some(0.5);
+        assert!(!s.grips(&a).iter().any(|g| g.role == Role::Period));
+        let full = s.repeat_on_axis(true, &a);
+        assert_eq!(full.range(&a), a.x_range());
+        let once = full.repeat_on_axis(false, &a);
+        assert_eq!(once.range(&a), (0., 2.));
+        let next = once.with_period(1.25).unwrap();
+        assert_eq!(next.period, Some(1.25));
+        assert_eq!(next.range(&a), a.x_range());
+        assert!(next.with_period(0.).is_none());
+        assert!(rect().with_period(0.1).is_none());
+    }
+
     fn axes() -> Axes {
         Axes::of(&chart()).unwrap()
     }
@@ -1361,6 +1794,30 @@ mod tests {
             from: Some(0.0),
             to: Some(3.0),
         }
+    }
+
+    #[test]
+    fn periodic_shapes_extend_to_both_axis_ends_and_retain_their_timing() {
+        let a = axes();
+        let mut geo = a.geo().clone();
+        geo.spec.x.min = -3.25;
+        geo.spec.x.max = 9.7;
+        let longer = Axes::from_geo(geo).unwrap();
+        for form in [Form::Sine, Form::Saw, Form::Rect, Form::Triangle] {
+            let mut wave = rect().with_form(form).with_period(2.75).unwrap();
+            wave.to = Some(2.5);
+            assert!(!wave.fills_axis());
+            let full = wave.repeat_on_axis(true, &a);
+            assert!(full.fills_axis());
+            assert_eq!(full.period, Some(2.75));
+            for axes in [&a, &longer] {
+                let p = full.polyline(axes);
+                let (l, r) = axes.x_range();
+                assert!((axes.axis(*p.first_chunk::<2>().unwrap())[0] - l).abs() < 1e-8);
+                assert!((axes.axis(*p.last_chunk::<2>().unwrap())[0] - r).abs() < 1e-8);
+            }
+        }
+        assert!(rect().with_form(Form::Sine).fills_axis());
     }
 
     #[test]
