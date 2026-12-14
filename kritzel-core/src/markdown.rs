@@ -1255,7 +1255,9 @@ pub fn join(text: &str, cursor: usize) -> Option<Edit> {
     let above = touched(text, &(start..start));
     let prev = &text[above.clone()];
     let cursor = chars(&text[..start]);
-    if found.is_none() && is_rule(prev) && marker(prev).1.is_none() {
+    // A line above, or an empty line kept on purpose (a paragraph of a no-break space), goes away.
+    let blank = prev.trim().is_empty();
+    if found.is_none() && (blank || is_rule(prev) && marker(prev).1.is_none()) {
         let out = replaced(text, above.start..line.start, "");
         let cursor = chars(&out[..above.start]);
         return Some(Edit {
@@ -1525,6 +1527,7 @@ mod tests {
         joins("> |Zitat", Some("|Zitat"));
         joins("eins\n\n|zwei", Some("eins|zwei"));
         joins("eins\n\n---\n\n|zwei", Some("eins\n\n|zwei"));
+        joins("eins\n\n\u{a0}\n\n|zwei", Some("eins\n\n|zwei"));
         joins("|erste", None);
         joins("eins\n|zwei", None);
         joins("ei|ns", None);

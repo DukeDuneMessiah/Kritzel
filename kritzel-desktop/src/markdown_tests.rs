@@ -537,6 +537,81 @@ fn writing_in_the_rendered_note_changes_only_its_text() {
     );
 }
 
+/// Types `text` one character per frame, as a person does.
+fn typed_slowly(b: &mut Bench, text: &str) {
+    for c in text.chars() {
+        typed(b, &c.to_string());
+    }
+}
+
+#[test]
+fn spaces_and_markers_stay_as_typed_until_they_make_a_format() {
+    let mut b = writing("write-spaces", "Text\n", 4);
+    typed_slowly(&mut b, " und mehr ");
+    assert_eq!(b.note().text, "Text und mehr \n");
+    assert_eq!(b.note().writing.shown(), "Text und mehr ");
+    // A `#` alone stays a character; with its space it becomes a heading.
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "#a");
+    assert!(b.note().text.ends_with("\n\n#a\n"), "{:?}", b.note().text);
+    assert_eq!(b.note().writing.shown(), "#a");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "#");
+    b.run(vec![]);
+    assert!(b.note().writing.plain(), "no heading look yet");
+    assert_eq!(b.note().writing.shown(), "#");
+    typed_slowly(&mut b, " Titel");
+    assert!(
+        b.note().text.ends_with("\n\n# Titel\n"),
+        "{:?}",
+        b.note().text
+    );
+    assert_eq!(b.note().writing.shown(), "Titel");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "-x");
+    assert_eq!(b.note().writing.shown(), "-x");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "- eins");
+    assert!(
+        b.note().text.ends_with("\n\n- eins\n"),
+        "{:?}",
+        b.note().text
+    );
+    assert_eq!(b.note().writing.shown(), "eins");
+}
+
+#[test]
+fn enter_on_an_empty_line_keeps_it() {
+    let mut b = writing("write-blank", "Eins\n", 4);
+    keys(&mut b, &[Key::Enter, Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "Zwei");
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n\n\u{a0}\n\nZwei\n");
+    // Backspace at the start of "Zwei" takes an empty line away, then the next.
+    let ctx = b.ctx.clone();
+    let at = b.note().text.chars().count() - 5;
+    b.note().select(&ctx, at..at);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n\nZwei\n");
+    // Deleting all text of a paragraph leaves its empty line.
+    let end = b.note().text.chars().count() - 1;
+    b.note().select(&ctx, end..end);
+    b.run(vec![]);
+    keys(
+        &mut b,
+        &[
+            Key::Backspace,
+            Key::Backspace,
+            Key::Backspace,
+            Key::Backspace,
+        ],
+    );
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n\n\u{a0}\n");
+    // Backspace on an empty line removes it.
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n");
+}
+
 #[test]
 fn writing_in_a_table_moves_from_cell_to_cell() {
     let text = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";

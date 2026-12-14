@@ -12,6 +12,10 @@ use egui::text::LayoutJob;
 use kritzel_core::markdown::Slot;
 use kritzel_core::markdown_doc::{Block, Body, Marker};
 
+/// Text of an empty line kept on purpose (Enter on an empty line): Markdown has no empty paragraphs, but a paragraph of
+/// one no-break space shows as an empty line everywhere. The field shows it as empty.
+pub(crate) const BLANK: &str = "\u{a0}";
+
 /// What is being written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unit {
@@ -69,6 +73,10 @@ pub(crate) struct Writing {
     /// Field state of the last frame, for the keys of the next one.
     top: bool,
     bottom: bool,
+    /// The field holds a marker without its space yet (`#`, `-`): it stays plain text until the space follows.
+    plain: bool,
+    /// The block is an empty line kept on purpose ([`BLANK`]).
+    blank: bool,
 }
 
 impl Writing {
@@ -88,7 +96,14 @@ impl Writing {
             gap_revision: 0,
             top: false,
             bottom: false,
+            plain: false,
+            blank: false,
         }
+    }
+
+    /// The field shows typed text as it is, not yet the format its marker will give (see `plain`).
+    pub(crate) fn plain(&self) -> bool {
+        self.plain
     }
 
     pub(crate) fn id(&self) -> egui::Id {
@@ -307,6 +322,15 @@ impl Note {
         let units = units(self.reading.blocks());
         let at = bytes_of(&self.text, selection.end);
         let current = self.writing.unit;
+        if let Some(unit @ (Unit::Block(_) | Unit::Cell(..))) = current
+            && let Some((_, parsed, _)) = units.iter().find(|u| u.0 == unit)
+            && let Some(plain) = self.kept(parsed, at)
+        {
+            self.writing.plain = plain;
+            self.writing.synced = Some(key);
+            return;
+        }
+        self.writing.plain = false;
         let inside =
             |(_, range, _): &&(Unit, Range<usize>, Slot)| range.start <= at && at <= range.end;
         let found = units
@@ -333,6 +357,9 @@ impl Note {
             return;
         };
         let text = self.text[range.clone()].to_owned();
+        let blank = text == BLANK;
+        let text = if blank { String::new() } else { text };
+        self.writing.blank = blank;
         let start = chars_of(&self.text[..range.start]);
         let len = chars_of(&text);
         let field = selection.start.clamp(start, start + len) - start
@@ -354,6 +381,49 @@ impl Note {
             self.set_selection(ctx, snapped.clone());
         }
         self.writing.synced = Some((self.revision, snapped));
+    }
+
+    /// The parser leaves spaces at the edges of a block out, and reads a bare `#` or `-` as an empty heading or entry.
+    /// While the field holds just what is in the file around `parsed`, it stays as typed: `Some(false)` when only
+    /// spaces differ, `Some(true)` for a marker still without its space. `None`: take the parsed block.
+    fn kept(&self, parsed: &Range<usize>, at: usize) -> Option<bool> {
+        let ours = self.writing.range.clone();
+        let inside = ours.start <= parsed.start && parsed.end <= ours.end;
+        if !inside || !(ours.start <= at && at <= ours.end) || *parsed == ours {
+            return None;
+        }
+        if self.text.get(ours.clone()) != Some(self.writing.field.as_str()) {
+            return None;
+        }
+        let removed = format!(
+            "{}{}",
+            &self.text[ours.start..parsed.start],
+            &self.text[parsed.end..ours.end]
+        );
+        if removed.trim_matches([' ', '\t']).is_empty() {
+            Some(false)
+        } else if !removed.ends_with([' ', '\t']) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    /// Is block `unit` a plain paragraph, which keeps an empty line when its text is deleted?
+    fn keeps_line(&self, unit: Unit) -> bool {
+        let Unit::Block(i) = unit else {
+            return false;
+        };
+        self.reading.blocks().get(i).is_some_and(|b| {
+            matches!(b.body, Body::Text(_))
+                && b.marker.is_none()
+                && b.lists == 0
+                && b.quotes == 0
+                && b.anchor.is_none()
+                && b.content
+                    .as_ref()
+                    .is_some_and(|r| !self.text[r.clone()].starts_with('<'))
+        })
     }
 
     /// An empty line to write in, after block `after`, at `at` in the source (characters).
@@ -390,18 +460,39 @@ impl Note {
         let field = &self.writing.field;
         if out.changed {
             match unit {
+                // Spaces alone make no paragraph yet.
+                Unit::Gap(..) if field.trim().is_empty() => {}
                 Unit::Gap(_, at) => {
                     let edit = rules::insert_paragraph(&self.text, at, field);
-                    self.writing.unit = None;
+                    let end = bytes_of(&edit.text, edit.selection.end);
+                    let typed = end - field.len()..end;
                     self.text = edit.text;
                     self.touched();
                     self.set_selection(ctx, edit.selection);
+                    // The field goes on with what was typed, so a `#` stays a `#` until its space follows.
+                    self.refresh_reading();
+                    let unit = units(self.reading.blocks())
+                        .into_iter()
+                        .find(|(_, r, _)| typed.start <= r.start && r.end <= typed.end);
+                    self.writing.unit = unit.map(|(u, ..)| u);
+                    self.writing.range = typed;
+                    self.writing.slot = Slot::Text;
                 }
                 Unit::Block(..) | Unit::Cell(..) => {
                     let range = self.writing.range.clone();
-                    self.text = rules::put(&self.text, range.clone(), field, self.writing.slot);
-                    self.writing.range = range.start..range.start + field.len();
-                    self.touched();
+                    // A paragraph whose text is deleted stays as an empty line.
+                    let new = if field.is_empty() && self.keeps_line(unit) {
+                        BLANK
+                    } else {
+                        field.as_str()
+                    }
+                    .to_owned();
+                    if self.text[range.clone()] != new {
+                        self.text = rules::put(&self.text, range.clone(), &new, self.writing.slot);
+                        self.touched();
+                    }
+                    self.writing.range = range.start..range.start + new.len();
+                    self.writing.blank = new == BLANK;
                     let start = chars_of(&self.text[..range.start]);
                     self.set_selection(ctx, start + selection.start..start + selection.end);
                 }
@@ -501,8 +592,17 @@ impl Note {
         let plain = |key| ctx.input(|i| i.key_pressed(key) && i.modifiers.is_none());
         if plain(Key::Enter) && self.writing.slot != Slot::Code {
             take(Modifiers::NONE, Key::Enter);
-            if gap {
-                // Markdown has no empty paragraphs: one empty line at a time.
+            if let Unit::Gap(_, at) = unit {
+                // The empty line stays (as a paragraph of a no-break space), the next one opens below it.
+                let edit = rules::insert_paragraph(&self.text, at, BLANK);
+                let cursor = edit.selection.start;
+                self.apply(ctx, edit);
+                let after = self.block_before_after_parse(cursor);
+                self.open_gap(after, cursor);
+            } else if self.writing.blank {
+                let end = chars_of(&self.text[..self.writing.range.end]);
+                let after = self.block_before(end);
+                self.open_gap(after, end);
             } else if let Unit::Cell(i, r, c) = unit {
                 self.next_row(ctx, i, r, c);
             } else {
@@ -561,6 +661,32 @@ impl Note {
                 return false;
             }
             take(Modifiers::NONE, Key::Backspace);
+            if self.writing.blank {
+                // The empty line goes away, the cursor to the end of what is above.
+                let range = self.writing.range.clone();
+                let before = self.text[..range.start]
+                    .trim_end_matches(['\n', ' ', '\t'])
+                    .len();
+                let end = if before == 0 {
+                    range.end
+                        + (self.text[range.end..].len()
+                            - self.text[range.end..].trim_start_matches('\n').len())
+                } else {
+                    range.end
+                };
+                let text = format!("{}{}", &self.text[..before], &self.text[end..]);
+                let cursor = chars_of(&text[..before]);
+                self.apply(
+                    ctx,
+                    rules::Edit {
+                        text,
+                        selection: cursor..cursor,
+                    },
+                );
+                self.writing.unit = None;
+                self.writing.blank = false;
+                return true;
+            }
             if let Some(edit) = rules::join(&self.text, at) {
                 self.apply(ctx, edit);
                 self.writing.unit = None;

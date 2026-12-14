@@ -343,14 +343,28 @@ impl View {
             },
         };
         let field = writing.as_deref().is_some_and(|w| w.is(Unit::Block(index)));
+        // A `#` or `-` without its space yet is plain text, without the look of the block it would make.
+        let plain = field && writing.as_deref().is_some_and(Writing::plain);
         let mut click = match &block.body {
             _ if field => {
                 let hint = match &block.body {
-                    Body::Heading { level, .. } => crate::i18n::trs(format!("Überschrift {level}")),
+                    Body::Heading { level, .. } if !plain => {
+                        crate::i18n::trs(format!("Überschrift {level}"))
+                    }
                     _ => String::new(),
                 };
+                let look = if plain {
+                    FieldLook {
+                        size,
+                        bold: false,
+                        color: th.ink,
+                        code: false,
+                    }
+                } else {
+                    look_of(block, th, size, k)
+                };
                 if let Some(w) = writing {
-                    w.field(ui, th, look_of(block, th, size, k), &hint);
+                    w.field(ui, th, look, &hint);
                 }
                 None
             }
@@ -386,7 +400,7 @@ impl View {
             }
         };
         let line = origin.y + size * 0.75;
-        match &block.marker {
+        match block.marker.as_ref().filter(|_| !plain) {
             Some(Marker::Task { done, at }) => {
                 let center = pos2(origin.x - 14.0 * k, line);
                 let touch = if cfg!(target_os = "android") {
