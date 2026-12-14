@@ -12,9 +12,8 @@ use egui::text::LayoutJob;
 use kritzel_core::markdown::Slot;
 use kritzel_core::markdown_doc::{Block, Body, Marker};
 
-/// Text of an empty line kept on purpose (Enter on an empty line): Markdown has no empty paragraphs, but a paragraph of
-/// one no-break space shows as an empty line everywhere. The field shows it as empty.
-pub(crate) const BLANK: &str = "\u{a0}";
+/// Text of an empty line or entry kept on purpose (`rules::BLANK`); the field shows it as empty.
+use rules::BLANK;
 
 /// What is being written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -409,8 +408,14 @@ impl Note {
         }
     }
 
-    /// Is block `unit` a plain paragraph, which keeps an empty line when its text is deleted?
+    /// Does block `unit` keep its place when its text is deleted: a paragraph as an empty line, a list entry as an
+    /// empty entry (a nested one would otherwise become text of the entry above)?
     fn keeps_line(&self, unit: Unit) -> bool {
+        self.is_paragraph(unit)
+            || matches!(unit, Unit::Block(i) if self.reading.blocks().get(i).is_some_and(|b| b.marker.is_some()))
+    }
+
+    fn is_paragraph(&self, unit: Unit) -> bool {
         let Unit::Block(i) = unit else {
             return false;
         };
@@ -599,7 +604,7 @@ impl Note {
                 self.apply(ctx, edit);
                 let after = self.block_before_after_parse(cursor);
                 self.open_gap(after, cursor);
-            } else if self.writing.blank {
+            } else if self.writing.blank && self.is_paragraph(unit) {
                 let end = chars_of(&self.text[..self.writing.range.end]);
                 let after = self.block_before(end);
                 self.open_gap(after, end);
@@ -616,10 +621,9 @@ impl Note {
             }
             return true;
         }
-        if plain(Key::Tab) || ctx.input(|i| i.key_pressed(Key::Tab) && i.modifiers.shift_only()) {
-            let back = ctx.input(|i| i.modifiers.shift);
-            take(Modifiers::NONE, Key::Tab);
-            take(Modifiers::SHIFT, Key::Tab);
+        // Shift+Tab first: the key event carries the Shift.
+        let back = take(Modifiers::SHIFT, Key::Tab);
+        if back || take(Modifiers::NONE, Key::Tab) {
             if cell {
                 match self.neighbor(back) {
                     Some(next @ Unit::Cell(..)) => self.go(ctx, next, true, None),
@@ -642,9 +646,9 @@ impl Note {
                         !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
                     });
                 if list {
-                    let selection = self.selection(ctx);
-                    let edit = rules::indent(&self.text, selection, back);
+                    let edit = rules::nest(&self.text, at, back);
                     self.apply(ctx, edit);
+                    self.writing.unit = None;
                 }
             }
             return true;

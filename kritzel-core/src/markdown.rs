@@ -1274,6 +1274,59 @@ pub fn join(text: &str, cursor: usize) -> Option<Edit> {
     })
 }
 
+/// Text of an empty line or entry kept on purpose: a no-break space. Markdown has no empty paragraphs, and an empty
+/// entry cannot start a nested list; with this they exist and show as empty in every reader.
+pub const BLANK: &str = "\u{a0}";
+
+/// Tab (`back`: Shift+Tab) on the list entry at `cursor` (characters) while writing in the rendered note: it moves in
+/// or out one level like [`indent`]. An entry that now starts a nested list gets the number 1 and, if it is empty,
+/// a [`BLANK`], because Markdown would otherwise read it as text of the entry above. The cursor goes to its text.
+pub fn nest(text: &str, cursor: usize, back: bool) -> Edit {
+    let moved = indent(text, cursor..cursor, back);
+    let out = moved.text;
+    let at = byte_at(&out, moved.selection.start);
+    let line = touched(&out, &(at..at));
+    let row = &out[line.clone()];
+    let (depth, found) = marker(row);
+    let Some((kind, end)) = found else {
+        return Edit {
+            text: out,
+            selection: moved.selection,
+        };
+    };
+    let above = out[..line.start].trim_end_matches('\n');
+    let above_depth = above
+        .rsplit('\n')
+        .next()
+        .map_or(0, |l| l.len() - l.trim_start_matches([' ', '\t']).len());
+    let first = depth > above_depth;
+    let mut new = row.to_owned();
+    let mut end = end;
+    if let (Marker::Number(n, c), true, false) = (kind, first, n_is_one(kind)) {
+        let digits = n.to_string().len();
+        new.replace_range(depth..depth + digits + 1, &format!("1{c}"));
+        end = end + 1 - digits;
+    }
+    if first && new[end..].trim().is_empty() {
+        new.truncate(end);
+        if !new.ends_with(' ') {
+            new.push(' ');
+            end += 1;
+        }
+        new.push_str(BLANK);
+    }
+    let out = replaced(&out, line.clone(), &new);
+    let cursor = chars(&out[..line.start + end]);
+    Edit {
+        text: out,
+        selection: cursor..cursor,
+    }
+}
+
+fn n_is_one(kind: Marker) -> bool {
+    matches!(kind, Marker::Number(1, _))
+}
+
 /// What a text field of the rendered note writes into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -1532,6 +1585,26 @@ mod tests {
         joins("eins\n|zwei", None);
         joins("ei|ns", None);
         joins("```\na\n```\n\n|b", None);
+    }
+
+    #[test]
+    fn tab_starts_a_nested_list_that_markdown_reads_as_one() {
+        let nested = |before: &str, back: bool| {
+            let (text, sel) = parse(before);
+            show(&nest(&text, sel.start, back))
+        };
+        assert_eq!(nested("1. eins\n2. |", false), "1. eins\n   1. |\u{a0}");
+        assert_eq!(nested("- eins\n- |", false), "- eins\n  - |\u{a0}");
+        assert_eq!(nested("- eins\n- zw|ei", false), "- eins\n  - |zwei");
+        // A second entry of the nested list keeps its number.
+        assert_eq!(
+            nested("1. a\n   1. b\n   2. c|", false),
+            "1. a\n   1. b\n      1. |c"
+        );
+        assert_eq!(
+            nested("1. a\n   1. b\n   2. |c", true),
+            "1. a\n   1. b\n2. |c"
+        );
     }
 
     #[test]

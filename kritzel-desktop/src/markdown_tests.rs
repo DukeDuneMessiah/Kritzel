@@ -581,6 +581,36 @@ fn spaces_and_markers_stay_as_typed_until_they_make_a_format() {
 }
 
 #[test]
+fn tab_nests_list_entries_while_writing() {
+    let mut b = writing("write-nest", "1. eins\n", 7);
+    keys(&mut b, &[Key::Enter]);
+    keys(&mut b, &[Key::Tab]);
+    typed_slowly(&mut b, "a");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "b");
+    keys(&mut b, &[Key::Enter, Key::Tab]);
+    typed_slowly(&mut b, "c");
+    assert_eq!(b.note().text, "1. eins\n   1. a\n   2. b\n      1. c\n");
+    // Shift+Tab goes back a level; an empty entry ends the list.
+    keys(&mut b, &[Key::Enter]);
+    b.key(Key::Tab, Modifiers::SHIFT);
+    typed_slowly(&mut b, "d");
+    assert_eq!(
+        b.note().text,
+        "1. eins\n   1. a\n   2. b\n      1. c\n   2. d\n"
+    );
+    let blocks: Vec<_> = kritzel_core::markdown_doc::parse(&b.note().text)
+        .into_iter()
+        .map(|b| b.lists)
+        .collect();
+    assert_eq!(
+        blocks,
+        [1, 2, 2, 3, 2],
+        "Markdown reads the levels as written"
+    );
+}
+
+#[test]
 fn enter_on_an_empty_line_keeps_it() {
     let mut b = writing("write-blank", "Eins\n", 4);
     keys(&mut b, &[Key::Enter, Key::Enter, Key::Enter]);
