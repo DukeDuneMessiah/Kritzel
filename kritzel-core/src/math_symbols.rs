@@ -69,17 +69,15 @@ pub fn recognize_math(input: &[f64]) -> Option<RecognizedShape> {
     if w.max(h) < 14.0 || w < 1.0 || h < 1.0 {
         return None;
     }
+    // A curved arrow can look like a round bracket with a small jitter at its end, or like an integral sign: the head
+    // decides, an arrow stays an arrow (user reports 2026-12-05 and 2026-12-10).
+    if crate::curve_shapes::recognize_curve_arrow(&points).is_some() {
+        return None;
+    }
     integral(&points, (l, t, r, b))
         .or_else(|| sum(&points, (l, t, r, b)))
         .or_else(|| root(&points, (l, t, r, b)))
-        .or_else(|| {
-            // A tall curved arrow looks like a round bracket with a small jitter at its end: the head decides, an
-            // arrow stays an arrow (user report 2026-12-05).
-            if crate::curve_shapes::recognize_curve_arrow(&points).is_some() {
-                return None;
-            }
-            bracket(&points, (l, t, r, b))
-        })
+        .or_else(|| bracket(&points, (l, t, r, b)))
 }
 
 /// Single bracket: tall, starting at the top and ending at the bottom (or vice versa), both ends on the same side.
