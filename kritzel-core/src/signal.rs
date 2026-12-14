@@ -1127,6 +1127,161 @@ pub fn follow(before: &[Element], after: &mut [Element]) -> bool {
     changed
 }
 
+/// Colors the earlier signal diagram gave its components, in order.
+const INLINE_COLORS: [u32; 8] = [
+    0xff1769aa, 0xffcb3a31, 0xff11805a, 0xff8b48ad, 0xffa75c00, 0xff007f91, 0xffa03165, 0xff5f6b26,
+];
+
+/// Charts saved with the earlier signal diagram (dea86a1, replaced 2026-12-14) kept their signals inside the chart
+/// (`s.signals` and the other `signal…` keys). Each of them becomes a signal shape right after its chart, with an id
+/// made of the chart's id and its number, so every device converts alike; the inline keys go. Runs when a notebook is
+/// read (a key check per chart). Returns whether anything changed.
+pub fn adopt_inline(elements: &mut Vec<Element>) -> bool {
+    if !elements
+        .iter()
+        .any(|e| matches!(e, Element::Diagram(d) if d.s.contains_key("signals")))
+    {
+        return false;
+    }
+    let mut out = Vec::with_capacity(elements.len() + 4);
+    for e in elements.drain(..) {
+        let Element::Diagram(mut d) = e else {
+            out.push(e);
+            continue;
+        };
+        let items = d.s.remove("signals");
+        let traces = d.s.remove("signalTraces");
+        let look = d.s.get("signalLook").and_then(Value::as_u64).unwrap_or(0);
+        let seed =
+            d.s.get("signalSeed")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(1);
+        for key in ["signalSum", "signalLook", "signalSeed", "signalCorrelation"] {
+            d.s.remove(key);
+        }
+        let axes = Axes::of(&d);
+        let id = d.id.clone();
+        out.push(Element::Diagram(d));
+        let (Some(Value::Array(items)), Some(axes)) = (items, axes) else {
+            continue;
+        };
+        let trace = |n: usize, key: &str| {
+            traces
+                .as_ref()
+                .and_then(Value::as_array)
+                .and_then(|t| t.get(n))
+                .and_then(|t| t.get(key))
+                .and_then(Value::as_f64)
+        };
+        for (n, item) in items.iter().enumerate() {
+            let Some(sig) = from_inline(item) else {
+                continue;
+            };
+            let color = trace(n, "color")
+                .map(|c| c as i64)
+                .unwrap_or(INLINE_COLORS[n % INLINE_COLORS.len()] as i32 as i64);
+            let width = trace(n, "width").filter(|w| *w > 0.0).unwrap_or(2.0);
+            let mut shape = sig.sane().fit_range(&axes).shape(
+                &axes,
+                format!("{id}-sig{n}"),
+                "BALLPOINT",
+                color,
+                width,
+            );
+            if look > 0 {
+                crate::sketch::Sketch::new(seed.wrapping_add(n as u32), look.min(2) as f64)
+                    .store(&mut shape);
+            }
+            out.push(Element::Shape(shape));
+        }
+    }
+    *elements = out;
+    true
+}
+
+/// One component of the earlier signal diagram: `u = (t − delay) / scale`, value `offset + amplitude · f(u)`.
+fn from_inline(v: &Value) -> Option<Signal> {
+    let num = |key: &str, fallback: f64| {
+        v.get(key)
+            .and_then(Value::as_f64)
+            .filter(|x| x.is_finite())
+            .unwrap_or(fallback)
+    };
+    let (amplitude, delay, scale) = (num("amplitude", 1.0), num("delay", 0.0), num("scale", 1.0));
+    let (width, period, phase, offset) = (
+        num("width", 1.0),
+        num("period", 2.0),
+        num("phase", 0.0),
+        num("offset", 0.0),
+    );
+    if scale.abs() < 1e-6 {
+        return None;
+    }
+    let k = scale.abs();
+    let mut s = Signal {
+        form: Form::Rect,
+        t0: delay,
+        width: width * k,
+        height: amplitude,
+        base: offset,
+        period: None,
+        from: None,
+        to: None,
+    };
+    // Where a finite pulse starts when time runs backwards (scale < 0).
+    let start = delay.min(delay + scale * width);
+    match v.get("kind").and_then(Value::as_str).unwrap_or("sine") {
+        "sine" => {
+            let t = period * k;
+            s.form = Form::Sine;
+            s.period = Some(t);
+            s.width = t;
+            // sin(2π (u/P + φ/360)): forwards t0 = delay − φ/360·T; backwards the wave is mirrored.
+            if scale > 0.0 {
+                s.t0 = delay - phase / 360.0 * t;
+            } else {
+                s.t0 = delay + phase / 360.0 * t;
+                s.height = -amplitude;
+            }
+            if let Some(d) = v.get("duration").and_then(Value::as_f64) {
+                let end = delay + scale * d;
+                s.from = Some(delay.min(end));
+                s.to = Some(delay.max(end));
+            }
+        }
+        "dirac" => {
+            s.form = Form::Dirac;
+            s.height = amplitude * k;
+        }
+        "step" => {
+            s.form = Form::Step;
+            if scale < 0.0 {
+                s.base = offset + amplitude;
+                s.height = -amplitude;
+            }
+        }
+        "pulse" => s.t0 = start,
+        "square" => {
+            s.period = Some(period * k);
+            if scale < 0.0 {
+                s.t0 = delay - width * k;
+            }
+        }
+        "triangle" => {
+            s.form = Form::Triangle;
+            s.t0 = start;
+        }
+        "ramp" => {
+            s.form = Form::Ramp;
+            s.width = k;
+        }
+        "exponential" => s.form = Form::Exp,
+        _ => return None,
+    }
+    Some(s)
+}
+
 /// Paths of a signal shape as drawn, for impulses: each a shaft and an arrow head at its tip. `None` for the other
 /// forms (they are drawn as their polyline).
 pub fn paths(shape: &Shape) -> Option<Vec<Vec<Point>>> {
@@ -1420,6 +1575,49 @@ mod tests {
             panic!()
         };
         assert_eq!(Signal::of(s).unwrap().t0, 2.0);
+    }
+
+    #[test]
+    fn charts_of_the_earlier_signal_diagram_are_converted_once() {
+        let mut d = chart();
+        d.s.insert(
+            "signals".into(),
+            json!([
+                {"kind": "pulse", "amplitude": 1.5, "delay": 1.0, "scale": 1.0, "width": 2.0},
+                {"kind": "dirac", "amplitude": 1.0, "delay": 4.0, "scale": 1.0},
+                {"kind": "sine", "amplitude": 1.0, "delay": 0.0, "scale": 1.0, "period": 2.0, "phase": 90.0},
+                {"kind": "square", "amplitude": 1.0, "delay": 0.5, "scale": 1.0, "width": 1.0, "period": 3.0}
+            ]),
+        );
+        d.s.insert("signalSum".into(), json!(true));
+        d.s.insert("signalLook".into(), json!(1));
+        let mut els = vec![Element::Diagram(d)];
+        assert!(adopt_inline(&mut els));
+        let Element::Diagram(d) = &els[0] else {
+            panic!()
+        };
+        assert!(!d.s.contains_key("signals") && !d.s.contains_key("signalSum"));
+        let sigs: Vec<Signal> = els
+            .iter()
+            .filter_map(|e| match e {
+                Element::Shape(s) => Signal::of(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sigs.len(), 4);
+        assert_eq!(
+            (sigs[0].form, sigs[0].t0, sigs[0].width, sigs[0].height),
+            (Form::Rect, 1.0, 2.0, 1.5)
+        );
+        assert_eq!((sigs[1].form, sigs[1].t0), (Form::Dirac, 4.0));
+        assert_eq!((sigs[2].form, sigs[2].period), (Form::Sine, Some(2.0)));
+        assert!((sigs[2].t0.rem_euclid(2.0) - 1.5).abs() < 1e-9, "a cosine");
+        assert_eq!(sigs[3].period, Some(3.0));
+        assert!(els.iter().all(|e| match e {
+            Element::Shape(s) => crate::sketch::Sketch::of(s).is_some(),
+            _ => true,
+        }));
+        assert!(!adopt_inline(&mut els), "only once");
     }
 
     #[test]
