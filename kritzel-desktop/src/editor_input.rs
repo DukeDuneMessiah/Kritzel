@@ -245,6 +245,7 @@ impl Editor {
         let here = press_page == self.page;
         // A tap stops a running fling.
         self.fling = None;
+        self.wheel_glide = None;
         self.fling_tracker.clear();
         // Frame clip and PDF text selection take precedence over drawing and selecting.
         // A short tap inside the clip still counts for double-tap commands (so it can be switched off again).

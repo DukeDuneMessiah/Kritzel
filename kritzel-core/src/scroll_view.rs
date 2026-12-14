@@ -7,7 +7,7 @@
 //! - Current page = page under the pointer, otherwise the one in the middle of the window; the boundary lies in the
 //!   middle of the gap between two pages.
 //! - The whole notebook stays in the window: margin [`MARGIN`]; if it fits, it is centered.
-//! - Momentum when swiping with a finger ([`FlingTracker`], [`Fling`]).
+//! - Momentum when swiping with a finger ([`FlingTracker`], [`Fling`]); mouse wheel notches glide ([`WheelGlide`]).
 //!
 //! Coordinates: notebook points (like page points, origin at the top left of the notebook surface); the UI converts
 //! to screen points with origin and zoom.
@@ -225,9 +225,156 @@ impl Fling {
     }
 }
 
+/// Stiffness of the mouse wheel glide (1/s). A notch is about half done after 0.12 s and 95 % done after 0.34 s; at
+/// four notches per second the view keeps moving between them (speed between about 700 and 170 points per second)
+/// instead of jumping and stopping (egui's own smoothing: 90 % within 0.1 s, then standing still until the next notch).
+pub const WHEEL_GLIDE_STIFFNESS: f64 = 14.0;
+/// Below this distance (points) and speed (points per second) the glide is over and the rest is moved at once.
+const WHEEL_GLIDE_REST: f64 = 0.5;
+const WHEEL_GLIDE_STOP_SPEED: f64 = 8.0;
+
+/// Mouse wheel glide (user report 2026-12-14: scrolling with the wheel went a step, stood still, went a step).
+///
+/// Each wheel notch moves the target; the view follows it like a critically damped spring: it starts gently, never
+/// overshoots, and a notch arriving while the view still moves keeps the current speed, so a turning wheel gives one
+/// continuous movement. Screen points, per axis; the step is the exact solution of the spring, so it does not depend on
+/// the frame rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WheelGlide {
+    /// Distance still to go to the target.
+    pub remaining: (f64, f64),
+    /// Current speed of the view (points per second).
+    pub velocity: (f64, f64),
+}
+
+impl WheelGlide {
+    /// A new notch: the target moves by `(dx, dy)`.
+    pub fn add(&mut self, dx: f64, dy: f64) {
+        self.remaining.0 += dx;
+        self.remaining.1 += dy;
+    }
+
+    /// Movement for the next `dt` seconds (at most 0.1 s per step).
+    pub fn step(&mut self, dt: f64) -> (f64, f64) {
+        let dt = dt.clamp(0.0, 0.1);
+        let w = WHEEL_GLIDE_STIFFNESS;
+        let e = (-w * dt).exp();
+        let axis = |r: f64, v: f64| {
+            // u = position - target, critically damped: u(t) = (u0 + (v0 + w u0) t) e^(-wt).
+            let u = -r;
+            let c = v + w * u;
+            let u_next = (u + c * dt) * e;
+            let v_next = (v - w * c * dt) * e;
+            (u_next - u, -u_next, v_next)
+        };
+        let (mx, rx, vx) = axis(self.remaining.0, self.velocity.0);
+        let (my, ry, vy) = axis(self.remaining.1, self.velocity.1);
+        self.remaining = (rx, ry);
+        self.velocity = (vx, vy);
+        if !self.moving() {
+            // Close enough: the rest now, so the view ends exactly where the notches lead.
+            let rest = self.remaining;
+            *self = Self::default();
+            return (mx + rest.0, my + rest.1);
+        }
+        (mx, my)
+    }
+
+    /// Still on its way.
+    pub fn moving(&self) -> bool {
+        self.remaining.0.hypot(self.remaining.1) > WHEEL_GLIDE_REST
+            || self.velocity.0.hypot(self.velocity.1) > WHEEL_GLIDE_STOP_SPEED
+    }
+
+    /// After the step: the view moved less than wanted on an axis (edge of the notebook), so that axis stops.
+    pub fn after_step(&mut self, wanted: (f64, f64), moved: (f64, f64)) {
+        if (moved.0 - wanted.0).abs() > 0.5 {
+            self.remaining.0 = 0.0;
+            self.velocity.0 = 0.0;
+        }
+        if (moved.1 - wanted.1).abs() > 0.5 {
+            self.remaining.1 = 0.0;
+            self.velocity.1 = 0.0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs a glide at 120 frames per second with notches of `notch` points at the given times; returns the movement
+    /// per frame.
+    fn glide_frames(notches: &[f64], notch: f64, seconds: f64) -> Vec<f64> {
+        let dt = 1.0 / 120.0;
+        let mut glide = WheelGlide::default();
+        let mut out = Vec::new();
+        let mut next = 0;
+        for k in 0..(seconds / dt) as usize {
+            let t = k as f64 * dt;
+            while next < notches.len() && notches[next] <= t {
+                glide.add(0.0, notch);
+                next += 1;
+            }
+            out.push(glide.step(dt).1);
+        }
+        out
+    }
+
+    #[test]
+    fn a_wheel_notch_glides_the_whole_way_and_starts_gently() {
+        let frames = glide_frames(&[0.0], 120.0, 1.5);
+        let total: f64 = frames.iter().sum();
+        assert!(
+            (total - 120.0).abs() < 1e-9,
+            "ends exactly on target: {total}"
+        );
+        assert!(frames.iter().all(|m| *m >= 0.0), "never overshoots");
+        // egui moved 25 % of a notch in the first 120 Hz frame; the glide starts gently.
+        assert!(frames[0] < 0.05 * 120.0, "first frame {}", frames[0]);
+        let peak = frames.iter().cloned().fold(0.0, f64::max);
+        assert!(peak < 0.1 * 120.0, "no jump: largest frame {peak}");
+        let done = frames.iter().position(|m| *m == 0.0).unwrap() as f64 / 120.0;
+        assert!(done < 0.6, "over after {done} s");
+    }
+
+    #[test]
+    fn a_turning_wheel_moves_on_between_the_notches() {
+        // Four notches per second as in the user's recording.
+        let notches: Vec<f64> = (0..6).map(|i| i as f64 * 0.25).collect();
+        let frames = glide_frames(&notches, 120.0, 3.0);
+        // From the second notch on, until the last one: always moving, the speed does not drop below a sixth of its
+        // peak (egui's smoothing: about 0.3 %).
+        let range = &frames[30..(1.25 * 120.0) as usize];
+        let (lo, hi) = range
+            .iter()
+            .fold((f64::MAX, 0.0f64), |(lo, hi), m| (lo.min(*m), hi.max(*m)));
+        assert!(lo > hi / 6.0, "slowest {lo}, fastest {hi} per frame");
+        let total: f64 = frames.iter().sum();
+        assert!((total - 720.0).abs() < 1e-9, "{total}");
+    }
+
+    #[test]
+    fn the_glide_does_not_depend_on_the_frame_rate() {
+        let mut fast = WheelGlide::default();
+        let mut slow = WheelGlide::default();
+        fast.add(0.0, 200.0);
+        slow.add(0.0, 200.0);
+        let a: f64 = (0..24).map(|_| fast.step(1.0 / 240.0).1).sum();
+        let b: f64 = (0..6).map(|_| slow.step(1.0 / 60.0).1).sum();
+        assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+    }
+
+    #[test]
+    fn the_edge_stops_the_glide_on_its_axis() {
+        let mut glide = WheelGlide::default();
+        glide.add(40.0, 300.0);
+        let wanted = glide.step(0.05);
+        glide.after_step(wanted, (wanted.0, 0.0));
+        assert_eq!(glide.remaining.1, 0.0);
+        assert_eq!(glide.velocity.1, 0.0);
+        assert!(glide.remaining.0 > 0.0, "sideways goes on");
+    }
 
     #[test]
     fn seiten_untereinander_zentriert_mit_abstand() {

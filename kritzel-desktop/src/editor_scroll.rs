@@ -327,7 +327,7 @@ pub(super) fn sample_time_ms(ui: &Ui, s: &crate::pen::Sample) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{editor_pages, frame_with, pen, touch};
+    use super::super::test_util::{editor_pages, frame_at, frame_with, pen, touch};
     use super::*;
     use crate::pen::Phase;
 
@@ -641,6 +641,63 @@ mod tests {
             vec![touch(Phase::Up, a - vec2(0.0, 150.0), 2300.0)],
         );
         assert!(ed.fling.is_none(), "nach Stillhalten kein Schwung");
+    }
+
+    /// User report 2026-12-14: in the continuous view the mouse wheel went a step, stood still and went a step again.
+    /// A notch now glides: it starts gently, moves over many frames and ends exactly where egui's notch would.
+    #[test]
+    fn a_wheel_notch_glides_over_many_frames_in_the_continuous_view() {
+        let (mut ed, ctx) = scrolling(3);
+        let rect = ed.canvas_rect.unwrap();
+        let at = rect.center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        let start = ed.offset.y;
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -3.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut moves = Vec::new();
+        let mut last = start;
+        let mut repaints = Vec::new();
+        for k in 0..120u64 {
+            let events = if k == 0 { vec![wheel.clone()] } else { vec![] };
+            let out = frame_at(&mut ed, &ctx, Some(1008 + k * 8), events, vec![]);
+            moves.push(last - ed.offset.y);
+            last = ed.offset.y;
+            let repaint = out
+                .viewport_output
+                .values()
+                .any(|v| v.repaint_delay.is_zero());
+            if ed.wheel_glide.is_some() {
+                assert!(repaint, "frame {k}: the glide asks for the next frame");
+            }
+            repaints.push(repaint);
+        }
+        // At rest no frame asks for another one (no busy loop).
+        assert!(
+            repaints[100..].iter().all(|r| !r),
+            "repaints after the glide: {repaints:?}"
+        );
+        let total = start - ed.offset.y;
+        assert!(
+            (total - 120.0).abs() < 0.01,
+            "three lines of 40 points: {total}"
+        );
+        assert!(ed.wheel_glide.is_none(), "over");
+        assert!(moves[0] < 0.05 * 120.0, "starts gently: {}", moves[0]);
+        let busy = moves.iter().filter(|m| **m > 0.5).count();
+        assert!(busy >= 20, "moves over {busy} frames");
+        let peak = moves.iter().cloned().fold(0.0f32, f32::max);
+        assert!(peak < 0.1 * 120.0, "no jump: {peak}");
     }
 
     #[test]

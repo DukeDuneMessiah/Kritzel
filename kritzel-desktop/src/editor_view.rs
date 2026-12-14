@@ -482,6 +482,7 @@ impl Editor {
         if let Some((zoom, [x, y])) = fit {
             self.fit_pending = false;
             self.fling = None;
+            self.wheel_glide = None;
             self.zoom = zoom as f32;
             self.offset = vec2(x as f32, y as f32);
             self.invalidate_shapes();
@@ -523,18 +524,36 @@ impl Editor {
         {
             return;
         }
-        let (scroll, mut zd, hover) = ui.input(|i| {
+        let (mut scroll, mut zd, hover) = ui.input(|i| {
             (
                 i.smooth_scroll_delta(),
                 i.zoom_delta(),
                 i.pointer.hover_pos(),
             )
         });
+        // Continuous view and endless canvas: wheel notches glide (`wheel_glide_step`) instead of egui's smoothing,
+        // which jumps and then stands still until the next notch; touchpad steps still move the view at once.
+        // egui's smoothed delta is left out entirely there, also in the frames after a notch where it is still smoothing.
+        let mut notches = Vec2::ZERO;
+        if self.wheel_glides() {
+            let wheel = ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+            });
+            (scroll, notches) = if wheel {
+                let options = ui.ctx().options(|o| o.input_options);
+                ui.input(|i| wheel_input(i, &options, rect.height()))
+            } else {
+                (Vec2::ZERO, Vec2::ZERO)
+            };
+        }
         if self.lock_zoom {
             zd = 1.0;
         }
         if zd != 1.0
             || scroll != Vec2::ZERO
+            || notches != Vec2::ZERO
             || multi.is_some_and(|touch| touch.translation_delta != Vec2::ZERO)
         {
             // Wheel or touchpad stops a running fling.
@@ -569,14 +588,52 @@ impl Editor {
             if touch.translation_delta != Vec2::ZERO {
                 self.pan_view(touch.translation_delta);
             }
-        } else if scroll != Vec2::ZERO {
-            self.pan_view(scroll);
+        } else if scroll != Vec2::ZERO || notches != Vec2::ZERO {
+            if scroll != Vec2::ZERO {
+                self.pan_view(scroll);
+            }
+            if notches != Vec2::ZERO {
+                self.wheel_glide
+                    .get_or_insert_default()
+                    .add(notches.x as f64, notches.y as f64);
+            }
             // Mouse wheel: no release, so flip immediately as soon as enough has accumulated.
             if self.flip_over.abs() > 110.0 {
                 self.finish_flip();
             }
         }
         // Do not clear the cache: entries know their view; they are transformed during the movement.
+    }
+
+    /// Whether wheel notches glide: in the continuous view and on an endless canvas. Flipping pages keeps egui's
+    /// smoothing, whose accumulated movement turns the page (`flip_over`).
+    fn wheel_glides(&self) -> bool {
+        self.scroll_mode() || self.page_ref().endless == Some(true)
+    }
+
+    /// Moves the view along the running wheel glide, once per frame. Constant work; repaints only while it moves.
+    pub(super) fn wheel_glide_step(&mut self, ctx: &egui::Context, rect: Rect) {
+        let Some(mut glide) = self.wheel_glide else {
+            return;
+        };
+        // A stroke, a page without gliding (flipping) or a zoom gesture take over the view.
+        if self.live.is_some() || !self.wheel_glides() {
+            self.wheel_glide = None;
+            return;
+        }
+        let dt = ctx.input(|i| i.stable_dt) as f64;
+        let want = glide.step(dt);
+        let before = self.offset;
+        self.pan_view(vec2(want.0 as f32, want.1 as f32));
+        if self.scroll_mode() {
+            self.scroll_clamp(rect);
+        }
+        let moved = self.offset - before;
+        glide.after_step(want, (moved.x as f64, moved.y as f64));
+        self.wheel_glide = glide.moving().then_some(glide);
+        if self.wheel_glide.is_some() {
+            ctx.request_repaint();
+        }
     }
 
     /// Page point under the hovering pen (Android), if it is currently hovering over the canvas.
@@ -597,6 +654,54 @@ impl Editor {
 /// How long after the last movement (zoom, pan) the finished shapes are only transformed before
 /// everything is re-laid out in the new view (mainly makes text sharp again).
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
+
+/// This frame's wheel input for the canvas in points: `(at once, glide)`. Converted and turned like egui does it
+/// (lines, pages, Shift for sideways, nothing while the zoom modifier is held, which zooms). Like egui's rule, small
+/// point steps (touchpad) move at once and wheel notches (lines, pages, large point steps) glide.
+fn wheel_input(
+    i: &egui::InputState,
+    options: &egui::InputOptions,
+    page_height: f32,
+) -> (Vec2, Vec2) {
+    let (mut direct, mut notches) = (Vec2::ZERO, Vec2::ZERO);
+    for event in &i.events {
+        let egui::Event::MouseWheel {
+            unit,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source,
+            modifiers,
+        } = event
+        else {
+            continue;
+        };
+        if modifiers.matches_any(options.zoom_modifier) {
+            continue;
+        }
+        let mut d = match unit {
+            egui::MouseWheelUnit::Point => *delta,
+            egui::MouseWheelUnit::Line => options.line_scroll_speed * *delta,
+            egui::MouseWheelUnit::Page => page_height * *delta,
+        };
+        let sideways = modifiers.matches_any(options.horizontal_scroll_modifier);
+        let upright = modifiers.matches_any(options.vertical_scroll_modifier);
+        if sideways && !upright {
+            d = vec2(d.x + d.y, 0.0);
+        } else if upright && !sideways {
+            d = vec2(0.0, d.x + d.y);
+        }
+        let wheel = matches!(
+            source,
+            egui::MouseWheelSource::Wheel | egui::MouseWheelSource::Unknown
+        );
+        if wheel && (*unit != egui::MouseWheelUnit::Point || d.length() >= 8.0) {
+            notches += d;
+        } else {
+            direct += d;
+        }
+    }
+    (direct, notches)
+}
 
 /// View in which the finished shapes were last laid out: origin and zoom.
 #[derive(Clone, Copy, PartialEq)]

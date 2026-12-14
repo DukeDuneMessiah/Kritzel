@@ -1100,6 +1100,8 @@ pub struct Editor {
     endless_menu_open: bool,
     /// Momentum after a finger swipe in the continuous view.
     fling: Option<kritzel_core::scroll_view::Fling>,
+    /// Mouse wheel notches still gliding in the continuous view and on an endless canvas (`wheel_glide_step`).
+    wheel_glide: Option<kritzel_core::scroll_view::WheelGlide>,
     fling_tracker: kritzel_core::scroll_view::FlingTracker,
     /// Last seen view and pointer position (follow-ups only on change).
     follow_seen: Option<(Vec2, f32, Option<Pos2>)>,
@@ -1587,6 +1589,7 @@ impl Editor {
             endless_edge: None,
             endless_menu_open: false,
             fling: None,
+            wheel_glide: None,
             fling_tracker: Default::default(),
             follow_seen: None,
             hand_tap: None,
@@ -5776,6 +5779,7 @@ impl Editor {
                 self.fling_tracker.clear();
             }
             self.fling = None;
+            self.wheel_glide = None;
         } else {
             self.finger_pinch(multi, now);
         }
@@ -5797,6 +5801,7 @@ impl Editor {
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
+        self.wheel_glide_step(ui.ctx(), rect);
         self.enforce_locked_view(rect);
         if self.scroll_mode() {
             if fitting {
