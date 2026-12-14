@@ -423,6 +423,9 @@ impl Editor {
     }
 
     pub(super) fn grip_cursor(&self, x: f32, y: f32, zoom: f32) -> Option<egui::CursorIcon> {
+        if let Some(cursor) = self.signal_cursor(x, y, zoom) {
+            return Some(cursor);
+        }
         let grip = if let Some(ShapeTouch {
             mode: ShapeTouchMode::Grip { grip, .. },
             ..

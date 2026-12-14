@@ -905,3 +905,23 @@ written back). Cards are limited to 512 KB.
   end, and type amplitude and period (mm), phase (as in mathematics, 0° sine, 90° cosine; chips for ±sine and
   ±cosine) and the number of periods, one undo step each (`Wave::left_to_right`, `with_values`, `store`). Still open:
   the coordinate-system object, the vertical offset in axis units and the hand-drawn rendering.
+
+## 2026-12-14: One coordinate system, drawn signals, direct handles
+
+- User wish: "draw a Dirac or a rectangle into a coordinate system and it is taken over; tap a signal and change it
+  by dragging (shift, period, height), no pop-ups; one coordinate system instead of several; hand-drawn look".
+  **Done 2026-12-14** (plan and UX in `docs/COORDINATE_SYSTEMS.md`): "Koordinatensystem" inserts at once (no digit
+  recording, no dialog; built-in handwritten digits and axis names t, x(t)); a stroke drawn into it becomes a Dirac
+  impulse, step, rectangle or square wave, triangle (wave), sawtooth, ramp, exponential decay or sine with snapped
+  values (undo gives the ink back); a pen tap selects a signal; handles for height, width, period, "+" to repeat,
+  range ends and the line itself (shift), with the value and guide lines while dragging; the axis ends lengthen the
+  axes; presets, grid and "Signal einfügen" in the selection bar; "In Koordinatensystem" for free waves; hand-drawn
+  axes. The floating diagram bar of the legacy Android app is gone.
+- User wish 2026-12-14 (follow-up): helper lines (grid) in the background switched on and off with one tap, no
+  pop-ups; values must be taken over as drawn (1.5 stays 1.5, not 1). **Done 2026-12-14:** "Hilfslinien" and
+  "Periodisch" are direct buttons in the selection bar; recognition snaps to half steps (finer when zoomed in).
+- **Later (user wish 2026-12-14): type a formula** into a coordinate system (for example `x(t) = 2·rect((t−1)/2)` or
+  `sin(2πt/T)`) and get the editable signal; and the other way round, show the formula of a selected signal.
+- Open: sum and cross-correlation of signals (the earlier signal diagram had them), convolution with a mirrored
+  operand, discrete-time stem plots, typed values at a handle, axis names editable in place.
+

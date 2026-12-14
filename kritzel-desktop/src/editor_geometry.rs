@@ -146,7 +146,7 @@ fn curve_key(shape: &kritzel_core::model::Shape) -> (usize, [u64; 4]) {
 pub(super) type WaveCache = Option<(String, (usize, [u64; 4]), Option<Wave>)>;
 
 impl Editor {
-    fn shape_by_id(&self, id: &str) -> Option<&kritzel_core::model::Shape> {
+    pub(super) fn shape_by_id(&self, id: &str) -> Option<&kritzel_core::model::Shape> {
         self.elements().iter().find_map(|e| match e {
             Element::Shape(s) if s.id == id && !e.locked() => Some(s),
             _ => None,
@@ -408,6 +408,20 @@ impl Editor {
             } else {
                 self.open_wave_dialog();
             }
+        }
+        // A free wave can move into a coordinate system (user wish 2026-12-13/14).
+        if !angle
+            && sel_bar::text_button(
+                ui,
+                0.0,
+                egui::RichText::new(crate::i18n::t("In Koordinatensystem")),
+                false,
+                lk,
+                "Achsen um die Welle legen; danach Periode und Amplitude ziehen",
+            )
+            .clicked()
+        {
+            self.wave_to_chart();
         }
     }
 

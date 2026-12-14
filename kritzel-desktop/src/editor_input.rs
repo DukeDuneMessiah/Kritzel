@@ -267,6 +267,11 @@ impl Editor {
         if !eraser && here && self.begin_angle_tap(s, x, y) {
             return false;
         }
+        // A handle of the selected signal or an axis end of the selected coordinate system (pen, mouse and finger).
+        if !eraser && here && self.begin_signal_drag(s.src, x, y) {
+            self.tip_gestures.cancel();
+            return false;
+        }
         // Comment tool: this gesture becomes a comment (tap, drag over PDF text or an area).
         if !eraser && self.begin_comment_tool(s.pos, x, y) {
             return false;
@@ -564,6 +569,9 @@ impl Editor {
         if self.move_angle_tap(s.pos) {
             return false;
         }
+        if self.move_signal_drag(s.src, x, y) {
+            return false;
+        }
         if self.move_comment_tool(x, y)
             || self.move_comment_drag(s, x, y)
             || self.frame_edit_move(x, y)
@@ -725,6 +733,9 @@ impl Editor {
         if self.finish_angle_tap(s.pos) {
             return false;
         }
+        if self.finish_signal_drag(s.src, x, y) {
+            return false;
+        }
         if self.finish_comment_drag(x, y) || self.frame_edit_up() {
             return false;
         }
@@ -799,6 +810,27 @@ impl Editor {
         self.predict_origin = None;
         self.predict_time_ms = None;
         self.shape_hold.cancel();
+        // A pen tap on a signal (or on the axes of a coordinate system) selects it instead of leaving a dot, so its
+        // handles show (user wish 2026-12-14).
+        if s.src == Source::Stift
+            && self.live.is_some()
+            && self.held_shapes.is_empty()
+            && !self.read_only
+            && cx.rect.contains(s.pos)
+            && self
+                .tip_gestures
+                .is_short_tap(cx.tip_time, s.pos.x as f64, s.pos.y as f64)
+            && let Some(id) = self.signal_tap_target(x as f64, y as f64)
+        {
+            self.tip_gestures.cancel();
+            self.sel = vec![id];
+            self.sel_bar = None;
+            self.live = None;
+            self.ruler_edge = None;
+            self.cancel_shape_hold();
+            self.selection_scene = None;
+            return false;
+        }
         if s.src == Source::Stift
             && self.live.is_some()
             && self.held_shapes.is_empty()
@@ -1058,6 +1090,14 @@ impl Editor {
             tip_result,
             kritzel_core::tip_gestures::TapResult::Pending { .. }
         ) && self.try_mark_pdf_text(&el)
+        {
+            return;
+        }
+        // Drawn into a coordinate system: a signal (Dirac, rectangle, sine …) when it is clearly one.
+        if !matches!(
+            tip_result,
+            kritzel_core::tip_gestures::TapResult::Pending { .. }
+        ) && self.try_signal(&el)
         {
             return;
         }

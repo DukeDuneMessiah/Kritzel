@@ -2,7 +2,7 @@
 //! bar with axes, tidy up, delete. All rules live in the core (`diagram`, `diagram_edit`).
 use super::*;
 use crate::pen::Phase;
-use eframe::egui::{Align2, Area, CornerRadius, Frame, Margin, Order, Pos2, Sense, Stroke, vec2};
+use eframe::egui::{Pos2, Sense, Stroke, vec2};
 use kritzel_core::curve_warp::{self, Warp};
 use kritzel_core::diagram::{self, CHARS, Geo, Glyph, Glyphs, Spec};
 use kritzel_core::diagram_edit::{self, Edit};
@@ -105,25 +105,23 @@ impl Editor {
         self.diagram.save_glyphs.take()
     }
 
-    /// Use the canvas menu anchor as the starting corner when looking for a free spot.
+    /// A coordinate system where the canvas menu was opened (the corner of a free spot nearby).
     pub(super) fn begin_diagram_at(&mut self, x: f64, y: f64) {
-        self.begin_diagram();
-        self.diagram.insert_at = Some((self.page_ref().id.clone(), (x, y)));
+        self.diagram.insert_at = None;
+        self.insert_coordinate_system(Some((x, y)));
     }
 
-    /// Open the chart dialog, recording digits first if needed.
+    /// A coordinate system in the middle of the view, at once: no dialog, no digit recording (user wish 2026-12-14;
+    /// the digits are a built-in handwriting unless own ones were recorded).
     pub(super) fn begin_diagram(&mut self) {
         self.diagram.insert_at = None;
-        if self.diagram.glyphs.ready() {
-            self.diagram.dialog = Some(Dialog {
-                id: None,
-                spec: Spec::default(),
-            });
-        } else {
-            self.diagram.setup = Some(GlyphSetup::new());
-            self.diagram.then_new = true;
-        }
-        self.diagram.bar_open = true;
+        self.insert_coordinate_system(None);
+    }
+
+    /// Record own digits for the axis labels (from the coordinate system's menu).
+    pub(super) fn begin_digit_recording(&mut self) {
+        self.diagram.setup = Some(GlyphSetup::new());
+        self.diagram.then_new = false;
     }
 
     pub(super) fn diagrams(&self) -> Vec<Diagram> {
@@ -208,7 +206,7 @@ impl Editor {
         self.invalidate_shapes();
     }
 
-    fn change_diagram(&mut self, id: &str, spec: &Spec) {
+    pub(super) fn change_diagram(&mut self, id: &str, spec: &Spec) {
         let Some(old) = self.diagrams().into_iter().find(|d| d.id == id) else {
             return;
         };
@@ -222,7 +220,9 @@ impl Editor {
             format!("{base}-{counter}")
         });
         self.snapshot();
-        let mut s = serde_json::Map::new();
+        let before = self.elements().to_vec();
+        // Unknown keys of newer versions stay.
+        let mut s = old.s.clone();
         spec.write_into(&mut s);
         for e in self.elements_mut() {
             if let Element::Diagram(d) = e
@@ -235,6 +235,8 @@ impl Editor {
         let els = self.elements_mut();
         els.retain(|e| !e.id().is_some_and(|i| removed.contains(i)));
         els.extend(edit.added);
+        // Signals keep their values on the new axes.
+        kritzel_core::signal::follow(&before, self.elements_mut());
         self.invalidate_shapes();
     }
 
@@ -516,32 +518,11 @@ impl Editor {
             Some("Diagramm anfassen und ziehen. Tippe daneben, um fertig zu sein.".into());
     }
 
-    /// The bar stays as long as the page has a diagram (not in study mode), like on Android.
-    pub(super) fn diagram_bar_visible(&self) -> bool {
-        // A selected diagram is handled by the selection bar (core `selection_bar`); then no second bar.
-        let selected_diagram = self.sel.len() == 1
-            && self
-                .elements()
-                .iter()
-                .any(|e| matches!(e, Element::Diagram(d) if d.id == self.sel[0]));
-        !selected_diagram
-            && !self.study.state.active
-            && !self.study.covering
-            && self
-                .elements()
-                .iter()
-                .any(|e| matches!(e, Element::Diagram(_)))
-    }
-
-    /// Space the diagram bar takes at the top center; the selection bar moves below it.
+    /// Space above the selection bar at the top center. The floating diagram bar of the legacy Android app is gone
+    /// (user wish 2026-12-14: everything is in the selection bar of a selected coordinate system, and it scanned the
+    /// page every frame); only `overlay_top` stays, the room for the small bar of the second notebook (Android).
     pub(super) fn diagram_bar_offset(&self) -> f32 {
-        // `overlay_top`: room for the small bar at the top right in the second notebook (Android).
         self.overlay_top
-            + if self.diagram_bar_visible() {
-                62.0
-            } else {
-                0.0
-            }
     }
 
     pub(super) fn diagram_ui(&mut self, ui: &Ui, th: &Theme) {
@@ -557,7 +538,6 @@ impl Editor {
         }
         self.glyph_setup_ui(ui, th);
         self.diagram_dialog_ui(ui, th);
-        self.diagram_bar_ui(ui, th);
     }
 
     fn glyph_setup_ui(&mut self, ui: &Ui, th: &Theme) {
@@ -847,116 +827,6 @@ impl Editor {
         } else if close {
             self.diagram.dialog = None;
             self.diagram.insert_at = None;
-        }
-    }
-
-    /// Floating bar at the top center (Android `DiagramBar`).
-    fn diagram_bar_ui(&mut self, ui: &Ui, th: &Theme) {
-        let Some(rect) = self.canvas_rect else {
-            return;
-        };
-        let Some(dg) = self.active_diagram() else {
-            return;
-        };
-        if !self.diagram_bar_visible() {
-            return;
-        }
-        let open = self.diagram.bar_open;
-        let many = self.diagrams().len() > 1;
-        let mode = self.diagram.mode;
-        let live = self.diagram.live.clone();
-        let items: Vec<(&'static str, &'static str, bool, &'static str)> = if open {
-            let mut v = vec![
-                ("mi_Tune", "Achsen", true, ""),
-                ("mi_OpenWith", "Verschieben", true, ""),
-                ("mi_AutoFixHigh", "Glätten", true, ""),
-                ("mi_Gesture", "Ziehen", true, ""),
-                ("mi_MyLocation", "Werte", true, ""),
-                ("mi_DeleteOutline", "Löschen", true, ""),
-            ];
-            if many {
-                v.push(("mi_ArrowForward", "Nächstes", true, ""));
-            }
-            v.push(("mi_ExpandLess", "Zuklappen", true, ""));
-            v
-        } else {
-            vec![("mi_ShowChart", "Diagramm", true, "")]
-        };
-        let mut pressed: Option<&'static str> = None;
-        Area::new(ui.scope_id().with(("diagram_bar", &self.file.meta.id)))
-            .order(Order::Foreground)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(egui::pos2(rect.center().x, rect.top() + 8.0))
-            .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(th.surface.gamma_multiply(0.62))
-                    .stroke(Stroke::new(1.0, th.line))
-                    .corner_radius(CornerRadius::same(24))
-                    .inner_margin(Margin::symmetric(8, 4))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.horizontal(|ui| {
-                            if let Some(text) = &live {
-                                ui.label(
-                                    egui::RichText::new(text.as_str())
-                                        .font(font(14.0, W::Semi))
-                                        .color(th.acc),
-                                );
-                            }
-                            for (icon, label, enabled, hint) in &items {
-                                let on = (*label == "Ziehen" && mode == Mode::Curve)
-                                    || (*label == "Werte" && mode == Mode::Read);
-                                let (r, resp) = ui.allocate_exact_size(
-                                    vec2(60.0, 46.0),
-                                    if *enabled {
-                                        Sense::click()
-                                    } else {
-                                        Sense::hover()
-                                    },
-                                );
-                                let col = if on {
-                                    th.acc
-                                } else if *enabled {
-                                    th.ink
-                                } else {
-                                    th.ink.gamma_multiply(0.35)
-                                };
-                                if on {
-                                    ui.painter().rect_filled(
-                                        r,
-                                        CornerRadius::same(12),
-                                        th.acc.gamma_multiply(0.16),
-                                    );
-                                } else if *enabled && resp.hovered() {
-                                    ui.painter()
-                                        .rect_filled(r, CornerRadius::same(12), th.hover());
-                                }
-                                self.text_icons.paint(
-                                    ui.painter(),
-                                    r.center_top() + vec2(0.0, 15.0),
-                                    22.0,
-                                    icon,
-                                    col,
-                                );
-                                ui.painter().text(
-                                    r.center_bottom() - vec2(0.0, 8.0),
-                                    Align2::CENTER_CENTER,
-                                    crate::i18n::tx(label),
-                                    font(11.0, W::Medium),
-                                    col,
-                                );
-                                if !hint.is_empty() {
-                                    resp.clone().on_hover_text(crate::i18n::tx(hint));
-                                }
-                                if *enabled && resp.clicked() {
-                                    pressed = Some(label);
-                                }
-                            }
-                        });
-                    });
-            });
-        if let Some(name) = pressed {
-            self.diagram_action(name, &dg);
         }
     }
 

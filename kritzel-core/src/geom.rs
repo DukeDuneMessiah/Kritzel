@@ -218,6 +218,7 @@ pub fn paths_of(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
         .or_else(|| curve_arrow_paths(&s.k, &s.p, s.w, chosen))
         .or_else(|| math_paths(&s.k, &s.p))
         .or_else(|| crate::angle_shape::paths(s))
+        .or_else(|| crate::signal::paths(s))
 }
 
 /// Key under which a shape stores the stretches of its outline the pixel eraser has taken away.

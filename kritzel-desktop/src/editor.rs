@@ -169,6 +169,8 @@ mod pen_actions;
 mod pen_sets;
 #[path = "editor_pointer.rs"]
 mod pointer;
+#[path = "editor_signal.rs"]
+mod signal_ui;
 /// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
 pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
 #[path = "editor_changes.rs"]
@@ -1126,6 +1128,10 @@ pub struct Editor {
     /// Pen icons of the classic view (only the tip carries the pen color), rasterized per kind and color.
     symbol_art: crate::pen_art::PenArt,
     diagram: diagram_ui::DiagramState,
+    /// Coordinate systems and their signals (`editor_signal`).
+    signal: signal_ui::SignalState,
+    /// Counts every change of the page's elements (`invalidate_shapes`), for caches keyed on it.
+    shapes_gen: u64,
 }
 
 fn round2(v: f64) -> f64 {
@@ -1582,6 +1588,8 @@ impl Editor {
             text_icons: Icons::default(),
             symbol_art: Default::default(),
             diagram: Default::default(),
+            signal: Default::default(),
+            shapes_gen: 0,
             gesture: Default::default(),
             scroll_pages: false,
             endless_canvas_mode: Default::default(),
@@ -1640,6 +1648,7 @@ impl Editor {
     fn invalidate_shapes(&mut self) {
         self.cache.clear();
         self.finished_page = None;
+        self.shapes_gen = self.shapes_gen.wrapping_add(1);
     }
     fn snapshot(&mut self) {
         let s = self.elements().to_vec();
@@ -5878,6 +5887,8 @@ impl Editor {
         let to_screen = move |x, y| view.to_screen(x, y);
         self.paint_ruler(&painter, view.zoom, &to_screen);
         self.paint_selection(&painter, th, rect, view);
+        self.update_signal_focus(ui, view);
+        self.paint_signal_ui(&painter, th, view);
         self.paint_comment_drag(&painter, view);
         self.paint_comment_tool(&painter, th, view);
         self.paint_diagram_marker(ui, &painter, view);

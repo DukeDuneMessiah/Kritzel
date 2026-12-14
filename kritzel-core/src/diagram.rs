@@ -37,6 +37,12 @@ pub struct Spec {
     /// Bode plot (key `bd`): 0 = no, 1 = magnitude, 2 = phase. Frame with dotted grid and axis titles
     /// instead of axes with arrows; older versions show an ordinary chart.
     pub bode: i64,
+    /// Hand-drawn axes, ticks and arrows (key `sk`, like a shape's `sketch`): seed and roughness. Older versions draw
+    /// them straight.
+    pub sketch: Option<(u32, f64)>,
+    /// Names at the ends of the x and y axes (keys `xn`, `yn`), written in the built-in handwriting.
+    pub x_name: String,
+    pub y_name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +73,9 @@ impl Default for Spec {
             transparent: false,
             y_imag: false,
             bode: 0,
+            sketch: None,
+            x_name: String::new(),
+            y_name: String::new(),
         }
     }
 }
@@ -84,6 +93,45 @@ impl Spec {
             x: axis,
             y: axis,
             y_imag: true,
+            ..Spec::default()
+        }
+    }
+
+    /// Preset "Signal" (user wish 2026-12-14): a time axis from −1 to 6 and a value axis from −1 to 2 crossing at
+    /// zero, ticks and numbers without a grid, no white background, named t and x(t), to draw signals into.
+    pub fn signal() -> Spec {
+        Spec {
+            x: Axis {
+                min: -1.0,
+                max: 6.0,
+                step: 1.0,
+            },
+            y: Axis {
+                min: -1.0,
+                max: 2.0,
+                step: 1.0,
+            },
+            grid: 0,
+            transparent: true,
+            x_name: "t".into(),
+            y_name: "x(t)".into(),
+            ..Spec::default()
+        }
+    }
+
+    /// Preset "x/y" for functions: both axes from −2 to 5 through zero, a coarse grid, named x and y.
+    pub fn function() -> Spec {
+        let axis = Axis {
+            min: -2.0,
+            max: 5.0,
+            step: 1.0,
+        };
+        Spec {
+            x: axis,
+            y: axis,
+            transparent: true,
+            x_name: "x".into(),
+            y_name: "y".into(),
             ..Spec::default()
         }
     }
@@ -131,6 +179,12 @@ impl Spec {
         };
         let int = |k: &str, def: i64| s.get(k).and_then(Value::as_i64).unwrap_or(def);
         let flag = |k: &str| s.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let text = |k: &str| {
+            s.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         Spec {
             kind: int("k", 0),
             x: Axis {
@@ -157,6 +211,13 @@ impl Spec {
             transparent: flag("tr"),
             y_imag: flag("yi"),
             bode: int("bd", 0),
+            sketch: s.get("sk").and_then(|v| {
+                let seed = u32::try_from(v.get("seed")?.as_u64()?).ok()?;
+                let rough = v.get("rough").and_then(Value::as_f64).unwrap_or(1.0);
+                (rough > 0.0 && rough.is_finite()).then_some((seed.max(1), rough))
+            }),
+            x_name: text("xn"),
+            y_name: text("yn"),
         }
     }
 
@@ -201,6 +262,21 @@ impl Spec {
             s.insert("tr".into(), true.into());
         } else {
             s.remove("tr");
+        }
+        match self.sketch {
+            Some((seed, rough)) => {
+                s.insert("sk".into(), json!({"seed": seed, "rough": rough}));
+            }
+            None => {
+                s.remove("sk");
+            }
+        }
+        for (key, name) in [("xn", &self.x_name), ("yn", &self.y_name)] {
+            if name.is_empty() {
+                s.remove(key);
+            } else {
+                s.insert(key.into(), name.as_str().into());
+            }
         }
     }
 }
@@ -438,12 +514,21 @@ impl Glyphs {
         CHARS.chars().take(10).all(|c| self.map.contains_key(&c))
     }
 
-    /// Recorded character; for "j" the built-in one as a substitute.
+    /// Recorded character; otherwise the built-in handwriting (user wish 2026-12-14: no recording before the first
+    /// chart).
     fn glyph(&self, c: char) -> Option<std::borrow::Cow<'_, Glyph>> {
         match self.map.get(&c) {
             Some(g) => Some(std::borrow::Cow::Borrowed(g)),
             None if c == 'j' => Some(std::borrow::Cow::Owned(builtin_j())),
-            None => None,
+            None => title_glyph(c).map(|(width, lines)| {
+                std::borrow::Cow::Owned(Glyph {
+                    width,
+                    strokes: lines
+                        .iter()
+                        .map(|l| l.iter().flat_map(|&(x, y)| [x, y]).collect())
+                        .collect(),
+                })
+            }),
         }
     }
 
@@ -597,6 +682,8 @@ struct Out {
     color: i64,
     /// Grid lines get thinner in small charts.
     grid_k: f64,
+    /// Hand-drawn axes, ticks and arrows: seed and roughness; every line gets its own seed from it.
+    sketch: Option<(u32, f64)>,
 }
 
 impl Out {
@@ -614,11 +701,18 @@ impl Out {
     }
 
     fn poly(&mut self, w0: f64, col: i64, p: &[f64]) {
-        let w = if [GRID_MAIN, GRID_FINE, GRID_LOG].contains(&col) {
-            w0 * self.grid_k
-        } else {
-            w0
-        };
+        let grid = [GRID_MAIN, GRID_FINE, GRID_LOG].contains(&col);
+        let w = if grid { w0 * self.grid_k } else { w0 };
+        // Hand-drawn: axes, ticks and arrow heads wobble like a hand-drawn shape; the light grid stays straight.
+        if let Some((seed, rough)) = self.sketch.filter(|_| !grid) {
+            let path: Vec<[f64; 2]> = p.as_chunks::<2>().0.to_vec();
+            let line_seed = seed.wrapping_add((self.list.len() as u32).wrapping_mul(0x9E37_79B9));
+            for drawn in crate::sketch::polyline_paths(line_seed, rough, &path) {
+                let pts = drawn.iter().flat_map(|q| [q[0], q[1], 0.5]).collect();
+                self.push(col, w, pts);
+            }
+            return;
+        }
         let pts = p
             .as_chunks::<2>()
             .0
@@ -839,6 +933,68 @@ pub fn equal_scale_height(spec: &Spec, w: f64) -> Option<f64> {
     Some(h)
 }
 
+/// Height of an x/y chart `w` wide in which a unit is equally long on both axes, whatever the ranges (at least 90
+/// points). `None` for x/y/z charts and logarithmic axes.
+pub fn natural_height_opt(spec: &Spec, w: f64) -> Option<f64> {
+    if spec.kind != 0 || spec.x_log || spec.y_log {
+        return None;
+    }
+    let (xr, yr) = (spec.x.max - spec.x.min, spec.y.max - spec.y.min);
+    if xr <= 0.0 || yr <= 0.0 || !w.is_finite() || w <= 0.0 {
+        return None;
+    }
+    let mut h = w * 0.6;
+    for _ in 0..6 {
+        let size = eff_size(&Geo {
+            id: String::new(),
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+            rot: 0.0,
+            spec: spec.clone(),
+        });
+        let (ml, mt, mr, mb) = margins(spec, size);
+        h = ((w - ml - mr) / xr * yr + mt + mb).max(90.0);
+    }
+    Some(h)
+}
+
+/// [`natural_height_opt`], or 0.6 of the width.
+pub fn natural_height(spec: &Spec, w: f64) -> f64 {
+    natural_height_opt(spec, w).unwrap_or(w * 0.6)
+}
+
+/// Frame (x, y, w, h) of a chart whose plot area is exactly `px, py, pw, ph` (to build axes around a drawn wave).
+pub fn frame_around(
+    spec: &Spec,
+    px: f64,
+    py: f64,
+    pw: f64,
+    ph: f64,
+) -> Option<(f64, f64, f64, f64)> {
+    if pw < 20.0 || ph < 20.0 || ![px, py, pw, ph].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (mut w, mut h) = (pw + 60.0, ph + 40.0);
+    let mut out = None;
+    for _ in 0..6 {
+        let size = eff_size(&Geo {
+            id: String::new(),
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+            rot: 0.0,
+            spec: spec.clone(),
+        });
+        let (ml, mt, mr, mb) = margins(spec, size);
+        (w, h) = (pw + ml + mr, ph + mt + mb);
+        out = Some((px - ml, py - mt, w, h));
+    }
+    out
+}
+
 /// Plot area (without label margins) of an x/y chart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plot {
@@ -849,7 +1005,15 @@ pub struct Plot {
 }
 
 pub fn plot_of(d: &Geo) -> Option<Plot> {
-    if d.spec.kind != 0 || d.spec.grid == 3 {
+    if d.spec.grid == 3 {
+        return None;
+    }
+    frame_of(d)
+}
+
+/// Plot area of every x/y chart, also of one with axes only: where the axis values lie (signals, axis handles).
+pub fn frame_of(d: &Geo) -> Option<Plot> {
+    if d.spec.kind != 0 {
         return None;
     }
     let size = eff_size(d);
@@ -975,6 +1139,7 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
         list: Vec::new(),
         color: sp.color,
         grid_k: (size / sp.label_size).clamp(0.3, 1.0),
+        sketch: sp.sketch,
     };
     let lw = 0.45f64.max(size * 0.09);
     let axis_w = 0.6f64.max(size * 0.12);
@@ -1146,6 +1311,28 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, size * 0.55, axis_w);
         o.line(y_axis_x, py + ph, y_axis_x, py - ext, axis_w, None);
         o.arrow(y_axis_x, py - ext, 0.0, -1.0, size * 0.55, axis_w);
+        // Axis names in handwriting: the x name above the end of its arrow, the y name beside the tip of its arrow.
+        if !sp.x_name.is_empty() {
+            let w = g.width(&sp.x_name, size);
+            g.emit(
+                o,
+                &sp.x_name,
+                px + pw + ext - w,
+                x_axis_y - size * 0.5,
+                size,
+                lw,
+            );
+        }
+        if !sp.y_name.is_empty() {
+            g.emit(
+                o,
+                &sp.y_name,
+                y_axis_x + size * 0.55,
+                py - ext + size * 0.8,
+                size,
+                lw,
+            );
+        }
     }
 
     if axes_only {
@@ -1176,14 +1363,13 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 continue;
             }
             let s = fmt(v, xa.step);
-            g.emit(
-                o,
-                &s,
-                xx - g.width(&s, size) / 2.0,
-                x_axis_y + tick + size * 1.15,
-                size,
-                lw,
-            );
+            // The zero where the axes cross sits left of the y axis, clear of it (as in the book).
+            let left = if v.abs() < 1e-9 && (xx - y_axis_x).abs() < 0.5 {
+                xx - g.width(&s, size) - size * 0.3
+            } else {
+                xx - g.width(&s, size) / 2.0
+            };
+            g.emit(o, &s, left, x_axis_y + tick + size * 1.15, size, lw);
         }
     }
     if sp.y_log {
@@ -1453,6 +1639,326 @@ fn title_glyph(c: char) -> Option<(f64, Lines)> {
                 (0.20, 0.24),
                 (0.26, 0.11),
                 (0.15, 0.0),
+            ]],
+        ),
+        // Built-in handwriting (user wish 2026-12-14): digits and the letters of common axis names, single strokes
+        // like a quick hand, so a chart needs no recorded digits.
+        '0' => (
+            0.54,
+            &[&[
+                (0.31, 0.02),
+                (0.15, 0.10),
+                (0.06, 0.32),
+                (0.04, 0.60),
+                (0.11, 0.86),
+                (0.26, 0.99),
+                (0.42, 0.93),
+                (0.51, 0.69),
+                (0.52, 0.38),
+                (0.45, 0.12),
+                (0.32, 0.02),
+                (0.21, 0.07),
+            ]],
+        ),
+        '1' => (
+            0.30,
+            &[&[
+                (0.03, 0.24),
+                (0.13, 0.14),
+                (0.25, 0.01),
+                (0.24, 0.5),
+                (0.23, 1.0),
+            ]],
+        ),
+        '2' => (
+            0.52,
+            &[&[
+                (0.05, 0.22),
+                (0.14, 0.07),
+                (0.30, 0.0),
+                (0.44, 0.06),
+                (0.49, 0.22),
+                (0.43, 0.43),
+                (0.26, 0.65),
+                (0.04, 0.98),
+                (0.27, 0.97),
+                (0.52, 0.98),
+            ]],
+        ),
+        '3' => (
+            0.50,
+            &[&[
+                (0.06, 0.10),
+                (0.22, 0.01),
+                (0.40, 0.04),
+                (0.46, 0.20),
+                (0.37, 0.37),
+                (0.20, 0.45),
+                (0.36, 0.49),
+                (0.48, 0.63),
+                (0.47, 0.83),
+                (0.32, 0.98),
+                (0.15, 0.98),
+                (0.03, 0.88),
+            ]],
+        ),
+        '4' => (
+            0.56,
+            &[
+                &[
+                    (0.38, 0.0),
+                    (0.20, 0.35),
+                    (0.03, 0.68),
+                    (0.30, 0.67),
+                    (0.55, 0.66),
+                ],
+                &[(0.41, 0.38), (0.40, 0.70), (0.39, 1.0)],
+            ],
+        ),
+        '5' => (
+            0.50,
+            &[&[
+                (0.46, 0.02),
+                (0.12, 0.03),
+                (0.08, 0.42),
+                (0.25, 0.36),
+                (0.42, 0.44),
+                (0.49, 0.64),
+                (0.44, 0.86),
+                (0.28, 0.99),
+                (0.12, 0.96),
+                (0.02, 0.86),
+            ]],
+        ),
+        '6' => (
+            0.52,
+            &[&[
+                (0.42, 0.03),
+                (0.25, 0.14),
+                (0.11, 0.36),
+                (0.05, 0.62),
+                (0.10, 0.88),
+                (0.26, 0.99),
+                (0.42, 0.92),
+                (0.49, 0.74),
+                (0.42, 0.56),
+                (0.26, 0.52),
+                (0.11, 0.60),
+                (0.06, 0.72),
+            ]],
+        ),
+        '7' => (
+            0.52,
+            &[
+                &[
+                    (0.03, 0.03),
+                    (0.28, 0.02),
+                    (0.51, 0.02),
+                    (0.38, 0.30),
+                    (0.25, 0.62),
+                    (0.17, 1.0),
+                ],
+                &[(0.13, 0.52), (0.42, 0.50)],
+            ],
+        ),
+        '8' => (
+            0.50,
+            &[&[
+                (0.40, 0.10),
+                (0.26, 0.01),
+                (0.11, 0.07),
+                (0.08, 0.24),
+                (0.24, 0.42),
+                (0.42, 0.58),
+                (0.47, 0.80),
+                (0.33, 0.98),
+                (0.14, 0.97),
+                (0.04, 0.80),
+                (0.10, 0.60),
+                (0.26, 0.45),
+                (0.40, 0.30),
+                (0.42, 0.14),
+                (0.38, 0.08),
+            ]],
+        ),
+        '9' => (
+            0.50,
+            &[&[
+                (0.44, 0.28),
+                (0.36, 0.42),
+                (0.20, 0.46),
+                (0.06, 0.36),
+                (0.06, 0.15),
+                (0.20, 0.02),
+                (0.38, 0.04),
+                (0.46, 0.20),
+                (0.44, 0.55),
+                (0.38, 1.0),
+            ]],
+        ),
+        '-' => (0.40, &[&[(0.02, 0.56), (0.38, 0.54)]]),
+        ',' => (0.16, &[&[(0.10, 0.88), (0.10, 1.0), (0.04, 1.14)]]),
+        '.' => (0.12, &[&[(0.05, 0.94), (0.07, 1.0)]]),
+        't' => (
+            0.40,
+            &[
+                &[
+                    (0.18, 0.10),
+                    (0.17, 0.60),
+                    (0.20, 0.92),
+                    (0.30, 1.0),
+                    (0.40, 0.95),
+                ],
+                &[(0.02, 0.40), (0.38, 0.39)],
+            ],
+        ),
+        'x' => (
+            0.48,
+            &[&[(0.03, 0.42), (0.45, 1.0)], &[(0.45, 0.42), (0.03, 1.0)]],
+        ),
+        'y' => (
+            0.50,
+            &[
+                &[(0.04, 0.42), (0.24, 0.86)],
+                &[(0.46, 0.42), (0.30, 0.85), (0.18, 1.15), (0.06, 1.28)],
+            ],
+        ),
+        'f' => (
+            0.42,
+            &[
+                &[
+                    (0.40, 0.05),
+                    (0.30, 0.0),
+                    (0.20, 0.06),
+                    (0.17, 0.35),
+                    (0.16, 1.0),
+                ],
+                &[(0.02, 0.42), (0.36, 0.41)],
+            ],
+        ),
+        'u' => (
+            0.50,
+            &[&[
+                (0.04, 0.42),
+                (0.05, 0.82),
+                (0.16, 0.99),
+                (0.32, 0.96),
+                (0.44, 0.80),
+                (0.45, 0.42),
+                (0.45, 1.0),
+            ]],
+        ),
+        'h' => (
+            0.50,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[
+                    (0.05, 0.62),
+                    (0.18, 0.45),
+                    (0.34, 0.43),
+                    (0.43, 0.58),
+                    (0.43, 1.0),
+                ],
+            ],
+        ),
+        's' => (
+            0.40,
+            &[&[
+                (0.36, 0.46),
+                (0.22, 0.42),
+                (0.08, 0.48),
+                (0.08, 0.62),
+                (0.30, 0.72),
+                (0.38, 0.86),
+                (0.26, 0.99),
+                (0.10, 0.98),
+                (0.02, 0.92),
+            ]],
+        ),
+        'e' => (
+            0.46,
+            &[&[
+                (0.06, 0.72),
+                (0.40, 0.70),
+                (0.40, 0.55),
+                (0.28, 0.43),
+                (0.12, 0.46),
+                (0.04, 0.66),
+                (0.08, 0.90),
+                (0.22, 1.0),
+                (0.40, 0.94),
+            ]],
+        ),
+        'r' => (
+            0.38,
+            &[
+                &[(0.06, 0.42), (0.06, 1.0)],
+                &[(0.06, 0.62), (0.18, 0.46), (0.36, 0.43)],
+            ],
+        ),
+        'v' => (0.46, &[&[(0.03, 0.42), (0.22, 1.0), (0.43, 0.42)]]),
+        'k' => (
+            0.46,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[(0.42, 0.42), (0.06, 0.72)],
+                &[(0.18, 0.64), (0.44, 1.0)],
+            ],
+        ),
+        'm' => (
+            0.72,
+            &[
+                &[(0.04, 0.42), (0.04, 1.0)],
+                &[
+                    (0.04, 0.58),
+                    (0.14, 0.44),
+                    (0.26, 0.44),
+                    (0.34, 0.58),
+                    (0.35, 1.0),
+                ],
+                &[
+                    (0.35, 0.58),
+                    (0.45, 0.44),
+                    (0.58, 0.44),
+                    (0.66, 0.58),
+                    (0.67, 1.0),
+                ],
+            ],
+        ),
+        'R' => (
+            0.55,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[
+                    (0.06, 0.02),
+                    (0.32, 0.01),
+                    (0.47, 0.12),
+                    (0.45, 0.36),
+                    (0.28, 0.48),
+                    (0.07, 0.50),
+                ],
+                &[(0.24, 0.50), (0.52, 1.0)],
+            ],
+        ),
+        'I' => (0.12, &[&[(0.06, 0.0), (0.06, 1.0)]]),
+        'T' => (
+            0.56,
+            &[&[(0.02, 0.02), (0.54, 0.01)], &[(0.28, 0.02), (0.27, 1.0)]],
+        ),
+        'ω' => (
+            0.66,
+            &[&[
+                (0.10, 0.45),
+                (0.03, 0.70),
+                (0.10, 0.95),
+                (0.22, 0.98),
+                (0.32, 0.80),
+                (0.33, 0.62),
+                (0.34, 0.80),
+                (0.44, 0.98),
+                (0.56, 0.95),
+                (0.63, 0.70),
+                (0.56, 0.45),
             ]],
         ),
         _ => return None,
@@ -1777,8 +2283,43 @@ mod tests {
             &g,
         );
         assert!(none.iter().all(|s| s.c == DEFAULT_COLOR) && none.len() < strokes.len());
-        // Without a digit set only axes, ticks and grid are created.
-        assert!(build(&d, &Glyphs::default()).len() < strokes.len());
+        // Without recorded digits the built-in handwriting labels the axes (user wish 2026-12-14).
+        let builtin = build(&d, &Glyphs::default());
+        let digits = |list: &[Stroke]| list.iter().filter(|s| s.c == DEFAULT_COLOR).count();
+        assert!(digits(&builtin) > 22, "{}", digits(&builtin));
+    }
+
+    #[test]
+    fn a_signal_chart_has_names_and_a_hand_drawn_one_wobbles() {
+        let plain = Spec::signal();
+        let mut map = Map::new();
+        plain.write_into(&mut map);
+        assert_eq!(Spec::from_map(&map), plain, "names survive the file");
+        let clean = build(&geo(plain.clone()), &Glyphs::default());
+        let named = build(
+            &geo(Spec {
+                x_name: String::new(),
+                y_name: String::new(),
+                ..plain.clone()
+            }),
+            &Glyphs::default(),
+        );
+        // t is two strokes, x(t) six.
+        assert_eq!(clean.len(), named.len() + 8);
+        let sketched = Spec {
+            sketch: Some((7, 1.0)),
+            ..plain
+        };
+        let mut map = Map::new();
+        sketched.write_into(&mut map);
+        assert_eq!(Spec::from_map(&map).sketch, Some((7, 1.0)));
+        let hand = build(&geo(sketched), &Glyphs::default());
+        assert!(hand.len() > clean.len(), "axes drawn twice like by hand");
+        assert!(frame_of(&geo(Spec {
+            grid: 3,
+            ..Spec::signal()
+        }))
+        .is_some());
     }
 
     #[test]

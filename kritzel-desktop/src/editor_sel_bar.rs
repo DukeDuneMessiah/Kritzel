@@ -565,6 +565,7 @@ impl Editor {
                             mark_pick = Some(pick);
                         }
                         self.geometry_buttons(ui, lk);
+                        self.signal_buttons(ui, lk, th);
                         self.sketch_button(ui, lk);
                         separator(ui, lk);
                         for entry in layout.common {
@@ -1512,19 +1513,19 @@ mod tests {
         }
     }
 
-    /// Diagram selected: its tools in the selection bar, no second diagram bar.
+    /// Diagram selected: its tools in the selection bar; there is no floating diagram bar any more.
     #[test]
     fn a_selected_diagram_uses_the_selection_bar() {
         let mut ed = super::super::test_util::editor_with(
             serde_json::json!([{"t": "g", "id": "g", "x": 50, "y": 50, "w": 200, "h": 150}]),
             Tool::Hand,
         );
-        assert!(
-            ed.diagram_bar_visible(),
-            "ohne Auswahl die Seitenleiste fürs Diagramm"
+        assert_eq!(
+            ed.diagram_bar_offset(),
+            ed.overlay_top,
+            "no bar above the selection bar"
         );
         ed.sel = vec!["g".into()];
-        assert!(!ed.diagram_bar_visible());
         let items: Vec<Item> = ed.sel_layout().items().map(|e| e.item).collect();
         assert!(items.contains(&Item::DiagramAxes) && items.contains(&Item::DiagramValues));
         assert!(draw(&mut ed).is_some());

@@ -131,7 +131,13 @@ impl Sketch {
         let size = extent(clean);
         let linear = matches!(
             shape.k.as_str(),
-            "LINE" | "ARROW" | "DOUBLE_ARROW" | "CURVE_ARROW" | "CURVE" | "ARC"
+            "LINE"
+                | "ARROW"
+                | "DOUBLE_ARROW"
+                | "CURVE_ARROW"
+                | "CURVE"
+                | "ARC"
+                | crate::signal::KIND
         );
         let mut opts = Options {
             roughness: adjusted_roughness(self.roughness, size, linear),
@@ -331,6 +337,31 @@ pub fn drawn_paths(shape: &Shape, clean: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
         Some(sketch) => sketch.paths(shape, &clean),
         None => clean,
     }
+}
+
+/// Hand-drawn strokes for a plain polyline in page points (chart axes, ticks and arrow heads): a straight piece as
+/// two strokes between slightly shifted ends like a hand-drawn line, a longer path split at its corners.
+pub fn polyline_paths(seed: u32, roughness: f64, path: &[Point]) -> Vec<Vec<Point>> {
+    if path.len() < 2 {
+        return vec![path.to_vec()];
+    }
+    let mut opts = Options {
+        roughness: adjusted_roughness(roughness, extent(&[path.to_vec()]), true),
+        preserve_vertices: roughness < SKETCHY,
+        multi_stroke: true,
+        curve_fitting: 0.95,
+        rng: Rng::new(seed),
+    };
+    let mut out = Vec::new();
+    if path.len() == 2 {
+        straight_stroke(path[0], path[1], &mut opts, &mut out);
+    } else {
+        sketch_path(path, &mut opts, &mut out);
+    }
+    if out.is_empty() {
+        out.push(path.to_vec());
+    }
+    out
 }
 
 /// A seed for a new hand-drawn shape from a time and a running number (different for every shape made).

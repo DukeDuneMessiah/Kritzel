@@ -3032,3 +3032,36 @@ Formen wie von Hand gezeichnet oder glatt	Shapes drawn as if by hand, or clean
 Muster	Pattern
 Schraffur	Hatched
 Voll	Solid
+# Coordinate systems and signals (editor_signal.rs, kritzel_core::signal)
+Koordinatensystem	Coordinate system
+Koordinatensystem ▾	Coordinate system ▾
+Vorlage, Gitter und Signale	Template, grid and signals
+Achsen wie von Hand gezeichnet oder glatt	Axes drawn as if by hand, or clean
+Signal	Signal
+Funktion x/y	Function x/y
+Bode Betrag	Bode magnitude
+Bode Phase	Bode phase
+Signal einfügen (oder einfach hineinzeichnen)	Insert a signal (or just draw it in)
+Ziffern	Digits
+Eigene Ziffern aufnehmen …	Record own digits …
+Art des Signals und periodisch	Kind of signal and periodic
+Wiederholung	Repetition
+Einmal	Once
+Periodisch	Periodic
+Dirac-Impuls	Dirac impulse
+Sprung	Step
+Sägezahn	Sawtooth
+Rampe	Ramp
+Exponential	Exponential
+Versatz	Offset
+Gewicht	Weight
+Steigung	Slope
+Breite	Width
+bis	to
+In Koordinatensystem	Into a coordinate system
+Achsen um die Welle legen; danach Periode und Amplitude ziehen	Put axes around the wave; then drag its period and amplitude
+Die Welle ist zu schräg für ein Koordinatensystem.	The wave slopes too much for a coordinate system.
+Hilfslinien	Helper lines
+Gitter im Hintergrund ein oder aus	Grid in the background on or off
+Wiederholen oder einmal	Repeat or once
+Koord.	Coord.

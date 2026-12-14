@@ -66,6 +66,8 @@ impl Editor {
             schematic::follow(self.elements(), elements);
             schematic::tidy_junctions(elements);
         }
+        // Signals follow their coordinate system exactly, or take their own move as a shift in time.
+        kritzel_core::signal::follow(self.elements(), elements);
     }
 
     /// Junction dots after lines were added or removed (schematic mode), within the same undo step.

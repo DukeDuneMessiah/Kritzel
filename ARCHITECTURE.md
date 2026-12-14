@@ -125,6 +125,12 @@ Workflow for a new feature:
     stay clean for editing. Older versions draw it clean.
   - Page template `BLUEPRINT` (2026-12-13): a white grid on the page's paper color (blue when chosen on white).
     Older versions show blank paper in that color.
+  - Signals in coordinate systems (2026-12-14, `docs/COORDINATE_SYSTEMS.md`): a shape with `"k": "SIGNAL"` whose `p`
+    is the drawn polyline (page points) and whose `"sig": {"f", "t0", "w", "a", "y0", "T", "from", "to"}` holds the
+    signal in axis units (`f`: rect, dirac, step, tri, sine, saw, ramp, exp; `T` absent = once; `from`/`to` absent =
+    whole axis). It belongs to the chart (`g`) it lies in, by position. Older versions draw the polyline (impulses as
+    lines without heads). A chart's `s` may hold `"sk": {"seed", "rough"}` (hand-drawn axes) and `"xn"`, `"yn"` (axis
+    names); older versions ignore them.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

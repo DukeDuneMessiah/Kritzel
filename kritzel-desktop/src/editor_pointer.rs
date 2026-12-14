@@ -550,6 +550,10 @@ impl Editor {
         let only_tables = self.elements().iter().all(|e| {
             !e.id().is_some_and(|id| self.sel.iter().any(|s| s == id))
                 || matches!(e, Element::Image(i) if kritzel_core::linked_table::keeps_shape(i))
+                // A signal is changed by its own handles; turning it means nothing on its axes. A coordinate system
+                // has handles at its axis ends there (user wish 2026-12-14: simple, nothing in the way).
+                || matches!(e, Element::Shape(s) if s.k == kritzel_core::signal::KIND)
+                || matches!(e, Element::Diagram(_))
         });
         if only_tables {
             return None;
@@ -1137,7 +1141,7 @@ impl Editor {
             (A::NewTable("xlsx"), "r_table", "Neue Excel-Tabelle …"),
             (A::NewTable("csv"), "a_description", "Neue CSV-Tabelle …"),
             (A::LinkTable, "r_link", "Vorhandene Datei verknüpfen …"),
-            (A::Diagram, "r_diagram", "Diagramm"),
+            (A::Diagram, "r_diagram", "Koordinatensystem"),
         ];
         let icons = &mut self.text_icons;
         let mut choice = quick_row(ui, icons, th, &quick);

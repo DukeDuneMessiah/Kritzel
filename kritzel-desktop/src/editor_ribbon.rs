@@ -307,7 +307,7 @@ impl Cmd {
             Self::CommentList => ("r_comment", "Alle Kommentare", true, false),
             Self::Blocks => ("r_block", "Baustein", true, false),
             Self::Table => ("r_table", "Tabelle", true, true),
-            Self::Diagram => ("r_diagram", "Diagramm", true, false),
+            Self::Diagram => ("r_diagram", "Koordinatensystem", true, false),
             Self::Markdown => ("a_description", "Markdown", true, true),
             Self::Format => ("r_format", "Endlosblatt", true, true),
             Self::Paper => ("r_palette", "Papierfarbe", true, true),
@@ -450,6 +450,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::TaskSolution => "Aufgabe",
         Cmd::FocusTimer => "Fokus",
         Cmd::History => "Verlauf",
+        Cmd::Diagram => "Koord.",
         Cmd::Lasso
         | Cmd::Text
         | Cmd::Shapes
@@ -458,7 +459,6 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         | Cmd::Snip
         | Cmd::Blocks
         | Cmd::Table
-        | Cmd::Diagram
         | Cmd::Markdown
         | Cmd::Cover
         | Cmd::StudyMode => cmd.info().label,
@@ -4213,29 +4213,13 @@ mod tests {
     }
 
     #[test]
-    fn diagram_needs_digits_first_then_inserts_and_tidies() {
-        use kritzel_core::diagram::{Glyph, Glyphs};
+    fn a_coordinate_system_is_inserted_at_once_and_deleted_as_one() {
         let (mut ed, _) = onenote_editor();
         ed.begin_diagram();
-        assert!(ed.diagram.setup.is_some() && ed.diagram.dialog.is_none());
-        ed.diagram.setup = None;
-        let map = kritzel_core::diagram::CHARS
-            .chars()
-            .map(|c| {
-                (
-                    c,
-                    Glyph {
-                        width: 0.5,
-                        strokes: vec![vec![0.0, 0.0, 0.5, 1.0]],
-                    },
-                )
-            })
-            .collect();
-        ed.diagram.glyphs = Glyphs::new(map);
-        ed.begin_diagram();
-        assert!(ed.diagram.dialog.is_some());
-        let spec = ed.diagram.dialog.take().unwrap().spec;
-        ed.create_diagram(&spec);
+        assert!(
+            ed.diagram.setup.is_none() && ed.diagram.dialog.is_none(),
+            "no dialog"
+        );
         assert!(ed.diagrams().len() == 1 && ed.dirty);
         let dg = ed.active_diagram().unwrap();
         assert!(
