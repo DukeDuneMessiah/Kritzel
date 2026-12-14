@@ -717,6 +717,8 @@ pub struct Editor {
     hold_ring: Option<(f64, f64, f32)>,
     /// Offer to turn the last held shape back into handwriting.
     keep_ink: Option<shape_hold::KeepInk>,
+    /// Offer to show the annotation of the angle that was just drawn.
+    angle_confirmation: Option<shape_hold::AngleConfirmation>,
     /// Active Pomodoro / focus countdown timer shown on the canvas.
     focus_timer: Option<tools::FocusTimer>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
@@ -1357,6 +1359,7 @@ impl Editor {
             pen_wheel_delay: 800,
             hold_ring: None,
             keep_ink: None,
+            angle_confirmation: None,
             focus_timer: None,
             hold_adjustment: None,
             shape_recognition: true,
@@ -3157,6 +3160,7 @@ impl Editor {
     }
 
     fn do_undo(&mut self) {
+        self.angle_confirmation = None;
         self.diagram.signal = None;
         // An open comment takes undo and redo of the main toolbar (its sheet has its own history).
         if self.comment_history(false) {
@@ -3190,6 +3194,7 @@ impl Editor {
         }
     }
     fn do_redo(&mut self) {
+        self.angle_confirmation = None;
         self.diagram.signal = None;
         if self.comment_history(true) {
             return;
@@ -5831,6 +5836,7 @@ impl Editor {
             tip_time,
         };
 
+        self.show_angle_confirmation(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
@@ -5859,7 +5865,7 @@ impl Editor {
         // Highlight commented places below the ink.
         self.paint_comment_anchors(&painter, rect, view);
         let mut shapes = self.paint_finished(ui, &painter, rect, view);
-        self.push_live_shapes(&painter, view, &mut shapes);
+        self.push_live_shapes(&painter, th, view, &mut shapes);
         painter.extend(shapes);
         self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);

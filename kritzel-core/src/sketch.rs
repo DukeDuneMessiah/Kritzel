@@ -150,8 +150,13 @@ impl Sketch {
             }
         }
         let arrow = matches!(shape.k.as_str(), "ARROW" | "DOUBLE_ARROW" | "CURVE_ARROW");
+        let angle_mark = shape.k == crate::angle_shape::KIND
+            && crate::angle_shape::has_dashed_mark(shape)
+            && !shape.extra.contains_key(crate::geom::CUT_KEY);
         for (index, path) in clean.iter().enumerate() {
-            if arrow && index > 0 {
+            if angle_mark && index > 0 {
+                out.push(path.clone());
+            } else if arrow && index > 0 {
                 // Arrow heads stay calm, at most hand-drawn (Excalidraw caps their roughness at 1).
                 let full = opts.roughness;
                 opts.roughness = full.min(HAND);

@@ -88,8 +88,13 @@ pub(crate) fn button(
         ink,
     );
     let icon_w = if icon.is_some() { 24.0 } else { 0.0 };
+    let height = if cfg!(target_os = "android") {
+        row_height().max(ui.spacing().interact_size.y)
+    } else {
+        row_height()
+    };
     let (r, resp) = ui.allocate_exact_size(
-        vec2(galley.size().x + icon_w + 32.0, row_height()),
+        vec2(galley.size().x + icon_w + 32.0, height),
         if enabled {
             Sense::click()
         } else {

@@ -1451,7 +1451,7 @@ fn angle_label(
     painter: &egui::Painter,
 ) -> Shape {
     use kritzel_core::angle_shape;
-    let Some(angle) = angle_shape::Angle::of(s).filter(|_| angle_shape::shows_label(s)) else {
+    let Some(angle) = angle_shape::Angle::of(s) else {
         return Shape::Noop;
     };
     let Some(([x, y], _)) = angle_shape::label_box(s) else {
@@ -1460,7 +1460,11 @@ fn angle_label(
     let size = angle_shape::label_size(s);
     let text = kritzel_core::locale::decimal(&angle_shape::label_text(angle.degrees()));
     let color = ink::color(s.c, &s.pen);
-    let galley = painter.layout_no_wrap(text, FontId::proportional(size as f32 * zoom), color);
+    let galley = painter.layout_no_wrap(
+        text,
+        crate::theme::font(size as f32 * zoom, crate::theme::W::Medium),
+        color,
+    );
     let at = to_screen(x as f32, y as f32) - galley.size() / 2.0;
     Shape::galley(at, galley, color)
 }
@@ -1474,7 +1478,10 @@ pub fn element(
 ) -> Shape {
     let base = element_base(e, zoom, to_screen, painter, textures);
     match e {
-        Element::Shape(s) if s.k == kritzel_core::angle_shape::KIND => {
+        Element::Shape(s)
+            if s.k == kritzel_core::angle_shape::KIND
+                && kritzel_core::angle_shape::shows_label(s) =>
+        {
             Shape::Vec(vec![base, angle_label(s, zoom, to_screen, painter)])
         }
         Element::Shape(s) if kritzel_core::schematic::has_marks(e) => {

@@ -18,6 +18,20 @@ pub const KIND: &str = "ANGLE";
 pub const MARK_KEY: &str = "angleMark";
 /// Extra key: `false` hides the value beside the mark.
 pub const LABEL_KEY: &str = "angleLabel";
+// Existing angles keep their original paths, including distance-based pixel eraser cuts.
+const DASHED_KEY: &str = "angleDashed";
+
+pub fn set_dashed_mark(shape: &mut Shape) {
+    shape.extra.insert(DASHED_KEY.into(), true.into());
+}
+
+pub(crate) fn has_dashed_mark(shape: &Shape) -> bool {
+    shape
+        .extra
+        .get(DASHED_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
 
 /// How the vertex of an angle is marked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -204,50 +218,67 @@ impl Angle {
         (0.3 * a.min(b)).clamp(6.0, 28.0)
     }
 
+    /// The modern mark stays within short legs, even when the canvas is zoomed in.
+    pub fn compact_mark_radius(&self) -> f64 {
+        let (a, b) = self.legs();
+        self.mark_radius().min(24.0).min(0.65 * a.min(b))
+    }
+
     /// Whether the automatic mark is the square of a right angle.
     pub fn is_right(&self) -> bool {
         (self.degrees() - 90.0).abs() < 0.05
     }
 
-    /// The path of the mark at the vertex, if any.
-    pub fn mark_path(&self, mark: Mark) -> Option<Vec<Point>> {
-        let degrees = self.degrees();
-        if mark == Mark::None || degrees < 0.5 {
-            return None;
+    /// The arc or right-angle square at a radius and optional dash pitch in page points.
+    pub fn mark_paths(&self, mark: Mark, radius: f64, pitch: Option<f64>) -> Vec<Vec<Point>> {
+        let sweep = self.degrees().to_radians();
+        if mark == Mark::None || sweep < 0.5_f64.to_radians() {
+            return Vec::new();
         }
         let start = heading(self.vertex, self.first);
-        let r = self.mark_radius();
         if mark == Mark::Auto && self.is_right() {
-            let side = 0.7 * r;
+            let side = 0.7 * radius;
             let along = at(self.vertex, start, side);
-            let across = at(self.vertex, start + degrees.to_radians(), side);
-            return Some(vec![
+            let across = at(self.vertex, start + sweep, side);
+            return vec![vec![
                 along,
                 [
                     along[0] + across[0] - self.vertex[0],
                     along[1] + across[1] - self.vertex[1],
                 ],
                 across,
-            ]);
+            ]];
         }
-        let steps = ((degrees / 6.0).ceil() as usize).max(4);
-        Some(
-            (0..=steps)
-                .map(|i| {
-                    at(
-                        self.vertex,
-                        start + (degrees * i as f64 / steps as f64).to_radians(),
-                        r,
-                    )
-                })
-                .collect(),
-        )
+        let Some(pitch) = pitch else {
+            let steps = ((sweep.to_degrees() / 6.0).ceil() as usize).max(4);
+            return vec![(0..=steps)
+                .map(|i| at(self.vertex, start + sweep * i as f64 / steps as f64, radius))
+                .collect()];
+        };
+        let count = ((radius * sweep / pitch).floor() as usize).clamp(1, 24);
+        let step = sweep / count as f64;
+        // Equal gaps, including half a gap next to each leg. Sample the curved parts at most 6° apart.
+        let dash = 0.45 * step;
+        let samples = (dash.to_degrees() / 6.0).ceil().max(1.0) as usize;
+        (0..count)
+            .map(|i| {
+                let from = start + step * i as f64 + (step - dash) / 2.0;
+                (0..=samples)
+                    .map(|j| at(self.vertex, from + dash * j as f64 / samples as f64, radius))
+                    .collect()
+            })
+            .collect()
     }
 
     /// Center of a value label whose box has the half size `half` (page points): on the bisector, as close to the
     /// vertex as it can stand without touching the mark or either leg (with a small gap), so narrow angles push it
     /// further out instead of laying the number over a leg.
     pub fn label_center(&self, half: Point) -> Point {
+        self.label_center_at_radius(half, self.mark_radius())
+    }
+
+    /// Positions the label beside a mark with a custom radius, in page coordinates.
+    pub fn label_center_at_radius(&self, half: Point, radius: f64) -> Point {
         let degrees = self.degrees();
         let start = heading(self.vertex, self.first);
         let bisector = start + (degrees / 2.0).to_radians();
@@ -259,7 +290,7 @@ impl Angle {
         };
         // Clear of the mark: the box's nearest point stays outside the mark's circle (found by halving, a few dozen
         // multiplications).
-        let clear = self.mark_radius() + gap;
+        let clear = radius + gap;
         let (sin_b, cos_b) = bisector.sin_cos();
         let outside = |d: f64| {
             ((d * cos_b).abs() - half[0])
@@ -303,7 +334,7 @@ pub fn label_half_size(text: &str, size: f64) -> Point {
 
 /// Height of the value label in page points: grows a little with the line width.
 pub fn label_size(shape: &Shape) -> f64 {
-    (9.0 + 1.5 * shape.w).clamp(9.0, 24.0)
+    (9.0 + shape.w).clamp(10.0, 16.0)
 }
 
 /// The value as shown: whole degrees without decimals ("90°"), otherwise one decimal ("37.5°"). Decimal point; the UI
@@ -321,7 +352,13 @@ pub fn label_text(degrees: f64) -> String {
 pub fn paths(shape: &Shape) -> Option<Vec<Vec<Point>>> {
     let angle = Angle::of(shape)?;
     let mut paths = vec![vec![angle.first, angle.vertex, angle.second]];
-    paths.extend(angle.mark_path(Mark::of(shape)));
+    let dashed = has_dashed_mark(shape);
+    let (radius, pitch) = if dashed {
+        (angle.compact_mark_radius(), Some((3.0 * shape.w).max(7.0)))
+    } else {
+        (angle.mark_radius(), None)
+    };
+    paths.extend(angle.mark_paths(Mark::of(shape), radius, pitch));
     Some(paths)
 }
 
@@ -338,7 +375,12 @@ pub fn label_box(shape: &Shape) -> Option<(Point, Point)> {
     let angle = Angle::of(shape)?;
     let size = label_size(shape);
     let half = label_half_size(&label_text(angle.degrees()), size);
-    Some((angle.label_center(half), half))
+    let center = if has_dashed_mark(shape) {
+        angle.label_center_at_radius(half, angle.compact_mark_radius())
+    } else {
+        angle.label_center(half)
+    };
+    Some((center, half))
 }
 
 /// The topmost unlocked angle whose value label lies under (x, y), with `slop` page points of room around it. Looks
@@ -511,31 +553,37 @@ mod tests {
     #[test]
     fn a_right_angle_gets_a_square_other_angles_an_arc_and_a_straight_one_a_half_circle() {
         let right = shape([[100.0, 0.0], [0.0, 0.0], [0.0, 100.0]]);
-        let paths = paths(&right).unwrap();
-        assert_eq!(paths.len(), 2);
-        assert_eq!(paths[1].len(), 3, "square: {:?}", paths[1]);
+        let right_paths = paths(&right).unwrap();
+        assert_eq!(right_paths.len(), 2);
+        assert_eq!(right_paths[1].len(), 3, "square: {:?}", right_paths[1]);
         // The square's middle corner lies on the bisector, inside the angle.
-        let corner = paths[1][1];
+        let corner = right_paths[1][1];
         assert!(corner[0] > 0.0 && corner[1] > 0.0 && close(corner[0], corner[1]));
         let mut arc = right.clone();
         Mark::Arc.store(&mut arc);
-        assert!(paths_of_mark(&arc).len() > 3);
+        assert_eq!(paths(&arc).unwrap().len(), 2);
+        set_dashed_mark(&mut arc);
+        assert!(paths(&arc).unwrap().len() > 3);
         let mut none = right.clone();
         Mark::None.store(&mut none);
         assert_eq!(super::paths(&none).unwrap().len(), 1);
         Mark::Auto.store(&mut none);
         assert!(!none.extra.contains_key(MARK_KEY));
-        let straight = shape([[100.0, 50.0], [0.0, 50.0], [-100.0, 50.0]]);
-        let half = paths_of_mark(&straight);
-        let r = Angle::of(&straight).unwrap().mark_radius();
+        let mut straight = shape([[100.0, 50.0], [0.0, 50.0], [-100.0, 50.0]]);
+        set_dashed_mark(&mut straight);
+        let half = paths(&straight).unwrap();
+        assert!(half.len() > 3);
+        let r = Angle::of(&straight).unwrap().compact_mark_radius();
         // Every point of the half circle is on one side of the line, at the mark's radius.
         assert!(half
             .iter()
+            .skip(1)
+            .flatten()
             .all(|p| close((p[0]).hypot(p[1] - 50.0), r) && p[1] >= 50.0 - 1e-9));
-    }
-
-    fn paths_of_mark(shape: &Shape) -> Vec<Point> {
-        paths(shape).unwrap().remove(1)
+        let [x, y] = *half[1].last().unwrap();
+        let [next_x, next_y] = half[2][0];
+        assert!(half[1][0][1] > 50.0);
+        assert!((x - next_x).hypot(y - next_y) > straight.w);
     }
 
     #[test]

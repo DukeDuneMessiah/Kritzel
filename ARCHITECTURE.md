@@ -117,8 +117,9 @@ Workflow for a new feature:
   - An angle (2026-12-13) is a shape with `"k": "ANGLE"` and three points: the end of the first leg, the vertex and
     the end of the second leg. Its value is the turn from the first leg to the second (`angle_shape`), so reflex and
     straight angles need no extra field; mirroring swaps the legs. Optional `"angleMark": "arc" | "none"` (absent:
-    a square at 90°, else an arc) and `"angleLabel": false`. Older versions draw it as an open polyline: both legs,
-    without mark and value.
+    a square at 90°, else an arc), `"angleLabel": false` and `"angleDashed": true` (dashes in the arc). A newly drawn angle
+    stores both legs with the mark and value hidden. The shared UI previews the annotation while holding and offers to store
+    it for two seconds after lift-off. Older versions draw it as an open polyline: both legs, without mark and value.
   - Hand-drawn shapes (2026-12-13): a shape with `"sketch": {"seed": n, "rough": r}` is drawn as if by hand (`sketch`,
     rough.js method, `r` 1 hand-drawn, 2 sketchy; optional `"fill": "cross" | "solid"`, absent = hatched); its points
     stay clean for editing. Older versions draw it clean.

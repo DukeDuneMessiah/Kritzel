@@ -232,6 +232,7 @@ impl Editor {
         cx: &CanvasFrame,
     ) -> bool {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
+        self.angle_confirmation = None;
         let zoom = cx.view.zoom;
         // Several pages on screen: the page this press acts on (decided in the input loop, `page_for_press`).
         let press_page = if self.multi_view() {
@@ -895,7 +896,10 @@ impl Editor {
                 self.finish_live_stroke(l, tip_result);
             } else {
                 self.adjust_held_shapes(x as f64, y as f64);
-                self.commit_held_shapes(l);
+                self.commit_held_shapes(l, cx.tip_time);
+                if self.angle_confirmation.is_some() {
+                    ui.ctx().request_repaint();
+                }
             }
         }
         true

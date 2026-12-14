@@ -863,6 +863,7 @@ impl Editor {
     pub(super) fn push_live_shapes(
         &mut self,
         painter: &egui::Painter,
+        th: &Theme,
         view: View,
         shapes: &mut Vec<Shape>,
     ) {
@@ -888,13 +889,18 @@ impl Editor {
                     &self.textures,
                 ));
             }
-            // The badge shows a held line's heading or the interior angle of two joined legs.
+            // Only the held preview draws an annotation before the user has accepted it.
             if let [Element::Shape(line)] = self.held_shapes.as_slice()
+                && let Some(angle) = kritzel_core::angle_shape::Angle::of(line)
+            {
+                Self::paint_held_angle(painter, &to_screen, angle, line, zoom);
+            } else if let [Element::Shape(line)] = self.held_shapes.as_slice()
                 && matches!(line.k.as_str(), "LINE" | "ARROW" | "DOUBLE_ARROW")
                 && line.p.len() >= 4
             {
                 Self::paint_angle_badge(
                     painter,
+                    th,
                     &to_screen,
                     (line.p[0], line.p[1]),
                     (line.p[2], line.p[3]),
@@ -908,7 +914,7 @@ impl Editor {
             {
                 let degrees =
                     kritzel_core::shape_recognition::angle([*ax, *ay], [*bx, *by], [*cx, *cy]);
-                Self::paint_degree_badge(painter, to_screen(*bx as f32, *by as f32), degrees);
+                Self::paint_degree_badge(painter, th, to_screen(*bx as f32, *by as f32), degrees);
             }
             return;
         }
@@ -1098,7 +1104,7 @@ impl Editor {
                     Some(c) => ((c[0], c[1]), (c[2], c[3])),
                     None => (draft.start, draft.end),
                 };
-                Self::paint_angle_badge(painter, &to_screen, a, b, zoom);
+                Self::paint_angle_badge(painter, th, &to_screen, a, b, zoom);
             }
             self.paint_snap_hint(painter, &to_screen);
         }
@@ -1157,6 +1163,7 @@ impl Editor {
     /// Angle of a straight line to the x axis as a label at the end (mathematical, counterclockwise), e.g. "37,5°".
     fn paint_angle_badge(
         painter: &egui::Painter,
+        th: &Theme,
         to_screen: &impl Fn(f32, f32) -> Pos2,
         a: (f64, f64),
         b: (f64, f64),
@@ -1170,16 +1177,49 @@ impl Editor {
         if deg.abs() < 0.05 {
             deg = 0.0;
         }
-        Self::paint_degree_badge(painter, to_screen(b.0 as f32, b.1 as f32), deg);
+        Self::paint_degree_badge(painter, th, to_screen(b.0 as f32, b.1 as f32), deg);
     }
 
-    fn paint_degree_badge(painter: &egui::Painter, end: Pos2, degrees: f64) {
-        let label = kritzel_core::locale::decimal(&format!("{degrees:.1}°"));
-        let at = end + vec2(14.0, -18.0);
-        let galley = painter.layout_no_wrap(label, font(13.0, W::Semi), Color32::WHITE);
-        let rect = Rect::from_min_size(at, galley.size()).expand2(vec2(6.0, 3.0));
-        painter.rect_filled(rect, 6.0, Color32::from_black_alpha(190));
-        painter.galley(at, galley, Color32::WHITE);
+    fn paint_degree_badge(painter: &egui::Painter, th: &Theme, end: Pos2, degrees: f64) {
+        let label = kritzel_core::locale::decimal(&kritzel_core::angle_shape::label_text(degrees));
+        let at = end + vec2(12.0, -16.0);
+        let galley = painter.layout_no_wrap(label, font(11.0, W::Medium), th.muted);
+        let rect = Rect::from_min_size(at, galley.size()).expand2(vec2(5.0, 2.0));
+        painter.rect_filled(rect, 5.0, th.surface);
+        painter.rect_stroke(
+            rect,
+            5.0,
+            Stroke::new(1.0, th.line2),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(at, galley, th.muted);
+    }
+
+    fn paint_held_angle(
+        painter: &egui::Painter,
+        to_screen: &impl Fn(f32, f32) -> Pos2,
+        angle: kritzel_core::angle_shape::Angle,
+        shape: &kritzel_core::model::Shape,
+        zoom: f32,
+    ) {
+        use kritzel_core::angle_shape::{self, Mark};
+        let zoom = f64::from(zoom);
+        let radius = angle.compact_mark_radius().min(26.0 / zoom);
+        let color = ink::color(shape.c, &shape.pen).gamma_multiply(0.72);
+        for path in angle.mark_paths(Mark::Auto, radius, Some(6.0 / zoom)) {
+            painter.add(Shape::line(
+                path.iter()
+                    .map(|[x, y]| to_screen(*x as f32, *y as f32))
+                    .collect(),
+                Stroke::new(1.25, color),
+            ));
+        }
+        let label = kritzel_core::locale::decimal(&angle_shape::label_text(angle.degrees()));
+        let galley = painter.layout_no_wrap(label, font(11.0, W::Medium), color);
+        let half = galley.size() / 2.0;
+        let [x, y] = angle
+            .label_center_at_radius([f64::from(half.x) / zoom, f64::from(half.y) / zoom], radius);
+        painter.galley(to_screen(x as f32, y as f32) - half, galley, color);
     }
 
     /// Predicted piece ahead of the real tip (screen point, opacity), with the number of points.

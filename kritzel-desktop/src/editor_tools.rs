@@ -1220,7 +1220,7 @@ mod tests {
                 "the held wave should be previewed in math mode={math}"
             );
             let ink = ed.live.take().unwrap();
-            ed.commit_held_shapes(ink);
+            ed.commit_held_shapes(ink, 0);
             let [Element::Shape(shape)] = ed.elements() else {
                 panic!("the preview should commit as one object")
             };
