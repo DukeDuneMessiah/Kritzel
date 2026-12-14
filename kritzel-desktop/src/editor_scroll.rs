@@ -109,6 +109,10 @@ impl Editor {
             // A chosen tape belongs to its page too (user report 2026-12-12: the pen on its way to the tape bar
             // passed over the page above and the tape lost its selection, so its color could not be changed).
             && self.study.selected.is_none()
+            // An open right-click menu belongs to the page it was opened on (user report 2026-12-14: a menu reaching
+            // over the next page closed as soon as the pointer moved into its lower part to pick an entry).
+            && self.pointer.menu.is_none()
+            && self.object_context.is_none()
             && self.object_touch.is_none()
             && self.shape_touch.is_none()
             && self.ruler_drag.is_none()
@@ -495,6 +499,48 @@ mod tests {
         ed.study.selected = None;
         frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(top)], vec![]);
         assert_eq!(ed.page, upper);
+    }
+
+    /// User report 2026-12-14: a right-click menu that reached over the next page closed as soon as the pointer
+    /// moved over that page, also inside the menu on the way to an entry.
+    #[test]
+    fn the_right_click_menu_stays_while_the_pointer_passes_over_another_page() {
+        let (mut ed, ctx) = scrolling(3);
+        let rect = ed.canvas_rect.unwrap();
+        let lay = ed.doc_layout();
+        let v = ed.doc_origin(&lay);
+        let p1_bottom = (lay.origin(0).1 + lay.sizes[0].1) as f32 * ed.zoom;
+        ed.set_doc_origin(&lay, vec2(v.x, rect.height() * 0.5 - p1_bottom));
+        let (top, bottom) = (
+            rect.center_top() + vec2(0.0, 30.0),
+            rect.center_bottom() - vec2(0.0, 60.0),
+        );
+        let (upper, lower) = (
+            ed.page_at_screen(rect, top),
+            ed.page_at_screen(rect, bottom),
+        );
+        assert_ne!(upper, lower);
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(top)], vec![]);
+        assert_eq!(ed.page, upper);
+        ed.open_canvas_menu(top, 100.0, 100.0);
+        for at in [bottom, rect.center(), bottom] {
+            frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(at)], vec![]);
+            assert_eq!(ed.page, upper, "pointer at {at:?}");
+            assert!(
+                ed.pointer.menu.is_some(),
+                "pointer at {at:?} closes the menu"
+            );
+        }
+        // Once the menu is closed, the page follows the pointer again.
+        ed.pointer.menu = None;
+        frame_with(&mut ed, &ctx, vec![egui::Event::PointerMoved(top)], vec![]);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![egui::Event::PointerMoved(bottom)],
+            vec![],
+        );
+        assert_eq!(ed.page, lower);
     }
 
     #[test]
