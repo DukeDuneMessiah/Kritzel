@@ -1112,6 +1112,8 @@ pub struct Editor {
     touchpad: kritzel_core::scroll_view::TouchpadScroll,
     /// Wheel movement of this frame for the scroll trace (`take_scroll_trace`).
     scroll_probe: view::ScrollProbe,
+    /// Running two-finger pan, for momentum once both fingers lift (`wheel_glide_step`).
+    two_finger: Option<view::TwoFingerPan>,
     fling_tracker: kritzel_core::scroll_view::FlingTracker,
     /// Last seen view and pointer position (follow-ups only on change).
     follow_seen: Option<(Vec2, f32, Option<Pos2>)>,
@@ -1610,6 +1612,7 @@ impl Editor {
             wheel_glide: None,
             touchpad: Default::default(),
             scroll_probe: Default::default(),
+            two_finger: None,
             fling_tracker: Default::default(),
             follow_seen: None,
             hand_tap: None,

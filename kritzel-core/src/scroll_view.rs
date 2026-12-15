@@ -217,6 +217,10 @@ pub const TOUCHPAD_AFTERGLOW_MS: f64 = 700.0;
 /// A held-back message followed by another one within this time was the start of a new swipe: both move the view.
 /// Windows sends steps about every 8 ms while the fingers move.
 pub const TOUCHPAD_HOLD_MS: f64 = 40.0;
+/// Most a swipe's first step moves at once (points). Windows' first message often brings 2-3 times the movement of
+/// the next ones, everything the fingers moved before it took them for a scroll (scroll traces 2026-12-15: 39 of 94
+/// swipes); applied at once it made the page hop. The rest follows with the next steps, at most half a step more each.
+pub const TOUCHPAD_FIRST_STEP: f64 = 24.0;
 /// Highest touchpad momentum (points per second). Fast touchpad swipes reach 11000–17000; the finger-swipe limit
 /// ([`FLING_MAX`]) made the page carry on at less than half the speed of the fingers.
 pub const TOUCHPAD_FLING_MAX: f64 = 15000.0;
@@ -238,6 +242,8 @@ pub struct TouchpadScroll {
     credit: (f64, f64),
     /// A lone step held back after the momentum started: time and movement ([`TOUCHPAD_AFTERGLOW_MS`]).
     held: Option<(f64, f64, f64)>,
+    /// Movement of a swipe's first step that is still to come ([`TOUCHPAD_FIRST_STEP`]).
+    lag: (f64, f64),
 }
 
 impl TouchpadScroll {
@@ -249,9 +255,9 @@ impl TouchpadScroll {
             if t_ms - held_ms < TOUCHPAD_HOLD_MS {
                 // Another step right after it: a new swipe began, the held step was its first.
                 *self = Self::default();
-                self.record(held_ms, hx, hy);
-                let (x, y) = self.record(t_ms, dx, dy);
-                return Some((hx + x, hy + y));
+                let (ax, ay) = self.record(held_ms, hx, hy);
+                let (bx, by) = self.record(t_ms, dx, dy);
+                return Some((ax + bx, ay + by));
             }
         }
         let after = self.last_ms.map_or(f64::INFINITY, |last| t_ms - last);
@@ -264,7 +270,8 @@ impl TouchpadScroll {
     }
 
     fn record(&mut self, t_ms: f64, dx: f64, dy: f64) -> (f64, f64) {
-        if !self.swiping(t_ms) {
+        let start = !self.swiping(t_ms);
+        if start {
             *self = Self::default();
         }
         self.coasting = false;
@@ -272,16 +279,40 @@ impl TouchpadScroll {
         self.pos.1 += dy;
         self.tracker.push(t_ms, self.pos.0, self.pos.1);
         self.last_ms = Some(t_ms);
-        (
+        let (x, y) = (
             take_credit(dx, &mut self.credit.0),
             take_credit(dy, &mut self.credit.1),
-        )
+        );
+        if start {
+            // The first step of a swipe: at most TOUCHPAD_FIRST_STEP now, the rest later.
+            let size = x.hypot(y);
+            if size > TOUCHPAD_FIRST_STEP {
+                let now = TOUCHPAD_FIRST_STEP / size;
+                self.lag = (x * (1.0 - now), y * (1.0 - now));
+                return (x * now, y * now);
+            }
+            return (x, y);
+        }
+        (catch_up(x, &mut self.lag.0), catch_up(y, &mut self.lag.1))
+    }
+
+    /// The part of a swipe's first step not yet moved ([`TOUCHPAD_FIRST_STEP`]), once its momentum starts: the
+    /// caller lets it glide in, so a lone large step still arrives in full.
+    pub fn take_lag(&mut self) -> (f64, f64) {
+        std::mem::take(&mut self.lag)
     }
 
     /// Whether a swipe is under way: its last step came less than [`TOUCHPAD_LIFT_MS`] ago.
     pub fn swiping(&self, t_ms: f64) -> bool {
         self.last_ms
             .is_some_and(|last| t_ms - last < TOUCHPAD_LIFT_MS)
+    }
+
+    /// Time in ms until [`Self::swiping`] ends, while it lasts.
+    pub fn swipe_left_ms(&self, t_ms: f64) -> Option<f64> {
+        self.last_ms
+            .map(|last| last + TOUCHPAD_LIFT_MS - t_ms)
+            .filter(|left| *left > 0.0)
     }
 
     /// Whether steps are running and their momentum has not started yet.
@@ -322,6 +353,26 @@ impl TouchpadScroll {
     pub fn cancel(&mut self) {
         *self = Self::default();
     }
+}
+
+/// A step plus some of the first step's movement still to come (`lag`): at most half the step more, in its
+/// direction; a step back drops the rest.
+fn catch_up(step: f64, lag: &mut f64) -> f64 {
+    if step == 0.0 || *lag == 0.0 {
+        return step;
+    }
+    if step.signum() != lag.signum() {
+        *lag = 0.0;
+        return step;
+    }
+    let more = if lag.abs() <= step.abs() * 0.5 {
+        std::mem::take(lag)
+    } else {
+        let more = step * 0.5;
+        *lag -= more;
+        more
+    };
+    step + more
 }
 
 /// The part of a step still to apply after an early momentum moved `credit` ahead: steps in the same direction use
@@ -600,12 +651,40 @@ mod tests {
         );
         // A new swipe in the same direction: its first step is held, the second brings both.
         assert_eq!(pad.step(last + 600.0, 0.0, -60.0), None);
-        assert_eq!(pad.step(last + 608.0, 0.0, -20.0), Some((0.0, -80.0)));
+        // Both arrive, the first one spread out (TOUCHPAD_FIRST_STEP): 24 + 20 + 10 now, the rest with the next step.
+        assert_eq!(pad.step(last + 608.0, 0.0, -20.0), Some((0.0, -54.0)));
         assert!(pad.running());
-        assert_eq!(pad.step(last + 616.0, 0.0, -20.0), Some((0.0, -20.0)));
+        assert_eq!(pad.step(last + 616.0, 0.0, -20.0), Some((0.0, -30.0)));
+        assert_eq!(pad.step(last + 624.0, 0.0, -20.0), Some((0.0, -30.0)));
+        assert_eq!(pad.step(last + 632.0, 0.0, -20.0), Some((0.0, -26.0)));
+        assert_eq!(
+            pad.step(last + 640.0, 0.0, -20.0),
+            Some((0.0, -20.0)),
+            "caught up"
+        );
         // Long after a swipe every step moves at once again.
         pad.lift(last + 700.0);
         assert_eq!(pad.step(last + 2000.0, 0.0, -20.0), Some((0.0, -20.0)));
+    }
+
+    #[test]
+    fn a_large_first_step_is_spread_over_the_next_steps() {
+        let mut pad = TouchpadScroll::default();
+        // Windows' first message of a swipe brings 60 points, the next ones 20 each.
+        assert_eq!(pad.step(0.0, 0.0, -60.0), Some((0.0, -24.0)));
+        let mut moved = 24.0;
+        for k in 1..=4 {
+            let (_, y) = pad.step(k as f64 * 8.0, 0.0, -20.0).unwrap();
+            assert!(-y <= 30.0 + 1e-9, "at most half a step more: {y}");
+            moved -= y;
+        }
+        assert!(
+            (moved - 140.0).abs() < 1e-9,
+            "the page ends up under the fingers: {moved}"
+        );
+        // Small first steps move at once.
+        let mut pad = TouchpadScroll::default();
+        assert_eq!(pad.step(0.0, 0.0, -20.0), Some((0.0, -20.0)));
     }
 
     #[test]
@@ -616,7 +695,7 @@ mod tests {
         }
         let last = 11.0 * 8.0;
         pad.lift(last + TOUCHPAD_COAST_MS);
-        assert_eq!(pad.step(last + 250.0, 0.0, 30.0), Some((0.0, 30.0)));
+        assert_eq!(pad.step(last + 250.0, 0.0, 20.0), Some((0.0, 20.0)));
     }
 
     #[test]

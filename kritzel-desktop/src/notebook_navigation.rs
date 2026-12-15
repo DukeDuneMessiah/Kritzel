@@ -261,10 +261,16 @@ impl Navigation {
     ) -> Option<SectionAction> {
         let mut action = None;
         let mut rects: Vec<(usize, Rect)> = Vec::new();
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("sections")
-            .max_height(ui.available_height() - 24.0)
-            .show_rows(ui, height, self.rows.len(), |ui, visible| {
+            .max_height(ui.available_height() - 24.0);
+        crate::wheel_scroll::vertical_rows(
+            ui,
+            "sections",
+            area,
+            height,
+            self.rows.len(),
+            |ui, visible| {
                 for i in visible {
                     let row = &self.rows[i];
                     let (prefix, selected) = match &row.section {
@@ -363,7 +369,8 @@ impl Navigation {
                             });
                         });
                 }
-            });
+            },
+        );
         // Below the rows: a right click (long press) offers everything new.
         let rest = ui.available_rect_before_wrap();
         let free = ui.allocate_rect(rest, egui::Sense::click());
@@ -481,54 +488,61 @@ impl Navigation {
             self.selection = Some((selection.0.clone(), active_row));
         }
         let mut rects: Vec<(usize, Rect)> = Vec::new();
-        scroll.show_rows(ui, height, pages.len(), |ui, visible| {
-            for row in visible {
-                let index = pages[row];
-                let page = &ed.file.meta.pages[index];
-                let number = trs(format!("Seite {}", row + 1));
-                let title = page.title().unwrap_or(&number).to_owned();
-                let renaming =
-                    matches!(&self.rename, Some((Rename::Page(id), ..)) if *id == page.id);
-                let response = ui
-                    .push_id(&page.id, |ui| {
-                        let shown = if renaming { "" } else { title.as_str() };
-                        let depth = page.navigation_depth();
-                        nav_row(ui, th, shown, height, depth, "", None, active_row == row)
-                    })
-                    .inner;
-                rects.push((row, response.rect));
-                if renaming && let Some((_, text, focus)) = &mut self.rename {
-                    if let Some(name) = rename_field(ui, response.rect, text, focus, &number) {
-                        let old = page.title().unwrap_or_default();
-                        if name != old && !(name.is_empty() && old.is_empty()) {
-                            action = Some(PageAction::Rename(page.id.clone(), name));
-                        }
-                        self.rename = None;
-                    }
-                    continue;
-                }
-                if response.clicked() && ed.current_page_index() != index {
-                    action = Some(PageAction::Open(index));
-                }
-                if response.drag_started() {
-                    self.drag_page = Some(row);
-                }
-                if !menu_wanted(&response) {
-                    continue;
-                }
-                egui::Popup::context_menu(&response)
-                    .app_menu()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                        new_menu::scrolling(ui, 220.0, |ui| {
-                            if let Some(chosen) = page_menu(ui, th, icons, &pages, row, page) {
-                                action = Some(chosen);
-                                ui.close();
+        crate::wheel_scroll::vertical_rows(
+            ui,
+            "navigation_pages",
+            scroll,
+            height,
+            pages.len(),
+            |ui, visible| {
+                for row in visible {
+                    let index = pages[row];
+                    let page = &ed.file.meta.pages[index];
+                    let number = trs(format!("Seite {}", row + 1));
+                    let title = page.title().unwrap_or(&number).to_owned();
+                    let renaming =
+                        matches!(&self.rename, Some((Rename::Page(id), ..)) if *id == page.id);
+                    let response = ui
+                        .push_id(&page.id, |ui| {
+                            let shown = if renaming { "" } else { title.as_str() };
+                            let depth = page.navigation_depth();
+                            nav_row(ui, th, shown, height, depth, "", None, active_row == row)
+                        })
+                        .inner;
+                    rects.push((row, response.rect));
+                    if renaming && let Some((_, text, focus)) = &mut self.rename {
+                        if let Some(name) = rename_field(ui, response.rect, text, focus, &number) {
+                            let old = page.title().unwrap_or_default();
+                            if name != old && !(name.is_empty() && old.is_empty()) {
+                                action = Some(PageAction::Rename(page.id.clone(), name));
                             }
+                            self.rename = None;
+                        }
+                        continue;
+                    }
+                    if response.clicked() && ed.current_page_index() != index {
+                        action = Some(PageAction::Open(index));
+                    }
+                    if response.drag_started() {
+                        self.drag_page = Some(row);
+                    }
+                    if !menu_wanted(&response) {
+                        continue;
+                    }
+                    egui::Popup::context_menu(&response)
+                        .app_menu()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            new_menu::scrolling(ui, 220.0, |ui| {
+                                if let Some(chosen) = page_menu(ui, th, icons, &pages, row, page) {
+                                    action = Some(chosen);
+                                    ui.close();
+                                }
+                            });
                         });
-                    });
-            }
-        });
+                }
+            },
+        );
         if let Some(from) = self.drag_page.filter(|from| *from < pages.len()) {
             let (pointer, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.any_down()));
             let no_groups = vec![false; pages.len()];

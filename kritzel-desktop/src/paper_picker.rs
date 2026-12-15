@@ -88,11 +88,14 @@ pub fn show(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2], max_he
         }
     });
     ui.add_space(10.0);
-    egui::ScrollArea::vertical()
-        .id_salt("paper_picker_tiles")
-        .max_height(max_height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
+    crate::wheel_scroll::vertical(
+        ui,
+        "paper_picker",
+        egui::ScrollArea::vertical()
+            .id_salt("paper_picker_tiles")
+            .max_height(max_height)
+            .auto_shrink([false, true]),
+        |ui| {
             for group in paper::GROUPS {
                 section(ui, th, group);
                 ui.horizontal_wrapped(|ui| {
@@ -111,7 +114,8 @@ pub fn show(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2], max_he
                 });
                 ui.add_space(8.0);
             }
-        });
+        },
+    );
     spacing_row(ui, th, choice, size);
     *choice != before
 }

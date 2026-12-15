@@ -8,15 +8,58 @@ use kritzel_core::scroll_view::{Fling, TouchpadScroll, WheelGlide};
 /// notes, scrolled by egui's own wheel handling, lagged behind the fingers and stopped dead when they lifted).
 /// The area's own wheel handling is switched off; dragging and the scroll bar stay egui's. Constant work per frame;
 /// repaints only while something moves or a lift is still to be seen.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PaneScroll {
     touchpad: TouchpadScroll,
     fling: Option<Fling>,
     glide: Option<WheelGlide>,
-    /// The area's offset after the last frame.
+    /// The area's offset after the last frame, and its largest offset then (content height less the pane's).
     offset: f32,
+    max: f32,
     /// This frame's movement (content points, wheel direction) and the shares of momentum and glide in it.
     frame: Option<Frame>,
+    /// Where the area was shown last (for [`vertical`], which does not know it before showing it).
+    rect: Option<Rect>,
+}
+
+/// A vertical [`egui::ScrollArea`] with Kritzel's wheel and touchpad scrolling, for lists such as the library and
+/// the settings (user wish 2026-12-15: they still used egui's own wheel handling, which lags behind the fingers and
+/// stops dead). The scroll state lives in egui's memory under `salt`, so callers need no field of their own.
+pub(crate) fn vertical<R>(
+    ui: &mut Ui,
+    salt: &str,
+    area: egui::ScrollArea,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let id = ui.make_persistent_id(("kritzel_wheel_scroll", salt));
+    let mut pane: PaneScroll = ui.ctx().data_mut(|d| d.get_temp(id)).unwrap_or_default();
+    let rect = pane.rect.unwrap_or_else(|| ui.available_rect_before_wrap());
+    let out = pane.drive(ui, rect, area).show(ui, add_contents);
+    pane.shown(&out);
+    pane.rect = Some(out.inner_rect);
+    ui.ctx().data_mut(|d| d.insert_temp(id, pane));
+    out
+}
+
+/// Like [`vertical`] for [`egui::ScrollArea::show_rows`]: only the visible rows of `total` are built.
+pub(crate) fn vertical_rows<R>(
+    ui: &mut Ui,
+    salt: &str,
+    area: egui::ScrollArea,
+    row_height: f32,
+    total: usize,
+    add_contents: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let id = ui.make_persistent_id(("kritzel_wheel_scroll", salt));
+    let mut pane: PaneScroll = ui.ctx().data_mut(|d| d.get_temp(id)).unwrap_or_default();
+    let rect = pane.rect.unwrap_or_else(|| ui.available_rect_before_wrap());
+    let out = pane
+        .drive(ui, rect, area)
+        .show_rows(ui, row_height, total, add_contents);
+    pane.shown(&out);
+    pane.rect = Some(out.inner_rect);
+    ui.ctx().data_mut(|d| d.insert_temp(id, pane));
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -69,8 +112,15 @@ impl PaneScroll {
         if let Some(wait) = self.touchpad.waiting_ms(now_ms) {
             if wait > 0.0 {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait / 1000.0));
-            } else if let Some(fling) = self.touchpad.lift(now_ms) {
-                self.fling = Some(fling);
+            } else {
+                if let Some(fling) = self.touchpad.lift(now_ms) {
+                    self.fling = Some(fling);
+                }
+                // What is left of a large first step glides in.
+                let (_, rest) = self.touchpad.take_lag();
+                if rest != 0.0 {
+                    self.glide.get_or_insert_default().add(0.0, rest);
+                }
             }
         }
         let fling = self.fling.map_or(0.0, |f| f.step(dt).1);
@@ -89,13 +139,17 @@ impl PaneScroll {
         if want == 0.0 {
             area
         } else {
-            // Wheel up (positive) shows what lies above: the offset gets smaller.
-            area.vertical_scroll_offset(self.offset - want as f32)
+            // Wheel up (positive) shows what lies above: the offset gets smaller. Clamped here, because egui draws
+            // the frame at the offset it is given and clamps only afterwards (user report 2026-12-15: pushing past
+            // the top of a Markdown note made the text jump down and back on every step).
+            area.vertical_scroll_offset((self.offset - want as f32).clamp(0.0, self.max))
         }
     }
 
-    /// After `area.show`, with the offset the area ended up at: stops momentum and glide at the ends of the pane.
-    pub(crate) fn shown(&mut self, offset: f32) {
+    /// After `area.show`: notes where the area ended up and stops momentum and glide at the ends of the pane.
+    pub(crate) fn shown<R>(&mut self, out: &egui::scroll_area::ScrollAreaOutput<R>) {
+        let offset = out.state.clamped_offset().y;
+        self.max = (out.content_size.y - out.inner_rect.height()).max(0.0);
         let before = std::mem::replace(&mut self.offset, offset);
         let Some(frame) = self.frame.take() else {
             return;
@@ -210,9 +264,19 @@ mod tests {
         t_ms: u64,
         events: Vec<egui::Event>,
     ) -> f32 {
+        frame_drawn(ctx, pane, t_ms, events).0
+    }
+
+    /// Like [`frame`], also returns how far below the pane's top the content was drawn in this frame.
+    fn frame_drawn(
+        ctx: &egui::Context,
+        pane: &mut PaneScroll,
+        t_ms: u64,
+        events: Vec<egui::Event>,
+    ) -> (f32, f32) {
         let mut events = events;
         events.insert(0, egui::Event::PointerMoved(egui::pos2(200.0, 200.0)));
-        let mut offset = 0.0;
+        let (mut offset, mut drawn) = (0.0, 0.0);
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 400.0))),
@@ -224,14 +288,97 @@ mod tests {
                 let rect = ui.max_rect();
                 let area = egui::ScrollArea::vertical().auto_shrink(false);
                 let out = pane.drive(ui, rect, area).show(ui, |ui| {
+                    let top = ui.min_rect().top();
                     ui.allocate_space(vec2(300.0, 20000.0));
+                    top
                 });
+                drawn = out.inner + out.state.clamped_offset().y - out.inner_rect.top();
                 offset = out.state.clamped_offset().y;
-                pane.shown(offset);
+                pane.shown(&out);
             },
         );
         out.textures_delta.clear();
-        offset
+        (offset, drawn)
+    }
+
+    /// User wish 2026-12-15: the library and settings lists scroll like the notebook. [`vertical`] keeps the pane's
+    /// state in egui's memory, so a swipe moves the list at once and carries on after the lift.
+    #[test]
+    fn a_list_shown_with_vertical_moves_at_once_and_carries_on() {
+        let ctx = egui::Context::default();
+        let run = |t_ms: u64, events: Vec<egui::Event>| {
+            let mut events = events;
+            events.insert(0, egui::Event::PointerMoved(egui::pos2(200.0, 200.0)));
+            let mut offset = 0.0;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 400.0))),
+                    time: Some(t_ms as f64 / 1000.0),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let area = egui::ScrollArea::vertical().auto_shrink(false);
+                    let out = vertical(ui, "list", area, |ui| {
+                        ui.allocate_space(vec2(300.0, 20000.0));
+                    });
+                    offset = out.state.clamped_offset().y;
+                },
+            );
+            out.textures_delta.clear();
+            offset
+        };
+        run(1000, vec![]);
+        run(1004, vec![]);
+        let mut t = 1008;
+        for k in 1..=12 {
+            let offset = run(t, vec![step(-0.5)]);
+            assert!((offset - 20.0 * k as f32).abs() < 0.01, "at once: {offset}");
+            t += 8;
+        }
+        let mut offset = 0.0;
+        for _ in 0..200 {
+            offset = run(t, vec![]);
+            t += 8;
+        }
+        assert!(
+            offset > 240.0 + 300.0,
+            "carries on after the lift: {offset}"
+        );
+    }
+
+    /// User report 2026-12-15: pushing a Markdown note further up while it already showed its top made the text
+    /// flicker: egui drew each frame at the offset above the top and only clamped it afterwards.
+    #[test]
+    fn pushing_past_the_top_of_a_pane_never_draws_it_shifted() {
+        let ctx = egui::Context::default();
+        let mut pane = PaneScroll::default();
+        frame(&ctx, &mut pane, 1000, vec![]);
+        for k in 1..=12 {
+            let (offset, drawn) = frame_drawn(&ctx, &mut pane, 1000 + k * 8, vec![step(0.5)]);
+            assert_eq!(offset, 0.0);
+            assert!(
+                drawn.abs() < 0.01,
+                "content drawn {drawn} points off the top"
+            );
+        }
+        // The same at the bottom (user report 2026-12-15): first to the end, then further down.
+        let mut t = 2000;
+        frame(&ctx, &mut pane, t, vec![step(-1000.5)]);
+        let mut end = 0.0;
+        for _ in 0..120 {
+            t += 8;
+            end = frame(&ctx, &mut pane, t, vec![]);
+        }
+        assert!(end > 19000.0, "at the end: {end}");
+        for _ in 0..12 {
+            t += 8;
+            let (offset, drawn) = frame_drawn(&ctx, &mut pane, t, vec![step(-0.5)]);
+            assert!(
+                drawn.abs() < 0.01,
+                "content drawn {drawn} points past the end at {offset}"
+            );
+        }
     }
 
     /// User report 2026-12-15: a Markdown note scrolled by egui's own wheel handling lagged behind the fingers and

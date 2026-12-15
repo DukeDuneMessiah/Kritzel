@@ -972,7 +972,7 @@ impl Note {
                     ui.allocate_exact_size(vec2(rect.width(), rest), egui::Sense::click());
                 (click, below.clicked())
             });
-        self.scroll[2].shown(out.state.clamped_offset().y);
+        self.scroll[2].shown(&out);
         let (click, below) = out.inner;
         if let Some(menu) = self.writing.out.menu.take() {
             self.writing.menu = Some(menu);

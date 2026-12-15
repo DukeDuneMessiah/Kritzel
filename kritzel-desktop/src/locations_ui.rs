@@ -909,10 +909,13 @@ fn remote_browser_ui(
             *action = Some(Action::Link(local));
         }
     }
-    egui::ScrollArea::vertical()
-        .max_height((ctx.content_rect().height() * 0.4).max(120.0))
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
+    crate::wheel_scroll::vertical(
+        ui,
+        "locations_list",
+        egui::ScrollArea::vertical()
+            .max_height((ctx.content_rect().height() * 0.4).max(120.0))
+            .auto_shrink([false, true]),
+        |ui| {
             if browser.loading.is_some() {
                 ui.label(egui::RichText::new(crate::i18n::t("Lädt …")).color(th.muted));
             } else if !browser.error.is_empty() {
@@ -934,7 +937,8 @@ fn remote_browser_ui(
                     });
                 }
             }
-        });
+        },
+    );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let parent = browser

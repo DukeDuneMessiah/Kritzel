@@ -1855,14 +1855,17 @@ impl Library {
         if subjects_overview {
             let body = Rect::from_min_max(pos2(full.left(), y), full.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(&mut child, |ui| {
+            crate::wheel_scroll::vertical(
+                &mut child,
+                "library_subjects",
+                egui::ScrollArea::vertical().auto_shrink([false, false]),
+                |ui| {
                     if let Some(a) = self.subjects_body(ui, th, icons, compact) {
                         act = Some(a);
                     }
                     ui.add_space(112.0);
-                });
+                },
+            );
             let fab_label = crate::i18n::t("Fach verknüpfen");
             let label_w = p
                 .layout_no_wrap(fab_label.into(), font(15.0, W::Semi), th.onacc)
@@ -2073,14 +2076,17 @@ impl Library {
         // Content (scrollable)
         let body = Rect::from_min_max(pos2(full.left(), y), full.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut child, |ui| {
+        crate::wheel_scroll::vertical(
+            &mut child,
+            "library_body",
+            egui::ScrollArea::vertical().auto_shrink([false, false]),
+            |ui| {
                 if let Some(a) = self.body(ui, th, icons, compact) {
                     act = Some(a);
                 }
                 ui.add_space(112.0);
-            });
+            },
+        );
 
         // Floating buttons at the bottom right: "Schnelle Notiz" (quick note) (48 dp, radius 20) and "Neu"
         // (ExtendedFAB, radius 24) ExtendedFAB like the legacy Android app: 56 dp high, 16 dp margin (plus the gesture

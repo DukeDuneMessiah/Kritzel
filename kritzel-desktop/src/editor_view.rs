@@ -463,6 +463,20 @@ impl Editor {
         {
             return;
         }
+        // Not while a finger, two fingers or the touchpad still push against the edge: the spring pulled back
+        // every frame and fought them. It springs back once they let go.
+        let now_ms = ui.input(|i| i.time) * 1000.0;
+        if self.pan_from.is_some()
+            || self.touchpad.swiping(now_ms)
+            || ui.input(|i| i.multi_touch().is_some())
+        {
+            // Wake up when the touchpad swipe is over, so the spring starts without waiting for other input.
+            if let Some(left) = self.touchpad.swipe_left_ms(now_ms) {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(left / 1000.0));
+            }
+            return;
+        }
         let dt = ui.input(|i| i.stable_dt);
         let [x, y] = self.endless_edge().settle(
             self.zoom as f64,
@@ -593,6 +607,16 @@ impl Editor {
         if self.lock_zoom {
             zd = 1.0;
         }
+        if let Some(touch) = multi {
+            // Two fingers on the canvas: their path, for momentum once they lift (`wheel_glide_step`).
+            let now_ms = ui.input(|i| i.time) * 1000.0;
+            let pan = self.two_finger.get_or_insert_with(TwoFingerPan::default);
+            pan.seen = true;
+            pan.zoom *= zd;
+            pan.pos += touch.translation_delta;
+            pan.tracker
+                .push(now_ms, f64::from(pan.pos.x), f64::from(pan.pos.y));
+        }
         // Touchpad steps move at once, with momentum after the lift; a step after an early momentum moves only what
         // the momentum did not cover yet, and Windows' own momentum message after a swipe is held back while ours
         // runs (`TouchpadScroll::step`).
@@ -678,15 +702,38 @@ impl Editor {
     /// its momentum. Constant work; repaints only while something moves or a lift is still to be seen.
     pub(super) fn wheel_glide_step(&mut self, ctx: &egui::Context, rect: Rect) {
         let now_ms = ctx.input(|i| i.time) * 1000.0;
+        // A two-finger pan carries on once both fingers lifted (user wish 2026-12-15: it stopped dead), unless it
+        // zoomed noticeably or one finger stays down.
+        if let Some(mut pan) = self.two_finger.take() {
+            if std::mem::take(&mut pan.seen) {
+                self.two_finger = Some(pan);
+            } else if self.live.is_none()
+                && pan.zoom.ln().abs() < 0.05
+                && !ctx.input(|i| i.any_touches())
+            {
+                if let Some(fling) = pan.tracker.release(now_ms) {
+                    self.fling = Some(fling);
+                    ctx.request_repaint();
+                }
+            }
+        }
         if let Some(wait) = self.touchpad.waiting_ms(now_ms) {
             if self.live.is_some() {
                 self.touchpad.cancel();
             } else if wait > 0.0 {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait / 1000.0));
-            } else if let Some(fling) = self.touchpad.lift(now_ms) {
-                // Carried on by `fling_step` like a finger swipe.
-                self.fling = Some(fling);
-                ctx.request_repaint();
+            } else {
+                if let Some(fling) = self.touchpad.lift(now_ms) {
+                    // Carried on by `fling_step` like a finger swipe.
+                    self.fling = Some(fling);
+                    ctx.request_repaint();
+                }
+                // What is left of a large first step glides in.
+                let (x, y) = self.touchpad.take_lag();
+                if (x, y) != (0.0, 0.0) {
+                    self.wheel_glide.get_or_insert_default().add(x, y);
+                    ctx.request_repaint();
+                }
             }
         }
         let Some(mut glide) = self.wheel_glide else {
@@ -767,6 +814,27 @@ impl Editor {
 /// How long after the last movement (zoom, pan) the finished shapes are only transformed before
 /// everything is re-laid out in the new view (mainly makes text sharp again).
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
+
+/// A running two-finger pan: the summed movement of the fingers' centre, for momentum after the lift.
+pub(super) struct TwoFingerPan {
+    tracker: kritzel_core::scroll_view::FlingTracker,
+    pos: Vec2,
+    /// Product of the zoom changes during the gesture: a pinch that zoomed does not carry on.
+    zoom: f32,
+    /// Seen in this frame; a frame without it ends the gesture.
+    seen: bool,
+}
+
+impl Default for TwoFingerPan {
+    fn default() -> Self {
+        Self {
+            tracker: Default::default(),
+            pos: Vec2::ZERO,
+            zoom: 1.0,
+            seen: false,
+        }
+    }
+}
 
 /// Wheel movement applied this frame, for the scroll trace. Constant work: two additions per frame with wheel input.
 #[derive(Default)]

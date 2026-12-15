@@ -1670,7 +1670,7 @@ impl Note {
                 ctx.request_repaint();
             }
         });
-        self.scroll[0].shown(out.state.clamped_offset().y);
+        self.scroll[0].shown(&out);
         (
             out.state.clamped_offset().y,
             (out.content_size.y - out.inner_rect.height()).max(0.0),
@@ -1728,7 +1728,7 @@ impl Note {
             ui.add_space(rect.height() * 0.4);
             click
         });
-        self.scroll[1].shown(out.state.clamped_offset().y);
+        self.scroll[1].shown(&out);
         (
             out.inner,
             (

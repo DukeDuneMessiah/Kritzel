@@ -155,10 +155,13 @@ pub fn scrolling<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -> 
     ui.set_width(width.min(ui.ctx().content_rect().width() - 32.0));
     ui.set_max_height(height);
     ui.spacing_mut().item_spacing.y = 1.0;
-    egui::ScrollArea::vertical()
-        .max_height(height)
-        .show(ui, add)
-        .inner
+    crate::wheel_scroll::vertical(
+        ui,
+        "new_menu",
+        egui::ScrollArea::vertical().max_height(height),
+        add,
+    )
+    .inner
 }
 
 impl NewMenu<'_> {

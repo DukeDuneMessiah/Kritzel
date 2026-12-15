@@ -745,6 +745,113 @@ mod tests {
         );
     }
 
+    /// User wish 2026-12-15: a two-finger pan stopped dead when the fingers lifted; now it carries on like a swipe.
+    #[test]
+    fn a_two_finger_pan_carries_on_after_the_lift() {
+        let (mut ed, ctx) = single_page(3);
+        ed.stylus_only = true;
+        ed.zoom = 2.0;
+        ed.offset = vec2(-100.0, -300.0);
+        let finger = |id: u64, phase: egui::TouchPhase, p: egui::Pos2| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(id),
+            phase,
+            pos: p,
+            force: None,
+        };
+        let (a, b) = (egui::pos2(350.0, 400.0), egui::pos2(450.0, 400.0));
+        let mut t = 1000;
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(t),
+            vec![
+                finger(1, egui::TouchPhase::Start, a),
+                finger(2, egui::TouchPhase::Start, b),
+            ],
+            vec![touch(Phase::Down, a, t as f64)],
+        );
+        let start = ed.offset.y;
+        let mut up = 0.0;
+        for _ in 0..8 {
+            t += 16;
+            up += 12.0;
+            let d = vec2(0.0, -up);
+            frame_at(
+                &mut ed,
+                &ctx,
+                Some(t),
+                vec![
+                    finger(1, egui::TouchPhase::Move, a + d),
+                    finger(2, egui::TouchPhase::Move, b + d),
+                ],
+                vec![touch(Phase::Move, a + d, t as f64)],
+            );
+        }
+        let d = vec2(0.0, -up);
+        t += 16;
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(t),
+            vec![
+                finger(1, egui::TouchPhase::End, a + d),
+                finger(2, egui::TouchPhase::End, b + d),
+            ],
+            vec![touch(Phase::Up, a + d, t as f64)],
+        );
+        let panned = start - ed.offset.y;
+        assert!(panned > 50.0, "the fingers moved the page: {panned}");
+        for _ in 0..300 {
+            t += 8;
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        }
+        assert!(
+            start - ed.offset.y > panned + 50.0,
+            "carries on: {} after {panned}",
+            start - ed.offset.y
+        );
+        assert!(ed.fling.is_none(), "comes to rest");
+    }
+
+    /// The endless canvas springs back from its top and left edge; it pulled back every frame while the touchpad
+    /// still pushed, so the two fought. It now waits until the swipe is over.
+    #[test]
+    fn the_endless_edge_springs_back_only_after_the_touchpad_swipe() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.file.meta.pages[0].endless = Some(true);
+        ed.endless_canvas_mode = kritzel_core::endless::CanvasMode::OneNote;
+        let ctx = egui::Context::default();
+        frame(&mut ed, &ctx, vec![]);
+        let at = ed.canvas_rect.unwrap().center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        assert_eq!(ed.offset.y, 0.0, "at the top edge");
+        let mut t = 1008;
+        let mut last = 0.0;
+        for _ in 0..12 {
+            frame_at(&mut ed, &ctx, Some(t), vec![wheel_step(0.5)], vec![]);
+            // Each step pushes further past the edge (with resistance); the spring does not pull back meanwhile.
+            assert!(
+                ed.offset.y > last,
+                "pushes on: {} after {last}",
+                ed.offset.y
+            );
+            last = ed.offset.y;
+            t += 8;
+        }
+        for _ in 0..200 {
+            t += 8;
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        }
+        assert_eq!(ed.offset.y, 0.0, "springs back once the swipe is over");
+    }
+
     #[test]
     fn a_touchpad_swipe_on_an_endless_canvas_carries_on() {
         let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));

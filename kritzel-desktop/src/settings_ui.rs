@@ -441,11 +441,14 @@ fn render_page(
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(width);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("settings_content", state.section, searching))
-                        .max_height(available.y)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                    crate::wheel_scroll::vertical(
+                        ui,
+                        "settings_content",
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings_content", state.section, searching))
+                            .max_height(available.y)
+                            .auto_shrink([false, false]),
+                        |ui| {
                             ui.set_width((width - 14.).max(140.));
                             if searching {
                                 search.results(ui, settings, state, info, th, icons);
@@ -460,7 +463,8 @@ fn render_page(
                             ui.add_space(2.);
                             render_section(ui, settings, state, info, th, icons, &mut result);
                             ui.add_space(24.);
-                        });
+                        },
+                    );
                 },
             );
         });

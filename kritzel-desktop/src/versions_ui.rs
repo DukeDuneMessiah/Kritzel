@@ -670,9 +670,11 @@ fn text_view(
     let body = Rect::from_min_max(pos2(full.left(), bar.bottom() + 1.0), full.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(vec2(0.0, 8.0))));
     let mono = egui::FontId::monospace(13.5);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(&mut child, |ui| {
+    crate::wheel_scroll::vertical(
+        &mut child,
+        "versions_list",
+        egui::ScrollArea::vertical().auto_shrink([false, false]),
+        |ui| {
             let width = ui.available_width().min(980.0);
             let left = ui.max_rect().center().x - width / 2.0;
             for (kind, text) in lines {
@@ -707,7 +709,8 @@ fn text_view(
                 ui.painter()
                     .galley(pos2(r.left() + 32.0, r.top() + 1.0), galley, fg);
             }
-        });
+        },
+    );
     let keys = ui.input(|i| {
         (
             i.key_pressed(egui::Key::Escape),
