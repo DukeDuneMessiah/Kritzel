@@ -3197,7 +3197,7 @@ impl Library {
                     w.inactive.bg_fill = th.muted.gamma_multiply(0.45);
                     w.hovered.bg_fill = th.muted.gamma_multiply(0.8);
                     w.active.bg_fill = th.muted;
-                    area.show(ui, |ui| {
+                    let row = |ui: &mut Ui| {
                         ui.horizontal(|ui| {
                             ui.add_space(PAD);
                             for e in &recent {
@@ -3221,7 +3221,14 @@ impl Library {
                                 ui.add_space(18.0 - ui.spacing().item_spacing.x);
                             }
                         });
-                    })
+                    };
+                    // Desktop: wheel and touchpad like everywhere else (`wheel_scroll`); the tablet keeps its own
+                    // swipe handling above.
+                    if cfg!(target_os = "android") {
+                        area.show(ui, row)
+                    } else {
+                        crate::wheel_scroll::horizontal(ui, "recent", area, row)
+                    }
                 })
                 .inner;
             if cfg!(target_os = "android") {

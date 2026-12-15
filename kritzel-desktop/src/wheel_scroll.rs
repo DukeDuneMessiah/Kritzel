@@ -20,6 +20,27 @@ pub(crate) struct PaneScroll {
     frame: Option<Frame>,
     /// Where the area was shown last (for [`vertical`], which does not know it before showing it).
     rect: Option<Rect>,
+    /// Scrolls sideways ([`horizontal`]) instead of up and down.
+    horizontal: bool,
+}
+
+/// Like [`vertical`] for a row that scrolls sideways (user report 2026-12-15: the "Zuletzt geöffnet" row on the
+/// start page lagged behind a sideways touchpad swipe, stood still and then hopped on with Windows' own momentum).
+pub(crate) fn horizontal<R>(
+    ui: &mut Ui,
+    salt: &str,
+    area: egui::ScrollArea,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let id = ui.make_persistent_id(("kritzel_wheel_scroll", salt));
+    let mut pane: PaneScroll = ui.ctx().data_mut(|d| d.get_temp(id)).unwrap_or_default();
+    pane.horizontal = true;
+    let rect = pane.rect.unwrap_or_else(|| ui.available_rect_before_wrap());
+    let out = pane.drive(ui, rect, area).show(ui, add_contents);
+    pane.shown(&out);
+    pane.rect = Some(out.inner_rect);
+    ui.ctx().data_mut(|d| d.insert_temp(id, pane));
+    out
 }
 
 /// A vertical [`egui::ScrollArea`] with Kritzel's wheel and touchpad scrolling, for lists such as the library and
@@ -92,22 +113,28 @@ impl PaneScroll {
         } else {
             (Vec2::ZERO, Vec2::ZERO)
         };
+        // The pane's axis: one number per frame from here on.
+        let (direct, notches) = if self.horizontal {
+            (direct.x, notches.x)
+        } else {
+            (direct.y, notches.y)
+        };
         // A held-back step (Windows' own momentum after a swipe) moves nothing and lets ours run on.
-        let step = if direct.y != 0.0 {
+        let step = if direct != 0.0 {
             self.touchpad
-                .step(now_ms, 0.0, f64::from(direct.y))
+                .step(now_ms, 0.0, f64::from(direct))
                 .map_or(0.0, |(_, y)| y)
         } else {
             0.0
         };
         let mut want = step;
-        if step != 0.0 || notches.y != 0.0 {
+        if step != 0.0 || notches != 0.0 {
             self.fling = None;
         }
-        if notches.y != 0.0 {
+        if notches != 0.0 {
             self.glide
                 .get_or_insert_default()
-                .add(0.0, f64::from(notches.y));
+                .add(0.0, f64::from(notches));
         }
         if let Some(wait) = self.touchpad.waiting_ms(now_ms) {
             if wait > 0.0 {
@@ -142,14 +169,29 @@ impl PaneScroll {
             // Wheel up (positive) shows what lies above: the offset gets smaller. Clamped here, because egui draws
             // the frame at the offset it is given and clamps only afterwards (user report 2026-12-15: pushing past
             // the top of a Markdown note made the text jump down and back on every step).
-            area.vertical_scroll_offset((self.offset - want as f32).clamp(0.0, self.max))
+            let offset = (self.offset - want as f32).clamp(0.0, self.max);
+            if self.horizontal {
+                area.horizontal_scroll_offset(offset)
+            } else {
+                area.vertical_scroll_offset(offset)
+            }
         }
     }
 
     /// After `area.show`: notes where the area ended up and stops momentum and glide at the ends of the pane.
     pub(crate) fn shown<R>(&mut self, out: &egui::scroll_area::ScrollAreaOutput<R>) {
-        let offset = out.state.clamped_offset().y;
-        self.max = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        let (offset, max) = if self.horizontal {
+            (
+                out.state.clamped_offset().x,
+                out.content_size.x - out.inner_rect.width(),
+            )
+        } else {
+            (
+                out.state.clamped_offset().y,
+                out.content_size.y - out.inner_rect.height(),
+            )
+        };
+        self.max = max.max(0.0);
         let before = std::mem::replace(&mut self.offset, offset);
         let Some(frame) = self.frame.take() else {
             return;
@@ -345,6 +387,59 @@ mod tests {
             offset > 240.0 + 300.0,
             "carries on after the lift: {offset}"
         );
+    }
+
+    /// User report 2026-12-15: the "Zuletzt geöffnet" row lagged behind a sideways swipe, stood still and then
+    /// hopped on with Windows' own momentum message. [`horizontal`] moves it at once, carries on, and drops the lump.
+    #[test]
+    fn a_row_shown_with_horizontal_follows_a_sideways_swipe_without_a_second_hop() {
+        let ctx = egui::Context::default();
+        let run = |t_ms: u64, events: Vec<egui::Event>| {
+            let mut events = events;
+            events.insert(0, egui::Event::PointerMoved(egui::pos2(200.0, 50.0)));
+            let mut offset = 0.0;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 400.0))),
+                    time: Some(t_ms as f64 / 1000.0),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let area = egui::ScrollArea::horizontal().auto_shrink(false);
+                    let out = horizontal(ui, "row", area, |ui| {
+                        ui.allocate_space(vec2(20000.0, 100.0));
+                    });
+                    offset = out.state.clamped_offset().x;
+                },
+            );
+            out.textures_delta.clear();
+            offset
+        };
+        let sideways = |lines: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(lines, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(1000, vec![]);
+        run(1004, vec![]);
+        let mut t = 1008;
+        for k in 1..=12 {
+            let offset = run(t, vec![sideways(-0.5)]);
+            assert!((offset - 20.0 * k as f32).abs() < 0.01, "at once: {offset}");
+            t += 8;
+        }
+        let last = t - 8;
+        while t < last + 250 {
+            run(t, vec![]);
+            t += 8;
+        }
+        let before = run(t, vec![]);
+        // Windows' lump 250 ms after the swipe: about 2300 points in one message.
+        let after = run(t + 8, vec![sideways(-57.5)]);
+        assert!(after - before < 100.0, "no second hop: {}", after - before);
     }
 
     /// User report 2026-12-15: pushing a Markdown note further up while it already showed its top made the text
