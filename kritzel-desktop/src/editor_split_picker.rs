@@ -1167,12 +1167,36 @@ mod tests {
         let _ = crate::render::GPU.set(qa_render::gpu().clone());
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele");
         let docs: Vec<Entry> = [
-            ("a", "PDF-Handschrift", "pdf-handschrift/Beispiel PDF-Handschrift.kritzel"),
-            ("b", "Formerkennung", "formerkennung/Beispiel Formerkennung.kritzel"),
-            ("c", "Papiervorlagen", "papiervorlagen/Beispiel Papiervorlagen.kritzel"),
-            ("d", "Kugelschreiber", "echter-kugelschreiber/Beispiel Echter Kugelschreiber.kritzel"),
-            ("e", "Mathe-Formeln", "mathe-formeln/Beispiel Mathe-Formen und Formeln.kritzel"),
-            ("f", "Goodnotes", "goodnotes/Beispiel Goodnotes-Import.kritzel"),
+            (
+                "a",
+                "PDF-Handschrift",
+                "pdf-handschrift/Beispiel PDF-Handschrift.kritzel",
+            ),
+            (
+                "b",
+                "Formerkennung",
+                "formerkennung/Beispiel Formerkennung.kritzel",
+            ),
+            (
+                "c",
+                "Papiervorlagen",
+                "papiervorlagen/Beispiel Papiervorlagen.kritzel",
+            ),
+            (
+                "d",
+                "Kugelschreiber",
+                "echter-kugelschreiber/Beispiel Echter Kugelschreiber.kritzel",
+            ),
+            (
+                "e",
+                "Mathe-Formeln",
+                "mathe-formeln/Beispiel Mathe-Formen und Formeln.kritzel",
+            ),
+            (
+                "f",
+                "Goodnotes",
+                "goodnotes/Beispiel Goodnotes-Import.kritzel",
+            ),
         ]
         .into_iter()
         .map(|(id, title, file)| {
