@@ -915,8 +915,12 @@ impl Editor {
         }
         // Single page: a drag far enough past the end flips the page, and then nothing carries on.
         let flipped = self.pan_from.is_some() && !self.scroll_mode() && self.finish_flip();
-        // Finger swipe: momentum in every view (on a single page only up to its edges, `coast_within_page`).
-        if self.pan_from.is_some() && s.src == Source::Touch && !flipped {
+        // Finger swipe: momentum in every view (on a single page only up to its limits, `coast_within_page`), but
+        // only if the swipe moved the view: dragging a selected shape leaves the page where it is.
+        let panned = self
+            .touch_down_view
+            .is_none_or(|(page, offset, _)| page != self.page || offset != self.offset);
+        if self.pan_from.is_some() && s.src == Source::Touch && !flipped && panned {
             self.fling = self
                 .fling_tracker
                 .release(super::scroll::sample_time_ms(ui, s));

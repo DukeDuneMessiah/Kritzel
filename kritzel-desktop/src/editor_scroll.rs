@@ -294,6 +294,10 @@ impl Editor {
     pub(super) fn fling_step(&mut self, ctx: &egui::Context, rect: Rect) {
         let Some(mut fling) = self.fling else { return };
         let dt = ctx.input(|i| i.stable_dt) as f64;
+        let single_page = !self.scroll_mode() && self.page_ref().endless != Some(true);
+        if single_page {
+            self.ease_into_page_bounds(rect, &mut fling);
+        }
         let want = fling.step(dt);
         let step = vec2(
             if self.lock_sideways {
@@ -329,19 +333,49 @@ impl Editor {
         }
     }
 
-    /// Single page: momentum moves the page only as far as its edges and never flips it (user decision 2026-12-15:
-    /// momentum stops at the end of the page, a new drag past the end turns it). A page that fits the window on an
-    /// axis does not move on that axis. Returns the movement.
+    /// Single page: where momentum may take the page, per axis as offsets `(lo, hi)`. A page larger than the window
+    /// coasts up to its edges, so the momentum stops at the end of the page and never turns it (user decision
+    /// 2026-12-15: a new drag past the end turns it). A smaller page (zoomed out) may coast as far as it can be
+    /// dragged, as long as part of it stays in view (`keep_page_in_view`; user report 2026-12-15: zoomed out, sideways
+    /// momentum stopped dead).
+    fn coast_bounds(&self, rect: Rect) -> [(f32, f32); 2] {
+        let size = vec2(self.page_ref().w as f32, self.page_ref().h as f32) * self.zoom;
+        let axis = |view: f32, content: f32| {
+            if content > view {
+                (view - content, 0.0)
+            } else {
+                let keep = content.min(view * 0.3);
+                (keep - content, view - keep)
+            }
+        };
+        [axis(rect.width(), size.x), axis(rect.height(), size.y)]
+    }
+
+    /// Single page: brakes the momentum early enough that it rolls into the limit of [`Self::coast_bounds`] instead
+    /// of hitting it at full speed (user report 2026-12-15: it stopped suddenly at the end of the page). A momentum
+    /// with speed `v` still covers `v · FLING_DECAY_S`; the speed is capped so that this ends just past the limit.
+    fn ease_into_page_bounds(&self, rect: Rect, fling: &mut kritzel_core::scroll_view::Fling) {
+        use kritzel_core::scroll_view::{FLING_DECAY_S, FLING_STOP};
+        let bounds = self.coast_bounds(rect);
+        let ease = |v: &mut f64, at: f32, (lo, hi): (f32, f32)| {
+            let room = f64::from(if *v > 0.0 { hi - at } else { at - lo }).max(0.0);
+            // A little past the limit, so the page arrives at it with a speed too small to notice the stop.
+            let most = (room + FLING_STOP * FLING_DECAY_S) / FLING_DECAY_S;
+            if v.abs() > most {
+                *v = most.copysign(*v);
+            }
+        };
+        ease(&mut fling.vx, self.offset.x, bounds[0]);
+        ease(&mut fling.vy, self.offset.y, bounds[1]);
+    }
+
+    /// Single page: moves the page by the momentum's `step`, at most to the limits of [`Self::coast_bounds`] and
+    /// never past them. Returns the movement.
     fn coast_within_page(&mut self, rect: Rect, step: Vec2) -> Vec2 {
-        let page = self.page_ref();
-        let size = vec2(page.w as f32, page.h as f32) * self.zoom;
+        let bounds = self.coast_bounds(rect);
         let before = self.offset;
-        let axis = |at: f32, by: f32, view: f32, content: f32| {
-            // Offsets between `view - content` (end of the page in view) and 0 (start of the page in view).
-            let (lo, hi) = (view - content, 0.0);
-            if lo >= hi {
-                at
-            } else if by > 0.0 {
+        let axis = |at: f32, by: f32, (lo, hi): (f32, f32)| {
+            if by > 0.0 {
                 if at >= hi { at } else { (at + by).min(hi) }
             } else if at <= lo {
                 at
@@ -350,8 +384,8 @@ impl Editor {
             }
         };
         self.offset = vec2(
-            axis(before.x, step.x, rect.width(), size.x),
-            axis(before.y, step.y, rect.height(), size.y),
+            axis(before.x, step.x, bounds[0]),
+            axis(before.y, step.y, bounds[1]),
         );
         self.offset - before
     }
@@ -628,6 +662,65 @@ mod tests {
             rect.height() - 800.0 * 2.0 - 8.0,
             "shows its end"
         );
+    }
+
+    /// User report 2026-12-15: zoomed out on a single page, sideways momentum stopped dead (the page fits the window,
+    /// so it had no room between its edges), and at a limit it stopped suddenly. It now coasts as far as the page may
+    /// be dragged and rolls into that limit.
+    #[test]
+    fn zoomed_out_a_single_page_coasts_sideways_and_rolls_into_the_limit() {
+        let (mut ed, ctx) = single_page(3);
+        let rect = ed.canvas_rect.unwrap();
+        ed.zoom = 0.3;
+        ed.offset = vec2(rect.width() * 0.5, 100.0);
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(rect.center())],
+            vec![],
+        );
+        let sideways = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(-0.5, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut t = 1008;
+        for _ in 0..12 {
+            frame_at(&mut ed, &ctx, Some(t), vec![sideways.clone()], vec![]);
+            t += 8;
+        }
+        let lifted = ed.offset.x;
+        let mut steps = Vec::new();
+        for _ in 0..300 {
+            let before = ed.offset.x;
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+            steps.push(before - ed.offset.x);
+            t += 8;
+        }
+        assert!(
+            lifted - ed.offset.x > 100.0,
+            "carries on: {}",
+            lifted - ed.offset.x
+        );
+        let limit = 0.0; // the whole page (180 points) stays in view: its left edge at the window's left edge
+        assert!(
+            (ed.offset.x - limit).abs() < 0.5,
+            "ends at the limit: {}",
+            ed.offset.x
+        );
+        let moving: Vec<f32> = steps.into_iter().filter(|s| *s > 0.0).collect();
+        let last = moving[moving.len().saturating_sub(5)..]
+            .iter()
+            .cloned()
+            .fold(0.0, f32::max);
+        assert!(
+            last < 1.0,
+            "rolls in slowly, no sudden stop: {last} points in the last frames"
+        );
+        assert!(ed.fling.is_none());
     }
 
     /// User report 2026-12-15: on a single page the view could be dragged miles away from the page sideways.

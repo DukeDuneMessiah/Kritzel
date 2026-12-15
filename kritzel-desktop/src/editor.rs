@@ -5819,6 +5819,10 @@ impl Editor {
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
+        // A press catches a running momentum before it moves on in this frame (like a finger on a phone's list).
+        if pen.samples.iter().any(|s| s.phase == Phase::Down) {
+            self.fling = None;
+        }
         self.wheel_glide_step(ui.ctx(), rect);
         self.enforce_locked_view(rect);
         if self.scroll_mode() {
