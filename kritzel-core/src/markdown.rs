@@ -5,6 +5,9 @@
 
 use std::ops::Range;
 
+mod emphasis;
+use emphasis::Style;
+
 /// What a button or shortcut does with the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -185,9 +188,9 @@ pub fn apply(text: &str, sel: Range<usize>, format: Format) -> Edit {
     let (from, to) = (sel.start.min(sel.end), sel.start.max(sel.end));
     let range = byte_at(text, from)..byte_at(text, to);
     match format {
-        Format::Bold => inline(text, range, "**"),
-        Format::Italic => inline(text, range, "*"),
-        Format::Strike => inline(text, range, "~~"),
+        Format::Bold => styled(text, range, Style::Bold, "**"),
+        Format::Italic => styled(text, range, Style::Italic, "*"),
+        Format::Strike => styled(text, range, Style::Strike, "~~"),
         Format::Code => inline(text, range, "`"),
         Format::Heading(level) => prefix(text, range, Prefix::Heading(level.clamp(1, 6))),
         Format::Bullets => prefix(text, range, Prefix::Bullets),
@@ -218,6 +221,11 @@ pub fn apply(text: &str, sel: Range<usize>, format: Format) -> Edit {
             )
         }
     }
+}
+
+/// Bold, italic or strikethrough on the selection or the word at the cursor, else a pair of empty markers to type in.
+fn styled(text: &str, range: Range<usize>, style: Style, mark: &str) -> Edit {
+    emphasis::toggle(text, range.clone(), style).unwrap_or_else(|| inline(text, range, mark))
 }
 
 /// Replaces `range` by a block that stands on its own lines with a blank line around it. `inside`: selection in it.
@@ -1168,24 +1176,34 @@ pub fn split(text: &str, cursor: usize) -> Split {
         };
     }
     if matches!(found, Some((Marker::Quote, _))) && at >= content {
-        // `> ` and nested `> > ` in front of the text, and the line between two paragraphs of the quote.
+        // `> ` and nested `> > ` in front of the text.
         let prefix_len = row.len() - row.trim_start_matches(['>', ' ', '\t']).len();
         let prefix = &row[..prefix_len];
         let between = prefix.trim_end();
         if row[prefix_len..].trim().is_empty() {
-            // An empty paragraph of the quote ends it: the line goes, the new paragraph comes after the quote.
+            // An empty line of the quote ends it: the line goes, the new paragraph comes after the quote.
             let above = text[..line.start].trim_end_matches('\n');
-            let above = above
-                .strip_suffix(between)
-                .unwrap_or(above)
-                .trim_end_matches('\n');
+            // A line between two paragraphs of the quote goes along.
+            let last = above.rsplit('\n').next().unwrap_or(above);
+            let above = if last.trim_end() == between {
+                above[..above.len() - last.len()].trim_end_matches('\n')
+            } else {
+                above
+            };
             let out = format!("{above}{}", &text[line.end..]);
             return edit(out, above.len(), true);
+        }
+        // The quote goes on in the next line, as in the source; an empty line keeps its place with a BLANK.
+        let start = line.start + prefix_len;
+        if text[start..at].trim().is_empty() {
+            let new = format!("{prefix}{BLANK}\n");
+            let out = replaced(text, line.start..line.start, &new);
+            return edit(out, start + new.len(), false);
         }
         let before = text[..at].trim_end_matches([' ', '\t']);
         let after = text[at..line.end].trim_start_matches([' ', '\t']);
         let after = if after.is_empty() { BLANK } else { after };
-        let new = format!("\n{between}\n{prefix}");
+        let new = format!("\n{prefix}");
         let out = format!("{before}{new}{after}{}", &text[line.end..]);
         return edit(out, before.len() + new.len(), false);
     }
@@ -1250,6 +1268,14 @@ pub fn join(text: &str, cursor: usize) -> Option<Edit> {
     let line = touched(text, &(at..at));
     let row = &text[line.clone()];
     let (indent, found) = marker(row);
+    if let Some((Marker::Quote, _)) = found {
+        let prefix = row.len() - row.trim_start_matches(['>', ' ', '\t']).len();
+        if at == line.start + prefix {
+            if let Some(edit) = join_quote_line(text, line.clone()) {
+                return Some(edit);
+            }
+        }
+    }
     if let Some((kind, end)) = found {
         if at != line.start + end {
             return None;
@@ -1292,6 +1318,50 @@ pub fn join(text: &str, cursor: usize) -> Option<Edit> {
     }
     Some(Edit {
         text: replaced(text, start..line.start + indent, ""),
+        selection: cursor..cursor,
+    })
+}
+
+/// Backspace at the start of a further line of a quote (see `split`): it joins the line above, or an empty line
+/// above goes away. `None`: the line above is not a line of the same quote.
+fn join_quote_line(text: &str, line: Range<usize>) -> Option<Edit> {
+    let depth = |row: &str| {
+        let prefix = row.len() - row.trim_start_matches(['>', ' ', '\t']).len();
+        (row[..prefix].matches('>').count(), prefix)
+    };
+    let row = &text[line.clone()];
+    let (level, prefix) = depth(row);
+    let above = touched(
+        text,
+        &(line.start.checked_sub(1)?..line.start.checked_sub(1)?),
+    );
+    let prev = &text[above.clone()];
+    let (above_level, above_prefix) = depth(prev);
+    // `>` alone stands between two paragraphs of the quote.
+    if above_level != level || prev[above_prefix..].is_empty() {
+        return None;
+    }
+    if prev[above_prefix..].trim().is_empty() {
+        // An empty line above (a BLANK) goes.
+        let out = replaced(text, above.start..line.start, "");
+        let cursor = chars(&out[..above.start + prefix]);
+        return Some(Edit {
+            text: out,
+            selection: cursor..cursor,
+        });
+    }
+    // The text joins the line above; an empty line (a BLANK) leaves nothing behind.
+    let rest = &row[prefix..];
+    let rest_end = if rest.trim().is_empty() {
+        line.end
+    } else {
+        line.start + prefix
+    };
+    let end = above.end;
+    let out = replaced(text, end..rest_end, "");
+    let cursor = chars(&out[..end]);
+    Some(Edit {
+        text: out,
         selection: cursor..cursor,
     })
 }
@@ -1743,11 +1813,16 @@ mod tests {
         enters("eins\nzw|ei", "eins\nzw\n\n|ei");
         enters("eins|\nzwei", "eins\n\n|zwei");
         enters("Text\n\n|Mehr", "Text\n\n¶Mehr");
-        enters("> Zitat|", "> Zitat\n>\n> |\u{a0}");
-        enters("> Zi|tat", "> Zi\n>\n> |tat");
+        // A quote goes on line by line.
+        enters("> Zitat|", "> Zitat\n> |\u{a0}");
+        enters("> Zi|tat", "> Zi\n> |tat");
+        enters("> |Zitat", "> \u{a0}\n> |Zitat");
+        enters("> eins\n> |\u{a0}", "> eins¶");
+        enters("> > tief|", "> > tief\n> > |\u{a0}");
+        enters("> eins\n> |\u{a0}\n\nText", "> eins¶\n\nText");
+        // An empty line of a quote ends it, also between two of its paragraphs.
         enters("> eins\n>\n> |\u{a0}", "> eins¶");
-        enters("> > tief|", "> > tief\n> >\n> > |\u{a0}");
-        enters("> eins\n>\n> |\u{a0}\n\nText", "> eins¶\n\nText");
+        enters("> eins->\n> |\u{a0}", "> eins->¶");
         enters("- eins|", "- eins\n- |");
         enters("- eins\n- |\n\nText", "- eins\n¶\n\nText");
         enters("```\na|\n```", "```\na\n|\n```");
@@ -1787,6 +1862,10 @@ mod tests {
         joins("Text\n- |eins", Some("Text\n\n|eins"));
         joins("- a\n  - |b", Some("- a\n- |b"));
         joins("> |Zitat", Some("|Zitat"));
+        joins("> eins\n> |zwei", Some("> eins|zwei"));
+        joins("> eins\n> |\u{a0}", Some("> eins|"));
+        joins("> \u{a0}\n> |zwei", Some("> |zwei"));
+        joins("> > a\n> > |b", Some("> > a|b"));
         joins("eins\n\n|zwei", Some("eins|zwei"));
         joins("eins\n\n---\n\n|zwei", Some("eins\n\n|zwei"));
         joins("eins\n\n\u{a0}\n\n|zwei", Some("eins\n\n|zwei"));
@@ -1942,6 +2021,73 @@ mod tests {
         check("***⟨fett⟩***", Format::Italic, "**⟨fett⟩**");
         check("***⟨fett⟩***", Format::Bold, "*⟨fett⟩*");
         check("*⟨kursiv⟩*", Format::Bold, "***⟨kursiv⟩***");
+    }
+
+    #[test]
+    fn a_format_comes_off_where_the_selection_has_it_and_back_on_again() {
+        // Within a bold part: only the selection loses it.
+        check(
+            "**eins ⟨zwei⟩ drei**",
+            Format::Bold,
+            "**eins** ⟨zwei⟩ **drei**",
+        );
+        check(
+            "**eins** ⟨zwei⟩ **drei**",
+            Format::Bold,
+            "**eins ⟨zwei⟩ drei**",
+        );
+        // Partly bold: first it comes off, the next time the whole selection gets it.
+        check("aa **bb ⟨cc** dd⟩ ee", Format::Bold, "aa **bb** ⟨cc dd⟩ ee");
+        check("aa **bb** ⟨cc dd⟩ ee", Format::Bold, "aa **bb ⟨cc dd⟩** ee");
+        check("⟨aa **bb⟩ cc**", Format::Bold, "⟨aa bb⟩ **cc**");
+        check("⟨aa bb⟩ **cc**", Format::Bold, "**⟨aa bb⟩ cc**");
+        check("x **a⟨b**c⟩ y", Format::Bold, "x **a**⟨bc⟩ y");
+        check("*eins ⟨zwei* drei⟩", Format::Italic, "*eins* ⟨zwei drei⟩");
+        check("~~a ⟨b~~ c⟩", Format::Strike, "~~a~~ ⟨b c⟩");
+        check("~~a~~ ⟨b c⟩", Format::Strike, "~~a ⟨b c⟩~~");
+        // The word at the cursor.
+        check("**eins zw|ei**", Format::Bold, "**eins** zw|ei");
+        check("**eins** zw|ei", Format::Bold, "**eins zw|ei**");
+    }
+
+    #[test]
+    fn new_markers_never_cross_other_formats() {
+        check("**ab ⟨cd** ef⟩", Format::Italic, "**ab *⟨cd*** *ef⟩*");
+        check("**ab *⟨cd*** *ef⟩*", Format::Italic, "**ab ⟨cd** ef⟩");
+        check("**ab *c⟨d* e⟩f**", Format::Bold, "**ab** ***c**⟨d* e⟩**f**");
+        check("a ⟨b `co⟩de` c", Format::Bold, "a **⟨b `code`⟩** c");
+        check(
+            "[li⟨nk](https://x) text⟩",
+            Format::Bold,
+            "[li**⟨nk**](https://x) **text⟩**",
+        );
+        check(
+            "> **Zi⟨tat**\n> wei⟩ter",
+            Format::Bold,
+            "> **Zi**⟨tat\n> wei⟩ter",
+        );
+        // What the reading view makes of it.
+        let (text, sel) = parse("**ab *c⟨d* e⟩f**");
+        let out = apply(&text, sel, Format::Bold).text;
+        let blocks = crate::markdown_doc::parse(&out);
+        let crate::markdown_doc::Body::Text(spans) = &blocks[0].body else {
+            panic!("a paragraph");
+        };
+        let looks: Vec<_> = spans
+            .iter()
+            .map(|s| (s.text.as_str(), s.bold, s.italic))
+            .collect();
+        assert_eq!(
+            looks,
+            [
+                ("ab", true, false),
+                (" ", false, false),
+                ("c", true, true),
+                ("d", false, true),
+                (" e", false, false),
+                ("f", true, false),
+            ]
+        );
     }
 
     #[test]

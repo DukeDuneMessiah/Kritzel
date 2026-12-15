@@ -75,6 +75,9 @@ pub struct Block {
     pub content: Option<Range<usize>>,
     /// The text of every cell of a table in the source, row by row (header first), like `content`.
     pub cells: Vec<Vec<Range<usize>>>,
+    /// A further line of the quote paragraph above (`> eins` / `> zwei`): it stands right below it, without the space
+    /// between paragraphs. Every line of a quote is a block of its own, so it can be written in as one.
+    pub line: bool,
 }
 
 pub fn plain(spans: &[Span]) -> String {
@@ -213,6 +216,8 @@ struct Builder {
     content: Option<Range<usize>>,
     /// Number of blocks when each open quote started (an empty quote still gets a block).
     quote_starts: Vec<usize>,
+    /// The next block is a further line of a quote paragraph, whose text starts here at the earliest (bytes).
+    line: Option<usize>,
 }
 
 impl Builder {
@@ -227,6 +232,7 @@ impl Builder {
         content: Option<Range<usize>>,
         cells: Vec<Vec<Range<usize>>>,
     ) {
+        let line = self.line.take().is_some();
         self.out.push(Block {
             lists: self.lists.len(),
             quotes: self.quotes,
@@ -236,6 +242,7 @@ impl Builder {
             anchor: None,
             content,
             cells,
+            line,
         });
     }
 
@@ -280,6 +287,7 @@ impl Builder {
                     anchor: None,
                     content: None,
                     cells: Vec::new(),
+                    line: false,
                 });
             }
             blocks[0].marker = Some(Marker::Number(number));
@@ -295,6 +303,10 @@ impl Builder {
             return;
         }
         self.content = self.inline.take().or(self.content.take());
+        // A format reaching over lines of a quote must not pull in the line before.
+        if let (Some(floor), Some(content)) = (self.line, &mut self.content) {
+            content.start = content.start.max(floor).min(content.end);
+        }
         let spans = std::mem::take(&mut self.spans);
         let body = match self.heading {
             Some(level) => {
@@ -431,7 +443,10 @@ pub fn parse(text: &str) -> Vec<Block> {
                         HeadingLevel::H6 => 6,
                     });
                 }
-                Tag::Paragraph => b.flush(),
+                Tag::Paragraph => {
+                    b.flush();
+                    b.line = None;
+                }
                 Tag::List(first) => {
                     b.flush();
                     b.lists.push(first);
@@ -647,6 +662,21 @@ pub fn parse(text: &str) -> Vec<Block> {
                 Some((_, alt)) => alt.push_str(&text),
                 None => add(&mut b, &text, true),
             },
+            // In a quote every line is one: as it is written in the source.
+            Event::SoftBreak | Event::HardBreak
+                if image.is_none()
+                    && b.quotes > 0
+                    && b.lists.is_empty()
+                    && b.heading.is_none()
+                    && table.is_none()
+                    && b.note.is_none() =>
+            {
+                if let Some(inline) = &mut b.inline {
+                    inline.end = inline.end.min(range.start).max(inline.start);
+                }
+                b.flush();
+                b.line = Some(after_markers(text, range.end));
+            }
             Event::SoftBreak if image.is_none() => add(&mut b, " ", false),
             Event::HardBreak if image.is_none() => add(&mut b, "\n", false),
             Event::FootnoteReference(name) => {
@@ -844,6 +874,34 @@ mod tests {
         ] {
             assert_eq!(path(web), None, "{web}");
         }
+    }
+
+    #[test]
+    fn every_line_of_a_quote_is_a_block_of_its_own() {
+        let source = "> eins\n> **zwei\n> drei**\n> \u{a0}\n>\n> neu\n\nText\nweiter";
+        let blocks = parse(source);
+        let lines: Vec<_> = blocks
+            .iter()
+            .map(|b| {
+                let content = b.content.clone().map(|r| &source[r]);
+                (text(b), b.quotes, b.line, content)
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("eins".into(), 1, false, Some("eins")),
+                ("zwei".into(), 1, true, Some("**zwei")),
+                ("drei".into(), 1, true, Some("drei**")),
+                ("\u{a0}".into(), 1, true, Some("\u{a0}")),
+                ("neu".into(), 1, false, Some("neu")),
+                ("Text weiter".into(), 0, false, Some("Text\nweiter")),
+            ]
+        );
+        let Body::Text(spans) = &blocks[2].body else {
+            panic!()
+        };
+        assert!(spans[0].bold, "bold goes on over the line");
     }
 
     #[test]

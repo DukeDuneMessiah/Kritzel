@@ -66,7 +66,8 @@ impl View {
     pub(super) fn set_text(&mut self, text: &str) {
         let next = doc::parse(text);
         let same = |a: &Block, b: &Block| {
-            (a.lists, a.quotes, &a.marker, &a.body) == (b.lists, b.quotes, &b.marker, &b.body)
+            (a.lists, a.quotes, &a.marker, &a.body, a.line)
+                == (b.lists, b.quotes, &b.marker, &b.body, b.line)
         };
         let old = std::mem::replace(&mut self.blocks, next);
         let heights = std::mem::take(&mut self.heights);
@@ -287,7 +288,10 @@ impl View {
                 }
             }
             let within_list = block.lists > 0 && next.is_some_and(|n| n.lists > 0);
-            ui.add_space(if within_list {
+            ui.add_space(if next.is_some_and(|n| n.line) {
+                // The next line of a quote paragraph.
+                0.0
+            } else if within_list {
                 3.0 * k
             } else if heading {
                 SIZE * 0.35 * k

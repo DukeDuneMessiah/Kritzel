@@ -437,7 +437,18 @@ impl Note {
     /// empty entry (a nested one would otherwise become text of the entry above)?
     fn keeps_line(&self, unit: Unit) -> bool {
         self.is_paragraph(unit)
+            || self.is_quote_line(unit)
             || matches!(unit, Unit::Block(i) if self.reading.blocks().get(i).is_some_and(|b| b.marker.is_some()))
+    }
+
+    /// A line of text in a quote (not in a list within it).
+    fn is_quote_line(&self, unit: Unit) -> bool {
+        let Unit::Block(i) = unit else {
+            return false;
+        };
+        self.reading.blocks().get(i).is_some_and(|b| {
+            matches!(b.body, Body::Text(_)) && b.quotes > 0 && b.lists == 0 && b.marker.is_none()
+        })
     }
 
     fn is_paragraph(&self, unit: Unit) -> bool {
@@ -773,7 +784,8 @@ impl Note {
                 return true;
             }
             take(Modifiers::NONE, Key::Backspace);
-            if self.writing.blank {
+            // An empty line of a quote joins the line above, as `join` does.
+            if self.writing.blank && !self.is_quote_line(unit) {
                 // The empty line goes away, the cursor to the end of what is above.
                 let range = self.writing.range.clone();
                 let before = self.text[..range.start]

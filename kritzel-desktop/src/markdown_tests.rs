@@ -611,6 +611,35 @@ fn tab_nests_list_entries_while_writing() {
 }
 
 #[test]
+fn bold_switches_off_where_selected_and_on_again() {
+    let mut b = writing("write-bold", "Ein **ganz fetter** Satz\n", 11);
+    assert_eq!(b.note().writing.shown(), "Ein **ganz fetter** Satz");
+    // "fetter Satz": partly bold. The first time the bold comes off, the second time all of it is bold.
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, 11..24);
+    b.run(vec![]);
+    b.key(Key::B, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz** fetter Satz\n");
+    assert_eq!(b.note().selection(&ctx), 13..24, "the part stays selected");
+    b.run(vec![]);
+    b.key(Key::B, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz fetter Satz**\n");
+    b.run(vec![]);
+    b.key(Key::B, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz** fetter Satz\n");
+    // Italic and strikethrough the same way.
+    b.run(vec![]);
+    b.key(Key::I, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz** *fetter Satz*\n");
+    b.run(vec![]);
+    b.key(Key::X, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(b.note().text, "Ein **ganz** *~~fetter Satz~~*\n");
+    b.run(vec![]);
+    b.key(Key::X, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(b.note().text, "Ein **ganz** *fetter Satz*\n");
+}
+
+#[test]
 fn delete_joins_the_next_block() {
     let mut b = writing("write-delete", "Eins\n\n## Zwei\n\n---\n\nDrei\n", 4);
     keys(&mut b, &[Key::Delete]);
@@ -683,13 +712,32 @@ fn blocks_are_selected_together_over_their_edges() {
 
 #[test]
 fn quotes_code_and_tables_are_left_with_enter() {
+    // A quote goes on line by line, as one quote.
     let mut b = writing("write-leave", "> Zitat\n", 7);
     keys(&mut b, &[Key::Enter]);
     typed_slowly(&mut b, "weiter");
-    assert_eq!(b.note().text, "> Zitat\n>\n> weiter\n");
+    assert_eq!(b.note().text, "> Zitat\n> weiter\n");
+    assert_eq!(b.note().writing.shown(), "weiter");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "drei");
+    assert_eq!(b.note().text, "> Zitat\n> weiter\n> drei\n");
+    // Backspace at the start of a line joins the line above.
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, 19..19);
+    b.run(vec![]);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "> Zitat\n> weiterdrei\n");
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "> Zitat\n> weiter\n> drei\n");
+    // An empty line ends the quote.
+    let end = b.note().text.chars().count() - 1;
+    b.note().select(&ctx, end..end);
+    b.run(vec![]);
+    b.run(vec![]);
     keys(&mut b, &[Key::Enter, Key::Enter]);
     typed_slowly(&mut b, "danach");
-    assert_eq!(b.note().text, "> Zitat\n>\n> weiter\n\ndanach\n");
+    assert_eq!(b.note().text, "> Zitat\n> weiter\n> drei\n\ndanach\n");
 
     let mut b = writing("write-code", "```\na\n```\n", 5);
     assert_eq!(b.note().writing.shown(), "a");

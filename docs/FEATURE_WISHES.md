@@ -965,6 +965,12 @@ Plan, in this order:
    and columns and deleting the table (`markdown::edit_table`), Backspace in an empty row removes it; Enter continues a
    quote, and Enter on an empty quote paragraph, an empty last code line or an empty last table row leaves the block,
    as does the down arrow below the last block.
+6. **Third round of feedback.** **Done 2026-12-15:** bold, italic and strikethrough switch like in a word processor
+   (`markdown/emphasis.rs`): a selection that holds the format anywhere loses it there, the parts outside keep it, the
+   next press formats the whole selection and joins it with formatted text right beside it; the selection stays, and
+   new markers never cross those of other formats. A quote goes on line by line (`> eins` / `> zwei` instead of a
+   new paragraph with `>` between); every line of a quote is a line of its own in the view (`Block::line`), and
+   Backspace at the start of one joins the line above.
 
 ### 2026-12-14 · Editing coordinate systems with the pen
 
