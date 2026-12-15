@@ -253,27 +253,29 @@ impl NewMenu<'_> {
                 chosen = Some(new);
             }
         }
-        // Unfolds in place: submenus need hovering, which a finger cannot do.
-        let unfold = ui.scope_id().with("new_menu_imports");
-        let open = ui.data(|d| d.get_temp::<bool>(unfold).unwrap_or(false));
+        // A side menu, so the menu keeps its size (user wish 2026-12-15: unfolded in place it grew by eleven rows).
+        // It opens on a click or tap as well as on hover, so it works with a finger too.
         let label = tx(crate::library::OTHER_IMPORTS);
         let extra = Extra {
-            unfolded: Some(open),
+            unfolded: Some(false),
             ..Default::default()
         };
-        if row(ui, th, icons, "r_content", &label, extra).clicked() {
-            ui.data_mut(|d| d.insert_temp(unfold, !open));
-        }
-        if open {
+        let trigger = row(ui, th, icons, "r_content", &label, extra);
+        egui::containers::menu::SubMenu::new().show(ui, &trigger, |ui| {
+            ui.set_width(IMPORTS_WIDTH);
+            ui.spacing_mut().item_spacing.y = 1.0;
             for kind in OtherImport::all() {
-                let extra = Extra {
-                    indent: 18.0,
-                    ..Default::default()
-                };
                 // Formats on the list that cannot be read yet stay greyed out.
                 let response = ui
                     .add_enabled_ui(kind.ready(), |ui| {
-                        row(ui, th, icons, kind.icon(), &tx(&kind.label()), extra)
+                        row(
+                            ui,
+                            th,
+                            icons,
+                            kind.icon(),
+                            &tx(&kind.label()),
+                            Extra::default(),
+                        )
                     })
                     .inner;
                 let response = if kind.ready() {
@@ -285,7 +287,7 @@ impl NewMenu<'_> {
                     chosen = Some(New::Import(kind));
                 }
             }
-        }
+        });
         if let Some(label) = self.new_folder {
             ui.add_space(3.0);
             ui.separator();
@@ -294,12 +296,14 @@ impl NewMenu<'_> {
             }
         }
         if chosen.is_some() {
-            ui.data_mut(|d| d.remove::<bool>(unfold));
             ui.close();
         }
         chosen
     }
 }
+
+/// Width of the side menu "Andere Dateitypen importieren".
+const IMPORTS_WIDTH: f32 = 240.0;
 
 /// How long the pointer rests on a `+` before its menu opens by itself, and how long it may stay away from a menu
 /// opened this way.

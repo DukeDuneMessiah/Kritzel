@@ -275,10 +275,12 @@ impl Editor {
         self.fit_pending = true;
         Ok(())
     }
-    /// The home view shows cards (setting `libraryLayout`): the picker alongside then shows folders and cards too.
-    /// Runs every frame, only a copy.
-    pub fn set_split_cards(&mut self, cards: bool) {
+    /// The home view shows cards (setting `libraryLayout`): the picker alongside then shows folders and cards too,
+    /// with previews all the same size or in the page's proportions (`format`, setting `libraryPreview`). Runs every
+    /// frame, only a copy.
+    pub fn set_split_cards(&mut self, cards: bool, format: bool) {
         self.split.picker.cards = cards;
+        self.split.picker.format = format;
     }
     /// The open picker waits for the library's folder colors (once per list of notebooks).
     pub fn split_wants_folder_colors(&self) -> bool {
@@ -768,7 +770,18 @@ impl Split {
             .app_menu()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui: &mut Ui| {
-                ui.set_width(276.0);
+                // As wide as the longest row with its switch, so all switches line up.
+                let width = super::pointer::toggle_menu_width(
+                    ui,
+                    [
+                        "Seiten fortlaufend scrollen",
+                        "Zoom sperren",
+                        "Nur senkrecht verschieben",
+                        "Links anzeigen",
+                        "Dunkel anzeigen",
+                    ],
+                );
+                ui.set_width(width);
                 super::pointer::menu_caption(ui, th, "Leseansicht");
                 let mut toggle = |ui: &mut Ui, icon, label, on| {
                     super::pointer::menu_toggle(ui, icons, th, icon, label, on).clicked()
@@ -788,7 +801,7 @@ impl Split {
                 ) {
                     view.lock_sideways = !view.lock_sideways;
                 }
-                if toggle(ui, "r_split", "Links statt rechts anzeigen", view.on_left) {
+                if toggle(ui, "r_split", "Links anzeigen", view.on_left) {
                     view.on_left = !view.on_left;
                 }
                 if toggle(ui, "r_moon", "Dunkel anzeigen", view.dark) {

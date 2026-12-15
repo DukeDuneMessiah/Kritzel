@@ -494,21 +494,16 @@ impl Library {
         self.location.as_deref()
     }
 
-    /// Folders with the colors the library shows them in, for the cards of "Daneben öffnen" (archive left out, the
-    /// quick notes in when there are any).
+    /// Folders with the colors the library shows them in, for the cards of "Daneben öffnen". Archive and quick notes
+    /// stay out like in the home view's folder tiles (user report 2026-12-15); their notebooks are found by search.
     pub fn folder_colors(&self) -> Vec<(String, Color32)> {
-        let mut colors: Vec<(String, Color32)> = self
-            .all_folders()
+        self.all_folders()
             .into_iter()
             .map(|folder| {
                 let color = self.folder_rgb(&folder);
                 (folder, color)
             })
-            .collect();
-        if self.has_quick_notes() {
-            colors.push((QUICK_FOLDER.to_owned(), self.folder_rgb(QUICK_FOLDER)));
-        }
-        colors
+            .collect()
     }
 
     pub fn split_candidates(&self, exclude: &str) -> Vec<Entry> {
@@ -1479,23 +1474,7 @@ impl Library {
                 // app / OneDrive sync).
                 #[cfg(not(target_arch = "wasm32"))]
                 let side = if preview.pdf.is_none() {
-                    preview
-                        .page
-                        .extra
-                        .get("src")
-                        .and_then(|v| v.as_str())
-                        .map(|source| {
-                            let index = preview
-                                .page
-                                .extra
-                                .get("idx")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0) as usize;
-                            (
-                                e.path.with_extension("src").join(format!("{source}.pdf")),
-                                index,
-                            )
-                        })
+                    crate::card_preview::side_pdf(&e.path, &preview.page)
                 } else {
                     None
                 };

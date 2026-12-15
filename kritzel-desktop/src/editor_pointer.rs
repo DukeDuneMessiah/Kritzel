@@ -1457,6 +1457,19 @@ pub(crate) fn menu_width<'a>(ui: &Ui, rows: impl IntoIterator<Item = (&'a str, &
         .fold(MENU_MIN_W, f32::max)
 }
 
+/// Width of a menu of [`menu_toggle`] rows: the longest label plus its switch. With a fixed width that is too
+/// narrow, the longest row grows past it and its switch no longer lines up with the others (user report
+/// 2026-12-15, "Leseansicht").
+pub(crate) fn toggle_menu_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    labels
+        .into_iter()
+        .map(|label| row_width(ui, label, "") + TOGGLE_W)
+        .fold(MENU_MIN_W, f32::max)
+}
+
+/// Room of the switch at the end of a [`menu_toggle`] row.
+const TOGGLE_W: f32 = 52.0;
+
 /// Width one row needs: icon column, label, gap and hint, right padding.
 fn row_width(ui: &Ui, label: &str, hint: &str) -> f32 {
     let text = |s: &str, f: egui::FontId| {
@@ -1577,7 +1590,7 @@ pub(super) fn menu_toggle_ex(
     let (r, resp) = ui.allocate_exact_size(
         vec2(
             ui.available_width()
-                .max(row_width(ui, label, "") + 52.0 + indent),
+                .max(row_width(ui, label, "") + TOGGLE_W + indent),
             34.0,
         ),
         if blocked.is_some() {

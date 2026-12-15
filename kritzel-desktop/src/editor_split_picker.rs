@@ -30,6 +30,10 @@ pub(super) struct Picker {
     /// The home view shows cards (setting `libraryLayout`): the notebooks come in folders like there (user wish
     /// 2026-12-15); otherwise one list of all notebooks.
     pub cards: bool,
+    /// Previews in the proportions of the first page instead of all the same size (setting `libraryPreview`).
+    pub format: bool,
+    /// First pages of the cards, read in the background.
+    previews: crate::card_preview::Previews,
     /// Open library folder of the cards ("" = top level).
     pub(super) folder: String,
     /// Folder colors of the library (archive left out), filled in by the app once per list of notebooks.
@@ -42,6 +46,27 @@ pub(super) struct Picker {
 /// Width a card at least gets in the grid (the home view uses 190; the half alongside is narrower).
 const CELL_MIN: f32 = 150.0;
 const CELL_GAP: f32 = 14.0;
+/// Card around its preview: margin above, title and second line below.
+const CARD_TEXT_H: f32 = 62.0;
+
+/// Preview height of a card `cell` wide, as in the library: all the same size (a portrait box, the page fitted to its
+/// width), or with `format` in the proportions of the first page, limited to 0.45–1.5 of the width.
+fn thumb_height(doc: &Entry, cell: f32, format: bool) -> f32 {
+    let w = cell - 20.0;
+    match doc.meta.pages.first() {
+        Some(p)
+            if format
+                && p.endless != Some(true)
+                && p.w.is_finite()
+                && p.h.is_finite()
+                && p.w > 0.0
+                && p.h > 0.0 =>
+        {
+            (w * (p.h / p.w) as f32).clamp(w * 0.45, w * 1.5)
+        }
+        _ => w * 1.25,
+    }
+}
 
 fn parts(folder: &str) -> Vec<&str> {
     folder.split('/').filter(|s| !s.is_empty()).collect()
@@ -477,6 +502,8 @@ impl Picker {
             self.tree(docs)
                 .iter()
                 .filter(|(k, _)| parent(k) == level)
+                // Quick notes have no folder tile in the home view either (user report 2026-12-15).
+                .filter(|(k, _)| k != crate::library::QUICK_FOLDER)
                 .filter(|(k, _)| colors.as_ref().is_none_or(|c| c.contains_key(k)))
                 .map(|(k, n)| {
                     let color = colors
@@ -492,6 +519,8 @@ impl Picker {
         let cols = (((width + CELL_GAP) / (CELL_MIN + CELL_GAP)).floor() as usize).max(1);
         let cell = (width - (cols - 1) as f32 * CELL_GAP) / cols as f32;
         let height = cell / 1.2;
+        let format = self.format;
+        let previews = &mut self.previews;
         let mut open_folder = None;
         let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical()
@@ -518,16 +547,11 @@ impl Picker {
                             vec2(cell, height),
                         );
                         let name = path.rsplit('/').next().unwrap_or(path);
-                        let name = if path == crate::library::QUICK_FOLDER {
-                            crate::i18n::tx(name).to_string()
-                        } else {
-                            name.to_owned()
-                        };
                         let id = format!("split:{path}");
                         let resp = crate::library::folder_tile(
                             ui,
                             tile,
-                            &name,
+                            name,
                             Some(*n),
                             *color,
                             false,
@@ -540,13 +564,20 @@ impl Picker {
                     }
                 }
                 for row in notebooks.chunks(cols) {
-                    let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                    // In document format each card is as tall as its preview, the row as the tallest.
+                    let row_h = row
+                        .iter()
+                        .map(|doc| thumb_height(doc, cell, format))
+                        .fold(0.0, f32::max)
+                        + CARD_TEXT_H;
+                    let (r, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                     for (i, doc) in row.iter().enumerate() {
                         let card = Rect::from_min_size(
                             pos2(r.left() + i as f32 * (cell + CELL_GAP), r.top()),
-                            vec2(cell, height),
+                            vec2(cell, thumb_height(doc, cell, format) + CARD_TEXT_H),
                         );
-                        if Self::notebook_card(ui, card, doc, th, icons).clicked() {
+                        if Self::notebook_card(ui, card, doc, th, icons, previews, format).clicked()
+                        {
                             *pick = Some(Pick::Notebook(doc.path.clone()));
                         }
                     }
@@ -628,13 +659,16 @@ impl Picker {
         target
     }
 
-    /// A notebook as a card: cover in the notebook's color, title, pages and date.
+    /// A notebook as a card: its first page (read in the background), title, pages and date.
+    #[allow(clippy::too_many_arguments)]
     fn notebook_card(
         ui: &mut Ui,
         r: Rect,
         doc: &Entry,
         th: &Theme,
         icons: &mut Icons,
+        previews: &mut crate::card_preview::Previews,
+        format: bool,
     ) -> egui::Response {
         let resp = ui.interact(
             r,
@@ -661,13 +695,18 @@ impl Picker {
             Stroke::new(0.5, th.line),
             StrokeKind::Inside,
         );
-        let tint = crate::notebook_tabs::notebook_color(&doc.meta);
         let cover = Rect::from_min_max(
             r.min + vec2(10.0, 10.0),
             pos2(r.right() - 10.0, r.bottom() - 52.0),
         );
-        p.rect_filled(cover, CornerRadius::same(12), tint.gamma_multiply(0.18));
-        icons.paint(p, cover.center(), 34.0, "lib_doc", tint);
+        // The first page as in the home view; until it is read (and for files only in the cloud, which are not
+        // read at all) the notebook's color with its icon.
+        let shown = !doc.placeholder && previews.paint(ui, &doc.meta, &doc.path, cover, format);
+        if !shown {
+            let tint = crate::notebook_tabs::notebook_color(&doc.meta);
+            p.rect_filled(cover, CornerRadius::same(12), tint.gamma_multiply(0.18));
+            icons.paint(p, cover.center(), 34.0, "lib_doc", tint);
+        }
         let text_w = r.width() - 24.0;
         let title = one_line(ui, &doc.meta.title, font(14.0, W::Semi), th.ink, text_w);
         p.galley(pos2(r.left() + 12.0, cover.bottom() + 8.0), title, th.ink);
@@ -990,6 +1029,48 @@ mod tests {
         assert_eq!(parent("Mathe"), "");
     }
 
+    /// User wish 2026-12-15: the cards show the real first page, read without blocking the frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_cards_read_their_previews_in_the_background() {
+        let dir = std::env::temp_dir().join(format!(
+            "kritzel-split-previews-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("n1.kritzel");
+        let meta = serde_json::from_value(serde_json::json!({
+            "id": "n1", "title": "Analysis",
+            "pages": [{"id": "p", "w": 600, "h": 800, "tpl": "LINED"}]
+        }))
+        .unwrap();
+        crate::host::save_notebook(&KritzelFile::new(meta), &path).unwrap();
+        let docs = vec![doc("n1", "Analysis", "", path)];
+        let mut picker = Picker {
+            cards: true,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        // The frame only asks; a background job reads the first page, a later frame takes it over.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            frame(&mut picker, &ctx, &docs, None);
+            let (waiting, ready) = picker.previews.counts();
+            if ready == 1 {
+                assert_eq!(waiting, 0);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "preview not read ({waiting} waiting)"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// User wish 2026-12-15: with the home view in cards, the picker shows folders like there and leads into them.
     #[test]
     fn the_cards_lead_through_the_folders_to_a_notebook() {
@@ -1079,6 +1160,61 @@ mod tests {
                     let rect = ui.max_rect();
                     picker.ui(ui, rect, &docs, &th, &mut icons, false);
                 }));
+            }
+            qa_render::save(&ctx, output.unwrap(), w, h, name);
+        }
+        // Real first pages of example notebooks, the same size and in the page's proportions.
+        let _ = crate::render::GPU.set(qa_render::gpu().clone());
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele");
+        let docs: Vec<Entry> = [
+            ("a", "PDF-Handschrift", "pdf-handschrift/Beispiel PDF-Handschrift.kritzel"),
+            ("b", "Formerkennung", "formerkennung/Beispiel Formerkennung.kritzel"),
+            ("c", "Papiervorlagen", "papiervorlagen/Beispiel Papiervorlagen.kritzel"),
+            ("d", "Kugelschreiber", "echter-kugelschreiber/Beispiel Echter Kugelschreiber.kritzel"),
+            ("e", "Mathe-Formeln", "mathe-formeln/Beispiel Mathe-Formen und Formeln.kritzel"),
+            ("f", "Goodnotes", "goodnotes/Beispiel Goodnotes-Import.kritzel"),
+        ]
+        .into_iter()
+        .map(|(id, title, file)| {
+            let path = examples.join(file);
+            let mut entry = doc(id, title, "", path.clone());
+            // The page sizes of the real notebook, for the document format.
+            if let Ok(file) = crate::host::read_notebook(&path) {
+                entry.meta.pages = file.meta.pages;
+            }
+            entry
+        })
+        .collect();
+        for (name, format) in [
+            ("daneben-karten-vorschau", false),
+            ("daneben-karten-format", true),
+        ] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            Theme::DARK.apply(&ctx);
+            let mut picker = Picker {
+                cards: true,
+                format,
+                ..Default::default()
+            };
+            let mut icons = Icons::default();
+            let mut output: Option<egui::FullOutput> = None;
+            let mut frame = 0;
+            let mut settled = 0;
+            while settled < 4 && frame < 600 {
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                    let rect = ui.max_rect();
+                    picker.ui(ui, rect, &docs, &Theme::DARK, &mut icons, false);
+                }));
+                frame += 1;
+                if picker.previews.counts().0 == 0 {
+                    settled += 1;
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
             }
             qa_render::save(&ctx, output.unwrap(), w, h, name);
         }

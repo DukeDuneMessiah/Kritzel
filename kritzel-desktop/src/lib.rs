@@ -6,6 +6,7 @@
 // UI drawing functions need many parameters; nested if-let stays more readable than let chains.
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
 
+mod card_preview;
 mod classic_tabs;
 mod color_picker;
 #[cfg(target_os = "linux")]
@@ -2270,7 +2271,10 @@ impl eframe::App for App {
             ed.smoothing = self.cfg.settings.smoothing_level();
             // "Daneben öffnen" follows the home view: cards with folders or one list (user wish 2026-12-15). The
             // folder colors are fetched once per opening, not every frame.
-            ed.set_split_cards(!self.cfg.settings.library_list());
+            ed.set_split_cards(
+                !self.cfg.settings.library_list(),
+                self.cfg.settings.library_preview == "format",
+            );
             if ed.split_wants_folder_colors() {
                 ed.set_split_folder_colors(self.lib.folder_colors());
             }
