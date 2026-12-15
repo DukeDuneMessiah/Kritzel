@@ -5,17 +5,71 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 
 ## v0.7.0
 
+### New
+
+- **Write right in the rendered Markdown note:** the new view "Write" looks like the reading view, and the
+  paragraph you click into turns into a text field with only its text, no Markdown symbols. Enter continues lists,
+  Tab and Shift+Tab nest and un-nest entries, tables are filled cell by cell (right-click or long-press a cell to
+  add or delete rows and columns), and selecting across paragraphs selects whole blocks, as in Notion. The source
+  view is now called "Markdown" (Write, Markdown, Both, Read).
+- **Slash menu in Markdown notes:** type `/` at the start of a line to insert a heading, list, numbered list,
+  tasks, table, divider, quote, code block or link. Typing on filters the list.
+- **One coordinate system for signals:** Insert › "Coordinate system" places axes at once, without a dialog. Draw
+  a Dirac impulse, step, pulse, square wave, triangle, sawtooth, ramp, decay or sine into it and it is taken over
+  as a clean signal; drag its handles to change height, width or position. Charts with signals from earlier
+  builds are converted when the notebook is opened.
+- **Hand-drawn shapes:** choose "Clean", "Hand-drawn" or "Sketchy" in the shape menu (and Settings › Modes).
+  Filled hand-drawn shapes are hatched, cross-hatched or solid ("Pattern"). "Hand-drawn" in the selection bar
+  switches existing shapes.
+- **Angles you can edit** (GitHub #2): hold a corner to get an angle with its arc and value. Tap the value (or
+  "Angle …" in the selection bar) to type an exact value, pick a preset or hide it.
+- **Waves you can edit:** "Wave …" on a selected wave lengthens or shortens it, and takes typed amplitude, period,
+  phase and number of periods.
+- **Color shapes** (Settings › Modes): held shapes get a color of their own, one for all or one per kind of
+  shape.
+- **Blueprint paper:** a white grid on blueprint blue, as a paper template and as a paper color.
+- **Put the words on one line:** "Straighten handwriting" can now also move each word onto a common baseline.
+- **Laser pointer colors** in the classic tool row and in Settings › Laser pointer.
+- **Linux packages:** an AppImage and a Flatpak bundle come with each release, and there are AUR packages
+  (`kritzel`, `kritzel-git`). Inside the Flatpak, the stroke follows the pen slightly later than in the other
+  packages; Settings says so.
+
 ### Improved
 
+- **Smooth scrolling everywhere:** the mouse wheel glides instead of stepping and stopping, touchpad swipes follow
+  the fingers at once and carry on with momentum after they lift, and two-finger swipes on the screen carry on too.
+  This works the same in the continuous view, on a single page, on an endless canvas, in Markdown notes and in the
+  library, settings and side lists. The page no longer jumps from Windows' own late momentum message.
+- **Single page:** turning the page by scrolling keeps the zoom, and the page can no longer be dragged out of
+  view. Momentum stops gently at the edge of the page and never turns it by itself.
+- **Escape** now leaves the selection or the current tool (back to the last pen) instead of closing the notebook.
+- **Text boxes** stay on their page and can no longer be dragged off it. A box that runs over onto the next page
+  can be tapped and selected from that page too.
+- **Comments** on words of a text box follow those words while you edit. Comment numbers run through the whole
+  notebook, page by page, without gaps.
+- **Markdown editing:** bold, italic and strikethrough switch on and off like in a word processor (Ctrl+B,
+  Ctrl+I, Ctrl+Shift+X). Enter in a quote continues it line by line, and a quote is drawn with one bar.
+- **"Open alongside"** shows folders and notebook cards with real page previews like the start page, and opens in
+  the folder of the notebook you are working in. The files tab is called "Files".
+- **Classic view with something alongside:** the tool row stays over the notebook's half instead of covering the
+  other one.
+- **Curved arrows** with small heads are recognized, and are no longer taken for an integral sign.
+- **Ribbon pens** keep their places when not all of them fit and you choose another one.
 - **Start page in cards mode:** "Recently opened" now comes below your notebooks instead of between the folders
   and the notebooks. If you don't need it, switch it off in Settings › "Show recently opened".
 
 ### Fixed
 
+- **"Report a bug"** in Settings › Help did nothing when clicked. It now opens GitHub's form for a new issue.
+- **The right-click menu** no longer closes when the pointer moves over the next page to pick an entry.
+- **Markdown notes** no longer flicker when you scroll past the top or bottom.
+- **Shapes menu in English:** the short names under the tiles were still German (GitHub #2).
 - **"Recently opened" in the dark mode:** the scroll bar under the row is thin and muted instead of a wide, almost
   white bar, and it no longer covers the folder paths.
 - **Folder paths under "Recently opened"** no longer run into each other: a long path is shortened to
   `Tests › … › Elo`, and a name that still does not fit ends in "…".
+- **On Linux** the app now has the ID `io.github.DukeDuneMessiah.Kritzel`. If you use KWin rules for Kritzel's
+  window, run their scripts again for the new window class.
 
 ## v0.6.0
 
