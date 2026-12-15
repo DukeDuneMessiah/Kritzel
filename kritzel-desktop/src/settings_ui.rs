@@ -2923,15 +2923,16 @@ fn render_section(
         }
         // ---------------- Help
         _ => {
+            let mut report = false;
             card(ui, "Hilfe", th, result, |c| {
                 c.row(
                     "Fehler melden",
                     Some("Auf GitHub, mit kurzer Beschreibung und wenn möglich Bild."),
                     |ui| {
-                        ui.hyperlink_to(
-                            crate::i18n::t("Issue öffnen"),
-                            "https://github.com/DukeDuneMessiah/Kritzel/issues",
-                        );
+                        let kind = crate::widgets::Kind::Secondary;
+                        report =
+                            crate::widgets::button(ui, th, icons, kind, None, "Issue öffnen", true)
+                                .clicked();
                     },
                 );
                 if let Some(path) = &info.crash_log {
@@ -2946,9 +2947,19 @@ fn render_section(
                     Some("Bilder pro Sekunde und Zeichenzeit im Editor (F12)."),
                 );
             });
+            // Through the host, not egui's hyperlink: the desktop host does not act on egui's open-URL output,
+            // so the link did nothing.
+            if report {
+                if let Err(error) = crate::host::open_url(ui.ctx(), REPORT_ISSUE_URL) {
+                    result.error = Some(error);
+                }
+            }
         }
     }
 }
+
+/// Where "Fehler melden" leads: GitHub's form for a new issue in Kritzel's repository.
+const REPORT_ISSUE_URL: &str = "https://github.com/DukeDuneMessiah/Kritzel/issues/new";
 
 /// Defaults for new text boxes, the same as the "Neue Textfelder" menu of the Goodnotes tool row (user wish
 /// 2026-12-01): font, size, color, bold/italic/underline/strikethrough and alignment.

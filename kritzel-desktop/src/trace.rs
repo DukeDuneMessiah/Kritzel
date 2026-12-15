@@ -75,6 +75,8 @@ pub struct Wheel {
 #[allow(clippy::large_enum_variant)]
 enum Line {
     Frame(Record),
+    // Only Windows reports wheel messages; elsewhere just the tests build this line.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Wheel(Wheel),
 }
 
@@ -127,7 +129,8 @@ impl Trace {
         record.dropped = self.dropped;
         self.send(Line::Frame(record));
     }
-    /// A wheel message that reached the window at `arrived`.
+    /// A wheel message that reached the window at `arrived` (only Windows reports them).
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn record_wheel(&mut self, arrived: Instant, queued_ms: u32, delta: i16, horizontal: bool) {
         let t_ms = arrived
             .checked_duration_since(self.start)
