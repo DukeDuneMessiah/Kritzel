@@ -441,11 +441,14 @@ fn render_page(
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(width);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("settings_content", state.section, searching))
-                        .max_height(available.y)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                    crate::wheel_scroll::vertical(
+                        ui,
+                        "settings_content",
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings_content", state.section, searching))
+                            .max_height(available.y)
+                            .auto_shrink([false, false]),
+                        |ui| {
                             ui.set_width((width - 14.).max(140.));
                             if searching {
                                 search.results(ui, settings, state, info, th, icons);
@@ -460,7 +463,8 @@ fn render_page(
                             ui.add_space(2.);
                             render_section(ui, settings, state, info, th, icons, &mut result);
                             ui.add_space(24.);
-                        });
+                        },
+                    );
                 },
             );
         });
@@ -643,6 +647,17 @@ pub(crate) fn segmented<T: PartialEq + Clone>(
         x += w + 2.;
     }
     changed
+}
+
+/// True inside a Flatpak sandbox (`/.flatpak-info` exists, Flatpak also sets `FLATPAK_ID`). Looked up once, because the
+/// settings page calls this in every frame.
+fn run_in_flatpak() -> bool {
+    static FLATPAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLATPAK.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && (std::env::var_os("FLATPAK_ID").is_some()
+                || std::path::Path::new("/.flatpak-info").exists())
+    })
 }
 
 /// Where a card row puts its control.
@@ -1772,6 +1787,11 @@ fn render_section(
                             );
                         },
                     );
+                    c.switch(
+                        &mut s.library_show_recent,
+                        "Zuletzt geöffnet zeigen",
+                        Some("Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast."),
+                    );
                     c.stacked(
                         "Vorschau der Hefte",
                         Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),
@@ -2170,6 +2190,17 @@ fn render_section(
                         s.present_mode = mode;
                     }
                 }
+                // Flatpak: the sandbox cannot read the pen device directly, so the pen path is a bit longer. Only a
+                // hint row; nothing is measured or drawn per frame.
+                if run_in_flatpak() {
+                    c.row(
+                        "Kritzel läuft als Flatpak",
+                        Some(
+                            "Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.",
+                        ),
+                        |_| {},
+                    );
+                }
             });
             card(ui, "Stifteffekte", th, result, |c| {
                 c.choice(
@@ -2266,6 +2297,26 @@ fn render_section(
                 }
             });
             // Switch left, its hold time right (user wish 2026-12-11).
+            // Laser pointer: trail or dot and its color (GitHub #2), also for the Ribbon view, whose laser button has
+            // no options row.
+            card(ui, "Laserpointer", th, result, |c| {
+                c.switch(
+                    &mut s.laser_line,
+                    "Spur als Linie",
+                    Some("Aus: nur ein Punkt folgt dem Stift."),
+                );
+                let current = s.laser_color;
+                c.row("Farbe des Laserpointers", None, |ui| {
+                    // The control area lays out right to left.
+                    for &rgb in kritzel_core::settings::LASER_COLORS.iter().rev() {
+                        if crate::widgets::color_swatch(ui, th, 0xFF00_0000 | rgb, rgb == current)
+                            .clicked()
+                        {
+                            s.laser_color = rgb;
+                        }
+                    }
+                });
+            });
             card(ui, "Stiftrad", th, result, |c| {
                 c.switch(
                     &mut s.pen_wheel,
@@ -2311,6 +2362,13 @@ fn render_section(
                         );
                     },
                 );
+                c.choice(
+                    &mut s.shape_sketch,
+                    &[(0, "Glatt"), (1, "Handgezeichnet"), (2, "Skizze")],
+                    "Aussehen der Formen",
+                    Some("Wie neue Formen aus dem Halten und dem Formen-Werkzeug aussehen: glatt oder wie von Hand gezeichnet (ähnlich Excalidraw). Ausgewählte Formen schaltest du in der Auswahlleiste um."),
+                );
+                shape_color_rows(c, &mut s.shape_colors);
                 // The other modes as picture tiles; the animation below shows the tile under the pointer or the one
                 // switched last (user wish 2026-12-11).
                 let shown_id = egui::Id::unique("settings_modes_preview");
@@ -2382,6 +2440,18 @@ fn render_section(
                         },
                     );
                 }
+            });
+            card(ui, "Kurze Hinweise", th, result, |c| {
+                c.switch(
+                    &mut s.chart_suggestions,
+                    "Koordinatensystem vorschlagen",
+                    Some("Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten."),
+                );
+                c.switch(
+                    &mut s.angle_suggestions,
+                    "Winkelbeschriftung vorschlagen",
+                    Some("Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten."),
+                );
             });
             // Everything about snapping in one card: the magnet, its parts as picture tiles (greyed out while the magnet
             // is off), guide lines, grid and catch radius (user wish 2026-12-11).
@@ -2853,15 +2923,16 @@ fn render_section(
         }
         // ---------------- Help
         _ => {
+            let mut report = false;
             card(ui, "Hilfe", th, result, |c| {
                 c.row(
                     "Fehler melden",
                     Some("Auf GitHub, mit kurzer Beschreibung und wenn möglich Bild."),
                     |ui| {
-                        ui.hyperlink_to(
-                            crate::i18n::t("Issue öffnen"),
-                            "https://github.com/DukeDuneMessiah/Kritzel/issues",
-                        );
+                        let kind = crate::widgets::Kind::Secondary;
+                        report =
+                            crate::widgets::button(ui, th, icons, kind, None, "Issue öffnen", true)
+                                .clicked();
                     },
                 );
                 if let Some(path) = &info.crash_log {
@@ -2876,9 +2947,19 @@ fn render_section(
                     Some("Bilder pro Sekunde und Zeichenzeit im Editor (F12)."),
                 );
             });
+            // Through the host, not egui's hyperlink: the desktop host does not act on egui's open-URL output,
+            // so the link did nothing.
+            if report {
+                if let Err(error) = crate::host::open_url(ui.ctx(), REPORT_ISSUE_URL) {
+                    result.error = Some(error);
+                }
+            }
         }
     }
 }
+
+/// Where "Fehler melden" leads: GitHub's form for a new issue in Kritzel's repository.
+const REPORT_ISSUE_URL: &str = "https://github.com/DukeDuneMessiah/Kritzel/issues/new";
 
 /// Defaults for new text boxes, the same as the "Neue Textfelder" menu of the Goodnotes tool row (user wish
 /// 2026-12-01): font, size, color, bold/italic/underline/strikethrough and alignment.
@@ -3760,6 +3841,80 @@ impl App {
             if let Err(error) = crate::web::download(text.as_bytes(), &name) {
                 self.toast(format!("Palette nicht gespeichert: {error:?}"));
             }
+        }
+    }
+}
+
+/// Colors offered for recognized shapes: red first (the default), then colors that read apart from black and blue ink.
+const SHAPE_COLORS: [u32; 8] = [
+    kritzel_core::shape_colors::DEFAULT_COLOR,
+    0xFF1E_88E5,
+    0xFF43_A047,
+    0xFFFB_8C00,
+    0xFF8E_24AA,
+    0xFF00_897B,
+    0xFFD8_1B60,
+    0xFF21_2121,
+];
+
+/// One row of color swatches; returns the color tapped. The control area lays out right to left, so the swatches
+/// are added in reverse to read left to right.
+fn shape_swatches(ui: &mut egui::Ui, th: &Theme, current: u32) -> Option<u32> {
+    let mut picked = None;
+    for &color in SHAPE_COLORS.iter().rev() {
+        if crate::widgets::color_swatch(ui, th, color, color == current).clicked() {
+            picked = Some(color);
+        }
+    }
+    picked
+}
+
+/// "Formen einfärben" in the modes card: held shapes in a color of their own (GitHub #2), for all or per family.
+fn shape_color_rows(c: &mut Card<'_>, colors: &mut kritzel_core::shape_colors::ShapeColors) {
+    use kritzel_core::shape_colors::Family;
+    let th = c.th;
+    c.switch(
+        &mut colors.on,
+        "Formen einfärben",
+        Some("Was beim Halten zur Form wird, bekommt eine eigene Farbe, damit sich Formen und Handschrift unterscheiden. Textmarker behalten ihre Farbe."),
+    );
+    if !colors.on {
+        return;
+    }
+    let all = colors.all;
+    c.row("Farbe der Formen", None, |ui| {
+        if let Some(color) = shape_swatches(ui, th, all) {
+            colors.all = color;
+        }
+    });
+    let mut per_family = !colors.families.is_empty();
+    c.switch(
+        &mut per_family,
+        "Je Formart eine eigene Farbe",
+        Some("Linien, Winkel, geschlossene Formen, Kurven und Mathe-Zeichen getrennt einfärben."),
+    );
+    if !per_family {
+        colors.families.clear();
+        return;
+    }
+    for (family, title) in [
+        (Family::Lines, "Linien und Pfeile"),
+        (Family::Angles, "Winkel"),
+        (Family::Closed, "Geschlossene Formen"),
+        (Family::Curves, "Kurven und Wellen"),
+        (Family::Math, "Mathe-Zeichen"),
+    ] {
+        let current = colors.family_color(family);
+        c.row(title, None, |ui| {
+            if let Some(color) = shape_swatches(ui, th, current) {
+                colors.set_family(family, Some(color));
+            }
+        });
+    }
+    // Switched on just now: every family starts with the common color, stored so the switch stays on.
+    if colors.families.is_empty() {
+        for family in Family::ALL {
+            colors.set_family(family, Some(colors.all));
         }
     }
 }

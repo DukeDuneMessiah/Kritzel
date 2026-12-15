@@ -68,6 +68,12 @@ pub struct SplitView {
     pub dark: bool,
 }
 
+/// Default laser pointer color (0xRRGGBB).
+pub const LASER_RED: u32 = 0xFF2D2D;
+
+/// Laser pointer colors offered in the tool row and the settings: red, green, blue, orange, violet, pink.
+pub const LASER_COLORS: [u32; 6] = [LASER_RED, 0x22C55E, 0x3B82F6, 0xFF8A00, 0xA855F7, 0xEC4899];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -98,6 +104,10 @@ pub struct Settings {
     /// Size of the library cards and their preview: `small`, `medium` (default) or `large` (the size before).
     #[serde(rename = "libraryCardSize")]
     pub library_card_size: String,
+    /// The start page in cards mode shows the row "Zuletzt geöffnet" (recently opened) below the notebooks
+    /// (default `true`); off, the start page shows only folders and notebooks.
+    #[serde(rename = "libraryShowRecent")]
+    pub library_show_recent: bool,
     /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
     /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
     #[serde(rename = "librarySort")]
@@ -120,6 +130,18 @@ pub struct Settings {
     pub present_mode: String,
     #[serde(rename = "shapeRecog")]
     pub shape_recognition: bool,
+    /// Held shapes in a color of their own, for all or per family (GitHub #2, `shape_colors`).
+    #[serde(rename = "shapeColors")]
+    pub shape_colors: crate::shape_colors::ShapeColors,
+    /// Look of new shapes from holding and the shape tool (user wish 2026-12-13, like Excalidraw): 0 clean, 1
+    /// hand-drawn, 2 sketchy (`sketch`).
+    #[serde(rename = "shapeSketch")]
+    pub shape_sketch: u8,
+    /// Brief, optional actions for sketches on empty paper and held angles.
+    #[serde(rename = "chartSuggestions")]
+    pub chart_suggestions: bool,
+    #[serde(rename = "angleSuggestions")]
+    pub angle_suggestions: bool,
     /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
     #[serde(rename = "scribbleErase")]
     pub scribble_erase: bool,
@@ -263,6 +285,9 @@ pub struct Settings {
     /// Laser pointer: a fading line (default) or only a dot.
     #[serde(rename = "laserLine")]
     pub laser_line: bool,
+    /// Laser pointer color (0xRRGGBB, default red), e.g. green or blue for online teaching (GitHub #2).
+    #[serde(rename = "laserColor")]
+    pub laser_color: u32,
     /// Look of the Goodnotes tool row: classic (light row) or modern (translucent bar with labels like the study
     /// bar).
     #[serde(rename = "toolRowModern")]
@@ -574,9 +599,14 @@ impl Default for Settings {
             library_preview: "same".into(),
             library_layout: "auto".into(),
             library_card_size: "medium".into(),
+            library_show_recent: true,
             library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
+            shape_colors: Default::default(),
+            shape_sketch: 0,
+            chart_suggestions: true,
+            angle_suggestions: true,
             scribble_erase: true,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
@@ -629,6 +659,7 @@ impl Default for Settings {
             text_strike: false,
             text_align: "left".into(),
             laser_line: true,
+            laser_color: LASER_RED,
             tool_row_modern: false,
             snap_enabled: true,
             snap_radius: 16.0,

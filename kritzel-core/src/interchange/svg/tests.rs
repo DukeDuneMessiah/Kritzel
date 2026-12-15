@@ -59,6 +59,29 @@ fn one_file_per_page_with_paper_strokes_shapes_and_text() {
     assert!(second.contains("<circle"), "dotted template");
 }
 
+/// Exported comments carry the numbers the app shows: through the notebook, from top to bottom (user request
+/// 2026-12-15), not the stored ones.
+#[test]
+fn comments_keep_their_numbers_through_the_notebook() {
+    let mut file = notebook();
+    let second: Vec<Element> = serde_json::from_str(
+        r#"[{"t":"c","id":"low","x":50,"y":250,"n":1,"text":"Unten"},
+            {"t":"c","id":"high","x":50,"y":20,"n":7,"text":"Oben"}]"#,
+    )
+    .unwrap();
+    file.pages.get_mut("b").unwrap().elements = second;
+    let options = ExportOptions {
+        pages: vec![1],
+        ..Default::default()
+    };
+    let exported = SVG.export(&file, &options).unwrap();
+    let svg = String::from_utf8(exported.files[0].bytes.clone()).unwrap();
+    assert!(
+        svg.contains("[2] Oben") && svg.contains("[3] Unten"),
+        "{svg}"
+    );
+}
+
 #[test]
 fn comments_can_be_left_out() {
     let file = notebook();

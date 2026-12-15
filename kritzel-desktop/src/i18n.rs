@@ -411,11 +411,17 @@ fn plural_in(lang: Lang, n: u64, one: &str, other: &str) -> String {
     form.replacen("{}", &n.to_string(), 1)
 }
 
-/// Keys of the English catalog (for the completeness test).
+/// Keys of the English catalog (for the completeness tests), also a line whose English is the German text again
+/// ("Ellipse"), which is listed but not stored.
 #[cfg(test)]
 pub fn has(de: &str) -> bool {
     let c = catalog(Lang::EN).expect("englischer Katalog");
-    c.exact.contains_key(de) || c.templates.iter().any(|t| fill(t, de, Lang::EN).is_some())
+    c.exact.contains_key(de)
+        || c.templates.iter().any(|t| fill(t, de, Lang::EN).is_some())
+        || LANGUAGES[1]
+            .source
+            .lines()
+            .any(|line| line.split_once('\t').is_some_and(|(key, _)| key == de))
 }
 
 /// Text of a variable (label of a command, title of a row …), as an owned string for egui.

@@ -128,6 +128,8 @@ mod clipboard;
 mod comment_list;
 #[path = "editor_comment_margin.rs"]
 mod comment_margin;
+#[path = "editor_comment_numbers.rs"]
+mod comment_numbers;
 #[path = "editor_comment_page.rs"]
 mod comment_page;
 #[path = "editor_comment_tool.rs"]
@@ -139,6 +141,8 @@ mod diagram_ui;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "editor_export.rs"]
 mod export;
+#[path = "editor_geometry.rs"]
+mod geometry_ui;
 #[path = "editor_gestures.rs"]
 mod gestures;
 #[path = "editor_header_dialogs.rs"]
@@ -167,8 +171,12 @@ mod pen_actions;
 mod pen_sets;
 #[path = "editor_pointer.rs"]
 mod pointer;
+#[path = "editor_signal.rs"]
+mod signal_ui;
 /// The app menu rows, also for menus outside the editor (header bar, library); see docs/UI_STYLE.md.
-pub(crate) use pointer::{menu_caption, menu_choice, menu_row, menu_separator, menu_width};
+pub(crate) use pointer::{
+    menu_caption, menu_choice, menu_frame, menu_row, menu_row_marked, menu_separator, menu_width,
+};
 #[path = "editor_changes.rs"]
 mod changes;
 #[path = "editor_presets.rs"]
@@ -230,7 +238,8 @@ use view::{CanvasFrame, View};
 const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
-type CommentMark = (geom::Bounds, Color32, Option<String>);
+/// Highlight of a comment: area, color, the text box it follows and the comment's id.
+type CommentMark = (geom::Bounds, Color32, Option<String>, String);
 
 /// Key of a header bar tool in the settings (`toolbarMore`).
 fn rail_key(id: u8) -> &'static str {
@@ -315,6 +324,8 @@ struct Cached {
     view: (f32, f32, f32),
     shape: Shape,
     revision: u64,
+    /// Number a comment marker was drawn with (bits of the `f64`), 0 for everything else.
+    number: u64,
 }
 
 enum PageEdit {
@@ -543,6 +554,12 @@ pub struct Editor {
     pub hover_opacity: u8,
     /// Progress ring at the pen tip while holding (setting `holdAnimation`).
     pub hold_animation: bool,
+    /// Held shapes in a color of their own (setting `shapeColors`).
+    pub shape_colors: kritzel_core::shape_colors::ShapeColors,
+    /// Look of new shapes: 0 clean, 1 hand-drawn, 2 sketchy (setting `shapeSketch`).
+    pub shape_sketch: u8,
+    /// The look was changed in the shape menu: written back into the settings.
+    shape_sketch_changed: bool,
     /// Show compact text labels under icon-only ribbon buttons (setting `showIconLabels`).
     pub show_icon_labels: bool,
     pub ribbon_draw_tools: u16,
@@ -709,9 +726,13 @@ pub struct Editor {
     hold_ring: Option<(f64, f64, f32)>,
     /// Offer to turn the last held shape back into handwriting.
     keep_ink: Option<shape_hold::KeepInk>,
+    /// Offer to show the annotation of the angle that was just drawn.
+    angle_confirmation: Option<shape_hold::AngleConfirmation>,
     /// Active Pomodoro / focus countdown timer shown on the canvas.
     focus_timer: Option<tools::FocusTimer>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
+    pub chart_suggestions: bool,
+    pub angle_suggestions: bool,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
     pub scribble_erase_turns: u8,
@@ -727,7 +748,7 @@ pub struct Editor {
         std::collections::HashSet<String>,
         Vec<Element>,
     )>,
-    /// While handwriting is restored it must not become a wire again.
+    /// While handwriting is restored it must stay ink.
     no_wire: bool,
     /// Snapping (settings `snapEnabled`, `snapRadius`, `snapGrid`).
     pub snap_enabled: bool,
@@ -768,6 +789,8 @@ pub struct Editor {
     erase_session: Option<kritzel_core::eraser::EraserSession>,
     /// Ink of other pages that leaves its page, per page id (`editor_overflow`): reached by eraser and lasso.
     overflow_cache: HashMap<String, overflow::PageOverflow>,
+    /// Numbers of the comments as shown, through the notebook (`editor_comment_numbers`).
+    comment_numbers: std::cell::RefCell<comment_numbers::CommentNumbers>,
     /// Other pages with ink over the edge that the running eraser may still move to (`editor_overflow`).
     erase_reach: Vec<overflow::Reach>,
     /// Page the current press acts on, decided in the input loop (`Editor::page_for_press`), for `pen_down`.
@@ -833,6 +856,8 @@ pub struct Editor {
     clear_page_confirm: bool,
     /// Laser pointer: line (setting `laserLine`) or dot, and its trail.
     pub laser_line: bool,
+    /// Laser pointer color, 0xRRGGBB (setting `laserColor`).
+    pub laser_color: u32,
     laser: laser::LaserTrail,
     /// Look of the tool row (setting `toolRowModern`) and the labels under its buttons in that look.
     pub row_modern: bool,
@@ -1035,6 +1060,12 @@ pub struct Editor {
     block_gallery: Option<blocks_ui::BlockGallery>,
     /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
     size_dialog: Option<sel_bar::SizeDialog>,
+    /// Open "Winkel" or "Welle" dialog (`editor_geometry`).
+    geometry_dialog: Option<geometry_ui::GeometryDialog>,
+    /// Pen or mouse pressed on the value of an angle (the angle's id): a tap opens its dialog.
+    angle_tap: Option<(TextTap, String)>,
+    /// Whether the one selected curve is a wave (`editor_geometry::selected_wave`).
+    wave_cache: geometry_ui::WaveCache,
     /// Choice "Deckend" of the fill menu (`None` = follow the selection).
     fill_solid: Option<bool>,
     ruler: Option<kritzel_core::ruler::Ruler>,
@@ -1082,6 +1113,14 @@ pub struct Editor {
     endless_menu_open: bool,
     /// Momentum after a finger swipe in the continuous view.
     fling: Option<kritzel_core::scroll_view::Fling>,
+    /// Mouse wheel notches still gliding in the continuous view and on an endless canvas (`wheel_glide_step`).
+    wheel_glide: Option<kritzel_core::scroll_view::WheelGlide>,
+    /// Touchpad steps in the continuous view, for momentum after the fingers lift (`wheel_glide_step`).
+    touchpad: kritzel_core::scroll_view::TouchpadScroll,
+    /// Wheel movement of this frame for the scroll trace (`take_scroll_trace`).
+    scroll_probe: view::ScrollProbe,
+    /// Running two-finger pan, for momentum once both fingers lift (`wheel_glide_step`).
+    two_finger: Option<view::TwoFingerPan>,
     fling_tracker: kritzel_core::scroll_view::FlingTracker,
     /// Last seen view and pointer position (follow-ups only on change).
     follow_seen: Option<(Vec2, f32, Option<Pos2>)>,
@@ -1106,6 +1145,10 @@ pub struct Editor {
     /// Pen icons of the classic view (only the tip carries the pen color), rasterized per kind and color.
     symbol_art: crate::pen_art::PenArt,
     diagram: diagram_ui::DiagramState,
+    /// Coordinate systems and their signals (`editor_signal`).
+    signal: signal_ui::SignalState,
+    /// Counts every change of the page's elements (`invalidate_shapes`), for caches keyed on it.
+    shapes_gen: u64,
 }
 
 fn round2(v: f64) -> f64 {
@@ -1241,6 +1284,9 @@ impl Editor {
             hover_style: HoverStyle::Ring,
             hover_opacity: 100,
             hold_animation: true,
+            shape_colors: Default::default(),
+            shape_sketch: 0,
+            shape_sketch_changed: false,
             show_icon_labels: false,
             ribbon_draw_tools: kritzel_core::settings::DEFAULT_RIBBON_DRAW_TOOLS,
             triple_tip: true,
@@ -1338,8 +1384,11 @@ impl Editor {
             pen_wheel_delay: 800,
             hold_ring: None,
             keep_ink: None,
+            angle_confirmation: None,
             focus_timer: None,
             hold_adjustment: None,
+            chart_suggestions: true,
+            angle_suggestions: true,
             shape_recognition: true,
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
@@ -1378,6 +1427,7 @@ impl Editor {
             erasing: false,
             erase_session: None,
             overflow_cache: HashMap::new(),
+            comment_numbers: Default::default(),
             erase_reach: Vec::new(),
             press_page: None,
             eraser_pixel: false,
@@ -1418,6 +1468,7 @@ impl Editor {
             erased_covers: Vec::new(),
             clear_page_confirm: false,
             laser_line: true,
+            laser_color: kritzel_core::settings::LASER_RED,
             laser: Default::default(),
             row_modern: false,
             row_labels: Vec::new(),
@@ -1524,6 +1575,9 @@ impl Editor {
             search_marks: Vec::new(),
             block_gallery: None,
             size_dialog: None,
+            geometry_dialog: None,
+            angle_tap: None,
+            wave_cache: None,
             fill_solid: None,
             ruler: None,
             ruler_edge: None,
@@ -1554,6 +1608,8 @@ impl Editor {
             text_icons: Icons::default(),
             symbol_art: Default::default(),
             diagram: Default::default(),
+            signal: Default::default(),
+            shapes_gen: 0,
             gesture: Default::default(),
             scroll_pages: false,
             endless_canvas_mode: Default::default(),
@@ -1561,6 +1617,10 @@ impl Editor {
             endless_edge: None,
             endless_menu_open: false,
             fling: None,
+            wheel_glide: None,
+            touchpad: Default::default(),
+            scroll_probe: Default::default(),
+            two_finger: None,
             fling_tracker: Default::default(),
             follow_seen: None,
             hand_tap: None,
@@ -1606,11 +1666,13 @@ impl Editor {
             preview.invalidate();
             self.strip_repaint = true;
         }
+        self.comment_numbers.get_mut().forget(page);
         &mut self.file.pages.entry(page.to_owned()).or_default().elements
     }
     fn invalidate_shapes(&mut self) {
         self.cache.clear();
         self.finished_page = None;
+        self.shapes_gen = self.shapes_gen.wrapping_add(1);
     }
     fn snapshot(&mut self) {
         let s = self.elements().to_vec();
@@ -1943,8 +2005,11 @@ impl Editor {
             return;
         }
         self.finish_text();
-        // The page left may have been edited: its overflowing ink is found again when needed.
+        // The page left may have been edited: its overflowing ink and its comments' order are found again when needed.
         self.overflow_page_left();
+        if let Some(page) = self.file.meta.pages.get(self.page) {
+            self.comment_numbers.get_mut().forget(&page.id);
+        }
         // Its steps stay in the history under its name (GitHub #2: undo stopped at every page switch, in the
         // continuous view already while scrolling past a page).
         self.name_history_page();
@@ -2065,6 +2130,7 @@ impl Editor {
                 .as_ref()
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
+            || self.geometry_dialog.is_some()
             || self.alignment.is_some()
             // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).
             || self.split.editor.as_ref().is_some_and(|right| {
@@ -2072,6 +2138,7 @@ impl Editor {
                     || right.comment.is_some()
                     || right.media.has_dialog()
                     || right.size_dialog.is_some()
+                    || right.geometry_dialog.is_some()
             })
             || self.link_prompt.is_some()
             || self.delete_page_prompt
@@ -2381,9 +2448,11 @@ impl Editor {
         if self.width_menu {
             self.width_popup(ui, th, icons);
         }
-        // Goodnotes style: the tool row below the header bar and the "Seite leeren" confirmation.
+        // Goodnotes style: the tool row below the header bar and the "Seite leeren" confirmation. With a document
+        // alongside it stays over the notebook's half (and folds there when that half gets narrow).
         if !self.one_note_layout && !present && !full_view {
-            self.tool_row(ui, th, icons, below);
+            let span = self.notebook_span(canvas);
+            self.tool_row(ui, th, icons, span);
         } else {
             self.tool_row_rect = None;
         }
@@ -2432,6 +2501,7 @@ impl Editor {
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
         self.size_dialog_ui(ui, th);
+        self.geometry_dialog_ui(ui, th);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
         }
@@ -3128,6 +3198,7 @@ impl Editor {
     }
 
     fn do_undo(&mut self) {
+        self.angle_confirmation = None;
         // An open comment takes undo and redo of the main toolbar (its sheet has its own history).
         if self.comment_history(false) {
             return;
@@ -3160,6 +3231,7 @@ impl Editor {
         }
     }
     fn do_redo(&mut self) {
+        self.angle_confirmation = None;
         if self.comment_history(true) {
             return;
         }
@@ -4459,10 +4531,25 @@ impl Editor {
                 // Double resolution so that thin strokes do not break into gaps and beads; the texture is
                 // averaged linearly down to half size when drawn.
                 let ppp = ui.ctx().pixels_per_point() * 2.0;
+                // Comment markers with the numbers shown through the notebook (`editor_comment_numbers`); they can
+                // change without this page changing (a comment added on an earlier page), so they key the preview.
+                let numbers = if self.show_comments {
+                    self.comment_numbers_of(i)
+                } else {
+                    Vec::new()
+                };
+                let drawn = |e: &Element| comment_numbers::with_number(e, &numbers);
                 if render::GPU.get().is_some() {
                     let size = [(tw * ppp).round() as u32, (th_h * ppp).round() as u32];
                     let mut key = DefaultHasher::new();
-                    (z.to_bits(), size, ppp.to_bits(), self.textures.len()).hash(&mut key);
+                    (
+                        z.to_bits(),
+                        size,
+                        ppp.to_bits(),
+                        self.textures.len(),
+                        &numbers,
+                    )
+                        .hash(&mut key);
                     let key = key.finish();
                     let preview = self.strip_cache.entry(pg.id.clone()).or_default();
                     let to_t = move |x: f32, yy: f32| pos2(x * z, yy * z);
@@ -4471,7 +4558,11 @@ impl Editor {
                         elements
                             .iter()
                             .filter(|e| self.show_comments || !matches!(e, Element::Comment(_)))
-                            .map(|e| render::element_thumb(e, z, &to_t, &clip, &self.textures))
+                            .map(|e| {
+                                let renumbered = drawn(e);
+                                let e = renumbered.as_ref().unwrap_or(e);
+                                render::element_thumb(e, z, &to_t, &clip, &self.textures)
+                            })
                             .collect()
                     };
                     // Floating bar: it is drawn after the canvas. A change from this frame only reaches the
@@ -4518,7 +4609,11 @@ impl Editor {
                         .elements
                         .iter()
                         .filter(|e| self.show_comments || !matches!(e, Element::Comment(_)))
-                        .map(|e| render::element_thumb(e, z, &to_s, &clip, &self.textures))
+                        .map(|e| {
+                            let renumbered = drawn(e);
+                            let e = renumbered.as_ref().unwrap_or(e);
+                            render::element_thumb(e, z, &to_s, &clip, &self.textures)
+                        })
                         .collect();
                     clip.extend(shapes);
                 }
@@ -5740,6 +5835,7 @@ impl Editor {
                 self.fling_tracker.clear();
             }
             self.fling = None;
+            self.stop_wheel_motion();
         } else {
             self.finger_pinch(multi, now);
         }
@@ -5761,6 +5857,11 @@ impl Editor {
         {
             self.wheel_navigation(ui, &resp, rect, pen, multi);
         }
+        // A press catches a running momentum before it moves on in this frame (like a finger on a phone's list).
+        if pen.samples.iter().any(|s| s.phase == Phase::Down) {
+            self.fling = None;
+        }
+        self.wheel_glide_step(ui.ctx(), rect);
         self.enforce_locked_view(rect);
         if self.scroll_mode() {
             if fitting {
@@ -5777,6 +5878,8 @@ impl Editor {
             if !palm_blocked || !touching {
                 self.follow_scroll(rect, hover);
             }
+        } else {
+            self.fling_step(ui.ctx(), rect);
         }
         let (pw, ph) = (self.page_ref().w as f32, self.page_ref().h as f32);
         let view = self.view(rect);
@@ -5800,6 +5903,9 @@ impl Editor {
             tip_time,
         };
 
+        self.show_keep_ink(ui, rect, th);
+        self.show_angle_confirmation(ui, th, &cx);
+        self.show_chart_offer(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
@@ -5828,11 +5934,10 @@ impl Editor {
         // Highlight commented places below the ink.
         self.paint_comment_anchors(&painter, rect, view);
         let mut shapes = self.paint_finished(ui, &painter, rect, view);
-        self.push_live_shapes(&painter, view, &mut shapes);
+        self.push_live_shapes(&painter, th, view, &mut shapes);
         painter.extend(shapes);
         self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);
-        self.show_keep_ink(ui, rect);
         self.show_focus_timer(ui, rect, th);
         self.paint_study_covers(&painter, &cx, th);
         if endless {
@@ -5841,6 +5946,8 @@ impl Editor {
         let to_screen = move |x, y| view.to_screen(x, y);
         self.paint_ruler(&painter, view.zoom, &to_screen);
         self.paint_selection(&painter, th, rect, view);
+        self.update_signal_focus(ui, view);
+        self.paint_signal_ui(&painter, th, view);
         self.paint_comment_drag(&painter, view);
         self.paint_comment_tool(&painter, th, view);
         self.paint_diagram_marker(ui, &painter, view);
@@ -5871,7 +5978,10 @@ impl Editor {
         }
         self.adopt_text_selection();
         self.inline_text_editor(ui, rect, th, view.zoom, &to_screen);
-        self.text_frame(ui, th, view);
+        self.text_frame(ui, th, rect, view);
+        if let Some(draft) = &mut self.text_edit {
+            draft.follow_anchors(ui.painter());
+        }
         self.inline_table_ui(ui, th, view);
         self.text_toolbar(ui, rect, th);
         self.text_history_observe(ui.ctx());
@@ -6062,7 +6172,7 @@ impl Editor {
         }
     }
 
-    pub fn shortcuts(&mut self, ctx: &egui::Context) -> bool {
+    pub fn shortcuts(&mut self, ctx: &egui::Context) {
         if self.pdf_clip.is_some()
             || self.search_window.is_some()
             || self.media.has_dialog()
@@ -6070,16 +6180,16 @@ impl Editor {
             || self.alignment.is_some()
             || self.active().alignment.is_some()
         {
-            return false;
+            return;
         }
         // An open comment: keys and clipboard act on its sheet (`editor_comments`).
         if self.active().comment.is_some() {
             self.comment_sheet_shortcuts(ctx);
-            return false;
+            return;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.begin_search();
-            return false;
+            return;
         }
         // Ctrl+Alt+M like Word: comment the selection, otherwise a new comment at the pointer (or in the middle).
         if ctx.input_mut(|input| {
@@ -6089,60 +6199,61 @@ impl Editor {
             )
         }) {
             self.comment_shortcut();
-            return false;
+            return;
         }
         self.clipboard_shortcuts(ctx);
         if self.split.active {
             if let Some(right) = &mut self.split.editor {
-                return right.shortcuts(ctx);
+                right.shortcuts(ctx);
+                return;
             }
         }
         if self.inline_table.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_inline_table();
             }
-            return false;
+            return;
         }
         if self.cards.writing() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_note_card();
             }
-            return false;
+            return;
         }
         if self.text_edit.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_text();
             }
-            return false;
+            return;
         }
         if ctx.egui_wants_keyboard_input() {
-            return false;
+            return;
         }
         // The open snippet bar closes itself on Escape; everything else (copy, cut, paste, undo) keeps working.
         if self.block_gallery.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             if self.cancel_comment_tool() || self.clear_pdf_text() || self.clear_pdf_matches() {
-                return false;
+                return;
             }
             if self.object_context.is_some()
                 || self.object_touch.is_some()
                 || self.shape_touch.is_some()
             {
                 self.cancel_object_touch();
-                return false;
+                return;
             }
             if self.study.state.active {
                 self.set_study_mode(false);
-                return false;
+                return;
             }
             if self.study.covering {
                 self.toggle_cover_tool();
-                return false;
+                return;
             }
             if self.live.is_some() {
                 self.cancel_canvas_input();
-                return false;
+                return;
             }
             if self.shape_menu
                 || self.width_menu
@@ -6153,9 +6264,19 @@ impl Editor {
                 self.width_menu = false;
                 self.shape_draft = None;
                 self.text_tap = None;
-                return false;
+                return;
             }
-            return true;
+            // Escape leaves what is going on, never the notebook (user report 2026-12-15: it went back to the
+            // library, while Escape usually means leaving the current tool): first a selection, then a tool other
+            // than a pen goes back to the pen.
+            if !self.sel.is_empty() || self.sel_bar.is_some() {
+                self.sel.clear();
+                self.pinch_selection.clear();
+                self.sel_bar = None;
+            } else if !matches!(self.tool, Tool::Pen(_)) {
+                self.select_tool(Tool::Pen(self.shape_pen));
+            }
+            return;
         }
         if ctx.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
@@ -6190,7 +6311,6 @@ impl Editor {
         if fit {
             self.fit_pending = true;
         }
-        false
     }
 
     /// A pen stroke is being drawn. The UI itself then does not need its intermediate points.

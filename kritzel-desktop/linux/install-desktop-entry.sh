@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Kritzel for the current user as an app with its icon: start menu, task bar (under Wayland the compositor
-# finds the icon through the app ID `ch.kritzel.desktop`) and the action "Bildschirmausschnitt in Kritzel", which can
+# finds the icon through the app ID `io.github.DukeDuneMessiah.Kritzel`) and the action "Bildschirmausschnitt in Kritzel", which can
 # be put on a key or a pen button in the desktop settings.
 #   kritzel-desktop/linux/install-desktop-entry.sh [path to the kritzel-desktop program]
 # Remove again: kritzel-desktop/linux/install-desktop-entry.sh --remove
@@ -8,8 +8,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-entry="$data/applications/ch.kritzel.desktop.desktop"
-png="$data/icons/hicolor/256x256/apps/ch.kritzel.desktop.png"
+entry="$data/applications/io.github.DukeDuneMessiah.Kritzel.desktop"
+png="$data/icons/hicolor/256x256/apps/io.github.DukeDuneMessiah.Kritzel.png"
 if [ "${1:-}" = "--remove" ]; then
     rm -f "$entry" "$png"
     echo "Kritzel-Starter entfernt."
@@ -23,7 +23,7 @@ if [ ! -x "$bin" ]; then
 fi
 mkdir -p "$(dirname "$entry")" "$(dirname "$png")"
 cp "$repo/kritzel-desktop/assets/icon.png" "$png"
-sed "s|@BIN@|$bin|g" "$here/ch.kritzel.desktop.desktop" > "$entry"
+sed "s|@BIN@|$bin|g" "$here/io.github.DukeDuneMessiah.Kritzel.desktop" > "$entry"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data/applications" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$data/icons/hicolor" >/dev/null 2>&1 || true
 echo "Kritzel ist im Startmenü: $entry"

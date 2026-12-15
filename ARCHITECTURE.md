@@ -114,6 +114,27 @@ Workflow for a new feature:
   - A comment page is an ordinary entry of `doc.json` `pages` with `"attachedTo": "<page id>"` (`page_attach`): it
     belongs to that page by id, not by position, is shown beside it and does not count as a page of its own. Saving,
     sync, merge and copy treat it as a page; older versions show it as an ordinary page.
+  - An angle (2026-12-13) is a shape with `"k": "ANGLE"` and three points: the end of the first leg, the vertex and
+    the end of the second leg. Its value is the turn from the first leg to the second (`angle_shape`), so reflex and
+    straight angles need no extra field; mirroring swaps the legs. Optional `"angleMark": "arc" | "none"` (absent:
+    a square at 90°, else an arc), `"angleLabel": false` and `"angleDashed": true` (dashes in the arc). A newly drawn angle
+    stores both legs with the mark and value hidden. The shared UI previews the annotation while holding and offers to store
+    it for two seconds after lift-off. Older versions draw it as an open polyline: both legs, without mark and value.
+  - Hand-drawn shapes (2026-12-13): a shape with `"sketch": {"seed": n, "rough": r}` is drawn as if by hand (`sketch`,
+    rough.js method, `r` 1 hand-drawn, 2 sketchy; optional `"fill": "cross" | "solid"`, absent = hatched); its points
+    stay clean for editing. Older versions draw it clean.
+  - Page template `BLUEPRINT` (2026-12-13): a white grid on the page's paper color (blue when chosen on white).
+    Older versions show blank paper in that color.
+  - Signals in coordinate systems (2026-12-14, `docs/COORDINATE_SYSTEMS.md`): a shape with `"k": "SIGNAL"` whose `p`
+    is the drawn polyline (page points) and whose `"sig": {"f", "t0", "w", "a", "y0", "T", "from", "to"}` holds the
+    signal in axis units (`f`: rect, dirac, step, tri, sine, saw, ramp, exp; `T` absent = once; `from`/`to` absent =
+    whole axis). It belongs to the chart (`g`) it lies in, by position. Older versions draw the polyline (impulses as
+    lines without heads). A chart's `s` may hold `"sk": {"seed", "rough"}` (hand-drawn axes) and `"xn"`, `"yn"` (axis
+    names); older versions ignore them.
+    A plotted equation uses `sig.f = "eq"` with the source in the shape's `expr` string. Optional `breaks` lists
+    point indices where a new visible run starts after clipping. `phaseAnchor` stores a pinned time in axis units.
+    Older readers can display the sampled polyline but may join separate runs. The shape's normal color, width
+    and dash fields apply to signals too. The settings `chartSuggestions` and `angleSuggestions` default to true.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

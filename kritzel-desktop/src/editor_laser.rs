@@ -91,7 +91,7 @@ impl Editor {
     /// Draws the trail (line) or the dot over the page.
     pub(super) fn paint_laser(&mut self, ui: &Ui, painter: &egui::Painter, view: View) {
         let now = ui.input(|i| i.time);
-        let red = Color32::from_rgb(0xFF, 0x2D, 0x2D);
+        let red = laser_rgb(self.laser_color);
         // Dot mode with the mouse: the dot follows the pointer also without pressing.
         if self.tool == Tool::Laser
             && !self.laser_line
@@ -132,10 +132,7 @@ impl Editor {
                 ));
                 painter.add(egui::Shape::line(
                     smooth,
-                    Stroke::new(
-                        1.4,
-                        Color32::from_rgb(0xFF, 0xCC, 0xCC).gamma_multiply(0.85 * alpha),
-                    ),
+                    Stroke::new(1.4, laser_core(red).gamma_multiply(0.85 * alpha)),
                 ));
             }
             last = screen.last().copied().or(last);
@@ -150,6 +147,17 @@ impl Editor {
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
+}
+
+/// The laser color (0xRRGGBB) as a color to draw.
+pub(super) fn laser_rgb(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// The luminous core of the trail: the color most of the way to white (red gives the former pale pink).
+fn laser_core(color: Color32) -> Color32 {
+    let lift = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * 0.78).round() as u8;
+    Color32::from_rgb(lift(color.r()), lift(color.g()), lift(color.b()))
 }
 
 /// One Chaikin corner-cutting pass over screen points so the laser trail curves smoothly while keeping endpoints exact.
@@ -246,5 +254,54 @@ mod tests {
         assert_eq!(smoothed.first().copied(), Some(raw[0]));
         assert_eq!(smoothed.last().copied(), Some(raw[2]));
         assert!(smoothed.len() > raw.len());
+    }
+
+    /// GitHub #2: the laser in another color for online teaching; its trail and dot take that color.
+    #[test]
+    fn the_laser_draws_in_the_chosen_color() {
+        let colors_of = |rgb: u32| {
+            let mut ed = editor_with(serde_json::json!([]), Tool::Laser);
+            ed.laser_line = true;
+            ed.laser_color = rgb;
+            ed.laser_down(10.0, 10.0, 0.0);
+            for i in 1..10 {
+                ed.laser_move(10.0 + i as f64 * 8.0, 10.0, i as f64 * 0.01);
+            }
+            let ctx = egui::Context::default();
+            let mut colors = Vec::new();
+            ctx.run_ui(Default::default(), |ui| {
+                let painter = ui.painter().clone();
+                let view = ed.view(ui.max_rect());
+                ed.paint_laser(ui, &painter, view);
+            })
+            .textures_delta
+            .clear();
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let painter = ui.painter().clone();
+                let view = ed.view(ui.max_rect());
+                ed.paint_laser(ui, &painter, view);
+            });
+            output.textures_delta.clear();
+            for clipped in &output.shapes {
+                if let egui::epaint::Shape::Path(path) = &clipped.shape {
+                    if let egui::epaint::ColorMode::Solid(c) = path.stroke.color {
+                        colors.push(c);
+                    }
+                }
+                if let egui::epaint::Shape::Circle(circle) = &clipped.shape {
+                    colors.push(circle.fill);
+                }
+            }
+            colors
+        };
+        let green = colors_of(0x22C55E);
+        assert!(
+            green.iter().any(|c| c.g() > c.r() && c.g() > c.b()),
+            "{green:?}"
+        );
+        assert!(
+            !green.iter().any(|c| c.r() > 200 && c.g() < 100),
+            "no red left"
+        );
     }
 }

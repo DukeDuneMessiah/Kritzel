@@ -139,6 +139,7 @@ impl ShapeChoice {
             // Thin like the line icons of the rest of the row (user report 2026-12-12: 1.8 looked too bold).
             width: 1.3,
             periods: kritzel_core::shapes::SINE_PERIODS,
+            seed: 7,
         }
         .element(String::new())
     }
@@ -171,6 +172,8 @@ pub(super) struct ShapeDraft {
     width: f64,
     /// Repetitions of a sine.
     periods: u32,
+    /// Seed of the hand-drawn look, fixed for the whole drag so the wobble does not flicker.
+    pub(super) seed: u32,
 }
 
 impl ShapeDraft {
@@ -598,6 +601,7 @@ impl Editor {
             color: self.color() as i32 as i64,
             width: self.width() * self.page_scale(),
             periods: self.sine_periods,
+            seed: kritzel_core::sketch::seed(super::now_ms(), self.next_id),
         });
     }
 
@@ -640,6 +644,27 @@ impl Editor {
     }
 
     /// A new shape takes the line style chosen for the pen (solid, dashed, dotted, dash-dot), also while it is dragged.
+    /// Roughness of the chosen look of new shapes, `None` for clean ones (setting `shapeSketch`).
+    pub(super) fn sketch_roughness(&self) -> Option<f64> {
+        match self.shape_sketch {
+            1 => Some(kritzel_core::sketch::HAND),
+            2 => Some(kritzel_core::sketch::SKETCHY),
+            _ => None,
+        }
+    }
+
+    /// Gives a new shape the chosen look (hand-drawn or sketchy, like Excalidraw) with `seed`. Wires of a circuit,
+    /// highlighters and math signs stay clean.
+    pub(super) fn apply_shape_look(&self, element: &mut Element, seed: u32) {
+        if let Some(roughness) = self.sketch_roughness()
+            && !self.schematic_mode
+            && let Element::Shape(shape) = element
+            && kritzel_core::sketch::can_sketch(shape)
+        {
+            kritzel_core::sketch::Sketch::new(seed, roughness).store(shape);
+        }
+    }
+
     pub(super) fn apply_pen_dash(&self, element: &mut Element) {
         if self.pen_dash != 0
             && !self.hl()
@@ -668,6 +693,7 @@ impl Editor {
         let id = format!("f{}-{}", super::now_ms(), self.next_id);
         element.set_id(id.clone());
         self.apply_pen_dash(&mut element);
+        self.apply_shape_look(&mut element, draft.seed);
         self.snapshot();
         if self.schematic_mode {
             kritzel_core::schematic::mark_wire(&mut element);
@@ -680,6 +706,12 @@ impl Editor {
     pub(super) fn shape_popup(&mut self, response: &egui::Response, th: &Theme) {
         let mut chosen = None;
         let mut return_to_pen = false;
+        // The look is read and changed through locals: the popup holds `self.shape_menu`.
+        let mut look = self.shape_sketch;
+        let tile_look = self
+            .sketch_roughness()
+            .filter(|_| !self.schematic_mode)
+            .map(|roughness| kritzel_core::sketch::Sketch::new(7, roughness));
         // Its own id: the header button also has a right-click menu, which would otherwise share the popup id of the
         // button. Only a click outside closes it (user report 2026-11-30: the menu vanished under the mouse).
         egui::Popup::from_response(response)
@@ -734,6 +766,20 @@ impl Editor {
                         ui.close();
                     }
                 }
+                // Look of new shapes (user wish 2026-12-13: hand-drawn like Excalidraw), in both views.
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Aussehen"))
+                        .font(crate::theme::font(12.5, crate::theme::W::Semi))
+                        .color(th.muted),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for (value, text) in [(0, "Glatt"), (1, "Handgezeichnet"), (2, "Skizze")] {
+                        if crate::widgets::chip(ui, th, look == value, text).clicked() {
+                            look = value;
+                        }
+                    }
+                });
+                ui.add_space(2.0);
                 let max_h = (ui.ctx().content_rect().height() - 120.0).max(220.0);
                 let mut body = |ui: &mut egui::Ui| {
                     let mut group =
@@ -778,8 +824,16 @@ impl Editor {
                                             periods: kritzel_core::shapes::SINE_PERIODS,
                                             snapped: None,
                                             path: vec![],
+                                            seed: 7,
                                         };
-                                        if let Some(element) = preview.element(String::new()) {
+                                        if let Some(mut element) = preview.element(String::new()) {
+                                            // The tiles show the chosen look.
+                                            if let (Some(sketch), Element::Shape(shape)) =
+                                                (tile_look, &mut element)
+                                                && kritzel_core::sketch::can_sketch(shape)
+                                            {
+                                                sketch.store(shape);
+                                            }
                                             let origin =
                                                 pos2(rect.center().x - 16.0, rect.top() + 3.0);
                                             ui.painter().add(render::element(
@@ -857,6 +911,10 @@ impl Editor {
                     body(ui);
                 }
             });
+        if look != self.shape_sketch {
+            self.shape_sketch = look;
+            self.shape_sketch_changed = true;
+        }
         if return_to_pen {
             self.toggle_tool(Tool::Shape);
         } else if let Some(choice) = chosen {
@@ -882,6 +940,23 @@ mod tests {
         }))
         .unwrap();
         Editor::new(KritzelFile::new(meta), None)
+    }
+
+    /// GitHub #2: the shapes menu showed "Doppel", "Summe", "Wichtig" … in the English interface. The names reach
+    /// `tx` through variables, which the source scan of the i18n test cannot see, so every one is checked here.
+    #[test]
+    fn every_shape_name_and_tile_name_has_an_english_entry() {
+        let names = ShapeChoice::ALL
+            .iter()
+            .map(|(_, label)| ShapeChoice::name(label))
+            .chain(ShapeChoice::math().map(|(_, name)| name))
+            .chain(ShapeChoice::symbols().map(|(_, name)| name));
+        let mut missing: Vec<&str> = names
+            .flat_map(|name| [name, ShapeChoice::tile_name(name)])
+            .filter(|text| !crate::i18n::has(text))
+            .collect();
+        missing.dedup();
+        assert!(missing.is_empty(), "missing in en.tsv: {missing:?}");
     }
 
     /// Example `claude/beispiele/pfeile/`: `cargo test -p kritzel-desktop --lib example_notebook_arrows -- --ignored`.
@@ -960,6 +1035,155 @@ mod tests {
         crate::host::save_notebook(&ed.file, &dir.join("Beispiel Pfeile.kritzel")).unwrap();
     }
 
+    /// Example `claude/beispiele/handgezeichnet/` (user wish 2026-12-13, like Excalidraw): every shape of the menus
+    /// clean, hand-drawn and sketchy side by side, made with the shape tool like by hand.
+    /// `cargo test -p kritzel-desktop --lib example_notebook_hand_drawn -- --ignored`.
+    #[test]
+    #[ignore]
+    fn example_notebook_hand_drawn() {
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-handgezeichnet", "title": "Beispiel Handgezeichnet", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "DOTS"},
+                {"id": "p2", "w": 595, "h": 842, "tpl": "DOTS"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        let ink = -14_540_254_i64;
+        let text = |id: &str, text: &str, x: f64, y: f64, size: f64| {
+            serde_json::from_value::<Element>(serde_json::json!({
+                "t":"x","id":id,"text":text,"x":x,"y":y,"size":size,"c":ink
+            }))
+            .unwrap()
+        };
+        ed.elements_mut().extend([
+            text("titel", "Formen: glatt oder handgezeichnet", 40.0, 26.0, 20.0),
+            text(
+                "hinweis",
+                "Formen-Menü › Aussehen (oder Einstellungen › Modi): Glatt, Handgezeichnet, Skizze. Gilt für neue Formen aus\ndem Halten und dem Formen-Werkzeug. Ausgewählte Formen: „Handgezeichnet“ in der Auswahlleiste.",
+                40.0,
+                56.0,
+                10.5,
+            ),
+            text("k0", "Glatt", 70.0, 100.0, 13.0),
+            text("k1", "Handgezeichnet", 240.0, 100.0, 13.0),
+            text("k2", "Skizze", 430.0, 100.0, 13.0),
+        ]);
+        ed.select_tool(Tool::Shape);
+        ed.pen_dash = 0;
+        let rows = [
+            ShapeChoice::Line,
+            ShapeChoice::Arrow,
+            ShapeChoice::DoubleArrow,
+            ShapeChoice::ElbowArrow,
+            ShapeChoice::Rect,
+            ShapeChoice::Ellipse,
+            ShapeChoice::Triangle,
+            ShapeChoice::Diamond,
+            ShapeChoice::Star,
+            ShapeChoice::Sine,
+        ];
+        for (row, choice) in rows.into_iter().enumerate() {
+            let top = 130.0 + row as f64 * 70.0;
+            for look in 0..3u8 {
+                ed.shape_sketch = look;
+                ed.shape_choice = choice;
+                let left = 50.0 + f64::from(look) * 180.0;
+                let (start, end) = match choice {
+                    ShapeChoice::Line | ShapeChoice::Arrow | ShapeChoice::DoubleArrow => {
+                        ((left, top + 40.0), (left + 140.0, top + 10.0))
+                    }
+                    _ => ((left, top), (left + 140.0, top + 52.0)),
+                };
+                ed.begin_shape(start.0, start.1);
+                ed.update_shape(end.0, end.1);
+                ed.finish_shape(end.0, end.1);
+            }
+        }
+        // Second page: a small sketch with angles, a filled box and a wave, all hand-drawn.
+        ed.page = 1;
+        ed.elements_mut().push(text(
+            "titel2",
+            "Eine Skizze, ganz handgezeichnet",
+            40.0,
+            26.0,
+            20.0,
+        ));
+        let sketched = |kind: &str, p: Vec<f64>, fill: Option<i64>, n: u32| -> Element {
+            let mut shape: kritzel_core::model::Shape = serde_json::from_value(serde_json::json!({
+                "id": format!("h{n}"), "k": kind, "pen": "BALLPOINT", "c": ink, "w": 2.2, "p": p
+            }))
+            .unwrap();
+            shape.f = fill;
+            kritzel_core::sketch::Sketch::new(1000 + n, kritzel_core::sketch::HAND)
+                .store(&mut shape);
+            Element::Shape(shape)
+        };
+        let page2 = vec![
+            sketched("RECT", vec![60.0, 90.0, 260.0, 190.0], Some(0x40FF_C107), 1),
+            sketched(
+                "ELLIPSE",
+                vec![420.0, 140.0, 500.0, 140.0, 420.0, 190.0],
+                None,
+                2,
+            ),
+            sketched("ARROW", vec![260.0, 140.0, 335.0, 140.0], None, 3),
+            sketched(
+                kritzel_core::angle_shape::KIND,
+                vec![
+                    80.0 + 150.0 * 0.5,
+                    380.0 - 150.0 * 0.866,
+                    80.0,
+                    380.0,
+                    260.0,
+                    380.0,
+                ],
+                None,
+                4,
+            ),
+            sketched(
+                kritzel_core::angle_shape::KIND,
+                vec![340.0, 230.0, 340.0, 380.0, 520.0, 380.0],
+                None,
+                5,
+            ),
+            sketched(
+                "POLY",
+                vec![120.0, 460.0, 240.0, 640.0, 40.0, 640.0],
+                None,
+                6,
+            ),
+        ];
+        ed.elements_mut().extend(page2);
+        if let Some(Element::Shape(mut sine)) = kritzel_core::shapes::shape_from_drag(
+            "SINE",
+            (300.0, 520.0),
+            (540.0, 620.0),
+            "h7",
+            "BALLPOINT",
+            ink,
+            2.2,
+        ) {
+            kritzel_core::sketch::Sketch::new(1007, kritzel_core::sketch::HAND).store(&mut sine);
+            ed.elements_mut().push(Element::Shape(sine));
+        }
+        ed.page = 0;
+        let hand_drawn = ed
+            .file
+            .pages
+            .values()
+            .flat_map(|p| &p.elements)
+            .filter(
+                |e| matches!(e, Element::Shape(s) if kritzel_core::sketch::Sketch::of(s).is_some()),
+            )
+            .count();
+        assert_eq!(hand_drawn, 20 + 7);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/handgezeichnet");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel Handgezeichnet.kritzel")).unwrap();
+    }
+
     fn hand_wave(left: f64, center: f64, phase: f64, periods: f64) -> Vec<f64> {
         (0..=80)
             .flat_map(|i| {
@@ -1013,7 +1237,7 @@ mod tests {
                 "the held wave should be previewed in math mode={math}"
             );
             let ink = ed.live.take().unwrap();
-            ed.commit_held_shapes(ink);
+            ed.commit_held_shapes(ink, 0);
             let [Element::Shape(shape)] = ed.elements() else {
                 panic!("the preview should commit as one object")
             };
@@ -2007,7 +2231,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                     ..Default::default()
                 },
                 |ui| {
-                    assert!(!ed.shortcuts(ui.ctx()));
+                    ed.shortcuts(ui.ctx());
                 },
             );
             output.textures_delta.clear();
@@ -2016,6 +2240,50 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 assert_eq!(ed.elements(), saved);
             }
         }
+    }
+
+    /// User report 2026-12-15: Escape left the notebook for the library. It now leaves what is going on: first the
+    /// selection, then a tool other than a pen goes back to the pen; with the pen it does nothing.
+    #[test]
+    fn escape_leaves_the_selection_then_the_tool_but_never_the_notebook() {
+        let mut ed = editor();
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved".into();
+        ed.finish_text();
+        ed.select_tool(Tool::Pen("FOUNTAIN"));
+        ed.select_tool(Tool::Eraser);
+        ed.sel = vec![ed.elements()[0].id().unwrap().to_string()];
+        let ctx = egui::Context::default();
+        let escape = |ed: &mut Editor| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| ed.shortcuts(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        escape(&mut ed);
+        assert!(ed.sel.is_empty(), "first the selection");
+        assert!(ed.tool == Tool::Eraser, "the tool stays for now");
+        escape(&mut ed);
+        assert!(
+            ed.tool == Tool::Pen("FOUNTAIN"),
+            "back to the pen it came from"
+        );
+        escape(&mut ed);
+        assert!(
+            ed.tool == Tool::Pen("FOUNTAIN"),
+            "with the pen nothing happens"
+        );
+        assert_eq!(ed.elements().len(), 1);
     }
 
     #[test]
@@ -2045,7 +2313,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                     ..Default::default()
                 },
                 |ui| {
-                    assert!(!ed.shortcuts(ui.ctx()));
+                    ed.shortcuts(ui.ctx());
                 },
             );
             output.textures_delta.clear();
@@ -2068,7 +2336,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 ..Default::default()
             },
             |ui| {
-                assert!(!ed.shortcuts(ui.ctx()));
+                ed.shortcuts(ui.ctx());
                 ed.canvas(
                     ui,
                     &Theme::LIGHT,

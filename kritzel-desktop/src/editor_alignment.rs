@@ -10,6 +10,19 @@ pub(super) struct AlignmentDraft {
     preview: Vec<Element>,
     alignment: InkAlignment,
     degrees: f64,
+    /// Also put each word on the common baseline (GitHub #2); `None` when the selection has no several words.
+    words: Option<bool>,
+}
+
+impl AlignmentDraft {
+    fn update_preview(&mut self) -> Result<(), String> {
+        self.preview = if self.words == Some(true) {
+            self.alignment.preview_words(&self.original, self.degrees)?
+        } else {
+            self.alignment.preview(&self.original, self.degrees)?
+        };
+        Ok(())
+    }
 }
 
 fn picked<'a>(elements: &'a [Element], ids: &[String]) -> impl Iterator<Item = &'a Element> {
@@ -26,14 +39,19 @@ impl Editor {
         let original: Vec<_> = picked(self.elements(), &self.sel).cloned().collect();
         let degrees = alignment.suggestion.unwrap_or(0.0);
         let preview = alignment.preview(&original, degrees)?;
-        self.alignment = Some(AlignmentDraft {
+        // Word by word is on whenever the line has several words to move.
+        let words = kritzel_core::ink_alignment::has_words(&preview).then_some(true);
+        let mut draft = AlignmentDraft {
             page: self.page_ref().id.clone(),
             selection: self.sel.clone(),
             original,
             preview,
             alignment,
             degrees,
-        });
+            words,
+        };
+        draft.update_preview()?;
+        self.alignment = Some(draft);
         Ok(())
     }
 
@@ -87,7 +105,13 @@ impl Editor {
                 )
                 .changed()
             {
-                draft.preview = draft.alignment.preview(&draft.original, draft.degrees)?;
+                draft.update_preview()?;
+            }
+            if let Some(words) = &mut draft.words
+                && crate::widgets::switch_row(ui, th, words, "Wörter auf eine Linie setzen")
+                    .changed()
+            {
+                draft.update_preview()?;
             }
             let width = (ui.ctx().content_rect().width() - 44.0).clamp(100.0, 430.0);
             let (rect, _) = ui.allocate_exact_size(vec2(width, 140.0), Sense::hover());
@@ -184,6 +208,46 @@ mod tests {
         assert_eq!(editor.undo.len(), 1);
         editor.do_undo();
         assert_eq!(editor.elements(), before);
+    }
+
+    /// GitHub #2: the words of a crooked line end up on one baseline, and the switch brings back the plain turn.
+    #[test]
+    fn words_move_onto_one_baseline_and_the_switch_turns_that_off() {
+        let mut editor = editor_with(
+            serde_json::json!([
+                {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[40,90,0.6,44,96,0.5,48,100,0.4]},
+                {"t":"s","id":"b","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[100,96,0.6,104,102,0.5,108,106,0.4]},
+                {"t":"s","id":"c","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[160,88,0.6,164,94,0.5,168,98,0.4]}
+            ]),
+            Tool::Lasso,
+        );
+        editor.sel = ["a", "b", "c"].map(str::to_owned).to_vec();
+        editor.begin_alignment().unwrap();
+        let mut draft = editor.alignment.take().unwrap();
+        assert_eq!(draft.words, Some(true));
+        let bottoms = |elements: &[Element]| -> Vec<f64> {
+            elements
+                .iter()
+                .map(|e| kritzel_core::selection::bounds(e).unwrap().b)
+                .collect()
+        };
+        let together = bottoms(&draft.preview);
+        assert!(
+            together.iter().all(|b| (b - together[0]).abs() < 0.5),
+            "{together:?}"
+        );
+        draft.words = Some(false);
+        draft.update_preview().unwrap();
+        let apart = bottoms(&draft.preview);
+        assert!((apart[1] - apart[2]).abs() > 2.0, "{apart:?}");
+        draft.words = Some(true);
+        draft.update_preview().unwrap();
+        editor.commit_alignment(draft).unwrap();
+        let stored = bottoms(editor.elements());
+        assert!(
+            stored.iter().all(|b| (b - stored[0]).abs() < 0.5),
+            "{stored:?}"
+        );
     }
 
     #[test]

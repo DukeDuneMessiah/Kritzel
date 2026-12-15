@@ -374,6 +374,8 @@ pub struct Library {
     pub preview_format: bool,
     /// Size of the notebook cards (setting `libraryCardSize`).
     pub card_size: CardSize,
+    /// The start page shows the row "Zuletzt geöffnet" below the notebooks (setting `libraryShowRecent`).
+    pub show_recent: bool,
     /// The plain "new notebook" is an endless one (setting), marked in the menu "Neu".
     pub new_endless: bool,
     /// Order of notebooks and folders (setting `librarySort`).
@@ -492,6 +494,18 @@ impl Library {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn location_name(&self) -> Option<&str> {
         self.location.as_deref()
+    }
+
+    /// Folders with the colors the library shows them in, for the cards of "Daneben öffnen". Archive and quick notes
+    /// stay out like in the home view's folder tiles (user report 2026-12-15); their notebooks are found by search.
+    pub fn folder_colors(&self) -> Vec<(String, Color32)> {
+        self.all_folders()
+            .into_iter()
+            .map(|folder| {
+                let color = self.folder_rgb(&folder);
+                (folder, color)
+            })
+            .collect()
     }
 
     pub fn split_candidates(&self, exclude: &str) -> Vec<Entry> {
@@ -621,6 +635,7 @@ impl Library {
             status: String::new(),
             preview_format: false,
             card_size: CardSize::Medium,
+            show_recent: true,
             new_endless: false,
             sort: SortOrder::default(),
         }
@@ -1462,23 +1477,7 @@ impl Library {
                 // app / OneDrive sync).
                 #[cfg(not(target_arch = "wasm32"))]
                 let side = if preview.pdf.is_none() {
-                    preview
-                        .page
-                        .extra
-                        .get("src")
-                        .and_then(|v| v.as_str())
-                        .map(|source| {
-                            let index = preview
-                                .page
-                                .extra
-                                .get("idx")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0) as usize;
-                            (
-                                e.path.with_extension("src").join(format!("{source}.pdf")),
-                                index,
-                            )
-                        })
+                    crate::card_preview::side_pdf(&e.path, &preview.page)
                 } else {
                     None
                 };
@@ -1859,14 +1858,17 @@ impl Library {
         if subjects_overview {
             let body = Rect::from_min_max(pos2(full.left(), y), full.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(&mut child, |ui| {
+            crate::wheel_scroll::vertical(
+                &mut child,
+                "library_subjects",
+                egui::ScrollArea::vertical().auto_shrink([false, false]),
+                |ui| {
                     if let Some(a) = self.subjects_body(ui, th, icons, compact) {
                         act = Some(a);
                     }
                     ui.add_space(112.0);
-                });
+                },
+            );
             let fab_label = crate::i18n::t("Fach verknüpfen");
             let label_w = p
                 .layout_no_wrap(fab_label.into(), font(15.0, W::Semi), th.onacc)
@@ -2077,14 +2079,17 @@ impl Library {
         // Content (scrollable)
         let body = Rect::from_min_max(pos2(full.left(), y), full.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut child, |ui| {
+        crate::wheel_scroll::vertical(
+            &mut child,
+            "library_body",
+            egui::ScrollArea::vertical().auto_shrink([false, false]),
+            |ui| {
                 if let Some(a) = self.body(ui, th, icons, compact) {
                     act = Some(a);
                 }
                 ui.add_space(112.0);
-            });
+            },
+        );
 
         // Floating buttons at the bottom right: "Schnelle Notiz" (quick note) (48 dp, radius 20) and "Neu"
         // (ExtendedFAB, radius 24) ExtendedFAB like the legacy Android app: 56 dp high, 16 dp margin (plus the gesture
@@ -2352,97 +2357,6 @@ impl Library {
             }
         }
 
-        // Recently opened (start page only, only notebooks really opened)
-        if !compact
-            && self.folder.is_empty()
-            && self.chip == Chip::All
-            && q.is_empty()
-            && !self.in_archive
-        {
-            let recent = self.recent_entries();
-            let (card_h, recent_w) = (self.card_size.card_h(), self.card_size.recent_w());
-            if !recent.is_empty() {
-                header(ui, th, "Zuletzt geöffnet", 4.0);
-                // Tablet: the row scrolls only on a horizontal swipe. A vertical swipe over the cards
-                // scrolls the page as in the legacy Android app (otherwise the row swallows every drag).
-                let mut area = egui::ScrollArea::horizontal().id_salt("recent");
-                let swipe_id = ui.scope_id().with("recent_swipe");
-                let row =
-                    Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), card_h + 24.0));
-                if cfg!(target_os = "android") {
-                    use egui::scroll_area::ScrollSource;
-                    let (mut offset, mut start, mut horizontal): (f32, Option<Pos2>, Option<bool>) =
-                        ui.data(|d| d.get_temp(swipe_id))
-                            .unwrap_or((0.0, None, None));
-                    let (down, pos, delta) = ui.input(|i| {
-                        (
-                            i.pointer.any_down(),
-                            i.pointer.latest_pos(),
-                            i.pointer.delta(),
-                        )
-                    });
-                    if down {
-                        if start.is_none()
-                            && let Some(p) = pos.filter(|p| row.contains(*p))
-                        {
-                            start = Some(p);
-                            horizontal = None;
-                        }
-                        if let (Some(s), Some(p)) = (start, pos) {
-                            let total = p - s;
-                            if horizontal.is_none() && total.length() > 10.0 {
-                                horizontal = Some(total.x.abs() > total.y.abs());
-                            }
-                            if horizontal == Some(true) {
-                                offset = (offset - delta.x).max(0.0);
-                            }
-                        }
-                    } else {
-                        start = None;
-                        horizontal = None;
-                    }
-                    ui.data_mut(|d| d.insert_temp(swipe_id, (offset, start, horizontal)));
-                    area = area
-                        .scroll_source(ScrollSource::MOUSE_WHEEL | ScrollSource::SCROLL_BAR)
-                        .horizontal_scroll_offset(offset);
-                }
-                let output = area.show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(PAD);
-                        for e in &recent {
-                            let (r, _) = ui
-                                .allocate_exact_size(vec2(recent_w, card_h + 24.0), Sense::hover());
-                            let card = Rect::from_min_size(r.min, vec2(recent_w, card_h));
-                            if let Some(a) = self.card_with(ui, th, icons, e, card, false) {
-                                act = Some(a);
-                            }
-                            if !e.meta.folder.is_empty() {
-                                self.folder_crumbs(
-                                    ui,
-                                    th,
-                                    &e.meta.folder,
-                                    pos2(r.left(), card.bottom() + 12.0),
-                                    recent_w,
-                                );
-                            }
-                            ui.add_space(18.0 - ui.spacing().item_spacing.x);
-                        }
-                    });
-                });
-                if cfg!(target_os = "android") {
-                    // The row's extent (end of the cards) limits the offset.
-                    let max = (output.content_size.x - output.inner_rect.width()).max(0.0);
-                    ui.data_mut(|d| {
-                        if let Some((offset, s, h)) =
-                            d.get_temp::<(f32, Option<Pos2>, Option<bool>)>(swipe_id)
-                        {
-                            d.insert_temp(swipe_id, (offset.min(max), s, h));
-                        }
-                    });
-                }
-            }
-        }
-
         if !list.is_empty() {
             if !folders.is_empty() {
                 header(ui, th, "Hefte", 12.0);
@@ -2455,6 +2369,18 @@ impl Library {
             if action.is_some() {
                 act = action;
             }
+        }
+
+        // Recently opened, below the notebooks of the start page (only notebooks really opened; can be switched off).
+        if self.show_recent
+            && !compact
+            && self.folder.is_empty()
+            && self.chip == Chip::All
+            && q.is_empty()
+            && !self.in_archive
+            && let Some(a) = self.recent_row(ui, th, icons)
+        {
+            act = Some(a);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if search_on && let Some(a) = self.text_results(ui, th) {
@@ -3201,28 +3127,168 @@ impl Library {
         self.card_with(ui, th, icons, e, r, true)
     }
 
-    /// Folder path below a card in "Zuletzt geöffnet" like the legacy Android app: all levels with a color dot,
-    /// separated by ›.
+    /// Row "Zuletzt geöffnet" (recently opened) on the start page, below the notebooks: the notebooks this device
+    /// really opened, newest first, each with its folder path.
+    fn recent_row(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) -> Option<Action> {
+        let mut act = None;
+        let recent = self.recent_entries();
+        let (card_h, recent_w) = (self.card_size.card_h(), self.card_size.recent_w());
+        if !recent.is_empty() {
+            header(ui, th, "Zuletzt geöffnet", 4.0);
+            // Tablet: the row scrolls only on a horizontal swipe. A vertical swipe over the cards
+            // scrolls the page as in the legacy Android app (otherwise the row swallows every drag).
+            let mut area = egui::ScrollArea::horizontal().id_salt("recent");
+            let swipe_id = ui.scope_id().with("recent_swipe");
+            let row = Rect::from_min_size(
+                ui.cursor().min,
+                vec2(ui.available_width(), card_h + RECENT_BELOW),
+            );
+            if cfg!(target_os = "android") {
+                use egui::scroll_area::ScrollSource;
+                let (mut offset, mut start, mut horizontal): (f32, Option<Pos2>, Option<bool>) = ui
+                    .data(|d| d.get_temp(swipe_id))
+                    .unwrap_or((0.0, None, None));
+                let (down, pos, delta) = ui.input(|i| {
+                    (
+                        i.pointer.any_down(),
+                        i.pointer.latest_pos(),
+                        i.pointer.delta(),
+                    )
+                });
+                if down {
+                    if start.is_none()
+                        && let Some(p) = pos.filter(|p| row.contains(*p))
+                    {
+                        start = Some(p);
+                        horizontal = None;
+                    }
+                    if let (Some(s), Some(p)) = (start, pos) {
+                        let total = p - s;
+                        if horizontal.is_none() && total.length() > 10.0 {
+                            horizontal = Some(total.x.abs() > total.y.abs());
+                        }
+                        if horizontal == Some(true) {
+                            offset = (offset - delta.x).max(0.0);
+                        }
+                    }
+                } else {
+                    start = None;
+                    horizontal = None;
+                }
+                ui.data_mut(|d| d.insert_temp(swipe_id, (offset, start, horizontal)));
+                area = area
+                    .scroll_source(ScrollSource::MOUSE_WHEEL | ScrollSource::SCROLL_BAR)
+                    .horizontal_scroll_offset(offset);
+            }
+            // Thin bar in a muted color below the folder paths instead of egui's 10 point bar in the text color
+            // (almost white in the dark mode), only while the pointer is over the row.
+            let output = ui
+                .scope(|ui| {
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                        bar_width: 6.0,
+                        floating_width: 3.0,
+                        foreground_color: false,
+                        dormant_background_opacity: 0.0,
+                        active_background_opacity: 0.0,
+                        interact_background_opacity: 0.0,
+                        ..egui::style::ScrollStyle::floating()
+                    };
+                    let w = &mut ui.visuals_mut().widgets;
+                    w.inactive.bg_fill = th.muted.gamma_multiply(0.45);
+                    w.hovered.bg_fill = th.muted.gamma_multiply(0.8);
+                    w.active.bg_fill = th.muted;
+                    let row = |ui: &mut Ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_space(PAD);
+                            for e in &recent {
+                                let (r, _) = ui.allocate_exact_size(
+                                    vec2(recent_w, card_h + RECENT_BELOW),
+                                    Sense::hover(),
+                                );
+                                let card = Rect::from_min_size(r.min, vec2(recent_w, card_h));
+                                if let Some(a) = self.card_with(ui, th, icons, e, card, false) {
+                                    act = Some(a);
+                                }
+                                if !e.meta.folder.is_empty() {
+                                    self.folder_crumbs(
+                                        ui,
+                                        th,
+                                        &e.meta.folder,
+                                        pos2(r.left(), card.bottom() + 12.0),
+                                        recent_w,
+                                    );
+                                }
+                                ui.add_space(18.0 - ui.spacing().item_spacing.x);
+                            }
+                        });
+                    };
+                    // Desktop: wheel and touchpad like everywhere else (`wheel_scroll`); the tablet keeps its own
+                    // swipe handling above.
+                    if cfg!(target_os = "android") {
+                        area.show(ui, row)
+                    } else {
+                        crate::wheel_scroll::horizontal(ui, "recent", area, row)
+                    }
+                })
+                .inner;
+            if cfg!(target_os = "android") {
+                // The row's extent (end of the cards) limits the offset.
+                let max = (output.content_size.x - output.inner_rect.width()).max(0.0);
+                ui.data_mut(|d| {
+                    if let Some((offset, s, h)) =
+                        d.get_temp::<(f32, Option<Pos2>, Option<bool>)>(swipe_id)
+                    {
+                        d.insert_temp(swipe_id, (offset.min(max), s, h));
+                    }
+                });
+            }
+        }
+        act
+    }
+
+    /// Folder path below a card in "Zuletzt geöffnet" like the legacy Android app: the levels with a color dot,
+    /// separated by ›. Never wider than the card: a long path keeps its first and last level (see
+    /// [`crumb_levels`]), a name that still does not fit ends in "…".
     fn folder_crumbs(&self, ui: &Ui, th: &Theme, folder: &str, at: Pos2, max_w: f32) {
-        let p = ui.painter();
+        const DOT: f32 = 9.0 + 5.0;
+        let parts: Vec<&str> = folder.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() {
+            return;
+        }
+        let f = font(11.0, W::Medium);
+        let end = at.x + max_w;
+        let p = ui.painter().with_clip_rect(
+            Rect::from_min_max(pos2(at.x, at.y - 10.0), pos2(end, at.y + 10.0))
+                .intersect(ui.clip_rect()),
+        );
+        let galley = |s: &str| p.layout_no_wrap(s.to_owned(), f.clone(), th.muted);
+        let sep = galley(" › ");
+        let gap = galley("…");
+        let widths: Vec<f32> = parts.iter().map(|s| DOT + galley(s).size().x).collect();
         let mut x = at.x + 2.0;
-        let mut cum = String::new();
-        for (i, part) in folder.split('/').filter(|s| !s.is_empty()).enumerate() {
-            if !cum.is_empty() {
-                cum.push('/');
+        for (k, level) in crumb_levels(&widths, sep.size().x, gap.size().x, end - x)
+            .into_iter()
+            .enumerate()
+        {
+            if k > 0 {
+                p.galley(pos2(x, at.y - sep.size().y / 2.0), sep.clone(), th.muted);
+                x += sep.size().x;
             }
-            cum.push_str(part);
-            if i > 0 {
-                let g = p.layout_no_wrap(" › ".into(), font(11.0, W::Medium), th.muted);
-                p.galley(pos2(x, at.y - g.size().y / 2.0), g.clone(), th.muted);
-                x += g.size().x;
-            }
-            if x > at.x + max_w {
-                break;
-            }
-            p.circle_filled(pos2(x + 4.5, at.y), 4.5, self.folder_rgb(&cum));
-            x += 9.0 + 5.0;
-            let g = p.layout_no_wrap(part.to_owned(), font(11.0, W::Medium), th.muted);
+            let Some(i) = level else {
+                p.galley(pos2(x, at.y - gap.size().y / 2.0), gap.clone(), th.muted);
+                x += gap.size().x;
+                continue;
+            };
+            p.circle_filled(
+                pos2(x + 4.5, at.y),
+                4.5,
+                self.folder_rgb(&parts[..=i].join("/")),
+            );
+            x += DOT;
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(parts[i].to_owned(), f.clone(), th.muted);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((end - x).max(0.0));
+            let g = p.layout_job(job);
             p.galley(pos2(x, at.y - g.size().y / 2.0), g.clone(), th.muted);
             x += g.size().x;
         }
@@ -4491,6 +4557,31 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Space below a card in "Zuletzt geöffnet": the folder path and, under it, the thin scroll bar.
+const RECENT_BELOW: f32 = 34.0;
+
+/// Levels of a folder path that fit under a card (`widths` per level with its dot, `sep` for " › ", `gap` for "…"):
+/// all of them, else the first and the last with "…" (`None`) between, else "…" and the last, else only the last
+/// (its name is then cut). The last level is the folder the notebook is in, so it always stays.
+fn crumb_levels(widths: &[f32], sep: f32, gap: f32, max_w: f32) -> Vec<Option<usize>> {
+    let n = widths.len();
+    if n == 0 {
+        return vec![];
+    }
+    let last = widths[n - 1];
+    let all = widths.iter().sum::<f32>() + sep * (n - 1) as f32;
+    if all <= max_w {
+        return (0..n).map(Some).collect();
+    }
+    if n > 2 && widths[0] + sep + gap + sep + last <= max_w {
+        return vec![Some(0), None, Some(n - 1)];
+    }
+    if n > 1 && gap + sep + last <= max_w {
+        return vec![None, Some(n - 1)];
+    }
+    vec![Some(n - 1)]
+}
+
 /// Section title like `Text(…, style = titleSmall, color = onSurfaceVariant)`.
 fn header(ui: &mut Ui, th: &Theme, title: &str, top: f32) {
     ui.add_space(top);
@@ -4942,7 +5033,9 @@ fn subject_rgb(index: usize, palette: Option<&[u32]>) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
-fn folder_tile(
+/// Folder tile of the library, also used by the cards of "Daneben öffnen".
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn folder_tile(
     ui: &mut Ui,
     r: Rect,
     name: &str,
@@ -5071,6 +5164,35 @@ fn folder_tile(
     }
     let _ = th;
     resp
+}
+
+#[cfg(test)]
+mod crumb_tests {
+    use super::crumb_levels;
+
+    /// The folder path under a "Zuletzt geöffnet" card never runs into the next card (seen with
+    /// `Tests › Semester 3 › Elo`): it shortens, and the folder the notebook is in always stays.
+    #[test]
+    fn a_long_folder_path_shortens_and_keeps_the_last_level() {
+        let w = [40.0, 60.0, 30.0];
+        let (sep, gap) = (10.0, 8.0);
+        assert_eq!(
+            crumb_levels(&w, sep, gap, 200.0),
+            vec![Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(
+            crumb_levels(&w, sep, gap, 110.0),
+            vec![Some(0), None, Some(2)]
+        );
+        assert_eq!(crumb_levels(&w, sep, gap, 60.0), vec![None, Some(2)]);
+        assert_eq!(crumb_levels(&w, sep, gap, 20.0), vec![Some(2)]);
+        assert_eq!(
+            crumb_levels(&[40.0, 60.0], sep, gap, 90.0),
+            vec![None, Some(1)]
+        );
+        assert_eq!(crumb_levels(&[300.0], sep, gap, 100.0), vec![Some(0)]);
+        assert!(crumb_levels(&[], sep, gap, 100.0).is_empty());
+    }
 }
 
 #[cfg(test)]

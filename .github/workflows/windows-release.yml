@@ -76,7 +76,8 @@ jobs:
             release/kritzel-windows-x64.exe
 
   build-linux:
-    runs-on: ubuntu-latest
+    # Older glibc than ubuntu-latest, so the binary and the AppImage run on more distributions.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -88,10 +89,16 @@ jobs:
           mkdir -p stage/kritzel-linux-x64 release
           cp target/release/kritzel-desktop stage/kritzel-linux-x64/kritzel-desktop
           cp kritzel-desktop/assets/icon.png stage/kritzel-linux-x64/icon.png
-          cp kritzel-desktop/linux/ch.kritzel.desktop.desktop stage/kritzel-linux-x64/
+          cp kritzel-desktop/linux/io.github.DukeDuneMessiah.Kritzel.desktop stage/kritzel-linux-x64/
           cp kritzel-desktop/linux/install-desktop-entry.sh stage/kritzel-linux-x64/
           tar -czf release/kritzel-linux-x64.tar.gz -C stage kritzel-linux-x64
           cp target/release/kritzel-desktop release/kritzel-linux-x64
+      - name: Build AppImage (native, no sandbox)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool" sh kritzel-desktop/linux/build-appimage.sh \
+            target/release/kritzel-desktop release/Kritzel-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
@@ -99,6 +106,40 @@ jobs:
           path: |
             release/kritzel-linux-x64.tar.gz
             release/kritzel-linux-x64
+            release/Kritzel-x86_64.AppImage
+
+  build-flatpak:
+    # Sandboxed build of the Flathub manifest as a single-file bundle for people who do not use Flathub yet.
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Manifest that builds the checked-out tree
+        # The Flathub manifest fetches a tag; here the source is this checkout and the version is the pushed tag.
+        run: |
+          python3 - <<'PY'
+          import os, re
+          d = 'packaging/flatpak/'
+          s = open(d + 'io.github.DukeDuneMessiah.Kritzel.yml').read()
+          s = re.sub(r"      - type: git\n(?:        .*\n)+", "      - type: dir\n        path: ../..\n", s, count=1)
+          v = os.environ.get('KRITZEL_VERSION')
+          if v:
+              s = re.sub(r"KRITZEL_VERSION: .*", "KRITZEL_VERSION: " + v, s)
+          open(d + 'ci.yml', 'w').write(s)
+          PY
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Kritzel-x86_64.flatpak
+          manifest-path: packaging/flatpak/ci.yml
+          cache-key: flatpak-${{ github.sha }}
+          arch: x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: error
+          name: release-flatpak
+          path: Kritzel-x86_64.flatpak
 
   build-android:
     runs-on: ubuntu-latest
@@ -150,7 +191,7 @@ jobs:
           path: release/kritzel-android-arm64.apk
 
   publish:
-    needs: [build-windows, build-linux, build-android]
+    needs: [build-windows, build-linux, build-flatpak, build-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

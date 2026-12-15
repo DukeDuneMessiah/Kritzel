@@ -1,11 +1,20 @@
 //! The shared UI schedules the Android hold timer and takes over the recognized shapes.
 use super::*;
+use kritzel_core::angle_shape::{self, Angle, Mark};
 use kritzel_core::shape_recognition::Recognition;
 
 /// How long the "keep handwriting" offer stays after a held stroke became a shape.
 const KEEP_INK_MS: i64 = 4000;
+const CONFIRM_ANGLE_MS: u64 = 2000;
 /// The progress ring only appears once the pen has rested this long (a short pause stays invisible).
 const RING_AFTER_MS: u64 = 150;
+
+/// The last angle may gain a mark and value as part of the same undo step.
+pub(super) struct AngleConfirmation {
+    id: String,
+    undo_len: usize,
+    until: u64,
+}
 
 /// The original ink of a stroke that was turned into a shape, so one tap restores the handwriting.
 pub(super) struct KeepInk {
@@ -13,6 +22,30 @@ pub(super) struct KeepInk {
     /// Undo depth right after the shape was committed: only valid while nothing else was done.
     undo_len: usize,
     until: i64,
+}
+
+/// An angle as its two legs (plain lines); every other element as it is.
+fn angle_as_lines(element: Element) -> Vec<Element> {
+    let lines = match &element {
+        Element::Shape(shape) if shape.k == kritzel_core::angle_shape::KIND => {
+            kritzel_core::angle_shape::legs_as_lines(&shape.p)
+        }
+        _ => None,
+    };
+    let (Some(lines), Element::Shape(shape)) = (lines, &element) else {
+        return vec![element];
+    };
+    lines
+        .into_iter()
+        .map(|p| {
+            let mut line = shape.clone();
+            line.k = "LINE".into();
+            line.p = p.to_vec();
+            line.extra.remove(kritzel_core::angle_shape::MARK_KEY);
+            line.extra.remove(kritzel_core::angle_shape::LABEL_KEY);
+            Element::Shape(line)
+        })
+        .collect()
 }
 
 impl Editor {
@@ -60,10 +93,13 @@ impl Editor {
                 // The shape stores its geometric width, while patterned ink uses the pen's medium-pressure width.
                 width = f64::from(ink::patterned_width(pen, width as f32));
             }
+            // One seed per held shape, fixed for the whole hold so the hand-drawn wobble does not flicker.
+            let seed_base = self.next_id;
             self.held_shapes = result
                 .shapes()
                 .iter()
-                .map(|shape| {
+                .enumerate()
+                .map(|(index, shape)| {
                     let ctrl = scene
                         .as_ref()
                         .and_then(|scene| {
@@ -79,13 +115,37 @@ impl Editor {
                                 .ok()
                         })
                         .unwrap_or_else(|| shape.points.clone());
-                    let mut element =
-                        shape.as_element(ctrl, pen, self.color() as i32 as i64, width);
+                    // A color of its own for recognized shapes (GitHub #2), unless off or a highlighter.
+                    let color = self.shape_colors.color_for(
+                        shape.kind,
+                        self.color() as i32 as i64,
+                        self.hl(),
+                    );
+                    let mut element = shape.as_element(ctrl, pen, color, width);
+                    if !self.schematic_mode
+                        && let Element::Shape(angle) = &mut element
+                        && angle.k == angle_shape::KIND
+                    {
+                        angle_shape::set_label(angle, false);
+                        angle_shape::set_dashed_mark(angle);
+                        Mark::None.store(angle);
+                    }
                     // The held shape keeps the line style of the pen (dashed, dotted, dash-dot).
                     self.apply_pen_dash(&mut element);
+                    self.apply_shape_look(
+                        &mut element,
+                        kritzel_core::sketch::seed(now_ms(), seed_base + index as u64),
+                    );
                     element
                 })
                 .collect();
+            // In circuits every straight piece is a wire: a held angle stays two lines there.
+            if self.schematic_mode {
+                self.held_shapes = std::mem::take(&mut self.held_shapes)
+                    .into_iter()
+                    .flat_map(angle_as_lines)
+                    .collect();
+            }
             // Straight lines, also with corners, connect to components and wires; ordinary drawings attract them
             // no more than before.
             self.hold_scene = ((self.snap_enabled || self.schematic_mode)
@@ -164,8 +224,94 @@ impl Editor {
         painter.add(Shape::line(arc, Stroke::new(2.5, color)));
     }
 
+    /// One non-modal action shared by angle and chart recognition. Only the pill intercepts a tap.
+    pub(super) fn sketch_action(
+        &mut self,
+        ui: &Ui,
+        th: &Theme,
+        cx: &CanvasFrame,
+        at: [f64; 2],
+        until: u64,
+        label: &'static str,
+    ) -> bool {
+        let remaining = until.saturating_sub(cx.tip_time);
+        if remaining == 0 {
+            return false;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(remaining));
+        let point = cx.rect.clamp(cx.view.to_screen(at[0] as f32, at[1] as f32));
+        let above = point.y - cx.rect.top() > 74.;
+        let area = egui::Area::new(ui.scope_id().with(("sketch_action", label)))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .pivot(if above {
+                Align2::CENTER_BOTTOM
+            } else {
+                Align2::CENTER_TOP
+            })
+            .fixed_pos(point + vec2(0., if above { -20. } else { 20. }))
+            .constrain_to(cx.rect.shrink(6.))
+            .show(ui.ctx(), |ui| {
+                if cfg!(target_os = "android") {
+                    ui.spacing_mut().interact_size.y = 48.;
+                }
+                crate::widgets::button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    crate::widgets::Kind::Primary,
+                    Some("mi_Check"),
+                    label,
+                    true,
+                )
+                .clicked()
+            });
+        self.float_rects.push(area.response.rect);
+        area.inner
+    }
+
+    /// Offer at the corner, away from the tip. Only the last appended element is inspected.
+    pub(super) fn show_angle_confirmation(&mut self, ui: &egui::Ui, th: &Theme, cx: &CanvasFrame) {
+        let Some(offer) = &self.angle_confirmation else {
+            return;
+        };
+        let Some(angle) = self
+            .elements()
+            .last()
+            .filter(|e| e.id() == Some(offer.id.as_str()) && !e.locked())
+            .and_then(|e| match e {
+                Element::Shape(shape) => Angle::of(shape),
+                _ => None,
+            })
+            .filter(|_| {
+                self.angle_suggestions
+                    && cx.tip_time < offer.until
+                    && offer.undo_len == self.undo.len()
+                    && cx.allow_start
+                    && ui.is_enabled()
+                    && !self.input_blocked
+                    && !self.read_only
+            })
+        else {
+            self.angle_confirmation = None;
+            return;
+        };
+        let at = angle.vertex;
+        let until = offer.until;
+        if self.sketch_action(ui, th, cx, at, until, "Winkel anzeigen") {
+            self.angle_confirmation = None;
+            if let Some(Element::Shape(shape)) = self.elements_mut().last_mut() {
+                angle_shape::set_label(shape, true);
+                Mark::Auto.store(shape);
+                self.invalidate_shapes();
+                self.dirty = true;
+            }
+        }
+    }
+
     /// "Keep handwriting" chip after a stroke became a shape. One tap undoes the shape and restores the ink.
-    pub(super) fn show_keep_ink(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    pub(super) fn show_keep_ink(&mut self, ui: &mut egui::Ui, rect: Rect, th: &Theme) {
         let Some(keep) = &self.keep_ink else { return };
         if now_ms() > keep.until || self.undo.len() != keep.undo_len || self.live.is_some() {
             self.keep_ink = None;
@@ -173,25 +319,25 @@ impl Editor {
         }
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(500));
-        // 48 dp target on the tablet, compact on the PC.
-        let height = if cfg!(target_os = "android") {
-            48.0
-        } else {
-            34.0
-        };
-        let mut clicked = false;
-        egui::Area::new(ui.scope_id().with("keep_ink_chip"))
+        let action = egui::Area::new(ui.scope_id().with("keep_ink_chip"))
             .order(egui::Order::Foreground)
-            .fixed_pos(pos2(rect.center().x - 80.0, rect.bottom() - height - 24.0))
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(rect.center_bottom() - vec2(0., 24.))
+            .constrain_to(rect)
             .show(ui.ctx(), |ui| {
-                let button = egui::Button::new(
-                    egui::RichText::new(crate::i18n::t("↶ Handschrift behalten")).size(14.0),
+                crate::widgets::button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    crate::widgets::Kind::Secondary,
+                    None,
+                    "↶ Handschrift behalten",
+                    true,
                 )
-                .min_size(vec2(160.0, height))
-                .corner_radius(height / 2.0);
-                clicked = ui.add(button).clicked();
+                .clicked()
             });
-        if clicked {
+        self.float_rects.push(action.response.rect);
+        if action.inner {
             self.restore_ink();
         }
     }
@@ -248,26 +394,15 @@ impl Editor {
     }
 
     /// `ink` is the stroke as drawn; it is kept briefly so the shape can be turned back into handwriting.
-    pub(super) fn commit_held_shapes(&mut self, ink: Vec<f64>) {
-        self.commit_held_shapes_inner();
-        self.offer_ink(ink);
-    }
-
-    /// Offers "keep handwriting" for the stroke that just turned into something else (one undo step).
-    pub(super) fn offer_ink(&mut self, ink: Vec<f64>) {
-        self.keep_ink = (ink.len() >= 9).then(|| KeepInk {
-            points: ink,
-            undo_len: self.undo.len(),
-            until: now_ms() + KEEP_INK_MS,
-        });
-    }
-
-    fn commit_held_shapes_inner(&mut self) {
+    pub(super) fn commit_held_shapes(&mut self, mut ink: Vec<f64>, now: u64) {
         let mut shapes = std::mem::take(&mut self.held_shapes);
         self.cancel_shape_hold();
         for shape in &mut shapes {
             self.next_id += 1;
             shape.set_id(format!("f{}-{}", now_ms(), self.next_id));
+        }
+        if shapes.len() >= 3 && self.held_pulse(&shapes, &mut ink, now) {
+            return;
         }
         let wires = self.schematic_mode
             && shapes
@@ -281,6 +416,16 @@ impl Editor {
             self.elements_mut().append(&mut shapes);
             self.tidy_schematic();
         } else if shapes.len() == 1 {
+            if let Element::Shape(shape) = &shapes[0]
+                && shape.k == angle_shape::KIND
+                && self.angle_suggestions
+            {
+                self.angle_confirmation = Some(AngleConfirmation {
+                    id: shape.id.clone(),
+                    undo_len: self.undo.len() + 1,
+                    until: now + CONFIRM_ANGLE_MS,
+                });
+            }
             self.append_element(shapes.remove(0));
         } else {
             let elements = self.elements_mut();
@@ -291,6 +436,16 @@ impl Editor {
             self.redo.clear();
             self.dirty = true;
         }
+        self.offer_ink(ink);
+    }
+
+    /// Offers "keep handwriting" for the stroke that just turned into something else (one undo step).
+    pub(super) fn offer_ink(&mut self, ink: Vec<f64>) {
+        self.keep_ink = (ink.len() >= 9).then(|| KeepInk {
+            points: ink,
+            undo_len: self.undo.len(),
+            until: now_ms() + KEEP_INK_MS,
+        });
     }
 }
 
@@ -351,13 +506,25 @@ mod tests {
         now: u64,
         samples: Vec<crate::pen::Sample>,
     ) -> Vec<String> {
+        painted_frame(editor, ctx, now, samples, vec![])
+    }
+
+    fn painted_frame(
+        editor: &mut Editor,
+        ctx: &egui::Context,
+        now: u64,
+        samples: Vec<crate::pen::Sample>,
+        events: Vec<egui::Event>,
+    ) -> Vec<String> {
         let mut output = ctx.run_ui(
             egui::RawInput {
+                events,
                 time: Some(now as f64 / 1000.0),
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
                 ..Default::default()
             },
             |ui| {
+                editor.float_rects.clear();
                 editor.canvas(
                     ui,
                     &Theme::LIGHT,
@@ -425,6 +592,65 @@ mod tests {
             };
             assert_eq!(stroke.w, width);
         }
+    }
+
+    /// User wish 2026-12-13: with "Handgezeichnet" a held shape is hand-drawn, with the same wobble from the preview to
+    /// the stored shape; in a circuit the wires stay clean.
+    #[test]
+    fn a_held_shape_takes_the_hand_drawn_look_and_keeps_its_wobble() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.shape_sketch = 1;
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 481, vec![]);
+        let [Element::Shape(preview)] = ed.held_shapes.as_slice() else {
+            panic!("held line")
+        };
+        let look = kritzel_core::sketch::Sketch::of(preview).expect("hand-drawn preview");
+        assert_eq!(look.roughness, kritzel_core::sketch::HAND);
+        frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+        let Some(Element::Shape(stored)) = ed.elements().last() else {
+            panic!("stored shape")
+        };
+        assert_eq!(kritzel_core::sketch::Sketch::of(stored), Some(look));
+        // Clean by default, and wires stay clean.
+        for (sketch, schematic) in [(0, false), (2, true)] {
+            let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+            ed.shape_sketch = sketch;
+            ed.schematic_mode = schematic;
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 481, vec![]);
+            assert!(
+                ed.held_shapes
+                    .iter()
+                    .all(|e| matches!(e, Element::Shape(s) if kritzel_core::sketch::Sketch::of(s).is_none())),
+                "{sketch} {schematic}"
+            );
+        }
+    }
+
+    /// GitHub #2: with "Formen einfärben" a held shape takes the shape color, a highlighter keeps its own.
+    #[test]
+    fn a_held_shape_takes_the_shape_color_when_switched_on() {
+        let shape_color = |pen: &'static str, on: bool| {
+            let mut ed = editor_pages(1, Tool::Pen(pen));
+            ed.shape_colors.on = on;
+            ed.shape_colors.all = 0xFF1E_88E5;
+            let ctx = egui::Context::default();
+            draw(&mut ed, &ctx, 0);
+            frame(&mut ed, &ctx, 481, vec![]);
+            frame(&mut ed, &ctx, 500, vec![sample(Phase::Up, 240.0, 140.0)]);
+            let Some(Element::Shape(shape)) = ed.elements().last() else {
+                panic!("shape expected");
+            };
+            (shape.c, ed.color() as i32 as i64)
+        };
+        let (stored, _) = shape_color("BALLPOINT", true);
+        assert_eq!(stored, i64::from(0xFF1E_88E5_u32 as i32));
+        let (stored, pen) = shape_color("BALLPOINT", false);
+        assert_eq!(stored, pen);
+        let (stored, pen) = shape_color("HIGHLIGHTER", true);
+        assert_eq!(stored, pen);
     }
 
     /// User report 2026-12-02: a shape made by holding a dashed pen has to stay dashed, preview and saved shape.
@@ -570,8 +796,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_held_angle_shows_its_interior_angle_until_lift_off() {
+    fn draw_held_angle() -> (Editor, egui::Context) {
         let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
@@ -589,13 +814,129 @@ mod tests {
             );
         }
         let texts = painted_texts(&mut ed, &ctx, 590, vec![]);
-        assert_eq!(ed.held_shapes.len(), 2);
         assert!(
-            texts.iter().any(|t| t == "45,0°" || t == "45.0°"),
-            "{texts:?}"
+            matches!(ed.held_shapes.as_slice(), [Element::Shape(s)] if s.k == angle_shape::KIND)
         );
-        let texts = painted_texts(&mut ed, &ctx, 600, vec![sample(Phase::Up, 180.0, 210.0)]);
-        assert!(!texts.iter().any(|t| t.contains('°')), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "45°"), "{texts:?}");
+        painted_texts(&mut ed, &ctx, 600, vec![sample(Phase::Up, 180.0, 210.0)]);
+        let [Element::Shape(shape)] = ed.elements() else {
+            panic!("expected one angle");
+        };
+        let angle = Angle::of(shape).unwrap();
+        assert!((angle.degrees() - 45.0).abs() < 0.01, "{angle:?}");
+        assert!(!angle_shape::shows_label(shape) && Mark::of(shape) == Mark::None);
+        assert_eq!(ed.undo.len(), 1);
+        (ed, ctx)
+    }
+
+    fn tap_confirmation(ed: &mut Editor, ctx: &egui::Context) {
+        let button = ed.float_rects.last().expect("confirmation button").center();
+        for (now, phase) in [(700, Phase::Down), (750, Phase::Up)] {
+            painted_frame(
+                ed,
+                ctx,
+                now,
+                vec![sample(phase, button.x, button.y)],
+                vec![
+                    egui::Event::PointerMoved(button),
+                    egui::Event::PointerButton {
+                        pos: button,
+                        button: egui::PointerButton::Primary,
+                        pressed: phase == Phase::Down,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn a_pen_cross_needs_a_tap_and_leaves_no_extra_ink() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        draw(&mut ed, &ctx, 0);
+        frame(&mut ed, &ctx, 115, vec![sample(Phase::Up, 240., 140.)]);
+        frame(&mut ed, &ctx, 200, vec![sample(Phase::Down, 190., 90.)]);
+        for i in 1..=10 {
+            frame(
+                &mut ed,
+                &ctx,
+                200 + i * 10,
+                vec![sample(Phase::Move, 190., 90. + i as f32 * 10.)],
+            );
+        }
+        frame(&mut ed, &ctx, 320, vec![sample(Phase::Up, 190., 190.)]);
+        painted_texts(&mut ed, &ctx, 360, vec![]);
+        painted_texts(&mut ed, &ctx, 420, vec![]);
+        assert!(matches!(
+            ed.elements(),
+            [Element::Stroke(_), Element::Stroke(_)]
+        ));
+        tap_confirmation(&mut ed, &ctx);
+        assert!(matches!(ed.elements(), [Element::Diagram(_)]));
+        assert!(ed.live.is_none());
+        ed.do_undo();
+        assert!(matches!(
+            ed.elements(),
+            [Element::Stroke(_), Element::Stroke(_)]
+        ));
+    }
+
+    #[test]
+    fn the_held_angle_requires_a_click_before_the_deadline() {
+        let (mut ed, ctx) = draw_held_angle();
+        painted_texts(&mut ed, &ctx, 610, vec![]);
+        let texts = painted_texts(&mut ed, &ctx, 640, vec![]);
+        assert!(!texts.iter().any(|t| t == "45°"), "{texts:?}");
+        tap_confirmation(&mut ed, &ctx);
+        let annotated = |ed: &Editor| {
+            matches!(ed.elements(), [Element::Shape(shape)]
+                if angle_shape::shows_label(shape) && Mark::of(shape) == Mark::Auto
+                    && angle_shape::paths(shape).is_some_and(|paths| paths.len() > 2))
+        };
+        assert!(annotated(&ed));
+        assert!(ed.angle_confirmation.is_none() && ed.live.is_none());
+        ed.do_undo();
+        assert!(ed.elements().is_empty());
+        ed.do_redo();
+        assert!(annotated(&ed));
+    }
+
+    #[test]
+    fn the_held_angle_offer_expires_after_two_seconds() {
+        let (mut ed, ctx) = draw_held_angle();
+        painted_texts(&mut ed, &ctx, 2599, vec![]);
+        assert!(ed.angle_confirmation.is_some());
+        painted_texts(&mut ed, &ctx, 2601, vec![]);
+        assert!(ed.angle_confirmation.is_none());
+        assert!(
+            matches!(ed.elements(), [Element::Shape(s)] if !angle_shape::shows_label(s)
+            && Mark::of(s) == Mark::None)
+        );
+    }
+
+    /// In circuits every straight piece is a wire, so a held angle stays two lines there.
+    #[test]
+    fn a_held_angle_in_a_circuit_stays_two_lines() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.schematic_mode = true;
+        let ctx = egui::Context::default();
+        draw(&mut ed, &ctx, 0);
+        for i in 1..=10 {
+            frame(
+                &mut ed,
+                &ctx,
+                100 + i * 10,
+                vec![sample(Phase::Move, 240.0, 140.0 + i as f32 * 8.0)],
+            );
+        }
+        frame(&mut ed, &ctx, 590, vec![]);
+        assert!(
+            matches!(ed.held_shapes.as_slice(), [Element::Shape(a), Element::Shape(b)] if a.k == "LINE" && b.k == "LINE"),
+            "{:?}",
+            ed.held_shapes
+        );
     }
 
     #[test]
@@ -1072,7 +1413,10 @@ mod tests {
             "id": "beispiel-winkel",
             "title": "Beispiel: Winkel",
             "folder": "",
-            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}]
+            "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"},
+                {"id": "p2", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), Some(notebook));
@@ -1108,7 +1452,7 @@ mod tests {
             text("titel".into(), "Winkel beim Halten", 40.0, 30.0, 20.0),
             text(
                 "hinweis".into(),
-                "Zwei gerade Schenkel zeichnen und den Stift am Ende ruhig halten.\nDie Gradzahl erscheint am Scheitelpunkt. Winkel nahe 45° oder 90° rasten ein.\nIm Mathe-Modus bleibt ein Winkel Handschrift (∠).",
+                "Zwei Schenkel zeichnen und den Stift am Ende ruhig halten. Bogen und Gradzahl erscheinen.\nNach dem Loslassen bleiben zwei Sekunden für „Winkel anzeigen“.\nÜber die sichtbare Gradzahl lässt sich der Winkel bearbeiten.",
                 40.0,
                 64.0,
                 11.0,
@@ -1119,14 +1463,17 @@ mod tests {
                 "Rechter Winkel",
                 [[60.0, 0.0], [60.0, 110.0], [200.0, 112.0]],
             ),
-            ("Schief, 84°", [[50.0, 0.0], [130.0, 30.0], [108.0, 115.0]]),
+            (
+                "Fast rechter Winkel",
+                [[50.0, 0.0], [130.0, 30.0], [108.0, 115.0]],
+            ),
             ("Fast 45°", [[45.0, 105.0], [158.0, 105.0], [90.0, 27.0]]),
             (
-                "Offener Winkel, 60°",
+                "Offener Winkel",
                 [[40.0, 110.0], [180.0, 110.0], [110.0, 0.0]],
             ),
             (
-                "Spitzer Winkel",
+                "Ohne Bestätigung",
                 [[195.0, 18.0], [56.0, 59.0], [195.0, 69.0]],
             ),
         ];
@@ -1151,11 +1498,86 @@ mod tests {
                     *x += 270.0;
                 }
                 let mut result = leg.as_element(leg.points.clone(), "BALLPOINT", ink, 2.5);
+                if let Element::Shape(shape) = &mut result
+                    && shape.k == angle_shape::KIND
+                {
+                    angle_shape::set_dashed_mark(shape);
+                    if i == 4 {
+                        angle_shape::set_label(shape, false);
+                        Mark::None.store(shape);
+                    }
+                }
                 result.set_id(format!("f{i}-{j}"));
                 elements.push(result);
             }
         }
         ed.elements_mut().extend(elements);
+        // Second page: values typed after a tap on the number, and the marks to choose from.
+        let mut typed_page = vec![
+            text("titel2".into(), "Gradzahl eintippen", 40.0, 30.0, 20.0),
+            text(
+                "hinweis2".into(),
+                "Auf die Gradzahl eines Winkels tippen (Stift, Maus oder Finger) oder ihn auswählen und „Winkel …“ wählen.\nDer erste Schenkel bleibt, der zweite dreht sich um den Scheitel. Über 180° wird der Winkel überstumpf.",
+                40.0,
+                64.0,
+                11.0,
+            ),
+        ];
+        let typed = [
+            ("Eingetippt: 37,5°", 37.5_f64, None),
+            ("Eingetippt: 120°", 120.0, None),
+            ("Gestreckt: 180° (Halbkreis)", 180.0, None),
+            ("Überstumpf: 270°", 270.0, None),
+            (
+                "Rechter Winkel mit Bogen",
+                90.0,
+                Some(kritzel_core::angle_shape::Mark::Arc),
+            ),
+            (
+                "Ohne Markierung, ohne Zahl",
+                60.0,
+                Some(kritzel_core::angle_shape::Mark::None),
+            ),
+        ];
+        for (i, (label, degrees, mark)) in typed.into_iter().enumerate() {
+            let (column, row) = ((i % 2) as f64, (i / 2) as f64);
+            let (left, top) = (60.0 + column * 270.0, 150.0 + row * 230.0);
+            typed_page.push(text(
+                format!("typed{i}"),
+                label,
+                left - 20.0,
+                top - 30.0,
+                12.0,
+            ));
+            let vertex = [left + 80.0, top + 100.0];
+            // First leg up by the value, second leg to the right: on screen the value opens counterclockwise from
+            // the right leg, as in mathematics (stored as the turn from the first leg to the second).
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let mut shape: kritzel_core::model::Shape = serde_json::from_value(serde_json::json!({
+                "id": format!("typed-angle{i}"), "k": "ANGLE", "pen": "BALLPOINT", "c": ink, "w": 2.5,
+                "p": [
+                    vertex[0] + 80.0 * cos, vertex[1] - 80.0 * sin,
+                    vertex[0], vertex[1],
+                    vertex[0] + 110.0, vertex[1]
+                ]
+            }))
+            .unwrap();
+            let value = kritzel_core::angle_shape::Angle::of(&shape)
+                .unwrap()
+                .degrees();
+            assert!((value - degrees).abs() < 1e-6, "{label}: {value}");
+            kritzel_core::angle_shape::set_dashed_mark(&mut shape);
+            if let Some(mark) = mark {
+                mark.store(&mut shape);
+                if mark == kritzel_core::angle_shape::Mark::None {
+                    kritzel_core::angle_shape::set_label(&mut shape, false);
+                }
+            }
+            typed_page.push(Element::Shape(shape));
+        }
+        ed.page = 1;
+        ed.elements_mut().extend(typed_page);
+        ed.page = 0;
         ed.dirty = true;
         ed.save().unwrap();
     }

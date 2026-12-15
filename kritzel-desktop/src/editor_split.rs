@@ -206,12 +206,35 @@ impl Editor {
     /// How far the notebook starts right of `rect` (the canvas): 0 unless the document alongside is on the left.
     /// The floating bars of the classic view belong to the notebook and move along.
     pub(super) fn notebook_start(&self, rect: Rect) -> f32 {
-        if !self.split.open || !self.split.view.on_left {
-            0.0
-        } else if self.split.hidden && self.split.editor.is_some() {
-            TAB_W
+        self.notebook_span(rect).left() - rect.left()
+    }
+
+    /// The part of `rect` (the canvas) that shows the notebook: all of it, or its half when a document or the
+    /// picker is open alongside (the same split as `Split::ui`). The Goodnotes tool row is centered on it, so it
+    /// does not reach over the header of the half alongside (user report 2026-12-15).
+    pub(super) fn notebook_span(&self, rect: Rect) -> Rect {
+        let split = &self.split;
+        if !split.open {
+            return rect;
+        }
+        let edge = if split.hidden && split.editor.is_some() {
+            if split.view.on_left {
+                rect.left() + TAB_W
+            } else {
+                rect.right() - TAB_W
+            }
         } else {
-            self.split.split_x(rect) + GAP / 2.0 - rect.left()
+            split.split_x(rect)
+                + if split.view.on_left {
+                    GAP / 2.0
+                } else {
+                    -GAP / 2.0
+                }
+        };
+        if split.view.on_left {
+            Rect::from_min_max(pos2(edge, rect.top()), rect.max)
+        } else {
+            Rect::from_min_max(rect.min, pos2(edge, rect.bottom()))
         }
     }
 
@@ -246,9 +269,25 @@ impl Editor {
         }
         self.split.open = true;
         self.split.docs = docs;
+        self.split.picker.docs_changed();
+        self.split.picker.start_in(&self.file.meta.folder);
         self.split.picker.files = false;
         self.fit_pending = true;
         Ok(())
+    }
+    /// The home view shows cards (setting `libraryLayout`): the picker alongside then shows folders and cards too,
+    /// with previews all the same size or in the page's proportions (`format`, setting `libraryPreview`). Runs every
+    /// frame, only a copy.
+    pub fn set_split_cards(&mut self, cards: bool, format: bool) {
+        self.split.picker.cards = cards;
+        self.split.picker.format = format;
+    }
+    /// The open picker waits for the library's folder colors (once per list of notebooks).
+    pub fn split_wants_folder_colors(&self) -> bool {
+        self.split.open && self.split.editor.is_none() && self.split.picker.wants_colors()
+    }
+    pub fn set_split_folder_colors(&mut self, colors: Vec<(String, Color32)>) {
+        self.split.picker.set_colors(colors);
     }
     /// File name of the next PDF taken over as a notebook (`None`: by identifier).
     pub fn set_split_import_name(&mut self, name: Option<String>) {
@@ -269,6 +308,8 @@ impl Editor {
         self.split.last_tools = None;
         self.split.open = true;
         self.split.docs = docs;
+        self.split.picker.docs_changed();
+        self.split.picker.start_in(&self.file.meta.folder);
         self.split.picker.files = self.split.picker.has_files();
         self.fit_pending = true;
         Ok(())
@@ -380,6 +421,7 @@ impl Editor {
     }
     pub fn update_split_candidates(&mut self, docs: Vec<Entry>) {
         self.split.docs = docs;
+        self.split.picker.docs_changed();
     }
     pub(super) fn active_mut(&mut self) -> &mut Editor {
         if self.split.active && self.split.editor.is_some() {
@@ -471,16 +513,15 @@ impl Split {
         let hide = if view.on_left { "r_chevl" } else { "r_chevr" };
         if overlay {
             // Android like the legacy Android app and like the study bar: semi-transparent surface, radius 24, icons
-            // above the labels, at the top right on the notebook instead of its own header bar.
+            // above the labels, at the top right on the notebook instead of its own header bar. No undo and redo:
+            // those of the header bar act on the half written in last (`active_mut`).
             let items = [
-                (0, "m_undo", "Rückgängig (rechts)"),
-                (1, "m_redo", "Wiederholen (rechts)"),
                 (
                     VIEW_BUTTON,
                     "r_more",
                     "Leseansicht: fortlaufend, Sperren, Seite",
                 ),
-                (2, "m_refresh", "Anderes Heft oder andere PDF wählen"),
+                (2, "m_folderOpen", "Anderes Heft oder andere PDF wählen"),
                 (3, hide, "Ausblenden (bleibt geöffnet)"),
                 (4, "m_close", "Zweites Heft schliessen"),
             ];
@@ -500,8 +541,6 @@ impl Split {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             ui.horizontal(|ui| {
                                 for (i, icon, title) in items {
-                                    let disabled = (i == 0 && (ed.undo.is_empty() || ed.read_only))
-                                        || (i == 1 && (ed.redo.is_empty() || ed.read_only));
                                     let (r, _) =
                                         ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
                                     let resp = Editor::icon_btn(
@@ -509,13 +548,13 @@ impl Split {
                                         r.center(),
                                         icon,
                                         title,
-                                        disabled,
+                                        false,
                                         th,
                                         icons,
                                     );
                                     if i == VIEW_BUTTON {
                                         Self::view_menu(ed, &resp, view, th, icons);
-                                    } else if resp.clicked() && !disabled {
+                                    } else if resp.clicked() {
                                         pressed = Some(i);
                                     }
                                 }
@@ -530,36 +569,33 @@ impl Split {
             [head.left_bottom(), head.right_bottom()],
             Stroke::new(0.5, th.line2),
         );
-        // Buttons on the right
+        // Buttons on the right. No undo and redo (user wish 2026-12-15, they were there twice): those of the header bar
+        // act on the half written in last (`active_mut`).
         let buttons = [
-            (0, "m_undo", "Rückgängig (rechts)"),
-            (1, "m_redo", "Wiederholen (rechts)"),
             (
                 VIEW_BUTTON,
                 "r_more",
                 "Leseansicht: fortlaufend, Sperren, Seite",
             ),
-            (2, "m_refresh", "Anderes Heft oder andere PDF wählen"),
+            (2, "m_folderOpen", "Anderes Heft oder andere PDF wählen"),
             (3, hide, "Ausblenden (bleibt geöffnet)"),
             (4, "m_close", "Zweites Heft schliessen"),
         ];
         let mut pressed = None;
         let first = head.right() - 22.0 - (buttons.len() - 1) as f32 * 38.0;
         for (slot, (i, icon, title)) in buttons.into_iter().enumerate() {
-            let disabled = (i == 0 && (ed.undo.is_empty() || ed.read_only))
-                || (i == 1 && (ed.redo.is_empty() || ed.read_only));
             let resp = Editor::icon_btn(
                 ui,
                 pos2(first + slot as f32 * 38.0, head.center().y),
                 icon,
                 title,
-                disabled,
+                false,
                 th,
                 icons,
             );
             if i == VIEW_BUTTON {
                 Self::view_menu(ed, &resp, view, th, icons);
-            } else if resp.clicked() && !disabled {
+            } else if resp.clicked() {
                 pressed = Some(i);
             }
         }
@@ -734,7 +770,18 @@ impl Split {
             .app_menu()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui: &mut Ui| {
-                ui.set_width(276.0);
+                // As wide as the longest row with its switch, so all switches line up.
+                let width = super::pointer::toggle_menu_width(
+                    ui,
+                    [
+                        "Seiten fortlaufend scrollen",
+                        "Zoom sperren",
+                        "Nur senkrecht verschieben",
+                        "Links anzeigen",
+                        "Dunkel anzeigen",
+                    ],
+                );
+                ui.set_width(width);
                 super::pointer::menu_caption(ui, th, "Leseansicht");
                 let mut toggle = |ui: &mut Ui, icon, label, on| {
                     super::pointer::menu_toggle(ui, icons, th, icon, label, on).clicked()
@@ -754,7 +801,7 @@ impl Split {
                 ) {
                     view.lock_sideways = !view.lock_sideways;
                 }
-                if toggle(ui, "r_split", "Links statt rechts anzeigen", view.on_left) {
+                if toggle(ui, "r_split", "Links anzeigen", view.on_left) {
                     view.on_left = !view.on_left;
                 }
                 if toggle(ui, "r_moon", "Dunkel anzeigen", view.dark) {
@@ -963,6 +1010,10 @@ impl Split {
             ed.night = self.view.dark;
             ed.endless_canvas_mode = primary.endless_canvas_mode;
             ed.shape_recognition = primary.shape_recognition;
+            ed.shape_sketch = primary.shape_sketch;
+            if ed.shape_colors != primary.shape_colors {
+                ed.shape_colors.clone_from(&primary.shape_colors);
+            }
             ed.scribble_erase = primary.scribble_erase;
             ed.scribble_erase_turns = primary.scribble_erase_turns;
             ed.math_mode = primary.math_mode;
@@ -1040,8 +1091,6 @@ impl Split {
             let mut change = false;
             let mut close = false;
             match pressed {
-                Some(0) => ed.do_undo(),
-                Some(1) => ed.do_redo(),
                 Some(2) => change = true,
                 Some(3) => {
                     self.hidden = true;

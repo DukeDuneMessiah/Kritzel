@@ -2,7 +2,7 @@
 //! bar with axes, tidy up, delete. All rules live in the core (`diagram`, `diagram_edit`).
 use super::*;
 use crate::pen::Phase;
-use eframe::egui::{Align2, Area, CornerRadius, Frame, Margin, Order, Pos2, Sense, Stroke, vec2};
+use eframe::egui::{Sense, Stroke, vec2};
 use kritzel_core::curve_warp::{self, Warp};
 use kritzel_core::diagram::{self, CHARS, Geo, Glyph, Glyphs, Spec};
 use kritzel_core::diagram_edit::{self, Edit};
@@ -59,25 +59,40 @@ pub(super) struct GlyphSetup {
     done: BTreeMap<char, Glyph>,
     /// Strokes of the current character as x, y, pressure.
     strokes: Vec<Vec<f64>>,
-    heights: Vec<f64>,
+    heights: BTreeMap<char, f64>,
+    invalid: bool,
 }
 
 impl GlyphSetup {
-    fn new() -> Self {
-        GlyphSetup {
+    fn new(saved: &Glyphs) -> Self {
+        Self {
             index: 0,
-            done: BTreeMap::new(),
+            done: saved.recorded().clone(),
             strokes: Vec::new(),
-            heights: Vec::new(),
+            heights: BTreeMap::new(),
+            invalid: false,
         }
     }
-    fn height(&self) -> f64 {
-        let hs = &self.heights;
-        if hs.is_empty() {
-            f64::NAN
-        } else {
-            hs.iter().sum::<f64>() / hs.len() as f64
+    fn store_current(&mut self, c: char) -> bool {
+        if self.strokes.is_empty() {
+            return true;
         }
+        let reference = if self.heights.is_empty() {
+            132.
+        } else {
+            self.heights.values().sum::<f64>() / self.heights.len() as f64
+        };
+        let Some(g) = Glyphs::normalize(c, &self.strokes, reference) else {
+            self.invalid = true;
+            return false;
+        };
+        if c.is_ascii_digit() {
+            self.heights.insert(c, raw_height(&self.strokes));
+        }
+        self.done.insert(c, g);
+        self.strokes.clear();
+        self.invalid = false;
+        true
     }
 }
 
@@ -105,25 +120,23 @@ impl Editor {
         self.diagram.save_glyphs.take()
     }
 
-    /// Use the canvas menu anchor as the starting corner when looking for a free spot.
+    /// A coordinate system where the canvas menu was opened (the corner of a free spot nearby).
     pub(super) fn begin_diagram_at(&mut self, x: f64, y: f64) {
-        self.begin_diagram();
-        self.diagram.insert_at = Some((self.page_ref().id.clone(), (x, y)));
+        self.diagram.insert_at = None;
+        self.insert_coordinate_system(Some((x, y)));
     }
 
-    /// Open the chart dialog, recording digits first if needed.
+    /// A coordinate system in the middle of the view, at once: no dialog, no digit recording (user wish 2026-12-14;
+    /// the digits are a built-in handwriting unless own ones were recorded).
     pub(super) fn begin_diagram(&mut self) {
         self.diagram.insert_at = None;
-        if self.diagram.glyphs.ready() {
-            self.diagram.dialog = Some(Dialog {
-                id: None,
-                spec: Spec::default(),
-            });
-        } else {
-            self.diagram.setup = Some(GlyphSetup::new());
-            self.diagram.then_new = true;
-        }
-        self.diagram.bar_open = true;
+        self.insert_coordinate_system(None);
+    }
+
+    /// Record own digits for the axis labels (from the coordinate system's menu).
+    pub(super) fn begin_digit_recording(&mut self) {
+        self.diagram.setup = Some(GlyphSetup::new(&self.diagram.glyphs));
+        self.diagram.then_new = false;
     }
 
     pub(super) fn diagrams(&self) -> Vec<Diagram> {
@@ -208,7 +221,7 @@ impl Editor {
         self.invalidate_shapes();
     }
 
-    fn change_diagram(&mut self, id: &str, spec: &Spec) {
+    pub(super) fn change_diagram(&mut self, id: &str, spec: &Spec) {
         let Some(old) = self.diagrams().into_iter().find(|d| d.id == id) else {
             return;
         };
@@ -222,7 +235,9 @@ impl Editor {
             format!("{base}-{counter}")
         });
         self.snapshot();
-        let mut s = serde_json::Map::new();
+        let before = self.elements().to_vec();
+        // Unknown keys of newer versions stay.
+        let mut s = old.s.clone();
         spec.write_into(&mut s);
         for e in self.elements_mut() {
             if let Element::Diagram(d) = e
@@ -235,6 +250,8 @@ impl Editor {
         let els = self.elements_mut();
         els.retain(|e| !e.id().is_some_and(|i| removed.contains(i)));
         els.extend(edit.added);
+        // Signals keep their values on the new axes.
+        kritzel_core::signal::follow(&before, self.elements_mut());
         self.invalidate_shapes();
     }
 
@@ -516,32 +533,11 @@ impl Editor {
             Some("Diagramm anfassen und ziehen. Tippe daneben, um fertig zu sein.".into());
     }
 
-    /// The bar stays as long as the page has a diagram (not in study mode), like on Android.
-    pub(super) fn diagram_bar_visible(&self) -> bool {
-        // A selected diagram is handled by the selection bar (core `selection_bar`); then no second bar.
-        let selected_diagram = self.sel.len() == 1
-            && self
-                .elements()
-                .iter()
-                .any(|e| matches!(e, Element::Diagram(d) if d.id == self.sel[0]));
-        !selected_diagram
-            && !self.study.state.active
-            && !self.study.covering
-            && self
-                .elements()
-                .iter()
-                .any(|e| matches!(e, Element::Diagram(_)))
-    }
-
-    /// Space the diagram bar takes at the top center; the selection bar moves below it.
+    /// Space above the selection bar at the top center. The floating diagram bar of the legacy Android app is gone
+    /// (user wish 2026-12-14: everything is in the selection bar of a selected coordinate system, and it scanned the
+    /// page every frame); only `overlay_top` stays, the room for the small bar of the second notebook (Android).
     pub(super) fn diagram_bar_offset(&self) -> f32 {
-        // `overlay_top`: room for the small bar at the top right in the second notebook (Android).
         self.overlay_top
-            + if self.diagram_bar_visible() {
-                62.0
-            } else {
-                0.0
-            }
     }
 
     pub(super) fn diagram_ui(&mut self, ui: &Ui, th: &Theme) {
@@ -557,7 +553,6 @@ impl Editor {
         }
         self.glyph_setup_ui(ui, th);
         self.diagram_dialog_ui(ui, th);
-        self.diagram_bar_ui(ui, th);
     }
 
     fn glyph_setup_ui(&mut self, ui: &Ui, th: &Theme) {
@@ -569,105 +564,132 @@ impl Editor {
         let mut close = false;
         let mut finished = false;
         let id = ui.scope_id().with("glyph_setup");
-        let modal = crate::material::modal(ui.ctx(), id, |ui| {
-            ui.set_width(300.0);
-            ui.heading(crate::i18n::t("Eigene Ziffern"));
-            ui.label(
-                crate::i18n::t("Zeichne jedes Zeichen einmal so, wie du es in Diagrammen schreibst. Sie werden danach als Beschriftung der Achsen verwendet."),
+        let width = (ui.ctx().content_rect().width() - 60.).clamp(240., 354.);
+        let modal = crate::material::card(ui.ctx(), th, id, width, |ui| {
+            use crate::widgets::{Kind, button, chip};
+            crate::material::card_title(
+                ui,
+                th,
+                "Eigene Ziffern",
+                Some("Zeichen wählen und schreiben. Leere Felder verwenden die Standardschrift."),
             );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(crate::i18n::trs(format!(
-                    "Zeichen {} von {}:  «{}»",
-                    setup.index + 1,
-                    chars.len(),
-                    c
-                )))
-                .strong(),
-            );
-            let (rect, resp) = ui.allocate_exact_size(vec2(300.0, 220.0), Sense::drag());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3., 3.);
+                for (i, &digit) in chars.iter().enumerate() {
+                    let r = chip(ui, th, i == setup.index, &digit.to_string());
+                    if setup.done.contains_key(&digit) {
+                        ui.painter().circle_filled(
+                            r.rect.center_bottom() - vec2(0., 5.),
+                            2.,
+                            if i == setup.index { th.onacc } else { th.acc },
+                        );
+                    }
+                    if r.clicked() && setup.store_current(c) {
+                        setup.index = i;
+                    }
+                }
+            });
+            let (rect, resp) = ui.allocate_exact_size(vec2(width, 180.), Sense::drag());
             let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 8.0, egui::Color32::WHITE);
-            if !c.is_ascii_digit() {
-                // Guide lines: baseline for minus and comma
-                let y = rect.center().y;
+            painter.rect_filled(rect, 10., th.surface2);
+            for y in [rect.top() + 24., rect.bottom() - 24., rect.center().y] {
                 painter.line_segment(
-                    [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                    Stroke::new(1.0, egui::Color32::from_gray(225)),
+                    [pos2(rect.left() + 10., y), pos2(rect.right() - 10., y)],
+                    Stroke::new(1., th.line2),
                 );
             }
-            if resp.drag_started()
-                && let Some(p) = resp.interact_pointer_pos()
-            {
-                setup.strokes.push(vec![
-                    (p.x - rect.left()) as f64,
-                    (p.y - rect.top()) as f64,
-                    0.5,
-                ]);
+            painter.text(
+                rect.left_top() + vec2(12., 10.),
+                Align2::LEFT_TOP,
+                c,
+                font(18., W::Semi),
+                th.muted,
+            );
+            if resp.drag_started() {
+                setup.strokes.push(Vec::new());
+                setup.invalid = false;
             }
-            if resp.dragged()
+            if (resp.dragged() || resp.drag_started())
                 && let (Some(p), Some(s)) = (resp.interact_pointer_pos(), setup.strokes.last_mut())
             {
-                s.extend([(p.x - rect.left()) as f64, (p.y - rect.top()) as f64, 0.5]);
+                let p = rect.clamp(p);
+                let q = [
+                    f64::from(p.x - rect.left()),
+                    f64::from(p.y - rect.top()),
+                    0.5,
+                ];
+                if !s.ends_with(&q) {
+                    s.extend(q);
+                }
             }
-            for s in &setup.strokes {
-                let pts: Vec<Pos2> = s
+            if setup.strokes.is_empty()
+                && let Some(g) = setup.done.get(&c)
+            {
+                let k = 132f32.min((width - 40.) / (g.width as f32).max(0.01));
+                let start = rect.center() - vec2(g.width as f32 * k * 0.5, k * 0.5);
+                for stroke in &g.strokes {
+                    let points = stroke
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|p| start + vec2(p[0] as f32, p[1] as f32) * k)
+                        .collect();
+                    painter.add(egui::Shape::line(points, Stroke::new(3., th.muted)));
+                }
+            }
+            for stroke in &setup.strokes {
+                let points = stroke
                     .as_chunks::<3>()
                     .0
                     .iter()
-                    .map(|p| egui::pos2(rect.left() + p[0] as f32, rect.top() + p[1] as f32))
+                    .map(|p| rect.min + vec2(p[0] as f32, p[1] as f32))
                     .collect();
-                if pts.len() > 1 {
-                    painter.add(egui::Shape::line(
-                        pts,
-                        Stroke::new(3.0, egui::Color32::BLACK),
-                    ));
-                }
+                painter.add(egui::Shape::line(points, Stroke::new(3., th.ink)));
             }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button(crate::i18n::t("Neu zeichnen")).clicked() {
+            if setup.invalid {
+                ui.colored_label(th.err, crate::i18n::t("Bitte etwas grösser schreiben."));
+            }
+            ui.horizontal_wrapped(|ui| {
+                if chip(ui, th, false, "Neu zeichnen").clicked() {
                     setup.strokes.clear();
+                    setup.invalid = false;
                 }
-                if ui
-                    .add_enabled(setup.index > 0, egui::Button::new(crate::i18n::t("Zurück")))
-                    .clicked()
-                {
-                    setup.index -= 1;
+                if chip(ui, th, false, "Standard").clicked() {
                     setup.strokes.clear();
+                    setup.done.remove(&c);
+                    setup.heights.remove(&c);
+                    setup.invalid = false;
                 }
-                let last = setup.index + 1 == chars.len();
-                let label = if last { "Fertig" } else { "Weiter" };
-                if ui
-                    .add_enabled(
-                        !setup.strokes.is_empty(),
-                        egui::Button::new(
-                            egui::RichText::new(crate::i18n::tx(label)).color(th.onacc),
-                        )
-                        .fill(th.acc),
-                    )
-                    .clicked()
+                if chip(ui, th, false, "Weiter").clicked() && setup.store_current(c) {
+                    setup.index = (setup.index + 1) % chars.len();
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    Kind::Secondary,
+                    None,
+                    "Abbrechen",
+                    true,
+                )
+                .clicked()
                 {
-                    let raw = std::mem::take(&mut setup.strokes);
-                    if c.is_ascii_digit() {
-                        setup.heights.push(raw_height(&raw));
-                    }
-                    match Glyphs::normalize(c, &raw, setup.height()) {
-                        Some(g) => {
-                            setup.done.insert(c, g);
-                            if last {
-                                finished = true;
-                            } else {
-                                setup.index += 1;
-                            }
-                        }
-                        None => {
-                            // too small or empty: once more
-                        }
-                    }
-                }
-                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
                     close = true;
+                }
+                if button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    Kind::Primary,
+                    Some("mi_Check"),
+                    "Speichern",
+                    true,
+                )
+                .clicked()
+                {
+                    finished = setup.store_current(c);
                 }
             });
         });
@@ -850,116 +872,6 @@ impl Editor {
         }
     }
 
-    /// Floating bar at the top center (Android `DiagramBar`).
-    fn diagram_bar_ui(&mut self, ui: &Ui, th: &Theme) {
-        let Some(rect) = self.canvas_rect else {
-            return;
-        };
-        let Some(dg) = self.active_diagram() else {
-            return;
-        };
-        if !self.diagram_bar_visible() {
-            return;
-        }
-        let open = self.diagram.bar_open;
-        let many = self.diagrams().len() > 1;
-        let mode = self.diagram.mode;
-        let live = self.diagram.live.clone();
-        let items: Vec<(&'static str, &'static str, bool, &'static str)> = if open {
-            let mut v = vec![
-                ("mi_Tune", "Achsen", true, ""),
-                ("mi_OpenWith", "Verschieben", true, ""),
-                ("mi_AutoFixHigh", "Glätten", true, ""),
-                ("mi_Gesture", "Ziehen", true, ""),
-                ("mi_MyLocation", "Werte", true, ""),
-                ("mi_DeleteOutline", "Löschen", true, ""),
-            ];
-            if many {
-                v.push(("mi_ArrowForward", "Nächstes", true, ""));
-            }
-            v.push(("mi_ExpandLess", "Zuklappen", true, ""));
-            v
-        } else {
-            vec![("mi_ShowChart", "Diagramm", true, "")]
-        };
-        let mut pressed: Option<&'static str> = None;
-        Area::new(ui.scope_id().with(("diagram_bar", &self.file.meta.id)))
-            .order(Order::Foreground)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(egui::pos2(rect.center().x, rect.top() + 8.0))
-            .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(th.surface.gamma_multiply(0.62))
-                    .stroke(Stroke::new(1.0, th.line))
-                    .corner_radius(CornerRadius::same(24))
-                    .inner_margin(Margin::symmetric(8, 4))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.horizontal(|ui| {
-                            if let Some(text) = &live {
-                                ui.label(
-                                    egui::RichText::new(text.as_str())
-                                        .font(font(14.0, W::Semi))
-                                        .color(th.acc),
-                                );
-                            }
-                            for (icon, label, enabled, hint) in &items {
-                                let on = (*label == "Ziehen" && mode == Mode::Curve)
-                                    || (*label == "Werte" && mode == Mode::Read);
-                                let (r, resp) = ui.allocate_exact_size(
-                                    vec2(60.0, 46.0),
-                                    if *enabled {
-                                        Sense::click()
-                                    } else {
-                                        Sense::hover()
-                                    },
-                                );
-                                let col = if on {
-                                    th.acc
-                                } else if *enabled {
-                                    th.ink
-                                } else {
-                                    th.ink.gamma_multiply(0.35)
-                                };
-                                if on {
-                                    ui.painter().rect_filled(
-                                        r,
-                                        CornerRadius::same(12),
-                                        th.acc.gamma_multiply(0.16),
-                                    );
-                                } else if *enabled && resp.hovered() {
-                                    ui.painter()
-                                        .rect_filled(r, CornerRadius::same(12), th.hover());
-                                }
-                                self.text_icons.paint(
-                                    ui.painter(),
-                                    r.center_top() + vec2(0.0, 15.0),
-                                    22.0,
-                                    icon,
-                                    col,
-                                );
-                                ui.painter().text(
-                                    r.center_bottom() - vec2(0.0, 8.0),
-                                    Align2::CENTER_CENTER,
-                                    crate::i18n::tx(label),
-                                    font(11.0, W::Medium),
-                                    col,
-                                );
-                                if !hint.is_empty() {
-                                    resp.clone().on_hover_text(crate::i18n::tx(hint));
-                                }
-                                if *enabled && resp.clicked() {
-                                    pressed = Some(label);
-                                }
-                            }
-                        });
-                    });
-            });
-        if let Some(name) = pressed {
-            self.diagram_action(name, &dg);
-        }
-    }
-
     /// One button of the diagram bar or the selection bar (same names).
     pub(super) fn diagram_action(&mut self, name: &str, dg: &Diagram) {
         match name {
@@ -1013,6 +925,21 @@ impl Editor {
 #[cfg(test)]
 mod angle_tests {
     use super::*;
+
+    #[test]
+    fn digit_edits_keep_other_characters_and_reject_tiny_marks() {
+        let mut setup = GlyphSetup::new(&Glyphs::default());
+        setup.strokes.push(vec![1., 1., 0.5]);
+        assert!(!setup.store_current('1'));
+        setup.strokes[0].extend([1., 101., 0.5]);
+        assert!(setup.store_current('1'));
+        let saved = Glyphs::from_json(&Glyphs::new(setup.done).to_json());
+        let mut edit = GlyphSetup::new(&saved);
+        edit.strokes.push(vec![1., 0., 0.5, 100., 0., 0.5]);
+        assert!(edit.store_current('-'));
+        assert!(edit.done.contains_key(&'1') && edit.done.contains_key(&'-'));
+        assert!(!saved.has('-'));
+    }
 
     fn editor_with_diagram() -> Editor {
         let mut ed = super::super::test_util::editor_pages(1, Tool::Hand);

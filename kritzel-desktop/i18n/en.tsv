@@ -428,8 +428,6 @@ PDF daneben öffnen	Open PDF alongside
 Dieses Heft ist bereits links geöffnet.	This notebook is already open on the left.
 Das Heft hat keine Seiten.	The notebook has no pages.
 PDF konnte nicht geöffnet werden: {}	Could not open the PDF: {}
-Rückgängig (rechts)	Undo (right)
-Wiederholen (rechts)	Redo (right)
 Anderes Heft oder andere PDF wählen	Choose another notebook or PDF
 Ausblenden (bleibt geöffnet)	Hide (stays open)
 Zweites Heft schliessen	Close second notebook
@@ -450,7 +448,8 @@ Ordner gibt es im Browser nicht.	Folders do not exist in the browser.
 Daneben öffnen	Open alongside
 Ein Heft oder eine Datei neben diesem Heft	A notebook or file to open alongside this notebook
 Kritzel-Hefte	Kritzel notebooks
-Ordner „{}“	Folder “{}”
+In diesem Ordner liegt kein weiteres Heft.	There is no other notebook in this folder.
+Dateien	Files
 Hefte durchsuchen …	Search notebooks …
 In dieser Ablage gibt es kein weiteres Heft.	There is no other notebook in this storage.
 Kein Heft passt zur Suche.	No notebook matches the search.
@@ -1990,7 +1989,7 @@ Bibliothek {}	Library {}
 Jeder Abschnitt wird ein Kritzel-Heft. Die OneNote-Seiten bleiben darin als eigene Endlosseiten erhalten.	Each section becomes a Kritzel notebook, with a separate infinite page for each OneNote page.
 Importieren	Import
 Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen die Regel kritzel-desktop/tools/70-kritzel-stift.rules.	Wacom pen: {} is not readable ({}). The pen buttons and the shortest pen path need the rule kritzel-desktop/tools/70-kritzel-stift.rules.
-{} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Ordner“, nicht in der Bibliothek	{} · real subfolders, visible in the file manager and under “Open alongside › Folder”, not in the library
+{} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Dateien“, nicht in der Bibliothek	{} · real subfolders, visible in the file manager and under “Open alongside › Files”, not in the library
 Für dieses Bild ist kein Original gespeichert. Umschalten lässt sich der Hintergrund nur bei PDF-Ausschnitten, die seit dem 09.11.2026 eingefügt wurden.	No original is stored for this image. The background can only be switched for PDF clips inserted since 9 Nov 2026.
 optional, z. B. Physik 2	optional, e.g. Physics 2
 # Plurals: plural:<German singular>|<German plural> TAB the forms of the language, each with {} for the count
@@ -2666,7 +2665,7 @@ Leseansicht: fortlaufend, Sperren, Seite	Reading view: continuous, locks, side
 Seiten fortlaufend scrollen	Scroll pages continuously
 Zoom sperren	Lock zoom
 Nur senkrecht verschieben	Move up and down only
-Links statt rechts anzeigen	Show on the left instead of the right
+Links anzeigen	Show on the left
 Markdown	Markdown
 Die Datei ist zu groß für eine Markdown-Notiz (höchstens 4 MB).	The file is too large for a Markdown note (at most 4 MB).
 Weitere Aktionen	More actions
@@ -2769,6 +2768,18 @@ Doppelringintegral	Double contour integral
 Doppel-∫	Double ∫
 Dreifach-∫	Triple ∫
 Doppelring	Double ring
+# Short names under the tiles of the shapes menu (ShapeChoice::tile_name, GitHub #2)
+Doppel	Double
+Freihand	Freehand
+Summe	Sum
+Produkt	Product
+Integral	Integral
+Runde	Round
+Eckige	Square
+Geschweift	Curly
+Betrag	Absolute
+Wichtig	Important
+Frage	Question
 Kategorie für den nächsten gespeicherten Baustein	Category for the next saved snippet
 Kategorie	Category
 Name der Kategorie	Category name
@@ -2978,3 +2989,128 @@ Ein ZIP aller Hefte im Ordner unten (die letzten drei bleiben). Das ist viel Dat
 Ordner für die Sicherung	Folder for the backup
 Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup. Andere Dateien in diesem Ordner fasst Kritzel nicht an.	From the top folder of your cloud, e.g. Backups/Kritzel. Empty: Kritzel/_backup. Kritzel leaves other files in this folder alone.
 Der Ordner darf kein „.“ oder „..“ enthalten.	The folder must not contain “.” or “..”.
+Kritzel läuft als Flatpak	Kritzel runs as a Flatpak
+Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.	The sandbox blocks direct access to the pen, so the stroke follows the pen slightly later. For the fastest writing, install Kritzel from the AUR (Arch, CachyOS, Manjaro) or as the program from the download.
+# Angles and waves edited as numbers (editor_geometry.rs)
+Winkel …	Angle …
+Welle …	Wave …
+Gradzahl, Markierung und Anzeige des Winkels	Value, mark and label of the angle
+Welle verlängern, Amplitude, Periode und Phase eingeben	Lengthen the wave, enter amplitude, period and phase
+Der erste Schenkel bleibt, der zweite dreht sich um den Scheitel.	The first leg stays, the second turns about the vertex.
+Markierung am Scheitel	Mark at the vertex
+Bogen	Arc
+Gradzahl anzeigen	Show the value
+Winkel anzeigen	Show angle
+Gib einen Winkel zwischen 0° und 360° ein.	Enter an angle between 0° and 360°.
+OK	OK
+Welle	Wave
+Von links gelesen; die Phase wie in der Mathematik: 0° Sinus, 90° Kosinus.	Read from the left; the phase as in mathematics: 0° sine, 90° cosine.
+Verlängern	Lengthen
+Kosinus	Cosine
+−Sinus	−Sine
+−Kosinus	−Cosine
+Amplitude	Amplitude
+Periode	Period
+Phase	Phase
+Perioden	Periods
+Amplitude, Periode und Perioden müssen grösser als null sein.	Amplitude, period and periods must be greater than zero.
+# Recognized shapes in a color of their own (settings_ui.rs, shape_colors)
+Formen einfärben	Color shapes
+Was beim Halten zur Form wird, bekommt eine eigene Farbe, damit sich Formen und Handschrift unterscheiden. Textmarker behalten ihre Farbe.	What becomes a shape by holding gets a color of its own, so shapes and handwriting stand apart. Highlighters keep their color.
+Farbe der Formen	Shape color
+Je Formart eine eigene Farbe	A color for each kind of shape
+Linien, Winkel, geschlossene Formen, Kurven und Mathe-Zeichen getrennt einfärben.	Color lines, angles, closed shapes, curves and math signs separately.
+Linien und Pfeile	Lines and arrows
+Geschlossene Formen	Closed shapes
+Kurven und Wellen	Curves and waves
+# Engineering blueprint paper (paper.rs, endless.rs)
+Blaupause	Blueprint
+# Word by word handwriting alignment (editor_alignment.rs)
+Wörter auf eine Linie setzen	Put the words on one line
+# Laser pointer card (settings_ui.rs)
+Spur als Linie	Trail as a line
+Aus: nur ein Punkt folgt dem Stift.	Off: only a dot follows the pen.
+Farbe des Laserpointers	Laser pointer color
+# Hand-drawn look of shapes (editor_tools.rs, settings_ui.rs, editor_geometry.rs)
+Aussehen	Look
+Glatt	Clean
+Handgezeichnet	Hand-drawn
+Skizze	Sketchy
+Aussehen der Formen	Look of shapes
+Wie neue Formen aus dem Halten und dem Formen-Werkzeug aussehen: glatt oder wie von Hand gezeichnet (ähnlich Excalidraw). Ausgewählte Formen schaltest du in der Auswahlleiste um.	How new shapes from holding and from the shape tool look: clean or as if drawn by hand (like Excalidraw). Switch selected shapes in the selection bar.
+Formen wie von Hand gezeichnet oder glatt	Shapes drawn as if by hand, or clean
+# Fill pattern of hand-drawn shapes (editor_sel_bar.rs)
+Muster	Pattern
+Schraffur	Hatched
+Voll	Solid
+# Coordinate systems and signals (editor_signal.rs, kritzel_core::signal)
+Koordinatensystem	Coordinate system
+Koordinatensystem ▾	Coordinate system ▾
+Vorlage, Gitter und Signale	Template, grid and signals
+Achsen wie von Hand gezeichnet oder glatt	Axes drawn as if by hand, or clean
+Signal	Signal
+Funktion x/y	Function x/y
+Bode Betrag	Bode magnitude
+Bode Phase	Bode phase
+Signal einfügen (oder einfach hineinzeichnen)	Insert a signal (or just draw it in)
+Ziffern	Digits
+Eigene Ziffern aufnehmen …	Record own digits …
+Art des Signals und periodisch	Kind of signal and periodic
+Wiederholung	Repetition
+Einmal	Once
+Periodisch	Periodic
+Dirac-Impuls	Dirac impulse
+Sprung	Step
+Sägezahn	Sawtooth
+Rampe	Ramp
+Exponential	Exponential
+Versatz	Offset
+Gewicht	Weight
+Steigung	Slope
+Breite	Width
+bis	to
+In Koordinatensystem	Into a coordinate system
+Achsen um die Welle legen; danach Periode und Amplitude ziehen	Put axes around the wave; then drag its period and amplitude
+Die Welle ist zu schräg für ein Koordinatensystem.	The wave slopes too much for a coordinate system.
+Hilfslinien	Helper lines
+Gitter im Hintergrund ein oder aus	Grid in the background on or off
+Wiederholen oder einmal	Repeat or once
+Koord.	Coord.
+Codeblock	Code block
+Schreib weiter oder tippe / für Überschrift, Liste, Tabelle …	Keep writing or type / for heading, list, table …
+Zeile darüber einfügen	Insert row above
+Zeile darunter einfügen	Insert row below
+Zeile löschen	Delete row
+Spalte links einfügen	Insert column left
+Spalte rechts einfügen	Insert column right
+Spalte löschen	Delete column
+Tabelle löschen	Delete table
+Zeichen wählen und schreiben. Leere Felder verwenden die Standardschrift.	Choose a character and write it. Empty fields use the default handwriting.
+Bitte etwas grösser schreiben.	Write a little larger.
+Weitere Farben …	More colors …
+Lösen	Unpin
+Anker lösen	Unpin phase
+Formel prüfen – kein sichtbarer Graph	Check the equation or axis range
+T muss positiv sein und zum Puls passen	T must be positive and fit the pulse
+Amplitude ungleich null eingeben	Enter a nonzero amplitude
+Wert auf der Zeitachse wählen	Choose a value on the time axis
+Anker	Anchor
+Bis zum Rand	Extend to edge
+Gleichung	Equation
+Gleichung einfügen	Insert equation
+Gleichung bearbeiten	Edit equation
+In Koordinatensystem umwandeln?	Convert to coordinate system?
+Kurze Hinweise	Quick suggestions
+Koordinatensystem vorschlagen	Suggest a coordinate system
+Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten.	Offer conversion for two seconds after drawing a sine, rectangular pulse or pair of axes.
+Winkelbeschriftung vorschlagen	Suggest angle labels
+Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten.	Offer a label for two seconds after holding an angle.
+Phase an dieser Stelle fixieren	Keep the phase fixed at this position
+Periode eingeben	Enter period
+Amplitude eingeben	Enter amplitude
+Signale	Signals
+Signal auswählen	Select a signal
+2·sin(π·t)	2·sin(π·t)
+Nächstes Signal auswählen	Select next signal
+Zuletzt geöffnet zeigen	Show recently opened
+Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast.	On the start page, a row below the notebooks with the notebooks you opened last.

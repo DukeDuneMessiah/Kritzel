@@ -566,9 +566,11 @@ fn big_swatch(ui: &mut Ui, rgb: u32, selected: bool, th: &Theme) -> bool {
 
 /// Folder list with radio buttons (indented by depth); `exclude` and its subfolders are left out.
 fn folder_choice(ui: &mut Ui, th: &Theme, folders: &[String], exclude: &str, target: &mut String) {
-    egui::ScrollArea::vertical()
-        .max_height(280.0)
-        .show(ui, |ui| {
+    crate::wheel_scroll::vertical(
+        ui,
+        "library_select",
+        egui::ScrollArea::vertical().max_height(280.0),
+        |ui| {
             if material::radio_row(ui, th, target.is_empty(), "Oberste Ebene") {
                 target.clear();
             }
@@ -587,5 +589,6 @@ fn folder_choice(ui: &mut Ui, th: &Theme, folders: &[String], exclude: &str, tar
                     });
                 });
             }
-        });
+        },
+    );
 }

@@ -74,7 +74,10 @@ impl Editor {
                     continue;
                 }
             }
-            if (ignore_touch && s.src == Source::Touch)
+            if self
+                .signal_owner()
+                .is_some_and(|owner| owner != s.src || s.phase == Phase::Down)
+                || (ignore_touch && s.src == Source::Touch)
                 || (self.live.is_some()
                     && self.live_src == Some(Source::Stift)
                     && s.src != Source::Stift)
@@ -105,7 +108,27 @@ impl Editor {
                 && self.may_start_at(s.pos, &cx)
             {
                 let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
-                let i = self.page_for_press(cx.rect, cx.view, s.pos, eraser);
+                let i = self.page_for_press(cx.rect, cx.view, s.pos, eraser, s.src);
+                self.press_page = Some(i);
+                if i != self.page {
+                    self.go_aligned(i, super::scroll::Align::Keep);
+                    cx.view = self.view(cx.rect);
+                    let page = self.page_ref();
+                    (cx.page_w, cx.page_h) = (page.w as f32, page.h as f32);
+                }
+            } else if s.phase == Phase::Down
+                && self.multi_view()
+                && (self.tool == Tool::Hand || s.src == Source::Touch)
+                && self.comment.is_none()
+                && self.may_start_at(s.pos, &cx)
+                && !self
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|draft| draft.covers(s.pos))
+                && let Some(i) = self.text_owner_for_tap(cx.rect, cx.view, s.pos)
+            {
+                // The hand and a finger only pan on another page, but a tap on a text box running over from another
+                // page selects it there (user report 2026-12-15).
                 self.press_page = Some(i);
                 if i != self.page {
                     self.go_aligned(i, super::scroll::Align::Keep);
@@ -232,6 +255,9 @@ impl Editor {
         cx: &CanvasFrame,
     ) -> bool {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
+        self.angle_confirmation = None;
+        self.signal.offer = None;
+        self.cancel_signal_entry();
         let zoom = cx.view.zoom;
         // Several pages on screen: the page this press acts on (decided in the input loop, `page_for_press`).
         let press_page = if self.multi_view() {
@@ -244,6 +270,7 @@ impl Editor {
         let here = press_page == self.page;
         // A tap stops a running fling.
         self.fling = None;
+        self.stop_wheel_motion();
         self.fling_tracker.clear();
         // Frame clip and PDF text selection take precedence over drawing and selecting.
         // A short tap inside the clip still counts for double-tap commands (so it can be switched off again).
@@ -259,6 +286,15 @@ impl Editor {
         // lie under a marker (PDF text selected by the mouse, links, the comment tool), so a marker on PDF text
         // can still be dragged away (bug report 2026-11-23).
         if !eraser && self.begin_comment_drag(s, x, y) {
+            return false;
+        }
+        // The value of an angle: a tap opens its dialog (pen and mouse; a finger's tap comes through panning).
+        if !eraser && here && self.begin_angle_tap(s, x, y) {
+            return false;
+        }
+        // A handle of the selected signal or an axis end of the selected coordinate system (pen, mouse and finger).
+        if !eraser && here && self.begin_signal_drag(s.src, x, y) {
+            self.tip_gestures.cancel();
             return false;
         }
         // Comment tool: this gesture becomes a comment (tap, drag over PDF text or an area).
@@ -489,7 +525,9 @@ impl Editor {
                 s.time_ms.unwrap_or_else(|| ui.input(|i| i.time) * 1000.),
             );
         } else if self.tool == Tool::Text || self.tool == Tool::Shape {
-            if cx.on_page(x, y) {
+            // A text box that runs over the page edge is opened there too.
+            if cx.on_page(x, y) || (self.tool == Tool::Text && self.text_box_at(x as f64, y as f64))
+            {
                 if self.tool == Tool::Text {
                     self.text_tap = Some(TextTap::new(s.pos));
                 } else {
@@ -555,6 +593,12 @@ impl Editor {
     fn pen_move(&mut self, ui: &Ui, s: &crate::pen::Sample, mut x: f32, mut y: f32) -> bool {
         self.move_press_hold(s.pos);
         self.move_pen_wheel_arm(s.pos);
+        if self.move_angle_tap(s.pos) {
+            return false;
+        }
+        if self.move_signal_drag(s.src, x, y) {
+            return false;
+        }
         if self.move_comment_tool(x, y)
             || self.move_comment_drag(s, x, y)
             || self.frame_edit_move(x, y)
@@ -636,7 +680,7 @@ impl Editor {
             if let Some(tap) = &mut self.hand_tap {
                 tap.moved(s.pos);
             }
-            if s.src == Source::Touch && self.scroll_mode() {
+            if s.src == Source::Touch {
                 self.fling_tracker.push(
                     super::scroll::sample_time_ms(ui, s),
                     s.pos.x as f64,
@@ -713,6 +757,12 @@ impl Editor {
         use kritzel_core::tip_gestures::TapResult;
         self.pointer.hold = None;
         self.pointer.wheel_arm = None;
+        if self.finish_angle_tap(s.pos) {
+            return false;
+        }
+        if self.finish_signal_drag(s.src, x, y) {
+            return false;
+        }
         if self.finish_comment_drag(x, y) || self.frame_edit_up() {
             return false;
         }
@@ -787,6 +837,27 @@ impl Editor {
         self.predict_origin = None;
         self.predict_time_ms = None;
         self.shape_hold.cancel();
+        // A pen tap on a signal (or on the axes of a coordinate system) selects it instead of leaving a dot, so its
+        // handles show (user wish 2026-12-14).
+        if self.live.is_some()
+            && self.held_shapes.is_empty()
+            && !self.hl()
+            && !self.read_only
+            && cx.rect.contains(s.pos)
+            && self
+                .tip_gestures
+                .is_short_tap(cx.tip_time, s.pos.x as f64, s.pos.y as f64)
+            && let Some(id) = self.signal_tap_target(x as f64, y as f64)
+        {
+            self.tip_gestures.cancel();
+            self.sel = vec![id];
+            self.sel_bar = None;
+            self.live = None;
+            self.ruler_edge = None;
+            self.cancel_shape_hold();
+            self.selection_scene = None;
+            return false;
+        }
         if s.src == Source::Stift
             && self.live.is_some()
             && self.held_shapes.is_empty()
@@ -827,7 +898,10 @@ impl Editor {
         self.ruler_drag = None;
         self.ruler_edge = None;
         if let Some(tap) = self.text_tap.take() {
-            if tap.released(s.pos) && cx.rect.contains(s.pos) && cx.on_page(x, y) {
+            if tap.released(s.pos)
+                && cx.rect.contains(s.pos)
+                && (cx.on_page(x, y) || self.text_box_at(x as f64, y as f64))
+            {
                 match tip_result {
                     // A double tap switches the text tool off again: open the box only after the waiting time,
                     // otherwise it catches the second tap.
@@ -840,7 +914,11 @@ impl Editor {
                 }
             }
         }
+        let before_shape = self.elements().len();
         self.finish_shape(x as f64, y as f64);
+        if self.elements().len() > before_shape && self.after_sketch(cx.tip_time) {
+            ui.ctx().request_repaint();
+        }
         if let Some(tap) = self.hand_tap.take() {
             let tapped = tap.released(s.pos) && cx.rect.contains(s.pos);
             if tapped && self.study.covering {
@@ -860,8 +938,14 @@ impl Editor {
                 self.link_tap = Some((x, y));
             }
         }
-        // Finger swipe in the continuous view: fling.
-        if self.pan_from.is_some() && s.src == Source::Touch && self.scroll_mode() {
+        // Single page: a drag far enough past the end flips the page, and then nothing carries on.
+        let flipped = self.pan_from.is_some() && !self.scroll_mode() && self.finish_flip();
+        // Finger swipe: momentum in every view (on a single page only up to its limits, `coast_within_page`), but
+        // only if the swipe moved the view: dragging a selected shape leaves the page where it is.
+        let panned = self
+            .touch_down_view
+            .is_none_or(|(page, offset, _)| page != self.page || offset != self.offset);
+        if self.pan_from.is_some() && s.src == Source::Touch && !flipped && panned {
             self.fling = self
                 .fling_tracker
                 .release(super::scroll::sample_time_ms(ui, s));
@@ -872,20 +956,23 @@ impl Editor {
         self.fling_tracker.clear();
         self.erasing = false;
         self.erase_reach.clear();
-        if self.pan_from.is_some() && !self.scroll_mode() {
-            self.finish_flip();
-        }
         self.pan_from = None;
         self.laser_up(ui.input(|i| i.time));
         if let Some(poly) = self.lasso.take() {
             self.finish_lasso(&poly, cx.view.zoom);
         }
         if let Some(l) = self.live.take() {
+            let before = self.elements().len();
             if self.held_shapes.is_empty() {
                 self.finish_live_stroke(l, tip_result);
             } else {
                 self.adjust_held_shapes(x as f64, y as f64);
-                self.commit_held_shapes(l);
+                self.commit_held_shapes(l, cx.tip_time);
+            }
+            if self.angle_confirmation.is_some()
+                || (self.elements().len() > before && self.after_sketch(cx.tip_time))
+            {
+                ui.ctx().request_repaint();
             }
         }
         true
@@ -916,9 +1003,12 @@ impl Editor {
         };
         self.sel = if tapped {
             let hit = self
-                .query_scene()
-                .tap(poly[0], poly[1], tap_options)
-                .map(str::to_owned);
+                .chart_target([poly[0], poly[1]], if finger { 18. } else { 10. })
+                .or_else(|| {
+                    self.query_scene()
+                        .tap(poly[0], poly[1], tap_options)
+                        .map(str::to_owned)
+                });
             hit.filter(|id| {
                 !finger
                     || !self
@@ -1028,8 +1118,12 @@ impl Editor {
         {
             kritzel_core::marker::set_merge(&mut stroke.extra, true);
         }
+        if self.no_wire {
+            // "Keep handwriting" also bypasses signal, marker and formula recognition.
+            self.finish_tip_ink(el, tip_result);
+            return;
+        }
         if self.schematic_mode
-            && !self.no_wire
             && !self.hl()
             && !matches!(
                 tip_result,
@@ -1043,6 +1137,14 @@ impl Editor {
             tip_result,
             kritzel_core::tip_gestures::TapResult::Pending { .. }
         ) && self.try_mark_pdf_text(&el)
+        {
+            return;
+        }
+        // Drawn into a coordinate system: a signal (Dirac, rectangle, sine …) when it is clearly one.
+        if !matches!(
+            tip_result,
+            kritzel_core::tip_gestures::TapResult::Pending { .. }
+        ) && self.try_signal(&el)
         {
             return;
         }

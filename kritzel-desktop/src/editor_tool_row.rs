@@ -17,7 +17,8 @@ const ROW_PENS: [&str; 7] = [
     "CALLIGRAPHY",
     "CRAYON",
 ];
-const DASH_NAMES: [&str; 4] = ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
+pub(super) const DASH_NAMES: [&str; 4] =
+    ["Durchgezogen", "Gestrichelt", "Gepunktet", "Strich-Punkt"];
 const ROW_H: f32 = 44.0;
 /// Width of a folded part (pens, marker mode, colors) in a narrow window: icon and chevron.
 const COMPACT_W: f32 = 62.0;
@@ -1902,7 +1903,7 @@ impl Editor {
     }
 
     fn row_laser(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) {
-        let red = Color32::from_rgb(0xFF, 0x2D, 0x2D);
+        let red = super::laser::laser_rgb(self.laser_color);
         for (line, label) in [(false, "Punkt"), (true, "Linie")] {
             let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(96.0, BTN));
             let on = self.laser_line == line;
@@ -1939,6 +1940,29 @@ impl Editor {
                 self.lasso_prefs_changed = true;
             }
             x += 100.0;
+        }
+        // Colors for online teaching (GitHub #2), swatches like the pen colors.
+        x += 8.0;
+        for rgb in kritzel_core::settings::LASER_COLORS {
+            let r = Rect::from_center_size(pos2(x + 15.0, cy), vec2(30.0, BTN));
+            let resp = ui.interact(
+                r,
+                egui::Id::unique(("row_laser_color", rgb)),
+                Sense::click(),
+            );
+            let on = self.laser_color == rgb;
+            p.circle_filled(r.center(), 11.0, super::laser::laser_rgb(rgb));
+            p.circle_stroke(r.center(), 11.0, Stroke::new(0.5, th.line2));
+            if on {
+                p.circle_stroke(r.center(), 14.0, Stroke::new(2.5, th.acc));
+            } else if resp.hovered() {
+                p.circle_stroke(r.center(), 14.0, Stroke::new(1.0, th.line2));
+            }
+            if resp.clicked() && !on {
+                self.laser_color = rgb;
+                self.lasso_prefs_changed = true;
+            }
+            x += 32.0;
         }
     }
 
@@ -2330,6 +2354,36 @@ mod tests {
         ed.open_text(100.0, 100.0);
         frame_with(&mut ed, &ctx, vec![], vec![]);
         assert!(ed.tool_row_rect.is_none());
+    }
+
+    /// User report 2026-12-15: with a second notebook (or the picker) alongside, the row lay over the header of the
+    /// other half. It stays over the notebook's half, on either side, and folds there instead.
+    #[test]
+    fn the_row_stays_over_the_notebook_half_when_a_document_is_alongside() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.goodnotes = true;
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(ed.row_fold, 0, "the whole window: nothing folded");
+        let alone = ed.tool_row_rect.expect("row shown with a pen");
+        for (on_left, with_editor) in [(false, false), (false, true), (true, true)] {
+            ed.split.open = true;
+            ed.split.view.on_left = on_left;
+            ed.split.editor = with_editor
+                .then(|| Box::new(editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"))));
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            let row = ed.tool_row_rect.expect("row shown with a pen");
+            let half = ed.canvas_rect.expect("notebook half laid out");
+            assert!(half.width() < 700.0, "split in halves: {half:?}");
+            assert!(
+                row.left() >= half.left() && row.right() <= half.right(),
+                "on_left {on_left}, editor {with_editor}: row {row:?} outside the notebook {half:?}"
+            );
+            assert!(ed.row_fold > 0, "folded to fit the half");
+        }
+        ed.close_split().unwrap();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(ed.tool_row_rect, Some(alone), "back to the whole window");
     }
 
     /// User report 2026-12-11: an invisible area below the row where the pen could not start (white hover dot), the

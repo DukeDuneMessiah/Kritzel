@@ -70,6 +70,28 @@ them with `kritzel-desktop/tests/ui_style_baseline.tsv`. A file with more than r
 restyled) also fails until the record is lowered with
 `KRITZEL_UI_BASELINE=lower cargo test -p kritzel-desktop --test ui_style`, which never raises a count.
 
+## Scrolling
+
+Every scrolling surface uses Kritzel's own wheel and touchpad scrolling (`kritzel_core::scroll_view`,
+`kritzel-desktop/src/wheel_scroll.rs`), never egui's own wheel handling:
+
+- Lists and panes: show the `egui::ScrollArea` through `wheel_scroll::vertical`, `vertical_rows` (for `show_rows`) or
+  `horizontal`; a pane that needs its own state (Markdown views) keeps a `PaneScroll` and calls `drive` before and
+  `shown` after `show`. The notebook view (`editor_view.rs`) uses the same core types directly.
+- What that gives: touchpad steps move at once (1:1), a swipe carries on with momentum after the fingers lift (also
+  finger and two-finger swipes), mouse wheel notches glide, and the ends stop softly.
+- Why: Windows sends touchpads as classic wheel messages without momentum. egui smooths each step over several frames,
+  so the view lagged behind the fingers, stood still, and then hopped on when Windows sent its own momentum as one
+  lone, large message about 250 ms after the swipe (user reports 2026-12-14/15: PDF view, Markdown notes, the
+  "Zuletzt geöffnet" row). `TouchpadScroll` drops that message while Kritzel's momentum runs.
+- When something still feels wrong: measure before changing anything. `KRITZEL_TRACE=<file>.csv` logs per frame the
+  scroll position and motion state, and on Windows `<file>.wheel.csv` every wheel message with its arrival time
+  (`docs/stift-latenz/NEXT_STEPS.md`). Reproduce what the log shows in a test with the same step sizes and times.
+
+`cargo test -p kritzel-desktop --test scroll_style` fails when a file gains a plain egui scroll area
+(`tests/scroll_style_baseline.tsv` holds the ones that are left, mostly small popups); after converting old code, lower
+the record as the test message says.
+
 ## Still in the old look
 
 The baseline file lists every file that still holds egui default widgets; the biggest as of 2026-12-11 are `library.rs`,

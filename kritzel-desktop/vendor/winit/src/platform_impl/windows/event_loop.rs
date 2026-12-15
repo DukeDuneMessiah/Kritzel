@@ -28,6 +28,44 @@ fn in_caption_rects(x: f32, y: f32) -> bool {
     let guard = CAPTION_RECTS.lock().unwrap_or_else(|e| e.into_inner());
     guard.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
 }
+
+// KRITZEL_PATCH: opt-in log of wheel messages for the scroll trace (`KRITZEL_TRACE`). Off by default: one relaxed
+// atomic load per wheel message. When on, each `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` stores when it reached the window
+// procedure, how long it waited in the queue, and its raw delta; the app drains the log once per frame on the same thread.
+static WHEEL_LOG_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WHEEL_LOG: Mutex<Vec<crate::platform::windows::WheelMessage>> = Mutex::new(Vec::new());
+/// Bound for an app that stops draining (e.g. while minimized): later messages are dropped, not queued without end.
+const WHEEL_LOG_CAP: usize = 4096;
+
+pub(crate) fn enable_wheel_log() {
+    WHEEL_LOG_ON.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn drain_wheel_log(out: &mut Vec<crate::platform::windows::WheelMessage>) {
+    let mut guard = WHEEL_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    out.append(&mut guard);
+}
+
+fn log_wheel(wparam: WPARAM, horizontal: bool) {
+    if !WHEEL_LOG_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    let arrived = Instant::now();
+    // Both clocks are `GetTickCount` milliseconds; the difference is the time the message sat in the queue.
+    let queued_ms = unsafe {
+        windows_sys::Win32::System::SystemInformation::GetTickCount()
+            .wrapping_sub(windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime() as u32)
+    };
+    let mut guard = WHEEL_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() < WHEEL_LOG_CAP {
+        guard.push(crate::platform::windows::WheelMessage {
+            arrived,
+            queued_ms,
+            delta: (wparam >> 16) as i16,
+            horizontal,
+        });
+    }
+}
 use std::time::{Duration, Instant};
 use std::{mem, panic, ptr};
 
@@ -1816,6 +1854,8 @@ unsafe fn public_window_callback_inner(
         WM_MOUSEWHEEL => {
             use crate::event::MouseScrollDelta::LineDelta;
 
+            log_wheel(wparam, false);
+
             let value = (wparam >> 16) as i16;
             let value = value as f32 / WHEEL_DELTA as f32;
 
@@ -1835,6 +1875,8 @@ unsafe fn public_window_callback_inner(
 
         WM_MOUSEHWHEEL => {
             use crate::event::MouseScrollDelta::LineDelta;
+
+            log_wheel(wparam, true);
 
             let value = (wparam >> 16) as i16;
             let value = -value as f32 / WHEEL_DELTA as f32; // NOTE: inverted! See https://github.com/rust-windowing/winit/pull/2105/

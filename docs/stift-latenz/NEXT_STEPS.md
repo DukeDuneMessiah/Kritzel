@@ -107,7 +107,10 @@ needed has not been measured.
 
 ## Measurement tools
 
-- `KRITZEL_TRACE=file.csv`: one line per frame (time, frame time, points, pen/hover position, editor time, frame interval).
+- `KRITZEL_TRACE=file.csv`: one line per frame (time, frame time, points, pen/hover position, editor time, frame interval,
+  and the scroll state: view offset, notebook position `doc_y`, wheel events, touchpad/notch movement, `motion`, momentum
+  speed, time step). On Windows also `file.wheel.csv`: one line per `WM_MOUSEWHEEL` message on the same clock (arrival,
+  time in the queue, raw delta), to tell uneven input, slow frames and momentum tuning apart when scrolling hitches.
 - `KRITZEL_PREDICT_MS=0`: prediction off. `KRITZEL_BUSY=1`: redraw continuously (only useful with a visible window).
 - `WGPU_POWER_PREF=low|high`, `--vsync` / `--mailbox` / `--no-vsync`, `KRITZEL_PRESENT`. The default everywhere is without frame
   synchronization; the Windows default "Vsync" of 2026-11-09 was reverted on 2026-11-10 (the stroke lagged), see

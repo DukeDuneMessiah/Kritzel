@@ -99,12 +99,19 @@ enum Job {
     Check(Receiver<Option<Vec<u8>>>),
 }
 
+#[path = "markdown_write.rs"]
+pub(crate) mod write;
+use write::Writing;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Mode {
+    /// The Markdown source.
     #[default]
     Edit,
     Both,
     Read,
+    /// Writing right in the rendered note, without seeing Markdown (`markdown_write`).
+    Write,
 }
 
 impl Mode {
@@ -112,6 +119,7 @@ impl Mode {
         match value {
             "edit" => Self::Edit,
             "read" => Self::Read,
+            "write" => Self::Write,
             _ => Self::Both,
         }
     }
@@ -121,6 +129,7 @@ impl Mode {
             Self::Edit => "edit",
             Self::Both => "both",
             Self::Read => "read",
+            Self::Write => "write",
         }
     }
 }
@@ -269,6 +278,42 @@ struct Find {
     focus: bool,
 }
 
+/// Slash menu: a `/` typed where a block can start offers headings, lists, tables and more (`rules::slash`).
+#[derive(Default)]
+struct SlashMenu {
+    /// The command being typed and the entries that fit it; never empty.
+    found: Option<(rules::Slash, Vec<Format>)>,
+    /// Entry chosen with the arrow keys.
+    chosen: usize,
+    /// Start of a `/` closed with Escape: it gets no menu until it is gone.
+    closed: Option<usize>,
+    /// Revision and selection the menu was last looked for at.
+    seen: Option<(u64, Range<usize>)>,
+    /// The pointer was over the menu in the last frame (a click on it takes the focus from the text).
+    hovered: bool,
+}
+
+/// Icon, label and Markdown of an entry of the slash menu.
+fn slash_row(format: Format) -> (&'static str, String, &'static str) {
+    let (icon, label, hint) = match format {
+        Format::Heading(level) => {
+            let hint = ["#", "##", "###"][usize::from(level.clamp(1, 3)) - 1];
+            let label = trs(format!("Überschrift {level}"));
+            return ("md_heading", label, hint);
+        }
+        Format::Bullets => ("md_bullets", "Liste", "-"),
+        Format::Numbers => ("md_numbers", "Nummerierte Liste", "1."),
+        Format::Tasks => ("md_tasks", "Aufgaben", "- [ ]"),
+        Format::Table => ("r_table", "Tabelle", "| |"),
+        Format::Rule => ("md_rule", "Trennlinie", "---"),
+        Format::Quote => ("md_quote", "Zitat", ">"),
+        Format::CodeBlock | Format::Code => ("md_code", "Codeblock", "```"),
+        Format::Link => ("r_link", "Link", "[ ]( )"),
+        Format::Bold | Format::Italic | Format::Strike => ("md_bold", "", ""),
+    };
+    (icon, t(label).to_owned(), hint)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Focus {
     Title,
@@ -302,6 +347,10 @@ pub(super) struct Note {
     /// Scroll the source to the cursor.
     reveal: bool,
     colored: Colored,
+    slash: SlashMenu,
+    /// The field of the view "Schreiben", and whether that view is on screen.
+    writing: Writing,
+    reads_rendered: bool,
     reading: Reading,
     reading_revision: Option<u64>,
     stats: Option<(u64, rules::Stats)>,
@@ -309,15 +358,18 @@ pub(super) struct Note {
     /// Scroll positions of source and reading view, and those to take over in the next frame.
     offsets: [f32; 2],
     follow: [Option<f32>; 2],
+    /// Wheel and touchpad scrolling of the source, reading and writing view (`wheel_scroll.rs`).
+    scroll: [crate::wheel_scroll::PaneScroll; 3],
 }
 
 impl Note {
     pub(super) fn new(path: PathBuf, loaded: Loaded) -> Self {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let title = files::title(&file_name(&path)).to_owned();
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             path,
-            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            serial,
             text: loaded.text,
             encoding: loaded.encoding,
             base: loaded.bytes,
@@ -335,12 +387,16 @@ impl Note {
             focus: None,
             reveal: false,
             colored: Colored::default(),
+            slash: SlashMenu::default(),
+            writing: Writing::new(serial),
+            reads_rendered: false,
             reading: Reading::default(),
             reading_revision: None,
             stats: None,
             find: None,
             offsets: [0.0; 2],
             follow: [None; 2],
+            scroll: Default::default(),
         }
     }
 
@@ -675,6 +731,9 @@ impl Note {
     }
 
     fn format(&mut self, ctx: &egui::Context, format: Format) {
+        if self.format_in_gap(ctx, format) {
+            return;
+        }
         let edit = rules::apply(&self.text, self.selection(ctx), format);
         self.apply(ctx, edit);
         self.focus = Some(Focus::Text);
@@ -702,7 +761,10 @@ impl Note {
         if !self.card && take(CMD, Key::F) {
             return self.open_find(mode, wide);
         }
-        if self.read_only || !ctx.memory(|m| m.has_focus(self.text_id())) {
+        if self.read_only || !self.typing(ctx) {
+            return None;
+        }
+        if self.slash_keys(ctx) || mode == Mode::Write && self.writing_keys(ctx) {
             return None;
         }
         for (modifiers, key, format) in [
@@ -740,6 +802,133 @@ impl Note {
         None
     }
 
+    // ------------------------------------------------------------ Slash menu
+
+    /// Looks for a `/` command at the cursor; only after the text or the cursor moved, so a quiet frame costs nothing.
+    fn find_slash(&mut self, ctx: &egui::Context) {
+        let focused = !self.read_only && self.typing(ctx);
+        if !focused {
+            if !self.slash.hovered {
+                self.slash.found = None;
+                self.slash.seen = None;
+            }
+            return;
+        }
+        let selection = self.selection(ctx);
+        let seen = (self.revision, selection.clone());
+        if self.slash.seen.as_ref() == Some(&seen) {
+            return;
+        }
+        self.slash.seen = Some(seen);
+        let found = if selection.is_empty() {
+            rules::slash(&self.text, selection.start)
+        } else {
+            None
+        };
+        let Some(found) = found else {
+            self.slash.found = None;
+            self.slash.closed = None;
+            return;
+        };
+        if self.slash.closed == Some(found.range.start) {
+            self.slash.found = None;
+            return;
+        }
+        let matches = rules::slash_matches(&found.query);
+        let before = self.slash.found.as_ref().map(|(_, m)| m);
+        if before != Some(&matches) {
+            self.slash.chosen = 0;
+        }
+        self.slash.found = (!matches.is_empty()).then_some((found, matches));
+    }
+
+    /// Arrow keys choose in the open slash menu, Enter or Tab takes the entry, Escape closes it.
+    fn slash_keys(&mut self, ctx: &egui::Context) -> bool {
+        let Some((found, matches)) = &self.slash.found else {
+            return false;
+        };
+        let (start, n) = (found.range.start, matches.len());
+        let take = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        if take(Key::ArrowDown) {
+            self.slash.chosen = (self.slash.chosen + 1) % n;
+        } else if take(Key::ArrowUp) {
+            self.slash.chosen = (self.slash.chosen + n - 1) % n;
+        } else if take(Key::Enter) || take(Key::Tab) {
+            let format = matches[self.slash.chosen.min(n - 1)];
+            self.slash_choose(ctx, format);
+        } else if take(Key::Escape) {
+            self.slash.closed = Some(start);
+            self.slash.found = None;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn slash_choose(&mut self, ctx: &egui::Context, format: Format) {
+        let Some((found, _)) = self.slash.found.take() else {
+            return;
+        };
+        let edit = rules::slash_apply(&self.text, &found.range, format);
+        self.apply(ctx, edit);
+        self.slash.hovered = false;
+        self.focus = Some(Focus::Text);
+        ctx.request_repaint();
+    }
+
+    /// The slash menu below the `/` (`anchor`: its place on the screen), above it where the screen ends.
+    fn slash_ui(
+        &mut self,
+        ctx: &egui::Context,
+        th: &Theme,
+        icons: &mut icons::Icons,
+        anchor: Rect,
+    ) {
+        let Some((_, matches)) = self.slash.found.clone() else {
+            self.slash.hovered = false;
+            return;
+        };
+        let rows: Vec<_> = matches.iter().map(|f| slash_row(*f)).collect();
+        let row = if TOUCH { 44.0 } else { 32.0 };
+        let height = rows.len() as f32 * row + 12.0;
+        let screen = ctx.content_rect();
+        let mut top = anchor.bottom() + 4.0;
+        if top + height > screen.bottom() && anchor.top() - 4.0 - height >= screen.top() {
+            top = anchor.top() - 4.0 - height;
+        }
+        let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+        let mut chosen = None;
+        let area = egui::Area::new(egui::Id::unique(("markdown_slash", self.serial)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(anchor.left() - 8.0, top))
+            .constrain(true)
+            .show(ctx, |ui| {
+                editor::menu_frame(ui, th).show(ui, |ui| {
+                    let width = editor::menu_width(
+                        ui,
+                        rows.iter().map(|(_, label, hint)| (label.as_str(), *hint)),
+                    );
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, (icon, label, hint)) in rows.iter().enumerate() {
+                        let marked = i == self.slash.chosen;
+                        let row = editor::menu_row_marked(ui, icons, th, icon, label, hint, marked);
+                        if row.hovered() && moved {
+                            self.slash.chosen = i;
+                        }
+                        if row.clicked() {
+                            chosen = Some(matches[i]);
+                        }
+                    }
+                });
+            });
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        self.slash.hovered = pointer.is_some_and(|at| area.response.rect.contains(at));
+        if let Some(format) = chosen {
+            self.slash_choose(ctx, format);
+        }
+    }
+
     fn open_find(&mut self, mode: Mode, wide: bool) -> Option<Act> {
         self.find.get_or_insert_with(Find::default).focus = true;
         // Hits are marked in the source.
@@ -773,6 +962,7 @@ impl Note {
             mode => mode,
         };
         self.reads = mode == Mode::Read;
+        self.reads_rendered = mode == Mode::Write;
         let mut act = None;
         if ui.is_enabled() {
             act = self.keys(&ctx, mode, wide);
@@ -814,10 +1004,17 @@ impl Note {
         &mut self,
         ui: &mut egui::Ui,
         th: &Theme,
+        icons: &mut icons::Icons,
         mode: Mode,
         place: Rect,
         letters: f32,
     ) -> Inline {
+        // Cards keep the source and the rendered text; writing in place is the page of a note.
+        let mode = if mode == Mode::Write {
+            Mode::Edit
+        } else {
+            mode
+        };
         let ctx = ui.ctx().clone();
         let mut act = None;
         if ui.is_enabled() {
@@ -832,6 +1029,7 @@ impl Note {
             if self.focus.take() == Some(Focus::Text) {
                 ctx.memory_mut(|m| m.request_focus(id));
             }
+            let open = self.slash.found.is_some();
             let coloring = &mut self.colored;
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
                 coloring.galley(ui, text.as_str(), width, letters, th)
@@ -842,7 +1040,7 @@ impl Note {
                     .id_salt("card_source")
                     .max_rect(place.with_max_y(f32::INFINITY)),
             );
-            let out = egui::TextEdit::multiline(&mut self.text)
+            let edit = egui::TextEdit::multiline(&mut self.text)
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
@@ -850,8 +1048,8 @@ impl Note {
                 .desired_rows(1)
                 .lock_focus(true)
                 .hint_text(egui::RichText::new(hint).font(font(letters, W::Regular)))
-                .layouter(&mut layouter)
-                .show(&mut column);
+                .layouter(&mut layouter);
+            let out = keep_escape(edit, open).show(&mut column);
             bottom = bottom.max(out.response.rect.bottom());
             let moved = std::mem::take(&mut self.reveal);
             if out.response.changed() {
@@ -861,6 +1059,11 @@ impl Note {
                 let at = self.selection(&ctx).end;
                 let caret_at = out.galley.pos_from_cursor(CCursor::new(at));
                 caret = Some(caret_at.translate(out.galley_pos.to_vec2()));
+            }
+            self.find_slash(&ctx);
+            if let Some((found, _)) = &self.slash.found {
+                let anchor = out.galley.pos_from_cursor(CCursor::new(found.range.start));
+                self.slash_ui(&ctx, th, icons, anchor.translate(out.galley_pos.to_vec2()));
             }
         }
         if mode != Mode::Edit {
@@ -930,9 +1133,10 @@ impl Note {
         self.find_ui(ui, th, icons, &mut body);
         match mode {
             Mode::Edit => {
-                self.source(ui, th, body);
+                self.source(ui, th, icons, body);
                 None
             }
+            Mode::Write => self.written(ui, th, icons, body),
             Mode::Read => {
                 let click = self.preview(ui, th, body).0;
                 self.clicked(&ctx, click)
@@ -942,7 +1146,7 @@ impl Note {
                 let left = Rect::from_min_max(body.min, pos2(middle, body.bottom()));
                 let right = Rect::from_min_max(pos2(middle, body.top()), body.max);
                 let forced = [self.follow[0].is_some(), self.follow[1].is_some()];
-                let source = self.source(ui, th, left);
+                let source = self.source(ui, th, icons, left);
                 let (click, reading) = self.preview(ui, th, right);
                 ui.painter().vline(middle, body.y_range(), th.hair());
                 self.keep_together(&ctx, [source, reading], forced);
@@ -1073,7 +1277,8 @@ impl Note {
                 for (view, label) in [
                     (Mode::Read, "Lesen"),
                     (Mode::Both, "Beides"),
-                    (Mode::Edit, "Schreiben"),
+                    (Mode::Edit, "Markdown"),
+                    (Mode::Write, "Schreiben"),
                 ] {
                     if view == Mode::Both && !wide {
                         continue;
@@ -1368,7 +1573,13 @@ impl Note {
     }
 
     /// Source with coloring. Returns scroll position and its largest value.
-    fn source(&mut self, ui: &mut egui::Ui, th: &Theme, rect: Rect) -> (f32, f32) {
+    fn source(
+        &mut self,
+        ui: &mut egui::Ui,
+        th: &Theme,
+        icons: &mut icons::Icons,
+        rect: Rect,
+    ) -> (f32, f32) {
         let ctx = ui.ctx().clone();
         let id = self.text_id();
         if self.focus == Some(Focus::Text) {
@@ -1381,9 +1592,10 @@ impl Note {
                 .max_rect(rect),
         );
         pane.set_clip_rect(ui.clip_rect().intersect(rect));
-        let mut area = egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt(("markdown_source", self.serial))
             .auto_shrink(false);
+        let mut area = self.scroll[0].drive(&pane, rect, area);
         if let Some(offset) = self.follow[0].take() {
             area = area.vertical_scroll_offset(offset);
         }
@@ -1401,11 +1613,12 @@ impl Note {
             );
             let mut changed = false;
             ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+                let open = self.slash.found.is_some();
                 let coloring = &mut self.colored;
                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
                     coloring.galley(ui, text.as_str(), width, LETTERS, th)
                 };
-                let out = egui::TextEdit::multiline(&mut self.text)
+                let edit = egui::TextEdit::multiline(&mut self.text)
                     .id(id)
                     .frame(egui::Frame::NONE)
                     .margin(egui::Margin::ZERO)
@@ -1413,14 +1626,22 @@ impl Note {
                     .desired_rows(4)
                     .lock_focus(true)
                     .hint_text(t("Schreib los. # macht eine Überschrift, - eine Liste."))
-                    .layouter(&mut layouter)
-                    .show(ui);
+                    .layouter(&mut layouter);
+                let out = keep_escape(edit, open).show(ui);
                 changed = out.response.changed();
+                if changed {
+                    self.touched();
+                }
                 let place = |at: usize| {
                     out.galley
                         .pos_from_cursor(CCursor::new(at))
                         .translate(out.galley_pos.to_vec2())
                 };
+                self.find_slash(&ctx);
+                if let Some((found, _)) = &self.slash.found {
+                    let anchor = place(found.range.start);
+                    self.slash_ui(&ctx, th, icons, anchor);
+                }
                 if let Some(hit) = &hit {
                     let (from, to) = (place(hit.start), place(hit.end));
                     let right = if from.top() == to.top() {
@@ -1439,9 +1660,6 @@ impl Note {
                     ui.scroll_to_rect(place(at).expand2(vec2(0.0, 60.0)), None);
                 }
             });
-            if changed {
-                self.touched();
-            }
             // Free space below the text: a click continues writing at the end.
             let rest = (rect.height() - 20.0 - (ui.cursor().top() - top)).max(rect.height() * 0.4);
             let (_, below) = ui.allocate_exact_size(vec2(rect.width(), rest), egui::Sense::click());
@@ -1452,6 +1670,7 @@ impl Note {
                 ctx.request_repaint();
             }
         });
+        self.scroll[0].shown(&out);
         (
             out.state.clamped_offset().y,
             (out.content_size.y - out.inner_rect.height()).max(0.0),
@@ -1478,9 +1697,10 @@ impl Note {
                 .max_rect(rect),
         );
         pane.set_clip_rect(ui.clip_rect().intersect(rect));
-        let mut area = egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt(("markdown_reading", self.serial))
             .auto_shrink(false);
+        let mut area = self.scroll[1].drive(&pane, rect, area);
         if let Some(offset) = self.follow[1].take() {
             area = area.vertical_scroll_offset(offset);
         }
@@ -1508,6 +1728,7 @@ impl Note {
             ui.add_space(rect.height() * 0.4);
             click
         });
+        self.scroll[1].shown(&out);
         (
             out.inner,
             (
@@ -1516,6 +1737,15 @@ impl Note {
             ),
         )
     }
+}
+
+/// While the slash menu is open, Escape closes the menu and the text keeps its focus (egui drops it otherwise).
+fn keep_escape(edit: egui::TextEdit<'_>, open: bool) -> egui::TextEdit<'_> {
+    let filter = edit.get_event_filter();
+    edit.event_filter(egui::EventFilter {
+        escape: filter.escape || open,
+        ..filter
+    })
 }
 
 /// Left edge and width of the centered text column.

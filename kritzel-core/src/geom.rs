@@ -217,6 +217,8 @@ pub fn paths_of(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
     sized_arrow_paths(&s.k, &s.p, s.w, chosen)
         .or_else(|| curve_arrow_paths(&s.k, &s.p, s.w, chosen))
         .or_else(|| math_paths(&s.k, &s.p))
+        .or_else(|| crate::angle_shape::paths(s))
+        .or_else(|| crate::signal::paths(s))
 }
 
 /// Key under which a shape stores the stretches of its outline the pixel eraser has taken away.
@@ -730,6 +732,14 @@ fn rnd(v: f64) -> f64 {
 
 /// New element, mapped with `f` (points) and scale `s` (widths, font), like `mapEl` in `lasso.ts`.
 /// `rotates`: rectangle, diamond and star become a polygon because their corners consist of only two points.
+/// Whether the mapping `f` turns the plane over (a mirror) near (x, y).
+fn flips(f: &impl Fn(f64, f64) -> (f64, f64), x: f64, y: f64) -> bool {
+    let o = f(x, y);
+    let a = f(x + 1.0, y);
+    let b = f(x, y + 1.0);
+    (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0) < 0.0
+}
+
 pub fn map_element(
     e: &Element,
     f: impl Fn(f64, f64) -> (f64, f64),
@@ -769,6 +779,13 @@ pub fn map_element(
             for q in sh.p.as_chunks::<2>().0 {
                 let (x, y) = f(q[0], q[1]);
                 p.extend_from_slice(&[rnd(x), rnd(y)]);
+            }
+            // A mirrored angle keeps its value: its legs swap, so the turn from the first to the second stays the
+            // same and the mark stays inside (`angle_shape`).
+            if sh.k == crate::angle_shape::KIND && p.len() == 6 && flips(&f, sh.p[2], sh.p[3]) {
+                let first = [p[0], p[1]];
+                p.copy_within(4..6, 0);
+                p[4..6].copy_from_slice(&first);
             }
             sh.p = p;
             sh.w = map_w(sh.w);

@@ -60,13 +60,23 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 /// Entries of a folder: filtered, named and sorted (folders first, then alphabetically, case-insensitive).
-/// `data` is the subject's Kritzel storage folder and gets its own second line.
+/// `data` is the subject's Kritzel storage folder and gets its own second line. Inside it the folders `<ID>.src`
+/// (originals of PDF notebooks, kept for sync) stay hidden: they belong to their notebook.
 pub fn entries(raw: Vec<RawEntry>, data: Option<&Path>) -> Vec<Entry> {
     let mut out: Vec<Entry> = raw
         .into_iter()
         .filter_map(|e| {
             let name = e.path.file_name()?.to_string_lossy().into_owned();
             let kind = classify(&name, e.is_dir)?;
+            if e.is_dir
+                && data.is_some()
+                && e.path.parent() == data
+                && name
+                    .strip_suffix(".src")
+                    .is_some_and(crate::sync_all::is_doc_file_id)
+            {
+                return None;
+            }
             let date = e.modified.map(crate::locale::date).unwrap_or_default();
             let with_date = |text: String| {
                 if date.is_empty() {
@@ -97,8 +107,14 @@ pub fn entries(raw: Vec<RawEntry>, data: Option<&Path>) -> Vec<Entry> {
             })
         })
         .collect();
-    out.sort_by_cached_key(|e| (e.kind != EntryKind::Folder, e.label.to_lowercase()));
+    sort(&mut out);
     out
+}
+
+/// Order of the list: folders first, then alphabetically (case-insensitive). Also after the host renamed entries,
+/// e.g. notebooks stored under their ID shown with their title.
+pub fn sort(entries: &mut [Entry]) {
+    entries.sort_by_cached_key(|e| (e.kind != EntryKind::Folder, e.label.to_lowercase()));
 }
 
 /// Search in the list: every word must occur in the name (case-insensitive).
@@ -184,6 +200,25 @@ mod tests {
         assert_eq!(list[3].detail, "PDF · 782 KB · 08.11.2025");
         assert_eq!(list[4].detail, "PDF · 1,2 MB · 08.11.2025");
         assert_eq!(list[2].kind, EntryKind::Notebook);
+    }
+
+    /// User report 2026-12-15: the storage folder showed the internal `<ID>.src` folders of PDF notebooks.
+    #[test]
+    fn the_storage_folder_hides_the_source_folders_of_its_notebooks() {
+        let data = Path::new("/m/_data");
+        let list = entries(
+            vec![
+                raw("/m/_data/7109347bacb7b829.src", true, 0),
+                raw("/m/_data/1a1c01eee28.kritzel", false, 2000),
+                raw("/m/_data/Serie 1.src", true, 0),
+            ],
+            Some(data),
+        );
+        let labels: Vec<&str> = list.iter().map(|e| e.label.as_str()).collect();
+        // "Serie 1.src" is no notebook ID: a folder of the user's own, shown.
+        assert_eq!(labels, ["Serie 1.src", "1a1c01eee28"]);
+        let elsewhere = entries(vec![raw("/m/7109347bacb7b829.src", true, 0)], Some(data));
+        assert_eq!(elsewhere.len(), 1, "outside the storage folder it stays");
     }
 
     #[test]

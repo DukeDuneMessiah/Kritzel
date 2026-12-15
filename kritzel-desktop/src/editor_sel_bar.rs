@@ -564,6 +564,9 @@ impl Editor {
                         if let Some(pick) = self.wire_marks_button(ui, lk, th) {
                             mark_pick = Some(pick);
                         }
+                        self.geometry_buttons(ui, lk);
+                        self.signal_buttons(ui, lk, th);
+                        self.sketch_button(ui, lk);
                         separator(ui, lk);
                         for entry in layout.common {
                             if common_button(ui, &mut self.text_icons, entry, lk) {
@@ -921,6 +924,9 @@ impl Editor {
                 // runs, and the menu stays open when it is toggled.
                 let mut solid = self.fill_solid.unwrap_or(solid_now);
                 let solid_start = solid;
+                // Hand-drawn shapes: how the fill is drawn (hatched, crossed or solid, like Excalidraw).
+                let pattern_now = self.sel_fill_pattern();
+                let mut pattern_pick = None;
                 // Menu rows and a switch like the other app menus (docs/UI_STYLE.md), swatches like the tool row.
                 let icons = &mut self.text_icons;
                 egui::Popup::menu(&resp)
@@ -929,6 +935,21 @@ impl Editor {
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         ui.set_width(220.0);
+                        if let Some(current) = pattern_now {
+                            use kritzel_core::sketch::FillStyle;
+                            let styles = [FillStyle::Hachure, FillStyle::Cross, FillStyle::Solid];
+                            let chosen = styles.iter().position(|s| *s == current).unwrap_or(0);
+                            if let Some(i) = pointer::menu_segments(
+                                ui,
+                                th,
+                                "Muster",
+                                &["Schraffur", "Kreuz", "Voll"],
+                                chosen,
+                                None,
+                            ) {
+                                pattern_pick = Some(styles[i]);
+                            }
+                        }
                         pointer::menu_caption(ui, th, "Füllfarbe");
                         if pointer::menu_toggle(
                             ui,
@@ -999,6 +1020,9 @@ impl Editor {
                     });
                 if solid != solid_start {
                     self.fill_solid = Some(solid);
+                }
+                if let Some(style) = pattern_pick {
+                    self.set_selection_fill_pattern(style);
                 }
                 command
             }
@@ -1179,29 +1203,57 @@ impl Editor {
                 colors.push(c);
             }
         }
-        egui::Popup::menu(&resp).app_menu().show(|ui| {
-            ui.label(RichText::new(crate::i18n::t("Farbe")).color(th.muted));
-            for row in colors.chunks(6) {
-                ui.horizontal(|ui| {
-                    for &c in row {
-                        let (rect, dot) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                        let chosen = (c as u32 & 0xFF_FFFF) == (color as u32 & 0xFF_FFFF);
-                        if chosen {
-                            ui.painter().circle_stroke(
-                                rect.center(),
-                                14.0,
-                                Stroke::new(2.0, th.acc),
-                            );
-                        }
-                        ui.painter().circle_filled(rect.center(), 11.0, swatch(c));
-                        ui.painter()
-                            .circle_stroke(rect.center(), 11.0, Stroke::new(1.0, th.line2));
-                        if dot.clicked() {
-                            command = Some(Command::Recolor { color: c });
-                            ui.close();
-                        }
+        let signal = self
+            .selected_touch_shape()
+            .is_some_and(|s| s.k == kritzel_core::signal::KIND);
+        if resp.clicked() {
+            self.signal.picker = None;
+        }
+        menu(&resp, |ui| {
+            ui.set_width(if cfg!(target_os = "android") {
+                312.
+            } else {
+                260.
+            });
+            super::pointer::menu_caption(ui, th, "Farbe");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                for &c in &colors {
+                    if crate::widgets::color_swatch(
+                        ui,
+                        th,
+                        c as u32,
+                        (c as u32 & 0xffffff) == (color as u32 & 0xffffff),
+                    )
+                    .clicked()
+                    {
+                        command = Some(Command::Recolor { color: c });
+                        ui.close();
                     }
-                });
+                }
+            });
+            if signal {
+                if let Some(picker) = &mut self.signal.picker {
+                    picker.ui(ui, th);
+                    if crate::widgets::button(
+                        ui,
+                        th,
+                        &mut self.text_icons,
+                        crate::widgets::Kind::Primary,
+                        None,
+                        "Übernehmen",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        command = Some(Command::Recolor {
+                            color: picker.color() as i32 as i64,
+                        });
+                        ui.close();
+                    }
+                } else if crate::widgets::chip(ui, th, false, "Weitere Farben …").clicked() {
+                    self.signal.picker = Some(crate::color_picker::ColorPicker::new(color as u32));
+                }
             }
         });
         command
@@ -1489,19 +1541,19 @@ mod tests {
         }
     }
 
-    /// Diagram selected: its tools in the selection bar, no second diagram bar.
+    /// Diagram selected: its tools in the selection bar; there is no floating diagram bar any more.
     #[test]
     fn a_selected_diagram_uses_the_selection_bar() {
         let mut ed = super::super::test_util::editor_with(
             serde_json::json!([{"t": "g", "id": "g", "x": 50, "y": 50, "w": 200, "h": 150}]),
             Tool::Hand,
         );
-        assert!(
-            ed.diagram_bar_visible(),
-            "ohne Auswahl die Seitenleiste fürs Diagramm"
+        assert_eq!(
+            ed.diagram_bar_offset(),
+            ed.overlay_top,
+            "no bar above the selection bar"
         );
         ed.sel = vec!["g".into()];
-        assert!(!ed.diagram_bar_visible());
         let items: Vec<Item> = ed.sel_layout().items().map(|e| e.item).collect();
         assert!(items.contains(&Item::DiagramAxes) && items.contains(&Item::DiagramValues));
         assert!(draw(&mut ed).is_some());

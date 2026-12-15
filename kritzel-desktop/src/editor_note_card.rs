@@ -866,7 +866,7 @@ impl Editor {
         );
         let out = edit
             .note
-            .inline_ui(&mut child, paper, edit.mode, place, letters);
+            .inline_ui(&mut child, paper, icons, edit.mode, place, letters);
         let columns = if edit.mode == Mode::Both { 2.0 } else { 1.0 };
         let height = (out.bottom + margin - corner.y)
             .max(edit.height as f32 * view.zoom)

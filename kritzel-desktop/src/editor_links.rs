@@ -273,6 +273,7 @@ impl Editor {
             if endless {
                 self.offset.y = 24.0 - y as f32 * self.zoom;
                 self.fling = None;
+                self.stop_wheel_motion();
             } else if self.scroll_mode() {
                 self.offset.y -= (y as f32 * self.zoom - 24.0).max(0.0);
                 if let Some(rect) = self.canvas_rect {
@@ -322,6 +323,7 @@ impl Editor {
         let now = ui.input(|i| i.time);
         if let Some((x, y)) = self.link_tap.take()
             && !self.open_comment_at(x as f64, y as f64)
+            && !self.open_angle_at(x as f64, y as f64)
         {
             let hit = self.link_at(ui.painter(), x as f64, y as f64);
             if hit.is_some() {

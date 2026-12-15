@@ -104,6 +104,21 @@ pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
                 .chain(head_grips(shape))
                 .collect();
         }
+        // An angle: both leg ends and the vertex can be moved on their own.
+        crate::angle_shape::KIND if shape.p.len() == 6 => {
+            let axis = geom::primary_shape_axis(shape);
+            return shape
+                .p
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .enumerate()
+                .map(|(index, &point)| ShapeGrip {
+                    point,
+                    kind: GripKind::Endpoint { index, axis },
+                })
+                .collect();
+        }
         "RECT" | "POLY" | "DIAMOND" | "STAR" | "ELLIPSE" => {}
         k if geom::is_math_shape(k) || crate::curve_shapes::is_curve(k) => {}
         _ => return vec![],

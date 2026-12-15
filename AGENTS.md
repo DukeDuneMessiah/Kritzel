@@ -99,6 +99,12 @@ very round next to the rest of the app, and each feature built with them had to 
 fits, add one to `widgets.rs`. `cargo test -p kritzel-desktop --test ui_style` fails when a file gains such widgets; after
 restyling old code, lower the record as the test message says.
 
+**Scrolling** goes through Kritzel's own wheel and touchpad handling, never egui's: show scroll areas with
+`wheel_scroll::vertical`/`vertical_rows`/`horizontal` (or a `PaneScroll`), as described in `docs/UI_STYLE.md`, section
+"Scrolling". egui's own handling lags behind a Windows touchpad and hops on with Windows' momentum message.
+`cargo test -p kritzel-desktop --test scroll_style` fails when a file gains a plain egui scroll area. When scrolling
+feels wrong, measure first with `KRITZEL_TRACE` (it also logs every wheel message on Windows), then fix.
+
 ## Folders
 
 | Folder | Contents |

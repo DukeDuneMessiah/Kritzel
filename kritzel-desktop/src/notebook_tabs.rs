@@ -566,9 +566,11 @@ impl App {
         {
             act = Some(HeadAction::Move(tab.path.clone(), String::new()));
         }
-        egui::ScrollArea::vertical()
-            .max_height(180.0)
-            .show(ui, |ui| {
+        crate::wheel_scroll::vertical(
+            ui,
+            "notebook_tabs_list",
+            egui::ScrollArea::vertical().max_height(180.0),
+            |ui| {
                 for folder in &folders {
                     if menu_choice(ui, icons, th, folder, *folder == current).clicked()
                         && *folder != current
@@ -576,7 +578,8 @@ impl App {
                         act = Some(HeadAction::Move(tab.path.clone(), folder.clone()));
                     }
                 }
-            });
+            },
+        );
         widgets::row(ui, |ui| {
             ui.add_space(4.0);
             let field = widgets::text_field(ui, th, &mut edit.group, "Neue Gruppe", 160.0);
@@ -1513,9 +1516,11 @@ impl App {
             );
             egui::Popup::menu(&resp).app_menu().show(|ui| {
                 ui.set_min_width(220.0);
-                egui::ScrollArea::vertical()
-                    .max_height(300.0)
-                    .show(ui, |ui| {
+                crate::wheel_scroll::vertical(
+                    ui,
+                    "notebook_tabs_menu",
+                    egui::ScrollArea::vertical().max_height(300.0),
+                    |ui| {
                         for (i, tab) in tabs
                             .iter()
                             .enumerate()
@@ -1547,7 +1552,8 @@ impl App {
                                 });
                             });
                         }
-                    });
+                    },
+                );
                 if !groups.is_empty() {
                     ui.separator();
                     for g in &groups {

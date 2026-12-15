@@ -29,6 +29,8 @@ pub struct Adjustment {
     rotate_snap: CardinalSnap,
     /// Master switch "Einrasten": when off the angle stays free.
     magnet: bool,
+    /// A held angle: the point (0 or 2) of the leg whose end follows the pen; the vertex stays.
+    angle_leg: Option<usize>,
 }
 
 impl Adjustment {
@@ -52,6 +54,22 @@ impl Adjustment {
             }
             _ => None,
         });
+        // A held angle turns about its vertex: the leg the pen rests on (the one drawn last) follows it.
+        let angle_leg = match shapes {
+            [Element::Shape(shape)] => crate::angle_shape::Angle::of(shape).map(|angle| {
+                let away = |p: [f64; 2]| (p[0] - contact.0).hypot(p[1] - contact.1);
+                (
+                    if away(angle.first) < away(angle.second) {
+                        0
+                    } else {
+                        2
+                    },
+                    (angle.vertex[0], angle.vertex[1]),
+                )
+            }),
+            _ => None,
+        };
+        let anchored = anchored.or(angle_leg.map(|(_, vertex)| vertex));
         let center = if let Some(start) = anchored {
             start
         } else {
@@ -78,6 +96,7 @@ impl Adjustment {
             line_snap: AngleSnap::new(45.0),
             rotate_snap: CardinalSnap::default(),
             magnet: true,
+            angle_leg: angle_leg.map(|(index, _)| index),
         })
     }
 
@@ -101,6 +120,19 @@ impl Adjustment {
         let (cx, cy) = self.center;
         let (x, y) = (contact.0 - cx, contact.1 - cy);
         let radius = x.hypot(y);
+        if let (Some(index), [Element::Shape(original)]) = (self.angle_leg, originals) {
+            if !radius.is_finite() || radius < self.min_move {
+                return Ok(originals.to_vec());
+            }
+            let mut moved = original.clone();
+            if let Some(point) = moved.p.get_mut(2 * index..2 * index + 2) {
+                point.copy_from_slice(&[contact.0, contact.1]);
+            }
+            if self.magnet {
+                crate::angle_shape::snap_leg(&mut moved, index);
+            }
+            return Ok(vec![Element::Shape(moved)]);
+        }
         if self.endpoint {
             if let [Element::Shape(line)] = originals {
                 if line.p.len() == 4 {
@@ -541,36 +573,57 @@ mod tests {
         }
     }
 
+    /// The one angle object a held corner became (GitHub #2).
+    fn held_angle(found: Option<Recognition>) -> crate::angle_shape::Angle {
+        let Some(Recognition::Polyline(shapes)) = &found else {
+            panic!("angle missing: {found:?}")
+        };
+        let [angle] = &shapes[..] else {
+            panic!("one angle object: {shapes:?}")
+        };
+        assert_eq!(angle.kind, crate::angle_shape::KIND);
+        crate::angle_shape::Angle::from_points(&angle.points).expect("three points")
+    }
+
+    /// The end of the leg that is not `kept` (which must be one of the leg ends unchanged).
+    fn other_end(angle: &crate::angle_shape::Angle, kept: [f64; 2]) -> [f64; 2] {
+        if angle.first == kept {
+            angle.second
+        } else {
+            assert_eq!(angle.second, kept, "the leg drawn first stays: {angle:?}");
+            angle.first
+        }
+    }
+
     /// GitHub #2: "New shape request: Angle. Specially, right angle."
     #[test]
-    fn a_held_angle_becomes_two_legs_and_a_nearly_right_one_a_right_angle() {
+    fn a_held_angle_becomes_one_angle_and_a_nearly_right_one_a_right_angle() {
         let held = |points: &[f64]| {
             let mut hold = ShapeHold::default();
             hold.moved(0, 0.0, 0.0);
             hold.tick(380, points)
         };
-        // Tilted, 84° at the corner: the second leg turns to exactly 90° and keeps its length.
-        let tilted = ink(&[[0., 0.], [80., 30.], [58., 115.]]);
-        let Some(Recognition::Polyline(legs)) = held(&tilted) else {
-            panic!("angle missing")
-        };
-        assert_eq!(legs.len(), 2);
-        let (a, b, c) = (
-            [legs[0].points[0], legs[0].points[1]],
-            [legs[0].points[2], legs[0].points[3]],
-            [legs[1].points[2], legs[1].points[3]],
-        );
-        assert_eq!(b, [legs[1].points[0], legs[1].points[1]], "one corner");
-        let dot = (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]);
-        assert!(dot.abs() < 1e-6, "right angle: {legs:?}");
-        let leg = (c[0] - b[0]).hypot(c[1] - b[1]);
+        // Tilted, 96° at the corner: the second leg turns to exactly 90° and keeps its length.
+        let tilted = held_angle(held(&ink(&[[0., 0.], [80., 30.], [58., 115.]])));
+        assert_eq!(tilted.vertex, [80., 30.]);
+        assert!((tilted.degrees() - 90.0).abs() < 1e-6, "{tilted:?}");
+        let c = other_end(&tilted, [0., 0.]);
+        let leg = (c[0] - 80.0).hypot(c[1] - 30.0);
         assert!((leg - 22.0_f64.hypot(85.0)).abs() < 1.0);
         // An open 60° angle stays 60°.
-        let open = ink(&[[0., 100.], [100., 100.], [50., 13.4]]);
-        let Some(Recognition::Polyline(legs)) = held(&open) else {
-            panic!("angle missing")
-        };
-        assert_eq!(legs[1].points, [100., 100., 50., 13.4]);
+        let open = held_angle(held(&ink(&[[0., 100.], [100., 100.], [50., 13.4]])));
+        assert!((open.degrees() - 60.0).abs() < 1e-6);
+        let c = other_end(&open, [0., 100.]);
+        assert!(
+            (c[0] - 50.0).abs() < 0.01 && (c[1] - 13.4).abs() < 0.01,
+            "{c:?}"
+        );
+        // An angle that is no step of 15° becomes a whole number of degrees.
+        let odd = held_angle(held(&ink(&[[0., 100.], [100., 100.], [40., 30.]])));
+        assert!(
+            (odd.degrees() - odd.degrees().round()).abs() < 1e-6,
+            "{odd:?}"
+        );
         // Handwriting-sized "L" and "V" and a tick stay ink.
         for small in [
             ink(&[[0., 0.], [0., 30.], [22., 30.]]),
@@ -587,17 +640,14 @@ mod tests {
             let (a, b, c) = ([0., 0.], [80., side * 30.], [52., side * -55.]);
             let mut hold = ShapeHold::default();
             hold.moved(0, c[0], c[1]);
-            let Some(Recognition::Polyline(legs)) = hold.tick(380, &ink(&[a, b, c])) else {
-                panic!("angle missing");
-            };
-            assert_eq!(legs[0].points, [a[0], a[1], b[0], b[1]]);
-            assert_eq!(legs[1].points[..2], b);
-            let (x, y) = (legs[1].points[2] - b[0], legs[1].points[3] - b[1]);
-            let (u, v) = (a[0] - b[0], a[1] - b[1]);
-            let dot = u * x + v * y;
-            let cross = u * y - v * x;
-            assert!((dot - side * cross).abs() < 1e-6, "45°: {legs:?}");
-            assert!((x.hypot(y) - (c[0] - b[0]).hypot(c[1] - b[1])).abs() < 1e-6);
+            let angle = held_angle(hold.tick(380, &ink(&[a, b, c])));
+            assert_eq!(angle.vertex, b);
+            assert!((angle.degrees() - 45.0).abs() < 1e-6, "45°: {angle:?}");
+            let end = other_end(&angle, a);
+            assert!(
+                ((end[0] - b[0]).hypot(end[1] - b[1]) - (c[0] - b[0]).hypot(c[1] - b[1])).abs()
+                    < 1e-6
+            );
         }
     }
 
@@ -612,14 +662,40 @@ mod tests {
             let mut hold = ShapeHold::default();
             let end = vertices.last().unwrap();
             hold.moved(0, end[0], end[1]);
-            let found = hold.tick(380, &ink(vertices));
-            let Some(Recognition::Polyline(legs)) = found else {
-                panic!("expected an open angle: {found:?}");
-            };
-            assert_eq!(legs.len(), 2);
-            assert_eq!(legs[0].points[2..], legs[1].points[..2]);
-            assert!((legs[0].points[1] - legs[1].points[3]).abs() > 40.0);
+            let angle = held_angle(hold.tick(380, &ink(vertices)));
+            assert!((angle.first[1] - angle.second[1]).abs() > 40.0, "{angle:?}");
         }
+    }
+
+    /// After the hold the pen keeps turning the leg it rests on: the value snaps, the vertex stays.
+    #[test]
+    fn moving_the_pen_after_the_hold_turns_the_angle_about_its_vertex() {
+        let points = ink(&[[0., 100.], [100., 100.], [40., 30.]]);
+        let mut hold = ShapeHold::default();
+        hold.moved(0, 40.0, 30.0);
+        let found = hold.tick(380, &points).expect("angle");
+        let shape =
+            found.shapes()[0].as_element(found.shapes()[0].points.clone(), "BALLPOINT", 0, 2.0);
+        let held = [shape];
+        let mut adjustment = Adjustment::new(&held, (40.0, 30.0), 1.0).expect("adjustment");
+        // Straight up from the vertex: a right angle.
+        let [Element::Shape(turned)] = &adjustment.preview(&held, (101.0, 20.0)).unwrap()[..]
+        else {
+            panic!("one angle")
+        };
+        let angle = crate::angle_shape::Angle::of(turned).unwrap();
+        assert_eq!(angle.vertex, [100., 100.]);
+        assert!((angle.degrees() - 90.0).abs() < 1e-6, "{angle:?}");
+        // Without the magnet the pen sets the value freely.
+        let mut free = Adjustment::new(&held, (40.0, 30.0), 1.0)
+            .unwrap()
+            .with_magnet(false);
+        let [Element::Shape(turned)] = &free.preview(&held, (101.0, 20.0)).unwrap()[..] else {
+            panic!("one angle")
+        };
+        let angle = crate::angle_shape::Angle::of(turned).unwrap();
+        assert!((angle.degrees() - 90.0).abs() > 0.1, "{angle:?}");
+        let _ = &mut adjustment;
     }
 
     #[test]

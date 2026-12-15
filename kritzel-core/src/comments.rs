@@ -335,6 +335,110 @@ pub fn anchor_rects(comment: &Comment, elements: &[Element]) -> Vec<Bounds> {
     }
 }
 
+/// Where the commented characters `from..to` of a text box lie after its text changed from `old` to `new` (one
+/// edit: typing, deleting, pasting, a command). Text inserted before them moves them along, text inserted right
+/// after them does not join them; an edit inside them stretches or shrinks them. `None` once none of them is left.
+pub fn remap_range(old: &str, new: &str, from: usize, to: usize) -> Option<(usize, usize)> {
+    let old: Vec<char> = old.chars().collect();
+    let new: Vec<char> = new.chars().collect();
+    let (from, to) = (from.min(old.len()), to.min(old.len()));
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let room = old.len().min(new.len()) - prefix;
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    // Changed: old[prefix..old_end] became new[prefix..new_end].
+    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
+    let map = |i: usize, start: bool| {
+        if i < prefix || (i == prefix && !start) {
+            i
+        } else if i >= old_end {
+            i + new_end - old_end
+        } else if start {
+            // Inside what was replaced: the range starts after it.
+            new_end
+        } else {
+            prefix
+        }
+    };
+    let (a, b) = (map(from, true), map(to, false));
+    // An edit that covers the whole range: it lies in the replacement.
+    let (a, b) = if from >= prefix && to <= old_end && from < to && prefix < old_end {
+        (prefix, new_end)
+    } else {
+        (a, b)
+    };
+    (a < b).then_some((a, b))
+}
+
+/// Sets the commented characters of a comment on a text box (`range`, areas relative to the box). Without any
+/// characters left the comment refers to the whole box.
+pub fn set_text_range(comment: &mut Comment, range: Option<(usize, usize)>, r: Vec<[f64; 4]>) {
+    let Some(Anchor::Text { id, .. }) = anchor(comment) else {
+        return;
+    };
+    let next = match range {
+        Some((from, to)) if !r.is_empty() => Anchor::Text { id, from, to, r },
+        _ => Anchor::Elements { ids: vec![id] },
+    };
+    set_anchor(comment, Some(&next));
+}
+
+/// Order of two places of comment numbers: top to bottom, then left to right.
+fn number_order(a: [f64; 2], b: [f64; 2]) -> std::cmp::Ordering {
+    a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0]))
+}
+
+/// The comments of a page in the order of their numbers (where the number shows, `badge_point`): from top to
+/// bottom, then from left to right. With their places, so a new comment can be placed among them ([`rank`]).
+pub fn page_order(elements: &[Element]) -> Vec<(String, [f64; 2])> {
+    let mut list: Vec<(String, [f64; 2])> = elements
+        .iter()
+        .filter_map(|e| match e {
+            Element::Comment(c) => Some((c.id.clone(), badge_point(c, elements).0)),
+            _ => None,
+        })
+        .collect();
+    list.sort_by(|a, b| number_order(a.1, b.1).then_with(|| a.0.cmp(&b.0)));
+    list
+}
+
+/// How many comments of a page's [`page_order`] come before comment `id` at `point` (its own place if it is in the
+/// list, otherwise where it would go).
+pub fn rank(order: &[(String, [f64; 2])], id: &str, point: [f64; 2]) -> usize {
+    order.iter().position(|(i, _)| i == id).unwrap_or_else(|| {
+        order
+            .iter()
+            .take_while(|(_, p)| number_order(*p, point).is_le())
+            .count()
+    })
+}
+
+/// Numbers of all comments in a notebook (user request 2026-12-15): page by page, on each page from top to bottom,
+/// 1, 2, 3 … without gaps. Per page the comment ids with their numbers. The numbers are shown, not stored: the
+/// stored `n` stays as it is, so a new or deleted comment does not change comments on other pages (sync, merge).
+pub fn document_numbers<'a>(
+    pages: impl IntoIterator<Item = &'a [Element]>,
+) -> Vec<Vec<(String, u32)>> {
+    let mut next = 1;
+    pages
+        .into_iter()
+        .map(|elements| {
+            page_order(elements)
+                .into_iter()
+                .map(|(id, _)| {
+                    next += 1;
+                    (id, next - 1)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// New marker with an anchor: at the top right of the first area (start of the highlight, as Word highlights it),
 /// slightly offset so it does not cover the text. The marker can be moved freely afterwards.
 pub fn new_anchored(
@@ -881,5 +985,98 @@ mod color_name_tests {
         // Stored like the settings file has it.
         let json = serde_json::to_string(&names).unwrap();
         assert!(json.contains("\"1E88E5\":\"Antwort\""), "{json}");
+    }
+}
+
+#[cfg(test)]
+mod numbering_tests {
+    use super::*;
+
+    #[test]
+    fn commented_characters_follow_edits_of_their_box() {
+        // A line inserted above: the words move along (user report 2026-12-15).
+        assert_eq!(
+            remap_range("Hallo Welt", "Neu\nHallo Welt", 6, 10),
+            Some((10, 14))
+        );
+        // Typed right before or right after: before moves them, after does not join them.
+        assert_eq!(
+            remap_range("Hallo Welt", "Hallo XWelt", 6, 10),
+            Some((7, 11))
+        );
+        assert_eq!(remap_range("Hallo Welt", "HalloX Welt", 0, 5), Some((0, 5)));
+        // Inside: the range stretches or shrinks.
+        assert_eq!(
+            remap_range("Hallo Welt", "Hallo WeXlt", 6, 10),
+            Some((6, 11))
+        );
+        assert_eq!(remap_range("Hallo Welt", "Hallo Wt", 6, 10), Some((6, 8)));
+        // Deleted over its start: the rest stays commented.
+        assert_eq!(remap_range("Hallo Welt", "Hallt", 6, 10), Some((4, 5)));
+        // Typed over: the new words are commented; all deleted: nothing left.
+        assert_eq!(
+            remap_range("Hallo Welt", "Hallo Erde", 6, 10),
+            Some((6, 10))
+        );
+        assert_eq!(remap_range("Hallo Welt", "Hallo", 5, 10), None);
+        // Behind it: unchanged.
+        assert_eq!(remap_range("Hallo Welt", "Hallo Welt!", 0, 5), Some((0, 5)));
+    }
+
+    #[test]
+    fn a_comment_whose_words_are_gone_refers_to_the_whole_box() {
+        let mut c: Comment = serde_json::from_value(serde_json::json!({
+            "t":"c","id":"c1","x":0,"y":0,"n":1,
+            "anchor":{"k":"text","id":"t1","from":0,"to":5,"r":[[2,0,42,20]]}
+        }))
+        .unwrap();
+        set_text_range(&mut c, Some((3, 8)), vec![[1.0, 25.0, 40.0, 45.0]]);
+        assert_eq!(
+            anchor(&c),
+            Some(Anchor::Text {
+                id: "t1".into(),
+                from: 3,
+                to: 8,
+                r: vec![[1.0, 25.0, 40.0, 45.0]]
+            })
+        );
+        set_text_range(&mut c, None, Vec::new());
+        assert_eq!(
+            anchor(&c),
+            Some(Anchor::Elements {
+                ids: vec!["t1".into()]
+            })
+        );
+    }
+
+    #[test]
+    fn comments_are_numbered_through_the_notebook_from_top_to_bottom() {
+        let page =
+            |list: serde_json::Value| -> Vec<Element> { serde_json::from_value(list).unwrap() };
+        // Stored numbers in a different order and with gaps (one was deleted).
+        let first = page(serde_json::json!([
+            {"t":"c","id":"low","x":100,"y":500,"n":1},
+            {"t":"c","id":"high","x":300,"y":100,"n":4},
+            {"t":"c","id":"left","x":50,"y":500,"n":7}
+        ]));
+        let second = page(serde_json::json!([
+            {"t":"s","id":"s1","pen":"BALLPOINT","c":-16777216,"w":2,"p":[100,100,0.5,140,120,0.5]},
+            {"t":"c","id":"b","x":0,"y":0,"n":1,"anchor":{"k":"elements","ids":["s1"]}},
+            {"t":"c","id":"a","x":20,"y":20,"n":2}
+        ]));
+        let numbers = document_numbers([first.as_slice(), &[], second.as_slice()]);
+        let ids =
+            |p: &[(String, u32)]| p.iter().map(|(id, n)| (id.clone(), *n)).collect::<Vec<_>>();
+        assert_eq!(
+            ids(&numbers[0]),
+            [("high".into(), 1), ("left".into(), 2), ("low".into(), 3)]
+        );
+        assert!(numbers[1].is_empty());
+        // An anchored comment counts where its number shows (top right of its highlight, y 96), after "a" (y 20).
+        assert_eq!(ids(&numbers[2]), [("a".into(), 4), ("b".into(), 5)]);
+        // A new comment between two others gets the place between them.
+        let order = page_order(&first);
+        assert_eq!(rank(&order, "new", [10.0, 300.0]), 1);
+        assert_eq!(rank(&order, "low", [0.0, 0.0]), 2, "its own place");
     }
 }

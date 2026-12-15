@@ -6,6 +6,7 @@
 // UI drawing functions need many parameters; nested if-let stays more readable than let chains.
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
 
+mod card_preview;
 mod classic_tabs;
 mod color_picker;
 #[cfg(target_os = "linux")]
@@ -106,6 +107,7 @@ mod title_bar;
 mod trace;
 #[cfg(target_arch = "wasm32")]
 mod web;
+mod wheel_scroll;
 
 use editor::{EdAction, Editor};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
@@ -524,6 +526,9 @@ struct App {
     /// Trace log for the latency hunt (`KRITZEL_TRACE=datei.csv`): one line per frame.
     #[cfg(not(target_arch = "wasm32"))]
     trace: Option<trace::Trace>,
+    /// Reused buffer for the wheel messages drained into the trace each frame.
+    #[cfg(windows)]
+    trace_wheels: Vec<winit::platform::windows::WheelMessage>,
     /// Open folder dialog. It runs in its own thread: if it blocks the UI,
     /// the window stops responding and the compositor treats it as hung.
     root_dialog: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
@@ -818,7 +823,14 @@ impl App {
             frame_ms: 0.0,
             #[cfg(not(target_arch = "wasm32"))]
             trace: trace::Trace::from_env(),
+            #[cfg(windows)]
+            trace_wheels: Vec::new(),
         };
+        // The scroll trace also logs each wheel message from Windows (only while tracing).
+        #[cfg(windows)]
+        if app.trace.is_some() {
+            winit::platform::windows::enable_wheel_log();
+        }
         app.refresh_library_location();
         app.prune_classic_tabs();
         if let Some(f) = open_file {
@@ -2268,12 +2280,28 @@ impl eframe::App for App {
             self.versions_ui(ui, &th, &pen);
         } else if let Some(ed) = self.editor.as_mut() {
             ed.smoothing = self.cfg.settings.smoothing_level();
+            // "Daneben öffnen" follows the home view: cards with folders or one list (user wish 2026-12-15). The
+            // folder colors are fetched once per opening, not every frame.
+            ed.set_split_cards(
+                !self.cfg.settings.library_list(),
+                self.cfg.settings.library_preview == "format",
+            );
+            if ed.split_wants_folder_colors() {
+                ed.set_split_folder_colors(self.lib.folder_colors());
+            }
             ed.stylus_only = self.cfg.settings.stylus_only;
             ed.finger_undo = self.cfg.settings.finger_undo;
             ed.finger_clipboard = self.cfg.settings.finger_clipboard;
             ed.scroll_pages = self.cfg.settings.page_view == "scroll";
             ed.endless_canvas_mode = self.cfg.settings.endless_canvas_mode;
             ed.shape_recognition = self.cfg.settings.shape_recognition;
+            // Compared first: this runs every frame and should not clone the setting each time.
+            ed.shape_sketch = self.cfg.settings.shape_sketch;
+            if ed.shape_colors != self.cfg.settings.shape_colors {
+                ed.shape_colors.clone_from(&self.cfg.settings.shape_colors);
+            }
+            ed.chart_suggestions = self.cfg.settings.chart_suggestions;
+            ed.angle_suggestions = self.cfg.settings.angle_suggestions;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
@@ -2382,6 +2410,7 @@ impl eframe::App for App {
             };
             ed.select_tape = self.cfg.settings.select_tape;
             ed.laser_line = self.cfg.settings.laser_line;
+            ed.laser_color = self.cfg.settings.laser_color;
             ed.row_modern = self.cfg.settings.tool_row_modern;
             ed.eraser_auto_deselect = self.cfg.settings.eraser_auto_deselect;
             // Raw pen input bypasses egui: block it while a dialog is open, while another notebook is loading,
@@ -2393,7 +2422,7 @@ impl eframe::App for App {
                 || (resize_edge
                     && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_down()));
             if !self.settings_open && !navigation_modal {
-                back = ed.shortcuts(&ctx);
+                ed.shortcuts(&ctx);
             }
             #[cfg(not(target_arch = "wasm32"))]
             let t_ed = Instant::now();
@@ -3126,6 +3155,7 @@ impl eframe::App for App {
             self.lib.sort =
                 kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
             self.lib.card_size = library::CardSize::parse(&self.cfg.settings.library_card_size);
+            self.lib.show_recent = self.cfg.settings.library_show_recent;
             // One library for both views: cards or list is a choice of its own (`libraryLayout`).
             match self
                 .lib
@@ -3402,6 +3432,29 @@ impl eframe::App for App {
                 .map_or([f64::NAN; 3], |p| p.trace());
             #[cfg(not(windows))]
             let native_pen = [f64::NAN; 3];
+            // Scroll trace: the wheel messages Windows delivered since the last frame (own file), and the view state.
+            #[cfg(windows)]
+            {
+                let mut wheels = std::mem::take(&mut self.trace_wheels);
+                winit::platform::windows::drain_wheel_log(&mut wheels);
+                for w in wheels.drain(..) {
+                    trace.record_wheel(w.arrived, w.queued_ms, w.delta, w.horizontal);
+                }
+                self.trace_wheels = wheels;
+            }
+            let mut scroll = self
+                .editor
+                .as_mut()
+                .map(Editor::take_scroll_trace)
+                .unwrap_or_default();
+            ctx.input(|i| {
+                scroll.wheel_events = i
+                    .events
+                    .iter()
+                    .filter(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                    .count() as u32;
+                scroll.step_dt_ms = i.stable_dt * 1000.;
+            });
             trace.record(trace::Record {
                 frame_ms: self.frame_ms,
                 samples: pen.samples.len(),
@@ -3441,6 +3494,7 @@ impl eframe::App for App {
                 late_points: native_wet::count(),
                 #[cfg(any(windows, target_os = "linux"))]
                 ink_replays: native_wet::replay_count(),
+                scroll,
                 ..Default::default()
             });
         }
@@ -3752,7 +3806,7 @@ pub fn run_native() -> eframe::Result {
             // Own title bar with the tabs (`title_bar`), unless "Systemrahmen verwenden" is on.
             .with_decorations(!title_bar::custom_frame(&Config::load().settings))
             .with_fullscreen(start_fullscreen)
-            .with_app_id("ch.kritzel.desktop")
+            .with_app_id("io.github.DukeDuneMessiah.Kritzel")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
                     .expect("Kritzel-Symbol (assets/icon.png) ist kein gültiges PNG"),

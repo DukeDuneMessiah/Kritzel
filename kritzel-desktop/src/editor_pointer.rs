@@ -362,6 +362,19 @@ impl Editor {
                 sel.push(id.to_owned());
             }
         }
+        // Text boxes and ink running over from other pages (`editor_overflow`, user report 2026-12-15: a box
+        // reaching over the page above could not be selected there).
+        if self.multi_view() {
+            if sel.is_empty() && self.rect_overflow(area) {
+                self.sel_bar = None;
+                self.pointer.caret = None;
+                return true;
+            }
+            if !sel.is_empty() {
+                let taken = self.rect_take_over(area);
+                sel.extend(taken);
+            }
+        }
         self.sel = sel;
         self.grow_selection();
         self.pinch_selection.clone_from(&self.sel);
@@ -550,6 +563,10 @@ impl Editor {
         let only_tables = self.elements().iter().all(|e| {
             !e.id().is_some_and(|id| self.sel.iter().any(|s| s == id))
                 || matches!(e, Element::Image(i) if kritzel_core::linked_table::keeps_shape(i))
+                // A signal is changed by its own handles; turning it means nothing on its axes. A coordinate system
+                // has handles at its axis ends there (user wish 2026-12-14: simple, nothing in the way).
+                || matches!(e, Element::Shape(s) if s.k == kritzel_core::signal::KIND)
+                || matches!(e, Element::Diagram(_))
         });
         if only_tables {
             return None;
@@ -1137,7 +1154,7 @@ impl Editor {
             (A::NewTable("xlsx"), "r_table", "Neue Excel-Tabelle …"),
             (A::NewTable("csv"), "a_description", "Neue CSV-Tabelle …"),
             (A::LinkTable, "r_link", "Vorhandene Datei verknüpfen …"),
-            (A::Diagram, "r_diagram", "Diagramm"),
+            (A::Diagram, "r_diagram", "Koordinatensystem"),
         ];
         let icons = &mut self.text_icons;
         let mut choice = quick_row(ui, icons, th, &quick);
@@ -1453,6 +1470,19 @@ pub(crate) fn menu_width<'a>(ui: &Ui, rows: impl IntoIterator<Item = (&'a str, &
         .fold(MENU_MIN_W, f32::max)
 }
 
+/// Width of a menu of [`menu_toggle`] rows: the longest label plus its switch. With a fixed width that is too
+/// narrow, the longest row grows past it and its switch no longer lines up with the others (user report
+/// 2026-12-15, "Leseansicht").
+pub(crate) fn toggle_menu_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    labels
+        .into_iter()
+        .map(|label| row_width(ui, label, "") + TOGGLE_W)
+        .fold(MENU_MIN_W, f32::max)
+}
+
+/// Room of the switch at the end of a [`menu_toggle`] row.
+const TOGGLE_W: f32 = 52.0;
+
 /// Width one row needs: icon column, label, gap and hint, right padding.
 fn row_width(ui: &Ui, label: &str, hint: &str) -> f32 {
     let text = |s: &str, f: egui::FontId| {
@@ -1573,7 +1603,7 @@ pub(super) fn menu_toggle_ex(
     let (r, resp) = ui.allocate_exact_size(
         vec2(
             ui.available_width()
-                .max(row_width(ui, label, "") + 52.0 + indent),
+                .max(row_width(ui, label, "") + TOGGLE_W + indent),
             34.0,
         ),
         if blocked.is_some() {
@@ -1747,16 +1777,51 @@ pub(crate) fn menu_row(
     hint: &str,
     enabled: bool,
 ) -> egui::Response {
+    row_at(ui, icons, th, (icon, label, hint), enabled, 32.0, false)
+}
+
+/// Menu entry that can also be the one chosen with the arrow keys (`marked`), e.g. in a menu that follows typing.
+/// 44 dp tall on the tablet.
+pub(crate) fn menu_row_marked(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    icon: &'static str,
+    label: &str,
+    hint: &str,
+    marked: bool,
+) -> egui::Response {
+    let height = if cfg!(target_os = "android") {
+        44.0
+    } else {
+        32.0
+    };
+    let resp = row_at(ui, icons, th, (icon, label, hint), true, height, marked);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, marked, crate::i18n::tx(label))
+    });
+    resp
+}
+
+fn row_at(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    th: &Theme,
+    (icon, label, hint): (&'static str, &str, &str),
+    enabled: bool,
+    height: f32,
+    marked: bool,
+) -> egui::Response {
     // As wide as the menu (set by the caller with `menu_width`), at least as wide as this row's own text.
     let (r, resp) = ui.allocate_exact_size(
-        vec2(ui.available_width().max(row_width(ui, label, hint)), 32.0),
+        vec2(ui.available_width().max(row_width(ui, label, hint)), height),
         if enabled {
             Sense::click()
         } else {
             Sense::hover()
         },
     );
-    if enabled && resp.hovered() {
+    if enabled && (resp.hovered() || marked) {
         ui.painter()
             .rect_filled(r, CornerRadius::same(8), th.hover());
     }

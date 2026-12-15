@@ -509,10 +509,13 @@ impl Editor {
         let outline = self.media.toc.clone().unwrap_or_default();
         let mut go_to = None;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list.shrink2(vec2(6.0, 4.0))));
-        egui::ScrollArea::vertical()
-            .id_salt("strip_contents")
-            .auto_shrink([false, false])
-            .show(&mut child, |ui| {
+        crate::wheel_scroll::vertical(
+            &mut child,
+            "page_panel",
+            egui::ScrollArea::vertical()
+                .id_salt("strip_contents")
+                .auto_shrink([false, false]),
+            |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if marks.is_empty() && outline.is_empty() {
                     ui.label(
@@ -566,7 +569,8 @@ impl Editor {
                         entry(ui, text, *page, *level, *level == 0);
                     }
                 }
-            });
+            },
+        );
         if let Some(page) = go_to {
             self.save_or_toast_in_background();
             self.go_aligned(page, scroll::Align::Top);

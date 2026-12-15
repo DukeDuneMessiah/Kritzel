@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # KDE Plasma (KWin): variable refresh rate (VRR, "Adaptive Sync") only for Kritzel in a normal window.
 #
-#   bash tools/ink/kde_vrr.sh an      # window rule for ch.kritzel.desktop, outputs with VRR set to "Automatic"
+#   bash tools/ink/kde_vrr.sh an      # window rule for io.github.DukeDuneMessiah.Kritzel, outputs with VRR set to "Automatic"
 #   bash tools/ink/kde_vrr.sh aus     # remove the window rule, outputs back as before
 #   bash tools/ink/kde_vrr.sh status
 #
@@ -40,7 +40,7 @@ case "${1:-status}" in
     mkdir -p "$(dirname "$STATE")"
     [ -f "$STATE" ] || outputs > "$STATE"
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key Description "Kritzel: Adaptive Sync im Fenster"
-    kwriteconfig6 --file "$RULES" --group "$GROUP" --key wmclass "ch.kritzel.desktop"
+    kwriteconfig6 --file "$RULES" --group "$GROUP" --key wmclass "io.github.DukeDuneMessiah.Kritzel"
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key wmclassmatch 1
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key adaptivesync true
     kwriteconfig6 --file "$RULES" --group "$GROUP" --key adaptivesyncrule 2

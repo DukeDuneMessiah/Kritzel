@@ -394,6 +394,502 @@ fn keys_write_markdown() {
 }
 
 #[test]
+fn the_slash_menu_inserts_blocks() {
+    let mut b = Bench::new("slash", true);
+    b.file("Notiz.md", "Einkauf\n");
+    b.open("Notiz.md");
+    // Typed letter by letter, the menu follows; Enter takes the first entry that fits.
+    let entries = |b: &mut Bench| b.note().slash.found.as_ref().map(|(_, m)| m.clone());
+    b.type_at(8, "/");
+    assert_eq!(
+        entries(&mut b).map(|m| m.len()),
+        Some(rules::SLASH_COMMANDS.len())
+    );
+    b.run(vec![egui::Event::Text("tab".into())]);
+    assert_eq!(entries(&mut b), Some(vec![Format::Table]));
+    b.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(
+        b.note().text,
+        "Einkauf\n\n| Spalte 1 | Spalte 2 |\n| --- | --- |\n|  |  |"
+    );
+    assert!(entries(&mut b).is_none());
+    // Arrow keys choose, Escape closes and leaves the text as typed.
+    let end = b.note().text.chars().count();
+    b.type_at(end, "\n/");
+    b.key(Key::ArrowDown, Modifiers::NONE);
+    b.key(Key::Escape, Modifiers::NONE);
+    assert!(b.note().slash.found.is_none());
+    assert!(b.note().text.ends_with("\n/"));
+    b.run(vec![egui::Event::Text("h".into())]);
+    assert!(b.note().text.ends_with("\n/h"), "{:?}", b.note().text);
+    assert!(
+        b.note().slash.found.is_none(),
+        "closed until the slash is gone"
+    );
+    b.key(Key::Backspace, Modifiers::NONE);
+    b.key(Key::Backspace, Modifiers::NONE);
+    b.run(vec![egui::Event::Text("/".into())]);
+    b.key(Key::ArrowDown, Modifiers::NONE);
+    b.key(Key::Enter, Modifiers::NONE);
+    assert!(b.note().text.ends_with("\n## "), "{:?}", b.note().text);
+    // A click on an entry works like Enter; one undo brings the typed text back.
+    b.run(vec![egui::Event::Text("Liste /".into())]);
+    // The entry in the menu, not the button of the same name in the toolbar.
+    let tasks = b
+        .labels
+        .iter()
+        .filter(|(text, _)| text == "Aufgaben")
+        .map(|(_, rect)| rect.center())
+        .max_by(|a, c| a.y.total_cmp(&c.y))
+        .unwrap();
+    b.press(tasks, egui::PointerButton::Primary);
+    assert!(
+        b.note().text.ends_with("\n- [ ] Liste "),
+        "{:?}",
+        b.note().text
+    );
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert!(
+        b.note().text.ends_with("\n## Liste /"),
+        "{:?}",
+        b.note().text
+    );
+    // Paths stay text.
+    b.run(vec![egui::Event::Text("a/b".into())]);
+    assert!(b.note().slash.found.is_none());
+}
+
+/// A note in the view "Schreiben", the cursor at `at` (characters of the source).
+fn writing(name: &str, text: &str, at: usize) -> Bench {
+    let mut b = Bench::new(name, true);
+    b.app.cfg.settings.markdown_view = "write".into();
+    b.file("Notiz.md", text);
+    b.open("Notiz.md");
+    b.type_at(at, "");
+    b
+}
+
+fn keys(b: &mut Bench, keys: &[Key]) {
+    for key in keys {
+        b.key(*key, Modifiers::NONE);
+    }
+}
+
+fn typed(b: &mut Bench, text: &str) {
+    b.run(vec![egui::Event::Text(text.into())]);
+}
+
+#[test]
+fn writing_in_the_rendered_note_changes_only_its_text() {
+    let mut b = writing("write-text", "# Titel\n\nText hier\n", 18);
+    assert_eq!(
+        b.note().writing.shown(),
+        "Text hier",
+        "the field holds the text only"
+    );
+    typed(&mut b, "!");
+    assert_eq!(b.note().text, "# Titel\n\nText hier!\n");
+    // Enter at the end: an empty line; what is typed there becomes a paragraph.
+    keys(&mut b, &[Key::Enter]);
+    assert_eq!(b.note().text, "# Titel\n\nText hier!\n");
+    typed(&mut b, "Neu");
+    assert_eq!(b.note().text, "# Titel\n\nText hier!\n\nNeu\n");
+    // Markdown typed at the start becomes the format at once.
+    keys(&mut b, &[Key::Enter]);
+    typed(&mut b, "- ");
+    typed(&mut b, "eins");
+    assert_eq!(b.note().writing.shown(), "eins");
+    keys(&mut b, &[Key::Enter]);
+    typed(&mut b, "zwei");
+    assert!(
+        b.note().text.ends_with("\n\n- eins\n- zwei\n"),
+        "{:?}",
+        b.note().text
+    );
+    // An empty entry ends the list.
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed(&mut b, "/h2");
+    keys(&mut b, &[Key::Enter]);
+    typed(&mut b, "Zwei");
+    assert!(
+        b.note().text.ends_with("- zwei\n\n## Zwei\n"),
+        "{:?}",
+        b.note().text
+    );
+    assert_eq!(b.note().writing.shown(), "Zwei");
+    // Backspace at the start of the heading makes text of it again; undo brings the heading back.
+    let ctx = b.ctx.clone();
+    let at = b.note().text.chars().count() - 5;
+    b.note().select(&ctx, at..at);
+    b.run(vec![]);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Backspace]);
+    assert!(
+        b.note().text.ends_with("- zwei\n\nZwei\n"),
+        "{:?}",
+        b.note().text
+    );
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert!(
+        b.note().text.ends_with("- zwei\n\n## Zwei\n"),
+        "{:?}",
+        b.note().text
+    );
+}
+
+/// Types `text` one character per frame, as a person does.
+fn typed_slowly(b: &mut Bench, text: &str) {
+    for c in text.chars() {
+        typed(b, &c.to_string());
+    }
+}
+
+#[test]
+fn spaces_and_markers_stay_as_typed_until_they_make_a_format() {
+    let mut b = writing("write-spaces", "Text\n", 4);
+    typed_slowly(&mut b, " und mehr ");
+    assert_eq!(b.note().text, "Text und mehr \n");
+    assert_eq!(b.note().writing.shown(), "Text und mehr ");
+    // A `#` alone stays a character; with its space it becomes a heading.
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "#a");
+    assert!(b.note().text.ends_with("\n\n#a\n"), "{:?}", b.note().text);
+    assert_eq!(b.note().writing.shown(), "#a");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "#");
+    b.run(vec![]);
+    assert!(b.note().writing.plain(), "no heading look yet");
+    assert_eq!(b.note().writing.shown(), "#");
+    typed_slowly(&mut b, " Titel");
+    assert!(
+        b.note().text.ends_with("\n\n# Titel\n"),
+        "{:?}",
+        b.note().text
+    );
+    assert_eq!(b.note().writing.shown(), "Titel");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "-x");
+    assert_eq!(b.note().writing.shown(), "-x");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "- eins");
+    assert!(
+        b.note().text.ends_with("\n\n- eins\n"),
+        "{:?}",
+        b.note().text
+    );
+    assert_eq!(b.note().writing.shown(), "eins");
+}
+
+#[test]
+fn tab_nests_list_entries_while_writing() {
+    let mut b = writing("write-nest", "1. eins\n", 7);
+    keys(&mut b, &[Key::Enter]);
+    keys(&mut b, &[Key::Tab]);
+    typed_slowly(&mut b, "a");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "b");
+    keys(&mut b, &[Key::Enter, Key::Tab]);
+    typed_slowly(&mut b, "c");
+    assert_eq!(b.note().text, "1. eins\n   1. a\n   2. b\n      1. c\n");
+    // Shift+Tab goes back a level; an empty entry ends the list.
+    keys(&mut b, &[Key::Enter]);
+    b.key(Key::Tab, Modifiers::SHIFT);
+    typed_slowly(&mut b, "d");
+    assert_eq!(
+        b.note().text,
+        "1. eins\n   1. a\n   2. b\n      1. c\n   2. d\n"
+    );
+    let blocks: Vec<_> = kritzel_core::markdown_doc::parse(&b.note().text)
+        .into_iter()
+        .map(|b| b.lists)
+        .collect();
+    assert_eq!(
+        blocks,
+        [1, 2, 2, 3, 2],
+        "Markdown reads the levels as written"
+    );
+}
+
+#[test]
+fn bold_switches_off_where_selected_and_on_again() {
+    let mut b = writing("write-bold", "Ein **ganz fetter** Satz\n", 11);
+    assert_eq!(b.note().writing.shown(), "Ein **ganz fetter** Satz");
+    // "fetter Satz": partly bold. The first time the bold comes off, the second time all of it is bold.
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, 11..24);
+    b.run(vec![]);
+    b.key(Key::B, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz** fetter Satz\n");
+    assert_eq!(b.note().selection(&ctx), 13..24, "the part stays selected");
+    b.run(vec![]);
+    b.key(Key::B, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz fetter Satz**\n");
+    b.run(vec![]);
+    b.key(Key::B, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz** fetter Satz\n");
+    // Italic and strikethrough the same way.
+    b.run(vec![]);
+    b.key(Key::I, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "Ein **ganz** *fetter Satz*\n");
+    b.run(vec![]);
+    b.key(Key::X, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(b.note().text, "Ein **ganz** *~~fetter Satz~~*\n");
+    b.run(vec![]);
+    b.key(Key::X, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(b.note().text, "Ein **ganz** *fetter Satz*\n");
+}
+
+#[test]
+fn delete_joins_the_next_block() {
+    let mut b = writing("write-delete", "Eins\n\n## Zwei\n\n---\n\nDrei\n", 4);
+    keys(&mut b, &[Key::Delete]);
+    assert_eq!(b.note().text, "EinsZwei\n\n---\n\nDrei\n");
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, 8..8);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Delete]);
+    assert_eq!(b.note().text, "EinsZwei\n\nDrei\n", "the divider goes");
+}
+
+/// Copied text of the last frames.
+fn copied(b: &mut Bench, events: Vec<egui::Event>) -> Option<String> {
+    let mut input = crate::qa_render::input(b.size.x, b.size.y, b.frame);
+    b.frame += 1;
+    input.events = events;
+    let mut frame = eframe::Frame::_new_kittest();
+    let app = &mut b.app;
+    let mut out = b
+        .ctx
+        .run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+    out.textures_delta.clear();
+    out.platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn blocks_are_selected_together_over_their_edges() {
+    let text = "# Titel\n\n- eins\n- zwei\n- drei\n\nEnde\n";
+    let mut b = writing("write-select", text, 16);
+    assert_eq!(b.note().writing.shown(), "eins");
+    // Shift+Down at the end of an entry selects it and the next one.
+    b.key(Key::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(b.note().writing.selected, Some((1, 2)));
+    let copy = copied(&mut b, vec![egui::Event::Copy]);
+    assert_eq!(copy.as_deref(), Some("- eins\n- zwei"));
+    // Deleting keeps the rest of the list one list.
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "# Titel\n\n- drei\n\nEnde\n");
+    assert!(b.note().writing.selected.is_none());
+    // A drag from one block to another selects them; typing replaces them.
+    b.run(vec![]);
+    b.run(vec![]);
+    let (from, to) = (b.at("Titel"), b.at("Ende"));
+    b.run(vec![
+        egui::Event::PointerMoved(from),
+        egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    b.run(vec![egui::Event::PointerMoved(to)]);
+    b.run(vec![egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert_eq!(b.note().writing.selected, Some((0, 2)));
+    let cut = copied(&mut b, vec![egui::Event::Cut]);
+    assert_eq!(cut.as_deref(), Some("# Titel\n\n- drei\n\nEnde"));
+    assert_eq!(b.note().text, "");
+    typed(&mut b, "Neu");
+    assert_eq!(b.note().text, "Neu");
+}
+
+#[test]
+fn quotes_code_and_tables_are_left_with_enter() {
+    // A quote goes on line by line, as one quote: a line break of two spaces, no new paragraph.
+    let mut b = writing("write-leave", "> Zitat\n", 7);
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "weiter");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter\n");
+    assert_eq!(b.note().writing.shown(), "weiter");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "drei");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter  \n> drei\n");
+    // Backspace at the start of a line joins the line above.
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, 23..23);
+    b.run(vec![]);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "> Zitat  \n> weiterdrei\n");
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(b.note().text, "> Zitat  \n> weiter  \n> drei\n");
+    // An empty line ends the quote.
+    let end = b.note().text.chars().count() - 1;
+    b.note().select(&ctx, end..end);
+    b.run(vec![]);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "danach");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter  \n> drei\n\ndanach\n");
+
+    let mut b = writing("write-code", "```\na\n```\n", 5);
+    assert_eq!(b.note().writing.shown(), "a");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "b");
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "Text");
+    assert_eq!(b.note().text, "```\na\nb\n```\n\nText\n");
+    // Below the last block, the arrow opens an empty line.
+    keys(&mut b, &[Key::ArrowUp, Key::ArrowUp]);
+    let end = 9;
+    let ctx = b.ctx.clone();
+    b.note().select(&ctx, end..end);
+    b.run(vec![]);
+
+    let mut b = writing("write-rows", "| A |\n| --- |\n| 1 |\n", 17);
+    assert_eq!(b.note().writing.shown(), "1");
+    keys(&mut b, &[Key::Enter]);
+    typed_slowly(&mut b, "2");
+    keys(&mut b, &[Key::Enter]);
+    // Backspace in the new empty row takes it away again.
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "| A |\n| --- |\n| 1 |\n| 2 |\n");
+    keys(&mut b, &[Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "Text");
+    assert_eq!(b.note().text, "| A |\n| --- |\n| 1 |\n| 2 |\n\nText\n");
+}
+
+#[test]
+fn enter_on_an_empty_line_keeps_it() {
+    let mut b = writing("write-blank", "Eins\n", 4);
+    keys(&mut b, &[Key::Enter, Key::Enter, Key::Enter]);
+    typed_slowly(&mut b, "Zwei");
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n\n\u{a0}\n\nZwei\n");
+    // Backspace at the start of "Zwei" takes an empty line away, then the next.
+    let ctx = b.ctx.clone();
+    let at = b.note().text.chars().count() - 5;
+    b.note().select(&ctx, at..at);
+    b.run(vec![]);
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n\nZwei\n");
+    // Deleting all text of a paragraph leaves its empty line.
+    let end = b.note().text.chars().count() - 1;
+    b.note().select(&ctx, end..end);
+    b.run(vec![]);
+    keys(
+        &mut b,
+        &[
+            Key::Backspace,
+            Key::Backspace,
+            Key::Backspace,
+            Key::Backspace,
+        ],
+    );
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n\n\u{a0}\n");
+    // Backspace on an empty line removes it.
+    keys(&mut b, &[Key::Backspace]);
+    assert_eq!(b.note().text, "Eins\n\n\u{a0}\n");
+}
+
+#[test]
+fn writing_in_a_table_moves_from_cell_to_cell() {
+    let text = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    let mut b = writing("write-table", text, 27);
+    assert_eq!(b.note().writing.shown(), "1");
+    typed(&mut b, "0");
+    assert_eq!(b.note().text, "| A | B |\n| --- | --- |\n| 10 | 2 |\n");
+    keys(&mut b, &[Key::Tab]);
+    assert_eq!(b.note().writing.shown(), "2");
+    typed(&mut b, "|3");
+    assert_eq!(b.note().text, "| A | B |\n| --- | --- |\n| 10 | 2\\|3 |\n");
+    // Tab after the last cell adds a row.
+    keys(&mut b, &[Key::Tab]);
+    typed(&mut b, "x");
+    assert_eq!(
+        b.note().text,
+        "| A | B |\n| --- | --- |\n| 10 | 2\\|3 |\n| x |  |\n"
+    );
+}
+
+#[test]
+#[ignore]
+fn writing_snapshot() {
+    let text = include_str!("../../claude/beispiele/markdown/Beispiel Markdown.md");
+    let mut b = Bench::new("markdown-schreiben-direkt", true);
+    b.app.cfg.settings.dark_mode = 1;
+    b.app.cfg.settings.markdown_view = "write".into();
+    b.file("Vorlesung 3.md", text);
+    b.app.lib.scan();
+    b.app.open_wait(&b.data.join("Vorlesung 3.md"));
+    let ctx = b.ctx.clone();
+    // The cursor in the first paragraph, after "hervorheben**".
+    let text = b.note().text.clone();
+    let at = text.find("hervorheben**").unwrap() + "hervorheben**".len();
+    let at = text[..at].chars().count();
+    b.note().select(&ctx, at..at);
+    b.note().focus = Some(Focus::Text);
+    b.picture("markdown-schreiben-direkt", None);
+}
+
+#[test]
+#[ignore]
+fn writing_menu_and_selection_snapshots() {
+    let text = "# Plan\n\nErste Zeile.\n\n| Thema | Wer |\n| --- | --- |\n| Alpha | Beta |\n\nZweite Zeile.\n";
+    let open = |name: &str| {
+        let mut b = Bench::new(name, true);
+        b.app.cfg.settings.dark_mode = 1;
+        b.app.cfg.settings.markdown_view = "write".into();
+        b.size = vec2(960.0, 560.0);
+        b.file("Notiz.md", text);
+        b.app.lib.scan();
+        b.app.open_wait(&b.data.join("Notiz.md"));
+        let ctx = b.ctx.clone();
+        b.note().select(&ctx, 8..8);
+        b.note().focus = Some(Focus::Text);
+        b
+    };
+    // Where the cell is, from a run of its own (the picture needs a fresh window).
+    let mut probe = open("markdown-probe");
+    probe.run(vec![]);
+    probe.run(vec![]);
+    let cell = probe.at("Beta");
+    let mut b = open("markdown-tabellenmenue");
+    b.picture_after(
+        "markdown-tabellenmenue",
+        Some(cell),
+        egui::PointerButton::Secondary,
+    );
+    let mut b = open("markdown-bloecke-markiert");
+    b.note().writing.selected = Some((1, 2));
+    b.picture("markdown-bloecke-markiert", None);
+}
+
+#[test]
+#[ignore]
+fn slash_menu_snapshot() {
+    let mut b = Bench::new("markdown-slash", true);
+    b.app.cfg.settings.dark_mode = 1;
+    b.app.cfg.settings.markdown_view = "edit".into();
+    b.size = vec2(960.0, 640.0);
+    let text = "# Einkauf\n\nFür das Wochenende:\n\n/";
+    b.file("Notiz.md", text);
+    b.app.lib.scan();
+    b.app.open_wait(&b.data.join("Notiz.md"));
+    let ctx = b.ctx.clone();
+    let end = text.chars().count();
+    b.note().select(&ctx, end..end);
+    b.note().focus = Some(Focus::Text);
+    b.picture("markdown-slash", None);
+}
+
+#[test]
 fn a_note_outside_the_library_is_edited_in_place() {
     let mut b = Bench::new("place", true);
     let path = b.root.join("README.markdown");
@@ -1046,10 +1542,24 @@ fn a_lifted_finger_leaves_no_hovering_pointer() {
 #[test]
 fn no_view_repaints_by_itself() {
     let quiet = |b: &mut Bench, what: &str| {
-        // Opening, animations and background jobs may need some frames.
-        for _ in 0..60 {
+        // Opening, animations and background jobs (card layout, saving) may need some frames, and on a slow CI
+        // runner some real time: wait until a frame asks for no early repaint (at most 3 s). A view that repaints
+        // all the time never gets there and fails below all the same.
+        // Background jobs (card layout, saving) do not ask for frames while they run and ask for one or two when
+        // they finish, so a single quiet frame is not enough: wait for 30 quiet frames in a row (about 150 ms).
+        let start = std::time::Instant::now();
+        let mut calm = 0;
+        for i in 0.. {
             b.run(vec![]);
-            std::thread::sleep(Duration::from_millis(2));
+            calm = if b.next >= Duration::from_millis(100) {
+                calm + 1
+            } else {
+                0
+            };
+            if (i >= 60 && calm >= 30) || start.elapsed() > Duration::from_secs(3) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
         let mut delays = Vec::new();
         for _ in 0..10 {
@@ -1182,4 +1692,49 @@ fn markdown_tool_snapshots() {
         }
         b.picture(name, at);
     }
+}
+
+#[test]
+fn toolbar_formats_keep_the_selection_in_the_field() {
+    let text = "Hallo, dies ist ein testfeld. Hier will ich bold machen. hier kursiv. usw\n";
+    let mut b = writing("write-toolbar-format", text, 30);
+    // "Hier will ich bold machen." chosen in the field with Shift+arrows.
+    for _ in 0.."Hier will ich bold machen.".len() {
+        b.key(Key::ArrowRight, Modifiers::SHIFT);
+    }
+    let ctx = b.ctx.clone();
+    assert_eq!(b.note().selection(&ctx), 30..56);
+    // The button takes the focus from the field for a moment; the selection stays on the same text.
+    let press = |b: &mut Bench, button: &str, text: &str, selection: Range<usize>| {
+        b.click(button);
+        let note = b.note();
+        assert_eq!(note.text, format!("{text}\n"), "{button}");
+        assert_eq!(note.selection(&ctx), selection, "{button}: source");
+        assert_eq!(
+            note.writing.out.selection,
+            Some(selection),
+            "{button}: field"
+        );
+    };
+    let plain = "Hallo, dies ist ein testfeld. Hier will ich bold machen. hier kursiv. usw";
+    press(
+        &mut b,
+        "Fett (Strg+B)",
+        "Hallo, dies ist ein testfeld. **Hier will ich bold machen.** hier kursiv. usw",
+        32..58,
+    );
+    press(
+        &mut b,
+        "Kursiv (Strg+I)",
+        "Hallo, dies ist ein testfeld. ***Hier will ich bold machen.*** hier kursiv. usw",
+        33..59,
+    );
+    // Pressed again, each format comes off.
+    press(
+        &mut b,
+        "Fett (Strg+B)",
+        "Hallo, dies ist ein testfeld. *Hier will ich bold machen.* hier kursiv. usw",
+        31..57,
+    );
+    press(&mut b, "Kursiv (Strg+I)", plain, 30..56);
 }

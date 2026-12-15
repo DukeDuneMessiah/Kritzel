@@ -390,7 +390,11 @@ pub fn remap_content(
                 edit.added
                     .push(Element::Stroke(replacement(e, new_id(), p, e.w * kw)));
             }
-            Element::Shape(e) if shape_rect(e).is_some_and(|r| area.contains(&r)) => {
+            // Signals keep their axis values; `signal::follow` redraws them on the new axes.
+            Element::Shape(e)
+                if e.k != crate::signal::KIND
+                    && shape_rect(e).is_some_and(|r| area.contains(&r)) =>
+            {
                 let p =
                     e.p.as_chunks::<2>()
                         .0

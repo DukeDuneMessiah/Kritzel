@@ -844,12 +844,25 @@ written back). Cards are limited to 512 KB.
 - **PDF alongside:** consider a resizable floating reading pane that stays at the chosen spot while scrolling.
   Offer to restore an individual notebook's linked PDF after restarting, subject to the device's file access.
 - **Geometry:** editable angle values, angle marks (arc, right-angle square and a semicircle for a straight angle),
-  and an optional custom color for shapes from draw-and-hold, possibly per shape family.
+  and an optional custom color for shapes from draw-and-hold, possibly per shape family. **Done 2026-12-13:** a
+  held angle is one object (shape `ANGLE`, `kritzel_core::angle_shape`) with its mark and value; a tap on the value
+  (pen, mouse, finger) or "Winkel …" in the selection bar opens a dialog to type the value (also reflex, straight
+  180° with a half circle), choose the mark (automatic, arc, none) and hide the value. After the hold the pen keeps
+  turning the second leg; leg handles snap the value. In circuits a held angle stays two wires. "Formen einfärben"
+  (Settings › Modi, `shapeColors`): held shapes in their own color, one for all or one per family (lines, angles,
+  closed shapes, curves and waves, math signs); highlighters keep theirs.
 - **Laser pointer:** offer color and effect presets alongside pen presets for online teaching. The Draw ribbon already
-  lets users keep the existing laser pointer visible by dragging it out of More commands.
+  lets users keep the existing laser pointer visible by dragging it out of More commands. **Done 2026-12-13
+  (colors):** six laser colors (red, green, blue, orange, violet, pink, setting `laserColor`) in the classic tool
+  row's laser options and in Settings › Laserpointer (with "Spur als Linie"), so the Ribbon view reaches them too.
+  Still open: several laser presets side by side with the pen presets, and other effects.
 - **Handwriting:** preview aligning words or letters individually to a baseline. The current lasso action rotates
-  the whole selection.
-- **Paper:** add an engineering blueprint template with a white grid on a blue background.
+  the whole selection. **Done 2026-12-13 (words):** "Handschrift ausrichten" has "Wörter auf eine Linie setzen" (on
+  when the line has several words): after the turn each word moves up or down onto the common baseline, unturned
+  (`ink_alignment::word_shifts`). Letters one by one are still open (descenders and cursive joins make it risky).
+- **Paper:** add an engineering blueprint template with a white grid on a blue background. **Done 2026-12-13:**
+  template "Blaupause" (`BLUEPRINT`, Mathe und Technik): fine grid, every fifth line stronger, a drawing frame;
+  chosen on white paper it brings the blueprint blue (also a paper color of its own), leaving it takes the blue away.
 - **Tracing practice:** import and crop an image or generate a handwriting example from a font and sample text. Draw
   separate attempts over it with optional viewport lock, progressively reduce the reference opacity, and compare attempts.
 
@@ -869,9 +882,100 @@ written back). Cards are limited to 512 KB.
 - **Hand-drawn look for clean shapes:** recognized shapes (waves, lines, circles, angles …) can be shown slightly
   uneven so they match the handwriting around them instead of looking too perfect. A switch per shape ("handschriftlich")
   and a default in the settings. Builds on F09 (sketchy shapes with a stored seed, so zoom and reload do not re-roll
-  the wobble); the clean numbers stay underneath for editing.
+  the wobble); the clean numbers stay underneath for editing. **Done 2026-12-13** (user wish: "like Excalidraw"):
+  `kritzel_core::sketch` ports rough.js (Excalidraw's renderer, MIT): straight pieces drawn twice as slightly bowed
+  curves, ellipses as an overlapping jittered loop, smooth runs (waves, arcs, rounded corners) with a gentle wobble of
+  our own (rough.js's point jitter put kinks into tight wave crests). Looks "Glatt", "Handgezeichnet" (Excalidraw's
+  Artist: corners kept) and "Skizze" (Cartoonist: ends overshoot); small shapes wobble less, dashed shapes get one
+  stroke. Chosen in the shape menu ("Aussehen", both views) or Settings › Modi; applies to new shapes from holding and
+  the shape tool; "Handgezeichnet" in the selection bar switches existing shapes (one undo step). Stored per shape as
+  `sketch: {seed, rough}`; screen, PDF, SVG and the other exporters draw it, older versions draw the clean shape.
+  Not hand-drawn: highlighters, typeset math signs, circuit wires. **Fills (2026-12-13):** a filled hand-drawn shape is
+  hatched by default like Excalidraw (lines four line widths apart at -41°, half the line width, each a short sketchy
+  double line), or cross-hatched or solid ("Muster" in the fill menu of the selection bar); hatch lines are at least
+  75 % opaque. After the first comparison with rough.js (`target/sketch-compare/`, research note in `RESEARCH.md`)
+  straight lines and arrow shafts are two unbent strokes between slightly shifted ends, and arrow heads stay at
+  hand-drawn roughness even on "Skizze", as in Excalidraw.
 - **Prepared (2026-12-13):** `kritzel_core::wave::Wave` holds start, end, middle line (also sloping), amplitude, period
   and phase. `Wave::from_curve` recovers it exactly from any stored wave polyline (Sinus tool, draw and hold) without a
   file format change, `Wave::extended` lengthens or shortens by partial periods, and both wave recognizers build their
   curve from a `Wave`. Still missing: the UI (tap menu, typed values), the coordinate-system object and the
-  hand-drawn rendering.
+  hand-drawn rendering. **Done 2026-12-13:** a selected wave (one curve that `Wave::from_curve` recognizes, cached per
+  curve) shows "Welle …" in the selection bar: lengthen or shorten by ¼, ½ or a whole period at the left or right
+  end, and type amplitude and period (mm), phase (as in mathematics, 0° sine, 90° cosine; chips for ±sine and
+  ±cosine) and the number of periods, one undo step each (`Wave::left_to_right`, `with_values`, `store`). Still open:
+  the coordinate-system object, the vertical offset in axis units and the hand-drawn rendering.
+
+## 2026-12-14: One coordinate system, drawn signals, direct handles
+
+- User wish: "draw a Dirac or a rectangle into a coordinate system and it is taken over; tap a signal and change it
+  by dragging (shift, period, height), no pop-ups; one coordinate system instead of several; hand-drawn look".
+  **Done 2026-12-14** (plan and UX in `docs/COORDINATE_SYSTEMS.md`): "Koordinatensystem" inserts at once (no digit
+  recording, no dialog; built-in handwritten digits and axis names t, x(t)); a stroke drawn into it becomes a Dirac
+  impulse, step, rectangle or square wave, triangle (wave), sawtooth, ramp, exponential decay or sine with snapped
+  values (undo gives the ink back); a pen tap selects a signal; handles for height, width, period, "+" to repeat,
+  range ends and the line itself (shift), with the value and guide lines while dragging; the axis ends lengthen the
+  axes; presets, grid and "Signal einfügen" in the selection bar; "In Koordinatensystem" for free waves; hand-drawn
+  axes. The floating diagram bar of the legacy Android app is gone.
+- User wish 2026-12-14 (follow-up): helper lines (grid) in the background switched on and off with one tap, no
+  pop-ups; values must be taken over as drawn (1.5 stays 1.5, not 1). **Done 2026-12-14:** "Hilfslinien" and
+  "Periodisch" are direct buttons in the selection bar; recognition snaps to half steps (finer when zoomed in).
+- **Implemented 2026-12-14.** Type a formula such as `x(t) = 2·rect((t−1)/2)` in the selection bar to plot it.
+  Select the graph to edit the formula. For periodic signals, tap A, T or the phase anchor to enter a value.
+- Open work includes showing the formula of a hand-drawn signal, symbolic parameters in equations, sum and
+  cross-correlation, convolution with a mirrored operand, discrete-time stem plots and editing axis names in place.
+
+## 2026-12-14: Markdown without Markdown (slash menu, writing in the rendered view)
+
+User wish: non-technical users do not want to write Markdown code and look at the result on another page. They want to
+write right in the rendered view (a new mode that does not show the Markdown), and to reach headings, lines, tables and
+check boxes by typing `/`, which opens a small menu of all options (like Goodnotes' text mode or Notion).
+
+Plan, in this order:
+1. **Slash menu.** **Done 2026-12-14:** typing `/` at the start of a line or after a space opens a menu at the
+   cursor (headings 1–3, list, numbered list, tasks, table, divider, quote, code block, link). Typing on filters it
+   (German and English words, `/tab`, `/h2`, `/todo`); arrow keys choose, Enter or Tab takes the entry, Escape closes
+   it until that `/` is gone, a click works like Enter. The typed `/word` is replaced, one undo brings it back. Never
+   inside code, so paths and `a/b` stay text. Works on the note page and on cards in a notebook. Core:
+   `markdown::slash`, `slash_matches`, `slash_apply`, `SLASH_COMMANDS`; UI: `markdown.rs` (`SlashMenu`).
+2. **Source ranges in the core:** **Done 2026-12-14:** every block of `markdown_doc` knows where its text stands in the
+   file (`Block::content`), a table every cell (`Block::cells`); empty headings, entries and quotes are blocks too.
+   Rules for writing in place in `markdown.rs`: `split`, `join`, `insert_paragraph`, `insert_format`, `put`,
+   `add_table_row`, `inline_spans`.
+3. **Writing mode in the rendered view.** **Done 2026-12-14:** the view "Schreiben" (`markdown_write.rs`); the source
+   view is now called "Markdown" (Schreiben · Markdown · Beides · Lesen). The page looks like the reading view; the
+   block with the cursor is a text field with only its text, a window onto its part of the file, so only that part
+   changes. A click puts the cursor where it was clicked. Enter: next list entry, split a block, or an empty line
+   after it (what is typed there becomes a paragraph; Markdown has no empty paragraphs, so one at a time); an empty
+   entry ends the list. Backspace at the start: a nested entry moves out, a heading, entry or quote becomes text, a
+   paragraph joins the one above, a divider above goes away. Arrow keys at the edges go to the neighboring block.
+   Markdown typed at the start (`# `, `- `) becomes the format at once. Toolbar, slash menu, search and undo work as
+   in the source view and share its history. Pictures and HTML blocks show their source while written in; code
+   blocks are written in monospace on their grey ground.
+4. **Tables and inline formats.** **Done 2026-12-14:** cells are written one by one (Tab and Shift+Tab move, Enter
+   goes down, Tab or Enter after the last row adds a row; a typed `|` is escaped); bold, italic, code and links show
+   their markers only next to the cursor. Still open: the view on Markdown cards in notebooks, selecting part of a
+   block together with other blocks (a selection over the edge of a block takes whole blocks).
+5. **Second round of feedback.** **Done 2026-12-14:** spaces stay as typed; `#`, `-`, `1.`, `>` become their format
+   only with the space after them; Enter on an empty line keeps it (a paragraph of a no-break space, `BLANK`); Tab and
+   Shift+Tab nest list entries (`markdown::nest`); Delete at the end of a block joins the next one
+   (`markdown::join_next`); a selection over the edge of a block selects whole blocks, as in Notion (Shift+arrows, a
+   drag from block to block, Shift+click, Ctrl+A twice): copy and cut give their Markdown, Delete removes them,
+   typing replaces them (`markdown::remove_lines`); right click or long press on a table cell opens a menu for rows
+   and columns and deleting the table (`markdown::edit_table`), Backspace in an empty row removes it; Enter continues a
+   quote, and Enter on an empty quote paragraph, an empty last code line or an empty last table row leaves the block,
+   as does the down arrow below the last block.
+6. **Third round of feedback.** **Done 2026-12-15:** bold, italic and strikethrough switch like in a word processor
+   (`markdown/emphasis.rs`): a selection that holds the format anywhere loses it there, the parts outside keep it, the
+   next press formats the whole selection and joins it with formatted text right beside it; the selection stays, and
+   new markers never cross those of other formats. Enter in a quote goes on with a line break (two spaces at the
+   end of the line, shown by every Markdown reader) instead of a new paragraph with `>` between; each line after a
+   line break is a block of its own (`Block::line`), and Backspace at the start of one joins the line above. A quote
+   is drawn with one bar from its first to its last block, so its lines and paragraphs no longer look like several
+   quotes.
+
+### 2026-12-14 · Editing coordinate systems with the pen
+
+The requested interaction covers picking a signal under the pen, editing any cycle without losing the endpoints,
+pinning the phase, changing line styles and colors, handwritten digits, equations, adaptive ramps and optional
+two-second suggestions. See [Coordinate systems and signals](COORDINATE_SYSTEMS.md) for the controls and tests.

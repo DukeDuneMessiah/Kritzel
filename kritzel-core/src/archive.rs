@@ -445,7 +445,9 @@ impl KritzelFile {
                     return Err(ArchiveError::TooLarge);
                 }
                 total += json.len() as u64;
-                if let Ok(page) = serde_json::from_slice::<Page>(&json) {
+                if let Ok(mut page) = serde_json::from_slice::<Page>(&json) {
+                    // Charts of the earlier signal diagram become one coordinate system with signal shapes.
+                    crate::signal::adopt_inline(&mut page.elements);
                     pages.insert(id.clone(), page);
                 }
             } else {

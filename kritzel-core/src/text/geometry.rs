@@ -2,7 +2,7 @@
 //! `geom` and `selection` only call these functions; the rules for text are here.
 
 use super::format::TextFormat;
-use super::layout::{layout_text, EstimateMeasure};
+use super::layout::{layout_text, EstimateMeasure, Measure};
 use crate::geom::Bounds;
 use crate::model::Text;
 use serde_json::Value;
@@ -27,6 +27,71 @@ pub fn bounds(t: &Text) -> Bounds {
         r: t.x + longest as f64 * t.size * 0.52,
         b: t.y + lines.len() as f64 * t.size * 1.25,
     }
+}
+
+/// Areas of the characters `from..to` (char indices into `t.text`) of a laid-out box, one `[l, t, r, b]` per line,
+/// relative to the box's top left corner (page points). For a comment on words of a box: the highlight is computed
+/// again from the range whenever the box changes (text, size, width), so it stays on its words (user report
+/// 2026-12-15: a line inserted above left the highlight behind). Characters the layout does not draw (line breaks,
+/// spaces dropped at a wrap) add no area.
+pub fn range_rects<M: Measure + ?Sized>(
+    t: &Text,
+    format: &TextFormat,
+    measure: &M,
+    from: usize,
+    to: usize,
+) -> Vec<[f64; 4]> {
+    let lay = layout_text(t, format, measure);
+    let text: Vec<char> = t.text.chars().collect();
+    let mut at = 0;
+    let mut out = Vec::new();
+    for line in &lay.lines {
+        let mut area: Option<[f64; 4]> = None;
+        for frag in &line.frags {
+            let chars: Vec<char> = frag.s.chars().collect();
+            // The fragment's place in the text: after what the layout left out (only whitespace).
+            while at < text.len() && !text[at..].starts_with(&chars) && text[at].is_whitespace() {
+                at += 1;
+            }
+            if !text[at.min(text.len())..].starts_with(&chars) {
+                return out;
+            }
+            let (start, end) = (at, at + chars.len());
+            at = end;
+            let (a, b) = (from.max(start), to.min(end));
+            if a >= b {
+                continue;
+            }
+            let prefix: String = chars[..a - start].iter().collect();
+            let part: String = chars[..b - start].iter().collect();
+            let x0 = lay.pad + line.dx + frag.x;
+            let l = x0 + measure.width(&frag.font, &prefix);
+            let r = x0 + measure.width(&frag.font, &part);
+            let (top, bottom) = (lay.pad + line.top, lay.pad + line.top + line.h);
+            area = Some(match area {
+                Some([al, at, ar, ab]) => [al.min(l), at.min(top), ar.max(r), ab.max(bottom)],
+                None => [l, top, r, bottom],
+            });
+        }
+        out.extend(area.filter(|[l, _, r, _]| r > l));
+        if at >= to {
+            break;
+        }
+    }
+    out
+}
+
+/// Position of a box `w` × `h` at `x`, `y` moved just enough to lie on the page (`page_w` × `page_h`). A box larger
+/// than the page keeps its top left corner on the page. User report 2026-12-15: a text box could be dragged off the
+/// page, out of the canvas and over the app's bars.
+pub fn keep_on_page(x: f64, y: f64, w: f64, h: f64, page_w: f64, page_h: f64) -> (f64, f64) {
+    let fit = |v: f64, size: f64, page: f64| {
+        if !v.is_finite() || !page.is_finite() || page <= 0.0 {
+            return v;
+        }
+        v.min(page - size.max(0.0)).max(0.0)
+    };
+    (fit(x, w, page_w), fit(y, h, page_h))
 }
 
 fn rnd(v: f64) -> f64 {
@@ -78,6 +143,59 @@ mod tests {
             .unwrap()
             .extend(v.as_object().unwrap().clone());
         serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn range_rects_follow_the_words_when_a_line_is_inserted_above() {
+        let t = tx(json!({ "text": "Hallo Welt" }));
+        let format = TextFormat::read(&t);
+        // 0.52 × 20 = 10.4 points per character; line height 25.
+        let r = range_rects(&t, &format, &EstimateMeasure, 6, 10);
+        assert_eq!(r.len(), 1);
+        let [l, top, rr, b] = r[0];
+        assert!(
+            (l - 62.4).abs() < 1e-9 && (rr - 104.0).abs() < 1e-9,
+            "{r:?}"
+        );
+        assert_eq!((top, b), (0.0, 25.0));
+        // A new first line: the same words (now 9..13) lie one line lower.
+        let t = tx(json!({ "text": "Neu\nHallo Welt" }));
+        let format = TextFormat::read(&t);
+        let r = range_rects(&t, &format, &EstimateMeasure, 10, 14);
+        assert_eq!(r.len(), 1);
+        assert!((r[0][0] - 62.4).abs() < 1e-9);
+        assert_eq!((r[0][1], r[0][3]), (25.0, 50.0));
+    }
+
+    #[test]
+    fn range_rects_span_lines_and_wraps() {
+        // Width 60: "aaa bbb" wraps after "aaa " (the space at the wrap is dropped).
+        let t = tx(json!({ "text": "aaa bbb\ncc", "w": 60 }));
+        let format = TextFormat::read(&t);
+        let r = range_rects(&t, &format, &EstimateMeasure, 2, 10);
+        assert_eq!(r.len(), 3, "{r:?}");
+        assert_eq!(r[1][1], 25.0);
+        assert_eq!(r[2][1], 50.0);
+        assert!((r[2][2] - r[2][0] - 2.0 * 10.4).abs() < 1e-9, "both c");
+        // Nothing for an empty or reversed range.
+        assert!(range_rects(&t, &format, &EstimateMeasure, 3, 3).is_empty());
+    }
+
+    #[test]
+    fn a_box_is_kept_on_the_page() {
+        assert_eq!(
+            keep_on_page(-20.0, 30.0, 100.0, 50.0, 600.0, 800.0),
+            (0.0, 30.0)
+        );
+        assert_eq!(
+            keep_on_page(550.0, 780.0, 100.0, 50.0, 600.0, 800.0),
+            (500.0, 750.0)
+        );
+        // Larger than the page: the top left corner stays on it.
+        assert_eq!(
+            keep_on_page(40.0, 10.0, 700.0, 50.0, 600.0, 800.0),
+            (0.0, 10.0)
+        );
     }
 
     #[test]

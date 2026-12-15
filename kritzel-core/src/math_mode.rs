@@ -1,6 +1,5 @@
 //! Math mode: turns handwritten fraction bars, root signs and double underlines into clean
-//! strokes. Ported from the Kotlin interim solution `MathAssist.kt` of the legacy Android app; constants and rules are
-//! unchanged.
+//! strokes. Based on `MathAssist.kt` of the legacy Android app.
 //!
 //! The core only knows point lists `x, y, pressure` in page points (A4 = 595 wide, y grows downward). It returns a
 //! [`Plan`] that the host applies as one undo step. The host takes pen, color and width from the
@@ -161,22 +160,16 @@ pub fn process(
         // 1. overbar of an already adjusted root extended
         for r in roots {
             let h = r.base - r.top;
-            if (flat[2] - r.top).abs() <= 0.35 * h + 3.0 && (flat[0] - r.tx).abs() <= 0.5 * h + 3.0
+            if (flat[2] - r.top).abs() <= 0.20 * h + 1.0
+                && flat[0] >= r.tx - 0.22 * h
+                && flat[0] <= r.end_x + 0.22 * h
+                && flat[1] > r.end_x + 0.15 * h
             {
-                let end = r.end_x.max(flat[1]);
+                let end = flat[1];
                 let Some(src) = ink.iter().find(|i| i.id == r.id) else {
                     continue;
                 };
-                let rad = radicand(
-                    r.tx,
-                    r.top,
-                    r.base,
-                    end,
-                    ink,
-                    Some(&s.id),
-                    Some(&r.id),
-                    true,
-                );
+                let rad = radicand(r.tx, r.top, r.base, end, ink, Some(&s.id), Some(&r.id));
                 return (
                     Some(plan(
                         vec![root_out(
@@ -196,18 +189,8 @@ pub fn process(
         }
         // 2. sign and overbar in two strokes
         if let Some((under, sg)) = sign_under(&flat, ink, &known, &s.id) {
-            let h = sg.by - sg.ty;
-            let end = flat[1].max(sg.tx + 0.5 * h);
-            let rad = radicand(
-                sg.tx,
-                sg.ty,
-                sg.by,
-                end,
-                ink,
-                Some(&s.id),
-                Some(&under.id),
-                true,
-            );
+            let end = flat[1];
+            let rad = radicand(sg.tx, sg.ty, sg.by, end, ink, Some(&s.id), Some(&under.id));
             return (
                 Some(plan(
                     vec![root_out(
@@ -275,8 +258,7 @@ pub fn process(
             if !bar_fits(&cf, &sign) {
                 continue;
             }
-            let h = sign.by - sign.ty;
-            let end = cf[1].max(sign.tx + 0.5 * h);
+            let end = cf[1];
             let rad = radicand(
                 sign.tx,
                 sign.ty,
@@ -285,7 +267,6 @@ pub fn process(
                 ink,
                 Some(&s.id),
                 Some(&c.id),
-                true,
             );
             let mut p = plan(
                 vec![root_out(&s.pts, sign.tx, sign.ty, sign.by, end, &rad, None)],
@@ -295,28 +276,20 @@ pub fn process(
             return (Some(p), None);
         }
     }
-    if let Some(sign) = sign {
-        let h = sign.by - sign.ty;
-        let end = sign.bar_end.unwrap_or(sign.tx + (0.9 * h).max(10.0));
-        let rad = radicand(
-            sign.tx,
-            sign.ty,
-            sign.by,
-            end,
-            ink,
-            Some(&s.id),
-            Some(&s.id),
-            sign.bar_end.is_some(),
+    if let Some(
+        sign @ Sign {
+            bar_end: Some(end), ..
+        },
+    ) = sign
+    {
+        let rad = radicand(sign.tx, sign.ty, sign.by, end, ink, Some(&s.id), None);
+        return (
+            Some(plan(
+                vec![root_out(&s.pts, sign.tx, sign.ty, sign.by, end, &rad, None)],
+                false,
+            )),
+            None,
         );
-        if sign.bar_end.is_some() || (sign.has_hook && !rad.is_empty()) {
-            return (
-                Some(plan(
-                    vec![root_out(&s.pts, sign.tx, sign.ty, sign.by, end, &rad, None)],
-                    false,
-                )),
-                None,
-            );
-        }
     }
 
     // 5. ordinary writing: update already adjusted and still open symbols nearby
@@ -335,7 +308,7 @@ pub fn process(
         let Some(src) = ink.iter().find(|i| i.id == r.id) else {
             continue;
         };
-        let rad = radicand(r.tx, r.top, r.base, r.end_x, ink, None, Some(&r.id), true);
+        let rad = radicand(r.tx, r.top, r.base, r.end_x, ink, None, Some(&r.id));
         if !rad.iter().any(|i| i.id == s.id) {
             continue;
         }
@@ -373,18 +346,8 @@ pub fn process(
         // a stroke over a root sign without an overbar is its overbar, not a fraction bar
         if let Some((under, sg)) = sign_under(&cf, ink, &known, &c.id) {
             if !used.contains(&under.id) {
-                let h = sg.by - sg.ty;
-                let end = cf[1].max(sg.tx + 0.5 * h);
-                let rad = radicand(
-                    sg.tx,
-                    sg.ty,
-                    sg.by,
-                    end,
-                    ink,
-                    Some(&c.id),
-                    Some(&under.id),
-                    true,
-                );
+                let end = cf[1];
+                let rad = radicand(sg.tx, sg.ty, sg.by, end, ink, Some(&c.id), Some(&under.id));
                 outs.push(root_out(
                     &under.pts,
                     sg.tx,
@@ -887,17 +850,12 @@ fn sign_under<'a>(
     best
 }
 
-/// Does the horizontal stroke fit the root sign as an overbar (peak below the stroke, not much too high)?
+/// A separate overbar must start near the peak and extend clearly to the right.
 fn bar_fits(flat: &[f32; 3], sg: &Sign) -> bool {
     let h = sg.by - sg.ty;
-    if sg.tx < flat[0] - 0.3 * h || sg.tx > flat[1] {
-        return false;
-    }
-    let dy = flat[2] - sg.ty; // negative: stroke lies above the peak
-    if dy > 0.35 * h + 1.5 || dy < -1.2 * h {
-        return false;
-    }
-    !(!sg.has_hook && dy.abs() > 0.35 * h)
+    (sg.tx - flat[0]).abs() <= 0.25 * h + 0.75
+        && (sg.ty - flat[2]).abs() <= 0.23 * h + 0.75
+        && flat[1] - sg.tx >= 0.55 * h
 }
 
 /// Recognized handwritten root sign. (`tx`, `ty`) = top corner, `by` = low point, `bar_end` = end of the overbar.
@@ -961,7 +919,7 @@ pub fn analyze_sign_why(p: &[f32]) -> Result<Sign, &'static str> {
             break;
         }
         let (dx, dy) = (vx(i + 1) - vx(i), vy(i + 1) - vy(i));
-        if dx > 0.0 && dy.abs() < 0.6 * dx {
+        if dx > 0.0 && dy.abs() < 0.35 * dx {
             ti = Some(i);
             break;
         }
@@ -976,11 +934,8 @@ pub fn analyze_sign_why(p: &[f32]) -> Result<Sign, &'static str> {
     // Upstroke: to the top right, steep
     let up_dx = tx - bx;
     let up_len = hypot(up_dx, ty - by);
-    if up_dx < -0.2 * h {
-        return Err("Aufstrich nach hinten");
-    }
     let up_ang = ((by - ty) as f64).atan2(up_dx as f64).to_degrees();
-    if !(30.0..=100.0).contains(&up_ang) {
+    if !(43.0..=94.0).contains(&up_ang) {
         return Err("Aufstrich Winkel");
     }
 
@@ -995,16 +950,16 @@ pub fn analyze_sign_why(p: &[f32]) -> Result<Sign, &'static str> {
     if dn_dx < -0.4 * dn_len {
         return Err("Abstrich nach links");
     }
-    if dn_len < 0.12 * up_len || dn_len > 1.05 * up_len {
+    if dn_len < 0.20 * up_len || dn_len > 0.82 * up_len {
         return Err("Abstrich Länge");
     }
-    if ay - ty < 0.15 * h {
+    if ay - ty < 0.24 * h {
         return Err("Abstrich unter Spitze");
     }
 
     // Upstroke almost straight, the path does not cross itself
     for i in keep[bi]..=keep[ti] {
-        if dist_to_segment(xy[i * 2], xy[i * 2 + 1], bx, by, tx, ty) > 0.15 * up_len {
+        if dist_to_segment(xy[i * 2], xy[i * 2 + 1], bx, by, tx, ty) > 0.12 * up_len {
             return Err("Aufstrich gekrümmt");
         }
     }
@@ -1022,11 +977,11 @@ pub fn analyze_sign_why(p: &[f32]) -> Result<Sign, &'static str> {
             }
         }
         let ex = vx(ei);
-        if ex - tx < 0.3 * h {
+        if ex - tx < 0.55 * h {
             return Err("Überstrich zu kurz");
         }
         for i in ti..=ei {
-            if (vy(i) - ty).abs() > 0.25 * (vx(i) - tx) + 0.15 * h + 1.5 {
+            if (vy(i) - ty).abs() > 0.15 * (vx(i) - tx) + 0.10 * h + 0.75 {
                 return Err("Überstrich nicht waagrecht");
             }
         }
@@ -1034,7 +989,7 @@ pub fn analyze_sign_why(p: &[f32]) -> Result<Sign, &'static str> {
             return Err("zu viele Ecken nach Überstrich");
         }
         for i in ei + 1..=k {
-            if vy(i) < ty - 0.25 * h || vy(i) > ty + 0.9 * h {
+            if vy(i) < ty - 0.20 * h || vy(i) > ty + 0.65 * h || vx(i) < ex - 0.25 * h {
                 return Err("Endhaken falsch");
             }
         }
@@ -1050,7 +1005,6 @@ pub fn analyze_sign_why(p: &[f32]) -> Result<Sign, &'static str> {
 }
 
 /// Writing under the overbar: strokes right of the sign whose center lies between the top edge and the baseline.
-#[allow(clippy::too_many_arguments)]
 fn radicand<'a>(
     tx: f32,
     top: f32,
@@ -1059,43 +1013,14 @@ fn radicand<'a>(
     ink: &'a [Ink],
     skip_a: Option<&str>,
     skip_b: Option<&str>,
-    strict: bool,
 ) -> Vec<&'a Ink> {
     let h = base - top;
     let skipped = |c: &Ink| Some(c.id.as_str()) == skip_a || Some(c.id.as_str()) == skip_b;
-    if strict {
-        return ink
-            .iter()
-            .filter(|c| !skipped(c))
-            .filter(|c| !(c.l < tx - 0.15 * h || c.cx() > end_x + 0.1 * h))
-            .filter(|c| !(c.cy() < top - 0.1 * h || c.cy() > base + 0.25 * h))
-            .collect();
-    }
-    let mut taken: Vec<&Ink> = Vec::new();
-    let mut ids: HashSet<&str> = HashSet::new();
-    let mut right = end_x;
-    let mut grew = true;
-    let mut rounds = 0;
-    while grew && rounds < 6 {
-        grew = false;
-        rounds += 1;
-        for c in ink {
-            if skipped(c) || ids.contains(c.id.as_str()) {
-                continue;
-            }
-            if c.l < tx - 0.15 * h || c.l > right + 0.6 * h {
-                continue;
-            }
-            if c.cy() < top - 0.1 * h || c.cy() > base + 0.25 * h {
-                continue;
-            }
-            taken.push(c);
-            ids.insert(&c.id);
-            right = right.max(c.r);
-            grew = true;
-        }
-    }
-    taken
+    ink.iter()
+        .filter(|c| !skipped(c))
+        .filter(|c| c.l >= tx - 0.15 * h && c.cx() <= end_x + 0.1 * h)
+        .filter(|c| c.cy() >= top - 0.1 * h && c.cy() <= base + 0.25 * h)
+        .collect()
 }
 
 /// Final geometry (with writing: tight around the writing, otherwise as drawn) and the polyline.
@@ -2078,7 +2003,7 @@ mod tests {
     #[test]
     fn ticks_digits_and_loops_are_not_roots() {
         let mut rnd = Rnd(3);
-        // A check mark (without hook and without overbar) only becomes a root with writing to its right, not alone.
+        // A check mark alone stays as handwriting.
         let tick = hand("t", &[100., 100., 110., 118., 130., 80.], &mut rnd);
         assert!(
             process(&tick, std::slice::from_ref(&tick), &[], &[], &none())
@@ -2105,6 +2030,55 @@ mod tests {
             .pts
         )
         .is_some());
+    }
+
+    #[test]
+    fn a_root_needs_a_clear_overbar() {
+        let mut rnd = Rnd(3);
+        let tick = hand(
+            "tick",
+            &[90., 108., 98., 106., 100., 124., 109., 94.],
+            &mut rnd,
+        );
+        let digit = digit("digit", 116., 101., 125., 122.);
+        assert!(analyze_sign(&tick.pts).is_some());
+        let recognizes = |new: &Ink, ink: &[Ink]| {
+            process(new, ink, &[], &[], &none())
+                .0
+                .is_some_and(|plan| plan.outs.iter().any(|out| out.is_root))
+        };
+        assert!(!recognizes(&tick, &[tick.clone(), digit]));
+
+        for (name, points, expected) in [
+            ("connected", [110., 94., 161., 94.], true),
+            ("too far above", [109., 77., 160., 77.], false),
+            ("starts far left", [91., 94., 145., 94.], false),
+            ("starts far right", [125., 94., 176., 94.], false),
+            ("too short", [109., 94., 121., 94.], false),
+        ] {
+            let bar = hand(name, &points, &mut rnd);
+            let ink = [tick.clone(), bar.clone()];
+            assert_eq!(recognizes(&bar, &ink), expected, "sign first: {name}");
+            assert_eq!(recognizes(&tick, &ink), expected, "bar first: {name}");
+        }
+
+        for (name, points) in [
+            ("short top", [96., 107., 100., 124., 109., 94., 121., 94.]),
+            (
+                "diagonal top",
+                [96., 107., 100., 124., 109., 94., 147., 111.],
+            ),
+            (
+                "shallow rise",
+                [96., 107., 100., 124., 140., 95., 177., 95.],
+            ),
+        ] {
+            let stroke = hand(name, &points, &mut rnd);
+            assert!(
+                !recognizes(&stroke, std::slice::from_ref(&stroke)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

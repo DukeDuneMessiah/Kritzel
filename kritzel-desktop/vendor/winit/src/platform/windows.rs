@@ -771,3 +771,25 @@ impl IconExtWindows for Icon {
 pub fn set_caption_rects(rects: &[[f32; 4]]) {
     crate::platform_impl::set_caption_rects(rects);
 }
+
+/// KRITZEL_PATCH: one `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` message as the scroll trace sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct WheelMessage {
+    /// When the window procedure received it.
+    pub arrived: std::time::Instant,
+    /// How long it waited in the message queue (`GetTickCount() - GetMessageTime()`, 10–16 ms resolution).
+    pub queued_ms: u32,
+    /// Raw delta in units of `WHEEL_DELTA` / 120 (a mouse notch is ±120, touchpads send smaller steps).
+    pub delta: i16,
+    pub horizontal: bool,
+}
+
+/// KRITZEL_PATCH: starts logging wheel messages (see [`drain_wheel_log`]). Stays on for the life of the process.
+pub fn enable_wheel_log() {
+    crate::platform_impl::enable_wheel_log();
+}
+
+/// KRITZEL_PATCH: moves the wheel messages logged since the last call into `out`, oldest first.
+pub fn drain_wheel_log(out: &mut Vec<WheelMessage>) {
+    crate::platform_impl::drain_wheel_log(out);
+}

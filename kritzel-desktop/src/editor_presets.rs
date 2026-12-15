@@ -300,6 +300,11 @@ impl Editor {
             s.text_color = text_color;
             changed = true;
         }
+        // Look of new shapes, chosen in the shape menu.
+        if std::mem::take(&mut self.shape_sketch_changed) {
+            s.shape_sketch = self.shape_sketch;
+            changed = true;
+        }
         if std::mem::take(&mut self.text_prefs_changed) {
             s.text_bold = self.text_bold;
             s.text_italic = self.text_italic;
@@ -340,6 +345,7 @@ impl Editor {
             s.select_tape = self.select_tape;
             s.lasso_mode = self.lasso_mode.key().into();
             s.laser_line = self.laser_line;
+            s.laser_color = self.laser_color;
             changed = true;
         }
         // Eraser menu of the tool row: filter and auto-deselect.

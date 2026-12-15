@@ -2,6 +2,7 @@
 //!
 //! Rules are in `ARCHITECTURE.md`: no UI, no platform API, input/output via bytes and structs.
 
+pub mod angle_shape;
 pub mod archive;
 pub mod assets;
 pub mod backup;
@@ -12,6 +13,7 @@ pub mod block_sync;
 pub mod blocks;
 pub mod changes;
 pub mod chart;
+pub mod chart_proposal;
 pub mod clip;
 pub mod clip_text;
 pub mod clipboard;
@@ -85,6 +87,7 @@ pub mod pen_presets;
 pub mod pen_sets;
 pub mod pen_shortcuts;
 pub mod pen_symbol;
+pub mod plot_expression;
 #[path = "ink_predictor.rs"]
 pub mod predict;
 pub mod print_frames;
@@ -97,10 +100,14 @@ pub mod search;
 pub mod selection;
 pub mod selection_bar;
 pub mod settings;
+pub mod shape_colors;
 pub mod shape_hold;
 pub mod shape_recognition;
 pub mod shapes;
 mod sidecar;
+pub mod signal;
+pub mod signal_recognition;
+pub mod sketch;
 pub mod snap;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod storage;

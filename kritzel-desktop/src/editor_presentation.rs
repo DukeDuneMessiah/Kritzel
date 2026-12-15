@@ -132,6 +132,7 @@ impl Editor {
         if let Some((zoom, offset)) = camera {
             self.fit_pending = false;
             self.fling = None;
+            self.stop_wheel_motion();
             self.zoom = zoom as f32;
             self.offset = vec2(offset[0] as f32, offset[1] as f32);
             self.invalidate_shapes();

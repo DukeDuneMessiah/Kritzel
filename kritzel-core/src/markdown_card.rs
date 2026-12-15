@@ -594,7 +594,14 @@ pub fn render_svg<M: Measure + ?Sized>(text: &str, width: f64, measure: &M) -> R
             }
         }
         let within_list = block.lists > 0 && next.is_some_and(|n| n.lists > 0);
-        card.y += SIZE * if within_list { 0.15 } else { 0.6 };
+        card.y += SIZE
+            * if next.is_some_and(|n| n.line) {
+                0.0
+            } else if within_list {
+                0.15
+            } else {
+                0.6
+            };
     }
     let mut height = card.y + PAD * 0.6;
     if text.trim().is_empty() {
