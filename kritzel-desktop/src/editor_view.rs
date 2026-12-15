@@ -321,8 +321,20 @@ impl Editor {
         } else if self.flip_over < 0.0 && dy < 0.0 {
             self.flip_over = (self.flip_over - dy).min(0.0);
         }
-        let keep = ph.min(h * 0.3);
-        self.offset.y = self.offset.y.clamp(keep - ph, h - keep);
+        self.keep_page_in_view(rect);
+    }
+
+    /// Single page: the page may be moved freely, but part of it always stays in view, on each axis at least 30 %
+    /// of the window or the whole page if it is smaller (user report 2026-12-15: sideways it could be moved miles
+    /// away from the page).
+    pub(super) fn keep_page_in_view(&mut self, rect: Rect) {
+        let size = vec2(self.page_ref().w as f32, self.page_ref().h as f32) * self.zoom;
+        let keep = |view: f32, content: f32| content.min(view * 0.3);
+        let (kx, ky) = (keep(rect.width(), size.x), keep(rect.height(), size.y));
+        self.offset = vec2(
+            self.offset.x.clamp(kx - size.x, rect.width() - kx),
+            self.offset.y.clamp(ky - size.y, rect.height() - ky),
+        );
     }
 
     /// End of the drag: enough overscroll flips the page (positive: next, negative: previous page, shown from the
@@ -341,8 +353,31 @@ impl Editor {
             return false;
         };
         self.save_or_toast_in_background();
+        let (zoom, x) = (self.zoom, self.offset.x);
         self.go(next);
-        self.flip_bottom = over < 0.0;
+        // The new page keeps the zoom and the sideways position, only the page changes (user report 2026-12-15:
+        // re-fitting it on every turn felt as if everything resized). Forward it starts at its top, back at its end.
+        // An endless page or a locked comment sheet still fits.
+        match self.canvas_rect {
+            Some(rect) if self.page_ref().endless != Some(true) && !self.view_locked => {
+                self.fit_pending = false;
+                self.zoom = zoom;
+                let top = if self.full_view_flush {
+                    0.0
+                } else {
+                    super::PAGE_TOP_MARGIN
+                };
+                let ph = self.page_ref().h as f32 * zoom;
+                let y = if over > 0.0 {
+                    top
+                } else {
+                    (rect.height() - ph - 8.0).min(top)
+                };
+                self.offset = vec2(x, y);
+                self.keep_page_in_view(rect);
+            }
+            _ => self.flip_bottom = over < 0.0,
+        }
         true
     }
 
@@ -593,6 +628,10 @@ impl Editor {
                 if !self.lock_sideways {
                     self.offset.x += touch.translation_delta.x;
                 }
+            }
+            if !self.scroll_mode() && self.page_ref().endless != Some(true) {
+                // Zooming out on a single page leaves part of it in view too.
+                self.keep_page_in_view(rect);
             }
             if self.page_ref().endless == Some(true) && self.canvas_mode() == CanvasMode::OneNote {
                 let (x, y) = self.endless_edge().clamp_offset(

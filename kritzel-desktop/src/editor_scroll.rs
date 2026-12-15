@@ -566,6 +566,92 @@ mod tests {
         assert!(ed.fling.is_none(), "no momentum onto the next page");
     }
 
+    /// Slow finger drag by `dy` points from the canvas centre, released at the end (no momentum).
+    fn slow_drag(ed: &mut Editor, ctx: &egui::Context, t: &mut u64, d: Vec2) {
+        let a = ed.canvas_rect.unwrap().center();
+        frame_at(
+            ed,
+            ctx,
+            Some(*t),
+            vec![],
+            vec![touch(Phase::Down, a, *t as f64)],
+        );
+        for k in 1..=20 {
+            *t += 40;
+            let p = a + d * (k as f32 / 20.0);
+            frame_at(
+                ed,
+                ctx,
+                Some(*t),
+                vec![],
+                vec![touch(Phase::Move, p, *t as f64)],
+            );
+        }
+        *t += 40;
+        frame_at(
+            ed,
+            ctx,
+            Some(*t),
+            vec![],
+            vec![touch(Phase::Up, a + d, *t as f64)],
+        );
+        *t += 500;
+    }
+
+    /// User report 2026-12-15: turning the page by scrolling past its end re-fitted the view, so everything resized.
+    /// The next page keeps the zoom and the sideways position; back, the previous page shows its end.
+    #[test]
+    fn turning_a_single_page_keeps_the_zoom() {
+        let (mut ed, ctx) = single_page(3);
+        let rect = ed.canvas_rect.unwrap();
+        ed.zoom = 2.0;
+        ed.offset = vec2(-150.0, page_end(&ed));
+        let x = ed.offset.x;
+        let mut t = 1000;
+        slow_drag(&mut ed, &ctx, &mut t, vec2(0.0, -200.0));
+        frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        assert_eq!(ed.page, 1);
+        assert_eq!(ed.zoom, 2.0, "no fit to the page");
+        assert_eq!(ed.offset.x, x, "same sideways position");
+        assert_eq!(
+            ed.offset.y,
+            super::super::PAGE_TOP_MARGIN,
+            "starts at its top"
+        );
+        // Back: the previous page at the same zoom, showing its end.
+        slow_drag(&mut ed, &ctx, &mut t, vec2(0.0, 200.0));
+        frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        assert_eq!(ed.page, 0);
+        assert_eq!(ed.zoom, 2.0);
+        assert_eq!(
+            ed.offset.y,
+            rect.height() - 800.0 * 2.0 - 8.0,
+            "shows its end"
+        );
+    }
+
+    /// User report 2026-12-15: on a single page the view could be dragged miles away from the page sideways.
+    #[test]
+    fn a_single_page_cannot_be_dragged_out_of_view() {
+        let (mut ed, ctx) = single_page(3);
+        let rect = ed.canvas_rect.unwrap();
+        let mut t = 1000;
+        for d in [vec2(5000.0, 0.0), vec2(-10000.0, 0.0), vec2(0.0, 5000.0)] {
+            slow_drag(&mut ed, &ctx, &mut t, d);
+            let page = Rect::from_min_size(rect.min + ed.offset, vec2(600.0, 800.0) * ed.zoom);
+            let seen = page.intersect(rect);
+            assert!(
+                seen.width() >= (page.width().min(rect.width() * 0.3)) - 0.5
+                    && seen.height() >= (page.height().min(rect.height() * 0.3)) - 0.5,
+                "part of the page stays in view after {d:?}: {seen:?}"
+            );
+        }
+        assert_eq!(
+            ed.page, 0,
+            "dragging sideways or up at the top does not turn it by itself"
+        );
+    }
+
     #[test]
     fn a_touchpad_swipe_on_an_endless_canvas_carries_on() {
         let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
