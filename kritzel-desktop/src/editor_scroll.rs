@@ -290,18 +290,12 @@ impl Editor {
             .collect()
     }
 
-    /// Momentum: let it run one step further (once per frame).
+    /// Momentum after a finger or touchpad swipe: let it run one step further (once per frame, in every view).
     pub(super) fn fling_step(&mut self, ctx: &egui::Context, rect: Rect) {
         let Some(mut fling) = self.fling else { return };
-        if !self.scroll_mode() {
-            self.fling = None;
-            return;
-        }
         let dt = ctx.input(|i| i.stable_dt) as f64;
-        let lay = self.doc_layout();
-        let before = self.doc_origin(&lay);
         let want = fling.step(dt);
-        self.offset += vec2(
+        let step = vec2(
             if self.lock_sideways {
                 0.0
             } else {
@@ -309,17 +303,57 @@ impl Editor {
             },
             want.1 as f32,
         );
-        self.scroll_clamp(rect);
-        let after = self.doc_origin(&lay);
-        let moved = ((after.x - before.x) as f64, (after.y - before.y) as f64);
+        let moved = if self.scroll_mode() {
+            let lay = self.doc_layout();
+            let before = self.doc_origin(&lay);
+            self.offset += step;
+            self.scroll_clamp(rect);
+            let after = self.doc_origin(&lay);
+            self.follow_scroll(rect, None);
+            after - before
+        } else if self.page_ref().endless == Some(true) {
+            // Endless canvas: its edges hold the momentum like a swipe (`pan_view`).
+            let before = self.offset;
+            self.pan_view(step);
+            self.offset - before
+        } else {
+            self.coast_within_page(rect, step)
+        };
+        let moved = (moved.x as f64, moved.y as f64);
         // Touchpad momentum that started while the fingers may still move: their next steps make up for it.
         let now_ms = ctx.input(|i| i.time) * 1000.0;
         self.touchpad.coasted(now_ms, moved.0, moved.1);
-        self.follow_scroll(rect, None);
         self.fling = fling.after_step(dt, want, moved).then_some(fling);
         if self.fling.is_some() {
             ctx.request_repaint();
         }
+    }
+
+    /// Single page: momentum moves the page only as far as its edges and never flips it (user decision 2026-12-15:
+    /// momentum stops at the end of the page, a new drag past the end turns it). A page that fits the window on an
+    /// axis does not move on that axis. Returns the movement.
+    fn coast_within_page(&mut self, rect: Rect, step: Vec2) -> Vec2 {
+        let page = self.page_ref();
+        let size = vec2(page.w as f32, page.h as f32) * self.zoom;
+        let before = self.offset;
+        let axis = |at: f32, by: f32, view: f32, content: f32| {
+            // Offsets between `view - content` (end of the page in view) and 0 (start of the page in view).
+            let (lo, hi) = (view - content, 0.0);
+            if lo >= hi {
+                at
+            } else if by > 0.0 {
+                if at >= hi { at } else { (at + by).min(hi) }
+            } else if at <= lo {
+                at
+            } else {
+                (at + by).max(lo)
+            }
+        };
+        self.offset = vec2(
+            axis(before.x, step.x, rect.width(), size.x),
+            axis(before.y, step.y, rect.height(), size.y),
+        );
+        self.offset - before
     }
 }
 
@@ -349,6 +383,220 @@ mod tests {
         }
         frame(ed, ctx, vec![touch(Phase::Up, a + vec2(0.0, dy), 5000.0)]);
         frame(ed, ctx, vec![]);
+    }
+
+    /// Single page view (flipping), fitted to the width: the 600 × 800 page is taller than the window.
+    fn single_page(pages: usize) -> (Editor, egui::Context) {
+        let mut ed = editor_pages(pages, Tool::Pen("BALLPOINT"));
+        let ctx = egui::Context::default();
+        frame(&mut ed, &ctx, vec![]);
+        frame(&mut ed, &ctx, vec![]);
+        assert!(!ed.scroll_mode());
+        (ed, ctx)
+    }
+
+    fn wheel_step(lines: f32) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Offset at which the end of the current page lines up with the end of the canvas.
+    fn page_end(ed: &Editor) -> f32 {
+        ed.canvas_rect.unwrap().height() - ed.page_ref().h as f32 * ed.zoom
+    }
+
+    /// User decision 2026-12-15: every view scrolls the same smooth way. On a single page, touchpad steps move at
+    /// once and carry on after the lift, but the momentum stops at the end of the page instead of turning it.
+    #[test]
+    fn a_touchpad_swipe_on_a_single_page_carries_on_and_stops_at_its_end() {
+        let (mut ed, ctx) = single_page(3);
+        let at = ed.canvas_rect.unwrap().center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        let mut t = 1008;
+        for _ in 0..12 {
+            let before = ed.offset.y;
+            frame_at(&mut ed, &ctx, Some(t), vec![wheel_step(-0.5)], vec![]);
+            assert!(
+                (ed.offset.y - before + 20.0).abs() < 0.01,
+                "at once, not smoothed"
+            );
+            t += 8;
+        }
+        assert!(ed.wheel_glide.is_none());
+        for _ in 0..250 {
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+            t += 8;
+        }
+        assert_eq!(ed.page, 0, "momentum never turns the page");
+        assert_eq!(ed.flip_over, 0.0);
+        assert!(
+            (ed.offset.y - page_end(&ed)).abs() < 0.01,
+            "stops at the end of the page"
+        );
+        assert!(ed.fling.is_none());
+    }
+
+    /// Scroll trace 2026-12-15: Windows sends its own momentum as one large message about 250 ms after a fast swipe.
+    /// On a single page it jumped the view and, pushing past the end, could turn the page by itself.
+    #[test]
+    fn windows_momentum_message_neither_jumps_nor_turns_a_single_page() {
+        let (mut ed, ctx) = single_page(3);
+        let at = ed.canvas_rect.unwrap().center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        let mut t = 1008;
+        for _ in 0..12 {
+            frame_at(&mut ed, &ctx, Some(t), vec![wheel_step(-0.5)], vec![]);
+            t += 8;
+        }
+        let last = t - 8;
+        while t < last + 250 {
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+            t += 8;
+        }
+        let before = ed.offset.y;
+        // About 2300 points in one message.
+        frame_at(&mut ed, &ctx, Some(t), vec![wheel_step(-57.5)], vec![]);
+        assert!(
+            (ed.offset.y - before).abs() < 100.0,
+            "no jump: {}",
+            ed.offset.y - before
+        );
+        for _ in 0..250 {
+            t += 8;
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        }
+        assert_eq!(ed.page, 0, "the page is not turned");
+        assert_eq!(ed.flip_over, 0.0);
+    }
+
+    #[test]
+    fn a_finger_swipe_on_a_single_page_carries_on_and_a_drag_past_its_end_turns_it() {
+        let (mut ed, ctx) = single_page(3);
+        let a = ed.canvas_rect.unwrap().center();
+        let start = ed.offset.y;
+        // A quick swipe up by 150 points: the page carries on after the finger lifts.
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![],
+            vec![touch(Phase::Down, a, 1000.0)],
+        );
+        let mut t = 1008;
+        for k in 1..=5 {
+            let p = a - vec2(0.0, 30.0 * k as f32);
+            frame_at(
+                &mut ed,
+                &ctx,
+                Some(t),
+                vec![],
+                vec![touch(Phase::Move, p, t as f64)],
+            );
+            t += 8;
+        }
+        let up = a - vec2(0.0, 150.0);
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(t),
+            vec![],
+            vec![touch(Phase::Up, up, t as f64)],
+        );
+        assert!(
+            ed.fling.is_some(),
+            "momentum after a finger swipe on a single page"
+        );
+        for _ in 0..250 {
+            t += 8;
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        }
+        assert!(start - ed.offset.y > 200.0, "carried on past the swipe");
+        assert_eq!(ed.page, 0);
+        assert!(
+            (ed.offset.y - page_end(&ed)).abs() < 0.01,
+            "stops at the end of the page"
+        );
+        // A new, slow drag past the end turns the page, and nothing carries on onto the next one.
+        t += 500;
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(t),
+            vec![],
+            vec![touch(Phase::Down, a, t as f64)],
+        );
+        for k in 1..=20 {
+            t += 40;
+            let p = a - vec2(0.0, 10.0 * k as f32);
+            frame_at(
+                &mut ed,
+                &ctx,
+                Some(t),
+                vec![],
+                vec![touch(Phase::Move, p, t as f64)],
+            );
+        }
+        t += 40;
+        let end = a - vec2(0.0, 200.0);
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(t),
+            vec![],
+            vec![touch(Phase::Up, end, t as f64)],
+        );
+        assert_eq!(ed.page, 1, "a drag past the end turns the page");
+        assert!(ed.fling.is_none(), "no momentum onto the next page");
+    }
+
+    #[test]
+    fn a_touchpad_swipe_on_an_endless_canvas_carries_on() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.file.meta.pages[0].endless = Some(true);
+        let ctx = egui::Context::default();
+        frame(&mut ed, &ctx, vec![]);
+        let at = ed.canvas_rect.unwrap().center();
+        frame_at(
+            &mut ed,
+            &ctx,
+            Some(1000),
+            vec![egui::Event::PointerMoved(at)],
+            vec![],
+        );
+        let start = ed.offset.y;
+        let mut t = 1008;
+        for _ in 0..12 {
+            frame_at(&mut ed, &ctx, Some(t), vec![wheel_step(-0.5)], vec![]);
+            t += 8;
+        }
+        let swiped = start - ed.offset.y;
+        assert!((swiped - 240.0).abs() < 0.01, "steps at once: {swiped}");
+        for _ in 0..250 {
+            frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+            t += 8;
+        }
+        assert!(
+            start - ed.offset.y - swiped > 300.0,
+            "momentum on the endless canvas"
+        );
+        assert!(ed.fling.is_none(), "comes to rest");
     }
 
     fn scrolling(pages: usize) -> (Editor, egui::Context) {

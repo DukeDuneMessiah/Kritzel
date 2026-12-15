@@ -5836,6 +5836,8 @@ impl Editor {
             if !palm_blocked || !touching {
                 self.follow_scroll(rect, hover);
             }
+        } else {
+            self.fling_step(ui.ctx(), rect);
         }
         let (pw, ph) = (self.page_ref().w as f32, self.page_ref().h as f32);
         let view = self.view(rect);

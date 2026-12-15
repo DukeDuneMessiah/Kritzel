@@ -49,12 +49,17 @@ impl PaneScroll {
         } else {
             (Vec2::ZERO, Vec2::ZERO)
         };
-        let mut want = 0.0;
-        if direct.y != 0.0 || notches.y != 0.0 {
+        // A held-back step (Windows' own momentum after a swipe) moves nothing and lets ours run on.
+        let step = if direct.y != 0.0 {
+            self.touchpad
+                .step(now_ms, 0.0, f64::from(direct.y))
+                .map_or(0.0, |(_, y)| y)
+        } else {
+            0.0
+        };
+        let mut want = step;
+        if step != 0.0 || notches.y != 0.0 {
             self.fling = None;
-        }
-        if direct.y != 0.0 {
-            want += self.touchpad.step(now_ms, 0.0, f64::from(direct.y)).1;
         }
         if notches.y != 0.0 {
             self.glide

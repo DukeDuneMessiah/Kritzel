@@ -209,6 +209,14 @@ impl FlingTracker {
 pub const TOUCHPAD_COAST_MS: f64 = 20.0;
 /// Without a step for this long, the fingers on the touchpad count as lifted: a new step starts a new swipe.
 pub const TOUCHPAD_LIFT_MS: f64 = 50.0;
+/// After a swipe whose momentum started, Windows sends its own momentum as one lone, large wheel message in the
+/// same direction, about 200–400 ms after the last step (scroll traces 2026-12-15: after every fast swipe, up to 2300
+/// points at once, a second smaller one sometimes 300 ms later). Kritzel's momentum already carries on, so such a
+/// message within this time after the last step is held back ([`TouchpadScroll::step`]).
+pub const TOUCHPAD_AFTERGLOW_MS: f64 = 700.0;
+/// A held-back message followed by another one within this time was the start of a new swipe: both move the view.
+/// Windows sends steps about every 8 ms while the fingers move.
+pub const TOUCHPAD_HOLD_MS: f64 = 40.0;
 /// Highest touchpad momentum (points per second). Fast touchpad swipes reach 11000–17000; the finger-swipe limit
 /// ([`FLING_MAX`]) made the page carry on at less than half the speed of the fingers.
 pub const TOUCHPAD_FLING_MAX: f64 = 15000.0;
@@ -228,12 +236,34 @@ pub struct TouchpadScroll {
     coasting: bool,
     /// Distance the momentum covered while the fingers may still be on the touchpad.
     credit: (f64, f64),
+    /// A lone step held back after the momentum started: time and movement ([`TOUCHPAD_AFTERGLOW_MS`]).
+    held: Option<(f64, f64, f64)>,
 }
 
 impl TouchpadScroll {
     /// A step of `(dx, dy)` screen points at `t_ms`. Returns the movement to apply now: the step, less what an early
-    /// momentum already moved in the same direction.
-    pub fn step(&mut self, t_ms: f64, dx: f64, dy: f64) -> (f64, f64) {
+    /// momentum already moved in the same direction. `None`: the step is held back, the running momentum goes on
+    /// (Windows' own momentum after a swipe, [`TOUCHPAD_AFTERGLOW_MS`]).
+    pub fn step(&mut self, t_ms: f64, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        if let Some((held_ms, hx, hy)) = self.held.take() {
+            if t_ms - held_ms < TOUCHPAD_HOLD_MS {
+                // Another step right after it: a new swipe began, the held step was its first.
+                *self = Self::default();
+                self.record(held_ms, hx, hy);
+                let (x, y) = self.record(t_ms, dx, dy);
+                return Some((hx + x, hy + y));
+            }
+        }
+        let after = self.last_ms.map_or(f64::INFINITY, |last| t_ms - last);
+        let onward = dx * self.pos.0 + dy * self.pos.1 > 0.0;
+        if self.coasting && onward && (TOUCHPAD_LIFT_MS..TOUCHPAD_AFTERGLOW_MS).contains(&after) {
+            self.held = Some((t_ms, dx, dy));
+            return None;
+        }
+        Some(self.record(t_ms, dx, dy))
+    }
+
+    fn record(&mut self, t_ms: f64, dx: f64, dy: f64) -> (f64, f64) {
         if !self.swiping(t_ms) {
             *self = Self::default();
         }
@@ -490,7 +520,7 @@ mod tests {
         let mut pad = TouchpadScroll::default();
         // 12 steps of 20 points every 8 ms: 2500 points per second.
         for k in 0..12 {
-            pad.step(k as f64 * 8.0, 0.0, -20.0);
+            pad.step(k as f64 * 8.0, 0.0, -20.0).unwrap();
         }
         let last = 11.0 * 8.0;
         assert_eq!(pad.waiting_ms(last + 10.0), Some(TOUCHPAD_COAST_MS - 10.0));
@@ -507,7 +537,7 @@ mod tests {
         let mut pad = TouchpadScroll::default();
         // 120 points every 8 ms: 15000 points per second, faster than a finger swipe may carry on.
         for k in 0..12 {
-            pad.step(k as f64 * 8.0, 0.0, -120.0);
+            pad.step(k as f64 * 8.0, 0.0, -120.0).unwrap();
         }
         let fling = pad.lift(11.0 * 8.0 + TOUCHPAD_COAST_MS).expect("momentum");
         assert!(-fling.vy > FLING_MAX * 2.0, "{fling:?}");
@@ -518,16 +548,16 @@ mod tests {
     fn steps_after_an_early_momentum_make_up_for_its_distance() {
         let mut pad = TouchpadScroll::default();
         for k in 0..12 {
-            pad.step(k as f64 * 8.0, 0.0, -20.0);
+            pad.step(k as f64 * 8.0, 0.0, -20.0).unwrap();
         }
         let last = 11.0 * 8.0;
         assert!(pad.lift(last + TOUCHPAD_COAST_MS).is_some());
         // The momentum ran 45 points ahead, then the fingers moved on: the steps first make up for it.
         pad.coasted(last + 25.0, 0.0, -45.0);
-        assert_eq!(pad.step(last + 30.0, 0.0, -20.0), (0.0, 0.0));
-        assert_eq!(pad.step(last + 38.0, 0.0, -20.0), (0.0, 0.0));
-        assert_eq!(pad.step(last + 46.0, 0.0, -20.0), (0.0, -15.0));
-        assert_eq!(pad.step(last + 54.0, 0.0, -20.0), (0.0, -20.0));
+        assert_eq!(pad.step(last + 30.0, 0.0, -20.0), Some((0.0, 0.0)));
+        assert_eq!(pad.step(last + 38.0, 0.0, -20.0), Some((0.0, 0.0)));
+        assert_eq!(pad.step(last + 46.0, 0.0, -20.0), Some((0.0, -15.0)));
+        assert_eq!(pad.step(last + 54.0, 0.0, -20.0), Some((0.0, -20.0)));
         assert!(
             pad.running(),
             "steps run again, the next pause may start a momentum"
@@ -538,16 +568,55 @@ mod tests {
     fn a_step_back_or_a_new_swipe_drops_the_credit() {
         let mut pad = TouchpadScroll::default();
         for k in 0..12 {
-            pad.step(k as f64 * 8.0, 0.0, -20.0);
+            pad.step(k as f64 * 8.0, 0.0, -20.0).unwrap();
         }
         let last = 11.0 * 8.0;
         pad.lift(last + TOUCHPAD_COAST_MS);
         pad.coasted(last + 25.0, 0.0, -45.0);
-        assert_eq!(pad.step(last + 30.0, 0.0, 10.0), (0.0, 10.0), "back");
+        assert_eq!(pad.step(last + 30.0, 0.0, 10.0), Some((0.0, 10.0)), "back");
         pad.lift(last + 30.0 + TOUCHPAD_COAST_MS);
         pad.coasted(last + 55.0, 0.0, 30.0);
         // Long after the momentum started: a new swipe, the old credit no longer counts.
-        assert_eq!(pad.step(last + 200.0, 0.0, 20.0), (0.0, 20.0));
+        assert_eq!(pad.step(last + 200.0, 0.0, 20.0), Some((0.0, 20.0)));
+    }
+
+    /// Scroll traces 2026-12-15: after a fast swipe Windows sends its own momentum as one lone, large message
+    /// 200–400 ms later. It made the view jump (on a single page it could even turn the page); Kritzel's momentum
+    /// already carries on, so it is dropped. A new swipe in the same direction still moves, one step later.
+    #[test]
+    fn windows_lone_momentum_message_after_a_swipe_is_dropped() {
+        let mut pad = TouchpadScroll::default();
+        for k in 0..12 {
+            pad.step(k as f64 * 8.0, 0.0, -40.0).unwrap();
+        }
+        let last = 11.0 * 8.0;
+        assert!(pad.lift(last + TOUCHPAD_COAST_MS).is_some());
+        // Windows' lump 250 ms after the last step: held back, then dropped because nothing follows.
+        assert_eq!(pad.step(last + 250.0, 0.0, -2300.0), None);
+        assert_eq!(
+            pad.step(last + 550.0, 0.0, -170.0),
+            None,
+            "a second, smaller one"
+        );
+        // A new swipe in the same direction: its first step is held, the second brings both.
+        assert_eq!(pad.step(last + 600.0, 0.0, -60.0), None);
+        assert_eq!(pad.step(last + 608.0, 0.0, -20.0), Some((0.0, -80.0)));
+        assert!(pad.running());
+        assert_eq!(pad.step(last + 616.0, 0.0, -20.0), Some((0.0, -20.0)));
+        // Long after a swipe every step moves at once again.
+        pad.lift(last + 700.0);
+        assert_eq!(pad.step(last + 2000.0, 0.0, -20.0), Some((0.0, -20.0)));
+    }
+
+    #[test]
+    fn a_swipe_back_after_the_momentum_moves_at_once() {
+        let mut pad = TouchpadScroll::default();
+        for k in 0..12 {
+            pad.step(k as f64 * 8.0, 0.0, -40.0).unwrap();
+        }
+        let last = 11.0 * 8.0;
+        pad.lift(last + TOUCHPAD_COAST_MS);
+        assert_eq!(pad.step(last + 250.0, 0.0, 30.0), Some((0.0, 30.0)));
     }
 
     #[test]
@@ -555,7 +624,7 @@ mod tests {
         let mut pad = TouchpadScroll::default();
         // 1 point every 16 ms: about 60 points per second, below the momentum threshold.
         for k in 0..20 {
-            pad.step(k as f64 * 16.0, 0.0, 1.0);
+            pad.step(k as f64 * 16.0, 0.0, 1.0).unwrap();
         }
         assert!(pad.lift(19.0 * 16.0 + TOUCHPAD_COAST_MS).is_none());
         assert_eq!(pad.waiting_ms(1000.0), None);

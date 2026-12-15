@@ -208,6 +208,9 @@ impl Editor {
             return;
         }
         self.fit_pending = false;
+        // A jump to the fitted view: no momentum or glide carries on from before.
+        self.fling = None;
+        self.stop_wheel_motion();
         if endless {
             self.zoom = 1.0;
             self.offset = if self.canvas_mode() == CanvasMode::OneNote {
@@ -324,18 +327,23 @@ impl Editor {
 
     /// End of the drag: enough overscroll flips the page (positive: next, negative: previous page, shown from the
     /// bottom).
-    pub(super) fn finish_flip(&mut self) {
+    pub(super) fn finish_flip(&mut self) -> bool {
         let over = std::mem::take(&mut self.flip_over);
         if over.abs() <= 110.0 {
-            return;
+            return false;
         }
+        // The new page starts at rest: no glide or momentum carries over from the old one.
+        self.fling = None;
+        self.stop_wheel_motion();
         // Flipping saves in the background: with large notebooks or PDFs, saving otherwise held up every page flip.
         // Comment pages are skipped (`editor_comment_page`).
-        if let Some(next) = self.step_page(over > 0.0) {
-            self.save_or_toast_in_background();
-            self.go(next);
-            self.flip_bottom = over < 0.0;
-        }
+        let Some(next) = self.step_page(over > 0.0) else {
+            return false;
+        };
+        self.save_or_toast_in_background();
+        self.go(next);
+        self.flip_bottom = over < 0.0;
+        true
     }
 
     /// Resizing under the sideways lock preserves the part of the page in view. When the zoom
@@ -524,41 +532,43 @@ impl Editor {
         {
             return;
         }
-        let (mut scroll, mut zd, hover) = ui.input(|i| {
-            (
-                i.smooth_scroll_delta(),
-                i.zoom_delta(),
-                i.pointer.hover_pos(),
-            )
+        let (mut zd, hover) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+        // In every view wheel notches glide (`wheel_glide_step`) instead of egui's smoothing, which jumps and then
+        // stands still until the next notch; touchpad steps move the view at once (user decision 2026-12-15: all
+        // views scroll the same smooth way). egui's smoothed delta is left out entirely, also in the frames after a
+        // notch where it is still smoothing.
+        let wheel = ui.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
         });
-        // Continuous view and endless canvas: wheel notches glide (`wheel_glide_step`) instead of egui's smoothing,
-        // which jumps and then stands still until the next notch; touchpad steps still move the view at once.
-        // egui's smoothed delta is left out entirely there, also in the frames after a notch where it is still smoothing.
-        let mut notches = Vec2::ZERO;
-        let glides = self.wheel_glides();
-        if glides {
-            let wheel = ui.input(|i| {
-                i.events
-                    .iter()
-                    .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
-            });
-            (scroll, notches) = if wheel {
-                let options = ui.ctx().options(|o| o.input_options);
-                ui.input(|i| {
-                    crate::wheel_scroll::wheel_input(
-                        i,
-                        &options,
-                        rect.height(),
-                        self.touchpad.swiping(i.time * 1000.0),
-                    )
-                })
-            } else {
-                (Vec2::ZERO, Vec2::ZERO)
-            };
-        }
+        let (scroll, notches) = if wheel {
+            let options = ui.ctx().options(|o| o.input_options);
+            ui.input(|i| {
+                crate::wheel_scroll::wheel_input(
+                    i,
+                    &options,
+                    rect.height(),
+                    self.touchpad.swiping(i.time * 1000.0),
+                )
+            })
+        } else {
+            (Vec2::ZERO, Vec2::ZERO)
+        };
         if self.lock_zoom {
             zd = 1.0;
         }
+        // Touchpad steps move at once, with momentum after the lift; a step after an early momentum moves only what
+        // the momentum did not cover yet, and Windows' own momentum message after a swipe is held back while ours
+        // runs (`TouchpadScroll::step`).
+        let scroll = if scroll != Vec2::ZERO && zd == 1.0 && multi.is_none() {
+            let now_ms = ui.input(|i| i.time) * 1000.0;
+            self.touchpad
+                .step(now_ms, scroll.x as f64, scroll.y as f64)
+                .map_or(Vec2::ZERO, |(x, y)| vec2(x as f32, y as f32))
+        } else {
+            scroll
+        };
         if zd != 1.0
             || scroll != Vec2::ZERO
             || notches != Vec2::ZERO
@@ -600,33 +610,23 @@ impl Editor {
             self.scroll_probe.direct += scroll;
             self.scroll_probe.notches += notches;
             if scroll != Vec2::ZERO {
-                // Touchpad steps (only these move at once in the continuous view): momentum after the lift; a step
-                // after an early momentum moves only what the momentum did not cover yet.
-                if glides && self.scroll_mode() {
-                    let now_ms = ui.input(|i| i.time) * 1000.0;
-                    let (x, y) = self.touchpad.step(now_ms, scroll.x as f64, scroll.y as f64);
-                    self.pan_view(vec2(x as f32, y as f32));
-                } else {
-                    self.pan_view(scroll);
-                }
+                self.pan_view(scroll);
             }
             if notches != Vec2::ZERO {
                 self.wheel_glide
                     .get_or_insert_default()
                     .add(notches.x as f64, notches.y as f64);
             }
-            // Mouse wheel: no release, so flip immediately as soon as enough has accumulated.
-            if self.flip_over.abs() > 110.0 {
-                self.finish_flip();
-            }
+            self.flip_on_wheel();
         }
         // Do not clear the cache: entries know their view; they are transformed during the movement.
     }
 
-    /// Whether wheel notches glide: in the continuous view and on an endless canvas. Flipping pages keeps egui's
-    /// smoothing, whose accumulated movement turns the page (`flip_over`).
-    fn wheel_glides(&self) -> bool {
-        self.scroll_mode() || self.page_ref().endless == Some(true)
+    /// Mouse wheel and touchpad have no release: once they pushed far enough past the end of the page, flip at once.
+    fn flip_on_wheel(&mut self) {
+        if self.flip_over.abs() > 110.0 {
+            self.finish_flip();
+        }
     }
 
     /// Stops wheel glide and touchpad momentum: something else (pen, finger, zoom, a jump) takes over the view.
@@ -640,7 +640,7 @@ impl Editor {
     pub(super) fn wheel_glide_step(&mut self, ctx: &egui::Context, rect: Rect) {
         let now_ms = ctx.input(|i| i.time) * 1000.0;
         if let Some(wait) = self.touchpad.waiting_ms(now_ms) {
-            if self.live.is_some() || !self.scroll_mode() {
+            if self.live.is_some() {
                 self.touchpad.cancel();
             } else if wait > 0.0 {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait / 1000.0));
@@ -653,8 +653,8 @@ impl Editor {
         let Some(mut glide) = self.wheel_glide else {
             return;
         };
-        // A stroke, a page without gliding (flipping) or a zoom gesture take over the view.
-        if self.live.is_some() || !self.wheel_glides() {
+        // A stroke takes over the view.
+        if self.live.is_some() {
             self.wheel_glide = None;
             return;
         }
@@ -668,6 +668,8 @@ impl Editor {
         let moved = self.offset - before;
         glide.after_step(want, (moved.x as f64, moved.y as f64));
         self.wheel_glide = glide.moving().then_some(glide);
+        // Single page: notches that glide on past the end of the page flip it, as turning the wheel did before.
+        self.flip_on_wheel();
         if self.wheel_glide.is_some() {
             ctx.request_repaint();
         }

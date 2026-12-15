@@ -658,7 +658,7 @@ impl Editor {
             if let Some(tap) = &mut self.hand_tap {
                 tap.moved(s.pos);
             }
-            if s.src == Source::Touch && self.scroll_mode() {
+            if s.src == Source::Touch {
                 self.fling_tracker.push(
                     super::scroll::sample_time_ms(ui, s),
                     s.pos.x as f64,
@@ -913,8 +913,10 @@ impl Editor {
                 self.link_tap = Some((x, y));
             }
         }
-        // Finger swipe in the continuous view: fling.
-        if self.pan_from.is_some() && s.src == Source::Touch && self.scroll_mode() {
+        // Single page: a drag far enough past the end flips the page, and then nothing carries on.
+        let flipped = self.pan_from.is_some() && !self.scroll_mode() && self.finish_flip();
+        // Finger swipe: momentum in every view (on a single page only up to its edges, `coast_within_page`).
+        if self.pan_from.is_some() && s.src == Source::Touch && !flipped {
             self.fling = self
                 .fling_tracker
                 .release(super::scroll::sample_time_ms(ui, s));
@@ -925,9 +927,6 @@ impl Editor {
         self.fling_tracker.clear();
         self.erasing = false;
         self.erase_reach.clear();
-        if self.pan_from.is_some() && !self.scroll_mode() {
-            self.finish_flip();
-        }
         self.pan_from = None;
         self.laser_up(ui.input(|i| i.time));
         if let Some(poly) = self.lasso.take() {
