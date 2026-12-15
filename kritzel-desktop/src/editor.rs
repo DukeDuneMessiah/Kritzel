@@ -4531,10 +4531,25 @@ impl Editor {
                 // Double resolution so that thin strokes do not break into gaps and beads; the texture is
                 // averaged linearly down to half size when drawn.
                 let ppp = ui.ctx().pixels_per_point() * 2.0;
+                // Comment markers with the numbers shown through the notebook (`editor_comment_numbers`); they can
+                // change without this page changing (a comment added on an earlier page), so they key the preview.
+                let numbers = if self.show_comments {
+                    self.comment_numbers_of(i)
+                } else {
+                    Vec::new()
+                };
+                let drawn = |e: &Element| comment_numbers::with_number(e, &numbers);
                 if render::GPU.get().is_some() {
                     let size = [(tw * ppp).round() as u32, (th_h * ppp).round() as u32];
                     let mut key = DefaultHasher::new();
-                    (z.to_bits(), size, ppp.to_bits(), self.textures.len()).hash(&mut key);
+                    (
+                        z.to_bits(),
+                        size,
+                        ppp.to_bits(),
+                        self.textures.len(),
+                        &numbers,
+                    )
+                        .hash(&mut key);
                     let key = key.finish();
                     let preview = self.strip_cache.entry(pg.id.clone()).or_default();
                     let to_t = move |x: f32, yy: f32| pos2(x * z, yy * z);
@@ -4543,7 +4558,11 @@ impl Editor {
                         elements
                             .iter()
                             .filter(|e| self.show_comments || !matches!(e, Element::Comment(_)))
-                            .map(|e| render::element_thumb(e, z, &to_t, &clip, &self.textures))
+                            .map(|e| {
+                                let renumbered = drawn(e);
+                                let e = renumbered.as_ref().unwrap_or(e);
+                                render::element_thumb(e, z, &to_t, &clip, &self.textures)
+                            })
                             .collect()
                     };
                     // Floating bar: it is drawn after the canvas. A change from this frame only reaches the
@@ -4590,7 +4609,11 @@ impl Editor {
                         .elements
                         .iter()
                         .filter(|e| self.show_comments || !matches!(e, Element::Comment(_)))
-                        .map(|e| render::element_thumb(e, z, &to_s, &clip, &self.textures))
+                        .map(|e| {
+                            let renumbered = drawn(e);
+                            let e = renumbered.as_ref().unwrap_or(e);
+                            render::element_thumb(e, z, &to_s, &clip, &self.textures)
+                        })
                         .collect();
                     clip.extend(shapes);
                 }

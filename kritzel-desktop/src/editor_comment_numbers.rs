@@ -115,6 +115,20 @@ impl Editor {
         before + kritzel_core::comments::rank(order, &c.id, point) as u32 + 1
     }
 
+    /// Shown numbers of the comments of page `index` (empty without comments, then nothing is allocated). For the
+    /// page previews, which draw without borrowing the editor and are redrawn when these numbers change.
+    pub(super) fn comment_numbers_of(&self, index: usize) -> Vec<(String, u32)> {
+        let state = self.number_state();
+        let Some((order, before)) = state.get(index) else {
+            return Vec::new();
+        };
+        order
+            .iter()
+            .enumerate()
+            .map(|(k, (id, _))| (id.clone(), before + k as u32 + 1))
+            .collect()
+    }
+
     /// A free comment marker of page `index` as it is drawn: with its shown number in `n` (`None` when that is the
     /// stored one, or for anything else). Every path that draws page elements goes through this, also the one used
     /// while scrolling or zooming (user report 2026-12-15: the stored numbers showed while scrolling).
@@ -137,6 +151,19 @@ impl Editor {
     pub(super) fn page_index_of(&self, id: &str) -> Option<usize> {
         self.file.meta.pages.iter().position(|p| p.id == id)
     }
+}
+
+/// A free comment marker with its shown number from `numbers` (`Editor::comment_numbers_of`), `None` when nothing changes.
+pub(super) fn with_number(e: &Element, numbers: &[(String, u32)]) -> Option<Element> {
+    let Element::Comment(c) = e else {
+        return None;
+    };
+    let n = numbers.iter().find(|(id, _)| *id == c.id)?.1 as f64;
+    (n != c.n && kritzel_core::comments::anchor(c).is_none()).then(|| {
+        let mut c = c.clone();
+        c.n = n;
+        Element::Comment(c)
+    })
 }
 
 #[cfg(test)]
@@ -200,6 +227,13 @@ mod tests {
         assert!(
             matches!(ed.numbered(0, &low), Some(Element::Comment(c)) if c.id == "low" && c.n == 2.0)
         );
+        // The page previews get the same numbers (user report 2026-12-15: they still showed the stored ones).
+        let numbers = ed.comment_numbers_of(1);
+        assert_eq!(numbers, [("next".to_string(), 3)]);
+        assert!(matches!(
+            with_number(&ed.file.pages["p2"].elements[0], &numbers),
+            Some(Element::Comment(c)) if c.n == 3.0
+        ));
         // A new comment whose sheet is still open shows the number it will get.
         let Element::Comment(draft) = comment("new", 10.0, 400.0, 9.0) else {
             panic!()
