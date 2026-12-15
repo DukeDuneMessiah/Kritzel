@@ -1497,15 +1497,21 @@ fn no_view_repaints_by_itself() {
         // Opening, animations and background jobs (card layout, saving) may need some frames, and on a slow CI
         // runner some real time: wait until a frame asks for no early repaint (at most 3 s). A view that repaints
         // all the time never gets there and fails below all the same.
+        // Background jobs (card layout, saving) do not ask for frames while they run and ask for one or two when
+        // they finish, so a single quiet frame is not enough: wait for 30 quiet frames in a row (about 150 ms).
         let start = std::time::Instant::now();
+        let mut calm = 0;
         for i in 0.. {
             b.run(vec![]);
-            if (i >= 60 && b.next >= Duration::from_millis(100))
-                || start.elapsed() > Duration::from_secs(3)
-            {
+            calm = if b.next >= Duration::from_millis(100) {
+                calm + 1
+            } else {
+                0
+            };
+            if (i >= 60 && calm >= 30) || start.elapsed() > Duration::from_secs(3) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(5));
         }
         let mut delays = Vec::new();
         for _ in 0..10 {
