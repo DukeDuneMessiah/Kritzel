@@ -1693,3 +1693,48 @@ fn markdown_tool_snapshots() {
         b.picture(name, at);
     }
 }
+
+#[test]
+fn toolbar_formats_keep_the_selection_in_the_field() {
+    let text = "Hallo, dies ist ein testfeld. Hier will ich bold machen. hier kursiv. usw\n";
+    let mut b = writing("write-toolbar-format", text, 30);
+    // "Hier will ich bold machen." chosen in the field with Shift+arrows.
+    for _ in 0.."Hier will ich bold machen.".len() {
+        b.key(Key::ArrowRight, Modifiers::SHIFT);
+    }
+    let ctx = b.ctx.clone();
+    assert_eq!(b.note().selection(&ctx), 30..56);
+    // The button takes the focus from the field for a moment; the selection stays on the same text.
+    let press = |b: &mut Bench, button: &str, text: &str, selection: Range<usize>| {
+        b.click(button);
+        let note = b.note();
+        assert_eq!(note.text, format!("{text}\n"), "{button}");
+        assert_eq!(note.selection(&ctx), selection, "{button}: source");
+        assert_eq!(
+            note.writing.out.selection,
+            Some(selection),
+            "{button}: field"
+        );
+    };
+    let plain = "Hallo, dies ist ein testfeld. Hier will ich bold machen. hier kursiv. usw";
+    press(
+        &mut b,
+        "Fett (Strg+B)",
+        "Hallo, dies ist ein testfeld. **Hier will ich bold machen.** hier kursiv. usw",
+        32..58,
+    );
+    press(
+        &mut b,
+        "Kursiv (Strg+I)",
+        "Hallo, dies ist ein testfeld. ***Hier will ich bold machen.*** hier kursiv. usw",
+        33..59,
+    );
+    // Pressed again, each format comes off.
+    press(
+        &mut b,
+        "Fett (Strg+B)",
+        "Hallo, dies ist ein testfeld. *Hier will ich bold machen.* hier kursiv. usw",
+        31..57,
+    );
+    press(&mut b, "Kursiv (Strg+I)", plain, 30..56);
+}

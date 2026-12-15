@@ -184,11 +184,21 @@ impl Writing {
             )
             .layouter(&mut layouter);
         let edit = keep_escape(edit, self.escape);
+        // egui shrinks the selection of a field without focus to its cursor. A click on a format button takes the
+        // focus for a moment: the selection stays, so the button formats it and it is still selected afterwards.
+        let kept = TextEditState::load(&ctx, id).and_then(|s| s.cursor.char_range());
         let out = if look.code {
             code_frame(th, look.size).show(ui, |ui| edit.show(ui)).inner
         } else {
             edit.show(ui)
         };
+        if !ctx.memory(|m| m.has_focus(id))
+            && let Some(kept) = kept
+            && let Some(mut state) = TextEditState::load(&ctx, id)
+        {
+            state.cursor.set_char_range(Some(kept));
+            state.store(&ctx, id);
+        }
         if let Some(at) = self.click.take() {
             let cursor = out.galley.cursor_from_pos(at - out.galley_pos);
             let mut state = TextEditState::load(&ctx, id).unwrap_or_default();
@@ -230,7 +240,6 @@ pub(crate) fn code_frame(th: &Theme, size: f32) -> egui::Frame {
 
 /// The text of a field: formatted like the block, markers hidden unless the cursor (`at`, bytes) touches them.
 fn field_job(text: &str, th: &Theme, look: FieldLook, at: Option<usize>) -> LayoutJob {
-    use rules::Kind;
     let size = look.size;
     let base = egui::TextFormat {
         font_id: if look.code {
@@ -251,35 +260,38 @@ fn field_job(text: &str, th: &Theme, look: FieldLook, at: Option<usize>) -> Layo
         job.append(text, 0.0, base);
         return job;
     }
-    for (range, kind) in rules::inline_spans(text) {
+    // Formats nest (`~~**a *b***~~`): each piece gets all of the formats around it.
+    for (range, piece) in rules::inline_looks(text) {
         let mut format = base.clone();
-        match kind {
-            Kind::Strong => {
-                format.font_id = font(size, if look.bold { W::Bold } else { W::Semi });
-            }
-            Kind::Emphasis => format.italics = true,
-            Kind::Strike => format.strikethrough = Stroke::new(1.2, look.color),
-            Kind::Code => {
-                format.font_id = egui::FontId::monospace(size * 0.9);
-                format.background = th.hover();
-                format.line_height = None;
-                format.valign = egui::Align::Center;
-            }
-            Kind::Link => {
-                format.color = th.acc;
-                format.underline = Stroke::new(1.0, th.acc.gamma_multiply(0.6));
-            }
-            Kind::Mark if at.is_some_and(|at| range.start <= at && at <= range.end) => {
+        if piece.mark {
+            if at.is_some_and(|at| range.start <= at && at <= range.end) {
                 format.color = th.muted.gamma_multiply(0.8);
                 format.font_id = font(size * 0.85, W::Regular);
-            }
-            Kind::Mark => {
+            } else {
                 // Hidden: no width, no color. The cursor still steps over it, and then shows it.
                 format.font_id = font(0.5, W::Regular);
                 format.color = Color32::TRANSPARENT;
                 format.line_height = None;
             }
-            _ => {}
+            job.append(&text[range], 0.0, format);
+            continue;
+        }
+        if piece.bold {
+            format.font_id = font(size, if look.bold { W::Bold } else { W::Semi });
+        }
+        format.italics = piece.italic;
+        if piece.link {
+            format.color = th.acc;
+            format.underline = Stroke::new(1.0, th.acc.gamma_multiply(0.6));
+        }
+        if piece.strike {
+            format.strikethrough = Stroke::new(1.2, format.color);
+        }
+        if piece.code {
+            format.font_id = egui::FontId::monospace(size * 0.9);
+            format.background = th.hover();
+            format.line_height = None;
+            format.valign = egui::Align::Center;
         }
         job.append(&text[range], 0.0, format);
     }

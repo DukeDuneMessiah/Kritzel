@@ -6,7 +6,9 @@
 use std::ops::Range;
 
 mod emphasis;
+mod looks;
 use emphasis::Style;
+pub use looks::{inline_looks, Look};
 
 /// What a button or shortcut does with the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1669,17 +1671,6 @@ pub fn add_table_row(text: &str, row_end: usize, columns: usize) -> (String, usi
     (replaced(text, end..end, &row), end + 3)
 }
 
-/// Emphasis, code and links of a piece of text without line markers (the text of a block), as consecutive spans.
-pub fn inline_spans(text: &str) -> Vec<(Range<usize>, Kind)> {
-    let mut out = Vec::new();
-    for line in lines(text) {
-        spans(text, line.clone(), Kind::Text, &mut out);
-        let next = (line.end + 1).min(text.len());
-        push(&mut out, line.end..next, Kind::Text);
-    }
-    out
-}
-
 /// All places of `query` in character positions, without regard to case.
 pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -2005,28 +1996,6 @@ mod tests {
     }
 
     #[test]
-    fn inline_spans_of_a_block() {
-        let text = "a **b** [c](d)";
-        let kinds: Vec<_> = inline_spans(text)
-            .into_iter()
-            .map(|(r, k)| (&text[r], k))
-            .collect();
-        assert_eq!(
-            kinds,
-            [
-                ("a ", Kind::Text),
-                ("**", Kind::Mark),
-                ("b", Kind::Strong),
-                ("**", Kind::Mark),
-                (" ", Kind::Text),
-                ("[", Kind::Mark),
-                ("c", Kind::Link),
-                ("](d)", Kind::Mark),
-            ]
-        );
-    }
-
-    #[test]
     fn inline_formats_switch_on_and_off() {
         check("ein ⟨großes⟩ Wort", Format::Bold, "ein **⟨großes⟩** Wort");
         check("ein **⟨großes⟩** Wort", Format::Bold, "ein ⟨großes⟩ Wort");
@@ -2071,6 +2040,23 @@ mod tests {
         // The word at the cursor.
         check("**eins zw|ei**", Format::Bold, "**eins** zw|ei");
         check("**eins** zw|ei", Format::Bold, "**eins zw|ei**");
+    }
+
+    #[test]
+    fn formats_markdown_cannot_hold_take_the_whole_words() {
+        // Markers between a letter and a punctuation mark, or stacked within a word, would not be read as formats.
+        check("Hallo⟨,⟩ dies", Format::Bold, "**⟨Hallo,⟩** dies");
+        check(
+            "***Hi⟨er will ich b***⟩old",
+            Format::Strike,
+            "~~⟨***Hier will ich b***old⟩~~",
+        );
+        check("bold ~~⟨mac~~⟩hen", Format::Italic, "bold *⟨~~mac~~hen⟩*");
+        // Nested formats switch on and off one after another.
+        check("⟨eins zwei⟩", Format::Bold, "**⟨eins zwei⟩**");
+        check("**⟨eins zwei⟩**", Format::Italic, "***⟨eins zwei⟩***");
+        check("***⟨eins zwei⟩***", Format::Strike, "***~~⟨eins zwei⟩~~***");
+        check("***~~⟨eins zwei⟩~~***", Format::Bold, "*~~⟨eins zwei⟩~~*");
     }
 
     #[test]

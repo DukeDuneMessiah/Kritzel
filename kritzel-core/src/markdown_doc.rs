@@ -151,44 +151,52 @@ fn strip_tags(html: &str) -> String {
     out.trim().to_owned()
 }
 
-/// Plain web addresses become links, as on GitHub.
-fn push_linked(out: &mut Vec<Span>, span: Span) {
-    let mut rest = span.text.as_str();
+/// Plain web addresses in `text` (bytes), which become links as on GitHub.
+pub(crate) fn web_addresses(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
     let mut done = 0;
     while let Some(found) = ["https://", "http://"]
         .iter()
-        .filter_map(|scheme| rest[done..].find(scheme).map(|i| i + done))
+        .filter_map(|scheme| text[done..].find(scheme).map(|i| i + done))
         .min()
     {
-        let starts_word = rest[..found]
+        let starts_word = text[..found]
             .chars()
             .next_back()
             .is_none_or(|c| !c.is_alphanumeric());
-        let len = rest[found..]
+        let len = text[found..]
             .find(|c: char| c.is_whitespace() || "<>\"".contains(c))
-            .unwrap_or(rest.len() - found);
-        let url = rest[found..found + len].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-        if !starts_word || url.ends_with("//") {
-            done = found + len;
-            continue;
+            .unwrap_or(text.len() - found);
+        let url = text[found..found + len].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        done = found + len;
+        if starts_word && !url.ends_with("//") {
+            out.push(found..found + url.len());
         }
-        if found > 0 {
+    }
+    out
+}
+
+/// Plain web addresses become links, as on GitHub.
+fn push_linked(out: &mut Vec<Span>, span: Span) {
+    let text = span.text.as_str();
+    let mut at = 0;
+    for url in web_addresses(text) {
+        if url.start > at {
             out.push(Span {
-                text: rest[..found].into(),
+                text: text[at..url.start].into(),
                 ..span.clone()
             });
         }
         out.push(Span {
-            text: url.into(),
-            link: Some(url.into()),
+            text: text[url.clone()].into(),
+            link: Some(text[url.clone()].into()),
             ..span.clone()
         });
-        rest = &rest[found + url.len()..];
-        done = 0;
+        at = url.end;
     }
-    if !rest.is_empty() {
+    if at < text.len() {
         out.push(Span {
-            text: rest.into(),
+            text: text[at..].into(),
             ..span.clone()
         });
     }
