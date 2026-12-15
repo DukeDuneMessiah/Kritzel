@@ -590,6 +590,8 @@ impl Editor {
                 self.pan_view(touch.translation_delta);
             }
         } else if scroll != Vec2::ZERO || notches != Vec2::ZERO {
+            self.scroll_probe.direct += scroll;
+            self.scroll_probe.notches += notches;
             if scroll != Vec2::ZERO {
                 self.pan_view(scroll);
                 // Touchpad steps (only these move at once in the continuous view): momentum after the lift.
@@ -658,6 +660,41 @@ impl Editor {
         self.wheel_glide = glide.moving().then_some(glide);
         if self.wheel_glide.is_some() {
             ctx.request_repaint();
+        }
+    }
+
+    /// The view's scroll state for this frame's trace row (`KRITZEL_TRACE`), and resets the frame's wheel movement.
+    /// Only called while tracing; the notebook origin is recomputed only when the current page changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_scroll_trace(&mut self) -> crate::trace::Scroll {
+        let probe = std::mem::take(&mut self.scroll_probe);
+        let page_y = if self.scroll_mode() {
+            let y = match probe.page_origin {
+                Some((page, y)) if page == self.page => y,
+                _ => self.doc_layout().origin(self.page).1 as f32,
+            };
+            self.scroll_probe.page_origin = Some((self.page, y));
+            Some(y)
+        } else {
+            None
+        };
+        let fling = self.fling.map_or([0.0; 2], |f| [f.vx as f32, f.vy as f32]);
+        let motion = match (self.fling.is_some(), self.wheel_glide.is_some()) {
+            (true, true) => "fling+glide",
+            (true, false) => "fling",
+            (false, true) => "glide",
+            (false, false) if self.touchpad.running() => "touchpad",
+            (false, false) => "idle",
+        };
+        crate::trace::Scroll {
+            offset: [self.offset.x, self.offset.y],
+            doc_y: page_y.map_or(f32::NAN, |y| self.offset.y - y * self.zoom),
+            zoom: self.zoom,
+            direct: [probe.direct.x, probe.direct.y],
+            notches: [probe.notches.x, probe.notches.y],
+            motion,
+            fling_v: fling,
+            ..Default::default()
         }
     }
 
@@ -744,6 +781,15 @@ fn is_wheel_notch(unit: egui::MouseWheelUnit, delta: Vec2, source: egui::MouseWh
             delta.length() >= 8.0 && (source == Source::Wheel || cfg!(target_arch = "wasm32"))
         }
     }
+}
+
+/// Wheel movement applied this frame, for the scroll trace. Constant work: two additions per frame with wheel input.
+#[derive(Default)]
+pub(super) struct ScrollProbe {
+    direct: Vec2,
+    notches: Vec2,
+    /// Current page and its top in the notebook (page points), kept until the page changes.
+    page_origin: Option<(usize, f32)>,
 }
 
 /// View in which the finished shapes were last laid out: origin and zoom.

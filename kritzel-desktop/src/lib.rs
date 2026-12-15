@@ -525,6 +525,9 @@ struct App {
     /// Trace log for the latency hunt (`KRITZEL_TRACE=datei.csv`): one line per frame.
     #[cfg(not(target_arch = "wasm32"))]
     trace: Option<trace::Trace>,
+    /// Reused buffer for the wheel messages drained into the trace each frame.
+    #[cfg(windows)]
+    trace_wheels: Vec<winit::platform::windows::WheelMessage>,
     /// Open folder dialog. It runs in its own thread: if it blocks the UI,
     /// the window stops responding and the compositor treats it as hung.
     root_dialog: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
@@ -819,7 +822,14 @@ impl App {
             frame_ms: 0.0,
             #[cfg(not(target_arch = "wasm32"))]
             trace: trace::Trace::from_env(),
+            #[cfg(windows)]
+            trace_wheels: Vec::new(),
         };
+        // The scroll trace also logs each wheel message from Windows (only while tracing).
+        #[cfg(windows)]
+        if app.trace.is_some() {
+            winit::platform::windows::enable_wheel_log();
+        }
         app.refresh_library_location();
         app.prune_classic_tabs();
         if let Some(f) = open_file {
@@ -3420,6 +3430,29 @@ impl eframe::App for App {
                 .map_or([f64::NAN; 3], |p| p.trace());
             #[cfg(not(windows))]
             let native_pen = [f64::NAN; 3];
+            // Scroll trace: the wheel messages Windows delivered since the last frame (own file), and the view state.
+            #[cfg(windows)]
+            {
+                let mut wheels = std::mem::take(&mut self.trace_wheels);
+                winit::platform::windows::drain_wheel_log(&mut wheels);
+                for w in wheels.drain(..) {
+                    trace.record_wheel(w.arrived, w.queued_ms, w.delta, w.horizontal);
+                }
+                self.trace_wheels = wheels;
+            }
+            let mut scroll = self
+                .editor
+                .as_mut()
+                .map(Editor::take_scroll_trace)
+                .unwrap_or_default();
+            ctx.input(|i| {
+                scroll.wheel_events = i
+                    .events
+                    .iter()
+                    .filter(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                    .count() as u32;
+                scroll.step_dt_ms = i.stable_dt * 1000.;
+            });
             trace.record(trace::Record {
                 frame_ms: self.frame_ms,
                 samples: pen.samples.len(),
@@ -3459,6 +3492,7 @@ impl eframe::App for App {
                 late_points: native_wet::count(),
                 #[cfg(any(windows, target_os = "linux"))]
                 ink_replays: native_wet::replay_count(),
+                scroll,
                 ..Default::default()
             });
         }

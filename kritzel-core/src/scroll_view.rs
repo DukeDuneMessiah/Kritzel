@@ -237,6 +237,11 @@ impl TouchpadScroll {
         fling
     }
 
+    /// Whether steps are running (fingers on the touchpad, lift not yet seen).
+    pub fn running(&self) -> bool {
+        self.last_ms.is_some()
+    }
+
     /// Something else took over the view: no momentum from these steps.
     pub fn cancel(&mut self) {
         *self = Self::default();
