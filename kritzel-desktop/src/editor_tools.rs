@@ -942,6 +942,23 @@ mod tests {
         Editor::new(KritzelFile::new(meta), None)
     }
 
+    /// GitHub #2: the shapes menu showed "Doppel", "Summe", "Wichtig" … in the English interface. The names reach
+    /// `tx` through variables, which the source scan of the i18n test cannot see, so every one is checked here.
+    #[test]
+    fn every_shape_name_and_tile_name_has_an_english_entry() {
+        let names = ShapeChoice::ALL
+            .iter()
+            .map(|(_, label)| ShapeChoice::name(label))
+            .chain(ShapeChoice::math().map(|(_, name)| name))
+            .chain(ShapeChoice::symbols().map(|(_, name)| name));
+        let mut missing: Vec<&str> = names
+            .flat_map(|name| [name, ShapeChoice::tile_name(name)])
+            .filter(|text| !crate::i18n::has(text))
+            .collect();
+        missing.dedup();
+        assert!(missing.is_empty(), "missing in en.tsv: {missing:?}");
+    }
+
     /// Example `claude/beispiele/pfeile/`: `cargo test -p kritzel-desktop --lib example_notebook_arrows -- --ignored`.
     #[test]
     #[ignore]

@@ -2768,6 +2768,18 @@ Doppelringintegral	Double contour integral
 Doppel-∫	Double ∫
 Dreifach-∫	Triple ∫
 Doppelring	Double ring
+# Short names under the tiles of the shapes menu (ShapeChoice::tile_name, GitHub #2)
+Doppel	Double
+Freihand	Freehand
+Summe	Sum
+Produkt	Product
+Integral	Integral
+Runde	Round
+Eckige	Square
+Geschweift	Curly
+Betrag	Absolute
+Wichtig	Important
+Frage	Question
 Kategorie für den nächsten gespeicherten Baustein	Category for the next saved snippet
 Kategorie	Category
 Name der Kategorie	Category name
