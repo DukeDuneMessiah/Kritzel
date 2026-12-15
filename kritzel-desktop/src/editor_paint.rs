@@ -489,7 +489,29 @@ impl Editor {
                         ink_suffix &= matches!(e, Element::Stroke(_));
                     }
                 }
-                if !self.cache.get(id).is_some_and(|c| c.view == cache_view) {
+                // A free comment marker shows its number through the notebook (`editor_comment_numbers`); it is
+                // drawn again when that number changes. Anchored comments draw their badge elsewhere.
+                let renumbered = match e {
+                    Element::Comment(c) if kritzel_core::comments::anchor(c).is_none() => {
+                        let n = self.comment_number(j, c) as f64;
+                        (n != c.n).then(|| {
+                            let mut c = c.clone();
+                            c.n = n;
+                            Element::Comment(c)
+                        })
+                    }
+                    _ => None,
+                };
+                let e = renumbered.as_ref().unwrap_or(e);
+                let number = match e {
+                    Element::Comment(c) => c.n.to_bits(),
+                    _ => 0,
+                };
+                if !self
+                    .cache
+                    .get(id)
+                    .is_some_and(|c| c.view == cache_view && c.number == number)
+                {
                     let shape = render::element(e, zoom, &to_screen, painter, &self.textures);
                     self.page_layer_gen += 1;
                     self.cache.insert(
@@ -498,6 +520,7 @@ impl Editor {
                             view: cache_view,
                             shape,
                             revision: self.page_layer_gen,
+                            number,
                         },
                     );
                 } else if render::has_galleys(e) {
@@ -711,6 +734,7 @@ impl Editor {
                     view: (view.origin.x, view.origin.y, view.zoom),
                     shape: shape.clone(),
                     revision: self.page_layer_gen,
+                    number: 0,
                 },
             );
             shapes.push(shape);

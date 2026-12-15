@@ -1731,8 +1731,10 @@ fn element_base(
         // An anchored comment has no free marker: the editor draws its number at the end of the highlight
         // (`Editor::paint_comment_anchors`), because only it knows where the highlighted content is.
         Element::Comment(c) if kritzel_core::comments::anchor(c).is_some() => Shape::Noop,
+        // The stored number; the editor passes the one it shows (`Editor::comment_number`) through `n`.
         Element::Comment(c) => comment_marker(
             c,
+            c.n.max(0.0) as u32,
             to_screen(c.x as f32, c.y as f32),
             kritzel_core::comments::MARKER_RADIUS as f32,
             zoom,
@@ -1799,6 +1801,7 @@ fn element_base(
 /// too much).
 pub fn comment_marker(
     c: &kritzel_core::model::Comment,
+    number: u32,
     ctr: egui::Pos2,
     radius: f32,
     zoom: f32,
@@ -1813,7 +1816,7 @@ pub fn comment_marker(
     } else {
         Color32::WHITE
     };
-    let n = format!("{}", c.n as i64);
+    let n = format!("{number}");
     let size = 15.0 * scale * radius / kritzel_core::comments::MARKER_RADIUS as f32;
     let g = painter.layout_no_wrap(n, FontId::proportional(size), ink);
     Shape::Vec(vec![

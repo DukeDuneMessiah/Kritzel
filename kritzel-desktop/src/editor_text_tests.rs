@@ -569,6 +569,72 @@ fn mouse_drag(ed: &mut Editor, ctx: &egui::Context, from: egui::Pos2, to: egui::
     frame(ed, ctx, vec![]);
 }
 
+/// User report 2026-12-15: a text box could be dragged off the page, out of the canvas and over the app's bars.
+/// Dragging, the side handles and the arrow keys stop at the page edge.
+#[test]
+fn a_text_box_stays_on_its_page() {
+    let mut ed = editor_with(json!([{
+        "t": "x", "id": "t1", "text": "Hallo", "x": 20, "y": 30, "size": 20, "c": -16777216
+    }]));
+    let ctx = egui::Context::default();
+    ed.open_text(25.0, 35.0);
+    frame(&mut ed, &ctx, vec![]);
+    frame(&mut ed, &ctx, vec![]);
+    let field = ed.text_edit.as_ref().unwrap().screen_rect.unwrap();
+    // Up and to the left, far beyond the page: it stops at the top left corner.
+    mouse_drag(
+        &mut ed,
+        &ctx,
+        field.center(),
+        field.center() - vec2(400.0, 400.0),
+    );
+    let draft = ed.text_edit.as_ref().unwrap();
+    assert_eq!((draft.value.x, draft.value.y), (0.0, 0.0));
+    // The arrow keys do not push it out either.
+    frame(
+        &mut ed,
+        &ctx,
+        vec![key(egui::Key::ArrowLeft, egui::Modifiers::SHIFT)],
+    );
+    frame(
+        &mut ed,
+        &ctx,
+        vec![key(egui::Key::ArrowUp, egui::Modifiers::NONE)],
+    );
+    let draft = ed.text_edit.as_ref().unwrap();
+    assert_eq!((draft.value.x, draft.value.y), (0.0, 0.0));
+    // To the right: its right edge stops at the page edge (600).
+    let field = draft.screen_rect.unwrap();
+    mouse_drag(
+        &mut ed,
+        &ctx,
+        field.center(),
+        field.center() + vec2(2000.0, 0.0),
+    );
+    let draft = ed.text_edit.as_ref().unwrap();
+    let zoom = ed.zoom as f64;
+    let w = draft.screen_rect.unwrap().width() as f64 / zoom;
+    assert!(
+        (draft.value.x + w - 600.0).abs() < 1.0,
+        "right edge at the page edge: {} + {w}",
+        draft.value.x
+    );
+    // The left handle cannot widen it past the left page edge.
+    let field = draft.screen_rect.unwrap();
+    let left = field.left_center() - vec2(5.0, 0.0);
+    mouse_drag(&mut ed, &ctx, left, left - vec2(3000.0, 0.0));
+    let draft = ed.text_edit.as_ref().unwrap();
+    assert!(draft.value.x >= 0.0, "{}", draft.value.x);
+    let width = draft.format.width.expect("fixed width");
+    assert!(
+        draft.value.x + width <= 600.5,
+        "{} + {width}",
+        draft.value.x
+    );
+    let t = close(&mut ed, &ctx);
+    assert!(t.x >= 0.0 && t.y >= 0.0);
+}
+
 /// User request, 2026-11-09: enlarge the whole box at the corner, only make room at the sides.
 #[test]
 fn corner_scales_the_whole_text_box_sides_only_make_room() {

@@ -7,6 +7,9 @@
 //! - Eraser swept from empty paper: while it has erased nothing yet, it moves to the page whose ink it reaches.
 //! - Lasso that encloses nothing of its page: it selects the enclosed ink of another drawn page.
 //! - A selection is dragged from wherever it lies, also over another page.
+//! - A text box works the same (user report 2026-12-15): a tap that opens or selects (text tool, mouse, hand, finger)
+//!   on a box running over from another page goes to that page, and a selection rectangle reaches it like the lasso.
+//!   The open box and its bar belong to their page wherever they lie.
 //!
 //! Speed: nothing in the pen path (the pen writes on the page under it as before). Only eraser and lasso presses in a
 //! view with several pages look at the other drawn pages, and only at their elements that leave their page. Those are
@@ -95,6 +98,7 @@ impl Editor {
     }
 
     /// Page whose overflowing ink lies at the point (current page's points) within `reach`, other than `except`.
+    /// With `text_only` only a text box counts.
     fn overflow_owner_at(
         &mut self,
         rect: Rect,
@@ -102,6 +106,7 @@ impl Editor {
         (x, y): (f64, f64),
         reach: f64,
         except: usize,
+        text_only: bool,
     ) -> Option<usize> {
         let options = SelectionOptions {
             comments_visible: self.show_comments,
@@ -117,31 +122,58 @@ impl Editor {
             let Some(overflow) = self.overflow_of(j) else {
                 continue;
             };
-            if overflow
+            if !overflow
                 .area
                 .is_some_and(|area| area.expanded(reach).contains(px, py))
-                && overflow
-                    .scene
-                    .as_ref()
-                    .is_some_and(|scene| scene.tap(px, py, options).is_some())
             {
+                continue;
+            }
+            let Some(id) = overflow
+                .scene
+                .as_ref()
+                .and_then(|scene| scene.tap(px, py, options).map(str::to_owned))
+            else {
+                continue;
+            };
+            let text = || {
+                self.file
+                    .pages
+                    .get(&self.file.meta.pages[j].id)
+                    .is_some_and(|page| {
+                        page.elements
+                            .iter()
+                            .any(|e| matches!(e, Element::Text(t) if t.id == id))
+                    })
+            };
+            if !text_only || text() {
                 return Some(j);
             }
         }
         None
     }
 
-    /// Page a press acts on in a view with several pages: the page under it, unless the current page's selection
-    /// lies there (it is dragged from anywhere) or, for the eraser and the lasso, ink of another page lies right there.
+    /// Page a press acts on in a view with several pages: the page under it, unless the current page's open text box
+    /// or selection lies there (they are used from anywhere) or, for the eraser and the lasso, ink of another page
+    /// lies right there; a press that opens or selects a text box (text tool, selecting mouse) goes to the page of a
+    /// box running over to it.
     pub(super) fn page_for_press(
         &mut self,
         rect: Rect,
         view: View,
         pos: Pos2,
         eraser: bool,
+        src: crate::pen::Source,
     ) -> usize {
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|draft| draft.covers(pos))
+        {
+            return self.page;
+        }
         let under = self.page_at_screen(rect, pos);
-        if under == self.page && !(eraser || self.tool == Tool::Lasso) {
+        let picks_text = !eraser && (self.tool == Tool::Text || self.mouse_selects(src));
+        if under == self.page && !(eraser || self.tool == Tool::Lasso || picks_text) {
             return under;
         }
         let (x, y) = view.to_page(pos);
@@ -154,6 +186,11 @@ impl Editor {
         {
             return self.page;
         }
+        if picks_text {
+            return self
+                .overflow_owner_at(rect, view, (x, y), 6.0 / zoom, under, true)
+                .unwrap_or(under);
+        }
         if !(eraser || self.tool == Tool::Lasso) {
             return under;
         }
@@ -162,8 +199,22 @@ impl Editor {
         } else {
             6.0 / zoom
         };
-        self.overflow_owner_at(rect, view, (x, y), reach, under)
+        self.overflow_owner_at(rect, view, (x, y), reach, under, false)
             .unwrap_or(under)
+    }
+
+    /// Page of a text box running over from another page under a press of the hand or a finger (they select a box
+    /// with a tap), if it is not the page under the press.
+    pub(super) fn text_owner_for_tap(
+        &mut self,
+        rect: Rect,
+        view: View,
+        pos: Pos2,
+    ) -> Option<usize> {
+        let under = self.page_at_screen(rect, pos);
+        let (x, y) = view.to_page(pos);
+        let zoom = view.zoom.max(0.01) as f64;
+        self.overflow_owner_at(rect, view, (x as f64, y as f64), 6.0 / zoom, under, true)
     }
 
     /// Eraser pressed: the other drawn pages with ink beyond their edge, which the sweep may still move to.
@@ -289,10 +340,74 @@ impl Editor {
         hits
     }
 
+    /// What a selection rectangle (`area`, current page's points) touches of the ink and boxes other drawn pages run
+    /// over their edge, like [`Self::overflow_lasso_hits`].
+    fn overflow_rect_hits(&mut self, area: Bounds) -> Vec<(usize, (f64, f64), Vec<String>)> {
+        let Some(rect) = self.canvas_rect else {
+            return Vec::new();
+        };
+        let view = self.view(rect);
+        let comments_visible = self.show_comments;
+        let mut hits = Vec::new();
+        for (j, (dx, dy)) in self.overflow_pages(rect, view, self.page).into_iter().rev() {
+            let Some(overflow) = self.overflow_of(j) else {
+                continue;
+            };
+            let moved = Bounds {
+                l: area.l - dx,
+                t: area.t - dy,
+                r: area.r - dx,
+                b: area.b - dy,
+            };
+            if !overflow.area.is_some_and(|a| a.intersects(&moved)) {
+                continue;
+            }
+            let page_id = &self.file.meta.pages[j].id;
+            let Some(page) = self.file.pages.get(page_id) else {
+                continue;
+            };
+            let (w, h) = (self.file.meta.pages[j].w, self.file.meta.pages[j].h);
+            // Only what leaves its page and lies in the rectangle where it is over the other page.
+            let ids: Vec<String> = page
+                .elements
+                .iter()
+                .filter(|e| kritzel_core::selection::kind_selectable(e, comments_visible))
+                .filter_map(|e| Some((e.id()?, kritzel_core::selection::bounds(e)?)))
+                .filter(|(_, b)| b.l < -1.0 || b.t < -1.0 || b.r > w + 1.0 || b.b > h + 1.0)
+                .filter(|(_, b)| b.intersects(&moved))
+                .map(|(id, _)| id.to_owned())
+                .collect();
+            if !ids.is_empty() {
+                hits.push((j, (dx, dy), ids));
+            }
+        }
+        hits
+    }
+
+    /// Selection rectangle that selected nothing on its page: what it touches of another drawn page that runs over to
+    /// it (a text box, ink), selected on that page. `true` if it did.
+    pub(super) fn rect_overflow(&mut self, area: Bounds) -> bool {
+        let hits = self.overflow_rect_hits(area);
+        self.select_overflow(hits)
+    }
+
+    /// Selection rectangle that selected something of its page and also touches what runs over from other pages:
+    /// that joins the page and the selection, as with the lasso.
+    pub(super) fn rect_take_over(&mut self, area: Bounds) -> Vec<String> {
+        let hits = self.overflow_rect_hits(area);
+        self.take_over(hits)
+    }
+
     /// Lasso that selected nothing on its page: the enclosed (or tapped) ink of another drawn page, which then becomes
     /// the current page with that selection (the ink stays on its page). `true` if it did.
     pub(super) fn lasso_overflow(&mut self, poly: &[f64], tap: Option<SelectionOptions>) -> bool {
-        let Some((j, _, ids)) = self.overflow_lasso_hits(poly, tap).into_iter().next() else {
+        let hits = self.overflow_lasso_hits(poly, tap);
+        self.select_overflow(hits)
+    }
+
+    /// The first page of `hits` becomes current with its ids selected.
+    fn select_overflow(&mut self, hits: Vec<(usize, (f64, f64), Vec<String>)>) -> bool {
+        let Some((j, _, ids)) = hits.into_iter().next() else {
             return false;
         };
         self.go_aligned(j, super::scroll::Align::Keep);
@@ -308,6 +423,12 @@ impl Editor {
     /// the ids taken over, to add to the selection.
     pub(super) fn lasso_take_over(&mut self, poly: &[f64]) -> Vec<String> {
         let hits = self.overflow_lasso_hits(poly, None);
+        self.take_over(hits)
+    }
+
+    /// Moves the `hits` of other pages onto the current page at the same place on screen, one undo step; returns
+    /// their ids.
+    fn take_over(&mut self, hits: Vec<(usize, (f64, f64), Vec<String>)>) -> Vec<String> {
         if hits.is_empty() {
             return Vec::new();
         }
@@ -358,7 +479,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{editor_pages, frame_with, pen};
+    use super::super::test_util::{editor_pages, frame_with, pen, touch};
     use super::*;
     use crate::pen::Phase;
 
@@ -572,5 +693,109 @@ mod tests {
         assert_eq!(ed.page, 0);
         assert_eq!(ed.file.pages["p1"].elements.len(), 1, "written on page 1");
         assert!(stroke_left(&ed));
+    }
+
+    /// Continuous view as in [`overflowing_stroke`], with a text box of page 2 whose upper lines lie over page 1
+    /// (user report 2026-12-15).
+    fn overflowing_text(tool: Tool) -> (Editor, egui::Context) {
+        let (mut ed, ctx) = overflowing_stroke(tool);
+        let text = serde_json::json!({
+            "t": "x", "id": "tb", "text": "Eins Zwei\nDrei Vier\nFuenf\nSechs", "x": 100.0, "y": -90.0,
+            "size": 20.0, "c": -16777216
+        });
+        ed.file.pages.get_mut("p2").unwrap().elements = vec![serde_json::from_value(text).unwrap()];
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 0, "page 1 is current");
+        (ed, ctx)
+    }
+
+    fn mouse(phase: Phase, pos: egui::Pos2) -> crate::pen::Sample {
+        crate::pen::Sample {
+            src: crate::pen::Source::Maus,
+            ..pen(phase, pos)
+        }
+    }
+
+    #[test]
+    fn the_text_tool_opens_a_box_where_it_runs_over_onto_another_page() {
+        let (mut ed, ctx) = overflowing_text(Tool::Text);
+        let rect = ed.canvas_rect.unwrap();
+        let at = screen(&ed, 1, 130.0, -70.0);
+        assert_eq!(ed.page_at_screen(rect, at), 0, "the tap lies on page 1");
+        frame(&mut ed, &ctx, vec![pen(Phase::Down, at)]);
+        frame(&mut ed, &ctx, vec![pen(Phase::Up, at)]);
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 1, "the box's page became current");
+        let draft = ed.text_edit.as_ref().expect("the box is open");
+        assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
+        // Its bar lies over page 1: pressing it keeps the box and its page (the bar's buttons work).
+        let bar = draft.toolbar_rect.expect("bar shown");
+        assert_eq!(
+            ed.page_at_screen(rect, bar.center()),
+            0,
+            "the bar lies over page 1"
+        );
+        frame(&mut ed, &ctx, vec![pen(Phase::Down, bar.center())]);
+        frame(&mut ed, &ctx, vec![pen(Phase::Up, bar.center())]);
+        assert_eq!(ed.page, 1);
+        assert!(ed.text_edit.is_some(), "the box stays open");
+        // So does a press on its upper part with the mouse.
+        frame(&mut ed, &ctx, vec![mouse(Phase::Down, at)]);
+        frame(&mut ed, &ctx, vec![mouse(Phase::Up, at)]);
+        assert_eq!(ed.page, 1);
+        assert!(ed.text_edit.is_some(), "the box stays open");
+    }
+
+    #[test]
+    fn a_mouse_click_selects_a_box_where_it_runs_over_onto_another_page() {
+        let (mut ed, ctx) = overflowing_text(Tool::Pen("BALLPOINT"));
+        let at = screen(&ed, 1, 130.0, -70.0);
+        frame(&mut ed, &ctx, vec![mouse(Phase::Down, at)]);
+        frame(&mut ed, &ctx, vec![mouse(Phase::Up, at)]);
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 1);
+        let draft = ed.text_edit.as_ref().expect("the box is selected");
+        assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
+    }
+
+    #[test]
+    fn a_finger_tap_selects_a_box_where_it_runs_over_onto_another_page() {
+        let (mut ed, ctx) = overflowing_text(Tool::Hand);
+        let at = screen(&ed, 1, 130.0, -70.0);
+        frame(&mut ed, &ctx, vec![touch(Phase::Down, at, 0.0)]);
+        frame(&mut ed, &ctx, vec![touch(Phase::Up, at, 60.0)]);
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 1);
+        let draft = ed.text_edit.as_ref().expect("the box is selected");
+        assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
+    }
+
+    #[test]
+    fn a_selection_rectangle_selects_a_box_where_it_runs_over_onto_another_page() {
+        let (mut ed, ctx) = overflowing_text(Tool::Pen("BALLPOINT"));
+        let from = screen(&ed, 1, 60.0, -120.0);
+        let to = screen(&ed, 1, 300.0, -40.0);
+        frame(&mut ed, &ctx, vec![mouse(Phase::Down, from)]);
+        for k in 1..=4 {
+            let p = from + (to - from) * (k as f32 / 4.0);
+            frame(&mut ed, &ctx, vec![mouse(Phase::Move, p)]);
+        }
+        frame(&mut ed, &ctx, vec![mouse(Phase::Up, to)]);
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 1, "the box's page became current");
+        let draft = ed.text_edit.as_ref().expect("the box is selected");
+        assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
+    }
+
+    #[test]
+    fn the_lasso_selects_a_box_where_it_runs_over_onto_another_page() {
+        let (mut ed, ctx) = overflowing_text(Tool::Lasso);
+        let at = screen(&ed, 1, 130.0, -70.0);
+        frame(&mut ed, &ctx, vec![pen(Phase::Down, at)]);
+        frame(&mut ed, &ctx, vec![pen(Phase::Up, at)]);
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 1);
+        let draft = ed.text_edit.as_ref().expect("the box is selected");
+        assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
     }
 }

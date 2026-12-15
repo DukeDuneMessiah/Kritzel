@@ -108,7 +108,27 @@ impl Editor {
                 && self.may_start_at(s.pos, &cx)
             {
                 let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
-                let i = self.page_for_press(cx.rect, cx.view, s.pos, eraser);
+                let i = self.page_for_press(cx.rect, cx.view, s.pos, eraser, s.src);
+                self.press_page = Some(i);
+                if i != self.page {
+                    self.go_aligned(i, super::scroll::Align::Keep);
+                    cx.view = self.view(cx.rect);
+                    let page = self.page_ref();
+                    (cx.page_w, cx.page_h) = (page.w as f32, page.h as f32);
+                }
+            } else if s.phase == Phase::Down
+                && self.multi_view()
+                && (self.tool == Tool::Hand || s.src == Source::Touch)
+                && self.comment.is_none()
+                && self.may_start_at(s.pos, &cx)
+                && !self
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|draft| draft.covers(s.pos))
+                && let Some(i) = self.text_owner_for_tap(cx.rect, cx.view, s.pos)
+            {
+                // The hand and a finger only pan on another page, but a tap on a text box running over from another
+                // page selects it there (user report 2026-12-15).
                 self.press_page = Some(i);
                 if i != self.page {
                     self.go_aligned(i, super::scroll::Align::Keep);
@@ -505,7 +525,9 @@ impl Editor {
                 s.time_ms.unwrap_or_else(|| ui.input(|i| i.time) * 1000.),
             );
         } else if self.tool == Tool::Text || self.tool == Tool::Shape {
-            if cx.on_page(x, y) {
+            // A text box that runs over the page edge is opened there too.
+            if cx.on_page(x, y) || (self.tool == Tool::Text && self.text_box_at(x as f64, y as f64))
+            {
                 if self.tool == Tool::Text {
                     self.text_tap = Some(TextTap::new(s.pos));
                 } else {
@@ -876,7 +898,10 @@ impl Editor {
         self.ruler_drag = None;
         self.ruler_edge = None;
         if let Some(tap) = self.text_tap.take() {
-            if tap.released(s.pos) && cx.rect.contains(s.pos) && cx.on_page(x, y) {
+            if tap.released(s.pos)
+                && cx.rect.contains(s.pos)
+                && (cx.on_page(x, y) || self.text_box_at(x as f64, y as f64))
+            {
                 match tip_result {
                     // A double tap switches the text tool off again: open the box only after the waiting time,
                     // otherwise it catches the second tap.

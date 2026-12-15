@@ -128,6 +128,8 @@ mod clipboard;
 mod comment_list;
 #[path = "editor_comment_margin.rs"]
 mod comment_margin;
+#[path = "editor_comment_numbers.rs"]
+mod comment_numbers;
 #[path = "editor_comment_page.rs"]
 mod comment_page;
 #[path = "editor_comment_tool.rs"]
@@ -236,7 +238,8 @@ use view::{CanvasFrame, View};
 const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
-type CommentMark = (geom::Bounds, Color32, Option<String>);
+/// Highlight of a comment: area, color, the text box it follows and the comment's id.
+type CommentMark = (geom::Bounds, Color32, Option<String>, String);
 
 /// Key of a header bar tool in the settings (`toolbarMore`).
 fn rail_key(id: u8) -> &'static str {
@@ -321,6 +324,8 @@ struct Cached {
     view: (f32, f32, f32),
     shape: Shape,
     revision: u64,
+    /// Number a comment marker was drawn with (bits of the `f64`), 0 for everything else.
+    number: u64,
 }
 
 enum PageEdit {
@@ -784,6 +789,8 @@ pub struct Editor {
     erase_session: Option<kritzel_core::eraser::EraserSession>,
     /// Ink of other pages that leaves its page, per page id (`editor_overflow`): reached by eraser and lasso.
     overflow_cache: HashMap<String, overflow::PageOverflow>,
+    /// Numbers of the comments as shown, through the notebook (`editor_comment_numbers`).
+    comment_numbers: std::cell::RefCell<comment_numbers::CommentNumbers>,
     /// Other pages with ink over the edge that the running eraser may still move to (`editor_overflow`).
     erase_reach: Vec<overflow::Reach>,
     /// Page the current press acts on, decided in the input loop (`Editor::page_for_press`), for `pen_down`.
@@ -1420,6 +1427,7 @@ impl Editor {
             erasing: false,
             erase_session: None,
             overflow_cache: HashMap::new(),
+            comment_numbers: Default::default(),
             erase_reach: Vec::new(),
             press_page: None,
             eraser_pixel: false,
@@ -1658,6 +1666,7 @@ impl Editor {
             preview.invalidate();
             self.strip_repaint = true;
         }
+        self.comment_numbers.get_mut().forget(page);
         &mut self.file.pages.entry(page.to_owned()).or_default().elements
     }
     fn invalidate_shapes(&mut self) {
@@ -1996,8 +2005,11 @@ impl Editor {
             return;
         }
         self.finish_text();
-        // The page left may have been edited: its overflowing ink is found again when needed.
+        // The page left may have been edited: its overflowing ink and its comments' order are found again when needed.
         self.overflow_page_left();
+        if let Some(page) = self.file.meta.pages.get(self.page) {
+            self.comment_numbers.get_mut().forget(&page.id);
+        }
         // Its steps stay in the history under its name (GitHub #2: undo stopped at every page switch, in the
         // continuous view already while scrolling past a page).
         self.name_history_page();
@@ -5943,7 +5955,10 @@ impl Editor {
         }
         self.adopt_text_selection();
         self.inline_text_editor(ui, rect, th, view.zoom, &to_screen);
-        self.text_frame(ui, th, view);
+        self.text_frame(ui, th, rect, view);
+        if let Some(draft) = &mut self.text_edit {
+            draft.follow_anchors(ui.painter());
+        }
         self.inline_table_ui(ui, th, view);
         self.text_toolbar(ui, rect, th);
         self.text_history_observe(ui.ctx());

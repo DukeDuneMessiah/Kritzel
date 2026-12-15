@@ -394,7 +394,7 @@ impl Editor {
             painter.text(
                 badge,
                 Align2::CENTER_CENTER,
-                format!("{}", c.n as i64),
+                format!("{}", self.comment_number(index, c)),
                 egui::FontId::proportional(11.0),
                 on,
             );

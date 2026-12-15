@@ -47,6 +47,23 @@ pub(super) struct TextEdit {
     pub(super) input_id: egui::Id,
     /// Areas of the selected characters in the last frame (screen), for "Kommentieren" (comment).
     pub(super) marking_rects: Vec<Rect>,
+    /// Comments on characters of this box: their ranges follow every edit, their areas the layout (user report
+    /// 2026-12-15: a line inserted above left the comment behind). Written to the comments with the box.
+    pub(super) anchors: Vec<TextAnchor>,
+    /// Text the ranges in `anchors` belong to.
+    anchors_text: String,
+    /// The box (at 0, 0) the areas in `anchors` were laid out for.
+    anchors_for: Option<Text>,
+}
+
+/// A comment on characters of the open box.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TextAnchor {
+    pub(super) comment: String,
+    /// Commented characters; `None` once all of them were deleted (the comment then refers to the whole box).
+    pub(super) range: Option<(usize, usize)>,
+    /// Their areas relative to the box (page points), `[l, t, r, b]`.
+    pub(super) r: Vec<[f64; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,9 +138,55 @@ impl TextEdit {
         }
     }
 
+    /// The box with its handles or its bar lies at this screen position: a press there belongs to the box (and its
+    /// page), also where it reaches over another page (user report 2026-12-15: a bar button over the page above
+    /// switched to that page and closed the box).
+    pub(super) fn covers(&self, pos: egui::Pos2) -> bool {
+        self.toolbar_rect.is_some_and(|bar| bar.contains(pos))
+            || self
+                .screen_rect
+                .is_some_and(|r| r.expand(super::text_frame::GRIP_MARGIN).contains(pos))
+    }
+
     fn write_runs(&mut self) {
         self.sync_runs();
         self.value = self.written();
+        self.follow_text();
+    }
+
+    /// The commented ranges follow the text as it is now (one edit since the last call).
+    fn follow_text(&mut self) {
+        if self.anchors.is_empty() || self.anchors_text == self.value.text {
+            return;
+        }
+        for anchor in &mut self.anchors {
+            anchor.range = anchor.range.and_then(|(from, to)| {
+                kritzel_core::comments::remap_range(&self.anchors_text, &self.value.text, from, to)
+            });
+        }
+        self.anchors_text.clone_from(&self.value.text);
+    }
+
+    /// Ranges and areas of the box's comments for its current state (areas laid out again only when the box changed;
+    /// nothing to do for a box without comments on its words).
+    pub(super) fn follow_anchors(&mut self, painter: &egui::Painter) {
+        if self.anchors.is_empty() {
+            return;
+        }
+        self.follow_text();
+        let mut basis = self.written();
+        (basis.x, basis.y) = (0.0, 0.0);
+        if self.anchors_for.as_ref() == Some(&basis) {
+            return;
+        }
+        let format = TextFormat::read(&basis);
+        let measure = crate::text_render::EguiMeasure(painter);
+        for anchor in &mut self.anchors {
+            anchor.r = anchor.range.map_or_else(Vec::new, |(from, to)| {
+                kritzel_core::text::geometry::range_rects(&basis, &format, &measure, from, to)
+            });
+        }
+        self.anchors_for = Some(basis);
     }
 }
 
@@ -166,15 +229,7 @@ impl Editor {
             return;
         }
         self.finish_text();
-        // Pick text only, from top to bottom, using the core's hit testing.
-        let existing = self.elements().iter().rev().find_map(|element| {
-            if let Element::Text(text) = element {
-                geom::pick_at(std::slice::from_ref(element), x, y, 6.0 / self.zoom as f64)
-                    .map(|_| text.clone())
-            } else {
-                None
-            }
-        });
+        let existing = self.text_box_hit(x, y);
         let value = existing.clone().unwrap_or_else(|| {
             let mut text = Text {
                 id: String::new(),
@@ -214,6 +269,25 @@ impl Editor {
         }
     }
 
+    /// Text box at a page point (only text, from top to bottom, using the core's hit testing).
+    fn text_box_hit(&self, x: f64, y: f64) -> Option<Text> {
+        self.elements()
+            .iter()
+            .rev()
+            .find_map(|element| match element {
+                Element::Text(text) => {
+                    geom::pick_at(std::slice::from_ref(element), x, y, 6.0 / self.zoom as f64)
+                        .map(|_| text.clone())
+                }
+                _ => None,
+            })
+    }
+
+    /// Whether a text box lies at the page point.
+    pub(super) fn text_box_at(&self, x: f64, y: f64) -> bool {
+        self.text_box_hit(x, y).is_some()
+    }
+
     /// A selected text box (hand, lasso, selection rectangle, tap, in any tool) becomes the same selection
     /// as with the text tool: same frame, same bar, tapping again writes. Only a single, unlocked
     /// box.
@@ -240,7 +314,34 @@ impl Editor {
         self.next_id += 1;
         let existing_hit = existing.is_some();
         let format = TextFormat::read(&value);
+        // Comments on words of this box.
+        let anchors: Vec<TextAnchor> = existing
+            .as_ref()
+            .map(|text| {
+                self.elements()
+                    .iter()
+                    .filter_map(|e| match e {
+                        Element::Comment(c) => match kritzel_core::comments::anchor(c) {
+                            Some(kritzel_core::comments::Anchor::Text { id, from, to, r })
+                                if id == text.id =>
+                            {
+                                Some(TextAnchor {
+                                    comment: c.id.clone(),
+                                    range: Some((from, to)),
+                                    r,
+                                })
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.text_edit = Some(TextEdit {
+            anchors,
+            anchors_text: value.text.clone(),
+            anchors_for: None,
             existing,
             runs: format.runs.clone(),
             format,
@@ -307,6 +408,17 @@ impl Editor {
                 self.elements_mut().remove(index);
             } else {
                 self.elements_mut()[index] = Element::Text(draft.value);
+                // Comments on its words move with them, in the same undo step.
+                for anchor in draft.anchors {
+                    for element in self.elements_mut().iter_mut() {
+                        if let Element::Comment(c) = element
+                            && c.id == anchor.comment
+                        {
+                            kritzel_core::comments::set_text_range(c, anchor.range, anchor.r);
+                            break;
+                        }
+                    }
+                }
             }
         } else if !draft.value.text.trim().is_empty() {
             self.next_id += 1;

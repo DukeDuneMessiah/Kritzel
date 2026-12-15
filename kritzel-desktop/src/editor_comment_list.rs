@@ -53,7 +53,8 @@ impl Editor {
         };
     }
 
-    /// All comments of the notebook, page by page and from top to bottom.
+    /// All comments of the notebook in the order of their numbers (page by page, from top to bottom), each with the
+    /// number it shows in `n`.
     fn all_comments(&self) -> Vec<(usize, Comment)> {
         let mut out = Vec::new();
         for (index, page) in self.file.meta.pages.iter().enumerate() {
@@ -65,11 +66,15 @@ impl Editor {
             let mut list: Vec<Comment> = elements
                 .iter()
                 .filter_map(|e| match e {
-                    Element::Comment(c) => Some(c.clone()),
+                    Element::Comment(c) => {
+                        let mut c = c.clone();
+                        c.n = self.comment_number(index, &c) as f64;
+                        Some(c)
+                    }
                     _ => None,
                 })
                 .collect();
-            list.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.n.total_cmp(&b.n)));
+            list.sort_by(|a, b| a.n.total_cmp(&b.n));
             out.extend(list.into_iter().map(|c| (index, c)));
         }
         out

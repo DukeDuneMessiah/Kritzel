@@ -211,6 +211,12 @@ pub fn flatten<'a>(
     let mut used: BTreeSet<(Content, bool)> = BTreeSet::new();
     let endless = file.endless_data().unwrap_or_default();
     let glyphs = options.glyphs.clone().unwrap_or_default();
+    // Comments keep the numbers the app shows: through the notebook, from top to bottom (`comments::document_numbers`).
+    let numbers = crate::comments::document_numbers(file.meta.pages.iter().map(|p| {
+        file.pages
+            .get(&p.id)
+            .map_or(&[][..], |p| p.elements.as_slice())
+    }));
     let mut pages = Vec::new();
     for (index, page) in file.meta.pages.iter().enumerate() {
         if !options.pages.is_empty() && !options.pages.contains(&index) {
@@ -321,6 +327,7 @@ pub fn flatten<'a>(
                 flatten_element(
                     element,
                     file,
+                    &numbers[index],
                     (dx, dy),
                     &decide,
                     text_possible,
@@ -432,6 +439,7 @@ fn flat_stroke(s: &crate::model::Stroke, (dx, dy): (f64, f64)) -> Option<FlatStr
 fn flatten_element<'a>(
     element: &'a Element,
     file: &'a KritzelFile,
+    comment_numbers: &[(String, u32)],
     offset: (f64, f64),
     decide: &dyn Fn(Content) -> Mode,
     text_possible: bool,
@@ -545,9 +553,13 @@ fn flatten_element<'a>(
             Mode::Native => items.push(Item::Native(moved(element, offset))),
             Mode::Convert if text_possible => {
                 used.insert((Content::Comments, true));
+                let n = comment_numbers
+                    .iter()
+                    .find(|(id, _)| *id == c.id)
+                    .map_or(c.n, |(_, n)| *n as f64);
                 let text = match c.text.as_deref().map(str::trim) {
-                    Some(text) if !text.is_empty() => format!("[{}] {text}", c.n),
-                    _ => format!("[{}]", c.n),
+                    Some(text) if !text.is_empty() => format!("[{n}] {text}"),
+                    _ => format!("[{n}]"),
                 };
                 items.push(Item::Text(FlatText {
                     x: c.x + dx,

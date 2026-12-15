@@ -7,7 +7,9 @@
 //!   frame; core `FieldDraft::scale`), left/right the width (from then on the text wraps), top/bottom the height
 //!   (space below the text, field `mh`); the square outside at the bottom left moves the box.
 //!
-//! Everything only changes the draft; it is committed on done as one undo step.
+//! Everything only changes the draft; it is committed on done as one undo step. On a sheet (not the endless
+//! canvas) dragging, resizing and nudging keep the box on its page (`text::geometry::keep_on_page`), and the box
+//! is drawn only inside the canvas (user report 2026-12-15: it could be dragged off the page and over the app's bars).
 
 use super::text::{FrameDrag, TextMode};
 use super::{Editor, View, round2};
@@ -36,11 +38,18 @@ enum SelectedKey {
 
 impl Editor {
     /// Frame, handles and (in the selected state) preview and keys. After the inline editor, before the bar.
-    pub(super) fn text_frame(&mut self, ui: &mut Ui, th: &Theme, view: View) {
+    pub(super) fn text_frame(&mut self, ui: &mut Ui, th: &Theme, canvas: Rect, view: View) {
+        // The sheet the box stays on; the endless canvas has no edge.
+        let sheet = (!self.is_endless_page()).then(|| {
+            let page = self.page_ref();
+            (page.w, page.h)
+        });
         let Some(draft) = &mut self.text_edit else {
             return;
         };
         let ctx = ui.ctx().clone();
+        // Preview, frame and handles only inside the canvas, never over the bars around it.
+        let painter = ui.painter_at(canvas);
         let zoom = view.zoom;
         let to_screen = move |x: f32, y: f32| view.to_screen(x, y);
         let preview = draft.written();
@@ -62,11 +71,11 @@ impl Editor {
                     &Element::Text(preview.clone()),
                     zoom,
                     &to_screen,
-                    ui.painter(),
+                    &painter,
                     &self.textures,
                 );
-                ui.painter().add(shape);
-                ui.painter().rect_stroke(
+                painter.add(shape);
+                painter.rect_stroke(
                     rect.expand(3.0),
                     2.0,
                     Stroke::new(1.5, th.acc),
@@ -120,7 +129,6 @@ impl Editor {
             ),
         ];
         let mover = side(field.left_bottom() + vec2(-17.0, 17.0), HANDLE, HANDLE);
-        let painter = ui.painter();
         for r in [left, right, top, bottom] {
             painter.rect(
                 r.shrink(2.0),
@@ -145,7 +153,11 @@ impl Editor {
         // First the area, then the handles: whatever comes later wins where both overlap.
         if draft.mode == TextMode::Selected {
             let body = ui
-                .interact(field, id.with("body"), Sense::click_and_drag())
+                .interact(
+                    field.intersect(canvas),
+                    id.with("body"),
+                    Sense::click_and_drag(),
+                )
                 .on_hover_cursor(CursorIcon::Move);
             if body.drag_started() {
                 started = Some(FrameDrag::Move {
@@ -175,7 +187,11 @@ impl Editor {
                 .iter()
                 .map(|&(c, _, _, which, cursor)| (side(c, 2.0 * OUT, 2.0 * OUT), which, cursor)),
         );
-        for (rect, which, cursor) in handles {
+        // A handle outside the canvas (under a bar) is neither drawn nor grabbed there.
+        for (rect, which, cursor) in handles
+            .into_iter()
+            .filter(|h| canvas.contains(h.0.center()))
+        {
             let resp = ui
                 .interact(rect, id.with(which), Sense::drag())
                 .on_hover_cursor(cursor);
@@ -231,32 +247,69 @@ impl Editor {
                 })
                 .unwrap_or_default();
             let (dx, dy) = ((total.x / zoom) as f64, (total.y / zoom) as f64);
+            // Room on the sheet: a handle stops at the page edge (no limit on the endless canvas, where negative
+            // coordinates are fine). `from_left`/`from_top`: room before a point, `page_w`/`page_h`: the far edges.
+            let (page_w, page_h) = sheet.unwrap_or((f64::INFINITY, f64::INFINITY));
+            let from_left = |x: f64| {
+                if sheet.is_some() {
+                    x.max(0.0)
+                } else {
+                    f64::INFINITY
+                }
+            };
+            let from_top = from_left;
             match draft.drag {
                 Some(FrameDrag::Move { x, y }) => {
-                    draft.value.x = round2(x + dx);
-                    draft.value.y = round2(y + dy);
+                    let (nx, ny) = match sheet {
+                        Some((pw, ph)) => kritzel_core::text::geometry::keep_on_page(
+                            x + dx,
+                            y + dy,
+                            layout.w,
+                            layout.h,
+                            pw,
+                            ph,
+                        ),
+                        None => (x + dx, y + dy),
+                    };
+                    draft.value.x = round2(nx);
+                    draft.value.y = round2(ny);
                 }
                 Some(FrameDrag::Left { x, w }) => {
-                    let nw = (w - dx).max(min_w);
+                    let nw = (w - dx).min(from_left(x) + w).max(min_w);
                     draft.value.x = round2(x + (w - nw));
                     draft.format.width = Some(round2(nw));
                 }
                 Some(FrameDrag::Right { w }) => {
-                    draft.format.width = Some(round2((w + dx).max(min_w)));
+                    let room = page_w - preview.x;
+                    draft.format.width = Some(round2((w + dx).min(room).max(min_w)));
                 }
                 Some(FrameDrag::Top { y, h, content }) => {
-                    let nh = (h - dy).max(content);
+                    let nh = (h - dy).min(from_top(y) + h).max(content);
                     draft.value.y = round2(y + (h - nh));
                     draft.format.height = (nh > content + 0.5).then(|| round2(nh));
                 }
                 Some(FrameDrag::Bottom { h, content }) => {
-                    let nh = (h + dy).max(content);
+                    let room = page_h - preview.y;
+                    let nh = (h + dy).min(room).max(content);
                     draft.format.height = (nh > content + 0.5).then(|| round2(nh));
                 }
                 Some(FrameDrag::Corner { sx, sy, x, y, w, h }) => {
                     if let Some(mut d) = draft.scale_start.clone() {
-                        // Average of both directions: drag diagonally like with images.
-                        let wanted = (((w + sx * dx) / w + (h + sy * dy) / h) / 2.0).max(0.05);
+                        // Average of both directions: drag diagonally like with images. It grows only as far as
+                        // the page edge on the side being dragged.
+                        let room_x = if sx < 0.0 {
+                            from_left(x) + w
+                        } else {
+                            page_w - x
+                        } / w;
+                        let room_y = if sy < 0.0 {
+                            from_top(y) + h
+                        } else {
+                            page_h - y
+                        } / h;
+                        let wanted = (((w + sx * dx) / w + (h + sy * dy) / h) / 2.0)
+                            .min(room_x.min(room_y).max(1.0))
+                            .max(0.05);
                         let f = d.scale(wanted);
                         draft.value.size = d.size;
                         draft.format = d.format;
@@ -322,8 +375,14 @@ impl Editor {
         match key {
             Some(SelectedKey::Nudge(dx, dy)) => {
                 draft.changed(kritzel_core::text::history::ChangeKind::Other);
-                draft.value.x = round2(draft.value.x + dx);
-                draft.value.y = round2(draft.value.y + dy);
+                let (mut x, mut y) = (draft.value.x + dx, draft.value.y + dy);
+                if let Some((pw, ph)) = sheet {
+                    (x, y) = kritzel_core::text::geometry::keep_on_page(
+                        x, y, layout.w, layout.h, pw, ph,
+                    );
+                }
+                draft.value.x = round2(x);
+                draft.value.y = round2(y);
             }
             Some(SelectedKey::Write) => {
                 draft.mode = TextMode::Writing;

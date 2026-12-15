@@ -574,7 +574,7 @@ impl Editor {
                         _ => None,
                     })
                     .collect();
-                let marks: Vec<(kritzel_core::geom::Bounds, Color32, Option<String>)> = elements
+                let marks: Vec<CommentMark> = elements
                     .iter()
                     .filter_map(|e| match e {
                         Element::Comment(c) => Some(c),
@@ -595,9 +595,10 @@ impl Editor {
                             }
                             _ => None,
                         };
+                        let id = c.id.clone();
                         comments::anchor_rects(c, elements)
                             .into_iter()
-                            .map(move |b| (b, color, follows.clone()))
+                            .map(move |b| (b, color, follows.clone(), id.clone()))
                     })
                     .collect();
                 self.comment_anchor_cache.insert(id.clone(), (key, marks));
@@ -624,7 +625,36 @@ impl Editor {
                     Stroke::new(1.5, color.gamma_multiply(0.85)),
                 );
             };
-            for (b, color, follows) in marks {
+            // Comments on words of the box being edited: their areas as the box is now (they follow inserted lines
+            // right away, `TextEdit::follow_anchors`).
+            let live = |comment: &str| {
+                let draft = self.text_edit.as_ref().filter(|d| d.page_id == id)?;
+                let anchor = draft.anchors.iter().find(|a| a.comment == comment)?;
+                let (x, y) = (draft.value.x, draft.value.y);
+                Some(
+                    anchor
+                        .r
+                        .iter()
+                        .map(|[l, t, r, b]| kritzel_core::geom::Bounds {
+                            l: l + x,
+                            t: t + y,
+                            r: r + x,
+                            b: b + y,
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let mut drawn_live: Vec<&str> = Vec::new();
+            for (b, color, follows, comment) in marks {
+                if let Some(areas) = live(comment) {
+                    if !drawn_live.contains(&comment.as_str()) {
+                        drawn_live.push(comment);
+                        for area in areas {
+                            mark(area, *color);
+                        }
+                    }
+                    continue;
+                }
                 let b = match (&moved, follows) {
                     (Some((box_id, dx, dy)), Some(f)) if f == box_id => {
                         kritzel_core::geom::Bounds {
@@ -649,9 +679,12 @@ impl Editor {
                 } else {
                     comments::MARKER_RADIUS
                 };
-                // The badge of a comment on the box being moved moves with it (the anchor is read only then).
-                let (x, y) = match &moved {
-                    Some((box_id, dx, dy))
+                // The badge of a comment on the box being moved moves with it (the anchor is read only then); on
+                // words of the box being edited it sits at the end of their area as it is now.
+                let first = live(&c.id).and_then(|areas| areas.into_iter().next());
+                let (x, y) = match (&moved, first) {
+                    (_, Some(b)) => (b.r, b.t),
+                    (Some((box_id, dx, dy)), None)
                         if *anchored
                             && match comments::anchor(c) {
                                 Some(comments::Anchor::Text { id, .. }) => id == *box_id,
@@ -665,6 +698,7 @@ impl Editor {
                 };
                 painter.add(render::comment_marker(
                     c,
+                    self.comment_number(index, c),
                     page_view.to_screen(x as f32, y as f32),
                     radius as f32,
                     page_view.zoom,
@@ -1169,6 +1203,15 @@ impl Editor {
             .as_ref()
             .map(|d| comments::badge_point(&d.marker, self.elements()).0)
             .unwrap_or_default();
+        // Its number as on the page (through the notebook, `editor_comment_numbers`).
+        let number = self
+            .comment
+            .as_ref()
+            .map(|d| match self.page_index_of(&d.page) {
+                Some(index) => self.comment_number(index, &d.marker),
+                None => d.marker.n.max(1.0) as u32,
+            })
+            .unwrap_or(1);
         let ctx = ui.ctx().clone();
         let icons = &mut self.text_icons;
         let named = comments::named_colors(&self.color_names);
@@ -1281,7 +1324,7 @@ impl Editor {
                             ui.painter().text(
                                 circle.center(),
                                 Align2::CENTER_CENTER,
-                                draft.marker.n.to_string(),
+                                number.to_string(),
                                 font(13.0, W::Semi),
                                 if l > 150.0 {
                                     Color32::from_rgb(0x1A, 0x1A, 0x1A)
@@ -2485,6 +2528,69 @@ Zwei"
             ]),
             Tool::Pen("BALLPOINT"),
         )
+    }
+
+    /// User report 2026-12-15: a line inserted at the top of a box left the comment on its words behind.
+    #[test]
+    fn a_comment_on_words_follows_them_when_a_line_is_inserted_above() {
+        use super::super::test_util::key;
+        let mut ed = commented_text_box();
+        ed.select_tool(Tool::Text);
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        ed.open_text(150.0, 205.0);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+            vec![],
+        );
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        // Caret at the very start, then a new first line.
+        let draft = ed.text_edit.as_mut().unwrap();
+        let st = kritzel_core::text::edit::EditState::new(draft.runs.clone(), 0, 0);
+        draft.apply(&ctx, st);
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        for event in [
+            egui::Event::Text("Neu".into()),
+            key(egui::Key::Enter, egui::Modifiers::NONE),
+        ] {
+            frame_with(&mut ed, &ctx, vec![event], vec![]);
+        }
+        let draft = ed.text_edit.as_ref().unwrap();
+        assert_eq!(draft.value.text, "Neu\nHallo World");
+        // While writing the highlight already sits on the second line.
+        assert_eq!(draft.anchors[0].range, Some((4, 9)));
+        let top = draft.anchors[0].r[0][1];
+        assert!(top > 15.0, "one line lower: {top}");
+        frame_with(
+            &mut ed,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+            vec![],
+        );
+        assert!(ed.text_edit.is_none());
+        let Some(Element::Comment(c)) = ed.elements().iter().find(|e| e.id() == Some("c1")) else {
+            panic!("comment")
+        };
+        let Some(comments::Anchor::Text { from, to, r, .. }) = comments::anchor(c) else {
+            panic!("still on the words: {:?}", comments::anchor(c));
+        };
+        assert_eq!((from, to), (4, 9));
+        assert!(r[0][1] > 15.0, "{r:?}");
+        // The badge follows: at the end of "Hallo" on the second line.
+        let ([_, by], anchored) = comments::badge_point(c, ed.elements());
+        assert!(anchored && by > 215.0, "{by}");
+        // One undo puts box and comment back together.
+        ed.do_undo();
+        let Some(Element::Comment(c)) = ed.elements().iter().find(|e| e.id() == Some("c1")) else {
+            panic!("comment")
+        };
+        assert!(matches!(
+            comments::anchor(c),
+            Some(comments::Anchor::Text { from: 0, to: 5, .. })
+        ));
     }
 
     #[test]

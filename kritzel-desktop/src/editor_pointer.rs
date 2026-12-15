@@ -362,6 +362,19 @@ impl Editor {
                 sel.push(id.to_owned());
             }
         }
+        // Text boxes and ink running over from other pages (`editor_overflow`, user report 2026-12-15: a box
+        // reaching over the page above could not be selected there).
+        if self.multi_view() {
+            if sel.is_empty() && self.rect_overflow(area) {
+                self.sel_bar = None;
+                self.pointer.caret = None;
+                return true;
+            }
+            if !sel.is_empty() {
+                let taken = self.rect_take_over(area);
+                sel.extend(taken);
+            }
+        }
         self.sel = sel;
         self.grow_selection();
         self.pinch_selection.clone_from(&self.sel);
