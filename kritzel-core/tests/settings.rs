@@ -182,6 +182,17 @@ fn settings_go_into_a_file_and_back_without_the_entries_of_the_device() {
     }
 }
 
+/// "Zuletzt geöffnet" on the start page is shown unless switched off; settings from before keep showing it.
+#[test]
+fn the_start_page_shows_recently_opened_unless_switched_off() {
+    let s: Settings = serde_json::from_str("{}").unwrap();
+    assert!(s.library_show_recent, "on for old settings files");
+    let off: Settings = serde_json::from_str(r#"{"libraryShowRecent":false}"#).unwrap();
+    assert!(!off.library_show_recent);
+    let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+    assert!(!back.library_show_recent, "survives saving");
+}
+
 /// One library for both views (user wish 2026-12-12): cards with a preview unless chosen otherwise; those who move
 /// through their notebooks with the notebook navigation get the list by default.
 #[test]

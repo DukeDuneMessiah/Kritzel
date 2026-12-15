@@ -3,6 +3,20 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.7.0
+
+### Improved
+
+- **Start page in cards mode:** "Recently opened" now comes below your notebooks instead of between the folders
+  and the notebooks. If you don't need it, switch it off in Settings › "Show recently opened".
+
+### Fixed
+
+- **"Recently opened" in the dark mode:** the scroll bar under the row is thin and muted instead of a wide, almost
+  white bar, and it no longer covers the folder paths.
+- **Folder paths under "Recently opened"** no longer run into each other: a long path is shortened to
+  `Tests › … › Elo`, and a name that still does not fit ends in "…".
+
 ## v0.6.0
 
 ### New

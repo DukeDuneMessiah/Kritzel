@@ -3155,6 +3155,7 @@ impl eframe::App for App {
             self.lib.sort =
                 kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
             self.lib.card_size = library::CardSize::parse(&self.cfg.settings.library_card_size);
+            self.lib.show_recent = self.cfg.settings.library_show_recent;
             // One library for both views: cards or list is a choice of its own (`libraryLayout`).
             match self
                 .lib

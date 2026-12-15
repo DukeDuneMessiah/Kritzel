@@ -1787,6 +1787,11 @@ fn render_section(
                             );
                         },
                     );
+                    c.switch(
+                        &mut s.library_show_recent,
+                        "Zuletzt geöffnet zeigen",
+                        Some("Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast."),
+                    );
                     c.stacked(
                         "Vorschau der Hefte",
                         Some("Gleiche Grösse: alle Karten gleich, hohe Seiten werden abgeschnitten. Dokumentformat: die ganze erste Seite in ihrem Format, Karten unterschiedlich hoch."),

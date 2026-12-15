@@ -104,6 +104,10 @@ pub struct Settings {
     /// Size of the library cards and their preview: `small`, `medium` (default) or `large` (the size before).
     #[serde(rename = "libraryCardSize")]
     pub library_card_size: String,
+    /// The start page in cards mode shows the row "Zuletzt geöffnet" (recently opened) below the notebooks
+    /// (default `true`); off, the start page shows only folders and notebooks.
+    #[serde(rename = "libraryShowRecent")]
+    pub library_show_recent: bool,
     /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
     /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
     #[serde(rename = "librarySort")]
@@ -595,6 +599,7 @@ impl Default for Settings {
             library_preview: "same".into(),
             library_layout: "auto".into(),
             library_card_size: "medium".into(),
+            library_show_recent: true,
             library_sort: "modified-desc".into(),
             lasso_mode: "half".into(),
             shape_recognition: true,
