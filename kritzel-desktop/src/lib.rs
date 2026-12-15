@@ -2268,6 +2268,12 @@ impl eframe::App for App {
             self.versions_ui(ui, &th, &pen);
         } else if let Some(ed) = self.editor.as_mut() {
             ed.smoothing = self.cfg.settings.smoothing_level();
+            // "Daneben öffnen" follows the home view: cards with folders or one list (user wish 2026-12-15). The
+            // folder colors are fetched once per opening, not every frame.
+            ed.set_split_cards(!self.cfg.settings.library_list());
+            if ed.split_wants_folder_colors() {
+                ed.set_split_folder_colors(self.lib.folder_colors());
+            }
             ed.stylus_only = self.cfg.settings.stylus_only;
             ed.finger_undo = self.cfg.settings.finger_undo;
             ed.finger_clipboard = self.cfg.settings.finger_clipboard;

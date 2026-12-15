@@ -437,6 +437,23 @@ fn divider_ratio_stays_between_a_fifth_and_four_fifths() {
     assert_eq!(split_ratio(0.0, 0.0, 10.0), 0.5);
 }
 
+/// User wish 2026-12-15: "Daneben öffnen" starts in the folder of the open notebook, its neighbours one tap away.
+#[test]
+fn opening_the_picker_starts_in_the_folder_of_the_open_notebook() {
+    let mut ed = editor("links");
+    ed.file.meta.folder = "Mathe/Serien".into();
+    ed.toggle_split(vec![]).unwrap();
+    assert!(ed.split.open && ed.split.editor.is_none());
+    assert_eq!(ed.split.picker.folder, "Mathe/Serien");
+    ed.split.picker.folder.clear();
+    ed.close_split().unwrap();
+    ed.show_split_files(vec![]).unwrap();
+    assert_eq!(
+        ed.split.picker.folder, "Mathe/Serien",
+        "also from the files"
+    );
+}
+
 #[test]
 fn hidden_right_pane_comes_back_with_the_split_button_instead_of_closing() {
     let mut ed = editor("links");

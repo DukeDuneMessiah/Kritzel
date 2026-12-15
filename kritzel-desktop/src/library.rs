@@ -494,6 +494,23 @@ impl Library {
         self.location.as_deref()
     }
 
+    /// Folders with the colors the library shows them in, for the cards of "Daneben öffnen" (archive left out, the
+    /// quick notes in when there are any).
+    pub fn folder_colors(&self) -> Vec<(String, Color32)> {
+        let mut colors: Vec<(String, Color32)> = self
+            .all_folders()
+            .into_iter()
+            .map(|folder| {
+                let color = self.folder_rgb(&folder);
+                (folder, color)
+            })
+            .collect();
+        if self.has_quick_notes() {
+            colors.push((QUICK_FOLDER.to_owned(), self.folder_rgb(QUICK_FOLDER)));
+        }
+        colors
+    }
+
     pub fn split_candidates(&self, exclude: &str) -> Vec<Entry> {
         let mut docs: Vec<_> = self
             .entries
@@ -4942,7 +4959,9 @@ fn subject_rgb(index: usize, palette: Option<&[u32]>) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
-fn folder_tile(
+/// Folder tile of the library, also used by the cards of "Daneben öffnen".
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn folder_tile(
     ui: &mut Ui,
     r: Rect,
     name: &str,

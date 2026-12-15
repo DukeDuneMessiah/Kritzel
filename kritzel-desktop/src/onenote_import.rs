@@ -260,7 +260,7 @@ enum Store {
     /// In the subject's Kritzel library (`<Fach>/00_Kritzel`); folders are Kritzel folders.
     Library,
     /// As files in a freely chosen folder (suggestion: the subject folder) with real subfolders. Visible under
-    /// "Daneben öffnen › Ordner" (open alongside › folder) and in Explorer, not in the library.
+    /// "Daneben öffnen › Dateien" (open alongside › files) and in Explorer, not in the library.
     Files,
 }
 
@@ -1768,7 +1768,7 @@ fn choose_ui(
                 choice.store == Store::Files,
                 "Als Dateien in einen Ordner",
                 &format!(
-                    "{files_dir} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Ordner“, \
+                    "{files_dir} · echte Unterordner, sichtbar im Explorer und unter „Daneben öffnen › Dateien“, \
                      nicht in der Bibliothek"
                 ),
             ) {

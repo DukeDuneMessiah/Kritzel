@@ -19,7 +19,7 @@ and "PDF-Ordner importieren" (`Kind`: the file type, texts and converter differ,
    - **Into the subject's Kritzel library** (`<subject> _Kritzel`, default): the notebooks appear in the library and tabs. Folders
      here are Kritzel folders (field `folder` in the notebook), all files lie flat in `00_Kritzel`.
    - **As files into a folder** (PC only; the suggestion is the subject folder, "Ändern …" (change) chooses another): real
-     subfolders on disk, visible in the file explorer and under "Daneben öffnen › Ordner" (open alongside › folder), not in the
+     subfolders on disk, visible in the file explorer and under "Daneben öffnen › Dateien" (open alongside › files), not in the
      library.
    Optionally plus a new subfolder. "Ordnerstruktur übernehmen" (keep folder structure, default): the chosen notebook folder and
    its section groups become folders; if it has the same name as the subject or the target folder, no duplicate folder is

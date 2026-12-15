@@ -269,9 +269,23 @@ impl Editor {
         }
         self.split.open = true;
         self.split.docs = docs;
+        self.split.picker.docs_changed();
+        self.split.picker.start_in(&self.file.meta.folder);
         self.split.picker.files = false;
         self.fit_pending = true;
         Ok(())
+    }
+    /// The home view shows cards (setting `libraryLayout`): the picker alongside then shows folders and cards too.
+    /// Runs every frame, only a copy.
+    pub fn set_split_cards(&mut self, cards: bool) {
+        self.split.picker.cards = cards;
+    }
+    /// The open picker waits for the library's folder colors (once per list of notebooks).
+    pub fn split_wants_folder_colors(&self) -> bool {
+        self.split.open && self.split.editor.is_none() && self.split.picker.wants_colors()
+    }
+    pub fn set_split_folder_colors(&mut self, colors: Vec<(String, Color32)>) {
+        self.split.picker.set_colors(colors);
     }
     /// File name of the next PDF taken over as a notebook (`None`: by identifier).
     pub fn set_split_import_name(&mut self, name: Option<String>) {
@@ -292,6 +306,8 @@ impl Editor {
         self.split.last_tools = None;
         self.split.open = true;
         self.split.docs = docs;
+        self.split.picker.docs_changed();
+        self.split.picker.start_in(&self.file.meta.folder);
         self.split.picker.files = self.split.picker.has_files();
         self.fit_pending = true;
         Ok(())
@@ -403,6 +419,7 @@ impl Editor {
     }
     pub fn update_split_candidates(&mut self, docs: Vec<Entry>) {
         self.split.docs = docs;
+        self.split.picker.docs_changed();
     }
     pub(super) fn active_mut(&mut self) -> &mut Editor {
         if self.split.active && self.split.editor.is_some() {
@@ -502,7 +519,7 @@ impl Split {
                     "r_more",
                     "Leseansicht: fortlaufend, Sperren, Seite",
                 ),
-                (2, "m_refresh", "Anderes Heft oder andere PDF wählen"),
+                (2, "m_folderOpen", "Anderes Heft oder andere PDF wählen"),
                 (3, hide, "Ausblenden (bleibt geöffnet)"),
                 (4, "m_close", "Zweites Heft schliessen"),
             ];
@@ -558,7 +575,7 @@ impl Split {
                 "r_more",
                 "Leseansicht: fortlaufend, Sperren, Seite",
             ),
-            (2, "m_refresh", "Anderes Heft oder andere PDF wählen"),
+            (2, "m_folderOpen", "Anderes Heft oder andere PDF wählen"),
             (3, hide, "Ausblenden (bleibt geöffnet)"),
             (4, "m_close", "Zweites Heft schliessen"),
         ];
