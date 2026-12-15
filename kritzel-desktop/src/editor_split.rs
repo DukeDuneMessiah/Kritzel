@@ -206,12 +206,35 @@ impl Editor {
     /// How far the notebook starts right of `rect` (the canvas): 0 unless the document alongside is on the left.
     /// The floating bars of the classic view belong to the notebook and move along.
     pub(super) fn notebook_start(&self, rect: Rect) -> f32 {
-        if !self.split.open || !self.split.view.on_left {
-            0.0
-        } else if self.split.hidden && self.split.editor.is_some() {
-            TAB_W
+        self.notebook_span(rect).left() - rect.left()
+    }
+
+    /// The part of `rect` (the canvas) that shows the notebook: all of it, or its half when a document or the
+    /// picker is open alongside (the same split as `Split::ui`). The Goodnotes tool row is centered on it, so it
+    /// does not reach over the header of the half alongside (user report 2026-12-15).
+    pub(super) fn notebook_span(&self, rect: Rect) -> Rect {
+        let split = &self.split;
+        if !split.open {
+            return rect;
+        }
+        let edge = if split.hidden && split.editor.is_some() {
+            if split.view.on_left {
+                rect.left() + TAB_W
+            } else {
+                rect.right() - TAB_W
+            }
         } else {
-            self.split.split_x(rect) + GAP / 2.0 - rect.left()
+            split.split_x(rect)
+                + if split.view.on_left {
+                    GAP / 2.0
+                } else {
+                    -GAP / 2.0
+                }
+        };
+        if split.view.on_left {
+            Rect::from_min_max(pos2(edge, rect.top()), rect.max)
+        } else {
+            Rect::from_min_max(rect.min, pos2(edge, rect.bottom()))
         }
     }
 
@@ -471,10 +494,9 @@ impl Split {
         let hide = if view.on_left { "r_chevl" } else { "r_chevr" };
         if overlay {
             // Android like the legacy Android app and like the study bar: semi-transparent surface, radius 24, icons
-            // above the labels, at the top right on the notebook instead of its own header bar.
+            // above the labels, at the top right on the notebook instead of its own header bar. No undo and redo:
+            // those of the header bar act on the half written in last (`active_mut`).
             let items = [
-                (0, "m_undo", "Rückgängig (rechts)"),
-                (1, "m_redo", "Wiederholen (rechts)"),
                 (
                     VIEW_BUTTON,
                     "r_more",
@@ -500,8 +522,6 @@ impl Split {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             ui.horizontal(|ui| {
                                 for (i, icon, title) in items {
-                                    let disabled = (i == 0 && (ed.undo.is_empty() || ed.read_only))
-                                        || (i == 1 && (ed.redo.is_empty() || ed.read_only));
                                     let (r, _) =
                                         ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
                                     let resp = Editor::icon_btn(
@@ -509,13 +529,13 @@ impl Split {
                                         r.center(),
                                         icon,
                                         title,
-                                        disabled,
+                                        false,
                                         th,
                                         icons,
                                     );
                                     if i == VIEW_BUTTON {
                                         Self::view_menu(ed, &resp, view, th, icons);
-                                    } else if resp.clicked() && !disabled {
+                                    } else if resp.clicked() {
                                         pressed = Some(i);
                                     }
                                 }
@@ -530,10 +550,9 @@ impl Split {
             [head.left_bottom(), head.right_bottom()],
             Stroke::new(0.5, th.line2),
         );
-        // Buttons on the right
+        // Buttons on the right. No undo and redo (user wish 2026-12-15, they were there twice): those of the header bar
+        // act on the half written in last (`active_mut`).
         let buttons = [
-            (0, "m_undo", "Rückgängig (rechts)"),
-            (1, "m_redo", "Wiederholen (rechts)"),
             (
                 VIEW_BUTTON,
                 "r_more",
@@ -546,20 +565,18 @@ impl Split {
         let mut pressed = None;
         let first = head.right() - 22.0 - (buttons.len() - 1) as f32 * 38.0;
         for (slot, (i, icon, title)) in buttons.into_iter().enumerate() {
-            let disabled = (i == 0 && (ed.undo.is_empty() || ed.read_only))
-                || (i == 1 && (ed.redo.is_empty() || ed.read_only));
             let resp = Editor::icon_btn(
                 ui,
                 pos2(first + slot as f32 * 38.0, head.center().y),
                 icon,
                 title,
-                disabled,
+                false,
                 th,
                 icons,
             );
             if i == VIEW_BUTTON {
                 Self::view_menu(ed, &resp, view, th, icons);
-            } else if resp.clicked() && !disabled {
+            } else if resp.clicked() {
                 pressed = Some(i);
             }
         }
@@ -1044,8 +1061,6 @@ impl Split {
             let mut change = false;
             let mut close = false;
             match pressed {
-                Some(0) => ed.do_undo(),
-                Some(1) => ed.do_redo(),
                 Some(2) => change = true,
                 Some(3) => {
                     self.hidden = true;

@@ -2430,9 +2430,11 @@ impl Editor {
         if self.width_menu {
             self.width_popup(ui, th, icons);
         }
-        // Goodnotes style: the tool row below the header bar and the "Seite leeren" confirmation.
+        // Goodnotes style: the tool row below the header bar and the "Seite leeren" confirmation. With a document
+        // alongside it stays over the notebook's half (and folds there when that half gets narrow).
         if !self.one_note_layout && !present && !full_view {
-            self.tool_row(ui, th, icons, below);
+            let span = self.notebook_span(canvas);
+            self.tool_row(ui, th, icons, span);
         } else {
             self.tool_row_rect = None;
         }

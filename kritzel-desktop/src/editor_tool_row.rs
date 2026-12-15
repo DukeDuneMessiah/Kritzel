@@ -2356,6 +2356,36 @@ mod tests {
         assert!(ed.tool_row_rect.is_none());
     }
 
+    /// User report 2026-12-15: with a second notebook (or the picker) alongside, the row lay over the header of the
+    /// other half. It stays over the notebook's half, on either side, and folds there instead.
+    #[test]
+    fn the_row_stays_over_the_notebook_half_when_a_document_is_alongside() {
+        let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+        ed.goodnotes = true;
+        let ctx = egui::Context::default();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(ed.row_fold, 0, "the whole window: nothing folded");
+        let alone = ed.tool_row_rect.expect("row shown with a pen");
+        for (on_left, with_editor) in [(false, false), (false, true), (true, true)] {
+            ed.split.open = true;
+            ed.split.view.on_left = on_left;
+            ed.split.editor = with_editor
+                .then(|| Box::new(editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"))));
+            frame_with(&mut ed, &ctx, vec![], vec![]);
+            let row = ed.tool_row_rect.expect("row shown with a pen");
+            let half = ed.canvas_rect.expect("notebook half laid out");
+            assert!(half.width() < 700.0, "split in halves: {half:?}");
+            assert!(
+                row.left() >= half.left() && row.right() <= half.right(),
+                "on_left {on_left}, editor {with_editor}: row {row:?} outside the notebook {half:?}"
+            );
+            assert!(ed.row_fold > 0, "folded to fit the half");
+        }
+        ed.close_split().unwrap();
+        frame_with(&mut ed, &ctx, vec![], vec![]);
+        assert_eq!(ed.tool_row_rect, Some(alone), "back to the whole window");
+    }
+
     /// User report 2026-12-11: an invisible area below the row where the pen could not start (white hover dot), the
     /// size of a closed menu. A menu closed by its own button (or a tool change) must not keep blocking the pen.
     #[test]
