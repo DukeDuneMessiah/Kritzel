@@ -948,9 +948,11 @@ impl Note {
         );
         pane.set_clip_rect(ui.clip_rect().intersect(rect));
         let dir = self.path.parent().map(Path::to_path_buf);
-        let out = egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt(("markdown_written", self.serial))
-            .auto_shrink(false)
+            .auto_shrink(false);
+        let out = self.scroll[2]
+            .drive(&pane, rect, area)
             .show(&mut pane, |ui| {
                 let column = column(ui, rect.width());
                 ui.add_space(20.0);
@@ -970,6 +972,7 @@ impl Note {
                     ui.allocate_exact_size(vec2(rect.width(), rest), egui::Sense::click());
                 (click, below.clicked())
             });
+        self.scroll[2].shown(out.state.clamped_offset().y);
         let (click, below) = out.inner;
         if let Some(menu) = self.writing.out.menu.take() {
             self.writing.menu = Some(menu);

@@ -176,7 +176,14 @@ impl FlingTracker {
 
     /// Release at time `t_ms`: momentum if fast enough and the finger did not stand still (> 60 ms).
     pub fn release(&mut self, t_ms: f64) -> Option<Fling> {
-        let s = std::mem::take(&mut self.samples);
+        let fling = self.velocity(t_ms, FLING_MAX);
+        self.samples.clear();
+        fling
+    }
+
+    /// The momentum a release at `t_ms` would give, at most `max` points per second; keeps the samples.
+    pub fn velocity(&self, t_ms: f64, max: f64) -> Option<Fling> {
+        let s = &self.samples;
         let (a, b) = (s.first()?, s.last()?);
         if s.len() < 2 || t_ms - b.0 > 60.0 || b.0 - a.0 < 8.0 {
             return None;
@@ -187,64 +194,123 @@ impl FlingTracker {
         if sp < FLING_MIN {
             return None;
         }
-        if sp > FLING_MAX {
-            vx *= FLING_MAX / sp;
-            vy *= FLING_MAX / sp;
+        if sp > max {
+            vx *= max / sp;
+            vy *= max / sp;
         }
         Some(Fling { vx, vy })
     }
 }
 
-/// Without a step for this long, the fingers on the touchpad count as lifted (Windows sends a step about every
-/// 8–16 ms while they move).
+/// Once a step is this late, the momentum starts (Windows sends a step about every 8 ms while the fingers move; user
+/// report 2026-12-15: after a fast swipe the page stood still for a moment before it carried on). Short pauses of the
+/// fingers that are longer than this start the momentum too early; the steps that follow make up for it
+/// ([`TouchpadScroll::step`]).
+pub const TOUCHPAD_COAST_MS: f64 = 20.0;
+/// Without a step for this long, the fingers on the touchpad count as lifted: a new step starts a new swipe.
 pub const TOUCHPAD_LIFT_MS: f64 = 50.0;
+/// Highest touchpad momentum (points per second). Fast touchpad swipes reach 11000–17000; the finger-swipe limit
+/// ([`FLING_MAX`]) made the page carry on at less than half the speed of the fingers.
+pub const TOUCHPAD_FLING_MAX: f64 = 15000.0;
 
 /// Touchpad scrolling where the system adds no momentum of its own (user report 2026-12-14: on Windows the classic
 /// wheel message arrives only while the fingers move, so the page stopped dead on lifting them). The steps move the
-/// view at once; once none came for [`TOUCHPAD_LIFT_MS`], the speed of the last 100 ms carries on as a [`Fling`],
-/// like a finger swipe on the screen. Positions are the summed steps in screen points.
+/// view at once; once none came for [`TOUCHPAD_COAST_MS`], the speed of the last 100 ms carries on as a [`Fling`],
+/// like a finger swipe on the screen. If the fingers were still on the touchpad, the next steps first make up for
+/// the distance the momentum already covered ([`Self::coasted`]), so the page never runs back. Positions are the
+/// summed steps in screen points.
 #[derive(Clone, Debug, Default)]
 pub struct TouchpadScroll {
     tracker: FlingTracker,
     pos: (f64, f64),
     last_ms: Option<f64>,
+    /// The momentum of these steps has started.
+    coasting: bool,
+    /// Distance the momentum covered while the fingers may still be on the touchpad.
+    credit: (f64, f64),
 }
 
 impl TouchpadScroll {
-    /// A step of `(dx, dy)` screen points at `t_ms`.
-    pub fn step(&mut self, t_ms: f64, dx: f64, dy: f64) {
+    /// A step of `(dx, dy)` screen points at `t_ms`. Returns the movement to apply now: the step, less what an early
+    /// momentum already moved in the same direction.
+    pub fn step(&mut self, t_ms: f64, dx: f64, dy: f64) -> (f64, f64) {
+        if !self.swiping(t_ms) {
+            *self = Self::default();
+        }
+        self.coasting = false;
         self.pos.0 += dx;
         self.pos.1 += dy;
         self.tracker.push(t_ms, self.pos.0, self.pos.1);
         self.last_ms = Some(t_ms);
+        (
+            take_credit(dx, &mut self.credit.0),
+            take_credit(dy, &mut self.credit.1),
+        )
     }
 
-    /// Time in ms until [`Self::lift`] can tell whether the fingers were lifted; `None` without running steps.
-    pub fn waiting_ms(&self, t_ms: f64) -> Option<f64> {
+    /// Whether a swipe is under way: its last step came less than [`TOUCHPAD_LIFT_MS`] ago.
+    pub fn swiping(&self, t_ms: f64) -> bool {
         self.last_ms
-            .map(|last| (last + TOUCHPAD_LIFT_MS - t_ms).max(0.0))
+            .is_some_and(|last| t_ms - last < TOUCHPAD_LIFT_MS)
     }
 
-    /// Once no step came for [`TOUCHPAD_LIFT_MS`]: the momentum to carry on with, if the steps were fast enough.
-    /// Ends the running steps either way.
-    pub fn lift(&mut self, t_ms: f64) -> Option<Fling> {
-        let last = self.last_ms?;
-        if t_ms - last < TOUCHPAD_LIFT_MS {
+    /// Whether steps are running and their momentum has not started yet.
+    pub fn running(&self) -> bool {
+        self.last_ms.is_some() && !self.coasting
+    }
+
+    /// Time in ms until [`Self::lift`] can start the momentum; `None` without running steps.
+    pub fn waiting_ms(&self, t_ms: f64) -> Option<f64> {
+        if self.coasting {
             return None;
         }
-        let fling = self.tracker.release(last);
-        self.cancel();
-        fling
+        self.last_ms
+            .map(|last| (last + TOUCHPAD_COAST_MS - t_ms).max(0.0))
     }
 
-    /// Whether steps are running (fingers on the touchpad, lift not yet seen).
-    pub fn running(&self) -> bool {
-        self.last_ms.is_some()
+    /// Once no step came for [`TOUCHPAD_COAST_MS`]: the momentum to carry on with, if the steps were fast enough.
+    /// Starts it at most once per pause.
+    pub fn lift(&mut self, t_ms: f64) -> Option<Fling> {
+        let last = self.last_ms?;
+        if self.coasting || t_ms - last < TOUCHPAD_COAST_MS {
+            return None;
+        }
+        self.coasting = true;
+        self.tracker.velocity(last, TOUCHPAD_FLING_MAX)
+    }
+
+    /// The momentum moved the view by `(dx, dy)` at `t_ms`: if the fingers turn out to be still on the touchpad,
+    /// the next steps make up for it.
+    pub fn coasted(&mut self, t_ms: f64, dx: f64, dy: f64) {
+        if self.coasting && self.swiping(t_ms) {
+            self.credit.0 += dx;
+            self.credit.1 += dy;
+        }
     }
 
     /// Something else took over the view: no momentum from these steps.
     pub fn cancel(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// The part of a step still to apply after an early momentum moved `credit` ahead: steps in the same direction use
+/// the credit up first, a step back drops it.
+fn take_credit(step: f64, credit: &mut f64) -> f64 {
+    if step == 0.0 || *credit == 0.0 {
+        return step;
+    }
+    if step.signum() != credit.signum() {
+        *credit = 0.0;
+        return step;
+    }
+    if step.abs() >= credit.abs() {
+        let rest = step - *credit;
+        *credit = 0.0;
+        rest
+    } else {
+        *credit -= step;
+        0.0
     }
 }
 
@@ -427,12 +493,61 @@ mod tests {
             pad.step(k as f64 * 8.0, 0.0, -20.0);
         }
         let last = 11.0 * 8.0;
-        assert_eq!(pad.waiting_ms(last + 10.0), Some(TOUCHPAD_LIFT_MS - 10.0));
-        assert!(pad.lift(last + 20.0).is_none(), "fingers may still move");
-        let fling = pad.lift(last + TOUCHPAD_LIFT_MS).expect("momentum");
+        assert_eq!(pad.waiting_ms(last + 10.0), Some(TOUCHPAD_COAST_MS - 10.0));
+        assert!(pad.lift(last + 10.0).is_none(), "fingers may still move");
+        let fling = pad.lift(last + TOUCHPAD_COAST_MS).expect("momentum");
         assert!((fling.vy + 2500.0).abs() < 1.0, "{fling:?}");
         assert_eq!(fling.vx, 0.0);
         assert_eq!(pad.waiting_ms(last + 100.0), None, "over");
+        assert!(pad.lift(last + 30.0).is_none(), "only once");
+    }
+
+    #[test]
+    fn a_fast_touchpad_swipe_keeps_its_speed_up_to_the_touchpad_limit() {
+        let mut pad = TouchpadScroll::default();
+        // 120 points every 8 ms: 15000 points per second, faster than a finger swipe may carry on.
+        for k in 0..12 {
+            pad.step(k as f64 * 8.0, 0.0, -120.0);
+        }
+        let fling = pad.lift(11.0 * 8.0 + TOUCHPAD_COAST_MS).expect("momentum");
+        assert!(-fling.vy > FLING_MAX * 2.0, "{fling:?}");
+        assert!(-fling.vy <= TOUCHPAD_FLING_MAX + 1e-9, "{fling:?}");
+    }
+
+    #[test]
+    fn steps_after_an_early_momentum_make_up_for_its_distance() {
+        let mut pad = TouchpadScroll::default();
+        for k in 0..12 {
+            pad.step(k as f64 * 8.0, 0.0, -20.0);
+        }
+        let last = 11.0 * 8.0;
+        assert!(pad.lift(last + TOUCHPAD_COAST_MS).is_some());
+        // The momentum ran 45 points ahead, then the fingers moved on: the steps first make up for it.
+        pad.coasted(last + 25.0, 0.0, -45.0);
+        assert_eq!(pad.step(last + 30.0, 0.0, -20.0), (0.0, 0.0));
+        assert_eq!(pad.step(last + 38.0, 0.0, -20.0), (0.0, 0.0));
+        assert_eq!(pad.step(last + 46.0, 0.0, -20.0), (0.0, -15.0));
+        assert_eq!(pad.step(last + 54.0, 0.0, -20.0), (0.0, -20.0));
+        assert!(
+            pad.running(),
+            "steps run again, the next pause may start a momentum"
+        );
+    }
+
+    #[test]
+    fn a_step_back_or_a_new_swipe_drops_the_credit() {
+        let mut pad = TouchpadScroll::default();
+        for k in 0..12 {
+            pad.step(k as f64 * 8.0, 0.0, -20.0);
+        }
+        let last = 11.0 * 8.0;
+        pad.lift(last + TOUCHPAD_COAST_MS);
+        pad.coasted(last + 25.0, 0.0, -45.0);
+        assert_eq!(pad.step(last + 30.0, 0.0, 10.0), (0.0, 10.0), "back");
+        pad.lift(last + 30.0 + TOUCHPAD_COAST_MS);
+        pad.coasted(last + 55.0, 0.0, 30.0);
+        // Long after the momentum started: a new swipe, the old credit no longer counts.
+        assert_eq!(pad.step(last + 200.0, 0.0, 20.0), (0.0, 20.0));
     }
 
     #[test]
@@ -442,7 +557,7 @@ mod tests {
         for k in 0..20 {
             pad.step(k as f64 * 16.0, 0.0, 1.0);
         }
-        assert!(pad.lift(19.0 * 16.0 + TOUCHPAD_LIFT_MS).is_none());
+        assert!(pad.lift(19.0 * 16.0 + TOUCHPAD_COAST_MS).is_none());
         assert_eq!(pad.waiting_ms(1000.0), None);
     }
 

@@ -107,6 +107,7 @@ mod title_bar;
 mod trace;
 #[cfg(target_arch = "wasm32")]
 mod web;
+mod wheel_scroll;
 
 use editor::{EdAction, Editor};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};

@@ -358,6 +358,8 @@ pub(super) struct Note {
     /// Scroll positions of source and reading view, and those to take over in the next frame.
     offsets: [f32; 2],
     follow: [Option<f32>; 2],
+    /// Wheel and touchpad scrolling of the source, reading and writing view (`wheel_scroll.rs`).
+    scroll: [crate::wheel_scroll::PaneScroll; 3],
 }
 
 impl Note {
@@ -394,6 +396,7 @@ impl Note {
             find: None,
             offsets: [0.0; 2],
             follow: [None; 2],
+            scroll: Default::default(),
         }
     }
 
@@ -1589,9 +1592,10 @@ impl Note {
                 .max_rect(rect),
         );
         pane.set_clip_rect(ui.clip_rect().intersect(rect));
-        let mut area = egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt(("markdown_source", self.serial))
             .auto_shrink(false);
+        let mut area = self.scroll[0].drive(&pane, rect, area);
         if let Some(offset) = self.follow[0].take() {
             area = area.vertical_scroll_offset(offset);
         }
@@ -1666,6 +1670,7 @@ impl Note {
                 ctx.request_repaint();
             }
         });
+        self.scroll[0].shown(out.state.clamped_offset().y);
         (
             out.state.clamped_offset().y,
             (out.content_size.y - out.inner_rect.height()).max(0.0),
@@ -1692,9 +1697,10 @@ impl Note {
                 .max_rect(rect),
         );
         pane.set_clip_rect(ui.clip_rect().intersect(rect));
-        let mut area = egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt(("markdown_reading", self.serial))
             .auto_shrink(false);
+        let mut area = self.scroll[1].drive(&pane, rect, area);
         if let Some(offset) = self.follow[1].take() {
             area = area.vertical_scroll_offset(offset);
         }
@@ -1722,6 +1728,7 @@ impl Note {
             ui.add_space(rect.height() * 0.4);
             click
         });
+        self.scroll[1].shown(out.state.clamped_offset().y);
         (
             out.inner,
             (

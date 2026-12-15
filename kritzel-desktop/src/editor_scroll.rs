@@ -312,6 +312,9 @@ impl Editor {
         self.scroll_clamp(rect);
         let after = self.doc_origin(&lay);
         let moved = ((after.x - before.x) as f64, (after.y - before.y) as f64);
+        // Touchpad momentum that started while the fingers may still move: their next steps make up for it.
+        let now_ms = ctx.input(|i| i.time) * 1000.0;
+        self.touchpad.coasted(now_ms, moved.0, moved.1);
         self.follow_scroll(rect, None);
         self.fling = fling.after_step(dt, want, moved).then_some(fling);
         if self.fling.is_some() {
@@ -737,8 +740,16 @@ mod tests {
             );
             assert!(ed.wheel_glide.is_none(), "no glide for touchpad steps");
         }
-        // A whole notch in the same view still glides.
-        frame_at(&mut ed, &ctx, Some(1040), vec![step(-1.0)], vec![]);
+        // User report 2026-12-15: a touchpad step of exactly one line in the middle of a swipe moves at once too.
+        let before = ed.offset.y;
+        frame_at(&mut ed, &ctx, Some(1032), vec![step(-1.0)], vec![]);
+        assert!(
+            (ed.offset.y - before + 40.0).abs() < 0.01,
+            "whole line within a swipe"
+        );
+        assert!(ed.wheel_glide.is_none(), "no glide within a swipe");
+        // A whole notch well after the swipe still glides.
+        frame_at(&mut ed, &ctx, Some(1200), vec![step(-1.0)], vec![]);
         assert!(ed.wheel_glide.is_some(), "a wheel notch glides");
     }
 
@@ -776,13 +787,21 @@ mod tests {
             (swiped - 240.0).abs() < 0.01,
             "steps move at once: {swiped}"
         );
-        // Within 50 ms after the last step the fingers may still move: no momentum yet.
+        // Right after the last step the fingers may still move: no momentum yet. User report 2026-12-15: waiting
+        // 50 ms made the page stand still before it carried on; the momentum now starts once a step is overdue.
         let last = t - 8;
-        while t < last + 40 {
+        while ((t - last) as f64) < kritzel_core::scroll_view::TOUCHPAD_COAST_MS {
             frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
             assert!(ed.fling.is_none(), "{} ms after the last step", t - last);
             t += 8;
         }
+        frame_at(&mut ed, &ctx, Some(t), vec![], vec![]);
+        assert!(
+            ed.fling.is_some(),
+            "momentum {} ms after the last step",
+            t - last
+        );
+        t += 8;
         // After the lift the page carries on and then comes to rest.
         let mut out = None;
         for _ in 0..250 {

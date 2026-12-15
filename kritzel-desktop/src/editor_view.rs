@@ -544,7 +544,14 @@ impl Editor {
             });
             (scroll, notches) = if wheel {
                 let options = ui.ctx().options(|o| o.input_options);
-                ui.input(|i| wheel_input(i, &options, rect.height()))
+                ui.input(|i| {
+                    crate::wheel_scroll::wheel_input(
+                        i,
+                        &options,
+                        rect.height(),
+                        self.touchpad.swiping(i.time * 1000.0),
+                    )
+                })
             } else {
                 (Vec2::ZERO, Vec2::ZERO)
             };
@@ -593,11 +600,14 @@ impl Editor {
             self.scroll_probe.direct += scroll;
             self.scroll_probe.notches += notches;
             if scroll != Vec2::ZERO {
-                self.pan_view(scroll);
-                // Touchpad steps (only these move at once in the continuous view): momentum after the lift.
+                // Touchpad steps (only these move at once in the continuous view): momentum after the lift; a step
+                // after an early momentum moves only what the momentum did not cover yet.
                 if glides && self.scroll_mode() {
                     let now_ms = ui.input(|i| i.time) * 1000.0;
-                    self.touchpad.step(now_ms, scroll.x as f64, scroll.y as f64);
+                    let (x, y) = self.touchpad.step(now_ms, scroll.x as f64, scroll.y as f64);
+                    self.pan_view(vec2(x as f32, y as f32));
+                } else {
+                    self.pan_view(scroll);
                 }
             }
             if notches != Vec2::ZERO {
@@ -716,72 +726,6 @@ impl Editor {
 /// How long after the last movement (zoom, pan) the finished shapes are only transformed before
 /// everything is re-laid out in the new view (mainly makes text sharp again).
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
-
-/// This frame's wheel input for the canvas in points: `(at once, glide)`. Converted and turned like egui does it
-/// (lines, pages, Shift for sideways, nothing while the zoom modifier is held, which zooms). Touchpad steps move at
-/// once, mouse wheel notches glide ([`is_wheel_notch`]).
-fn wheel_input(
-    i: &egui::InputState,
-    options: &egui::InputOptions,
-    page_height: f32,
-) -> (Vec2, Vec2) {
-    let (mut direct, mut notches) = (Vec2::ZERO, Vec2::ZERO);
-    for event in &i.events {
-        let egui::Event::MouseWheel {
-            unit,
-            delta,
-            phase: egui::TouchPhase::Move,
-            source,
-            modifiers,
-        } = event
-        else {
-            continue;
-        };
-        if modifiers.matches_any(options.zoom_modifier) {
-            continue;
-        }
-        let mut d = match unit {
-            egui::MouseWheelUnit::Point => *delta,
-            egui::MouseWheelUnit::Line => options.line_scroll_speed * *delta,
-            egui::MouseWheelUnit::Page => page_height * *delta,
-        };
-        let sideways = modifiers.matches_any(options.horizontal_scroll_modifier);
-        let upright = modifiers.matches_any(options.vertical_scroll_modifier);
-        if sideways && !upright {
-            d = vec2(d.x + d.y, 0.0);
-        } else if upright && !sideways {
-            d = vec2(0.0, d.x + d.y);
-        }
-        if is_wheel_notch(*unit, *delta, *source) {
-            notches += d;
-        } else {
-            direct += d;
-        }
-    }
-    (direct, notches)
-}
-
-/// Whether a wheel event is a mouse wheel notch (glides) rather than a touchpad step (moves at once).
-///
-/// Windows reports touchpads with the same message as mouse wheels; winit turns both into lines, with a source the
-/// app cannot see (user report 2026-12-14: touchpad scrolling glided behind the fingers and then caught up with
-/// Windows' own momentum, so one swipe felt like two scrolls). A mouse wheel notch is a whole number of lines
-/// (`WHEEL_DELTA`, also on Wayland's discrete steps), a touchpad or a high-resolution wheel sends fractions, which
-/// are already smooth; browsers tell them apart the same way. Point steps glide only where they stand for notches:
-/// a known wheel, or the browser host, whose wheels report about 100 points per notch.
-fn is_wheel_notch(unit: egui::MouseWheelUnit, delta: Vec2, source: egui::MouseWheelSource) -> bool {
-    use egui::{MouseWheelSource as Source, MouseWheelUnit as Unit};
-    if matches!(source, Source::Trackpad | Source::Momentum) {
-        return false;
-    }
-    let whole = |v: f32| (v - v.round()).abs() < 1e-3;
-    match unit {
-        Unit::Line | Unit::Page => delta != Vec2::ZERO && whole(delta.x) && whole(delta.y),
-        Unit::Point => {
-            delta.length() >= 8.0 && (source == Source::Wheel || cfg!(target_arch = "wasm32"))
-        }
-    }
-}
 
 /// Wheel movement applied this frame, for the scroll trace. Constant work: two additions per frame with wheel input.
 #[derive(Default)]
