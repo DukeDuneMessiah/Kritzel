@@ -8,8 +8,10 @@
 //!   (space below the text, field `mh`); the square outside at the bottom left moves the box.
 //!
 //! Everything only changes the draft; it is committed on done as one undo step. On a sheet (not the endless
-//! canvas) dragging, resizing and nudging keep the box on its page (`text::geometry::keep_on_page`), and the box
-//! is drawn only inside the canvas (user report 2026-12-15: it could be dragged off the page and over the app's bars).
+//! canvas) resizing and nudging keep the box on its page (`text::geometry::keep_on_page`), and the box is drawn only
+//! inside the canvas (user report 2026-12-15: it could be dragged off the page and over the app's bars). Dragging
+//! keeps it on its page too, except where several pages are shown: there it moves freely and, when dropped, belongs
+//! to the page under its centre (`Editor::drop_text_box`).
 
 use super::text::{FrameDrag, TextMode};
 use super::{Editor, View, round2};
@@ -44,6 +46,8 @@ impl Editor {
             let page = self.page_ref();
             (page.w, page.h)
         });
+        // Several pages shown: the box may be dragged onto another one (checked when it is dropped).
+        let across_pages = self.multi_view();
         let Some(draft) = &mut self.text_edit else {
             return;
         };
@@ -260,7 +264,7 @@ impl Editor {
             let from_top = from_left;
             match draft.drag {
                 Some(FrameDrag::Move { x, y }) => {
-                    let (nx, ny) = match sheet {
+                    let (nx, ny) = match sheet.filter(|_| !across_pages) {
                         Some((pw, ph)) => kritzel_core::text::geometry::keep_on_page(
                             x + dx,
                             y + dy,
@@ -322,8 +326,13 @@ impl Editor {
             }
             ctx.request_repaint();
         } else if draft.drag.is_some() && !ui.input(|i| i.pointer.any_down()) {
+            let moved = matches!(draft.drag, Some(FrameDrag::Move { .. }));
             draft.drag = None;
             draft.scale_start = None;
+            if moved && across_pages {
+                self.drop_text_box(layout.w, layout.h);
+                return;
+            }
         }
 
         if draft.mode == TextMode::Writing {

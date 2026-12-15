@@ -115,6 +115,24 @@ impl Editor {
         before + kritzel_core::comments::rank(order, &c.id, point) as u32 + 1
     }
 
+    /// A free comment marker of page `index` as it is drawn: with its shown number in `n` (`None` when that is the
+    /// stored one, or for anything else). Every path that draws page elements goes through this, also the one used
+    /// while scrolling or zooming (user report 2026-12-15: the stored numbers showed while scrolling).
+    pub(super) fn numbered(&self, index: usize, e: &Element) -> Option<Element> {
+        let Element::Comment(c) = e else {
+            return None;
+        };
+        if kritzel_core::comments::anchor(c).is_some() {
+            return None;
+        }
+        let n = self.comment_number(index, c) as f64;
+        (n != c.n).then(|| {
+            let mut c = c.clone();
+            c.n = n;
+            Element::Comment(c)
+        })
+    }
+
     /// Index of the page with this id.
     pub(super) fn page_index_of(&self, id: &str) -> Option<usize> {
         self.file.meta.pages.iter().position(|p| p.id == id)
@@ -173,6 +191,15 @@ mod tests {
             panic!()
         };
         assert_eq!(next.n, 1.0);
+        // Every drawing path (also the one used while scrolling) draws a marker through `numbered`.
+        let Some(Element::Comment(drawn)) = ed.numbered(1, &ed.file.pages["p2"].elements[0]) else {
+            panic!("drawn with its shown number")
+        };
+        assert_eq!(drawn.n, 3.0);
+        let low = ed.elements()[0].clone();
+        assert!(
+            matches!(ed.numbered(0, &low), Some(Element::Comment(c)) if c.id == "low" && c.n == 2.0)
+        );
         // A new comment whose sheet is still open shows the number it will get.
         let Element::Comment(draft) = comment("new", 10.0, 400.0, 9.0) else {
             panic!()

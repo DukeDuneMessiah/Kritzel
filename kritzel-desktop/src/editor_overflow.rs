@@ -426,6 +426,119 @@ impl Editor {
         self.take_over(hits)
     }
 
+    /// A text box (`w` × `h`) dragged in a view with several pages was dropped. It belongs to the page under its
+    /// centre (user report 2026-12-15: a box could no longer be dragged onto another page): moved into that page's
+    /// points and kept on it, together with the comments on it, as one undo step; the box stays selected there.
+    /// Dropped on its own page or beside every page, it is kept on its own page.
+    pub(super) fn drop_text_box(&mut self, w: f64, h: f64) {
+        let (Some(rect), Some(draft)) = (self.canvas_rect, self.text_edit.as_ref()) else {
+            return;
+        };
+        let view = self.view(rect);
+        let (x, y) = (draft.value.x, draft.value.y);
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let inside = |page: &kritzel_core::model::PageRef, x: f64, y: f64| {
+            page.endless != Some(true) && x >= 0.0 && y >= 0.0 && x <= page.w && y <= page.h
+        };
+        let target = (!inside(self.page_ref(), cx, cy))
+            .then(|| {
+                self.overflow_pages(rect, view, self.page)
+                    .into_iter()
+                    .find(|&(j, (dx, dy))| inside(&self.file.meta.pages[j], cx - dx, cy - dy))
+            })
+            .flatten();
+        let Some((j, (dx, dy))) = target else {
+            // Its own page: back onto it.
+            if !self.is_endless_page() {
+                let page = self.page_ref();
+                let (px, py) =
+                    kritzel_core::text::geometry::keep_on_page(x, y, w, h, page.w, page.h);
+                if let Some(draft) = &mut self.text_edit {
+                    draft.value.x = round2(px);
+                    draft.value.y = round2(py);
+                }
+            }
+            return;
+        };
+        // Commit the box where it was dropped, then move it with its comments; both as one step.
+        let before = self.elements().to_vec();
+        let steps = self.undo.len();
+        let existing = draft.existing.as_ref().map(|t| t.id.clone());
+        let count = self.elements().len();
+        self.finish_text();
+        self.undo.truncate(steps);
+        let id = existing.or_else(|| {
+            (self.elements().len() > count)
+                .then(|| {
+                    self.elements()
+                        .last()
+                        .and_then(|e| e.id())
+                        .map(str::to_owned)
+                })
+                .flatten()
+        });
+        let Some(id) = id else {
+            return;
+        };
+        let Some((bx, by)) = self.elements().iter().find_map(|e| match e {
+            Element::Text(t) if t.id == id => Some((t.x, t.y)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let target = &self.file.meta.pages[j];
+        let (nx, ny) =
+            kritzel_core::text::geometry::keep_on_page(bx - dx, by - dy, w, h, target.w, target.h);
+        let target_id = target.id.clone();
+        let goes = |e: &Element| match e {
+            Element::Text(t) => t.id == id,
+            Element::Comment(c) => match kritzel_core::comments::anchor(c) {
+                Some(kritzel_core::comments::Anchor::Text { id: of, .. }) => of == id,
+                Some(kritzel_core::comments::Anchor::Elements { ids }) => ids == [id.clone()],
+                _ => false,
+            },
+            _ => false,
+        };
+        let (moving, rest): (Vec<Element>, Vec<Element>) =
+            self.elements().iter().cloned().partition(|e| goes(e));
+        let ids: Vec<String> = moving
+            .iter()
+            .filter_map(|e| e.id().map(str::to_owned))
+            .collect();
+        let shift = kritzel_core::selection::Command::Transform {
+            transform: kritzel_core::selection::Transform {
+                dx: round2(nx) - bx,
+                dy: round2(ny) - by,
+                ..Default::default()
+            },
+        };
+        let Ok(moved) = kritzel_core::selection::apply(&moving, &ids, &shift) else {
+            return;
+        };
+        let before_target = self
+            .file
+            .pages
+            .get(&target_id)
+            .map(|p| p.elements.clone())
+            .unwrap_or_default();
+        *self.elements_mut() = rest;
+        self.other_page_elements_mut(&target_id).extend(moved);
+        self.undo.push(PageEdit::Group(vec![
+            PageEdit::Other(
+                target_id,
+                kritzel_core::history::ElementEdit::Replace(before_target),
+            ),
+            kritzel_core::history::ElementEdit::Replace(before).into(),
+        ]));
+        self.redo.clear();
+        self.page_redo.clear();
+        self.dirty = true;
+        self.invalidate_shapes();
+        self.go_aligned(j, super::scroll::Align::Keep);
+        // Still selected, now on its new page (`adopt_text_selection`).
+        self.sel = vec![id];
+    }
+
     /// Moves the `hits` of other pages onto the current page at the same place on screen, one undo step; returns
     /// their ids.
     fn take_over(&mut self, hits: Vec<(usize, (f64, f64), Vec<String>)>) -> Vec<String> {
@@ -797,5 +910,111 @@ mod tests {
         assert_eq!(ed.page, 1);
         let draft = ed.text_edit.as_ref().expect("the box is selected");
         assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
+    }
+
+    fn mouse_drag(ed: &mut Editor, ctx: &egui::Context, from: egui::Pos2, to: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(ed, ctx, vec![egui::Event::PointerMoved(from)], vec![]);
+        frame_with(ed, ctx, vec![button(from, true)], vec![]);
+        for i in 1..=6 {
+            let p = from + (to - from) * (i as f32 / 6.0);
+            frame_with(ed, ctx, vec![egui::Event::PointerMoved(p)], vec![]);
+        }
+        frame_with(ed, ctx, vec![button(to, false)], vec![]);
+        frame_with(ed, ctx, vec![], vec![]);
+        frame_with(ed, ctx, vec![], vec![]);
+    }
+
+    /// User report 2026-12-15: with the box kept on its page, it could no longer be dragged onto another page. Where
+    /// several pages are shown it can, and then belongs to the page it was dropped on, with its comment.
+    #[test]
+    fn a_text_box_dragged_onto_the_next_page_moves_there_with_its_comment() {
+        let (mut ed, ctx) = overflowing_stroke(Tool::Text);
+        let elements = serde_json::json!([
+            {"t": "x", "id": "tb", "text": "Hallo Welt", "x": 100.0, "y": 700.0, "size": 20.0, "c": -16777216},
+            {"t": "c", "id": "c1", "x": 0.0, "y": 0.0, "n": 1.0,
+             "anchor": {"k": "text", "id": "tb", "from": 0, "to": 5, "r": [[2.0, 0.0, 50.0, 25.0]]}},
+            {"t": "c", "id": "free", "x": 40.0, "y": 40.0, "n": 2.0}
+        ]);
+        ed.file.pages.get_mut("p1").unwrap().elements = serde_json::from_value(elements).unwrap();
+        ed.file.pages.get_mut("p2").unwrap().elements.clear();
+        frame(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.page, 0);
+        ed.open_text(110.0, 705.0);
+        frame(&mut ed, &ctx, vec![]);
+        frame(&mut ed, &ctx, vec![]);
+        let field = ed
+            .text_edit
+            .as_ref()
+            .expect("box selected")
+            .screen_rect
+            .unwrap();
+        // Its centre to a point 100 points into page 2.
+        let to = screen(&ed, 1, 160.0, 100.0);
+        mouse_drag(&mut ed, &ctx, field.center(), to);
+        assert_eq!(ed.page, 1, "page 2 became current");
+        let p1: Vec<_> = ed.file.pages["p1"]
+            .elements
+            .iter()
+            .filter_map(|e| e.id())
+            .collect();
+        assert_eq!(p1, ["free"], "box and its comment left page 1");
+        let Some(Element::Text(t)) = ed.file.pages["p2"]
+            .elements
+            .iter()
+            .find(|e| e.id() == Some("tb"))
+        else {
+            panic!("box on page 2");
+        };
+        assert!(t.y > 50.0 && t.y < 150.0, "in page 2's points: {}", t.y);
+        assert!(
+            ed.file.pages["p2"]
+                .elements
+                .iter()
+                .any(|e| e.id() == Some("c1"))
+        );
+        // Its words are still highlighted there.
+        let Some(Element::Comment(c)) = ed.file.pages["p2"]
+            .elements
+            .iter()
+            .find(|e| e.id() == Some("c1"))
+        else {
+            panic!()
+        };
+        let areas = kritzel_core::comments::anchor_rects(c, &ed.file.pages["p2"].elements);
+        assert!(!areas.is_empty() && areas[0].t >= t.y);
+        frame(&mut ed, &ctx, vec![]);
+        let draft = ed.text_edit.as_ref().expect("still selected");
+        assert_eq!(draft.existing.as_ref().map(|t| t.id.as_str()), Some("tb"));
+        // One undo puts it back on page 1.
+        ed.text_edit = None;
+        ed.do_undo();
+        assert!(ed.file.pages["p2"].elements.is_empty());
+        assert_eq!(ed.file.pages["p1"].elements.len(), 3);
+    }
+
+    /// Dropped in the gap between pages or beside them it stays on its page, inside it.
+    #[test]
+    fn a_text_box_dropped_beside_the_pages_stays_on_its_page() {
+        let (mut ed, ctx) = overflowing_stroke(Tool::Text);
+        let text = serde_json::json!({"t": "x", "id": "tb", "text": "Hallo", "x": 100.0, "y": 600.0,
+            "size": 20.0, "c": -16777216});
+        ed.file.pages.get_mut("p1").unwrap().elements = vec![serde_json::from_value(text).unwrap()];
+        ed.file.pages.get_mut("p2").unwrap().elements.clear();
+        frame(&mut ed, &ctx, vec![]);
+        ed.open_text(110.0, 605.0);
+        frame(&mut ed, &ctx, vec![]);
+        frame(&mut ed, &ctx, vec![]);
+        let field = ed.text_edit.as_ref().unwrap().screen_rect.unwrap();
+        let to = screen(&ed, 0, -150.0, 600.0);
+        mouse_drag(&mut ed, &ctx, field.center(), to);
+        assert_eq!(ed.page, 0);
+        let draft = ed.text_edit.as_ref().expect("still selected");
+        assert!(draft.value.x >= 0.0, "back on the page: {}", draft.value.x);
     }
 }

@@ -491,17 +491,7 @@ impl Editor {
                 }
                 // A free comment marker shows its number through the notebook (`editor_comment_numbers`); it is
                 // drawn again when that number changes. Anchored comments draw their badge elsewhere.
-                let renumbered = match e {
-                    Element::Comment(c) if kritzel_core::comments::anchor(c).is_none() => {
-                        let n = self.comment_number(j, c) as f64;
-                        (n != c.n).then(|| {
-                            let mut c = c.clone();
-                            c.n = n;
-                            Element::Comment(c)
-                        })
-                    }
-                    _ => None,
-                };
+                let renumbered = self.numbered(j, e);
                 let e = renumbered.as_ref().unwrap_or(e);
                 let number = match e {
                     Element::Comment(c) => c.n.to_bits(),
@@ -810,6 +800,8 @@ impl Editor {
                 let Some(cached) = self.cache.get(id).filter(|c| c.view == set_in) else {
                     continue;
                 };
+                let renumbered = self.numbered(j, element);
+                let element = renumbered.as_ref().unwrap_or(element);
                 let mut shape = if render::has_galleys(element) {
                     // The rasterized dry layer can outlive a font-atlas rebuild.
                     // Refresh glyphs only when using the vector gesture path.

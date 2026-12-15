@@ -114,6 +114,9 @@ impl Editor {
             if let Element::Image(image) = element {
                 ready &= self.textures.contains_key(&image.file);
             }
+            // Comment markers with the numbers the app shows (`editor_comment_numbers`).
+            let renumbered = self.numbered(slice.page, element);
+            let element = renumbered.as_ref().unwrap_or(element);
             painter.add(render::element(
                 element,
                 k,
