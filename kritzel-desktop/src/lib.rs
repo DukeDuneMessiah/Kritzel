@@ -2422,7 +2422,7 @@ impl eframe::App for App {
                 || (resize_edge
                     && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_down()));
             if !self.settings_open && !navigation_modal {
-                back = ed.shortcuts(&ctx);
+                ed.shortcuts(&ctx);
             }
             #[cfg(not(target_arch = "wasm32"))]
             let t_ed = Instant::now();

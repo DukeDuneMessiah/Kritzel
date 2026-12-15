@@ -6127,7 +6127,7 @@ impl Editor {
         }
     }
 
-    pub fn shortcuts(&mut self, ctx: &egui::Context) -> bool {
+    pub fn shortcuts(&mut self, ctx: &egui::Context) {
         if self.pdf_clip.is_some()
             || self.search_window.is_some()
             || self.media.has_dialog()
@@ -6135,16 +6135,16 @@ impl Editor {
             || self.alignment.is_some()
             || self.active().alignment.is_some()
         {
-            return false;
+            return;
         }
         // An open comment: keys and clipboard act on its sheet (`editor_comments`).
         if self.active().comment.is_some() {
             self.comment_sheet_shortcuts(ctx);
-            return false;
+            return;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.begin_search();
-            return false;
+            return;
         }
         // Ctrl+Alt+M like Word: comment the selection, otherwise a new comment at the pointer (or in the middle).
         if ctx.input_mut(|input| {
@@ -6154,60 +6154,61 @@ impl Editor {
             )
         }) {
             self.comment_shortcut();
-            return false;
+            return;
         }
         self.clipboard_shortcuts(ctx);
         if self.split.active {
             if let Some(right) = &mut self.split.editor {
-                return right.shortcuts(ctx);
+                right.shortcuts(ctx);
+                return;
             }
         }
         if self.inline_table.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_inline_table();
             }
-            return false;
+            return;
         }
         if self.cards.writing() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_note_card();
             }
-            return false;
+            return;
         }
         if self.text_edit.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.finish_text();
             }
-            return false;
+            return;
         }
         if ctx.egui_wants_keyboard_input() {
-            return false;
+            return;
         }
         // The open snippet bar closes itself on Escape; everything else (copy, cut, paste, undo) keeps working.
         if self.block_gallery.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             if self.cancel_comment_tool() || self.clear_pdf_text() || self.clear_pdf_matches() {
-                return false;
+                return;
             }
             if self.object_context.is_some()
                 || self.object_touch.is_some()
                 || self.shape_touch.is_some()
             {
                 self.cancel_object_touch();
-                return false;
+                return;
             }
             if self.study.state.active {
                 self.set_study_mode(false);
-                return false;
+                return;
             }
             if self.study.covering {
                 self.toggle_cover_tool();
-                return false;
+                return;
             }
             if self.live.is_some() {
                 self.cancel_canvas_input();
-                return false;
+                return;
             }
             if self.shape_menu
                 || self.width_menu
@@ -6218,9 +6219,19 @@ impl Editor {
                 self.width_menu = false;
                 self.shape_draft = None;
                 self.text_tap = None;
-                return false;
+                return;
             }
-            return true;
+            // Escape leaves what is going on, never the notebook (user report 2026-12-15: it went back to the
+            // library, while Escape usually means leaving the current tool): first a selection, then a tool other
+            // than a pen goes back to the pen.
+            if !self.sel.is_empty() || self.sel_bar.is_some() {
+                self.sel.clear();
+                self.pinch_selection.clear();
+                self.sel_bar = None;
+            } else if !matches!(self.tool, Tool::Pen(_)) {
+                self.select_tool(Tool::Pen(self.shape_pen));
+            }
+            return;
         }
         if ctx.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
@@ -6255,7 +6266,6 @@ impl Editor {
         if fit {
             self.fit_pending = true;
         }
-        false
     }
 
     /// A pen stroke is being drawn. The UI itself then does not need its intermediate points.

@@ -2214,7 +2214,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                     ..Default::default()
                 },
                 |ui| {
-                    assert!(!ed.shortcuts(ui.ctx()));
+                    ed.shortcuts(ui.ctx());
                 },
             );
             output.textures_delta.clear();
@@ -2223,6 +2223,50 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 assert_eq!(ed.elements(), saved);
             }
         }
+    }
+
+    /// User report 2026-12-15: Escape left the notebook for the library. It now leaves what is going on: first the
+    /// selection, then a tool other than a pen goes back to the pen; with the pen it does nothing.
+    #[test]
+    fn escape_leaves_the_selection_then_the_tool_but_never_the_notebook() {
+        let mut ed = editor();
+        ed.open_text(20.0, 30.0);
+        ed.text_edit.as_mut().unwrap().value.text = "Saved".into();
+        ed.finish_text();
+        ed.select_tool(Tool::Pen("FOUNTAIN"));
+        ed.select_tool(Tool::Eraser);
+        ed.sel = vec![ed.elements()[0].id().unwrap().to_string()];
+        let ctx = egui::Context::default();
+        let escape = |ed: &mut Editor| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| ed.shortcuts(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        escape(&mut ed);
+        assert!(ed.sel.is_empty(), "first the selection");
+        assert!(ed.tool == Tool::Eraser, "the tool stays for now");
+        escape(&mut ed);
+        assert!(
+            ed.tool == Tool::Pen("FOUNTAIN"),
+            "back to the pen it came from"
+        );
+        escape(&mut ed);
+        assert!(
+            ed.tool == Tool::Pen("FOUNTAIN"),
+            "with the pen nothing happens"
+        );
+        assert_eq!(ed.elements().len(), 1);
     }
 
     #[test]
@@ -2252,7 +2296,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                     ..Default::default()
                 },
                 |ui| {
-                    assert!(!ed.shortcuts(ui.ctx()));
+                    ed.shortcuts(ui.ctx());
                 },
             );
             output.textures_delta.clear();
@@ -2275,7 +2319,7 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
                 ..Default::default()
             },
             |ui| {
-                assert!(!ed.shortcuts(ui.ctx()));
+                ed.shortcuts(ui.ctx());
                 ed.canvas(
                     ui,
                     &Theme::LIGHT,
