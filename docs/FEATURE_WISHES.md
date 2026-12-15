@@ -968,9 +968,11 @@ Plan, in this order:
 6. **Third round of feedback.** **Done 2026-12-15:** bold, italic and strikethrough switch like in a word processor
    (`markdown/emphasis.rs`): a selection that holds the format anywhere loses it there, the parts outside keep it, the
    next press formats the whole selection and joins it with formatted text right beside it; the selection stays, and
-   new markers never cross those of other formats. A quote goes on line by line (`> eins` / `> zwei` instead of a
-   new paragraph with `>` between); every line of a quote is a line of its own in the view (`Block::line`), and
-   Backspace at the start of one joins the line above.
+   new markers never cross those of other formats. Enter in a quote goes on with a line break (two spaces at the
+   end of the line, shown by every Markdown reader) instead of a new paragraph with `>` between; each line after a
+   line break is a block of its own (`Block::line`), and Backspace at the start of one joins the line above. A quote
+   is drawn with one bar from its first to its last block, so its lines and paragraphs no longer look like several
+   quotes.
 
 ### 2026-12-14 · Editing coordinate systems with the pen
 

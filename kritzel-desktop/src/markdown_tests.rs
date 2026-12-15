@@ -712,24 +712,24 @@ fn blocks_are_selected_together_over_their_edges() {
 
 #[test]
 fn quotes_code_and_tables_are_left_with_enter() {
-    // A quote goes on line by line, as one quote.
+    // A quote goes on line by line, as one quote: a line break of two spaces, no new paragraph.
     let mut b = writing("write-leave", "> Zitat\n", 7);
     keys(&mut b, &[Key::Enter]);
     typed_slowly(&mut b, "weiter");
-    assert_eq!(b.note().text, "> Zitat\n> weiter\n");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter\n");
     assert_eq!(b.note().writing.shown(), "weiter");
     keys(&mut b, &[Key::Enter]);
     typed_slowly(&mut b, "drei");
-    assert_eq!(b.note().text, "> Zitat\n> weiter\n> drei\n");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter  \n> drei\n");
     // Backspace at the start of a line joins the line above.
     let ctx = b.ctx.clone();
-    b.note().select(&ctx, 19..19);
+    b.note().select(&ctx, 23..23);
     b.run(vec![]);
     b.run(vec![]);
     keys(&mut b, &[Key::Backspace]);
-    assert_eq!(b.note().text, "> Zitat\n> weiterdrei\n");
+    assert_eq!(b.note().text, "> Zitat  \n> weiterdrei\n");
     b.key(Key::Z, Modifiers::COMMAND);
-    assert_eq!(b.note().text, "> Zitat\n> weiter\n> drei\n");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter  \n> drei\n");
     // An empty line ends the quote.
     let end = b.note().text.chars().count() - 1;
     b.note().select(&ctx, end..end);
@@ -737,7 +737,7 @@ fn quotes_code_and_tables_are_left_with_enter() {
     b.run(vec![]);
     keys(&mut b, &[Key::Enter, Key::Enter]);
     typed_slowly(&mut b, "danach");
-    assert_eq!(b.note().text, "> Zitat\n> weiter\n> drei\n\ndanach\n");
+    assert_eq!(b.note().text, "> Zitat  \n> weiter  \n> drei\n\ndanach\n");
 
     let mut b = writing("write-code", "```\na\n```\n", 5);
     assert_eq!(b.note().writing.shown(), "a");

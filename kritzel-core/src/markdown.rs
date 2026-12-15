@@ -1190,21 +1190,26 @@ pub fn split(text: &str, cursor: usize) -> Split {
             } else {
                 above
             };
+            // The last line keeps no line break.
+            let kept = above.rsplit('\n').next().unwrap_or(above);
+            let above = &above[..above.len() - kept.len() + text_end(kept)];
             let out = format!("{above}{}", &text[line.end..]);
             return edit(out, above.len(), true);
         }
-        // The quote goes on in the next line, as in the source; an empty line keeps its place with a BLANK.
+        // The quote goes on in the next line after a line break (two spaces, read the same by every Markdown reader);
+        // an empty line keeps its place with a BLANK. A line break the line had stays at its end.
         let start = line.start + prefix_len;
         if text[start..at].trim().is_empty() {
-            let new = format!("{prefix}{BLANK}\n");
+            let new = format!("{prefix}{BLANK}{LINE_BREAK}\n");
             let out = replaced(text, line.start..line.start, &new);
             return edit(out, start + new.len(), false);
         }
+        let end = line.start + text_end(row).max(at - line.start);
         let before = text[..at].trim_end_matches([' ', '\t']);
-        let after = text[at..line.end].trim_start_matches([' ', '\t']);
+        let after = text[at..end].trim_start_matches([' ', '\t']);
         let after = if after.is_empty() { BLANK } else { after };
-        let new = format!("\n{prefix}");
-        let out = format!("{before}{new}{after}{}", &text[line.end..]);
+        let new = format!("{LINE_BREAK}\n{prefix}");
+        let out = format!("{before}{new}{after}{}", &text[end..]);
         return edit(out, before.len() + new.len(), false);
     }
     let next_blank = text[line.end..]
@@ -1350,20 +1355,34 @@ fn join_quote_line(text: &str, line: Range<usize>) -> Option<Edit> {
             selection: cursor..cursor,
         });
     }
-    // The text joins the line above; an empty line (a BLANK) leaves nothing behind.
+    // The text joins the line above, which loses its line break; an empty line (a BLANK) leaves nothing behind but
+    // its own line break.
     let rest = &row[prefix..];
-    let rest_end = if rest.trim().is_empty() {
-        line.end
+    let rest_start = if rest.trim().is_empty() {
+        line.start + text_end(row)
     } else {
         line.start + prefix
     };
-    let end = above.end;
-    let out = replaced(text, end..rest_end, "");
+    let end = above.start + text_end(prev);
+    let out = replaced(text, end..rest_start, "");
     let cursor = chars(&out[..end]);
     Some(Edit {
         text: out,
         selection: cursor..cursor,
     })
+}
+
+/// A line break within a paragraph that every Markdown reader shows: two spaces at the end of the line.
+const LINE_BREAK: &str = "  ";
+
+/// End of the text of a line, before a line break at its end (spaces, or a `\`).
+fn text_end(row: &str) -> usize {
+    let trimmed = row.trim_end_matches([' ', '\t']);
+    if trimmed.len() < row.len() {
+        trimmed.len()
+    } else {
+        trimmed.strip_suffix('\\').unwrap_or(trimmed).len()
+    }
 }
 
 /// Text of an empty line or entry kept on purpose: a no-break space. Markdown has no empty paragraphs, and an empty
@@ -1813,16 +1832,18 @@ mod tests {
         enters("eins\nzw|ei", "eins\nzw\n\n|ei");
         enters("eins|\nzwei", "eins\n\n|zwei");
         enters("Text\n\n|Mehr", "Text\n\n¶Mehr");
-        // A quote goes on line by line.
-        enters("> Zitat|", "> Zitat\n> |\u{a0}");
-        enters("> Zi|tat", "> Zi\n> |tat");
-        enters("> |Zitat", "> \u{a0}\n> |Zitat");
-        enters("> eins\n> |\u{a0}", "> eins¶");
-        enters("> > tief|", "> > tief\n> > |\u{a0}");
-        enters("> eins\n> |\u{a0}\n\nText", "> eins¶\n\nText");
+        // A quote goes on line by line, after a line break of two spaces.
+        enters("> Zitat|", "> Zitat  \n> |\u{a0}");
+        enters("> Zi|tat", "> Zi  \n> |tat");
+        enters("> |Zitat", "> \u{a0}  \n> |Zitat");
+        enters("> > tief|", "> > tief  \n> > |\u{a0}");
+        enters("> a|  \n> b", "> a  \n> |\u{a0}  \n> b");
+        enters("> a|\\\n> b", "> a  \n> |\u{a0}\\\n> b");
         // An empty line of a quote ends it, also between two of its paragraphs.
+        enters("> eins  \n> |\u{a0}", "> eins¶");
+        enters("> eins  \n> |\u{a0}\n\nText", "> eins¶\n\nText");
         enters("> eins\n>\n> |\u{a0}", "> eins¶");
-        enters("> eins->\n> |\u{a0}", "> eins->¶");
+        enters("> eins->  \n> |\u{a0}", "> eins->¶");
         enters("- eins|", "- eins\n- |");
         enters("- eins\n- |\n\nText", "- eins\n¶\n\nText");
         enters("```\na|\n```", "```\na\n|\n```");
@@ -1862,10 +1883,12 @@ mod tests {
         joins("Text\n- |eins", Some("Text\n\n|eins"));
         joins("- a\n  - |b", Some("- a\n- |b"));
         joins("> |Zitat", Some("|Zitat"));
-        joins("> eins\n> |zwei", Some("> eins|zwei"));
-        joins("> eins\n> |\u{a0}", Some("> eins|"));
-        joins("> \u{a0}\n> |zwei", Some("> |zwei"));
-        joins("> > a\n> > |b", Some("> > a|b"));
+        joins("> eins  \n> |zwei", Some("> eins|zwei"));
+        joins("> eins  \n> |\u{a0}", Some("> eins|"));
+        joins("> \u{a0}  \n> |zwei", Some("> |zwei"));
+        joins("> > a  \n> > |b", Some("> > a|b"));
+        joins("> a  \n> |b  \n> c", Some("> a|b  \n> c"));
+        joins("> a\\\n> |\u{a0}  \n> c", Some("> a|  \n> c"));
         joins("eins\n\n|zwei", Some("eins|zwei"));
         joins("eins\n\n---\n\n|zwei", Some("eins\n\n|zwei"));
         joins("eins\n\n\u{a0}\n\n|zwei", Some("eins\n\n|zwei"));

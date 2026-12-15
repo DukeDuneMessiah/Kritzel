@@ -75,8 +75,8 @@ pub struct Block {
     pub content: Option<Range<usize>>,
     /// The text of every cell of a table in the source, row by row (header first), like `content`.
     pub cells: Vec<Vec<Range<usize>>>,
-    /// A further line of the quote paragraph above (`> eins` / `> zwei`): it stands right below it, without the space
-    /// between paragraphs. Every line of a quote is a block of its own, so it can be written in as one.
+    /// A further line of the quote paragraph above, after a line break (`> eins··` / `> zwei`, `·` a space): it stands
+    /// right below it, without the space between paragraphs, and is written in as a block of its own.
     pub line: bool,
 }
 
@@ -662,8 +662,9 @@ pub fn parse(text: &str) -> Vec<Block> {
                 Some((_, alt)) => alt.push_str(&text),
                 None => add(&mut b, &text, true),
             },
-            // In a quote every line is one: as it is written in the source.
-            Event::SoftBreak | Event::HardBreak
+            // A line break in a quote (two spaces or `\` at the end of the line) makes the next line a block of
+            // its own, so it can be written in as one.
+            Event::HardBreak
                 if image.is_none()
                     && b.quotes > 0
                     && b.lists.is_empty()
@@ -877,8 +878,9 @@ mod tests {
     }
 
     #[test]
-    fn every_line_of_a_quote_is_a_block_of_its_own() {
-        let source = "> eins\n> **zwei\n> drei**\n> \u{a0}\n>\n> neu\n\nText\nweiter";
+    fn every_line_of_a_quote_after_a_line_break_is_a_block_of_its_own() {
+        let source =
+            "> eins  \n> **zwei\\\n> drei**  \n> \u{a0}\n>\n> neu\n> weiter\n\nText\nweiter";
         let blocks = parse(source);
         let lines: Vec<_> = blocks
             .iter()
@@ -894,7 +896,8 @@ mod tests {
                 ("zwei".into(), 1, true, Some("**zwei")),
                 ("drei".into(), 1, true, Some("drei**")),
                 ("\u{a0}".into(), 1, true, Some("\u{a0}")),
-                ("neu".into(), 1, false, Some("neu")),
+                // Without a line break the lines join, as everywhere in Markdown.
+                ("neu weiter".into(), 1, false, Some("neu\n> weiter")),
                 ("Text weiter".into(), 0, false, Some("Text\nweiter")),
             ]
         );

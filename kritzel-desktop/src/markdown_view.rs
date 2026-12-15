@@ -222,9 +222,22 @@ impl View {
         if let Some(w) = writing.as_deref_mut().filter(|w| w.gap_after(None)) {
             self.gap(ui, th, w);
         }
+        // Tops of the quotes the current block lies in: each gets one bar from its first to its last block, so the
+        // lines and paragraphs of a quote read as one.
+        let mut quotes: Vec<f32> = Vec::new();
+        let bar = |ui: &egui::Ui, depth: usize, top: f32, bottom: f32| {
+            let x = left + depth as f32 * 18.0 * k;
+            ui.painter().rect_filled(
+                Rect::from_min_max(pos2(x, top), pos2(x + 3.0 * k, bottom)),
+                CornerRadius::same(1),
+                th.line2,
+            );
+        };
         for (i, block) in blocks.iter().enumerate() {
             let top = ui.cursor().top();
             let wanted = self.target == Some(i);
+            let next = blocks.get(i + 1);
+            let inside = next.map_or(0, |n| n.quotes);
             // The field is always drawn, or it would lose the cursor.
             let active = writing.as_deref().is_some_and(|w| {
                 w.is(Unit::Block(i)) || matches!(w.unit, Some(Unit::Cell(b, ..)) if b == i)
@@ -232,17 +245,27 @@ impl View {
             if let Some(height) = self.heights[i] {
                 let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
                 if !ui.is_rect_visible(rect) && !wanted && !active {
+                    while quotes.len() < block.quotes {
+                        quotes.push(top);
+                    }
                     ui.advance_cursor_after_rect(rect);
+                    while quotes.len() > inside {
+                        if let Some(start) = quotes.pop() {
+                            bar(ui, quotes.len(), start, top + height);
+                        }
+                    }
                     continue;
                 }
             }
-            let next = blocks.get(i + 1);
             let x = left + (block.lists as f32 * 26.0 + block.quotes as f32 * 18.0) * k;
             let heading = matches!(&block.body, Body::Heading { level, .. } if *level < 4);
             if heading && i > 0 {
                 ui.add_space(SIZE * 0.8 * k);
             }
             let start = ui.cursor().top();
+            while quotes.len() < block.quotes {
+                quotes.push(start);
+            }
             let hit = ui
                 .scope_builder(
                     egui::UiBuilder::new()
@@ -299,17 +322,10 @@ impl View {
                 SIZE * 0.7 * k
             });
             let bottom = ui.cursor().top();
-            for quote in 0..block.quotes {
-                let open = next.is_some_and(|n| n.quotes > quote);
-                let x = left + quote as f32 * 18.0 * k;
-                ui.painter().rect_filled(
-                    Rect::from_min_max(
-                        pos2(x, start),
-                        pos2(x + 3.0 * k, if open { bottom } else { end }),
-                    ),
-                    CornerRadius::same(1),
-                    th.line2,
-                );
+            while quotes.len() > inside {
+                if let Some(top) = quotes.pop() {
+                    bar(ui, quotes.len(), top, end);
+                }
             }
             if let Some(Click::Link(target)) = &hit
                 && let Some(name) = target.strip_prefix('#')
