@@ -185,7 +185,7 @@ impl Editor {
             Tool::Lasso => Some(Row::Lasso),
             Tool::Text => Some(Row::Text),
             Tool::Laser => Some(Row::Laser),
-            Tool::Hand => None,
+            Tool::Hand | Tool::Bucket => None,
         }
     }
 

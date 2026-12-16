@@ -197,6 +197,8 @@ pub use ribbon::Ribbon;
 pub(crate) use ribbon::draw_toolbar_settings;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
+#[path = "editor_bucket.rs"]
+mod bucket;
 #[path = "editor_print_frames.rs"]
 mod frame_edit;
 #[path = "editor_handwriting.rs"]
@@ -318,6 +320,8 @@ enum Tool {
     Shape,
     /// Laser pointer: a fading line or a dot, nothing is written (`editor_laser.rs`).
     Laser,
+    /// Paint bucket: a tap fills the closed area around it with the pen color (`editor_bucket.rs`).
+    Bucket,
 }
 
 struct Cached {

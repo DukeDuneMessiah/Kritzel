@@ -534,6 +534,11 @@ impl Editor {
                     self.begin_shape(x as f64, y as f64);
                 }
             }
+        } else if self.tool == Tool::Bucket {
+            // A tap fills at once; nothing is drawn, so there is nothing to finish on lifting.
+            if cx.on_page(x, y) {
+                self.bucket_tap(x as f64, y as f64);
+            }
         } else if self.tool == Tool::Laser {
             self.laser_down(x as f64, y as f64, ui.input(|i| i.time));
         } else if self.tool == Tool::Lasso {

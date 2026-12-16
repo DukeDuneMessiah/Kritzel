@@ -70,6 +70,8 @@ pub(super) enum Cmd {
     Hand,
     Lasso,
     Laser,
+    /// Paint bucket: a tap fills the closed area around it (`editor_bucket.rs`).
+    Bucket,
     Text,
     Search,
     Split,
@@ -131,7 +133,7 @@ pub(super) enum Cmd {
 }
 
 // Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
-const DRAW_TOOLS: [Cmd; 14] = [
+const DRAW_TOOLS: [Cmd; 15] = [
     Cmd::Shapes,
     Cmd::Ruler,
     Cmd::Snap,
@@ -146,6 +148,7 @@ const DRAW_TOOLS: [Cmd; 14] = [
     Cmd::Math,
     Cmd::Stylus,
     Cmd::Schematic,
+    Cmd::Bucket,
 ];
 const DRAW_TOOL_MASK: u16 = (1 << DRAW_TOOLS.len()) - 1;
 
@@ -267,6 +270,7 @@ impl Cmd {
             Self::Hand => ("r_hand", "Handwerkzeug", false, false),
             Self::Lasso => ("r_lasso", "Lasso", false, false),
             Self::Laser => ("r_laser", "Laserpointer", true, false),
+            Self::Bucket => ("mi_FormatColorFill", "Farbeimer", true, false),
             Self::Text => ("r_text", "Text", false, false),
             Self::Search => ("r_search", "Im Heft suchen", false, false),
             Self::Split => ("r_split", "Zweites Heft daneben", false, true),
@@ -406,6 +410,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::Redo => "Wiederh.",
         Cmd::Hand => "Hand",
         Cmd::Laser => "Laser",
+        Cmd::Bucket => "Eimer",
         Cmd::Search => "Suchen",
         Cmd::Split => "Teilen",
         Cmd::Full => "Vollbild",
@@ -756,6 +761,7 @@ impl Editor {
             Cmd::Hand => self.tool == Tool::Hand,
             Cmd::Lasso => self.tool == Tool::Lasso,
             Cmd::Laser => self.tool == Tool::Laser,
+            Cmd::Bucket => self.tool == Tool::Bucket,
             Cmd::Text => self.tool == Tool::Text,
             Cmd::Shapes => self.tool == Tool::Shape,
             Cmd::Ruler => a.ruler.is_some(),
@@ -807,6 +813,10 @@ impl Editor {
             }
             Cmd::Laser => {
                 self.toggle_tool(Tool::Laser);
+                Ok(None)
+            }
+            Cmd::Bucket => {
+                self.toggle_tool(Tool::Bucket);
                 Ok(None)
             }
             Cmd::Text => {
@@ -1575,7 +1585,7 @@ impl Editor {
             Cmd::FocusTimer => {
                 egui::Popup::menu(&resp)
                     .app_menu()
-                    .show(|ui| self.active_mut().focus_timer_menu(ui));
+                    .show(|ui| self.active_mut().focus_timer_menu(ui, th));
             }
             Cmd::Paper => {
                 egui::Popup::menu(&resp)
