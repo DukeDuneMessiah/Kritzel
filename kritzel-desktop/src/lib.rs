@@ -2400,6 +2400,7 @@ impl eframe::App for App {
             ed.eraser_erases_tape = self.cfg.settings.eraser_erases_tape;
             ed.lasso_rect = self.cfg.settings.lasso_rect;
             ed.show_favs = self.cfg.settings.show_favorites;
+            ed.set_fav_side(self.cfg.settings.favorites_side);
             ed.sync_page_bar(self.cfg.settings.show_page_bar);
             ed.select_filter = kritzel_core::selection::SelectFilter {
                 handwriting: self.cfg.settings.select_handwriting,

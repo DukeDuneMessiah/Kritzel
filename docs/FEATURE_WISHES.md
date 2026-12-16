@@ -605,7 +605,7 @@ Implemented right away:
 - Added **Scribble-to-Erase** (`kritzel-core/src/scribble_erase.rs`, with "Handschrift behalten" undo chip), **quick note symbols** (✓, ✗, •, !, ?, ▶ in `math_shapes.rs`), **optional text labels under ribbon icons** (`showIconLabels`), **pinned tabs** in both Ribbon and Classic views (`pinnedTabs`), **Focus / Pomodoro countdown timer** (`FocusTimer`), **inline animated GIF playback** (`render.rs::ImageLoader`), and **embedded Audio/Video media cards** inside `.kritzel` v1 ZIPs (`kritzel-core/src/media_clip.rs`).
 
 Tracked for future work (from GitHub #2):
-- **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges).
+- **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges). **Partly done 2026-12-16:** the favorites bar of the classic view can sit at the left, the right or the bottom edge (setting `favoritesSide`, `kritzel_core::toolbar::FavSide`; the page is fitted beside it, strokes never start on it). Free floating and detaching, and the other bars (page bar, tool row, selection bar), stay open.
 - **Rich text formatting bar (Word / Google Docs style)**: dedicated persistent or floating formatting strip for text boxes (headings, alignment, lists, colors, indentation, callouts) beyond the current inline text format bar.
 - **Handwriting OCR & math equation solver**: converting handwritten notes/equations to searchable text or LaTeX and evaluating expressions.
 - **Flood-fill / paint bucket tool** for closed ink shapes and diagrams. **Done 2026-12-16:** the paint bucket (`editor_bucket.rs`, core `region_fill.rs`) fills a shape, recolors an earlier fill or fills the closed area between the ink (gaps up to 5 points close); its options ("Deckend", "Füllung entfernen", "Muster") sit behind a long press, and it replaces "Form füllen" of the selection bar.
@@ -648,7 +648,8 @@ Open:
 Tracked for future work:
 - **Streaming video by link** (play an online video next to the notes). A pasted link opens in the browser today. Playing it
   inside the app needs a web view or a video decoder on every platform; check the size and battery cost before choosing one.
-- **Dark display of PDF pages alongside** (invert in the background raster thread, keep pictures readable).
+- ~~Dark display of PDF pages alongside~~ **Done 2026-12-12** ("Dunkel anzeigen" in the reading menu of the document
+  alongside; `paper::night`, applied to PDF images, ink and paper color). Pictures inside the PDF are inverted too.
 
 ## 2026-12-11: Third round of feedback (GitHub #2)
 
@@ -803,9 +804,8 @@ Checked on the tablet reports again; four reported problems were still open in v
 - Not checked yet with a running client in `xattr` mode (this machine syncs with files on demand off).
 - **Review of v0.4.4:** settings files no longer carry `systemFrame` (a window frame chosen against trouble with one
   desktop). The canvas menu test of the screen clip pointed one row too low after the merge of two branches.
-- **Looked at, not done in this round:** dark display of PDF pages alongside (the page white, highlighters and sharp
-  detail clips are drawn separately, so inverting the raster alone is not enough), dragging tools from "Weitere
-  Befehle" into the ribbon.
+- **Looked at, not done in this round:** dragging tools from "Weitere Befehle" into the ribbon. (The dark display of
+  PDF pages alongside was looked at here too, but is done since 2026-12-12: see "Dunkel anzeigen" below.)
 - **Missing Xournal++ background PDF** (FORMATS.md open item): done 2026-12-12, see below.
 
 ### Markdown notes: where they live (question 2026-12-12)

@@ -226,7 +226,7 @@ impl Editor {
             // As in the app: fit the page to the width, align to the top (16 dp margin)
             // With margin comments, room stays on the right for the cards (legacy Android app: at most 32 % of the
             // width). Floating bars on the left (classic view) stay free: the fitted page starts next to them.
-            let free = rect.width() - self.inset_left;
+            let free = rect.width() - self.inset_left - self.inset_right;
             // Cards may sit on both page edges (comments can be dragged to the left).
             let (left, right) = self.margin_reserves(free);
             self.zoom = ((free - left - right - 32.0) / page_w).max(0.1);

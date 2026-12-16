@@ -20,6 +20,41 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("blocks", "Bausteine"),
 ];
 
+/// Where the favorites bar ("Lieblingsstifte") of the classic view sits (user wish GitHub #2, 2026-12): at the left or
+/// right edge as a column, or at the bottom edge as a row. Stored as `favoritesSide`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FavSide {
+    #[default]
+    Left,
+    Right,
+    Bottom,
+}
+
+impl FavSide {
+    /// A row (bottom edge) instead of a column.
+    pub fn horizontal(self) -> bool {
+        self == Self::Bottom
+    }
+}
+
+/// Free space the favorites bar takes from the page, as `(left, right, bottom)`. A column takes its width and the gap
+/// to the page, the bottom row its height. `on` is false when the bar is hidden or does not float over the page.
+pub fn fav_insets(side: FavSide, on: bool) -> (f32, f32, f32) {
+    if !on {
+        return (0.0, 0.0, 0.0);
+    }
+    match side {
+        FavSide::Left => (FAV_COLUMN + 24.0, 0.0, 0.0),
+        FavSide::Right => (0.0, FAV_COLUMN + 24.0, 0.0),
+        FavSide::Bottom => (0.0, 0.0, FAV_ROW + 20.0),
+    }
+}
+
+/// Width of the favorites column and height of the favorites row, in dp.
+pub const FAV_COLUMN: f32 = 60.0;
+pub const FAV_ROW: f32 = 66.0;
+
 /// Only known keys, each once, in the order of [`TOOLS`].
 pub fn clean(more: &[String]) -> Vec<String> {
     TOOLS
@@ -143,5 +178,37 @@ mod tests {
             keys(&["eraser"])
         );
         assert_eq!(set_more(&[], "gibtsnicht", true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_favorites_bar_takes_space_only_on_its_own_side() {
+        assert_eq!(fav_insets(FavSide::Left, true), (84.0, 0.0, 0.0));
+        assert_eq!(fav_insets(FavSide::Right, true), (0.0, 84.0, 0.0));
+        assert_eq!(fav_insets(FavSide::Bottom, true), (0.0, 0.0, 86.0));
+        assert_eq!(fav_insets(FavSide::Right, false), (0.0, 0.0, 0.0));
+        assert!(FavSide::Bottom.horizontal() && !FavSide::Right.horizontal());
+        assert_eq!(FavSide::default(), FavSide::Left);
+    }
+
+    #[test]
+    fn the_side_is_stored_as_a_word_and_an_old_settings_file_stays_left() {
+        assert_eq!(
+            serde_json::to_string(&FavSide::Bottom).unwrap(),
+            "\"bottom\""
+        );
+        assert_eq!(
+            serde_json::from_str::<FavSide>("\"right\"").unwrap(),
+            FavSide::Right
+        );
+        let old: crate::settings::Settings =
+            serde_json::from_str("{\"showFavorites\":true}").unwrap();
+        assert_eq!(old.favorites_side, FavSide::Left);
+        let s = crate::settings::Settings {
+            favorites_side: FavSide::Right,
+            ..Default::default()
+        };
+        let back: crate::settings::Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.favorites_side, FavSide::Right);
     }
 }

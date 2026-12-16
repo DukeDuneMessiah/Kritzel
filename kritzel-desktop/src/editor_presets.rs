@@ -14,6 +14,7 @@ impl Editor {
 
     pub fn restore_preferences(&mut self, s: &Settings) {
         self.show_favs = s.show_favorites;
+        self.fav_side = s.favorites_side;
         self.sync_page_bar(s.show_page_bar);
         let pen = pen_presets::pen_kind(&s.last_pen).unwrap_or("BALLPOINT");
         self.select_tool(Tool::Pen(pen));
@@ -330,6 +331,7 @@ impl Editor {
         // Favorites column on or off (user report 2026-12-01: it came back on every tab and after menus).
         if std::mem::take(&mut self.favs_changed) {
             s.show_favorites = self.show_favs;
+            s.favorites_side = self.fav_side;
             changed = true;
         }
         // Lasso row: rectangle, filter and mode.

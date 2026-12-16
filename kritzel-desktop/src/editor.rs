@@ -822,8 +822,10 @@ pub struct Editor {
     sel_bar_size: Vec2,
     /// Bars open by default, as in the app.
     pub show_favs: bool,
-    /// `show_favs` was toggled; `store_preferences` writes it into the settings.
+    /// `show_favs` or `fav_side` was changed; `store_preferences` writes both into the settings.
     favs_changed: bool,
+    /// Side of the favorites bar in the classic view: left or right column, or a row at the bottom.
+    pub fav_side: kritzel_core::toolbar::FavSide,
     /// `show_pages` as last taken from the settings: any toggle (view menu, ribbon, page bar) that differs from it
     /// is written back by `store_preferences`.
     pages_synced: Option<bool>,
@@ -903,6 +905,9 @@ pub struct Editor {
     color_names_changed: bool,
     /// Width that floating bars take on the left above the canvas; fitting and centering leave it free.
     pub(super) inset_left: f32,
+    /// The same on the right (favorites column on the right) and at the bottom (favorites row).
+    pub(super) inset_right: f32,
+    pub(super) inset_bottom: f32,
     inset_seen: bool,
     show_pages: bool,
     pub(super) navigation_pages: bool,
@@ -1453,6 +1458,7 @@ impl Editor {
             sel_bar_size: vec2(360.0, 52.0),
             show_favs: true,
             favs_changed: false,
+            fav_side: Default::default(),
             pages_synced: None,
             toolbar_more: vec![],
             toolbar_order: vec![],
@@ -1501,6 +1507,8 @@ impl Editor {
             color_names: Default::default(),
             color_names_changed: false,
             inset_left: 0.0,
+            inset_right: 0.0,
+            inset_bottom: 0.0,
             inset_seen: false,
             show_pages: true,
             navigation_pages: false,
@@ -2219,8 +2227,13 @@ impl Editor {
             } else {
                 12.0
             };
-        let favs = (classic && self.show_favs).then(|| {
-            let r = Rect::from_min_max(pos2(x, col_top), pos2(x + 60.0, col_bottom));
+        // Favorites bar: a column at the left (before the page bar), or, further down, at the right or as a row at the
+        // bottom (after the page bar, so the row starts next to it).
+        use kritzel_core::toolbar::{FAV_COLUMN, FAV_ROW, FavSide};
+        let fav_side = self.fav_side;
+        let favs_wanted = classic && self.show_favs;
+        let favs_left = (favs_wanted && fav_side == FavSide::Left).then(|| {
+            let r = Rect::from_min_max(pos2(x, col_top), pos2(x + FAV_COLUMN, col_bottom));
             x = r.right() + 12.0;
             r
         });
@@ -2235,25 +2248,56 @@ impl Editor {
             x = r.right() + 12.0;
             r
         });
+        // The snippet bar at the bottom lifts the favorites at the right and the row at the bottom above it.
+        let lift = if self.block_gallery.is_some() {
+            236.0 + 16.0
+        } else {
+            0.0
+        };
+        let favs_other = (favs_wanted && fav_side != FavSide::Left).then(|| {
+            if fav_side == FavSide::Right {
+                Rect::from_min_max(
+                    pos2(below.right() - 12.0 - FAV_COLUMN, col_top),
+                    pos2(
+                        below.right() - 12.0,
+                        (col_bottom - lift).max(col_top + 120.0),
+                    ),
+                )
+            } else {
+                // Row: as wide as it needs (at most 760), centered in the free width right of the page bar.
+                let (from, to) = (x, below.right() - 12.0);
+                let width = (to - from).clamp(0.0, 760.0);
+                let left = from + (to - from - width) / 2.0;
+                let bottom = below.bottom() - 12.0 - lift;
+                Rect::from_min_max(pos2(left, bottom - FAV_ROW), pos2(left + width, bottom))
+            }
+        });
+        let favs = favs_left.or(favs_other);
         if !floating {
             if let Some(r) = favs {
-                self.favorites(ui, r, th, icons, false);
+                self.favorites(ui, r, th, icons, fav_side.horizontal());
             }
             if let Some(r) = strip {
                 self.strip(ui, r, th, icons);
             }
         }
         // The Goodnotes tool row must not reach over the side columns (user report 2026-12-01).
-        self.row_left = if favs.is_some() || strip.is_some() {
+        self.row_left = if favs_left.is_some() || strip.is_some() {
             x
         } else {
             0.0
         };
-        let inset = if floating && (favs.is_some() || strip.is_some()) {
+        let inset = if floating && (favs_left.is_some() || strip.is_some()) {
             x - notebook_left
         } else {
             0.0
         };
+        // Right column and bottom row only take space from the page where they float over it; on an endless canvas the
+        // canvas itself gets smaller (below).
+        let (_, inset_right, inset_bottom) =
+            kritzel_core::toolbar::fav_insets(fav_side, floating && favs_other.is_some());
+        self.inset_right = inset_right;
+        self.inset_bottom = inset_bottom;
         let canvas_left = if floating { below.left() } else { x };
         // Bar expanded or collapsed: the page moves along, as it used to with the edge of the canvas.
         if self.inset_seen && !self.fit_pending {
@@ -2313,16 +2357,25 @@ impl Editor {
                 pos2(below.right() - 12.0, below.bottom() - 8.0),
             )
         };
+        // On an endless canvas the favorites at the right or bottom shrink the canvas itself (it cannot run underneath).
+        let docked = (!floating).then_some(favs_other).flatten();
         let canvas = Rect::from_min_max(
             pos2(canvas_left, below.top()),
             pos2(
-                below.right(),
-                below.bottom()
+                docked
+                    .filter(|_| fav_side == FavSide::Right)
+                    .map_or(below.right(), |r| r.left() - 12.0),
+                (below.bottom()
                     - if gallery_height > 0.0 {
                         gallery_height + 16.0
                     } else {
                         0.0
-                    },
+                    })
+                .min(
+                    docked
+                        .filter(|_| fav_side == FavSide::Bottom)
+                        .map_or(f32::MAX, |r| r.top() - 12.0),
+                ),
             ),
         );
         let allow_start = !overlay_open
@@ -2354,7 +2407,7 @@ impl Editor {
         if floating {
             if let Some(r) = favs {
                 Self::float_block(ui, r, "favs");
-                self.favorites(ui, r, th, icons, false);
+                self.favorites(ui, r, th, icons, fav_side.horizontal());
             }
             if let Some(r) = strip {
                 Self::float_block(ui, r, "strip");
@@ -3186,6 +3239,23 @@ impl Editor {
         (next != self.toolbar_more).then_some(EdAction::ToolbarMore(next))
     }
 
+    /// Move the favorites bar to another side. The page is fitted again, because the free width or height changes
+    /// (a plain hide/show keeps the zoom). Takes the stored setting too: nothing happens if the side is the same.
+    pub fn set_fav_side(&mut self, side: kritzel_core::toolbar::FavSide) {
+        if self.fav_side != side {
+            self.fav_side = side;
+            self.fit_pending = true;
+        }
+    }
+
+    /// The menu choice "Stifteleiste": remember it in the settings as well.
+    pub(super) fn choose_fav_side(&mut self, side: kritzel_core::toolbar::FavSide) {
+        if self.fav_side != side {
+            self.set_fav_side(side);
+            self.favs_changed = true;
+        }
+    }
+
     fn header_columns(width: f32) -> usize {
         ((width - 16.0) / 38.0).floor().max(1.0) as usize
     }
@@ -3391,6 +3461,12 @@ impl Editor {
             "Laserpointer: Linie, die wieder verschwindet",
             18,
         ),
+        // Paint bucket (GitHub #2); a long press opens its options.
+        (
+            "mi_FormatColorFill",
+            "Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)",
+            19,
+        ),
         // The modes (shape on hold, math, magnet, only the pen) behind one button (user request 2026-11-24).
         (
             "mi_Tune",
@@ -3451,6 +3527,7 @@ impl Editor {
                 1 => self.tool == Tool::Lasso,
                 2 => self.tool == Tool::Text,
                 18 => self.tool == Tool::Laser,
+                19 => self.tool == Tool::Bucket,
                 3 => self.tool == Tool::Shape,
                 5 => self.active().ruler.is_some(),
                 6 => self.active().study.covering || studying,
@@ -3461,12 +3538,6 @@ impl Editor {
                 12 => self.shape_recognition,
                 15 => self.math_mode,
                 16 => self.snap_enabled,
-        // Paint bucket (GitHub #2); a long press opens its options.
-        (
-            "mi_FormatColorFill",
-            "Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)",
-            19,
-        ),
                 13 => self.stylus_only,
                 14 => self.active().pdf_text_mode,
                 17 => self.modes_on() > 0,
@@ -3487,6 +3558,10 @@ impl Editor {
             egui::Popup::context_menu(&response).app_menu().show(|ui| {
                 if id == 15 {
                     self.math_menu_items(ui);
+                    ui.separator();
+                }
+                if id == 19 {
+                    self.bucket_menu_items(ui, th);
                     ui.separator();
                 }
                 let label = if in_more {
@@ -3527,7 +3602,6 @@ impl Editor {
                                 } else {
                                     "Radierer: ganzer Strich"
                                 }
-                19 => self.tool == Tool::Bucket,
                                 .into(),
                             ));
                         }
@@ -3536,6 +3610,7 @@ impl Editor {
                     1 => self.select_tool(Tool::Lasso),
                     2 => self.select_tool(Tool::Text),
                     18 => self.toggle_tool(Tool::Laser),
+                    19 => self.toggle_tool(Tool::Bucket),
                     3 => {
                         // Goodnotes style: the shapes are in the tool row; tapping the header button again
                         // returns to the previous pen (user report 2026-12-10).
@@ -3560,10 +3635,6 @@ impl Editor {
                     15 => act = Some(EdAction::MathMode(!self.math_mode)),
                     16 => act = Some(EdAction::Snap(!self.snap_enabled)),
                     13 => act = Some(EdAction::StylusOnly(!self.stylus_only)),
-                if id == 19 {
-                    self.bucket_menu_items(ui, th);
-                    ui.separator();
-                }
                     14 => self.active_mut().toggle_pdf_text_mode(),
                     _ => {
                         act = Some(EdAction::Toast(format!(
@@ -3610,7 +3681,6 @@ impl Editor {
                     if saved.color != current.color || (saved.width - current.width).abs() > 1e-9 {
                         self.edit_presets(kritzel_core::pen_presets::Command::Replace(
                             index,
-                    19 => self.toggle_tool(Tool::Bucket),
                             current.clone(),
                         ));
                         // Rejected (already in the set): do not retry every frame.
@@ -4802,8 +4872,8 @@ impl Editor {
             .x;
         let mut r = Rect::from_center_size(
             pos2(
-                canvas.center().x + self.inset_left / 2.0,
-                canvas.bottom() - 16.0 - 23.0,
+                canvas.center().x + (self.inset_left - self.inset_right) / 2.0,
+                canvas.bottom() - self.inset_bottom - 16.0 - 23.0,
             ),
             vec2(18.0 + 22.0 + 8.0 + text_w + 18.0, 46.0),
         );

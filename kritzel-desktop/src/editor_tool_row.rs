@@ -261,7 +261,9 @@ impl Editor {
         // narrow, parts fold behind buttons (user wish 2026-12-01): first the pens (marker: the mode text), then
         // the colors.
         let left = self.row_left.max(canvas.left()) + 8.0;
-        let avail = canvas.right() - 8.0 - left;
+        // Favorites column at the right edge: the row stays left of it, too.
+        let right = canvas.right() - self.inset_right;
+        let avail = right - 8.0 - left;
         let width_at = |fold: u8| {
             let pens = if fold >= 1 {
                 COMPACT_W
@@ -280,9 +282,9 @@ impl Editor {
                 // Exactly the buttons: the ends then follow the panel's round ends (`tile_corners`).
                 Row::Text => 240.0,
                 Row::Laser => 196.0,
+                Row::Bucket => 360.0,
             }
         };
-                Row::Bucket => 360.0,
         let fold = (0..=2u8).find(|f| width_at(*f) <= avail).unwrap_or(2);
         self.row_fold = fold;
         let width = width_at(fold);
@@ -291,7 +293,7 @@ impl Editor {
             .center()
             .x
             .max(left + width / 2.0)
-            .min((canvas.right() - 8.0 - width / 2.0).max(left + width / 2.0));
+            .min((right - 8.0 - width / 2.0).max(left + width / 2.0));
         let rect = Rect::from_center_size(
             pos2(cx, canvas.top() + 10.0 + row_h / 2.0),
             vec2(width, row_h),
@@ -374,9 +376,9 @@ impl Editor {
                     Row::Lasso => self.row_lasso(ui, &p, th, icons, x, cy),
                     Row::Text => self.row_text(ui, &p, th, icons, x, cy),
                     Row::Laser => self.row_laser(ui, &p, th, x, cy),
+                    Row::Bucket => self.row_bucket(ui, &p, th, x, cy),
                 }
             });
-                    Row::Bucket => self.row_bucket(ui, &p, th, x, cy),
         self.row_menus(ui, &base_theme, icons, row);
     }
 

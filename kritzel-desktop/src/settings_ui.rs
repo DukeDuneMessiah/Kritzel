@@ -1678,6 +1678,17 @@ fn render_section(
                 // Goodnotes style (classic view, user request 2026-11-30) and right below it the selection bar it decides
                 // about: the tool row takes the top, so the selection bar then always sits at the selection.
                 if !s.one_note_layout {
+                    use kritzel_core::toolbar::FavSide;
+                    c.choice(
+                        &mut s.favorites_side,
+                        &[
+                            (FavSide::Left, "Links"),
+                            (FavSide::Right, "Rechts"),
+                            (FavSide::Bottom, "Unten"),
+                        ],
+                        "Lieblingsstifte",
+                        Some("Wo die Leiste mit den gespeicherten Stiften sitzt (klassische Ansicht). Rechts oder unten ist praktisch, wenn die Hand die Stifte links verdeckt."),
+                    );
                     c.switch(
                         &mut s.goodnotes_style,
                         "Werkzeugzeile oben",
