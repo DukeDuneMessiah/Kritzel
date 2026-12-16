@@ -440,7 +440,14 @@ pub fn find_region(
             halves.sort_by(f64::total_cmp);
             let typical = halves.get(halves.len() / 2).copied().unwrap_or(0.0);
             let k = ((inflate + typical) / grid.cell).floor() as i32;
-            return Ok(build(elements, &near, &grid, &grow(n, &area, k), opts));
+            return Ok(build(
+                elements,
+                &near,
+                &grid,
+                &grow(n, &area, k),
+                &wall,
+                opts,
+            ));
         }
         if reach >= cap {
             return Err(RegionError::NotClosed);
@@ -454,6 +461,7 @@ fn build(
     near: &[&Barrier],
     grid: &Grid,
     area: &[bool],
+    wall: &[bool],
     opts: &Options,
 ) -> Region {
     let n = grid.n;
@@ -479,10 +487,30 @@ fn build(
     }
     let (outer_area, outer) = outer.unwrap_or_default();
     let outer_flat = flat(&outer);
+    // An island is a hole when it is big enough and has free space inside (a nested circle), not when it is solid ink
+    // (handwriting, a scribble): those are filled underneath.
+    let free_inside = |h: &Vec<[f64; 2]>| {
+        let flat_h = flat(h);
+        let b = ring_bounds(h);
+        let (mut free, mut y) = (0.0, b.t + grid.cell / 2.0);
+        while y < b.b {
+            let mut x = b.l + grid.cell / 2.0;
+            while x < b.r {
+                let open = grid.cell_of(x, y).is_some_and(|(i, j)| !wall[j * n + i]);
+                if open && geom::in_poly(x, y, &flat_h) {
+                    free += grid.cell * grid.cell;
+                }
+                x += grid.cell;
+            }
+            y += grid.cell;
+        }
+        free
+    };
     holes.retain(|h| {
         let b = ring_bounds(h);
         (b.r - b.l).min(b.b - b.t) >= opts.min_hole
             && h.iter().all(|p| geom::in_poly(p[0], p[1], &outer_flat))
+            && free_inside(h) >= opts.min_hole * opts.min_hole / 4.0
     });
     let area_left = outer_area + holes.iter().map(|h| signed_area(h)).sum::<f64>();
     let bounds = ring_bounds(&outer);
@@ -1211,6 +1239,130 @@ mod tests {
         let first = find_region(&page, 200.0, 200.0, &Options::default()).unwrap();
         assert!(near(again.area, first.area, 1.0));
         assert_eq!(again.bounding, vec![1]);
+    }
+
+    /// Page of the example notebook: the areas the bucket is made for, each with a caption.
+    fn example_elements() -> Vec<Element> {
+        use serde_json::{from_value, json};
+        let text = |id: &str, t: &str, x: f64, y: f64, size: f64| -> Element {
+            from_value(json!({"t": "x", "id": id, "text": t, "x": x, "y": y, "size": size, "c": -14540254}))
+                .unwrap()
+        };
+        let mut v = vec![
+            text("title", "Farbeimer", 44.0, 36.0, 24.0),
+            text(
+                "how",
+                "Den Farbeimer in „Zeichnen“ wählen, eine Farbe nehmen und in eine Fläche tippen.\nLange drücken (Rechtsklick) öffnet seine Optionen: Deckend, Füllung entfernen, Muster.\nEin zweiter Tipp in dieselbe Fläche ändert die Farbe.",
+                44.0,
+                84.0,
+                12.0,
+            ),
+            // Row 1: small gap (closes), closed, wide gap (stays open).
+            circle("gap", 120.0, 250.0, 50.0, 4.0),
+            text("gap-l", "kleine Lücke: wird gefüllt", 52.0, 312.0, 11.0),
+            circle("closed", 300.0, 250.0, 50.0, 0.0),
+            text("closed-l", "geschlossen", 262.0, 312.0, 11.0),
+            circle("open", 480.0, 250.0, 50.0, 40.0),
+            text("open-l", "große Lücke: bleibt offen", 416.0, 312.0, 11.0),
+            // Row 2: a ring with a hole, two overlapping circles (three areas).
+            circle("outer", 140.0, 440.0, 70.0, 0.0),
+            circle("inner", 140.0, 440.0, 35.0, 0.0),
+            text("ring-l", "Ring: der innere Kreis bleibt frei", 60.0, 522.0, 11.0),
+            circle("left", 360.0, 440.0, 55.0, 0.0),
+            circle("right", 420.0, 440.0, 55.0, 0.0),
+            text("lens-l", "drei Flächen: links, Mitte, rechts", 330.0, 522.0, 11.0),
+        ];
+        // Row 3: a rectangle shape with handwriting inside (filled underneath), and a triangle of three lines.
+        v.push(
+            from_value(json!({
+                "t": "f", "id": "box", "k": "RECT", "pen": "BALLPOINT", "c": -14540254, "w": 2,
+                "p": [60, 570, 250, 690]
+            }))
+            .unwrap(),
+        );
+        v.push(stroke(
+            "note",
+            &[
+                [90.0, 640.0],
+                [110.0, 610.0],
+                [130.0, 640.0],
+                [150.0, 610.0],
+                [170.0, 640.0],
+                [190.0, 610.0],
+            ],
+            2.0,
+        ));
+        v.push(text(
+            "box-l",
+            "Form mit Schrift: die Schrift bleibt oben",
+            60.0,
+            702.0,
+            11.0,
+        ));
+        for (id, a, b) in [
+            ("t1", [330.0, 690.0], [430.0, 570.0]),
+            ("t2", [430.0, 570.0], [530.0, 690.0]),
+            ("t3", [530.0, 690.0], [330.0, 690.0]),
+        ] {
+            v.push(stroke(id, &[a, b], 2.0));
+        }
+        v.push(text(
+            "tri-l",
+            "Dreieck aus drei Strichen",
+            350.0,
+            702.0,
+            11.0,
+        ));
+        v
+    }
+
+    #[test]
+    fn the_areas_of_the_example_notebook_fill_as_described() {
+        let page = example_elements();
+        let opts = Options::default();
+        let area = |x: f64, y: f64| find_region(&page, x, y, &opts);
+        assert!(area(120.0, 250.0).is_ok(), "small gap");
+        assert!(area(300.0, 250.0).is_ok(), "closed");
+        assert_eq!(area(480.0, 250.0), Err(RegionError::NotClosed), "wide gap");
+        let ring = area(140.0, 440.0 - 55.0).unwrap();
+        assert_eq!(ring.holes.len(), 1);
+        let (left, middle, right) = (area(330.0, 440.0), area(390.0, 440.0), area(450.0, 440.0));
+        let areas: Vec<f64> = [left, middle, right]
+            .into_iter()
+            .map(|r| r.unwrap().area)
+            .collect();
+        assert!(areas[1] < areas[0] && areas[1] < areas[2], "{areas:?}");
+        assert!(
+            area(80.0, 590.0).unwrap().holes.is_empty(),
+            "the note is no hole"
+        );
+        assert!(area(430.0, 650.0).is_ok(), "triangle");
+    }
+
+    #[test]
+    #[ignore = "writes the example notebook"]
+    fn example_notebook_paint_bucket() {
+        use crate::archive::KritzelFile;
+        use std::{fs, path::Path};
+        let meta = serde_json::from_value(serde_json::json!({
+            "id": "beispiel-farbeimer",
+            "title": "Beispiel: Farbeimer",
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+        }))
+        .unwrap();
+        let mut book = KritzelFile::new(meta);
+        book.pages
+            .get_mut("p1")
+            .unwrap()
+            .elements
+            .extend(example_elements());
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/farbeimer");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Beispiel Farbeimer.kritzel"),
+            book.write().unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]

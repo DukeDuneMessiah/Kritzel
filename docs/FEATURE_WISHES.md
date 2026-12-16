@@ -608,7 +608,7 @@ Tracked for future work (from GitHub #2):
 - **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges).
 - **Rich text formatting bar (Word / Google Docs style)**: dedicated persistent or floating formatting strip for text boxes (headings, alignment, lists, colors, indentation, callouts) beyond the current inline text format bar.
 - **Handwriting OCR & math equation solver**: converting handwritten notes/equations to searchable text or LaTeX and evaluating expressions.
-- **Flood-fill / paint bucket tool** for closed ink shapes and diagrams.
+- **Flood-fill / paint bucket tool** for closed ink shapes and diagrams. **Done 2026-12-16:** the paint bucket (`editor_bucket.rs`, core `region_fill.rs`) fills a shape, recolors an earlier fill or fills the closed area between the ink (gaps up to 5 points close); its options ("Deckend", "Füllung entfernen", "Muster") sit behind a long press, and it replaces "Form füllen" of the selection bar.
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
   Checked 2026-12-12: the open page already travels inside the notebook (`lastPage` in `doc.json`, written when the

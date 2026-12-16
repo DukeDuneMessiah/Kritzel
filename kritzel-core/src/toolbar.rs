@@ -11,6 +11,7 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("pdfSelect", "PDF-Text markieren"),
     ("ruler", "Lineal"),
     ("laser", "Laserpointer"),
+    ("bucket", "Farbeimer"),
     // One button for the modes (shape on hold, math, magnet, only the pen); since 2026-11-24, before four buttons.
     ("modes", "Modi"),
     // One button for tape and study mode (user wish 2026-12-11): it shows the tape, or the study mode while that is

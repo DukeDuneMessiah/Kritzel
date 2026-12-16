@@ -237,7 +237,7 @@ use view::{CanvasFrame, View};
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
 /// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17), tape and study
 /// mode behind one button (6; it shows the study mode while that is on).
-const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 9];
+const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 18, 19, 17, 6, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
 /// Highlight of a comment: area, color, the text box it follows and the comment's id.
@@ -3374,7 +3374,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 11] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -3461,6 +3461,12 @@ impl Editor {
                 12 => self.shape_recognition,
                 15 => self.math_mode,
                 16 => self.snap_enabled,
+        // Paint bucket (GitHub #2); a long press opens its options.
+        (
+            "mi_FormatColorFill",
+            "Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)",
+            19,
+        ),
                 13 => self.stylus_only,
                 14 => self.active().pdf_text_mode,
                 17 => self.modes_on() > 0,
@@ -3521,6 +3527,7 @@ impl Editor {
                                 } else {
                                     "Radierer: ganzer Strich"
                                 }
+                19 => self.tool == Tool::Bucket,
                                 .into(),
                             ));
                         }
@@ -3553,6 +3560,10 @@ impl Editor {
                     15 => act = Some(EdAction::MathMode(!self.math_mode)),
                     16 => act = Some(EdAction::Snap(!self.snap_enabled)),
                     13 => act = Some(EdAction::StylusOnly(!self.stylus_only)),
+                if id == 19 {
+                    self.bucket_menu_items(ui, th);
+                    ui.separator();
+                }
                     14 => self.active_mut().toggle_pdf_text_mode(),
                     _ => {
                         act = Some(EdAction::Toast(format!(
@@ -3599,6 +3610,7 @@ impl Editor {
                     if saved.color != current.color || (saved.width - current.width).abs() > 1e-9 {
                         self.edit_presets(kritzel_core::pen_presets::Command::Replace(
                             index,
+                    19 => self.toggle_tool(Tool::Bucket),
                             current.clone(),
                         ));
                         // Rejected (already in the set): do not retry every frame.
