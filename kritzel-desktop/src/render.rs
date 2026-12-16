@@ -1521,6 +1521,20 @@ fn element_base(
                 Shape::mesh(ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen))
             }
         }
+        // Area made by the bucket (`region_fill`): only the fill, cut into triangles (the outline is the ink the
+        // area was found between). Built once per element and zoom with the page layer.
+        Element::Shape(s) if kritzel_core::region_fill::is_region(s) => {
+            let (Some(f), Some(tri)) = (s.f, kritzel_core::region_fill::triangles_of(s)) else {
+                return Shape::Vec(Vec::new());
+            };
+            let color = ink::color(f, "");
+            let mut mesh = egui::Mesh::default();
+            for p in &tri.points {
+                mesh.colored_vertex(to_screen(p[0] as f32, p[1] as f32), color);
+            }
+            mesh.indices = tri.indices;
+            Shape::mesh(mesh)
+        }
         Element::Shape(s) if s.pen == "HIGHLIGHTER" => {
             // Highlighter shapes like highlighter strokes: round ends, crossings not darker.
             let marker =
@@ -2383,6 +2397,42 @@ mod fill_tests {
         assert_eq!(turned.k, "POLY");
         assert!(fill_covers(&drawn(&turned), pos2(50.0, 30.0)));
         assert!(fill_covers(&drawn(&turned), pos2(50.0, 70.0)));
+    }
+
+    /// A fill made by the bucket is drawn as its triangles: a concave area and the hole of a ring stay as they are
+    /// (the triangle fan of the other shapes would cover the notch and the hole).
+    #[test]
+    fn a_bucket_fill_shows_its_notch_and_its_hole() {
+        let mut ring = filled(
+            "POLY",
+            &[
+                0.0, 0.0, 100.0, 0.0, 100.0, 40.0, 40.0, 40.0, 40.0, 100.0, 0.0, 100.0,
+            ],
+        );
+        ring.extra
+            .insert(kritzel_core::region_fill::REGION_KEY.into(), true.into());
+        let meshes = drawn(&ring);
+        assert!(fill_covers(&meshes, pos2(20.0, 80.0)));
+        assert!(fill_covers(&meshes, pos2(80.0, 20.0)));
+        assert!(
+            !fill_covers(&meshes, pos2(80.0, 80.0)),
+            "the notch stays empty"
+        );
+
+        let mut donut = filled("POLY", &[0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]);
+        donut
+            .extra
+            .insert(kritzel_core::region_fill::REGION_KEY.into(), true.into());
+        donut.extra.insert(
+            kritzel_core::region_fill::HOLES_KEY.into(),
+            serde_json::json!([[30.0, 30.0, 70.0, 30.0, 70.0, 70.0, 30.0, 70.0]]),
+        );
+        let meshes = drawn(&donut);
+        assert!(fill_covers(&meshes, pos2(10.0, 50.0)));
+        assert!(
+            !fill_covers(&meshes, pos2(50.0, 50.0)),
+            "the hole stays empty"
+        );
     }
 
     #[test]

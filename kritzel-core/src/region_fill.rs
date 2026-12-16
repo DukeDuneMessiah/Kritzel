@@ -583,6 +583,315 @@ pub fn fill_region(
     Ok(out)
 }
 
+/// Is this shape a fill made by [`fill_region`]?
+pub fn is_region(s: &Shape) -> bool {
+    s.k == "POLY" && s.extra.get(REGION_KEY).and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The holes of a fill made by [`fill_region`] (each as x, y, x, y, …).
+pub fn holes_of(s: &Shape) -> Vec<Vec<f64>> {
+    s.extra
+        .get(HOLES_KEY)
+        .and_then(serde_json::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|h| h.as_array())
+                .map(|h| {
+                    h.iter()
+                        .filter_map(serde_json::Value::as_f64)
+                        .collect::<Vec<f64>>()
+                })
+                .filter(|h| h.len() >= 6)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A polygon cut into triangles: `indices` are triples into `points` (a point may appear twice where a hole is
+/// joined to the outer boundary).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Triangles {
+    pub points: Vec<[f64; 2]>,
+    pub indices: Vec<u32>,
+}
+
+/// The triangles of the fill of a shape made by [`fill_region`]; `None` for any other shape.
+pub fn triangles_of(s: &Shape) -> Option<Triangles> {
+    is_region(s).then(|| triangulate(&s.p, &holes_of(s)))
+}
+
+fn pairs(flat: &[f64]) -> Vec<[f64; 2]> {
+    flat.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| [p[0], p[1]])
+        .collect()
+}
+
+fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/// Do the segments a–b and c–d cross in a point inside both (touching ends do not count)?
+fn crosses(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let (d1, d2) = (cross(a, b, c), cross(a, b, d));
+    let (d3, d4) = (cross(c, d, a), cross(c, d, b));
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+/// Joins every hole to the outer boundary by a bridge, giving one polygon without holes (the bridge is walked twice).
+fn bridge_holes(mut poly: Vec<[f64; 2]>, mut holes: Vec<Vec<[f64; 2]>>) -> Vec<[f64; 2]> {
+    // The hole farthest to the right first, as in the usual ear-cutting method.
+    holes.sort_by(|a, b| {
+        let right = |h: &Vec<[f64; 2]>| h.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+        right(b).total_cmp(&right(a))
+    });
+    for k in 0..holes.len() {
+        let hole = &holes[k];
+        let m = (0..hole.len())
+            .max_by(|&a, &b| hole[a][0].total_cmp(&hole[b][0]))
+            .unwrap_or(0);
+        let from = hole[m];
+        let mut order: Vec<usize> = (0..poly.len()).collect();
+        order.sort_by(|&a, &b| {
+            let d = |i: usize| (poly[i][0] - from[0]).hypot(poly[i][1] - from[1]);
+            d(a).total_cmp(&d(b))
+        });
+        let blocked = |to: [f64; 2]| {
+            let ring_hits = |ring: &[[f64; 2]]| {
+                (0..ring.len()).any(|i| crosses(from, to, ring[i], ring[(i + 1) % ring.len()]))
+            };
+            ring_hits(&poly) || holes[k..].iter().any(|h| ring_hits(h))
+        };
+        let Some(&at) = order.iter().find(|&&i| !blocked(poly[i])) else {
+            continue;
+        };
+        let mut merged: Vec<[f64; 2]> = poly[..=at].to_vec();
+        merged.extend((0..=hole.len()).map(|i| hole[(m + i) % hole.len()]));
+        merged.extend_from_slice(&poly[at..]);
+        poly = merged;
+    }
+    poly
+}
+
+/// Cuts the polygon `outer` minus `holes` (each x, y, x, y, …) into triangles by ear clipping.
+pub fn triangulate(outer: &[f64], holes: &[Vec<f64>]) -> Triangles {
+    let mut outer = pairs(outer);
+    if outer.len() < 3 {
+        return Triangles::default();
+    }
+    // Outer boundary one way around, holes the other (positive area is clockwise on screen, as in `loops`).
+    if signed_area(&outer) < 0.0 {
+        outer.reverse();
+    }
+    let holes: Vec<Vec<[f64; 2]>> = holes
+        .iter()
+        .map(|h| pairs(h))
+        .filter(|h| h.len() >= 3)
+        .map(|mut h| {
+            if signed_area(&h) > 0.0 {
+                h.reverse();
+            }
+            h
+        })
+        .collect();
+    let points = bridge_holes(outer, holes);
+    let n = points.len();
+    let mut left: Vec<usize> = (0..n).collect();
+    let mut indices = Vec::with_capacity(3 * n.saturating_sub(2));
+    let inside = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0
+    };
+    while left.len() > 3 {
+        let m = left.len();
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = (
+                points[left[(i + m - 1) % m]],
+                points[left[i]],
+                points[left[(i + 1) % m]],
+            );
+            cross(a, b, c) > 1.0e-9
+                && !left.iter().any(|&j| {
+                    let p = points[j];
+                    p != a && p != b && p != c && inside(p, a, b, c)
+                })
+        });
+        // No ear (a degenerate sliver): cut off the sharpest corner anyway, so that the loop always ends.
+        let i = ear.unwrap_or_else(|| {
+            (0..m)
+                .max_by(|&x, &y| {
+                    let c = |i: usize| {
+                        cross(
+                            points[left[(i + m - 1) % m]],
+                            points[left[i]],
+                            points[left[(i + 1) % m]],
+                        )
+                    };
+                    c(x).total_cmp(&c(y))
+                })
+                .unwrap_or(0)
+        });
+        let (a, b, c) = (left[(i + m - 1) % m], left[i], left[(i + 1) % m]);
+        if cross(points[a], points[b], points[c]).abs() > 1.0e-9 {
+            indices.extend([a as u32, b as u32, c as u32]);
+        }
+        left.remove(i);
+    }
+    if left.len() == 3 && cross(points[left[0]], points[left[1]], points[left[2]]).abs() > 1.0e-9 {
+        indices.extend(left.iter().map(|&i| i as u32));
+    }
+    Triangles { points, indices }
+}
+
+#[cfg(test)]
+mod triangle_tests {
+    use super::*;
+
+    fn area(t: &Triangles) -> f64 {
+        t.indices
+            .chunks(3)
+            .map(|c| {
+                cross(
+                    t.points[c[0] as usize],
+                    t.points[c[1] as usize],
+                    t.points[c[2] as usize],
+                )
+                .abs()
+                    / 2.0
+            })
+            .sum()
+    }
+
+    fn covers(t: &Triangles, p: [f64; 2]) -> bool {
+        t.indices.chunks(3).any(|c| {
+            let [a, b, d] = [0, 1, 2].map(|k| t.points[c[k] as usize]);
+            let (s1, s2, s3) = (cross(a, b, p), cross(b, d, p), cross(d, a, p));
+            !((s1 < 0.0 || s2 < 0.0 || s3 < 0.0) && (s1 > 0.0 || s2 > 0.0 || s3 > 0.0))
+        })
+    }
+
+    #[test]
+    fn a_square_is_two_triangles() {
+        let t = triangulate(&[0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0], &[]);
+        assert_eq!(t.indices.len(), 6);
+        assert!((area(&t) - 10000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_concave_l_shape_is_covered_exactly_and_not_beyond() {
+        let l = [
+            0.0, 0.0, 100.0, 0.0, 100.0, 40.0, 40.0, 40.0, 40.0, 100.0, 0.0, 100.0,
+        ];
+        let t = triangulate(&l, &[]);
+        assert!(
+            (area(&t) - (10000.0 - 60.0 * 60.0)).abs() < 1e-6,
+            "area {}",
+            area(&t)
+        );
+        assert!(covers(&t, [20.0, 80.0]) && covers(&t, [80.0, 20.0]));
+        assert!(
+            !covers(&t, [80.0, 80.0]),
+            "the notch of the L is not covered"
+        );
+    }
+
+    #[test]
+    fn a_square_with_a_square_hole_leaves_the_hole_empty() {
+        let outer = [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0];
+        let hole = vec![30.0, 30.0, 70.0, 30.0, 70.0, 70.0, 30.0, 70.0];
+        let t = triangulate(&outer, &[hole]);
+        assert!(
+            (area(&t) - (10000.0 - 1600.0)).abs() < 1e-6,
+            "area {}",
+            area(&t)
+        );
+        assert!(!covers(&t, [50.0, 50.0]));
+        assert!(
+            covers(&t, [10.0, 50.0])
+                && covers(&t, [90.0, 50.0])
+                && covers(&t, [50.0, 10.0])
+                && covers(&t, [50.0, 90.0])
+        );
+    }
+
+    #[test]
+    fn two_holes_and_either_orientation_work() {
+        let outer = [0.0, 100.0, 100.0, 100.0, 100.0, 0.0, 0.0, 0.0];
+        let a = vec![10.0, 10.0, 30.0, 10.0, 30.0, 30.0, 10.0, 30.0];
+        let b = vec![60.0, 60.0, 60.0, 80.0, 80.0, 80.0, 80.0, 60.0];
+        let t = triangulate(&outer, &[a, b]);
+        assert!(
+            (area(&t) - (10000.0 - 400.0 - 400.0)).abs() < 1e-6,
+            "area {}",
+            area(&t)
+        );
+        assert!(!covers(&t, [20.0, 20.0]) && !covers(&t, [70.0, 70.0]));
+        assert!(covers(&t, [50.0, 50.0]) && covers(&t, [45.0, 20.0]));
+    }
+
+    #[test]
+    fn the_triangles_of_a_traced_ring_match_its_area() {
+        use crate::model::{Element, Extra, Stroke};
+        let circle = |id: &str, r: f64| {
+            let pts: Vec<f64> = (0..=120)
+                .flat_map(|i| {
+                    let a = std::f64::consts::TAU * f64::from(i) / 120.0;
+                    [200.0 + r * a.cos(), 200.0 + r * a.sin(), 0.5]
+                })
+                .collect();
+            Element::Stroke(Stroke {
+                id: id.into(),
+                pen: "BALLPOINT".into(),
+                c: 0xFF00_0000,
+                w: 2.0,
+                p: pts,
+                d: None,
+                extra: Extra::new(),
+            })
+        };
+        let page = vec![circle("o", 80.0), circle("i", 40.0)];
+        let out = fill_region(
+            &page,
+            200.0,
+            135.0,
+            0xFF00_8800,
+            false,
+            "f".into(),
+            &Options::default(),
+        )
+        .unwrap();
+        let Element::Shape(s) = &out[0] else {
+            panic!("not a shape")
+        };
+        let t = triangles_of(s).unwrap();
+        let ring = std::f64::consts::PI * (6400.0 - 1600.0);
+        assert!(
+            (area(&t) - ring).abs() < ring * 0.06,
+            "area {} vs {}",
+            area(&t),
+            ring
+        );
+        assert!(!covers(&t, [200.0, 200.0]) && covers(&t, [200.0, 135.0]));
+    }
+
+    #[test]
+    fn other_shapes_have_no_region_triangles() {
+        let s = Shape {
+            id: "r".into(),
+            k: "RECT".into(),
+            pen: "BALLPOINT".into(),
+            c: 0,
+            w: 1.0,
+            p: vec![0.0, 0.0, 10.0, 10.0],
+            d: None,
+            f: None,
+            extra: Extra::new(),
+        };
+        assert!(triangles_of(&s).is_none());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
