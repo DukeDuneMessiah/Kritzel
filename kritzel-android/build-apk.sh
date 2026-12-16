@@ -54,6 +54,13 @@ else
   sed 's/|assetsPaths//g' "$MANIFEST" > "$OUT/AndroidManifest.xml"
   MANIFEST="$OUT/AndroidManifest.xml"
 fi
+# KRITZEL_APP_ID=ch.kritzel.rust.test: install next to the real app (other applicationId, own data, label "Kritzel Test").
+# The Java classes keep their package; only the manifest's `package` attribute (the application id) changes.
+if [ -n "${KRITZEL_APP_ID:-}" ]; then
+  sed -e "s/package=\"ch.kritzel.rust\"/package=\"$KRITZEL_APP_ID\"/" \
+      -e 's/android:label="Kritzel Neu"/android:label="Kritzel Test"/' "$MANIFEST" > "$OUT/AndroidManifest.appid.xml"
+  MANIFEST="$OUT/AndroidManifest.appid.xml"
+fi
 "$BT/aapt2" link -o "$OUT/base.apk" "$OUT/res.zip" -I "$LINK_JAR" \
   --manifest "$MANIFEST" --min-sdk-version 26 --target-sdk-version 35 "${VERSION_ARGS[@]}"
 # Java helper (system file picker, kritzel-android/java): javac -> d8 -> classes.dex in the APK.

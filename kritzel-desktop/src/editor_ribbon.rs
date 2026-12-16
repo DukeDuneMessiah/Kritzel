@@ -1630,12 +1630,12 @@ impl Editor {
                     });
                 }
             }
-            // Bucket: tapping switches it on, a long press (right-click) opens its options.
+            // Bucket: a tap switches it on and opens its options right away (a second tap closes them).
             Cmd::Bucket => {
-                if resp.clicked() {
+                if resp.clicked() && self.tool != Tool::Bucket {
                     act = self.run_cmd(cmd, ui.ctx());
                 }
-                egui::Popup::context_menu(&resp)
+                egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| self.bucket_menu_items(ui, th));
             }

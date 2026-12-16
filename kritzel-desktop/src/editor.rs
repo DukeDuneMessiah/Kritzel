@@ -3555,29 +3555,32 @@ impl Editor {
             let response = Self::symbol_btn(ui, center, icon, title, on, th, icons, th.acc);
             // Right-click or long press: decide whether the tool always stays in the row. Dragging works too.
             let in_more = self.toolbar_more.iter().any(|k| k == rail_key(id));
-            egui::Popup::context_menu(&response).app_menu().show(|ui| {
-                if id == 15 {
-                    self.math_menu_items(ui);
-                    ui.separator();
-                }
-                if id == 19 {
-                    self.bucket_menu_items(ui, th);
-                    ui.separator();
-                }
-                let label = if in_more {
-                    "Immer in der Kopfzeile anzeigen"
-                } else {
-                    "Nur ausgeklappt anzeigen"
-                };
-                if ui.button(crate::i18n::tx(label)).clicked() {
-                    act = Some(EdAction::ToolbarMore(kritzel_core::toolbar::set_more(
-                        &self.toolbar_more,
-                        rail_key(id),
-                        !in_more,
-                    )));
-                    ui.close();
-                }
-            });
+            if id == 19 {
+                // Paint bucket: a tap opens its options right away (the pin option stays with dragging).
+                egui::Popup::menu(&response)
+                    .app_menu()
+                    .show(|ui| self.bucket_menu_items(ui, th));
+            } else {
+                egui::Popup::context_menu(&response).app_menu().show(|ui| {
+                    if id == 15 {
+                        self.math_menu_items(ui);
+                        ui.separator();
+                    }
+                    let label = if in_more {
+                        "Immer in der Kopfzeile anzeigen"
+                    } else {
+                        "Nur ausgeklappt anzeigen"
+                    };
+                    if ui.button(crate::i18n::tx(label)).clicked() {
+                        act = Some(EdAction::ToolbarMore(kritzel_core::toolbar::set_more(
+                            &self.toolbar_more,
+                            rail_key(id),
+                            !in_more,
+                        )));
+                        ui.close();
+                    }
+                });
+            }
             if response.drag_started() {
                 self.tool_drag = Some(id);
             }
@@ -3610,7 +3613,11 @@ impl Editor {
                     1 => self.select_tool(Tool::Lasso),
                     2 => self.select_tool(Tool::Text),
                     18 => self.toggle_tool(Tool::Laser),
-                    19 => self.toggle_tool(Tool::Bucket),
+                    19 => {
+                        if self.tool != Tool::Bucket {
+                            self.select_tool(Tool::Bucket);
+                        }
+                    }
                     3 => {
                         // Goodnotes style: the shapes are in the tool row; tapping the header button again
                         // returns to the previous pen (user report 2026-12-10).

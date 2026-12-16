@@ -1527,6 +1527,27 @@ fn element_base(
             let (Some(f), Some(tri)) = (s.f, kritzel_core::region_fill::triangles_of(s)) else {
                 return Shape::Vec(Vec::new());
             };
+            // Hatched or crossed instead of solid (the bucket's pattern option).
+            if let Some((lines, color, line_width)) = kritzel_core::sketch::pattern_fill(s) {
+                let stroke =
+                    Stroke::new((line_width as f32 * zoom).max(0.5), ink::color(color, ""));
+                return Shape::Vec(
+                    lines
+                        .iter()
+                        .flat_map(|line| {
+                            stroke_lines(
+                                line.iter()
+                                    .map(|&[x, y]| to_screen(x as f32, y as f32))
+                                    .collect(),
+                                stroke,
+                                0,
+                                line_width as f32,
+                                zoom,
+                            )
+                        })
+                        .collect(),
+                );
+            }
             let color = ink::color(f, "");
             let mut mesh = egui::Mesh::default();
             for p in &tri.points {

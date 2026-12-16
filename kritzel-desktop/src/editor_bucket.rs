@@ -69,6 +69,7 @@ impl Editor {
                 let rgb = color & 0x00ff_ffff;
                 s.f = Some(rgb | if solid { 0xFF00_0000 } else { 0x5900_0000 });
             }
+            Self::bucket_pattern(&mut next, index, self.bucket.pattern);
             self.bucket_commit(next);
             return;
         }
@@ -84,15 +85,12 @@ impl Editor {
             if let Ok(mut next) =
                 selection::apply(self.elements(), std::slice::from_ref(&id), &command)
             {
-                // A hand-drawn shape is hatched, crossed or solid as chosen in the bucket's menu.
-                if let Some(style) = self.bucket.pattern {
-                    for e in &mut next {
-                        if let Element::Shape(s) = e
-                            && s.id == id
-                        {
-                            kritzel_core::sketch::set_fill_style(s, style);
-                        }
-                    }
+                // Hatched, crossed or solid as chosen in the bucket's options.
+                if let Some(index) = next
+                    .iter()
+                    .position(|e| matches!(e, Element::Shape(s) if s.id == id))
+                {
+                    Self::bucket_pattern(&mut next, index, self.bucket.pattern);
                 }
                 self.bucket_commit(next);
             }
@@ -109,15 +107,46 @@ impl Editor {
                     y,
                     color,
                     solid,
-                    id,
+                    id.clone(),
                     &region_fill::Options::default(),
                 ) {
-                    Ok(next) => self.bucket_commit(next),
+                    Ok(mut next) => {
+                        if let Some(index) = next
+                            .iter()
+                            .position(|e| matches!(e, Element::Shape(s) if s.id == id))
+                        {
+                            Self::bucket_pattern(&mut next, index, self.bucket.pattern);
+                        }
+                        self.bucket_commit(next)
+                    }
                     Err(e) => self.pending_toast = Some(e.to_string()),
                 }
             }
             Err(e) => self.pending_toast = Some(e.to_string()),
         }
+    }
+
+    /// Applies the chosen pattern to the shape at `index`: hatched or crossed lines (any fillable shape or bucket fill
+    /// takes them); "Voll" or no choice leaves the plain fill.
+    fn bucket_pattern(
+        next: &mut [Element],
+        index: usize,
+        pattern: Option<kritzel_core::sketch::FillStyle>,
+    ) {
+        use kritzel_core::sketch::{self, FillStyle};
+        let Some(style) = pattern else { return };
+        let Some(Element::Shape(s)) = next.get_mut(index) else {
+            return;
+        };
+        if style == FillStyle::Solid {
+            // A hand-drawn shape goes back to solid; a clean one has nothing to change.
+            sketch::set_fill_style(s, style);
+            return;
+        }
+        let seed = s.id.bytes().fold(2_166_136_261u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(16_777_619)
+        });
+        sketch::set_fill_pattern(s, style, seed);
     }
 
     /// "Füllung entfernen": takes away the fill the tap lies in, the smaller one if two lie on top of each other. A
@@ -384,6 +413,38 @@ mod tests {
         };
         assert_eq!(Sketch::of(s).map(|k| k.fill), Some(FillStyle::Cross));
         assert!(kritzel_core::sketch::pattern_fill(s).is_some());
+    }
+
+    #[test]
+    fn a_pattern_also_hatches_a_clean_shape_and_a_bucket_fill() {
+        use kritzel_core::sketch::{pattern_fill, FillStyle};
+        let mut ed = bucket(serde_json::json!([
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":-16777216,"w":2,"p":[10,10,200,120]},
+            circle("c", 50.0)
+        ]));
+        ed.bucket.pattern = Some(FillStyle::Hachure);
+        ed.bucket_tap(100.0, 60.0);
+        let Element::Shape(rect) = &ed.elements()[0] else {
+            panic!("shape")
+        };
+        assert!(pattern_fill(rect).is_some(), "clean rectangle hatched");
+        ed.bucket_tap(200.0, 200.0);
+        let fill = ed
+            .elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Shape(s) if kritzel_core::region_fill::is_region(s) => Some(s),
+                _ => None,
+            })
+            .expect("bucket fill");
+        let (lines, _, _) = pattern_fill(fill).expect("hatched bucket fill");
+        assert!(lines.len() > 5);
+        ed.bucket.pattern = Some(FillStyle::Solid);
+        ed.bucket_tap(100.0, 60.0);
+        let Element::Shape(rect) = &ed.elements()[0] else {
+            panic!("shape")
+        };
+        assert!(pattern_fill(rect).is_none(), "solid again");
     }
 
     #[test]

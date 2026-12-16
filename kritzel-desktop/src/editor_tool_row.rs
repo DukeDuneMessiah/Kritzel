@@ -2180,6 +2180,66 @@ pub(super) fn tapered_slider(
     (resp, chosen)
 }
 
+impl Editor {
+    /// Tool row of the paint bucket: the options of its menu as three tiles (opaque or tint, pattern, clear mode).
+    fn row_bucket(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) {
+        use kritzel_core::sketch::FillStyle;
+        const W_TILE: f32 = 116.0;
+        let pattern = match self.bucket.pattern {
+            None => "Muster: aus",
+            Some(FillStyle::Hachure) => "Schraffur",
+            Some(FillStyle::Cross) => "Kreuz",
+            Some(_) => "Voll",
+        };
+        let tiles = [
+            (
+                0u8,
+                if self.bucket.tint {
+                    "Getönt"
+                } else {
+                    "Deckend"
+                },
+                self.bucket.tint,
+            ),
+            (1, pattern, self.bucket.pattern.is_some()),
+            (2, "Entfernen", self.bucket.clear),
+        ];
+        for (id, label, on) in tiles {
+            let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(W_TILE, BTN));
+            let resp = ui.interact(r, egui::Id::unique(("row_bucket", id)), Sense::click());
+            if on {
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
+            }
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                crate::i18n::tx(label),
+                font(13.0, W::Semi),
+                if on { th.acc } else { th.ink },
+            );
+            if resp.clicked() {
+                match id {
+                    0 => self.bucket.tint = !self.bucket.tint,
+                    1 => {
+                        // off → hatch → cross → solid → off
+                        self.bucket.pattern = match self.bucket.pattern {
+                            None => Some(FillStyle::Hachure),
+                            Some(FillStyle::Hachure) => Some(FillStyle::Cross),
+                            Some(FillStyle::Cross) => Some(FillStyle::Solid),
+                            Some(_) => None,
+                        }
+                    }
+                    _ => self.bucket.clear = !self.bucket.clear,
+                }
+            }
+            x += W_TILE + 4.0;
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::super::test_util::editor_with;
@@ -2595,66 +2655,6 @@ mod tests {
                 520.0,
                 &format!("werkzeugzeile-{name}"),
             );
-        }
-    }
-}
-impl Editor {
-    /// Tool row of the paint bucket: the options of its menu as three tiles (opaque or tint, pattern, clear mode).
-    fn row_bucket(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) {
-        use kritzel_core::sketch::FillStyle;
-        const W_TILE: f32 = 116.0;
-        let pattern = match self.bucket.pattern {
-            None => "Muster: aus",
-            Some(FillStyle::Hachure) => "Schraffur",
-            Some(FillStyle::Cross) => "Kreuz",
-            Some(_) => "Voll",
-        };
-        let tiles = [
-            (
-                0u8,
-                if self.bucket.tint {
-                    "Getönt"
-                } else {
-                    "Deckend"
-                },
-                self.bucket.tint,
-            ),
-            (1, pattern, self.bucket.pattern.is_some()),
-            (2, "Entfernen", self.bucket.clear),
-        ];
-        for (id, label, on) in tiles {
-            let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(W_TILE, BTN));
-            let resp = ui.interact(r, egui::Id::unique(("row_bucket", id)), Sense::click());
-            if on {
-                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
-            } else if resp.hovered() {
-                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
-            } else if self.row_modern {
-                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
-            }
-            p.text(
-                r.center(),
-                egui::Align2::CENTER_CENTER,
-                crate::i18n::tx(label),
-                font(13.0, W::Semi),
-                if on { th.acc } else { th.ink },
-            );
-            if resp.clicked() {
-                match id {
-                    0 => self.bucket.tint = !self.bucket.tint,
-                    1 => {
-                        // off → hatch → cross → solid → off
-                        self.bucket.pattern = match self.bucket.pattern {
-                            None => Some(FillStyle::Hachure),
-                            Some(FillStyle::Hachure) => Some(FillStyle::Cross),
-                            Some(FillStyle::Cross) => Some(FillStyle::Solid),
-                            Some(_) => None,
-                        }
-                    }
-                    _ => self.bucket.clear = !self.bucket.clear,
-                }
-            }
-            x += W_TILE + 4.0;
         }
     }
 }

@@ -319,6 +319,19 @@ fn shape(out: &mut String, s: &Shape) {
     let width = (s.w * f64::from(width_factor(&s.pen, 0.5))).max(0.2);
     // A paint bucket fill: one area with its holes (even-odd), no outline.
     if let Some(rings) = crate::region_fill::rings_of(s) {
+        if let Some((lines, color, line_width)) = crate::sketch::pattern_fill(s) {
+            let (stroke, stroke_alpha) = paint(units::rgba(color));
+            for line in lines.iter().filter(|l| l.len() >= 2) {
+                let _ = writeln!(
+                    out,
+                    "<path d=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{}\" stroke-linecap=\"round\"{}/>",
+                    path_data(line),
+                    num(line_width),
+                    opacity_attr("stroke-opacity", stroke_alpha)
+                );
+            }
+            return;
+        }
         if let Some(fill) = s.f {
             let (fill, fill_alpha) = paint(units::rgba(fill));
             let d: Vec<String> = rings
