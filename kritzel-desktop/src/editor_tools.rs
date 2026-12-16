@@ -268,6 +268,7 @@ fn timer_kind(phase: FocusPhase) -> TimerKind {
 /// Draft of the focus timer settings dialog (cycle lengths and the connection to the to-do app).
 #[derive(Clone, Debug, Default)]
 pub(super) struct FocusSettingsDraft {
+    backend: crate::tasks_host::Backend,
     server: String,
     token: String,
     focus: String,
@@ -283,6 +284,7 @@ impl FocusSettingsDraft {
         let config = crate::tasks_host::cycle_config();
         let connection = crate::tasks_host::snapshot().connection;
         Self {
+            backend: connection.backend,
             server: connection.server,
             token: connection.token,
             focus: config.focus_minutes.to_string(),
@@ -312,7 +314,7 @@ impl FocusSettingsDraft {
             rounds_until_long: number(&self.rounds, "Runden bis zur langen Pause")?,
             auto_next: self.auto_next,
         };
-        crate::tasks_host::set_connection(&self.server, &self.token)?;
+        crate::tasks_host::set_connection(self.backend, &self.server, &self.token)?;
         crate::tasks_host::set_cycle_config(config);
         Ok(())
     }
@@ -769,8 +771,12 @@ impl Editor {
             return;
         };
         let mut done = None;
-        let modal =
-            crate::material::card(ctx, th, egui::Id::unique("focus_settings"), 420.0, |ui| {
+        let modal = crate::material::card(
+            ctx,
+            th,
+            egui::Id::unique("focus_settings"),
+            420.0,
+            |ui| {
                 crate::material::card_title(
                     ui,
                     th,
@@ -799,21 +805,44 @@ impl Editor {
                 );
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(crate::i18n::t("Adresse der To-do-App"))
+                    egui::RichText::new(crate::i18n::t("To-do-Dienst"))
                         .font(crate::theme::font(12.5, crate::theme::W::Medium))
                         .color(th.muted),
                 );
-                crate::widgets::text_field(
-                    ui,
-                    th,
-                    &mut draft.server,
-                    "http://localhost:8080",
-                    width,
-                );
+                ui.horizontal(|ui| {
+                    use crate::tasks_host::Backend;
+                    for (backend, label) in [
+                        (Backend::Kritzel, "Eigene To-do-App"),
+                        (Backend::Todoist, "Todoist"),
+                    ] {
+                        if crate::widgets::chip(ui, th, draft.backend == backend, label).clicked() {
+                            draft.backend = backend;
+                        }
+                    }
+                });
+                let todoist = draft.backend == crate::tasks_host::Backend::Todoist;
+                if !todoist {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Adresse der To-do-App"))
+                            .font(crate::theme::font(12.5, crate::theme::W::Medium))
+                            .color(th.muted),
+                    );
+                    crate::widgets::text_field(
+                        ui,
+                        th,
+                        &mut draft.server,
+                        "http://localhost:8080",
+                        width,
+                    );
+                }
                 ui.label(
-                    egui::RichText::new(crate::i18n::t("Token (optional)"))
-                        .font(crate::theme::font(12.5, crate::theme::W::Medium))
-                        .color(th.muted),
+                    egui::RichText::new(crate::i18n::t(if todoist {
+                        "Persönliches API-Token (Todoist › Einstellungen › Integrationen › Entwickler)"
+                    } else {
+                        "Token (optional)"
+                    }))
+                    .font(crate::theme::font(12.5, crate::theme::W::Medium))
+                    .color(th.muted),
                 );
                 crate::widgets::text_field(ui, th, &mut draft.token, "", width);
                 if !draft.error.is_empty() {
@@ -821,7 +850,8 @@ impl Editor {
                 }
                 ui.add_space(8.0);
                 done = crate::material::card_buttons(ui, th, Some("Abbrechen"), "Speichern", false);
-            });
+            },
+        );
         match done {
             Some(true) => match draft.save() {
                 Ok(()) => {

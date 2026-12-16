@@ -998,3 +998,8 @@ and a switch for the `tasks` query by tag in the menu.
 
 **2026-12-16 (later):** the to-do app can pause, resume and stop the running timer (`timer_control` in the Kritzel Tasks
 Protocol: `state` of the open timer entry, Kritzel reports its own pause/resume and polls every 5 seconds).
+
+**2026-12-17:** Todoist adapter for the focus timer (`kritzel-core/src/todoist.rs`, `tasks_host.rs`): choose the service
+in the timer settings, paste the personal API token; today's, overdue and undated tasks appear in the timer menu with
+their durations, and a task can be ticked off. Still open: Microsoft To Do and Nextcloud Tasks adapters, a free filter
+text for Todoist, and time tracking for Todoist (it has no timer entries; a comment per phase would be one way).

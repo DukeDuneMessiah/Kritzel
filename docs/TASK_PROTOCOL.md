@@ -103,6 +103,23 @@ Every timer entry has a `state`: `running`, `paused` or `stopped` (`POST /timers
   needs `protocol: 2`.
 - Kritzel calls only in the background and rarely: when the task menu opens, and at phase start/end. With `timer_control` additionally every 5 seconds while a timer entry is open.
 
+## Built-in adapter: Todoist
+
+Todoist needs no server of yours. In the timer settings choose **Todoist** as the to-do service and paste your personal
+API token (Todoist › Settings › Integrations › Developer). Kritzel then talks to Todoist's REST API v1
+(`https://api.todoist.com/api/v1`, adapter in `kritzel-core/src/todoist.rs`) and maps it onto the same types:
+
+| Kritzel | Todoist |
+|---|---|
+| tasks | `GET /tasks/filter?query=today | overdue | no date` (nearest due date first, at most 1000 tasks) |
+| `title`, `due`, `tags` | `content`, `due.date`, `labels` |
+| `estimate_minutes` | `duration` when its unit is `minute` (days are ignored) |
+| tags | `GET /labels` |
+| tick off | `POST /tasks/{id}/close` (a recurring task moves to its next date) |
+| timer entries | not supported: the timer runs without reporting, and there is no `timer_control` |
+
+The token stays on the device in the same owner-only file as the address of your own app (`tasks.json`).
+
 ## Quick test
 
 ```powershell

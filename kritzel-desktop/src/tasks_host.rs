@@ -9,16 +9,56 @@ use kritzel_core::focus_cycle::Config as CycleConfig;
 use kritzel_core::task_protocol::{self as tp, Info, Tag, Task, TimerKind};
 use std::sync::{Mutex, OnceLock};
 
-/// Server address and token of the user's to-do app.
+/// Which to-do service the timer talks to.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// The user's own app, speaking the Kritzel Tasks Protocol (`docs/TASK_PROTOCOL.md`).
+    #[default]
+    Kritzel,
+    /// Todoist's REST API v1 with the personal API token (`kritzel_core::todoist`).
+    Todoist,
+}
+
+impl Backend {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Kritzel => "kritzel",
+            Self::Todoist => "todoist",
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        if text == "todoist" {
+            Self::Todoist
+        } else {
+            Self::Kritzel
+        }
+    }
+}
+
+/// The to-do service, its server address (own app only; empty for Todoist) and the token.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Connection {
+    pub backend: Backend,
     pub server: String,
     pub token: String,
+}
+
+impl Connection {
+    /// Full address of an API path. Todoist has a fixed base; a `server` set for it (tests only) replaces it.
+    fn url(&self, path: &str) -> String {
+        match self.backend {
+            Backend::Kritzel => tp::endpoint(&self.server, path),
+            Backend::Todoist if self.server.is_empty() => kritzel_core::todoist::url(path),
+            Backend::Todoist => format!("{}/{}", self.server, path.trim_start_matches('/')),
+        }
+    }
 }
 
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
+            .field("backend", &self.backend)
             .field("server", &self.server)
             .finish_non_exhaustive()
     }
@@ -38,7 +78,10 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn configured(&self) -> bool {
-        tp::valid_server(&self.connection.server)
+        match self.connection.backend {
+            Backend::Kritzel => tp::valid_server(&self.connection.server),
+            Backend::Todoist => !self.connection.token.is_empty(),
+        }
     }
 
     pub fn can(&self, capability: &str) -> bool {
@@ -72,14 +115,22 @@ pub fn configured() -> bool {
 }
 
 /// Stores the connection and forgets everything learned from the old one.
-pub fn set_connection(server: &str, token: &str) -> Result<(), String> {
-    let server = server.trim().trim_end_matches('/').to_owned();
+pub fn set_connection(backend: Backend, server: &str, token: &str) -> Result<(), String> {
+    let server = match backend {
+        Backend::Kritzel => server.trim().trim_end_matches('/').to_owned(),
+        Backend::Todoist => String::new(),
+    };
     if !server.is_empty() && !tp::valid_server(&server) {
         return Err("Die Adresse muss mit http:// oder https:// beginnen.".to_owned());
     }
+    let token = token.trim().to_owned();
+    if backend == Backend::Todoist && token.is_empty() {
+        return Err("Todoist braucht dein persönliches API-Token.".to_owned());
+    }
     let connection = Connection {
+        backend,
         server,
-        token: token.trim().to_owned(),
+        token,
     };
     save_connection(&connection)?;
     with(|s| {
@@ -124,6 +175,9 @@ pub fn refresh() {
 }
 
 fn fetch_all(connection: &Connection) -> Result<(Info, Vec<Task>, Vec<Tag>), String> {
+    if connection.backend == Backend::Todoist {
+        return fetch_todoist(connection);
+    }
     let info = tp::parse_info(&call(connection, "GET", "info", None)?.1)?;
     if !tp::compatible(&info) {
         return Err(format!(
@@ -145,16 +199,57 @@ fn fetch_all(connection: &Connection) -> Result<(Info, Vec<Task>, Vec<Tag>), Str
     Ok((info, tasks, tags))
 }
 
+/// Todoist: the open tasks (what can be worked on now, nearest due date first) and the personal labels. Reads at most
+/// [`kritzel_core::todoist::MAX_PAGES`] pages of each.
+fn fetch_todoist(connection: &Connection) -> Result<(Info, Vec<Task>, Vec<Tag>), String> {
+    use kritzel_core::todoist as td;
+    let mut tasks = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..td::MAX_PAGES {
+        let path = td::tasks_path(td::DEFAULT_FILTER, cursor.as_deref());
+        let (page, next) = td::parse_tasks_page(&call(connection, "GET", &path, None)?.1)?;
+        tasks.extend(page.into_iter().filter(|t| !t.done));
+        cursor = next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    td::sort_by_due(&mut tasks);
+    let mut tags = Vec::new();
+    cursor = None;
+    for _ in 0..td::MAX_PAGES {
+        let (page, next) = td::parse_labels_page(
+            &call(connection, "GET", &td::labels_path(cursor.as_deref()), None)?.1,
+        )?;
+        tags.extend(page);
+        cursor = next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok((td::info(), tasks, tags))
+}
+
 /// Ticks a task off in the to-do app (the caller asked the user first). The local list updates on success.
 pub fn complete(task_id: &str) {
     let (connection, writable) = with(|s| (s.connection.clone(), s.can(tp::cap::WRITE)));
-    if !writable || !tp::valid_server(&connection.server) {
+    if !writable || !with(|s| s.configured()) {
         return;
     }
     let id = task_id.to_owned();
     crate::host::spawn_job(move || {
-        let path = format!("tasks/{}/complete", tp::percent_encode_segment(&id));
-        let result = call(&connection, "POST", &path, Some(String::new()));
+        let result = match connection.backend {
+            Backend::Kritzel => {
+                let path = format!("tasks/{}/complete", tp::percent_encode_segment(&id));
+                call(&connection, "POST", &path, Some(String::new()))
+            }
+            Backend::Todoist => call(
+                &connection,
+                "POST",
+                &kritzel_core::todoist::close_path(&id),
+                Some(String::new()),
+            ),
+        };
         with(|s| match result {
             Ok(_) => {
                 s.tasks.retain(|t| t.id != id);
@@ -398,18 +493,19 @@ fn call(
     });
     let mut builder = http::Request::builder()
         .method(http::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?)
-        .uri(tp::endpoint(&connection.server, path))
+        .uri(connection.url(path))
         .header("Accept", "application/json");
     if !connection.token.is_empty() {
         builder = builder.header("Authorization", format!("Bearer {}", connection.token));
     }
     let mut response = match body {
-        Some(text) => agent.run(
-            builder
-                .header("Content-Type", "application/json")
-                .body(text.into_bytes())
-                .map_err(|e| e.to_string())?,
-        ),
+        // An empty body (ticking off) is sent with `Content-Length: 0` and no content type.
+        Some(text) => {
+            if !text.is_empty() {
+                builder = builder.header("Content-Type", "application/json");
+            }
+            agent.run(builder.body(text.into_bytes()).map_err(|e| e.to_string())?)
+        }
         None => agent.run(builder.body(()).map_err(|e| e.to_string())?),
     }
     .map_err(|e| format!("Keine Verbindung zur To-do-App: {e}"))?;
@@ -423,7 +519,10 @@ fn call(
     if (200..300).contains(&code) {
         Ok((code, text))
     } else {
-        Err(format!("Die To-do-App antwortet mit Fehler {code}."))
+        Err(match code {
+            401 | 403 => format!("Die To-do-App lehnt das Token ab (Fehler {code})."),
+            _ => format!("Die To-do-App antwortet mit Fehler {code}."),
+        })
     }
 }
 
@@ -444,7 +543,8 @@ fn load_connection() -> Option<Connection> {
     let text = std::fs::read_to_string(side_file("tasks.json")?).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     Some(Connection {
-        server: v["server"].as_str()?.to_owned(),
+        backend: Backend::parse(v["backend"].as_str().unwrap_or_default()),
+        server: v["server"].as_str().unwrap_or_default().to_owned(),
         token: v["token"].as_str().unwrap_or_default().to_owned(),
     })
 }
@@ -455,7 +555,11 @@ fn save_connection(connection: &Connection) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let body = serde_json::json!({ "server": connection.server, "token": connection.token });
+    let body = serde_json::json!({
+        "backend": connection.backend.as_str(),
+        "server": connection.server,
+        "token": connection.token,
+    });
     // The token is a credential: owner-only like the cloud sign-ins.
     crate::onedrive_host::write_secret_file(&path, body.to_string().as_bytes())
 }
@@ -617,6 +721,7 @@ mod tests {
         let connection = Connection {
             server,
             token: "secret".to_owned(),
+            ..Connection::default()
         };
         let (info, tasks, tags) = fetch_all(&connection).unwrap();
         assert!(info.has(tp::cap::TIMERS));
@@ -707,6 +812,7 @@ mod tests {
         let connection = Connection {
             server,
             token: String::new(),
+            ..Connection::default()
         };
         let mut worker = Worker::new();
         let start = Report::Start {
@@ -747,6 +853,62 @@ mod tests {
         );
         assert!(lines[6].contains(r#""state":"stopped""#));
     }
+
+    #[test]
+    fn reads_todoist_pages_sorts_by_due_and_ticks_off() {
+        let (server, handle) = serve_script(vec![
+            r#"{"results":[{"id":"2","content":"Later","due":{"date":"2026-12-20"},"labels":["a"]},{"id":"3","content":"Undated"}],"next_cursor":"c2"}"#,
+            r#"{"results":[{"id":"1","content":"Soon","due":{"date":"2026-12-17"},"duration":{"amount":25,"unit":"minute"}},{"id":"4","content":"Done","checked":true}],"next_cursor":null}"#,
+            r#"{"results":[{"id":"l1","name":"a","color":"berry_red"}],"next_cursor":null}"#,
+            "",
+        ]);
+        let connection = Connection {
+            backend: Backend::Todoist,
+            server,
+            token: "tok".to_owned(),
+        };
+        let (info, tasks, tags) = fetch_todoist(&connection).unwrap();
+        assert!(info.has(tp::cap::WRITE) && !info.has(tp::cap::TIMERS));
+        let titles: Vec<&str> = tasks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Soon", "Later", "Undated"],
+            "sorted by due date, done tasks dropped"
+        );
+        assert_eq!(tasks[0].estimate_minutes, Some(25));
+        assert_eq!(tags[0].name, "a");
+        call(
+            &connection,
+            "POST",
+            &kritzel_core::todoist::close_path("1"),
+            Some(String::new()),
+        )
+        .unwrap();
+        let lines = handle.join().unwrap();
+        assert!(lines[0].starts_with(
+            "GET /tasks/filter?query=today%20%7C%20overdue%20%7C%20no%20date&limit=200 "
+        ));
+        assert!(lines[1].contains("&cursor=c2"), "{}", lines[1]);
+        assert!(lines[2].starts_with("GET /labels?limit=200 "));
+        assert!(lines[3].starts_with("POST /tasks/1/close "));
+    }
+
+    #[test]
+    fn a_connection_is_configured_by_its_service() {
+        let mut snap = Snapshot::default();
+        assert!(!snap.configured());
+        snap.connection.backend = Backend::Todoist;
+        assert!(!snap.configured(), "Todoist needs a token");
+        snap.connection.token = "t".to_owned();
+        assert!(snap.configured());
+        snap.connection = Connection {
+            server: "http://localhost:8080".to_owned(),
+            ..Connection::default()
+        };
+        assert!(snap.configured());
+        assert!(set_connection(Backend::Todoist, "", "  ").is_err());
+        assert!(set_connection(Backend::Kritzel, "ftp://x", "").is_err());
+    }
     #[test]
     fn reports_a_refusing_server_in_german() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -765,6 +927,7 @@ mod tests {
             &Connection {
                 server,
                 token: String::new(),
+                ..Connection::default()
             },
             "GET",
             "info",

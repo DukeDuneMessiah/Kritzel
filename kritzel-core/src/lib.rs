@@ -125,6 +125,7 @@ pub mod task_protocol;
 pub mod text;
 pub mod text_marker;
 pub mod tip_gestures;
+pub mod todoist;
 pub mod tool_bar;
 pub mod toolbar;
 pub mod wave;
