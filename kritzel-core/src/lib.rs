@@ -91,6 +91,7 @@ pub mod plot_expression;
 #[path = "ink_predictor.rs"]
 pub mod predict;
 pub mod print_frames;
+pub mod region_fill;
 pub mod ruler;
 pub mod schematic;
 pub mod screen_clip;
