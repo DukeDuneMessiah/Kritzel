@@ -29,8 +29,6 @@ pub enum Item {
     // Ink (strokes and shapes), color also for text boxes
     InkWidth,
     Color,
-    /// Fill or empty shapes.
-    ShapeFill,
     /// Straighten handwriting (`ink_alignment`).
     AlignHandwriting,
     // Textfeld in Bearbeitung
@@ -293,12 +291,6 @@ fn objects(s: Summary) -> Layout {
     if unlocked && s.all(s.strokes + s.shapes + s.texts + s.tapes) {
         ink.push(Entry::on(Item::Color));
     }
-    // A whole component (circuit symbol) can be filled although its leads and bars are lines: the command only
-    // touches its closed shapes (`selection::apply` skips the rest).
-    let component_fill = s.fillable_shapes > 0 && s.parts == s.count && s.all(s.strokes + s.shapes);
-    if unlocked && (s.all(s.fillable_shapes) || component_fill) {
-        ink.push(Entry::on(Item::ShapeFill));
-    }
     let mut specific = if text_only {
         vec![
             [
@@ -549,10 +541,7 @@ mod tests {
             specific(&for_ids(&["r1", "l1"])),
             [Item::InkWidth, Item::Color]
         );
-        assert_eq!(
-            specific(&for_ids(&["r1"])),
-            [Item::InkWidth, Item::Color, Item::ShapeFill]
-        );
+        assert_eq!(specific(&for_ids(&["r1"])), [Item::InkWidth, Item::Color]);
     }
 
     #[test]
@@ -568,9 +557,6 @@ mod tests {
                 .iter()
                 .filter_map(|e| e.id().map(str::to_owned))
                 .collect();
-            let l = layout(Subject::Objects(Summary::of(&elements, &ids)));
-            let items: Vec<Item> = l.specific.iter().flatten().map(|e| e.item).collect();
-            assert!(items.contains(&Item::ShapeFill), "{name}");
             let filled =
                 apply(&elements, &ids, &Command::FillColor { color: 0xFFFF_0000 }).unwrap();
             let fills: Vec<bool> = filled

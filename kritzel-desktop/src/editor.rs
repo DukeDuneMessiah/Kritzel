@@ -1070,8 +1070,8 @@ pub struct Editor {
     angle_tap: Option<(TextTap, String)>,
     /// Whether the one selected curve is a wave (`editor_geometry::selected_wave`).
     wave_cache: geometry_ui::WaveCache,
-    /// Choice "Deckend" of the fill menu (`None` = follow the selection).
-    fill_solid: Option<bool>,
+    /// Options of the paint bucket (`editor_bucket.rs`).
+    bucket: bucket::BucketOptions,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
     ruler_drag: Option<(bool, f64, f64)>,
@@ -1582,7 +1582,7 @@ impl Editor {
             geometry_dialog: None,
             angle_tap: None,
             wave_cache: None,
-            fill_solid: None,
+            bucket: bucket::BucketOptions::default(),
             ruler: None,
             ruler_edge: None,
             ruler_drag: None,

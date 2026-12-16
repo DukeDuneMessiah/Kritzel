@@ -1630,6 +1630,15 @@ impl Editor {
                     });
                 }
             }
+            // Bucket: tapping switches it on, a long press (right-click) opens its options.
+            Cmd::Bucket => {
+                if resp.clicked() {
+                    act = self.run_cmd(cmd, ui.ctx());
+                }
+                egui::Popup::context_menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.bucket_menu_items(ui, th));
+            }
             // Math: tapping switches it on, a long press (right-click) opens the choice of functions.
             Cmd::Math => {
                 if resp.clicked() {

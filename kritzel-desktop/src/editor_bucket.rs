@@ -14,6 +14,17 @@ const SHAPE_SLACK: f64 = 1.1;
 /// An earlier bucket fill is the same area when its size differs by less than this share.
 const SAME_AREA: f64 = 0.03;
 
+/// What the bucket does with a tap (menu on the button, kept while the editor runs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct BucketOptions {
+    /// Fill with the light tint instead of covering fully ("Deckend" off).
+    pub tint: bool,
+    /// A tap takes the fill away instead of adding one ("Füllung entfernen").
+    pub clear: bool,
+    /// How hand-drawn shapes are filled; `None` keeps what the shape has.
+    pub pattern: Option<kritzel_core::sketch::FillStyle>,
+}
+
 /// Kinds a fill color can be set on (as `selection::fillable`).
 fn fillable(s: &kritzel_core::model::Shape) -> bool {
     !region_fill::is_region(s)
@@ -39,8 +50,12 @@ impl Editor {
         if !x.is_finite() || !y.is_finite() {
             return;
         }
+        if self.bucket.clear {
+            self.bucket_clear_at(x, y);
+            return;
+        }
         let color = i64::from(self.color() as i32);
-        let solid = self.fill_solid.unwrap_or(true);
+        let solid = !self.bucket.tint;
         let region =
             region_fill::find_region(self.elements(), x, y, &region_fill::Options::default());
         let found = region.as_ref().ok().map(|r| r.area);
@@ -66,7 +81,19 @@ impl Editor {
             } else {
                 Command::FillColor { color }
             };
-            if let Ok(next) = selection::apply(self.elements(), &[id], &command) {
+            if let Ok(mut next) =
+                selection::apply(self.elements(), std::slice::from_ref(&id), &command)
+            {
+                // A hand-drawn shape is hatched, crossed or solid as chosen in the bucket's menu.
+                if let Some(style) = self.bucket.pattern {
+                    for e in &mut next {
+                        if let Element::Shape(s) = e
+                            && s.id == id
+                        {
+                            kritzel_core::sketch::set_fill_style(s, style);
+                        }
+                    }
+                }
                 self.bucket_commit(next);
             }
             return;
@@ -91,6 +118,93 @@ impl Editor {
             }
             Err(e) => self.pending_toast = Some(e.to_string()),
         }
+    }
+
+    /// "Füllung entfernen": takes away the fill the tap lies in, the smaller one if two lie on top of each other. A
+    /// bucket fill goes away entirely, a shape stays and only loses its fill.
+    fn bucket_clear_at(&mut self, x: f64, y: f64) {
+        let filled_shape = self
+            .elements()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                Element::Shape(s) if fillable(s) && s.f.unwrap_or(0) != 0 && !e.locked() => {
+                    let xy: Vec<f64> = geom::shape_outline(s)
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .flat_map(|p| [p[0], p[1]])
+                        .collect();
+                    (xy.len() >= 6 && geom::in_poly(x, y, &xy)).then(|| (i, area(&xy)))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let region = self.bucket_region_at(x, y);
+        let mut next = self.elements().to_vec();
+        match (region, filled_shape) {
+            (Some((i, a)), Some((_, b))) if a <= b => {
+                next.remove(i);
+            }
+            (Some((i, _)), None) => {
+                next.remove(i);
+            }
+            (_, Some((i, _))) => {
+                if let Element::Shape(s) = &mut next[i] {
+                    s.f = None;
+                }
+            }
+            (None, None) => {}
+        }
+        self.bucket_commit(next);
+    }
+
+    /// Options of the bucket: a right-click or long press on its button opens this menu.
+    pub(super) fn bucket_menu_items(&mut self, ui: &mut Ui, th: &Theme) {
+        use kritzel_core::sketch::FillStyle;
+        let mut options = self.bucket;
+        ui.set_width(240.0);
+        pointer::menu_caption(ui, th, "Farbeimer");
+        if pointer::menu_toggle(
+            ui,
+            &mut self.text_icons,
+            th,
+            "mi_FormatColorFill",
+            "Deckend",
+            !options.tint,
+        )
+        .clicked()
+        {
+            options.tint = !options.tint;
+        }
+        if pointer::menu_toggle(
+            ui,
+            &mut self.text_icons,
+            th,
+            "mi_Close",
+            "Füllung entfernen",
+            options.clear,
+        )
+        .clicked()
+        {
+            options.clear = !options.clear;
+        }
+        let styles = [FillStyle::Hachure, FillStyle::Cross, FillStyle::Solid];
+        let chosen = styles
+            .iter()
+            .position(|s| Some(*s) == options.pattern)
+            .unwrap_or(0);
+        if let Some(i) = pointer::menu_segments(
+            ui,
+            th,
+            "Muster",
+            &["Schraffur", "Kreuz", "Voll"],
+            chosen,
+            None,
+        ) {
+            options.pattern = Some(styles[i]);
+        }
+        self.bucket = options;
     }
 
     fn bucket_commit(&mut self, next: Vec<Element>) {
@@ -236,9 +350,46 @@ mod tests {
     }
 
     #[test]
+    fn clear_mode_removes_a_bucket_fill_and_the_fill_of_a_shape() {
+        let mut ed = bucket(serde_json::json!([
+            circle("c", 50.0),
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":-16777216,"w":2,"f":-65536,"p":[400,100,600,250]}
+        ]));
+        ed.bucket_tap(200.0, 200.0);
+        assert_eq!(ed.elements().len(), 3);
+        ed.bucket.clear = true;
+        ed.bucket_tap(200.0, 200.0);
+        assert_eq!(ed.elements().len(), 2, "the fill is gone, the circle stays");
+        ed.bucket_tap(500.0, 170.0);
+        let Element::Shape(r) = &ed.elements()[1] else {
+            panic!("rect")
+        };
+        assert_eq!(r.f, None, "the rectangle keeps its outline only");
+        let steps = ed.undo.len();
+        ed.bucket_tap(900.0, 900.0);
+        assert_eq!(ed.undo.len(), steps, "nothing to clear: no step");
+    }
+
+    #[test]
+    fn the_pattern_of_the_menu_is_given_to_a_hand_drawn_shape() {
+        use kritzel_core::sketch::{FillStyle, Sketch};
+        let mut ed = bucket(serde_json::json!([
+            {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":-16777216,"w":2,"p":[10,10,200,120],
+             "sketch":{"seed":5,"rough":1}}
+        ]));
+        ed.bucket.pattern = Some(FillStyle::Cross);
+        ed.bucket_tap(100.0, 60.0);
+        let Element::Shape(s) = &ed.elements()[0] else {
+            panic!("shape")
+        };
+        assert_eq!(Sketch::of(s).map(|k| k.fill), Some(FillStyle::Cross));
+        assert!(kritzel_core::sketch::pattern_fill(s).is_some());
+    }
+
+    #[test]
     fn the_light_tint_is_used_when_deckend_is_off() {
         let mut ed = bucket(serde_json::json!([circle("c", 50.0)]));
-        ed.fill_solid = Some(false);
+        ed.bucket.tint = true;
         ed.bucket_tap(200.0, 200.0);
         let Element::Shape(s) = &ed.elements()[0] else {
             panic!("fill")

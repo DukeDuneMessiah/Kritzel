@@ -303,40 +303,6 @@ impl Editor {
         }
     }
 
-    /// Fill pattern of the first selected hand-drawn shape, `None` when no selected shape is hand-drawn (then the
-    /// fill menu shows no pattern choice).
-    pub(super) fn sel_fill_pattern(&self) -> Option<kritzel_core::sketch::FillStyle> {
-        self.elements().iter().find_map(|e| match e {
-            Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => {
-                kritzel_core::sketch::Sketch::of(s).map(|k| k.fill)
-            }
-            _ => None,
-        })
-    }
-
-    /// Gives every selected hand-drawn shape this fill pattern, one undo step.
-    pub(super) fn set_selection_fill_pattern(&mut self, style: kritzel_core::sketch::FillStyle) {
-        let mut after = self.elements().to_vec();
-        for element in &mut after {
-            if element.locked() {
-                continue;
-            }
-            if let Element::Shape(shape) = element
-                && self.sel.contains(&shape.id)
-            {
-                kritzel_core::sketch::set_fill_style(shape, style);
-            }
-        }
-        if after == self.elements() {
-            return;
-        }
-        self.snapshot();
-        *self.elements_mut() = after;
-        self.selection_scene = None;
-        self.invalidate_shapes();
-        self.dirty = true;
-    }
-
     /// Hand-drawn look on (shapes without one get a new seed and the look of the setting, else "Handgezeichnet") or
     /// off for the selected shapes, one undo step.
     pub(super) fn set_selection_sketch(&mut self, on: bool) {
@@ -885,48 +851,6 @@ mod tests {
         assert_eq!(looks(&ed), [false; 4]);
         ed.do_undo();
         assert_eq!(looks(&ed), [true, true, false, false]);
-    }
-
-    /// Hand-drawn fills (like Excalidraw): hatched by default, the fill menu switches to cross-hatched or solid.
-    #[test]
-    fn the_fill_pattern_of_hand_drawn_shapes_can_be_chosen() {
-        use kritzel_core::sketch::FillStyle;
-        let mut ed = editor_with(
-            serde_json::json!([
-                {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"f":-16121,"p":[10,10,200,120],
-                 "sketch":{"seed":5,"rough":1}},
-                {"t":"f","id":"plain","k":"RECT","pen":"BALLPOINT","c":0,"w":2,"p":[10,200,100,240]}
-            ]),
-            Tool::Lasso,
-        );
-        ed.sel = vec!["plain".into()];
-        assert_eq!(
-            ed.sel_fill_pattern(),
-            None,
-            "no pattern choice for clean shapes"
-        );
-        ed.sel = vec!["r".into(), "plain".into()];
-        assert_eq!(ed.sel_fill_pattern(), Some(FillStyle::Hachure));
-        ed.set_selection_fill_pattern(FillStyle::Cross);
-        assert_eq!(ed.sel_fill_pattern(), Some(FillStyle::Cross));
-        assert_eq!(ed.undo.len(), 1);
-        let Element::Shape(shape) = &ed.elements()[0] else {
-            unreachable!()
-        };
-        assert!(kritzel_core::sketch::pattern_fill(shape).is_some());
-        ed.set_selection_fill_pattern(FillStyle::Solid);
-        let Element::Shape(shape) = &ed.elements()[0] else {
-            unreachable!()
-        };
-        assert!(kritzel_core::sketch::pattern_fill(shape).is_none());
-        ed.do_undo();
-        let Element::Shape(shape) = &ed.elements()[0] else {
-            unreachable!()
-        };
-        assert_eq!(
-            kritzel_core::sketch::Sketch::of(shape).map(|k| k.fill),
-            Some(FillStyle::Cross)
-        );
     }
 
     #[test]
