@@ -403,6 +403,12 @@ pub struct Settings {
     /// The list of pages beside the sections of the navigation.
     #[serde(rename = "navigationPages")]
     pub navigation_pages: bool,
+    /// User-chosen width of the section column in points (`0.0` = automatic).
+    #[serde(rename = "navigationSectionsWidth", default)]
+    pub navigation_sections_width: f32,
+    /// User-chosen width of the page column in points (`0.0` = automatic).
+    #[serde(rename = "navigationPagesWidth", default)]
+    pub navigation_pages_width: f32,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -699,6 +705,8 @@ impl Default for Settings {
             one_note_layout: true,
             show_notebook_navigation: false,
             navigation_pages: true,
+            navigation_sections_width: 0.0,
+            navigation_pages_width: 0.0,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),

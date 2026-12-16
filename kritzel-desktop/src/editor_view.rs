@@ -82,7 +82,7 @@ impl Editor {
         !endless::single_canvas(&self.file.meta)
     }
 
-    pub(super) fn can_add_paper_pages(&self) -> bool {
+    pub(crate) fn can_add_paper_pages(&self) -> bool {
         endless::can_add_paper(&self.file.meta)
     }
 

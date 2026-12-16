@@ -1339,6 +1339,35 @@ fn pages_are_added_named_moved_and_deleted_in_the_list() {
     assert!(!b.app.cfg.settings.navigation_pages);
 }
 
+#[test]
+fn add_page_kind_menu_and_subpage_nesting_work_in_navigation() {
+    let mut b = Bench::new("page-kind", true);
+    b.app.cfg.settings.show_notebook_navigation = true;
+    b.open("nb1.kritzel");
+    b.run(vec![]);
+    // Choose a squared page from the split-button dropdown.
+    b.click("Seitenart wählen");
+    b.click("Kariert");
+    b.type_text("Rechnung");
+    assert_eq!(b.editor().file.meta.pages[1].tpl, "GRID");
+    assert_eq!(b.editor().file.meta.pages[1].title(), Some("Rechnung"));
+    // Add a subpage directly from the same menu.
+    b.click("Seitenart wählen");
+    b.click("Unterseite hinzufügen");
+    b.type_text("Nebenrechnung");
+    assert_eq!(b.editor().file.meta.pages[2].navigation_depth(), 1);
+    assert_eq!(b.editor().file.meta.pages[2].title(), Some("Nebenrechnung"));
+    // Outdent via context menu.
+    b.press(b.at("Nebenrechnung"), egui::PointerButton::Secondary);
+    b.click("Eine Ebene höher");
+    assert_eq!(b.editor().file.meta.pages[2].navigation_depth(), 0);
+    // Drag onto the middle of "Seite 1" to nest as a subpage.
+    let (from, to) = (b.at("Nebenrechnung"), b.at("Seite 1"));
+    b.drag(from, to);
+    assert_eq!(b.editor().file.meta.pages[1].title(), Some("Nebenrechnung"));
+    assert_eq!(b.editor().file.meta.pages[1].navigation_depth(), 1);
+}
+
 /// User wish 2026-12-13: in the navigation layout the header starts with the navigation switch, undo, redo and the
 /// ribbon sections; the subject picker (with the way to the library) sits on top of the navigation instead.
 #[test]

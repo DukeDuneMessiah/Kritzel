@@ -242,8 +242,25 @@ impl KritzelFile {
         id: &str,
         like: &PageRef,
     ) -> Result<usize, String> {
+        self.insert_canvas_page_with_template(index, id, like, None)
+    }
+
+    /// Like [`Self::insert_canvas_page`], optionally overriding the new endless page's background template
+    /// (`BLANK`, `LINED`, `GRID`, `DOTS`).
+    pub fn insert_canvas_page_with_template(
+        &mut self,
+        index: usize,
+        id: &str,
+        like: &PageRef,
+        template: Option<&str>,
+    ) -> Result<usize, String> {
         if like.endless != Some(true) {
             return Err("Die Vorlage ist keine Endlosfläche.".into());
+        }
+        if let Some(tpl) = template {
+            if !crate::page_template::known(tpl) {
+                return Err(format!("Unbekannte Papiervorlage „{tpl}“."));
+            }
         }
         if !crate::model::valid_archive_id(id)
             || self.meta.pages.iter().any(|page| page.id == id)
@@ -252,7 +269,6 @@ impl KritzelFile {
             return Err("Ungültige oder bereits verwendete Seitenkennung.".into());
         }
         let mut page = crate::endless::new_page(id.into());
-        page.tpl.clone_from(&like.tpl);
         let mut data = self.endless_data()?;
         let previous = data
             .stored_config(&like.id)
@@ -260,10 +276,14 @@ impl KritzelFile {
                 bg: like.tpl.clone(),
                 ..Default::default()
             });
+        let bg = template.map(str::to_owned).unwrap_or(previous.bg);
+        page.tpl = template
+            .map(str::to_owned)
+            .unwrap_or_else(|| like.tpl.clone());
         data.set_config(
             id,
             crate::endless::Config {
-                bg: previous.bg,
+                bg,
                 paper: previous.paper,
                 ..Default::default()
             },
@@ -614,5 +634,28 @@ mod security_tests {
             KritzelFile::read(&bomb),
             Err(ArchiveError::TooLarge)
         ));
+    }
+
+    #[test]
+    fn insert_canvas_page_with_template_sets_background() {
+        let mut file = KritzelFile::new(DocMeta {
+            id: "nb".into(),
+            title: "Endlos".into(),
+            folder: String::new(),
+            created: 0,
+            modified: 0,
+            pages: vec![crate::endless::new_page("p1".into())],
+            sources: vec![],
+            extra: Default::default(),
+        });
+        let like = file.meta.pages[0].clone();
+        let idx = file
+            .insert_canvas_page_with_template(1, "p2", &like, Some("GRID"))
+            .unwrap();
+        assert_eq!(idx, 1);
+        assert_eq!(file.meta.pages[1].tpl, "GRID");
+        assert_eq!(file.meta.pages[1].endless, Some(true));
+        let data = file.endless_data().unwrap();
+        assert_eq!(data.stored_config("p2").unwrap().bg, "GRID");
     }
 }

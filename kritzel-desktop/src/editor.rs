@@ -1996,6 +1996,31 @@ impl Editor {
         self.insert_page(self.after_row(), &like, like.endless == Some(true))
     }
 
+    /// Inserts a new navigation page (paper or endless) with a chosen background template.
+    pub(super) fn add_navigation_page_with_template(&mut self, template: &str) -> Option<usize> {
+        self.split.active = false;
+        let like = self.page_ref().clone();
+        self.insert_page_with_template(
+            self.after_row(),
+            &like,
+            like.endless == Some(true),
+            Some(template),
+        )
+    }
+
+    /// Inserts a new navigation page nested one level deeper under the current page (or under `under`).
+    pub(super) fn add_navigation_subpage(&mut self, under: Option<usize>) -> Option<usize> {
+        self.split.active = false;
+        if let Some(index) = under {
+            self.go_aligned(index, scroll::Align::Top);
+        }
+        let like = self.page_ref().clone();
+        let depth = (like.navigation_depth() + 1).min(8);
+        let at = self.insert_page(self.after_row(), &like, like.endless == Some(true))?;
+        self.file.meta.pages[at].set_navigation_depth(depth);
+        Some(at)
+    }
+
     pub(super) fn rename_navigation_page(&mut self, id: &str, title: &str) {
         if let Some(page) = self.file.meta.pages.iter().position(|page| page.id == id)
             && self.file.meta.pages[page].title().unwrap_or_default() != title.trim()
@@ -2004,6 +2029,53 @@ impl Editor {
             self.file.meta.pages[page].set_title(title);
             self.dirty = true;
         }
+    }
+
+    pub(super) fn set_navigation_page_depth(&mut self, id: &str, depth: usize) {
+        if let Some(page) = self.file.meta.pages.iter().position(|page| page.id == id)
+            && self.file.meta.pages[page].navigation_depth() != depth.min(8)
+        {
+            self.record_pages(&[]);
+            self.file.meta.pages[page].set_navigation_depth(depth);
+            self.dirty = true;
+        }
+    }
+
+    /// Moves page `from` right after `under` and nests it one level deeper as a subpage (single undo step).
+    pub(super) fn nest_navigation_page(&mut self, from: usize, under: usize) {
+        let n = self.file.meta.pages.len();
+        if from == under || from >= n || under >= n {
+            return;
+        }
+        let current = self.file.meta.pages[self.page.min(n - 1)].id.clone();
+        let moved_id = self.file.meta.pages[from].id.clone();
+        let target_depth = (self.file.meta.pages[under].navigation_depth() + 1).min(8);
+        let dest = if from < under {
+            under
+        } else {
+            (under + 1).min(n - 1)
+        };
+        if from == dest && self.file.meta.pages[from].navigation_depth() == target_depth {
+            return;
+        }
+        self.record_pages(&[]);
+        if from != dest && self.file.move_paper_page(from, dest).is_err() {
+            self.page_undo.pop();
+            return;
+        }
+        if let Some(page) = self.file.meta.pages.iter_mut().find(|p| p.id == moved_id) {
+            page.set_navigation_depth(target_depth);
+        }
+        self.page = self
+            .file
+            .meta
+            .pages
+            .iter()
+            .position(|p| p.id == current)
+            .unwrap_or(dest);
+        self.attach_changed();
+        self.finished_page = None;
+        self.dirty = true;
     }
 
     fn go(&mut self, i: usize) {
@@ -2074,6 +2146,16 @@ impl Editor {
     }
 
     fn insert_page(&mut self, index: usize, like: &PageRef, canvas: bool) -> Option<usize> {
+        self.insert_page_with_template(index, like, canvas, None)
+    }
+
+    fn insert_page_with_template(
+        &mut self,
+        index: usize,
+        like: &PageRef,
+        canvas: bool,
+        template: Option<&str>,
+    ) -> Option<usize> {
         if !canvas && !self.can_add_paper_pages() {
             return None;
         }
@@ -2088,13 +2170,23 @@ impl Editor {
         let id = format!("p{}-{}", now_ms(), self.next_id);
         self.record_pages(&[]);
         let inserted = if canvas {
-            self.file.insert_canvas_page(index, &id, like)
+            self.file
+                .insert_canvas_page_with_template(index, &id, like, template)
         } else {
             self.file.insert_blank_page(index, &id, like)
         };
         match inserted {
             Ok(at) => {
+                if !canvas
+                    && let Some(tpl) = template
+                    && let Err(error) =
+                        kritzel_core::page_template::set(&mut self.file.meta, &id, tpl)
+                {
+                    self.pending_toast = Some(error);
+                }
                 self.dirty = true;
+                self.invalidate_shapes();
+                self.strip_cache.clear();
                 self.go_aligned(at, scroll::Align::Top);
                 Some(at)
             }

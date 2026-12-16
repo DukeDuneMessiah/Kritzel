@@ -1003,3 +1003,51 @@ Protocol: `state` of the open timer entry, Kritzel reports its own pause/resume 
 in the timer settings, paste the personal API token; today's, overdue and undated tasks appear in the timer menu with
 their durations, and a task can be ticked off. Still open: Microsoft To Do and Nextcloud Tasks adapters, a free filter
 text for Todoist, and time tracking for Todoist (it has no timer entries; a comment per phase would be one way).
+
+## 2026-12-16: Navigation tree, importer and version restore
+
+Goal: refine navigation, imports and version history in Kritzel's own "Ruhiges Papier" look (`widgets.rs`,
+`material::card`, `new_menu.rs`) without rewriting Kritzel's architecture or hurting drawing speed.
+
+- **Navigation tree & page list polish (first pass in `notebook_navigation.rs`):**
+  - **Choose page kind on "Seite hinzufügen":** split button in the page column (`+ Seite hinzufügen | ▾`, plus right
+    click / long press) so a quick click still inserts a matching page immediately while `▾` lets the user choose the
+    background template (`Leer`, `Liniert`, `Kariert`, `Gepunktet` for both paper and endless pages), "Weitere Vorlagen …"
+    and custom saved templates (paper notebooks), "Unterseite hinzufügen" (nested under the active page) or "Aktuelle
+    Seite duplizieren".
+  - **Colored group rails:** expanded section groups draw a 2 pt vertical line in the group's color alongside their
+    children so nested groups stay unambiguous at a glance.
+  - **Subpage hierarchy in the page list:** `↳` marker for nested pages, fold/unfold carets for parent pages with
+    subpages, "Als Unterseite einrücken" / "Eine Ebene höher" / "Unterseite hinzufügen" in the page menu, and drag-onto-middle
+    nesting (edges reorder with a horizontal line; middle nests as a subpage with a framed highlight and pill badge).
+  - **Instant double-click inline rename:** clicking a row selects immediately while a second click within 300 ms starts
+    inline renaming (no single-click delay).
+  - **Resizable columns (desktop):** drag handles between the section and page columns and on the navigation's right
+    edge, persisted in settings (`navigationSectionsWidth`, `navigationPagesWidth`).
+- **Navigation tree, next stage:**
+  - **Two-step collapse to a slim section rail:** first click collapses the section column (leaving pages), second click
+    collapses to a ~44 pt icon rail with colored section dots/rings for one-click section switching.
+  - **Inline quick search & footer places:** compact search field at the top of the navigation (title hits first, cached
+    content snippets below, zero per-frame work while writing), plus quick jumps to Recent/Favorites and Trash.
+- **Calm 2-step import dialog & non-modal progress (`onenote_import.rs`):**
+  - Reuse `widgets::option_card` for clear one-question-at-a-time screens (e.g., source choice → picked items with
+    structure choice cards) instead of crowding all options onto one screen.
+  - Show long imports in a non-modal floating progress card so users can keep reading or open already-imported notebooks
+    while the rest finishes in the background.
+- **OneNote `.onepkg` & Microsoft Graph cloud import with InkML (`kritzel_core::onenote`):**
+  - **`.onepkg` packages:** single-pass Microsoft Cabinet (LZX) extraction in Rust with bounded decompression budgets,
+    parallel `.one` parsing and explicit reporting of failed sections instead of silently omitting them.
+  - **Microsoft account import with real handwriting & pressure:** reuse Kritzel's existing OneDrive/Graph OAuth
+    (`onedrive.rs`) and InkML reader (`interchange/inkml`) via `includeinkML=true` (multipart `application/inkml+xml`
+    carries X/Y/pressure, color, width and opacity). Persist resumable progress (`donePageIds`, cross-page `linkMap`)
+    across Graph `429` throttling or disconnects without overwriting user-edited pages and without auto-restarting a
+    user-stopped import.
+  - **`.one` parser refinements:** ink pressure channel (`DIM_P`), Office equations (`PID_MATH_OBJECTS` `0x3499`),
+    superscript/subscript runs, table column widths (`0x1D66`), note tags and GUID-based `PageMetadata` matching
+    (`PID_PAGE_GUID`) so reordered pages never swap titles.
+- **Element-level visual restore in Version History (`versions_ui.rs`):**
+  - Add an "Änderungen zeigen" switch, per-element "Geändert / Gelöscht" badges with one-click "Wiederherstellen" /
+    "Kopieren" for a single box or stroke group, and "Als Kopie wiederherstellen" alongside full version restore.
+- **Onboarding & notebook merge:**
+  - Lightweight code-drawn first-run hints (theme-aware, never stale) that also detect existing synced folders on a second
+    device; merging notebooks into groups with single-step Ctrl+Z undo.

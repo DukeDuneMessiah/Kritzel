@@ -3157,3 +3157,11 @@ Persönliches API-Token (Todoist › Einstellungen › Integrationen › Entwick
 Todoist braucht dein persönliches API-Token.	Todoist needs your personal API token.
 Die To-do-App lehnt das Token ab (Fehler {code}).	The to-do app rejects the token (error {code}).
 Muster: aus	Pattern: off
+Als Unterseite	As subpage
+Seitenart wählen	Choose page type
+Neue Seite (Rechtsklick für Auswahl)	New page (right-click for options)
+Neue Endlosseite	New endless page
+Eingerückt unter aktueller Seite	Nested under the current page
+Unterseite hinzufügen	Add subpage
+Aktuelle Seite duplizieren	Duplicate current page
+Als Unterseite einrücken	Indent as subpage

@@ -1627,7 +1627,7 @@ impl Editor {
 
     /// Opens "Seite einfügen" (insert page): template, spacing and paper color like the current page (a PDF page
     /// suggests blank paper), format like the current page.
-    pub(super) fn open_insert_dialog(&mut self) {
+    pub(crate) fn open_insert_dialog(&mut self) {
         if !self.can_add_paper_pages() {
             self.pending_toast =
                 Some("In diesem Heft können keine Papierseiten eingefügt werden.".into());
