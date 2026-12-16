@@ -571,17 +571,8 @@ impl Editor {
                 self.on_phase_end(end);
             }
             ui.close();
-        } else if toggle && let Some(timer) = &mut self.focus_timer {
-            let was_waiting = timer.cycle.waiting;
-            if timer.cycle.running {
-                timer.cycle.pause();
-            } else {
-                timer.cycle.resume();
-            }
-            timer.last_tick = web_time::Instant::now();
-            if was_waiting {
-                Self::report_timer_start(timer);
-            }
+        } else if toggle {
+            self.toggle_focus_timer();
             ui.close();
         } else if extend && let Some(timer) = &mut self.focus_timer {
             timer.cycle.extend(5);
@@ -589,9 +580,61 @@ impl Editor {
         }
     }
 
+    /// Pauses a running timer, resumes a paused one or starts a waiting phase (a click on the pill or the menu row).
+    fn toggle_focus_timer(&mut self) {
+        let Some(timer) = &mut self.focus_timer else {
+            return;
+        };
+        let was_waiting = timer.cycle.waiting;
+        if timer.cycle.running {
+            timer.cycle.pause();
+        } else {
+            timer.cycle.resume();
+        }
+        timer.last_tick = web_time::Instant::now();
+        if was_waiting {
+            Self::report_timer_start(timer);
+        } else {
+            crate::tasks_host::timer_state_changed(timer.cycle.running);
+        }
+    }
+
+    /// The user paused, resumed or stopped the timer in their own to-do app (`timer_control`): follow it without
+    /// reporting back what the to-do app already knows.
+    fn apply_remote_timer_state(&mut self, state: tp::TimerState) {
+        match state {
+            tp::TimerState::Stopped => self.stop_focus_timer(),
+            tp::TimerState::Paused => {
+                if let Some(timer) = &mut self.focus_timer
+                    && timer.cycle.running
+                {
+                    timer.cycle.pause();
+                }
+            }
+            tp::TimerState::Running => {
+                if let Some(timer) = &mut self.focus_timer
+                    && !timer.cycle.running
+                {
+                    let was_waiting = timer.cycle.waiting;
+                    timer.cycle.resume();
+                    timer.last_tick = web_time::Instant::now();
+                    if was_waiting {
+                        Self::report_timer_start(timer);
+                    }
+                }
+            }
+        }
+    }
+
     /// Compact floating timer pill at top-right of canvas while a focus timer is active, plus the settings dialog.
     pub(super) fn show_focus_timer(&mut self, ui: &mut egui::Ui, rect: egui::Rect, th: &Theme) {
         self.show_focus_settings(ui.ctx(), th);
+        if self.focus_timer.is_some() {
+            crate::tasks_host::set_repaint(ui.ctx());
+            if let Some(state) = crate::tasks_host::take_remote_state() {
+                self.apply_remote_timer_state(state);
+            }
+        }
         let ended = if let Some(timer) = &mut self.focus_timer {
             let end = timer.tick_at(web_time::Instant::now());
             if timer.cycle.running {
@@ -715,17 +758,8 @@ impl Editor {
             });
         if stop {
             self.stop_focus_timer();
-        } else if toggle && let Some(timer) = &mut self.focus_timer {
-            let was_waiting = timer.cycle.waiting;
-            if timer.cycle.running {
-                timer.cycle.pause();
-            } else {
-                timer.cycle.resume();
-            }
-            timer.last_tick = web_time::Instant::now();
-            if was_waiting {
-                Self::report_timer_start(timer);
-            }
+        } else if toggle {
+            self.toggle_focus_timer();
         }
     }
 
@@ -3119,6 +3153,27 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
         assert!(ed.tool == Tool::Pen("BALLPOINT"));
     }
 
+    #[test]
+    fn the_timer_follows_pause_resume_and_stop_from_the_to_do_app() {
+        let mut ed = editor();
+        ed.start_focus_timer(FocusPhase::Focus, Some(25));
+        let running = |ed: &Editor| ed.focus_timer.as_ref().map(|t| t.cycle.running);
+        assert_eq!(running(&ed), Some(true));
+        ed.apply_remote_timer_state(tp::TimerState::Paused);
+        assert_eq!(running(&ed), Some(false));
+        ed.apply_remote_timer_state(tp::TimerState::Paused);
+        assert_eq!(
+            running(&ed),
+            Some(false),
+            "a repeated command changes nothing"
+        );
+        ed.apply_remote_timer_state(tp::TimerState::Running);
+        assert_eq!(running(&ed), Some(true));
+        ed.apply_remote_timer_state(tp::TimerState::Stopped);
+        assert!(ed.focus_timer.is_none());
+        ed.apply_remote_timer_state(tp::TimerState::Running);
+        assert!(ed.focus_timer.is_none(), "no timer, nothing to resume");
+    }
     #[test]
     fn focus_timer_counts_down_pauses_and_finishes_cleanly() {
         use kritzel_core::focus_cycle::Config;

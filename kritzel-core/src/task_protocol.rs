@@ -25,6 +25,8 @@ pub mod cap {
     pub const TIMERS: &str = "timers";
     /// Lets the client change things: complete a task.
     pub const WRITE: &str = "write";
+    /// Two-way control of the running timer: Kritzel reports pause/resume and polls `GET /timers/{id}` for `state`.
+    pub const TIMER_CONTROL: &str = "timer_control";
 }
 
 /// Answer of `GET /kritzel/v1/info`.
@@ -221,14 +223,58 @@ pub fn timer_start_body(
         "kind": kind.as_str(),
         "started_at": started_at,
         "planned_secs": planned_secs,
+        "state": TimerState::Running.as_str(),
     })
     .to_string()
 }
 
 /// Body of `PATCH /timers/{id}` when the phase ends. `completed` is `false` when it was stopped or skipped.
 pub fn timer_end_body(ended_at: &str, completed: bool) -> String {
-    json!({ "ended_at": ended_at, "completed": completed }).to_string()
+    json!({ "ended_at": ended_at, "completed": completed, "state": TimerState::Stopped.as_str() })
+        .to_string()
 }
+
+/// State of an open timer entry. The user's to-do app may set it to control Kritzel's timer (`timer_control`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimerState {
+    Running,
+    Paused,
+    Stopped,
+}
+
+impl TimerState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Stopped => "stopped",
+        }
+    }
+
+    /// Unknown words are not a state (the caller ignores them).
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "running" => Some(Self::Running),
+            "paused" => Some(Self::Paused),
+            "stopped" => Some(Self::Stopped),
+            _ => None,
+        }
+    }
+}
+
+/// Body of `PATCH /timers/{id}` when the user pauses or resumes in Kritzel.
+pub fn timer_state_body(state: TimerState, updated_at: &str) -> String {
+    json!({ "state": state.as_str(), "updated_at": updated_at }).to_string()
+}
+
+/// Reads `state` from the answer of `GET /timers/{id}`. `Ok(None)` when the server sends none or an unknown word.
+pub fn parse_timer_state(body: &str) -> Result<Option<TimerState>, String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    Ok(v["state"].as_str().and_then(TimerState::parse))
+}
+
+/// How often Kritzel asks for the state of an open entry (seconds).
+pub const STATE_POLL_SECS: u64 = 5;
 
 /// Reads the id of the entry from the answer of `POST /timers`.
 pub fn parse_timer_id(body: &str) -> Result<String, String> {
@@ -364,6 +410,28 @@ mod tests {
         assert!(none["task_id"].is_null());
         let end: Value = serde_json::from_str(&timer_end_body("t", false)).unwrap();
         assert_eq!(end["completed"], false);
+    }
+
+    #[test]
+    fn reads_and_writes_the_timer_state() {
+        assert_eq!(
+            parse_timer_state(r#"{"id":"e","state":"paused"}"#).unwrap(),
+            Some(TimerState::Paused)
+        );
+        assert_eq!(parse_timer_state(r#"{"state":"sleeping"}"#).unwrap(), None);
+        assert_eq!(parse_timer_state("{}").unwrap(), None);
+        assert!(parse_timer_state("nonsense").is_err());
+        let body: Value =
+            serde_json::from_str(&timer_state_body(TimerState::Running, "t")).unwrap();
+        assert_eq!(
+            (body["state"].as_str(), body["updated_at"].as_str()),
+            (Some("running"), Some("t"))
+        );
+        let start: Value =
+            serde_json::from_str(&timer_start_body(None, TimerKind::Focus, "t", 60)).unwrap();
+        assert_eq!(start["state"], "running");
+        let end: Value = serde_json::from_str(&timer_end_body("t", true)).unwrap();
+        assert_eq!(end["state"], "stopped");
     }
 
     #[test]

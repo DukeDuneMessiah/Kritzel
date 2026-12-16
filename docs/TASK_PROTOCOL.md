@@ -26,7 +26,8 @@ only task ids and timer times.
 | `GET /kritzel/v1/tags` | `tags` | tags |
 | `POST /kritzel/v1/tasks/{id}/complete` | `tasks`, `write` | tick a task off (only after the user confirms) |
 | `POST /kritzel/v1/timers` | `timers` | a focus or break phase starts; answer contains the entry `id` |
-| `PATCH /kritzel/v1/timers/{id}` | `timers` | the phase ended |
+| `PATCH /kritzel/v1/timers/{id}` | `timers` | the phase ended, or (with `timer_control`) the user paused or resumed in Kritzel |
+| `GET /kritzel/v1/timers/{id}` | `timers`, `timer_control` | Kritzel polls the `state` of the open entry every 5 seconds |
 
 ### `GET /info`
 
@@ -34,7 +35,7 @@ only task ids and timer times.
 { "name": "MyTodoApp", "protocol": 1, "capabilities": ["tasks", "tags", "timers", "write"] }
 ```
 
-`protocol` must be `1`. Capabilities: `tasks`, `tags`, `timers`, `write`.
+`protocol` must be `1`. Capabilities: `tasks`, `tags`, `timers`, `write`, `timer_control`.
 
 ### `GET /tasks`
 
@@ -80,12 +81,27 @@ Empty body; any 2xx answer means done. Kritzel offers this when a focus phase en
 `completed` is `false` when the user stopped or skipped the phase. `ended_at` minus `started_at` is the elapsed time of the
 phase including any pause; with "+5 Minuten" it can exceed `planned_secs`.
 
+### Controlling the timer from your app (`timer_control`)
+
+With the capability `timer_control` the timer can be paused, resumed and stopped from your app, and the other way round.
+Every timer entry has a `state`: `running`, `paused` or `stopped` (`POST /timers` starts it as `running`).
+
+- **Kritzel → your app:** when the user pauses or resumes in Kritzel, it sends
+  `PATCH /timers/{id}` with `{ "state": "paused", "updated_at": "2026-12-17T09:10:00Z" }` (or `"running"`).
+- **Your app → Kritzel:** while an entry is open, Kritzel asks `GET /timers/{id}` every 5 seconds and reads `state`.
+  Answer with the entry as JSON, for example `{ "id": "e42", "state": "paused" }`. When `state` differs from what
+  Kritzel last reported, Kritzel follows it: `paused` pauses, `running` continues (or starts a waiting phase), `stopped`
+  stops the timer. To pause the timer from your app, set `state` to `paused` on the open entry; to continue, set `running`.
+- Unknown or missing `state` values are ignored. A change reaches Kritzel after at most 5 seconds. Kritzel does not
+  report back what it just took over from you, so there is no ping-pong.
+- Polling runs only while an entry is open; with no timer running Kritzel makes no requests.
+
 ## Rules for servers
 
 - Answer errors with a non-2xx status; Kritzel shows the status and keeps working with its local timer.
 - Ignore unknown request fields; add new optional response fields freely. A new **required** field or a changed meaning
   needs `protocol: 2`.
-- Kritzel calls only in the background and rarely: when the task menu opens, on "Aktualisieren", and at phase start/end.
+- Kritzel calls only in the background and rarely: when the task menu opens, and at phase start/end. With `timer_control` additionally every 5 seconds while a timer entry is open.
 
 ## Quick test
 
@@ -98,4 +114,4 @@ curl -X POST http://localhost:8080/kritzel/v1/timers -H "Content-Type: applicati
 ## Limits
 
 - Not available in the browser version (no direct network access; the browser also enforces CORS).
-- No push from the server; Kritzel pulls.
+- No push from the server; Kritzel pulls (a change from your app reaches the timer within 5 seconds).

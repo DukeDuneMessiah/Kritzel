@@ -995,3 +995,6 @@ Implemented:
 Tracked for later: sound at the phase change, focus statistics per day, adapters for Todoist, Microsoft To Do and
 Nextcloud Tasks onto the same `Task` type, a folder variant of the protocol (JSON files) for the browser and Android,
 and a switch for the `tasks` query by tag in the menu.
+
+**2026-12-16 (later):** the to-do app can pause, resume and stop the running timer (`timer_control` in the Kritzel Tasks
+Protocol: `state` of the open timer entry, Kritzel reports its own pause/resume and polls every 5 seconds).

@@ -173,6 +173,10 @@ enum Report {
         planned_secs: u64,
         started_at: String,
     },
+    State {
+        state: tp::TimerState,
+        updated_at: String,
+    },
     End {
         ended_at: String,
         completed: bool,
@@ -209,44 +213,156 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// State of the open timer entry as the worker knows it: what the to-do app has and what Kritzel last reported.
+#[cfg(not(target_arch = "wasm32"))]
+struct Worker {
+    open_entry: Option<String>,
+    known: tp::TimerState,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Worker {
+    fn new() -> Self {
+        Self {
+            open_entry: None,
+            known: tp::TimerState::Stopped,
+        }
+    }
+
+    fn handle(&mut self, connection: &Connection, report: Report) -> Result<(), String> {
+        match report {
+            Report::Start {
+                task_id,
+                kind,
+                planned_secs,
+                started_at,
+            } => {
+                let body =
+                    tp::timer_start_body(task_id.as_deref(), kind, &started_at, planned_secs);
+                let (_, text) = call(connection, "POST", "timers", Some(body))?;
+                self.open_entry = Some(tp::parse_timer_id(&text)?);
+                self.known = tp::TimerState::Running;
+                Ok(())
+            }
+            Report::State { state, updated_at } => {
+                let Some(id) = &self.open_entry else {
+                    return Ok(());
+                };
+                self.known = state;
+                let path = format!("timers/{}", tp::percent_encode_segment(id));
+                call(
+                    connection,
+                    "PATCH",
+                    &path,
+                    Some(tp::timer_state_body(state, &updated_at)),
+                )
+                .map(|_| ())
+            }
+            Report::End {
+                ended_at,
+                completed,
+            } => {
+                self.known = tp::TimerState::Stopped;
+                let Some(id) = self.open_entry.take() else {
+                    return Ok(());
+                };
+                let path = format!("timers/{}", tp::percent_encode_segment(&id));
+                let body = tp::timer_end_body(&ended_at, completed);
+                call(connection, "PATCH", &path, Some(body)).map(|_| ())
+            }
+        }
+    }
+
+    /// Asks the to-do app for the state of the open entry; `Some` when it differs from what Kritzel knows (the user
+    /// paused, resumed or stopped the timer over there).
+    fn poll(&mut self, connection: &Connection) -> Result<Option<tp::TimerState>, String> {
+        let Some(id) = &self.open_entry else {
+            return Ok(None);
+        };
+        let path = format!("timers/{}", tp::percent_encode_segment(id));
+        let (_, text) = call(connection, "GET", &path, None)?;
+        Ok(tp::parse_timer_state(&text)?
+            .filter(|state| *state != self.known)
+            .inspect(|state| self.known = *state))
+    }
+}
+
+/// Command from the to-do app waiting for the UI (`take_remote_state`).
+fn remote_cell() -> &'static Mutex<Option<tp::TimerState>> {
+    static CELL: OnceLock<Mutex<Option<tp::TimerState>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+fn repaint_cell() -> &'static OnceLock<eframe::egui::Context> {
+    static CELL: OnceLock<eframe::egui::Context> = OnceLock::new();
+    &CELL
+}
+
+/// Lets the worker wake the UI when the to-do app changed the timer (a paused timer requests no repaints itself).
+pub fn set_repaint(ctx: &eframe::egui::Context) {
+    let _ = repaint_cell().set(ctx.clone());
+}
+
+/// The state the user set in the to-do app since the last call (pause, resume, stop), once.
+pub fn take_remote_state() -> Option<tp::TimerState> {
+    remote_cell()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn publish_remote(state: tp::TimerState) {
+    *remote_cell().lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
+    if let Some(ctx) = repaint_cell().get() {
+        ctx.request_repaint();
+    }
+}
+
+/// The user paused or resumed in Kritzel: tell the to-do app (only when it offers `timer_control`).
+pub fn timer_state_changed(running: bool) {
+    if !with(|s| s.can(tp::cap::TIMER_CONTROL)) {
+        return;
+    }
+    enqueue(Report::State {
+        state: if running {
+            tp::TimerState::Running
+        } else {
+            tp::TimerState::Paused
+        },
+        updated_at: tp::rfc3339_utc(now_secs()),
+    });
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn enqueue(report: Report) {
-    use std::sync::mpsc::{Sender, channel};
+    use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+    use std::time::Duration;
     static QUEUE: OnceLock<Sender<Report>> = OnceLock::new();
     let tx = QUEUE.get_or_init(|| {
         let (tx, rx) = channel::<Report>();
         std::thread::spawn(move || {
-            let mut open_entry: Option<String> = None;
-            while let Ok(report) = rx.recv() {
+            let mut worker = Worker::new();
+            loop {
+                // Reports first; when nothing came for a while, ask the to-do app whether it changed the timer.
+                let report = match rx.recv_timeout(Duration::from_secs(tp::STATE_POLL_SECS)) {
+                    Ok(report) => Some(report),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
                 let connection = with(|s| s.connection.clone());
                 let result = match report {
-                    Report::Start {
-                        task_id,
-                        kind,
-                        planned_secs,
-                        started_at,
-                    } => {
-                        let body = tp::timer_start_body(
-                            task_id.as_deref(),
-                            kind,
-                            &started_at,
-                            planned_secs,
-                        );
-                        call(&connection, "POST", "timers", Some(body))
-                            .and_then(|(_, text)| tp::parse_timer_id(&text))
-                            .map(|id| open_entry = Some(id))
+                    Some(report) => worker.handle(&connection, report),
+                    None if worker.open_entry.is_some()
+                        && with(|s| s.can(tp::cap::TIMER_CONTROL)) =>
+                    {
+                        worker.poll(&connection).map(|changed| {
+                            if let Some(state) = changed {
+                                publish_remote(state);
+                            }
+                        })
                     }
-                    Report::End {
-                        ended_at,
-                        completed,
-                    } => match open_entry.take() {
-                        Some(id) => {
-                            let path = format!("timers/{}", tp::percent_encode_segment(&id));
-                            let body = tp::timer_end_body(&ended_at, completed);
-                            call(&connection, "PATCH", &path, Some(body)).map(|_| ())
-                        }
-                        None => Ok(()),
-                    },
+                    None => Ok(()),
                 };
                 if let Err(error) = result {
                     with(|s| s.status = error);
@@ -532,6 +648,105 @@ mod tests {
         assert!(seen[5].0.starts_with("POST /kritzel/v1/tasks/1/complete"));
     }
 
+    /// Answers one request per canned reply, in order; returns the request lines it saw.
+    fn serve_script(replies: Vec<&'static str>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut lines = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut raw = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut buffer).unwrap();
+                    raw.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&raw);
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse().unwrap_or(0))
+                            })
+                            .unwrap_or(0usize);
+                        if body.len() >= length || n == 0 {
+                            lines.push(format!(
+                                "{} {}",
+                                head.lines().next().unwrap_or_default(),
+                                body
+                            ));
+                            break;
+                        }
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .unwrap();
+            }
+            lines
+        });
+        (address, handle)
+    }
+
+    #[test]
+    fn follows_pause_and_resume_set_in_the_to_do_app_without_echo() {
+        let (server, handle) = serve_script(vec![
+            r#"{"id":"e1"}"#,                   // POST /timers
+            r#"{"id":"e1","state":"running"}"#, // poll: nothing changed
+            r#"{"id":"e1","state":"paused"}"#,  // poll: paused in the to-do app
+            r#"{"id":"e1","state":"paused"}"#,  // poll: still paused, no new command
+            "{}",                               // PATCH: Kritzel resumed locally
+            r#"{"id":"e1","state":"running"}"#, // poll: equals what Kritzel reported, no command
+            "{}",                               // PATCH: end
+        ]);
+        let connection = Connection {
+            server,
+            token: String::new(),
+        };
+        let mut worker = Worker::new();
+        let start = Report::Start {
+            task_id: None,
+            kind: TimerKind::Focus,
+            planned_secs: 1500,
+            started_at: "t0".to_owned(),
+        };
+        worker.handle(&connection, start).unwrap();
+        assert_eq!(worker.poll(&connection).unwrap(), None);
+        assert_eq!(
+            worker.poll(&connection).unwrap(),
+            Some(tp::TimerState::Paused)
+        );
+        assert_eq!(worker.poll(&connection).unwrap(), None);
+        let resume = Report::State {
+            state: tp::TimerState::Running,
+            updated_at: "t1".to_owned(),
+        };
+        worker.handle(&connection, resume).unwrap();
+        assert_eq!(worker.poll(&connection).unwrap(), None);
+        let end = Report::End {
+            ended_at: "t2".to_owned(),
+            completed: true,
+        };
+        worker.handle(&connection, end).unwrap();
+        assert_eq!(
+            worker.poll(&connection).unwrap(),
+            None,
+            "no entry, nothing to ask"
+        );
+        let lines = handle.join().unwrap();
+        assert!(lines[0].starts_with("POST /kritzel/v1/timers"));
+        assert!(lines[1].starts_with("GET /kritzel/v1/timers/e1"));
+        assert!(
+            lines[4].starts_with("PATCH /kritzel/v1/timers/e1")
+                && lines[4].contains(r#""state":"running""#)
+        );
+        assert!(lines[6].contains(r#""state":"stopped""#));
+    }
     #[test]
     fn reports_a_refusing_server_in_german() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
