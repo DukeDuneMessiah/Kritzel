@@ -3114,6 +3114,29 @@ Signal auswählen	Select a signal
 Nächstes Signal auswählen	Select next signal
 Zuletzt geöffnet zeigen	Show recently opened
 Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast.	On the start page, a row below the notebooks with the notebooks you opened last.
+Fokus-Runden geschafft — Zeit für eine lange Pause!	Focus rounds done — time for a long break!
+Lange Pause	Long break
+Starten	Start
+Überspringen	Skip
+Aufgabe	Task
+To-do-App verbinden …	Connect to-do app …
+Aufgabe abhaken	Complete task
+Keine Aufgabe	No task
+Lädt …	Loading …
+Keine offenen Aufgaben	No open tasks
+Timer-Einstellungen …	Timer settings …
+Timer-Einstellungen	Timer settings
+Längen in Minuten und deine eigene To-do-App (docs/TASK_PROTOCOL.md)	Lengths in minutes and your own to-do app (docs/TASK_PROTOCOL.md)
+Kurze Pause	Short break
+Runden bis zur langen Pause	Rounds until the long break
+Nächste Phase automatisch starten	Start the next phase automatically
+Adresse der To-do-App	Address of the to-do app
+Token (optional)	Token (optional)
+bitte eine Zahl eingeben	please enter a number
+Klicken zum Starten	Click to start
+Die Adresse muss mit http:// oder https:// beginnen.	The address must start with http:// or https://.
+Keine Verbindung zur To-do-App: {e}	No connection to the to-do app: {e}
+Im Browser nicht verfügbar.	Not available in the browser.
 Farbeimer	Paint bucket
 Eimer	Bucket
 Bereich nicht geschlossen.	The area is not closed.

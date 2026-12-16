@@ -1554,9 +1554,9 @@ impl Editor {
         if action == 31 {
             let active = self.active_mut();
             if active.focus_timer.is_some() {
-                active.focus_timer = None;
+                active.stop_focus_timer();
             } else {
-                active.start_focus_timer("Fokus", 25);
+                active.start_focus_timer(kritzel_core::focus_cycle::Phase::Focus, None);
             }
             return None;
         }

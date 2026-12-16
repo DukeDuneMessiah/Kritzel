@@ -979,3 +979,19 @@ Plan, in this order:
 The requested interaction covers picking a signal under the pen, editing any cycle without losing the endpoints,
 pinning the phase, changing line styles and colors, handwritten digits, equations, adaptive ramps and optional
 two-second suggestions. See [Coordinate systems and signals](COORDINATE_SYSTEMS.md) for the controls and tests.
+
+## 2026-12-16: Pomodoro cycle and to-do app interface
+
+Implemented:
+- The focus timer is a real Pomodoro cycle (`kritzel-core/src/focus_cycle.rs`): focus, short break, focus, … and a long
+  break after a set number of rounds. Lengths, rounds and "start the next phase automatically" are set in the timer menu
+  under "Timer-Einstellungen …" (`focus.json` beside the configuration). Without auto-start the next phase waits for a click.
+- **Kritzel Tasks Protocol v1** (`docs/TASK_PROTOCOL.md`, `kritzel-core/src/task_protocol.rs`, `tasks_host.rs`): an open
+  REST/JSON interface, so every to-do app can be connected (tasks, tags, timer entries, tick off). The user enters the
+  server address and a token; the app announces what it can do in `GET /kritzel/v1/info`.
+- Choosing a task starts a focus phase with its estimate; phase start and end are reported as timer entries, and the task
+  can be ticked off from the timer menu (only on the user's click).
+
+Tracked for later: sound at the phase change, focus statistics per day, adapters for Todoist, Microsoft To Do and
+Nextcloud Tasks onto the same `Task` type, a folder variant of the protocol (JSON files) for the browser and Android,
+and a switch for the `tasks` query by tag in the menu.

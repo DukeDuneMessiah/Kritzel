@@ -734,6 +734,8 @@ pub struct Editor {
     angle_confirmation: Option<shape_hold::AngleConfirmation>,
     /// Active Pomodoro / focus countdown timer shown on the canvas.
     focus_timer: Option<tools::FocusTimer>,
+    /// Open settings dialog of the focus timer (cycle lengths, connection to the to-do app).
+    focus_settings: Option<tools::FocusSettingsDraft>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub chart_suggestions: bool,
     pub angle_suggestions: bool,
@@ -1390,6 +1392,7 @@ impl Editor {
             keep_ink: None,
             angle_confirmation: None,
             focus_timer: None,
+            focus_settings: None,
             hold_adjustment: None,
             chart_suggestions: true,
             angle_suggestions: true,

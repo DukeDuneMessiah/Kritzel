@@ -227,134 +227,411 @@ impl ShapeDraft {
     }
 }
 
-/// Countdown / Pomodoro focus timer shown as an unobtrusive pill on the canvas (GitHub #2(14)).
-/// Repaints at most once per second while running; zero cost when inactive or paused.
+use kritzel_core::focus_cycle::{Cycle, Phase as FocusPhase, PhaseEnd};
+use kritzel_core::task_protocol::{self as tp, TimerKind};
+
+/// Pomodoro / focus timer shown as an unobtrusive pill on the canvas (GitHub #2(14)): focus, short break, focus, …
+/// and a long break (`kritzel_core::focus_cycle`), optionally tied to a to-do of the user's own to-do app (Kritzel
+/// Tasks Protocol, `docs/TASK_PROTOCOL.md`). Repaints at most once per second while running; zero cost when
+/// inactive, paused or waiting.
 #[derive(Clone, Debug)]
 pub(super) struct FocusTimer {
-    pub(super) label: &'static str,
-    pub(super) remaining_secs: u64,
-    pub(super) running: bool,
+    pub(super) cycle: Cycle,
+    /// Chosen to-do: its id and title in the user's to-do app.
+    pub(super) task: Option<(String, String)>,
     pub(super) last_tick: web_time::Instant,
 }
 
 impl FocusTimer {
-    pub(super) fn start(label: &'static str, minutes: u64) -> Self {
-        Self {
-            label,
-            remaining_secs: minutes.saturating_mul(60),
-            running: true,
-            last_tick: web_time::Instant::now(),
-        }
-    }
-
-    pub(super) fn formatted(&self) -> String {
-        let mins = self.remaining_secs / 60;
-        let secs = self.remaining_secs % 60;
-        format!("{mins:02}:{secs:02}")
-    }
-
-    /// Advances the timer by whole elapsed seconds. Returns `true` when it reaches 00:00.
-    pub(super) fn tick_at(&mut self, now: web_time::Instant) -> bool {
-        if !self.running {
+    /// Advances by whole elapsed seconds; returns the phase that ended, if any.
+    pub(super) fn tick_at(&mut self, now: web_time::Instant) -> Option<PhaseEnd> {
+        if !self.cycle.running {
             self.last_tick = now;
-            return false;
+            return None;
         }
         let elapsed = now.saturating_duration_since(self.last_tick).as_secs();
         if elapsed > 0 {
-            self.remaining_secs = self.remaining_secs.saturating_sub(elapsed);
             self.last_tick += std::time::Duration::from_secs(elapsed);
         }
-        if self.remaining_secs == 0 {
-            self.running = false;
-            return true;
+        self.cycle.advance(elapsed)
+    }
+}
+
+fn timer_kind(phase: FocusPhase) -> TimerKind {
+    if phase.is_break() {
+        TimerKind::Break
+    } else {
+        TimerKind::Focus
+    }
+}
+
+/// Draft of the focus timer settings dialog (cycle lengths and the connection to the to-do app).
+#[derive(Clone, Debug, Default)]
+pub(super) struct FocusSettingsDraft {
+    server: String,
+    token: String,
+    focus: String,
+    short_break: String,
+    long_break: String,
+    rounds: String,
+    auto_next: bool,
+    error: String,
+}
+
+impl FocusSettingsDraft {
+    fn load() -> Self {
+        let config = crate::tasks_host::cycle_config();
+        let connection = crate::tasks_host::snapshot().connection;
+        Self {
+            server: connection.server,
+            token: connection.token,
+            focus: config.focus_minutes.to_string(),
+            short_break: config.short_break_minutes.to_string(),
+            long_break: config.long_break_minutes.to_string(),
+            rounds: config.rounds_until_long.to_string(),
+            auto_next: config.auto_next,
+            error: String::new(),
         }
-        false
+    }
+
+    /// Saves the cycle lengths and the connection; `Err` is shown in the dialog.
+    fn save(&self) -> Result<(), String> {
+        let number = |text: &str, name: &'static str| {
+            text.trim().parse::<u32>().map_err(|_| {
+                format!(
+                    "{}: {}",
+                    crate::i18n::t(name),
+                    crate::i18n::t("bitte eine Zahl eingeben")
+                )
+            })
+        };
+        let config = kritzel_core::focus_cycle::Config {
+            focus_minutes: number(&self.focus, "Fokus")?,
+            short_break_minutes: number(&self.short_break, "Kurze Pause")?,
+            long_break_minutes: number(&self.long_break, "Lange Pause")?,
+            rounds_until_long: number(&self.rounds, "Runden bis zur langen Pause")?,
+            auto_next: self.auto_next,
+        };
+        crate::tasks_host::set_connection(&self.server, &self.token)?;
+        crate::tasks_host::set_cycle_config(config);
+        Ok(())
     }
 }
 
 impl Editor {
-    pub(super) fn start_focus_timer(&mut self, label: &'static str, minutes: u64) {
-        self.focus_timer = Some(FocusTimer::start(label, minutes));
+    /// Reports the end of the open timer entry to the to-do app (not while a phase only waits for its start).
+    fn report_timer_end(timer: &FocusTimer, completed: bool) {
+        if !timer.cycle.waiting {
+            crate::tasks_host::timer_ended(completed);
+        }
     }
 
-    /// Reusable preset & control menu for the focus timer (Ribbon › Lernen and timer pill menu).
-    pub(super) fn focus_timer_menu(&mut self, ui: &mut egui::Ui) {
-        let presets: &[(&'static str, &'static str, u64)] = &[
-            ("Fokus", "Fokus (25 Min)", 25),
-            ("Kurz-Fokus", "Kurz-Fokus (15 Min)", 15),
-            ("Langer Fokus", "Langer Fokus (45 Min)", 45),
-            ("Pause", "Pause (5 Min)", 5),
+    fn report_timer_start(timer: &FocusTimer) {
+        let task = if timer.cycle.phase.is_break() {
+            None
+        } else {
+            timer.task.as_ref().map(|(id, _)| id.as_str())
+        };
+        crate::tasks_host::timer_started(
+            task,
+            timer_kind(timer.cycle.phase),
+            timer.cycle.planned_secs,
+        );
+    }
+
+    /// Starts a phase now (a preset of the menu); `minutes` overrides the configured length. The chosen to-do stays.
+    pub(super) fn start_focus_timer(&mut self, phase: FocusPhase, minutes: Option<u32>) {
+        let task = self.focus_timer.as_ref().and_then(|t| t.task.clone());
+        self.begin_focus_timer(phase, minutes, task);
+    }
+
+    fn begin_focus_timer(
+        &mut self,
+        phase: FocusPhase,
+        minutes: Option<u32>,
+        task: Option<(String, String)>,
+    ) {
+        let config = crate::tasks_host::cycle_config();
+        if let Some(old) = self.focus_timer.take() {
+            Self::report_timer_end(&old, false);
+        }
+        let minutes = minutes.unwrap_or(match phase {
+            FocusPhase::Focus => config.focus_minutes,
+            FocusPhase::ShortBreak => config.short_break_minutes,
+            FocusPhase::LongBreak => config.long_break_minutes,
+        });
+        let timer = FocusTimer {
+            cycle: Cycle::start_phase(config, phase, minutes),
+            task,
+            last_tick: web_time::Instant::now(),
+        };
+        Self::report_timer_start(&timer);
+        self.focus_timer = Some(timer);
+    }
+
+    /// Stops the timer and tells the to-do app that the phase did not run to its end.
+    pub(super) fn stop_focus_timer(&mut self) {
+        if let Some(old) = self.focus_timer.take() {
+            Self::report_timer_end(&old, false);
+        }
+    }
+
+    /// Chooses a to-do and starts a focus phase for it (its estimate as the length, otherwise the configured one).
+    fn focus_on_task(&mut self, task: &tp::Task) {
+        self.begin_focus_timer(
+            FocusPhase::Focus,
+            task.estimate_minutes,
+            Some((task.id.clone(), task.title.clone())),
+        );
+    }
+
+    /// The phase that just ended: report it, announce it, report the next one when it starts by itself.
+    fn on_phase_end(&mut self, end: PhaseEnd) {
+        crate::tasks_host::timer_ended(end.completed);
+        let Some(timer) = self.focus_timer.as_ref() else {
+            return;
+        };
+        if timer.cycle.running {
+            Self::report_timer_start(timer);
+        }
+        let msg = match (end.finished, end.next) {
+            (FocusPhase::Focus, FocusPhase::LongBreak) => {
+                crate::i18n::t("Fokus-Runden geschafft — Zeit für eine lange Pause!")
+            }
+            (FocusPhase::Focus, _) => {
+                crate::i18n::t("Fokus-Timer abgelaufen — Zeit für eine kurze Pause!")
+            }
+            _ => crate::i18n::t("Pause vorbei — weiter geht's!"),
+        };
+        self.pending_toast = Some(msg.to_owned());
+    }
+
+    /// Reusable preset & control menu for the focus timer (Ribbon › Lernen and timer pill menu): the phases, the
+    /// controls of a running timer and the to-dos of the user's to-do app.
+    pub(super) fn focus_timer_menu(&mut self, ui: &mut egui::Ui, th: &Theme) {
+        use super::pointer::{menu_caption, menu_row, menu_separator, menu_width};
+        let config = crate::tasks_host::cycle_config();
+        crate::tasks_host::refresh_if_stale();
+        let snap = crate::tasks_host::snapshot();
+        let mut icons = std::mem::take(&mut self.text_icons);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let min = |m: u32| format!("{m} Min");
+        let presets: [(&str, FocusPhase, u32); 5] = [
+            ("Fokus", FocusPhase::Focus, config.focus_minutes),
+            ("Kurz-Fokus", FocusPhase::Focus, 15),
+            ("Langer Fokus", FocusPhase::Focus, 45),
+            ("Pause", FocusPhase::ShortBreak, config.short_break_minutes),
+            (
+                "Lange Pause",
+                FocusPhase::LongBreak,
+                config.long_break_minutes,
+            ),
         ];
-        for &(short, title, mins) in presets {
-            if ui.button(crate::i18n::tx(title)).clicked() {
-                self.start_focus_timer(short, mins);
+        let tasks: Vec<tp::Task> = snap
+            .tasks
+            .iter()
+            .filter(|t| !t.done)
+            .take(8)
+            .cloned()
+            .collect();
+        let labels: Vec<String> = tasks.iter().map(|t| short_title(&t.title)).collect();
+        let width = menu_width(
+            ui,
+            presets
+                .iter()
+                .map(|(l, ..)| (*l, "99 Min"))
+                .chain(labels.iter().map(|l| (l.as_str(), "999 Min")))
+                .chain([("To-do-App verbinden …", ""), ("Timer stoppen", "")]),
+        );
+        ui.set_width(if cfg!(target_os = "android") {
+            width.max(260.0)
+        } else {
+            width
+        });
+        let mut start = None;
+        for (label, phase, minutes) in presets {
+            if menu_row(ui, &mut icons, th, "r_study", label, &min(minutes), true).clicked() {
+                start = Some((phase, minutes));
                 ui.close();
             }
         }
-        if let Some(timer) = &mut self.focus_timer {
-            ui.separator();
-            let toggle_label = if timer.running {
+        let mut stop = false;
+        let mut skip = false;
+        let mut toggle = false;
+        let mut extend = false;
+        if let Some(timer) = &self.focus_timer {
+            menu_separator(ui, th);
+            let toggle_label = if timer.cycle.waiting {
+                "Starten"
+            } else if timer.cycle.running {
                 "Pausieren"
             } else {
                 "Fortsetzen"
             };
-            if ui.button(crate::i18n::t(toggle_label)).clicked() {
-                timer.running = !timer.running;
-                timer.last_tick = web_time::Instant::now();
-                ui.close();
+            toggle = menu_row(ui, &mut icons, th, "r_sync", toggle_label, "", true).clicked();
+            skip = menu_row(ui, &mut icons, th, "r_sync", "Überspringen", "", true).clicked();
+            extend = menu_row(ui, &mut icons, th, "r_plus", "+5 Minuten", "", true).clicked();
+            stop = menu_row(ui, &mut icons, th, "r_close", "Timer stoppen", "", true).clicked();
+        }
+        // The to-dos of the user's own to-do app.
+        menu_separator(ui, th);
+        menu_caption(ui, th, "Aufgabe");
+        let mut open_settings = false;
+        let mut focus_task = None;
+        let mut finish_task = false;
+        let mut drop_task = false;
+        if !snap.configured() {
+            open_settings = menu_row(
+                ui,
+                &mut icons,
+                th,
+                "r_task",
+                "To-do-App verbinden …",
+                "",
+                true,
+            )
+            .clicked();
+        } else {
+            if let Some((_, title)) = self.focus_timer.as_ref().and_then(|t| t.task.as_ref()) {
+                menu_caption(ui, th, &short_title(title));
+                if snap.can(tp::cap::WRITE) {
+                    finish_task =
+                        menu_row(ui, &mut icons, th, "m_check", "Aufgabe abhaken", "", true)
+                            .clicked();
+                }
+                drop_task =
+                    menu_row(ui, &mut icons, th, "r_close", "Keine Aufgabe", "", true).clicked();
             }
-            if ui.button(crate::i18n::t("+5 Minuten")).clicked() {
-                timer.remaining_secs = timer.remaining_secs.saturating_add(300);
-                ui.close();
+            for (task, label) in tasks.iter().zip(&labels) {
+                let hint = task
+                    .estimate_minutes
+                    .map(|m| format!("{m} Min"))
+                    .unwrap_or_default();
+                if menu_row(ui, &mut icons, th, "r_task", label, &hint, true).clicked() {
+                    focus_task = Some(task.clone());
+                    ui.close();
+                }
             }
-            if ui.button(crate::i18n::t("Timer stoppen")).clicked() {
-                self.focus_timer = None;
-                ui.close();
+            if snap.tasks.is_empty() && snap.status.is_empty() {
+                menu_caption(
+                    ui,
+                    th,
+                    if snap.loading {
+                        crate::i18n::t("Lädt …")
+                    } else {
+                        crate::i18n::t("Keine offenen Aufgaben")
+                    },
+                );
             }
+            if !snap.status.is_empty() {
+                menu_caption(ui, th, &short_title(&snap.status));
+            }
+        }
+        menu_separator(ui, th);
+        if menu_row(
+            ui,
+            &mut icons,
+            th,
+            "m_settings",
+            "Timer-Einstellungen …",
+            "",
+            true,
+        )
+        .clicked()
+        {
+            open_settings = true;
+            ui.close();
+        }
+        self.text_icons = icons;
+
+        if let Some((phase, minutes)) = start {
+            self.start_focus_timer(phase, Some(minutes));
+        }
+        if let Some(task) = focus_task {
+            self.focus_on_task(&task);
+        }
+        if open_settings {
+            self.focus_settings = Some(FocusSettingsDraft::load());
+            ui.close();
+        }
+        if finish_task && let Some((id, _)) = self.focus_timer.as_mut().and_then(|t| t.task.take())
+        {
+            crate::tasks_host::complete(&id);
+            ui.close();
+        }
+        if drop_task && let Some(timer) = &mut self.focus_timer {
+            timer.task = None;
+        }
+        if stop {
+            self.stop_focus_timer();
+            ui.close();
+        } else if skip {
+            if let Some(timer) = &mut self.focus_timer {
+                let end = timer.cycle.skip();
+                self.on_phase_end(end);
+            }
+            ui.close();
+        } else if toggle && let Some(timer) = &mut self.focus_timer {
+            let was_waiting = timer.cycle.waiting;
+            if timer.cycle.running {
+                timer.cycle.pause();
+            } else {
+                timer.cycle.resume();
+            }
+            timer.last_tick = web_time::Instant::now();
+            if was_waiting {
+                Self::report_timer_start(timer);
+            }
+            ui.close();
+        } else if extend && let Some(timer) = &mut self.focus_timer {
+            timer.cycle.extend(5);
+            ui.close();
         }
     }
 
-    /// Compact floating timer pill at top-right of canvas while a focus timer is active.
+    /// Compact floating timer pill at top-right of canvas while a focus timer is active, plus the settings dialog.
     pub(super) fn show_focus_timer(&mut self, ui: &mut egui::Ui, rect: egui::Rect, th: &Theme) {
-        let finished_label = if let Some(timer) = &mut self.focus_timer {
-            let now = web_time::Instant::now();
-            if timer.tick_at(now) {
-                Some(timer.label)
-            } else {
-                if timer.running {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_secs(1));
-                }
-                None
+        self.show_focus_settings(ui.ctx(), th);
+        let ended = if let Some(timer) = &mut self.focus_timer {
+            let end = timer.tick_at(web_time::Instant::now());
+            if timer.cycle.running {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
             }
+            end
         } else {
             return;
         };
-        if let Some(label) = finished_label {
-            self.focus_timer = None;
-            let msg = if label == "Pause" {
-                crate::i18n::t("Pause vorbei — weiter geht's!").to_owned()
-            } else {
-                crate::i18n::t("Fokus-Timer abgelaufen — Zeit für eine kurze Pause!").to_owned()
-            };
-            self.pending_toast = Some(msg);
-            return;
+        if let Some(end) = ended {
+            self.on_phase_end(end);
         }
         let Some(timer) = self.focus_timer.as_ref() else {
             return;
         };
-        let text = timer.formatted();
-        let running = timer.running;
-        let label = timer.label;
+        let cycle = timer.cycle;
+        let phase_text = match cycle.phase {
+            FocusPhase::Focus => format!(
+                "{} {}/{}",
+                crate::i18n::t("Fokus"),
+                cycle.round,
+                cycle.config.rounds_until_long
+            ),
+            FocusPhase::ShortBreak => crate::i18n::t("Pause").to_owned(),
+            FocusPhase::LongBreak => crate::i18n::t("Lange Pause").to_owned(),
+        };
+        let text = format!("{} · {phase_text}", cycle.formatted());
+        let task_title = timer.task.as_ref().map(|(_, title)| title.clone());
+        let running = cycle.running;
+        let waiting = cycle.waiting;
         let h = if cfg!(target_os = "android") {
             44.0
         } else {
             30.0
         };
         let w = if cfg!(target_os = "android") {
-            164.0
+            224.0
         } else {
-            136.0
+            188.0
         };
         let pos = egui::pos2(
             (rect.right() - w - 14.0).max(rect.left() + 8.0),
@@ -419,18 +696,16 @@ impl Editor {
                     ],
                     st,
                 );
-                let tip = if running {
-                    format!(
-                        "{} · {}",
-                        crate::i18n::tx(label),
-                        crate::i18n::t("Klicken zum Pausieren")
-                    )
+                let action = if waiting {
+                    crate::i18n::t("Klicken zum Starten")
+                } else if running {
+                    crate::i18n::t("Klicken zum Pausieren")
                 } else {
-                    format!(
-                        "{} · {}",
-                        crate::i18n::tx(label),
-                        crate::i18n::t("Pausiert — klicken zum Fortsetzen")
-                    )
+                    crate::i18n::t("Pausiert — klicken zum Fortsetzen")
+                };
+                let tip = match &task_title {
+                    Some(title) => format!("{title}\n{action}"),
+                    None => action.to_owned(),
                 };
                 if stop_resp.clicked() {
                     stop = true;
@@ -439,12 +714,110 @@ impl Editor {
                 }
             });
         if stop {
-            self.focus_timer = None;
+            self.stop_focus_timer();
         } else if toggle && let Some(timer) = &mut self.focus_timer {
-            timer.running = !timer.running;
+            let was_waiting = timer.cycle.waiting;
+            if timer.cycle.running {
+                timer.cycle.pause();
+            } else {
+                timer.cycle.resume();
+            }
             timer.last_tick = web_time::Instant::now();
+            if was_waiting {
+                Self::report_timer_start(timer);
+            }
         }
     }
+
+    /// Dialog for the cycle lengths and the connection to the user's to-do app.
+    fn show_focus_settings(&mut self, ctx: &egui::Context, th: &Theme) {
+        let Some(mut draft) = self.focus_settings.take() else {
+            return;
+        };
+        let mut done = None;
+        let modal =
+            crate::material::card(ctx, th, egui::Id::unique("focus_settings"), 420.0, |ui| {
+                crate::material::card_title(
+                    ui,
+                    th,
+                    "Timer-Einstellungen",
+                    Some("Längen in Minuten und deine eigene To-do-App (docs/TASK_PROTOCOL.md)"),
+                );
+                let width = ui.available_width();
+                for (label, value) in [
+                    ("Fokus", &mut draft.focus),
+                    ("Kurze Pause", &mut draft.short_break),
+                    ("Lange Pause", &mut draft.long_break),
+                    ("Runden bis zur langen Pause", &mut draft.rounds),
+                ] {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t(label))
+                            .font(crate::theme::font(12.5, crate::theme::W::Medium))
+                            .color(th.muted),
+                    );
+                    crate::widgets::text_field(ui, th, value, "", width.min(120.0));
+                }
+                crate::widgets::switch_row(
+                    ui,
+                    th,
+                    &mut draft.auto_next,
+                    crate::i18n::t("Nächste Phase automatisch starten"),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Adresse der To-do-App"))
+                        .font(crate::theme::font(12.5, crate::theme::W::Medium))
+                        .color(th.muted),
+                );
+                crate::widgets::text_field(
+                    ui,
+                    th,
+                    &mut draft.server,
+                    "http://localhost:8080",
+                    width,
+                );
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Token (optional)"))
+                        .font(crate::theme::font(12.5, crate::theme::W::Medium))
+                        .color(th.muted),
+                );
+                crate::widgets::text_field(ui, th, &mut draft.token, "", width);
+                if !draft.error.is_empty() {
+                    ui.label(egui::RichText::new(&draft.error).color(th.err));
+                }
+                ui.add_space(8.0);
+                done = crate::material::card_buttons(ui, th, Some("Abbrechen"), "Speichern", false);
+            });
+        match done {
+            Some(true) => match draft.save() {
+                Ok(()) => {
+                    crate::tasks_host::refresh();
+                    return;
+                }
+                Err(error) => draft.error = error,
+            },
+            Some(false) => return,
+            None if modal.should_close() => return,
+            None => {}
+        }
+        self.focus_settings = Some(draft);
+    }
+}
+
+/// A title short enough for a menu row.
+fn short_title(title: &str) -> String {
+    const MAX: usize = 38;
+    let mut shown: String = title
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX)
+        .collect();
+    if shown.chars().count() < title.chars().count() {
+        shown.push('…');
+    }
+    shown
 }
 
 impl Editor {
@@ -2748,17 +3121,33 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
 
     #[test]
     fn focus_timer_counts_down_pauses_and_finishes_cleanly() {
-        let mut t = FocusTimer::start("Fokus", 1);
-        assert_eq!(t.formatted(), "01:00");
+        use kritzel_core::focus_cycle::Config;
+        let config = Config {
+            focus_minutes: 1,
+            ..Config::default()
+        };
+        let mut t = FocusTimer {
+            cycle: Cycle::start_phase(config, FocusPhase::Focus, 1),
+            task: None,
+            last_tick: web_time::Instant::now(),
+        };
+        assert_eq!(t.cycle.formatted(), "01:00");
         let t0 = t.last_tick;
-        assert!(!t.tick_at(t0 + std::time::Duration::from_secs(25)));
-        assert_eq!(t.formatted(), "00:35");
-        t.running = false;
-        assert!(!t.tick_at(t0 + std::time::Duration::from_secs(100)));
-        assert_eq!(t.formatted(), "00:35");
-        t.running = true;
-        assert!(t.tick_at(t.last_tick + std::time::Duration::from_secs(40)));
-        assert_eq!(t.formatted(), "00:00");
-        assert!(!t.running);
+        assert!(t.tick_at(t0 + std::time::Duration::from_secs(25)).is_none());
+        assert_eq!(t.cycle.formatted(), "00:35");
+        t.cycle.pause();
+        assert!(
+            t.tick_at(t0 + std::time::Duration::from_secs(100))
+                .is_none()
+        );
+        assert_eq!(t.cycle.formatted(), "00:35");
+        t.cycle.resume();
+        let end = t
+            .tick_at(t.last_tick + std::time::Duration::from_secs(40))
+            .expect("the phase ends");
+        assert!(end.completed);
+        assert_eq!(end.next, FocusPhase::ShortBreak);
+        assert!(t.cycle.waiting && !t.cycle.running);
+        assert_eq!(t.cycle.formatted(), "05:00");
     }
 }

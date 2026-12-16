@@ -3486,7 +3486,7 @@ impl Editor {
             }
             Cmd::FocusTimer => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
-                    self.active_mut().focus_timer_menu(ui);
+                    self.active_mut().focus_timer_menu(ui, th);
                 });
             }
             Cmd::Paper => {

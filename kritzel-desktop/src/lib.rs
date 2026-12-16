@@ -100,6 +100,7 @@ mod render;
 mod screen_clip;
 mod settings_preview;
 mod settings_ui;
+mod tasks_host;
 mod text_render;
 mod theme;
 mod title_bar;
