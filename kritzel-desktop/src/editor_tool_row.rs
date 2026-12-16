@@ -73,6 +73,7 @@ enum Row {
     Lasso,
     Text,
     Laser,
+    Bucket,
 }
 
 fn argb(c: u32) -> Color32 {
@@ -185,7 +186,8 @@ impl Editor {
             Tool::Lasso => Some(Row::Lasso),
             Tool::Text => Some(Row::Text),
             Tool::Laser => Some(Row::Laser),
-            Tool::Hand | Tool::Bucket => None,
+            Tool::Bucket => Some(Row::Bucket),
+            Tool::Hand => None,
         }
     }
 
@@ -280,6 +282,7 @@ impl Editor {
                 Row::Laser => 196.0,
             }
         };
+                Row::Bucket => 360.0,
         let fold = (0..=2u8).find(|f| width_at(*f) <= avail).unwrap_or(2);
         self.row_fold = fold;
         let width = width_at(fold);
@@ -373,6 +376,7 @@ impl Editor {
                     Row::Laser => self.row_laser(ui, &p, th, x, cy),
                 }
             });
+                    Row::Bucket => self.row_bucket(ui, &p, th, x, cy),
         self.row_menus(ui, &base_theme, icons, row);
     }
 
@@ -424,14 +428,16 @@ impl Editor {
         cy: f32,
     ) -> f32 {
         let chosen = match row {
-            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => self.tool_bar.pen_slot,
+            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser | Row::Bucket => {
+                self.tool_bar.pen_slot
+            }
             Row::Marker => self.tool_bar.marker_slot,
             Row::Eraser => self.tool_bar.eraser_slot,
         };
         for slot in 0..3 {
             let r = Rect::from_center_size(pos2(x + 23.0, cy), vec2(42.0, BTN));
             let tip = match row {
-                Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
+                Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser | Row::Bucket => {
                     let s = self.tool_bar.pen[slot];
                     format!(
                         "{} pt · {}",
@@ -467,7 +473,7 @@ impl Editor {
             };
             self.row_label(r.center().x, crate::i18n::tx(names[slot]).to_string());
             match row {
-                Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
+                Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser | Row::Bucket => {
                     let s = self.tool_bar.pen[slot];
                     let w = (s.w as f32 * 0.9).clamp(1.0, 7.0);
                     line_preview(
@@ -506,9 +512,12 @@ impl Editor {
                     self.row_menu_anchor = r.center_bottom();
                 } else {
                     match row {
-                        Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
-                            self.tool_bar.pen_slot = slot
-                        }
+                        Row::Pen
+                        | Row::Shape
+                        | Row::Lasso
+                        | Row::Text
+                        | Row::Laser
+                        | Row::Bucket => self.tool_bar.pen_slot = slot,
                         Row::Marker => self.tool_bar.marker_slot = slot,
                         Row::Eraser => self.tool_bar.eraser_slot = slot,
                     }
@@ -919,12 +928,16 @@ impl Editor {
         ui.set_width(300.0);
         ui.spacing_mut().item_spacing.y = 8.0;
         let range = match row {
-            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => tool_bar::PEN_RANGE,
+            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser | Row::Bucket => {
+                tool_bar::PEN_RANGE
+            }
             Row::Marker => tool_bar::MARKER_RANGE,
             Row::Eraser => tool_bar::ERASER_RANGE,
         };
         let value = match row {
-            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => self.tool_bar.pen().w,
+            Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser | Row::Bucket => {
+                self.tool_bar.pen().w
+            }
             Row::Marker => self.tool_bar.marker(),
             Row::Eraser => self.tool_bar.eraser(),
         };
@@ -950,7 +963,7 @@ impl Editor {
         if let Some(w) = chosen {
             if (w - value).abs() > 1e-9 {
                 match row {
-                    Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser => {
+                    Row::Pen | Row::Shape | Row::Lasso | Row::Text | Row::Laser | Row::Bucket => {
                         self.tool_bar.set_pen_width(w)
                     }
                     Row::Marker => self.tool_bar.set_marker_width(w),
@@ -2580,6 +2593,66 @@ mod tests {
                 520.0,
                 &format!("werkzeugzeile-{name}"),
             );
+        }
+    }
+}
+impl Editor {
+    /// Tool row of the paint bucket: the options of its menu as three tiles (opaque or tint, pattern, clear mode).
+    fn row_bucket(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) {
+        use kritzel_core::sketch::FillStyle;
+        const W_TILE: f32 = 116.0;
+        let pattern = match self.bucket.pattern {
+            None => "Muster: aus",
+            Some(FillStyle::Hachure) => "Schraffur",
+            Some(FillStyle::Cross) => "Kreuz",
+            Some(_) => "Voll",
+        };
+        let tiles = [
+            (
+                0u8,
+                if self.bucket.tint {
+                    "Getönt"
+                } else {
+                    "Deckend"
+                },
+                self.bucket.tint,
+            ),
+            (1, pattern, self.bucket.pattern.is_some()),
+            (2, "Entfernen", self.bucket.clear),
+        ];
+        for (id, label, on) in tiles {
+            let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(W_TILE, BTN));
+            let resp = ui.interact(r, egui::Id::unique(("row_bucket", id)), Sense::click());
+            if on {
+                p.rect_filled(r, self.tile_corners(r, 10), th.accc);
+            } else if resp.hovered() {
+                p.rect_filled(r, self.tile_corners(r, 10), th.hover());
+            } else if self.row_modern {
+                p.rect_filled(r, self.tile_corners(r, 12), th.surface2);
+            }
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                crate::i18n::tx(label),
+                font(13.0, W::Semi),
+                if on { th.acc } else { th.ink },
+            );
+            if resp.clicked() {
+                match id {
+                    0 => self.bucket.tint = !self.bucket.tint,
+                    1 => {
+                        // off → hatch → cross → solid → off
+                        self.bucket.pattern = match self.bucket.pattern {
+                            None => Some(FillStyle::Hachure),
+                            Some(FillStyle::Hachure) => Some(FillStyle::Cross),
+                            Some(FillStyle::Cross) => Some(FillStyle::Solid),
+                            Some(_) => None,
+                        }
+                    }
+                    _ => self.bucket.clear = !self.bucket.clear,
+                }
+            }
+            x += W_TILE + 4.0;
         }
     }
 }
