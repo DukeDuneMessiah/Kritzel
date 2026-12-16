@@ -104,9 +104,9 @@ pub fn show(ui: &mut Ui, th: &Theme, choice: &mut Choice, size: [f32; 2], max_he
                         if tile(ui, th, choice, style, size) {
                             if choice.tpl != style.id {
                                 choice.mm = 0.0;
-                                // The blueprint brings its blue paper (and takes it away when left).
-                                choice.paper =
-                                    paper::paper_for_template(style.id, &choice.tpl, choice.paper);
+                                // The blueprint brings its blue paper onto white; the picked color is kept
+                                // when leaving it, as the swatches above and the tiles show.
+                                choice.paper = picked_paper(style.id, &choice.tpl, choice.paper);
                             }
                             choice.tpl = style.id.to_owned();
                         }
@@ -150,6 +150,16 @@ fn swatch(ui: &mut Ui, th: &Theme, color: u32, on: bool) -> egui::Response {
     response
 }
 
+/// Paper after picking `tpl` in the picker: the blueprint brings its blue onto white paper, every other choice keeps
+/// the color shown in the swatches (leaving the blueprint does not turn the paper white behind the user's back).
+fn picked_paper(tpl: &str, before: &str, paper: Option<u32>) -> Option<u32> {
+    if tpl == "BLUEPRINT" {
+        paper::paper_for_template(tpl, before, paper)
+    } else {
+        paper
+    }
+}
+
 /// A thumbnail with a name. The chosen template shows the chosen spacing, the others their default.
 fn tile(ui: &mut Ui, th: &Theme, choice: &Choice, style: &paper::Style, size: [f32; 2]) -> bool {
     let on = choice.tpl == style.id;
@@ -157,11 +167,11 @@ fn tile(ui: &mut Ui, th: &Theme, choice: &Choice, style: &paper::Style, size: [f
         tpl: style.id,
         spacing: if on { choice.spacing_pt() as f32 } else { 0.0 },
         size,
-        // The blueprint's tile shows the paper it would bring.
+        // The blueprint's tile shows the paper it would bring; the others show the picked color.
         paper: if on {
             choice.paper
         } else {
-            paper::paper_for_template(style.id, &choice.tpl, choice.paper)
+            picked_paper(style.id, &choice.tpl, choice.paper)
         },
     };
     sheet(ui, th, &bg, style.label, on, tile_width(), 12.0)
