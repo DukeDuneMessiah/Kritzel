@@ -643,6 +643,18 @@ pub struct Triangles {
     pub indices: Vec<u32>,
 }
 
+/// The rings of a fill made by [`fill_region`]: the outer outline first, then the holes; fill them with the
+/// even-odd rule. `None` for any other shape.
+pub fn rings_of(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
+    if !is_region(s) {
+        return None;
+    }
+    let mut rings = vec![pairs(&s.p)];
+    rings.extend(holes_of(s).iter().map(|h| pairs(h)));
+    rings.retain(|r| r.len() >= 3);
+    Some(rings)
+}
+
 /// The triangles of the fill of a shape made by [`fill_region`]; `None` for any other shape.
 pub fn triangles_of(s: &Shape) -> Option<Triangles> {
     is_region(s).then(|| triangulate(&s.p, &holes_of(s)))

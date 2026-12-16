@@ -130,3 +130,22 @@ fn example_files_svg() {
         .unwrap();
     }
 }
+
+#[test]
+fn a_bucket_fill_keeps_its_hole() {
+    let mut file = notebook();
+    let page = file.pages.get_mut("a").unwrap();
+    page.elements = serde_json::from_str(
+        r#"[{"t":"f","id":"b","k":"POLY","pen":"BALLPOINT","c":0,"w":1,"f":-16711936,
+             "p":[0,0,100,0,100,100,0,100],"region":true,"holes":[[40,40,60,40,60,60,40,60]]}]"#,
+    )
+    .unwrap();
+    let exported = SVG.export(&file, &ExportOptions::default()).unwrap();
+    let svg = String::from_utf8(exported.files[0].bytes.clone()).unwrap();
+    assert!(svg.contains("fill-rule=\"evenodd\""), "{svg}");
+    let d = svg.split("fill-rule=\"evenodd\"").next().unwrap();
+    assert_eq!(
+        d.rsplit("<path d=\"").next().unwrap().matches('Z').count(),
+        2
+    );
+}

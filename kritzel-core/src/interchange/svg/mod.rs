@@ -317,6 +317,25 @@ fn shape(out: &mut String, s: &Shape) {
         alpha *= crate::marker::ALPHA as f64;
     }
     let width = (s.w * f64::from(width_factor(&s.pen, 0.5))).max(0.2);
+    // A paint bucket fill: one area with its holes (even-odd), no outline.
+    if let Some(rings) = crate::region_fill::rings_of(s) {
+        if let Some(fill) = s.f {
+            let (fill, fill_alpha) = paint(units::rgba(fill));
+            let d: Vec<String> = rings
+                .iter()
+                .map(|r| format!("{} Z", path_data(r)))
+                .collect();
+            if fill_alpha > 0.0 {
+                let _ = writeln!(
+                    out,
+                    "<path d=\"{}\" fill=\"{fill}\" fill-rule=\"evenodd\"{}/>",
+                    d.join(" "),
+                    opacity_attr("fill-opacity", fill_alpha)
+                );
+            }
+        }
+        return;
+    }
     // Math symbols as typeset: filled areas.
     if s.pen != "HIGHLIGHTER" {
         if let Some(path) = crate::math_shapes::operator_outline(&s.k, &s.p) {
