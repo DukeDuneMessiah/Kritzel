@@ -248,6 +248,12 @@ impl Config {
         {
             settings.one_note_layout = true;
         }
+        // Existing configs without `uiTheme` keep the Classic look; new installations start in Atelier.
+        if v.get("settings")
+            .is_some_and(|s| s.get("uiTheme").is_none())
+        {
+            settings.ui_theme = "paper".into();
+        }
         // Existing desktop configs that never saved `penPrediction` relied on the previous desktop-on default;
         // brand-new installations (`v.get("settings").is_none()`) start with prediction off.
         if !cfg!(target_arch = "wasm32")
@@ -4168,28 +4174,28 @@ mod config_tests {
         assert!(!fresh.settings.finger_clipboard);
         assert!(!fresh.settings.double_tip_toggle);
         assert!(!fresh.settings.triple_tip_next_pen);
-        assert_eq!(fresh.settings.ui_theme(), "paper");
+        assert_eq!(fresh.settings.ui_theme(), "atelier");
 
-        let existing = Config::from_json(json!({
+        let existing_classic = Config::from_json(json!({
             "settings": {
                 "scribbleErase": true,
                 "fingerUndo": true,
                 "doubleTip": true,
-                "tripleTipNextPen": true,
-                "uiTheme": "atelier"
+                "tripleTipNextPen": true
             }
         }));
-        assert!(existing.settings.pen_prediction_enabled());
-        assert_eq!(existing.settings.prediction_ms(false), 60);
-        assert!(existing.settings.scribble_erase);
-        assert!(existing.settings.finger_undo);
-        assert!(existing.settings.double_tip_toggle);
-        assert!(existing.settings.triple_tip_next_pen);
-        assert_eq!(existing.settings.ui_theme(), "atelier");
+        assert!(existing_classic.settings.pen_prediction_enabled());
+        assert_eq!(existing_classic.settings.prediction_ms(false), 60);
+        assert!(existing_classic.settings.scribble_erase);
+        assert!(existing_classic.settings.finger_undo);
+        assert!(existing_classic.settings.double_tip_toggle);
+        assert!(existing_classic.settings.triple_tip_next_pen);
+        assert_eq!(existing_classic.settings.ui_theme(), "paper");
 
-        let existing_off = Config::from_json(json!({
-            "settings": { "penPrediction": false }
+        let existing_explicit = Config::from_json(json!({
+            "settings": { "penPrediction": false, "uiTheme": "sage" }
         }));
-        assert!(!existing_off.settings.pen_prediction_enabled());
+        assert!(!existing_explicit.settings.pen_prediction_enabled());
+        assert_eq!(existing_explicit.settings.ui_theme(), "sage");
     }
 }

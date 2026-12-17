@@ -23,17 +23,17 @@ impl ThemeStyle {
 
     pub fn parse(key: &str) -> Self {
         match key {
-            "atelier" => Self::Atelier,
+            "paper" => Self::Classic,
             "sage" => Self::Sage,
             "sunset" => Self::Sunset,
-            _ => Self::Classic,
+            _ => Self::Atelier,
         }
     }
 
-    /// Stored value in `Settings::ui_theme` (empty string for default Classic to keep configs minimal).
+    /// Stored value in `Settings::ui_theme`.
     pub const fn setting_value(self) -> &'static str {
         match self {
-            Self::Classic => "",
+            Self::Classic => "paper",
             Self::Atelier => "atelier",
             Self::Sage => "sage",
             Self::Sunset => "sunset",

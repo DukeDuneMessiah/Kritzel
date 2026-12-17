@@ -47,6 +47,9 @@ fn all_android_preferences_and_legacy_pen_bindings_have_one_shared_model() {
     assert_eq!(defaults.cover_style, 2);
     assert_eq!(defaults.eraser_radius, 10.0);
     assert_eq!(defaults.quick_folder, "Schnelle Notizen");
+    assert_eq!(defaults.ui_theme(), "atelier");
+    let classic: Settings = serde_json::from_value(json!({"uiTheme": "paper"})).unwrap();
+    assert_eq!(classic.ui_theme(), "paper");
     let imported:Settings=serde_json::from_value(json!({"penSignal":"BTN:SECONDARY","penSignalMode":"HOLD","penAction":"ERASER","penSwipeUp":"KEY:1","penSwipeDown":"KEY:2","customColors":"-1,broken,-123","future":17})).unwrap();
     let bindings = imported.effective_bindings();
     assert_eq!(bindings.len(), 3);

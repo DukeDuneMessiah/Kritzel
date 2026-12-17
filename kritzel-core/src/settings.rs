@@ -403,7 +403,8 @@ pub struct Settings {
     pub tab_order: Vec<String>,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
-    /// Visual theme style (`""` / `"paper"` classic, `"atelier"`, `"sage"`, `"sunset"`), paired with `dark_mode`.
+    /// Visual theme style (`"atelier"` default for new installs, `"paper"` classic, `"sage"`, `"sunset"`), paired with
+    /// `dark_mode`.
     #[serde(rename = "uiTheme", skip_serializing_if = "String::is_empty")]
     pub ui_theme: String,
     /// Ribbon view (header bar with pill tabs and ribbon) instead of the classic view. On by default for new
@@ -715,7 +716,7 @@ impl Default for Settings {
             language: String::new(),
             tab_order: Vec::new(),
             dark_mode: 0,
-            ui_theme: String::new(),
+            ui_theme: "atelier".into(),
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
             show_notebook_navigation: false,
@@ -1008,10 +1009,10 @@ impl Settings {
 
     pub fn ui_theme(&self) -> &'static str {
         match self.ui_theme.as_str() {
-            "atelier" => "atelier",
+            "paper" => "paper",
             "sage" => "sage",
             "sunset" => "sunset",
-            _ => "paper",
+            _ => "atelier",
         }
     }
     pub fn smoothing_level(&self) -> u8 {
