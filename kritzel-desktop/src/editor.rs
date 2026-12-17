@@ -2260,6 +2260,10 @@ impl Editor {
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
             || self.teach.is_some()
+            // "Eigene Ziffern" and the coordinate system dialog: the pen writes into the dialog, not on the page
+            // behind it (user report 2026-12-17: recorded digits landed on the page).
+            || self.diagram.setup.is_some()
+            || self.diagram.dialog.is_some()
             || self.geometry_dialog.is_some()
             || self.alignment.is_some()
             // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).

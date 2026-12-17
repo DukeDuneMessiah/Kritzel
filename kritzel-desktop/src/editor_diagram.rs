@@ -61,6 +61,9 @@ pub(super) struct GlyphSetup {
     strokes: Vec<Vec<f64>>,
     heights: BTreeMap<char, f64>,
     invalid: bool,
+    /// The writing field on screen (for tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    field: Rect,
 }
 
 impl GlyphSetup {
@@ -71,6 +74,7 @@ impl GlyphSetup {
             strokes: Vec::new(),
             heights: BTreeMap::new(),
             invalid: false,
+            field: Rect::NOTHING,
         }
     }
     fn store_current(&mut self, c: char) -> bool {
@@ -590,6 +594,7 @@ impl Editor {
                 }
             });
             let (rect, resp) = ui.allocate_exact_size(vec2(width, 180.), Sense::drag());
+            setup.field = rect;
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 10., th.surface2);
             for y in [rect.top() + 24., rect.bottom() - 24., rect.center().y] {
@@ -939,6 +944,84 @@ mod angle_tests {
         assert!(edit.store_current('-'));
         assert!(edit.done.contains_key(&'1') && edit.done.contains_key(&'-'));
         assert!(!saved.has('-'));
+    }
+
+    /// User report 2026-12-17: with "Eigene Ziffern" open the pen wrote on the page behind the dialog, and the field
+    /// stayed empty (while the canvas inks, pen moves do not reach the widgets). The dialog blocks the canvas now.
+    #[test]
+    fn the_pen_writes_into_the_digit_field_not_on_the_page() {
+        use crate::pen::{PenFrame, Phase};
+        let mut ed = super::super::test_util::editor_pages(1, Tool::Pen("PEN"));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut icons = Icons::default();
+        let mut frame =
+            |ed: &mut Editor, events: Vec<egui::Event>, samples: Vec<crate::pen::Sample>| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ed.editor_ui(
+                            ui,
+                            &Theme::LIGHT,
+                            &mut icons,
+                            &PenFrame {
+                                samples: samples.clone(),
+                                near: false,
+                            },
+                            false,
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+            };
+        for _ in 0..3 {
+            frame(&mut ed, vec![], vec![]);
+        }
+        ed.begin_digit_recording();
+        for _ in 0..3 {
+            frame(&mut ed, vec![], vec![]);
+        }
+        let field = ed.diagram.setup.as_ref().unwrap().field;
+        assert!(field.width() > 100.0, "{field:?}");
+        // What the pen reader hands over: samples for the canvas, pointer events for the widgets.
+        let points: Vec<Pos2> = (0..12)
+            .map(|i| field.left_top() + vec2(60.0, 30.0 + 10.0 * i as f32))
+            .collect();
+        let last = points.len() - 1;
+        for (i, &at) in points.iter().enumerate() {
+            let phase = match i {
+                0 => Phase::Down,
+                i if i == last => Phase::Up,
+                _ => Phase::Move,
+            };
+            let mut events = vec![egui::Event::PointerMoved(at)];
+            if phase != Phase::Move {
+                events.push(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: phase == Phase::Down,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            frame(
+                &mut ed,
+                events,
+                vec![super::super::test_util::pen(phase, at)],
+            );
+        }
+        frame(&mut ed, vec![], vec![]);
+        assert!(
+            ed.elements().is_empty(),
+            "nothing on the page: {:?}",
+            ed.elements()
+        );
+        let setup = ed.diagram.setup.as_ref().unwrap();
+        assert_eq!(setup.strokes.len(), 1);
+        assert!(setup.strokes[0].len() >= 3 * 8, "{:?}", setup.strokes);
     }
 
     fn editor_with_diagram() -> Editor {
