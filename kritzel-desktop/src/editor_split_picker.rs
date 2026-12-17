@@ -1195,7 +1195,7 @@ mod tests {
             (
                 "f",
                 "Goodnotes",
-                "goodnotes/Beispiel Goodnotes-Import.kritzel",
+                "notebook-archive/Beispiel Archivimport.kritzel",
             ),
         ]
         .into_iter()

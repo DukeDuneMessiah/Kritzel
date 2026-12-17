@@ -6,6 +6,8 @@ in the thin hosts. Everything is Rust; there is no Kotlin or TypeScript app to k
 
 ## Repository hygiene (mandatory, check before any git command)
 
+Use vendor-neutral names for public files and directories, including examples and media. Keep format extensions and saved keys that existing imports and documents depend on.
+
 This repository is public and starts from a single clean commit. Old local checkouts of Kritzel may still contain private
 history, other branches, tags, remotes and local-only data (recordings, notes). Nothing of that may ever reach this repository.
 

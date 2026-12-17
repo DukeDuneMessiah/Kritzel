@@ -25,5 +25,5 @@ src/library_select.rs	1
 src/locations_ui.rs	1
 src/markdown.rs	2
 src/markdown_view.rs	1
-src/onenote_import.rs	2
+src/folder_import.rs	2
 src/settings_ui.rs	1

@@ -141,7 +141,7 @@ prediction play a short preview of what they change. Kritzel speaks **English an
   (the W3C handwriting format, also importable).
   More formats are planned; how to add one is in [docs/FORMATS.md](docs/FORMATS.md).
 
-<img src="docs/media/onenote-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">
+<img src="docs/media/notebook-import.png" width="760" alt="OneNote import dialog: drop sections or a notebook folder, choose the subject and folder">
 
 Start the importers from the library's *New → Import other file types* menu, next to notebooks, endless notebooks and PDFs
 (formats that are planned but not ready yet are shown greyed out there):
@@ -246,7 +246,7 @@ empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/R
 
 **Documentation:** [architecture](ARCHITECTURE.md) · [Android](docs/ANDROID.md) ·
 [platform differences](docs/PLATFORM_DIFFERENCES.md) · [UI style](docs/UI_STYLE.md) · [feature wishes](docs/FEATURE_WISHES.md) ·
-[product plan](docs/PRODUCT_PLAN.md) · [Nextcloud](docs/NEXTCLOUD.md) · [OneNote import](docs/ONENOTE_IMPORT.md) ·
+[product plan](docs/PRODUCT_PLAN.md) · [Nextcloud](docs/NEXTCLOUD.md) · [OneNote import](docs/NOTEBOOK_IMPORT.md) ·
 [pen latency](docs/stift-latenz/README.md) · [example notebooks](claude/beispiele/README.md)
 
 ## License

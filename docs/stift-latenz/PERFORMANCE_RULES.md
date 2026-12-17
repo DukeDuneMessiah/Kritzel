@@ -26,7 +26,7 @@ take longer than about 1 ms belongs in the UI thread:
   immediately, a progress bar runs over the page; the notebook being left keeps saving in the background (`retiring`).
   `render::ImageLoader` decodes images in the background (visible ones first, at most two new textures per frame, none during
   input). Before: notebook with 63 PDF pages 0.3 s reading plus 3 s in the first frame; now first frame 31–48 ms, all images
-  after 0.7 s. Benchmark `tab_switch_bench` (`onenote_import.rs`).
+  after 0.7 s. Benchmark `tab_switch_bench` (`folder_import.rs`).
 - Saving, checking or cleaning up "after a pause" means: a pause **since the last input** and **pen not nearby**
   (`PenFrame::near`), not "5 s since the first change". There is no pause between two strokes.
 

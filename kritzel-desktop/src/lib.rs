@@ -50,6 +50,7 @@ mod native_present_linux;
 mod native_wet;
 mod widgets;
 // Nextcloud sync (WebDAV): not in the browser, where CORS blocks the calls (`docs/NEXTCLOUD.md`).
+mod folder_import;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod git_ablage;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -67,7 +68,6 @@ mod notebook_tabs;
 mod onedrive_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod onedrive_ui;
-mod onenote_import;
 mod reading_views;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod versions_ui;
@@ -536,7 +536,7 @@ struct App {
     folder_dialog: Option<folder_dialog::FolderDialog>,
     solve_dialog: Option<library_notebooks::SolveDialog>,
     /// "OneNote importieren" (import OneNote) dialog with a running import.
-    onenote_import: Option<onenote_import::OneNoteImport>,
+    onenote_import: Option<folder_import::OneNoteImport>,
     /// Notebook currently being read in the background (tab switch without a hang, 2026-11-16).
     opening: Option<Opening>,
     /// Left notebooks still saving in the background.
