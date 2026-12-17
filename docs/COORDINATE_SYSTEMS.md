@@ -195,20 +195,28 @@ frequency response) was checked against the coordinate systems. In order of how 
 "Boxes with the formulas that belong to the graph, shown or hidden as you like; more like a table where you pick
 quickly" and "scribble a little and it paints the rest, cleverly, and writes the integral".
 
-- **Formula box.** A small table beside its chart on the page: it moves and zooms with the page, the six-dot handle
-  moves it (offset stored relative to the chart, so moving the chart takes it along), and while the chart is worked on
-  a dashed line links the two. Rows: each signal named `x₁(t)`, `x₂(t)`, … with its color and formula (exponents
-  raised), the integral of a hatched range `∫ₐᵇ x₁ dt = …`, each filled area `∫ₐᵇ (x₁ − x₃) dt = …`, then `+ f(t) = …`
-  and, in s-plane, z-plane and Bode charts, `H(s) = …` / `H(z) = …`. Tapping a row selects that signal on the graph
-  (hovering makes it glow); tapping it again or ✎ edits it in place, with the keypad right below the box. The eye of
-  a row decides whether it stays visible when the chart is not being worked on: then the box is a quiet legend with
-  only those rows. × hides the box; `ƒ(x)` (the tab at the chart's corner, or in the bar) shows it again.
-- **Smart fill.** A scribble (back and forth) inside a coordinate system finds the region it lies in
-  (`kritzel_core::signal_region`): the nearest curves above and below its middle (signals, the t axis, a line), closed
-  left and right where they meet, where another curve cuts in, at a vertical line drawn into the chart (or an impulse)
-  or at the end of the axis. The whole region is filled in the scribble's color, as a bucket fill shape just above the
-  chart, and its integral appears in the formula box. A highlighter stroke painted under one curve shades that range.
-  For four seconds chips below the area offer the look: Glatt, Handschraffur, Kreuz, Leuchtstift.
+- **Formula box.** A small table beside its chart on the page: it moves with the chart (offset stored relative to the
+  chart, so moving the chart takes it along), keeps a fixed compact UI size regardless of canvas zoom, caps its row
+  list height with Kritzel's smooth vertical scrolling, and while the chart is worked on a dashed line links the two.
+  Rows: each signal named `x₁(t)`, `x₂(t)`, … with its color and formula (exponents raised), the integral of a hatched
+  range `∫ₐᵇ x₁ dt = …`, each filled area `∫ₐᵇ (x₁ − x₃) dt = …` (or `min(x₁, x₂)` across crossing curves), then
+  `+ f(t) = …` and, in s-plane, z-plane and Bode charts, `H(s) = …` / `H(z) = …`. Tapping a row selects that signal on
+  the graph (hovering makes it glow); tapping it again or ✎ edits it in place, with the keypad right below the box.
+  The eye of a row decides whether it stays visible when the chart is not being worked on: then the box is a quiet
+  legend with only those rows. × hides the box; `ƒ(x)` (the tab at the chart's corner, or in the bar) shows it again.
+- **Smart fill.** A scribble (back and forth, including horizontal strokes inside narrow peaks or with the highlighter)
+  inside a coordinate system traces the full enclosed 2D face (`kritzel_core::signal_region`): upper and lower boundary
+  curves switch seamlessly where curves cross (signals, drawn `LINE` shapes, the t axis), closing where upper meets
+  lower, at a vertical line drawn into the chart (or an impulse) or at the end of the axis. The whole face is filled in
+  the scribble's color, as a bucket fill shape just above the chart, and its integral appears in the formula box.
+  Whenever a signal or axis changes (dragging handles, editing equations, moving/scaling the chart), every filled area
+  of that chart automatically refits its polygon and integral live (`signal_region::refit_chart_areas`). For four
+  seconds chips below the area offer the look: Glatt, Handschraffur, Kreuz, Leuchtstift.
+- **Straight lines and constants.** Any straight non-vertical stroke drawn into a chart (horizontal constant `y = c` or
+  slanted line `m·t + c`, at any height and shallow or steep slope) is recognized as `Form::Line` (`"f": "line"`). For
+  ~2.5 s after lift-off, chips near the line ask **Strecke** (point-to-point) vs **Durchgehende Gerade** (across the
+  whole axis, plus **Rampe** when starting near `y = 0`). The selection bar also offers **Durchgehend** to toggle at
+  any time.
 - **Just drawing.** Settings › Kurze Hinweise › "Formeln automatisch zeigen" (on by default): off, a fill does not
   open the box and charts show no `ƒ(x)` tab; the box is then only opened from the bar.
 - **Own handwriting later.** Every formula of the box is drawn through one function (`formula_job`), so it can be

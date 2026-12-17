@@ -564,11 +564,17 @@ impl Editor {
             || self.shape_touch.is_some()
             || self.drag_sel.is_some()
             || pen.samples.iter().any(|s| s.src == Source::Stift)
-            // A pinch or wheel on an open comment's sheet zooms the sheet, not the page behind it.
+            // A pinch or wheel on an open comment's sheet or a chart's formula box scrolls that panel, not the page.
             || self.comment.as_ref().and_then(|d| d.sheet_rect()).is_some_and(|sheet| {
                 multi.map_or_else(
                     || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| sheet.contains(p)),
                     |touch| sheet.contains(touch.center_pos),
+                )
+            })
+            || self.signal.panels.iter().any(|(_, panel)| {
+                multi.map_or_else(
+                    || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| panel.contains(p)),
+                    |touch| panel.contains(touch.center_pos),
                 )
             })
             || multi.is_some_and(|touch| {

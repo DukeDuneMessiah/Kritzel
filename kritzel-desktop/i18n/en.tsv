@@ -3440,3 +3440,13 @@ H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)	Typi
 Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt	Just draw into it: rectangle, Dirac, step, sine … are recognized
 Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben	Tap a signal above to change only it; Transform puts the result beside it
 Doppeltippen: Notizbuch direkt anlegen	Double-tap to create a notebook
+Strecke	Segment
+Konstante	Constant
+Punkt zu Punkt	Point to point
+Durchgehende Gerade	Full line
+Über die ganze Achse	Across the whole axis
+Ab diesem Punkt, davor konstant	From this point on, flat before
+Wert der Konstante eingeben	Enter constant value
+Steigung eingeben	Enter slope
+Durchgehend	Full axis
+Durchgehende Gerade oder Strecke (Punkt zu Punkt)	Full line or point-to-point segment

@@ -5,6 +5,12 @@
 //! of the axis. The result is the region `a ≤ t ≤ b` between `lower` and `upper`, its area
 //! `∫ₐᵇ (upper − lower) dt` and its outline. Runs once on pen lift, on a few curves.
 
+use crate::geom;
+use crate::model::{Element, Shape};
+use crate::signal::{Axes, Form, Signal};
+use crate::signal_transform;
+use serde_json::{json, Map, Value};
+
 type Point = [f64; 2];
 
 /// A curve that can bound a region: a signal (its id) or the t axis (`None`).
@@ -36,17 +42,23 @@ pub struct Bound {
 pub struct Region {
     pub a: f64,
     pub b: f64,
-    /// Id of the upper and lower curve; `None` is the t axis.
+    /// Id of the dominant upper and lower curve; `None` is the t axis.
     pub upper: Option<String>,
     pub lower: Option<String>,
+    /// Distinct curves forming the upper and lower boundary across `[a, b]` (in left-to-right order).
+    pub uppers: Vec<Option<String>>,
+    pub lowers: Vec<Option<String>>,
+    /// Interior seed point in axis units, used to track the same face when curves change.
+    pub seed: Point,
     /// `∫ₐᵇ (upper − lower) dt`, never negative.
     pub area: f64,
-    /// Outline in axis units: the upper curve from a to b, the lower one back.
+    /// Outline in axis units: the upper boundary from a to b, the lower boundary back.
     pub polygon: Vec<Point>,
 }
 
-/// Whether a stroke is a scribble (back and forth), not a line or a curve: it turns around at least three times or
-/// is much longer than its extent.
+/// Whether a stroke is a scribble (back and forth), not a line or a curve: it reverses direction horizontally
+/// (unlike any single-valued function y(t)), zig-zags vertically inside a tall region, or is much longer than its
+/// extent.
 pub fn is_scribble(pts: &[Point]) -> bool {
     if pts.len() < 8 {
         return false;
@@ -68,25 +80,28 @@ pub fn is_scribble(pts: &[Point]) -> bool {
         .windows(2)
         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
         .sum();
-    // Turns of direction along the main axis of the scribble.
-    let horizontal = (r - l) >= (b - t);
-    let mut turns = 0;
-    let mut last = 0.0_f64;
-    for w in pts.windows(2) {
-        let d = if horizontal {
-            w[1][0] - w[0][0]
-        } else {
-            w[1][1] - w[0][1]
-        };
-        if d.abs() < diag * 0.02 {
-            continue;
+    let count_turns = |axis: usize| -> usize {
+        let mut turns = 0;
+        let mut last = 0.0_f64;
+        for w in pts.windows(2) {
+            let d = w[1][axis] - w[0][axis];
+            if d.abs() < diag * 0.02 {
+                continue;
+            }
+            if last * d < 0.0 {
+                turns += 1;
+            }
+            last = d;
         }
-        if last * d < 0.0 {
-            turns += 1;
-        }
-        last = d;
-    }
-    turns >= 3 || length > diag * 3.0
+        turns
+    };
+    let x_turns = count_turns(0);
+    let y_turns = count_turns(1);
+    let tall = (b - t) > (r - l);
+    x_turns >= 3
+        || (x_turns >= 2 && (y_turns >= 3 || length > diag * 2.5))
+        || (tall && y_turns >= 3)
+        || length > diag * 3.0
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -106,6 +121,390 @@ fn bisect(mut lo: f64, mut hi: f64, g: impl Fn(f64) -> Option<f64>) -> f64 {
     0.5 * (lo + hi)
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    t0: f64,
+    t1: f64,
+    up: usize,
+    lo: usize,
+}
+
+fn at_curve(c: &Curve, t: f64) -> Option<f64> {
+    (c.f)(t).filter(|v| v.is_finite())
+}
+
+/// Traces the 2D enclosed face containing `(ts, ys)`: walks left and right from `ts`, switching the active upper or
+/// lower curve whenever another curve crosses into the strip, and closing where upper meets lower, at a vertical
+/// bound, where a boundary curve ends, or at the axis edges.
+fn trace_face(
+    ts: f64,
+    ys: f64,
+    curves: &[Curve],
+    bounds: &[Bound],
+    x: (f64, f64),
+) -> Option<Region> {
+    let (x0, x1) = x;
+    if !x0.is_finite() || !x1.is_finite() || x1 <= x0 || ts <= x0 || ts >= x1 {
+        return None;
+    }
+    // Nearest curve strictly above and strictly below `(ts, ys)`.
+    // On an exact tie (e.g. a ramp resting on the t axis), prefer the non-axis curve.
+    let mut up: Option<(usize, f64)> = None;
+    let mut lo: Option<(usize, f64)> = None;
+    for (i, c) in curves.iter().enumerate() {
+        let Some(v) = at_curve(c, ts) else {
+            continue;
+        };
+        if v > ys + 1e-9 {
+            let better = match up {
+                None => true,
+                Some((pi, u)) => {
+                    v < u - 1e-9
+                        || ((v - u).abs() <= 1e-9 && c.id.is_some() && curves[pi].id.is_none())
+                }
+            };
+            if better {
+                up = Some((i, v));
+            }
+        }
+        if v < ys - 1e-9 {
+            let better = match lo {
+                None => true,
+                Some((pi, l)) => {
+                    v > l + 1e-9
+                        || ((v - l).abs() <= 1e-9 && c.id.is_some() && curves[pi].id.is_none())
+                }
+            };
+            if better {
+                lo = Some((i, v));
+            }
+        }
+    }
+    let (init_ui, _) = up?;
+    let (init_li, _) = lo?;
+    let dt = (x1 - x0) / 1500.0;
+    const MAX_SWITCHES: usize = 32;
+
+    let walk = |dir: f64| -> Vec<Span> {
+        let mut spans = Vec::new();
+        let mut ui = init_ui;
+        let mut li = init_li;
+        let mut span_start = ts;
+        let mut t = ts;
+        let mut switches = 0usize;
+        let push_span = |spans: &mut Vec<Span>, a: f64, b: f64, up: usize, lo: usize| {
+            let (t0, t1) = if a <= b { (a, b) } else { (b, a) };
+            if t1 - t0 > 1e-12 {
+                spans.push(Span { t0, t1, up, lo });
+            }
+        };
+        loop {
+            let next = t + dir * dt;
+            if next <= x0 {
+                push_span(&mut spans, span_start, x0, ui, li);
+                break;
+            }
+            if next >= x1 {
+                push_span(&mut spans, span_start, x1, ui, li);
+                break;
+            }
+            let (Some(u0), Some(l0)) = (at_curve(&curves[ui], t), at_curve(&curves[li], t)) else {
+                push_span(&mut spans, span_start, t, ui, li);
+                break;
+            };
+            // Closest drawn vertical bound covering most of the gap closes the region.
+            let mut hit_bound: Option<f64> = None;
+            for b in bounds {
+                if (b.t - t) * dir > 0.0 && (b.t - next) * dir <= 0.0 {
+                    let overlap = b.hi.min(u0) - b.lo.max(l0);
+                    if overlap >= 0.5 * (u0 - l0)
+                        && hit_bound.is_none_or(|prev| (b.t - t).abs() < (prev - t).abs())
+                    {
+                        hit_bound = Some(b.t);
+                    }
+                }
+            }
+            if let Some(bt) = hit_bound {
+                push_span(&mut spans, span_start, bt, ui, li);
+                break;
+            }
+            let (Some(u1), Some(l1)) = (at_curve(&curves[ui], next), at_curve(&curves[li], next))
+            else {
+                // One of the boundary curves ended (finite segment/sampled range): bisect its exact end.
+                let end_t = bisect(t, next, |s| {
+                    if at_curve(&curves[ui], s).is_some() && at_curve(&curves[li], s).is_some() {
+                        Some(1.0)
+                    } else {
+                        Some(-1.0)
+                    }
+                });
+                push_span(&mut spans, span_start, end_t, ui, li);
+                break;
+            };
+
+            // Find the earliest crossing event inside `(t, next]`: either `cu` meets `cl` (pinch),
+            // or another curve enters the strip from above or below and takes over that boundary.
+            enum Event {
+                Pinch(f64),
+                Upper(f64, usize),
+                Lower(f64, usize),
+            }
+            let event_dist = |ev: &Event| -> f64 {
+                let s = match *ev {
+                    Event::Pinch(s) | Event::Upper(s, _) | Event::Lower(s, _) => s,
+                };
+                (s - t) * dir
+            };
+            let mut best: Option<Event> = None;
+            let consider = |best: &mut Option<Event>, ev: Event| {
+                let d = event_dist(&ev);
+                if d >= -1e-12 && best.as_ref().is_none_or(|b| d < event_dist(b)) {
+                    *best = Some(ev);
+                }
+            };
+            if u1 - l1 <= 0.0 {
+                let tp = bisect(t, next, |s| {
+                    Some(at_curve(&curves[ui], s)? - at_curve(&curves[li], s)?)
+                });
+                consider(&mut best, Event::Pinch(tp));
+            }
+            for (k, c) in curves.iter().enumerate() {
+                if k == ui || k == li {
+                    continue;
+                }
+                let Some(v1) = at_curve(c, next) else {
+                    continue;
+                };
+                let v0 = at_curve(c, t);
+                // Curve `k` enters from above (was at or above `u0`, now strictly below `u1`).
+                if v1 < u1 - 1e-10 && v0.is_some_and(|v| v >= u0 - 1e-7) {
+                    let tc = if v0.unwrap_or(u0) <= u0 + 1e-10 {
+                        t
+                    } else {
+                        bisect(t, next, |s| {
+                            Some(at_curve(c, s)? - at_curve(&curves[ui], s)?)
+                        })
+                    };
+                    consider(&mut best, Event::Upper(tc, k));
+                }
+                // Curve `k` enters from below (was at or below `l0`, now strictly above `l1`).
+                if v1 > l1 + 1e-10 && v0.is_some_and(|v| v <= l0 + 1e-7) {
+                    let tc = if v0.unwrap_or(l0) >= l0 - 1e-10 {
+                        t
+                    } else {
+                        bisect(t, next, |s| {
+                            Some(at_curve(&curves[li], s)? - at_curve(c, s)?)
+                        })
+                    };
+                    consider(&mut best, Event::Lower(tc, k));
+                }
+            }
+
+            match best {
+                None => t = next,
+                Some(Event::Pinch(tp)) => {
+                    push_span(&mut spans, span_start, tp, ui, li);
+                    break;
+                }
+                Some(Event::Upper(tc, k)) => {
+                    push_span(&mut spans, span_start, tc, ui, li);
+                    switches += 1;
+                    if switches > MAX_SWITCHES {
+                        break;
+                    }
+                    ui = k;
+                    span_start = tc;
+                    let vk1 = at_curve(&curves[ui], next).unwrap_or(l1);
+                    if vk1 <= l1 {
+                        let tp = bisect(tc, next, |s| {
+                            Some(at_curve(&curves[ui], s)? - at_curve(&curves[li], s)?)
+                        });
+                        push_span(&mut spans, tc, tp, ui, li);
+                        break;
+                    }
+                    // Step slightly past `tc` so the new curve is strictly active on the next iteration.
+                    let nudge = (dt * 1e-3).min((next - tc).abs() * 0.5);
+                    t = tc + dir * nudge.max(1e-11);
+                }
+                Some(Event::Lower(tc, k)) => {
+                    push_span(&mut spans, span_start, tc, ui, li);
+                    switches += 1;
+                    if switches > MAX_SWITCHES {
+                        break;
+                    }
+                    li = k;
+                    span_start = tc;
+                    let vk1 = at_curve(&curves[li], next).unwrap_or(u1);
+                    if vk1 >= u1 {
+                        let tp = bisect(tc, next, |s| {
+                            Some(at_curve(&curves[ui], s)? - at_curve(&curves[li], s)?)
+                        });
+                        push_span(&mut spans, tc, tp, ui, li);
+                        break;
+                    }
+                    let nudge = (dt * 1e-3).min((next - tc).abs() * 0.5);
+                    t = tc + dir * nudge.max(1e-11);
+                }
+            }
+        }
+        spans
+    };
+
+    let mut left = walk(-1.0);
+    left.reverse();
+    let right = walk(1.0);
+    let mut spans: Vec<Span> = Vec::with_capacity(left.len() + right.len());
+    for s in left.into_iter().chain(right) {
+        let merged = spans.last_mut().is_some_and(|last| {
+            if last.up == s.up && last.lo == s.lo && (s.t0 - last.t1).abs() < 1e-9 {
+                last.t1 = s.t1;
+                true
+            } else {
+                false
+            }
+        });
+        if !merged {
+            spans.push(s);
+        }
+    }
+    let (a, b) = (spans.first()?.t0, spans.last()?.t1);
+    if b - a < dt * 3.0 {
+        return None;
+    }
+
+    // Integrate and build the polygon across every span. Evaluate span ends slightly inward so vertical jumps
+    // (rectangles, steps) keep crisp 90° edges instead of chamfered corners.
+    const TOTAL_INT: usize = 600;
+    const TOTAL_POLY: usize = 160;
+    let total_w = (b - a).max(1e-12);
+    let mut area = 0.0;
+    let mut upper_pts: Vec<Point> = Vec::with_capacity(TOTAL_POLY + spans.len() * 2);
+    let mut lower_pts: Vec<Point> = Vec::with_capacity(TOTAL_POLY + spans.len() * 2);
+    for s in &spans {
+        let sw = s.t1 - s.t0;
+        if sw <= 1e-12 {
+            continue;
+        }
+        let eps = (sw * 1e-5).min(1e-7);
+        let eval = |idx: usize, t: f64| -> f64 {
+            let te = t.clamp(s.t0 + eps, s.t1 - eps);
+            at_curve(&curves[idx], te).unwrap_or(0.0)
+        };
+        let n_int = ((sw / total_w * TOTAL_INT as f64).ceil() as usize).max(8);
+        let h = sw / n_int as f64;
+        for i in 0..n_int {
+            let (s0, s1) = (s.t0 + i as f64 * h, s.t0 + (i + 1) as f64 * h);
+            let g0 = (eval(s.up, s0) - eval(s.lo, s0)).max(0.0);
+            let g1 = (eval(s.up, s1) - eval(s.lo, s1)).max(0.0);
+            area += 0.5 * (g0 + g1) * h;
+        }
+        let n_poly = ((sw / total_w * TOTAL_POLY as f64).ceil() as usize).max(2);
+        for i in 0..=n_poly {
+            let t = s.t0 + sw * i as f64 / n_poly as f64;
+            let p = [t, eval(s.up, t)];
+            if upper_pts
+                .last()
+                .is_none_or(|q| (q[0] - p[0]).abs() > 1e-9 || (q[1] - p[1]).abs() > 1e-9)
+            {
+                upper_pts.push(p);
+            }
+        }
+        for i in 0..=n_poly {
+            let t = s.t0 + sw * i as f64 / n_poly as f64;
+            let p = [t, eval(s.lo, t)];
+            if lower_pts
+                .last()
+                .is_none_or(|q| (q[0] - p[0]).abs() > 1e-9 || (q[1] - p[1]).abs() > 1e-9)
+            {
+                lower_pts.push(p);
+            }
+        }
+    }
+    let mut polygon = upper_pts;
+    polygon.extend(lower_pts.into_iter().rev());
+
+    // Dominant upper/lower curve (by span width) and ordered distinct list.
+    let mut uppers: Vec<Option<String>> = Vec::new();
+    let mut lowers: Vec<Option<String>> = Vec::new();
+    let mut up_weights: Vec<(Option<String>, f64)> = Vec::new();
+    let mut lo_weights: Vec<(Option<String>, f64)> = Vec::new();
+    for s in &spans {
+        let sw = s.t1 - s.t0;
+        let uid = curves[s.up].id.clone();
+        let lid = curves[s.lo].id.clone();
+        if !uppers.contains(&uid) {
+            uppers.push(uid.clone());
+        }
+        if !lowers.contains(&lid) {
+            lowers.push(lid.clone());
+        }
+        if let Some(slot) = up_weights.iter_mut().find(|(id, _)| *id == uid) {
+            slot.1 += sw;
+        } else {
+            up_weights.push((uid, sw));
+        }
+        if let Some(slot) = lo_weights.iter_mut().find(|(id, _)| *id == lid) {
+            slot.1 += sw;
+        } else {
+            lo_weights.push((lid, sw));
+        }
+    }
+    let upper = up_weights
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .and_then(|(id, _)| id);
+    let lower = lo_weights
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .and_then(|(id, _)| id);
+
+    // Seed inside the widest span, so `refit` locks onto the heart of this region.
+    let widest = spans
+        .iter()
+        .max_by(|a, b| (a.t1 - a.t0).total_cmp(&(b.t1 - b.t0)))?;
+    let sm = 0.5 * (widest.t0 + widest.t1);
+    let ym = 0.5
+        * (at_curve(&curves[widest.up], sm).unwrap_or(ys)
+            + at_curve(&curves[widest.lo], sm).unwrap_or(ys));
+
+    Some(Region {
+        a,
+        b,
+        upper,
+        lower,
+        uppers,
+        lowers,
+        seed: [sm, ym],
+        area,
+        polygon,
+    })
+}
+
+/// Evaluates the upper and lower envelope of `region.polygon` at `t` (for checking whether scribble points lie inside).
+fn region_bounds_at(region: &Region, t: f64, tol: f64) -> Option<(f64, f64)> {
+    if t < region.a - tol || t > region.b + tol || region.polygon.len() < 4 {
+        return None;
+    }
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let tc = t.clamp(region.a, region.b);
+    for w in region.polygon.windows(2) {
+        let (x0, x1) = (w[0][0], w[1][0]);
+        let (min_x, max_x) = (x0.min(x1), x0.max(x1));
+        if tc >= min_x - 1e-9 && tc <= max_x + 1e-9 {
+            let y = if (x1 - x0).abs() < 1e-12 {
+                0.5 * (w[0][1] + w[1][1])
+            } else {
+                let u = ((tc - x0) / (x1 - x0)).clamp(0.0, 1.0);
+                w[0][1] + u * (w[1][1] - w[0][1])
+            };
+            lo = lo.min(y);
+            hi = hi.max(y);
+        }
+    }
+    (lo <= hi).then_some((lo, hi))
+}
+
 /// The region the scribble (points in axis units) lies in, or `None` when it is not enclosed or the scribble lies
 /// mostly outside what was found. `x` is the visible t range, `y_span` the height of the value axis.
 pub fn find(
@@ -118,119 +517,385 @@ pub fn find(
     if scribble.len() < 3 || curves.len() < 2 {
         return None;
     }
-    let tm = median(scribble.iter().map(|p| p[0]).collect());
-    let ym = median(scribble.iter().map(|p| p[1]).collect());
-    let at = |c: &Curve, t: f64| (c.f)(t).filter(|v| v.is_finite());
-    // Nearest curve above and below the middle of the scribble.
-    let mut up: Option<(usize, f64)> = None;
-    let mut lo: Option<(usize, f64)> = None;
-    for (i, c) in curves.iter().enumerate() {
-        let Some(v) = at(c, tm) else {
-            continue;
-        };
-        if v > ym && up.is_none_or(|(_, u)| v < u) {
-            up = Some((i, v));
-        }
-        if v < ym && lo.is_none_or(|(_, l)| v > l) {
-            lo = Some((i, v));
-        }
-    }
-    let (ui, _) = up?;
-    let (li, _) = lo?;
-    let (cu, cl) = (&curves[ui], &curves[li]);
-    let gap = |t: f64| Some(at(cu, t)? - at(cl, t)?);
     let (x0, x1) = x;
     let dt = (x1 - x0) / 1500.0;
-    let walk = |dir: f64| -> f64 {
-        let mut t = tm;
-        loop {
-            let next = t + dir * dt;
-            if next <= x0 {
-                return x0;
+    let tm = median(scribble.iter().map(|p| p[0]).collect());
+    let ym = median(scribble.iter().map(|p| p[1]).collect());
+
+    // Try the median first, then evenly spaced points from the scribble itself (handles curved crescents and
+    // narrow arches whose coordinate-wise median falls outside the face).
+    let mut candidates: Vec<Point> = vec![[tm, ym]];
+    let step = (scribble.len() / 8).max(1);
+    for p in scribble.iter().step_by(step) {
+        candidates.push(*p);
+    }
+
+    let tol_y = y_span * 0.05;
+    let tol_t = dt * 2.0;
+    let mut best: Option<(f64, Region)> = None;
+    for [ct, cy] in candidates {
+        let Some(reg) = trace_face(ct, cy, curves, bounds, x) else {
+            continue;
+        };
+        let inside = scribble
+            .iter()
+            .filter(|&&[t, y]| {
+                region_bounds_at(&reg, t, tol_t)
+                    .is_some_and(|(l, u)| y >= l - tol_y && y <= u + tol_y)
+            })
+            .count() as f64
+            / scribble.len() as f64;
+        if inside >= 0.55 && best.as_ref().is_none_or(|(score, _)| inside > *score) {
+            best = Some((inside, reg));
+            if inside >= 0.8 {
+                break;
             }
-            if next >= x1 {
-                return x1;
+        }
+    }
+    best.map(|(_, r)| r)
+}
+
+/// Recomputes a previously filled region after one or more curves or axes changed: tracks the enclosed face around
+/// `seed` (or the midpoint of `[old_a, old_b]`) between `up_hint` and `lo_hint`, and if the curves shifted so
+/// `up_hint > lo_hint` no longer holds there, scans outward for the nearest lobe where `up_hint > lo_hint`.
+#[allow(clippy::too_many_arguments)]
+pub fn refit(
+    old_a: f64,
+    old_b: f64,
+    seed: Option<Point>,
+    up_hint: Option<&str>,
+    lo_hint: Option<&str>,
+    curves: &[Curve],
+    bounds: &[Bound],
+    x: (f64, f64),
+) -> Option<Region> {
+    let (x0, x1) = x;
+    if !x0.is_finite() || !x1.is_finite() || x1 <= x0 || curves.len() < 2 {
+        return None;
+    }
+    let find_curve = |hint: Option<&str>| -> Option<usize> {
+        match hint.filter(|s| !s.is_empty()) {
+            Some(id) => curves.iter().position(|c| c.id.as_deref() == Some(id)),
+            None => curves.iter().position(|c| c.id.is_none()),
+        }
+    };
+    let ui = find_curve(up_hint)?;
+    let li = find_curve(lo_hint)?;
+    let dt = (x1 - x0) / 1500.0;
+    let t_mid = seed
+        .map(|p| p[0])
+        .unwrap_or(0.5 * (old_a + old_b))
+        .clamp(x0 + dt, x1 - dt);
+
+    // Helper: pick an interior y at `t` between `curves[li]` and `curves[ui]`, preferring the band closest to `pref_y`.
+    let interior_y = |t: f64, pref_y: Option<f64>| -> Option<f64> {
+        let u = at_curve(&curves[ui], t)?;
+        let l = at_curve(&curves[li], t)?;
+        if u <= l + 1e-6 {
+            return None;
+        }
+        // Collect any other curves that lie strictly inside `(l, u)` at `t` so we stay in the right sub-band.
+        let mut cuts = vec![l, u];
+        for (k, c) in curves.iter().enumerate() {
+            if k != ui && k != li {
+                if let Some(v) = at_curve(c, t) {
+                    if v > l + 1e-6 && v < u - 1e-6 {
+                        cuts.push(v);
+                    }
+                }
             }
-            // A drawn vertical line that covers most of the gap here closes the region.
-            if let (Some(u), Some(l)) = (at(cu, t), at(cl, t)) {
-                for b in bounds {
-                    if (b.t - t) * dir > 0.0 && (b.t - next) * dir <= 0.0 {
-                        let overlap = b.hi.min(u) - b.lo.max(l);
-                        if overlap >= 0.5 * (u - l) {
-                            return b.t;
+        }
+        cuts.sort_by(f64::total_cmp);
+        if let Some(py) = pref_y {
+            // If `py` already lies strictly inside a sub-band, keep it; else pick the midpoint of the nearest band.
+            if let Some(w) = cuts
+                .windows(2)
+                .find(|w| py > w[0] + 1e-6 && py < w[1] - 1e-6)
+            {
+                return Some(0.5 * (w[0] + w[1]));
+            }
+            return cuts
+                .windows(2)
+                .map(|w| 0.5 * (w[0] + w[1]))
+                .min_by(|a, b| (a - py).abs().total_cmp(&(b - py).abs()));
+        }
+        // Without a preferred y, take the widest sub-band between `l` and `u`.
+        cuts.windows(2)
+            .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
+            .map(|w| 0.5 * (w[0] + w[1]))
+    };
+
+    // Attempt 1: directly at `t_mid` (covers amplitude, shape and small phase/period changes).
+    if let Some(ym) = interior_y(t_mid, seed.map(|p| p[1])) {
+        if let Some(reg) = trace_face(t_mid, ym, curves, bounds, x) {
+            return Some(reg);
+        }
+    }
+
+    // Attempt 2: scan outward from `t_mid` for the nearest lobe where `up_hint > lo_hint`.
+    let scan_steps = 400usize;
+    let step = (x1 - x0) / scan_steps as f64;
+    for k in 1..=scan_steps {
+        for dir in [-1.0, 1.0] {
+            let t = t_mid + dir * k as f64 * step;
+            if t <= x0 + dt || t >= x1 - dt {
+                continue;
+            }
+            if let Some(ym) = interior_y(t, None) {
+                if let Some(reg) = trace_face(t, ym, curves, bounds, x) {
+                    return Some(reg);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Collects all bounding curves (signals, non-vertical `LINE` shapes, and the t axis) and vertical bounds (drawn
+/// vertical strokes/lines and Dirac impulses) inside `axes`. Runs once on pen lift or when refitting areas after
+/// a curve/axis edit.
+pub fn chart_curves_and_bounds<'a>(
+    elements: &'a [Element],
+    axes: &Axes,
+    ignore_id: Option<&str>,
+) -> (Vec<Curve<'a>>, Vec<Bound>) {
+    let (x0, x1) = axes.x_range();
+    let (y0, y1) = axes.y_range();
+    let step = axes.step_x();
+    let geo = axes.geo();
+    let frame = geom::Bounds {
+        l: geo.x,
+        t: geo.y,
+        r: geo.x + geo.w,
+        b: geo.y + geo.h,
+    };
+
+    let mut curves: Vec<Curve<'a>> = Vec::new();
+    let mut bounds: Vec<Bound> = Vec::new();
+
+    for e in elements {
+        if let Element::Shape(s) = e {
+            if s.k == crate::signal::KIND && !e.locked() {
+                if let Some(b) = geom::element_bounds(e) {
+                    let middle = [(b.l + b.r) / 2.0, (b.t + b.b) / 2.0];
+                    if axes.contains(middle, 6.0) {
+                        if let Some(g) = Signal::of(s) {
+                            if g.form == Form::Dirac {
+                                let (lo, hi) =
+                                    (g.base.min(g.base + g.height), g.base.max(g.base + g.height));
+                                let mut t = g.t0;
+                                if let Some(p) = g.period.filter(|p| *p > 1e-6) {
+                                    t -= ((t - x0) / p).floor() * p;
+                                    while t <= x1 {
+                                        bounds.push(Bound { t, lo, hi });
+                                        t += p;
+                                    }
+                                } else {
+                                    bounds.push(Bound { t, lo, hi });
+                                }
+                            } else if g.form != Form::Discrete {
+                                curves.push(Curve {
+                                    id: Some(s.id.clone()),
+                                    f: Box::new(move |t| signal_transform::curve_value(s, t)),
+                                });
+                            }
                         }
                     }
                 }
             }
-            match gap(next) {
-                None => return t,
-                Some(g) if g <= 0.0 => return bisect(t, next, gap),
-                _ => {}
-            }
-            // Another curve cutting in between the two.
-            let (u, l) = (at(cu, next).unwrap_or(0.0), at(cl, next).unwrap_or(0.0));
-            for (i, c) in curves.iter().enumerate() {
-                if i == ui || i == li {
-                    continue;
-                }
-                let cuts = at(c, next).is_some_and(|v| v > l + 1e-9 && v < u - 1e-9);
-                if cuts {
-                    let between = |s: f64| {
-                        let (v, u, l) = (at(c, s)?, at(cu, s)?, at(cl, s)?);
-                        Some((v - l).min(u - v))
-                    };
-                    return bisect(t, next, between);
-                }
-            }
-            t = next;
+        }
+    }
+
+    let snap = |t: f64| {
+        let q = step / 4.0;
+        let r = (t / q).round() * q;
+        if (r - t).abs() < step * 0.08 {
+            r
+        } else {
+            t
         }
     };
-    let a = walk(-1.0);
-    let b = walk(1.0);
-    if b - a < dt * 4.0 {
-        return None;
+
+    for e in elements {
+        if ignore_id.is_some() && e.id() == ignore_id {
+            continue;
+        }
+        let is_line_shape = matches!(e, Element::Shape(s) if s.k == "LINE");
+        let line: Option<Vec<[f64; 2]>> = match e {
+            Element::Stroke(s) => Some(
+                s.p.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|p| [p[0], p[1]])
+                    .collect(),
+            ),
+            Element::Shape(s) if s.k == "LINE" => Some(
+                s.p.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| [p[0], p[1]])
+                    .collect(),
+            ),
+            _ => None,
+        };
+        let Some(line) = line.filter(|l| l.len() >= 2) else {
+            continue;
+        };
+        let Some(b) = geom::element_bounds(e) else {
+            continue;
+        };
+        if b.r < frame.l || b.l > frame.r || b.b < frame.t || b.t > frame.b {
+            continue;
+        }
+        let ax: Vec<[f64; 2]> = line.iter().map(|p| axes.axis(*p)).collect();
+        let (mut tl, mut tr, mut lo, mut hi) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for [t, y] in &ax {
+            tl = tl.min(*t);
+            tr = tr.max(*t);
+            lo = lo.min(*y);
+            hi = hi.max(*y);
+        }
+        if tr - tl < (x1 - x0) * 0.03 && hi - lo > (y1 - y0) * 0.2 {
+            bounds.push(Bound {
+                t: snap(0.5 * (tl + tr)),
+                lo,
+                hi,
+            });
+        } else if is_line_shape && ax.len() == 2 && (ax[1][0] - ax[0][0]).abs() > 1e-6 {
+            let (p0, p1) = if ax[0][0] <= ax[1][0] {
+                (ax[0], ax[1])
+            } else {
+                (ax[1], ax[0])
+            };
+            let id = e.id().map(str::to_owned);
+            curves.push(Curve {
+                id,
+                f: Box::new(move |t| {
+                    if t < p0[0] - 1e-9 || t > p1[0] + 1e-9 {
+                        None
+                    } else {
+                        let u = (t - p0[0]) / (p1[0] - p0[0]);
+                        Some(p0[1] + u * (p1[1] - p0[1]))
+                    }
+                }),
+            });
+        }
     }
-    // Most of the scribble has to lie inside.
-    let tol = y_span * 0.04;
-    let inside = scribble
+
+    curves.push(Curve::axis());
+    (curves, bounds)
+}
+
+/// Writes a computed `Region` into a filled-area shape (`p` in page points, `extra["area"]` metadata).
+pub fn write_area_meta(shape: &mut Shape, axes: &Axes, region: &Region) {
+    let (y0, y1) = axes.y_range();
+    shape.p = region
+        .polygon
         .iter()
-        .filter(|&&[t, y]| {
-            t >= a - dt && t <= b + dt && {
-                let (u, l) = (at(cu, t).unwrap_or(f64::NAN), at(cl, t).unwrap_or(f64::NAN));
-                y >= l - tol && y <= u + tol
-            }
+        .flat_map(|p| axes.page([p[0], p[1].clamp(y0, y1)]))
+        .collect();
+    let mut obj = Map::new();
+    obj.insert("chart".into(), json!(axes.id()));
+    obj.insert("a".into(), json!(region.a));
+    obj.insert("b".into(), json!(region.b));
+    obj.insert("up".into(), json!(region.upper.clone().unwrap_or_default()));
+    obj.insert("lo".into(), json!(region.lower.clone().unwrap_or_default()));
+    if region.uppers.len() > 1 {
+        let list: Vec<Value> = region
+            .uppers
+            .iter()
+            .map(|id| json!(id.clone().unwrap_or_default()))
+            .collect();
+        obj.insert("ups".into(), Value::Array(list));
+    }
+    if region.lowers.len() > 1 {
+        let list: Vec<Value> = region
+            .lowers
+            .iter()
+            .map(|id| json!(id.clone().unwrap_or_default()))
+            .collect();
+        obj.insert("los".into(), Value::Array(list));
+    }
+    obj.insert("seed".into(), json!([region.seed[0], region.seed[1]]));
+    obj.insert("A".into(), json!(region.area));
+    shape.extra.insert("area".into(), Value::Object(obj));
+}
+
+/// Recomputes every filled area belonging to `chart_id` after a signal or the chart's axes changed.
+/// Returns whether any area shape was updated. Zero work when the chart has no filled areas.
+pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
+    let has_areas = elements.iter().any(|e| {
+        matches!(e, Element::Shape(s) if s
+            .extra
+            .get("area")
+            .and_then(|a| a.get("chart"))
+            .and_then(Value::as_str) == Some(chart_id))
+    });
+    if !has_areas {
+        return false;
+    }
+    let Some(axes) = elements.iter().find_map(|e| match e {
+        Element::Diagram(d) if d.id == chart_id => Axes::of(d),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let snapshot: Vec<Element> = elements
+        .iter()
+        .filter(|e| match e {
+            Element::Shape(s) => s.k == crate::signal::KIND || s.k == "LINE",
+            Element::Stroke(_) => true,
+            _ => false,
         })
-        .count() as f64
-        / scribble.len() as f64;
-    if inside < 0.6 {
-        return None;
+        .cloned()
+        .collect();
+    let (curves, bounds) = chart_curves_and_bounds(&snapshot, &axes, None);
+    let (x0, x1) = axes.x_range();
+    let mut changed = false;
+    for e in elements.iter_mut() {
+        let Element::Shape(shape) = e else {
+            continue;
+        };
+        let Some(info) = shape.extra.get("area") else {
+            continue;
+        };
+        if info.get("chart").and_then(Value::as_str) != Some(chart_id) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (
+            info.get("a").and_then(Value::as_f64),
+            info.get("b").and_then(Value::as_f64),
+        ) else {
+            continue;
+        };
+        let up = info.get("up").and_then(Value::as_str).map(str::to_owned);
+        let lo = info.get("lo").and_then(Value::as_str).map(str::to_owned);
+        let seed = info.get("seed").and_then(Value::as_array).and_then(|arr| {
+            let sx = arr.first()?.as_f64()?;
+            let sy = arr.get(1)?.as_f64()?;
+            (sx.is_finite() && sy.is_finite()).then_some([sx, sy])
+        });
+        if let Some(next) = refit(
+            a,
+            b,
+            seed,
+            up.as_deref(),
+            lo.as_deref(),
+            &curves,
+            &bounds,
+            (x0, x1),
+        ) {
+            let before = shape.clone();
+            write_area_meta(shape, &axes, &next);
+            changed |= *shape != before;
+        }
     }
-    const N: usize = 600;
-    let h = (b - a) / N as f64;
-    let area: f64 = (0..N)
-        .map(|i| {
-            let (s0, s1) = (a + i as f64 * h, a + (i + 1) as f64 * h);
-            0.5 * (gap(s0).unwrap_or(0.0).max(0.0) + gap(s1).unwrap_or(0.0).max(0.0)) * h
-        })
-        .sum();
-    const M: usize = 160;
-    let mut polygon = Vec::with_capacity(2 * M + 2);
-    for i in 0..=M {
-        let t = a + (b - a) * i as f64 / M as f64;
-        polygon.push([t, at(cu, t).unwrap_or(0.0)]);
-    }
-    for i in (0..=M).rev() {
-        let t = a + (b - a) * i as f64 / M as f64;
-        polygon.push([t, at(cl, t).unwrap_or(0.0)]);
-    }
-    Some(Region {
-        a,
-        b,
-        upper: cu.id.clone(),
-        lower: cl.id.clone(),
-        area,
-        polygon,
-    })
+    changed
 }
 
 #[cfg(test)]
@@ -259,6 +924,22 @@ mod tests {
         assert!(is_scribble(&zigzag(0.0, 1.0, 0.1, 0.9)));
         let line: Vec<Point> = (0..20).map(|i| [i as f64, i as f64 * 0.5]).collect();
         assert!(!is_scribble(&line));
+        // Horizontal back-and-forth inside a tall narrow peak is recognized as a scribble too.
+        let tall_peak: Vec<Point> = (0..=12)
+            .map(|i| {
+                let y = 0.2 + 2.4 * i as f64 / 12.0;
+                [if i % 2 == 0 { 0.1 } else { 0.5 }, y]
+            })
+            .collect();
+        assert!(is_scribble(&tall_peak));
+        // A clean circle is not a scribble.
+        let circle: Vec<Point> = (0..=40)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 40.0;
+                [a.cos(), a.sin()]
+            })
+            .collect();
+        assert!(!is_scribble(&circle));
     }
 
     #[test]
@@ -329,5 +1010,86 @@ mod tests {
         assert!(r.a < -1.0 && r.b > 1.0);
         // A scribble above everything is not enclosed.
         assert!(find(&zigzag(-0.5, 0.5, 2.5, 3.0), &curves, &[], (-4.0, 6.0), 4.0).is_none());
+    }
+
+    #[test]
+    fn multi_curve_face_follows_crossing_boundaries_without_leaving_gaps() {
+        // Like Image 1: sin(πt) and line y = 1.13·t above the t-axis.
+        // Scribbling in the lower region (below min(sin, line), above t-axis) must fill the ENTIRE arch [0, 1],
+        // switching the upper boundary seamlessly from line to sin where they cross around t ≈ 0.706!
+        let s = Curve {
+            id: Some("x1".into()),
+            f: Box::new(|t| Some((PI * t).sin())),
+        };
+        let line = Curve {
+            id: Some("x2".into()),
+            f: Box::new(|t| Some(1.13 * t)),
+        };
+        let curves = [s, line, Curve::axis()];
+        let r = find(
+            &zigzag(0.2, 0.55, 0.08, 0.25),
+            &curves,
+            &[],
+            (-1.0, 4.0),
+            4.0,
+        )
+        .expect("full multi-curve arch");
+        assert!(r.a.abs() < 1e-4, "left close at 0, got {}", r.a);
+        assert!((r.b - 1.0).abs() < 1e-4, "right close at 1, got {}", r.b);
+        assert_eq!(r.uppers.len(), 2, "upper boundary uses both x2 and x1");
+        assert_eq!(r.lower, None);
+        // Exact integral of min(sin(πt), 1.13t) over [0, 1] ≈ 0.448
+        assert!(r.area > 0.40 && r.area < 0.50, "area {}", r.area);
+    }
+
+    #[test]
+    fn refit_updates_area_when_amplitude_or_phase_changes() {
+        let make = |amp: f64, shift: f64| -> Vec<Curve<'static>> {
+            vec![
+                Curve {
+                    id: Some("s".into()),
+                    f: Box::new(move |t| Some(amp * (PI * (t - shift)).sin())),
+                },
+                Curve::axis(),
+            ]
+        };
+        let c1 = make(1.75, 0.0);
+        let orig = find(&zigzag(0.2, 0.8, 0.4, 1.2), &c1, &[], (-1.0, 4.0), 4.0).unwrap();
+        // Integral of 1.75·sin(πt) on [0, 1] = 3.5 / π ≈ 1.114
+        assert!((orig.area - 3.5 / PI).abs() < 1e-3);
+
+        // Increase amplitude to 2.75: refit stretches polygon and updates integral to 5.5 / π ≈ 1.751.
+        let c2 = make(2.75, 0.0);
+        let grown = refit(
+            orig.a,
+            orig.b,
+            Some(orig.seed),
+            orig.upper.as_deref(),
+            orig.lower.as_deref(),
+            &c2,
+            &[],
+            (-1.0, 4.0),
+        )
+        .unwrap();
+        assert!((grown.area - 5.5 / PI).abs() < 1e-3, "{}", grown.area);
+        let max_y = grown.polygon.iter().map(|p| p[1]).fold(0.0_f64, f64::max);
+        assert!((max_y - 2.75).abs() < 1e-2, "{max_y}");
+
+        // Shift phase by +0.9 so the old seed (0.5) is now in a negative trough: refit tracks the shifted lobe!
+        let c3 = make(1.5, 0.9);
+        let shifted = refit(
+            grown.a,
+            grown.b,
+            Some(grown.seed),
+            grown.upper.as_deref(),
+            grown.lower.as_deref(),
+            &c3,
+            &[],
+            (-1.0, 4.0),
+        )
+        .unwrap();
+        assert!((shifted.a - 0.9).abs() < 1e-3, "{}", shifted.a);
+        assert!((shifted.b - 1.9).abs() < 1e-3, "{}", shifted.b);
+        assert!((shifted.area - 3.0 / PI).abs() < 1e-3, "{}", shifted.area);
     }
 }
