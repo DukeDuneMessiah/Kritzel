@@ -126,8 +126,9 @@ struct PdfMatches {
     background: Vec<Bounds>,
     /// Highlight rectangles on inserted PDF page images or PDF clips (in page coordinates), tagged with element ID.
     elements: Vec<(String, Bounds)>,
-    /// Currently selected inserted PDF image/clip element ID (gets an accent outline on its matches).
+    /// Currently selected inserted PDF image/clip element ID and occurrence index within it.
     active_element: Option<String>,
+    active_nth: usize,
     pending: Option<mpsc::Receiver<PdfMatchResult>>,
 }
 impl Default for Media {
@@ -189,6 +190,7 @@ impl Editor {
         ctx: &egui::Context,
         query: String,
         active_element: Option<String>,
+        active_nth: usize,
     ) {
         let page = self.page_ref().clone();
         if let Some(existing) = &mut self.media.matches
@@ -196,6 +198,7 @@ impl Editor {
             && existing.query == query
         {
             existing.active_element = active_element;
+            existing.active_nth = active_nth;
             return;
         }
         self.clear_pdf_matches();
@@ -282,6 +285,7 @@ impl Editor {
             background: vec![],
             elements: vec![],
             active_element,
+            active_nth,
             pending: Some(rx),
         });
     }
@@ -304,22 +308,27 @@ impl Editor {
         }
     }
 
-    /// Center of the first highlighted match inside an inserted PDF image or clip (page coordinates), if ready.
+    /// Center of the `nth` highlighted match inside an inserted PDF image or clip (page coordinates), if ready.
     pub(super) fn pdf_element_match_point(
         &mut self,
         page: &str,
         element: &str,
+        nth: usize,
     ) -> Option<(f64, f64)> {
         self.poll_pdf_matches();
         let matches = self.media.matches.as_ref()?;
         if matches.page != page || matches.pending.is_some() {
             return None;
         }
-        matches
-            .elements
-            .iter()
-            .find(|(id, _)| id == element)
-            .map(|(_, b)| ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
+        let mut iter = matches.elements.iter().filter(|(id, _)| id == element);
+        let first = iter.next()?;
+        let chosen = if nth == 0 {
+            first
+        } else {
+            iter.nth(nth - 1).unwrap_or(first)
+        };
+        let (_, b) = chosen;
+        Some(((b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
     }
 
     pub(super) fn paint_pdf_matches(
@@ -362,7 +371,13 @@ impl Editor {
             return;
         }
         let clip = painter.clip_rect();
+        let mut seen_in_active = 0usize;
         for (id, bounds) in &matches.elements {
+            let is_elem = matches.active_element.as_deref() == Some(id.as_str());
+            let active = is_elem && seen_in_active == matches.active_nth;
+            if is_elem {
+                seen_in_active += 1;
+            }
             let area = Rect::from_min_max(
                 view.to_screen(bounds.l as f32, bounds.t as f32),
                 view.to_screen(bounds.r as f32, bounds.b as f32),
@@ -370,14 +385,13 @@ impl Editor {
             if !area.intersects(clip) {
                 continue;
             }
-            let active = matches.active_element.as_deref() == Some(id.as_str());
-            let fill = Color32::from_rgba_unmultiplied(255, 197, 0, if active { 115 } else { 78 });
+            let fill = Color32::from_rgba_unmultiplied(255, 197, 0, if active { 125 } else { 78 });
             painter.rect_filled(area, 2.0, fill);
             if active {
                 painter.rect_stroke(
                     area,
                     2.0,
-                    egui::Stroke::new(1.5, Color32::from_rgb(0xF5, 0x8A, 0x00)),
+                    egui::Stroke::new(2.0, Color32::from_rgb(0xF5, 0x8A, 0x00)),
                     egui::StrokeKind::Outside,
                 );
             }

@@ -52,6 +52,18 @@ pub(super) struct Dialog {
     /// `Some` = edit an existing diagram.
     pub(super) id: Option<String>,
     pub(super) spec: Spec,
+    pub(super) x_marks_text: String,
+}
+
+impl Dialog {
+    pub(super) fn open(id: Option<String>, spec: Spec) -> Self {
+        let x_marks_text = spec.format_x_marks();
+        Self {
+            id,
+            spec,
+            x_marks_text,
+        }
+    }
 }
 
 pub(super) struct GlyphSetup {
@@ -137,8 +149,8 @@ impl Editor {
         self.insert_coordinate_system(None);
     }
 
-    /// Record own digits for the axis labels (from the coordinate system's menu).
-    pub(super) fn begin_digit_recording(&mut self) {
+    /// Record own digits for the axis labels (from Settings or the coordinate system's More menu).
+    pub fn begin_digit_recording(&mut self) {
         self.diagram.setup = Some(GlyphSetup::new(&self.diagram.glyphs));
         self.diagram.then_new = false;
     }
@@ -232,6 +244,11 @@ impl Editor {
         let cur = Geo::from_element(&old);
         let mut new = cur.clone();
         new.spec = spec.clone();
+        if spec.unit_circle
+            && let Some(eq_h) = diagram::equal_scale_height(spec, new.w)
+        {
+            new.h = eq_h;
+        }
         let mut counter = 0;
         let base = self.fresh_id();
         let edit = diagram_edit::remap_content(&cur, &new, self.elements(), || {
@@ -248,6 +265,7 @@ impl Editor {
                 && d.id == id
             {
                 d.s = s.clone();
+                d.h = new.h;
             }
         }
         let removed: HashSet<String> = edit.removed.into_iter().collect();
@@ -711,10 +729,7 @@ impl Editor {
             self.diagram.setup = None;
             self.invalidate_shapes();
             if std::mem::take(&mut self.diagram.then_new) {
-                self.diagram.dialog = Some(Dialog {
-                    id: None,
-                    spec: Spec::default(),
-                });
+                self.diagram.dialog = Some(Dialog::open(None, Spec::default()));
             }
         } else if close {
             self.diagram.setup = None;
@@ -730,133 +745,294 @@ impl Editor {
         let mut accept = false;
         let mut close = false;
         let id = ui.scope_id().with("diagram_dialog");
-        let modal = crate::material::modal(ui.ctx(), id, |ui| {
-            ui.set_width(340.0);
-            ui.heading(crate::i18n::t(if dialog.id.is_some() {
-                "Achsen ändern"
-            } else {
-                "Diagramm einfügen"
-            }));
+        let width = (ui.ctx().content_rect().width() - 48.0).clamp(320.0, 420.0);
+        let modal = crate::material::card(ui.ctx(), th, id, width, |ui| {
+            use crate::widgets::{Kind, button, chip, switch_row, text_field};
+            crate::material::card_title(
+                ui,
+                th,
+                if dialog.id.is_some() {
+                    "Achsen & Darstellung"
+                } else {
+                    "Koordinatensystem einfügen"
+                },
+                None,
+            );
             let spec = &mut dialog.spec;
+
+            // Quick preset bar (works both on insert and edit, keeping everything editable below).
+            ui.label(
+                egui::RichText::new(crate::i18n::t("Vorlage"))
+                    .font(font(12.0, W::Semi))
+                    .color(th.muted),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                let presets: [(&str, Spec); 7] = [
+                    ("Signal", Spec::signal()),
+                    ("Diskret", Spec::discrete()),
+                    ("−π…π", Spec::spectrum_pi()),
+                    ("Spektrum frei", Spec::spectrum_symbolic()),
+                    ("Einheitskreis", Spec::unit_circle()),
+                    ("x / y", Spec::function()),
+                    ("Bode", Spec::bode_magnitude()),
+                ];
+                for (label, preset) in presets {
+                    let active = preset.unit_circle == spec.unit_circle
+                        && preset.x_pi == spec.x_pi
+                        && preset.bode == spec.bode
+                        && preset.hide_x_nums == spec.hide_x_nums
+                        && preset.x_name == spec.x_name;
+                    if chip(ui, th, active, label).clicked() {
+                        let keep_sketch = spec.sketch;
+                        let keep_color = spec.color;
+                        *spec = preset;
+                        spec.sketch = keep_sketch;
+                        spec.color = keep_color;
+                        dialog.x_marks_text = spec.format_x_marks();
+                    }
+                }
+            });
+
             if dialog.id.is_none() {
                 ui.horizontal(|ui| {
-                    ui.label(crate::i18n::t("Art"));
-                    ui.selectable_value(&mut spec.kind, 0, crate::i18n::t("x / y"));
-                    ui.selectable_value(&mut spec.kind, 1, crate::i18n::t("x / y / z"));
-                });
-                // Presets: they only fill the fields, everything stays editable afterwards.
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::t("Vorlage"));
-                    if ui.button(crate::i18n::t("Standard")).clicked() {
-                        *spec = Spec::default();
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if chip(ui, th, spec.kind == 0, "2D (x / y)").clicked() {
+                        spec.kind = 0;
                     }
-                    if ui
-                        .button(crate::i18n::t("Gaußsche Zahlenebene"))
-                        .on_hover_text(
-                            crate::i18n::t("Re/Im-Ebene: x und y von −5 bis 5, Achsen im Nullpunkt, quadratisch, y-Achse mit j"),
-                        )
-                        .clicked()
-                    {
-                        *spec = Spec::gauss_plane();
-                    }
-                });
-                // Empty Bode plots: logarithmic frequency axis, straight lines to draw into.
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::t("Bode-Diagramm"));
-                    if ui
-                        .selectable_label(spec.bode == 1, crate::i18n::t("Betrag (dB)"))
-                        .clicked()
-                    {
-                        *spec = Spec::bode_magnitude();
-                    }
-                    if ui
-                        .selectable_label(spec.bode == 2, crate::i18n::t("Phase (°)"))
-                        .clicked()
-                    {
-                        *spec = Spec::bode_phase();
-                    }
-                });
-                if spec.kind == 0 {
-                    ui.checkbox(
-                        &mut spec.y_imag,
-                        crate::i18n::t("y-Achse mit j (j, 2j, …) statt Zahlen"),
-                    );
-                }
-            }
-            let axes: &mut [(&str, bool)] = &mut [("x", true), ("y", true), ("z", spec.kind == 1)];
-            for (name, show) in axes.iter_mut() {
-                if !*show {
-                    continue;
-                }
-                let (axis, log) = match *name {
-                    "x" => (&mut spec.x, Some(&mut spec.x_log)),
-                    "y" => (&mut spec.y, Some(&mut spec.y_log)),
-                    _ => (&mut spec.z, None),
-                };
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::trs(format!("{name}-Achse")));
-                    ui.add(
-                        egui::DragValue::new(&mut axis.min)
-                            .speed(0.1)
-                            .prefix(crate::i18n::t("von ")),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut axis.max)
-                            .speed(0.1)
-                            .prefix(crate::i18n::t("bis ")),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut axis.step)
-                            .speed(0.05)
-                            .range(0.0001..=1.0e9)
-                            .prefix(crate::i18n::t("Schritt ")),
-                    );
-                    if let Some(log) = log {
-                        ui.checkbox(log, crate::i18n::t("log"));
+                    if chip(ui, th, spec.kind == 1, "3D (x / y / z)").clicked() {
+                        spec.kind = 1;
                     }
                 });
             }
+
+            let drag_num = |ui: &mut Ui, val: &mut f64, label: &str, speed: f64, positive: bool| {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tx(label))
+                        .font(font(12.0, W::Medium))
+                        .color(th.muted),
+                );
+                let mut dv = egui::DragValue::new(val).speed(speed);
+                if positive {
+                    dv = dv.range(0.0001..=1.0e9);
+                }
+                ui.add_sized(vec2(52.0, 26.0), dv);
+            };
+
+            // X axis section
+            ui.add_space(2.0);
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Gitter"));
-                for (v, label) in [(0, "Kein"), (1, "Grob"), (2, "Fein"), (3, "Nur Achsen")] {
-                    ui.selectable_value(&mut spec.grid, v, crate::i18n::tx(label));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("x-Achse"))
+                        .font(font(12.5, W::Semi))
+                        .color(th.ink),
+                );
+                text_field(ui, th, &mut spec.x_name, "t", 54.0);
+                drag_num(ui, &mut spec.x.min, "von", 0.1, false);
+                drag_num(ui, &mut spec.x.max, "bis", 0.1, false);
+                drag_num(ui, &mut spec.x.step, "Δ", 0.05, true);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                if chip(ui, th, !spec.hide_x_nums, "Zahlen X").clicked() {
+                    spec.hide_x_nums = !spec.hide_x_nums;
+                }
+                if spec.kind == 0 && chip(ui, th, spec.x_pi, "π-Skala (−π…π)").clicked() {
+                    spec.x_pi = !spec.x_pi;
+                    if spec.x_pi {
+                        spec.x = diagram::Axis {
+                            min: -std::f64::consts::PI,
+                            max: std::f64::consts::PI,
+                            step: std::f64::consts::FRAC_PI_2,
+                        };
+                        spec.x_log = false;
+                        spec.hide_x_nums = false;
+                        if spec.x_name.is_empty() || spec.x_name == "t" {
+                            spec.x_name = "Ω".into();
+                        }
+                    }
+                }
+                if chip(ui, th, spec.x_log, "log").clicked() {
+                    spec.x_log = !spec.x_log;
+                    if spec.x_log {
+                        spec.x_pi = false;
+                    }
                 }
             });
+
+            // Custom symbolic x-axis marks
+            if spec.kind == 0 && !spec.x_log {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("Marken"))
+                            .font(font(12.0, W::Medium))
+                            .color(th.muted),
+                    );
+                    let resp = text_field(
+                        ui,
+                        th,
+                        &mut dialog.x_marks_text,
+                        "-fc, 0, fc, fs/2, fs",
+                        (width - 96.0).max(160.0),
+                    );
+                    if resp.changed() {
+                        let parsed =
+                            Spec::parse_x_marks(&dialog.x_marks_text, spec.x.min, spec.x.max);
+                        if !parsed.is_empty() && spec.x_marks.is_empty() {
+                            spec.hide_x_nums = true;
+                        }
+                        spec.x_marks = parsed;
+                    }
+                });
+            }
+
+            // Y axis section
+            ui.add_space(2.0);
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Ziffernhöhe"));
-                ui.add(egui::DragValue::new(&mut spec.label_size).range(5.0..=30.0));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("y-Achse"))
+                        .font(font(12.5, W::Semi))
+                        .color(th.ink),
+                );
+                text_field(ui, th, &mut spec.y_name, "x(t)", 54.0);
+                drag_num(ui, &mut spec.y.min, "von", 0.1, false);
+                drag_num(ui, &mut spec.y.max, "bis", 0.1, false);
+                drag_num(ui, &mut spec.y.step, "Δ", 0.05, true);
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                if chip(ui, th, !spec.hide_y_nums, "Zahlen Y").clicked() {
+                    spec.hide_y_nums = !spec.hide_y_nums;
+                }
+                if spec.kind == 0 && chip(ui, th, spec.y_imag, "j-Achse").clicked() {
+                    spec.y_imag = !spec.y_imag;
+                }
+                if chip(ui, th, spec.y_log, "log").clicked() {
+                    spec.y_log = !spec.y_log;
+                }
+            });
+
             if spec.kind == 1 {
-                ui.checkbox(&mut spec.help_grid, crate::i18n::t("Hilfsgitter"));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("z-Achse"))
+                            .font(font(12.5, W::Semi))
+                            .color(th.ink),
+                    );
+                    drag_num(ui, &mut spec.z.min, "von", 0.1, false);
+                    drag_num(ui, &mut spec.z.max, "bis", 0.1, false);
+                    drag_num(ui, &mut spec.z.step, "Δ", 0.05, true);
+                });
+                switch_row(ui, th, &mut spec.help_grid, "Hilfsgitter");
             }
-            // White background is the default; without it the page template shows through.
-            let mut white = !spec.transparent;
-            if ui
-                .checkbox(&mut white, crate::i18n::t("Weisser Hintergrund"))
-                .changed()
-            {
-                spec.transparent = !white;
-            }
-            ui.add_space(8.0);
+
+            // Grid & Label Size
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Gitter"))
+                        .font(font(12.0, W::Medium))
+                        .color(th.muted),
+                );
+                for (v, label) in [(0, "Kein"), (1, "Grob"), (2, "Fein"), (3, "Nur Achsen")] {
+                    if chip(ui, th, spec.grid == v, label).clicked() {
+                        spec.grid = v;
+                    }
+                }
+            });
             ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(crate::i18n::t(if dialog.id.is_some() {
-                                "Übernehmen"
-                            } else {
-                                "Einfügen"
-                            }))
-                            .color(th.onacc),
-                        )
-                        .fill(th.acc),
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    egui::RichText::new(crate::i18n::t("Ziffernhöhe"))
+                        .font(font(12.0, W::Medium))
+                        .color(th.muted),
+                );
+                for s_val in [8.0, 10.0, 12.0, 14.0] {
+                    if chip(
+                        ui,
+                        th,
+                        (spec.label_size - s_val).abs() < 0.5,
+                        &format!("{}", s_val as i32),
                     )
                     .clicked()
-                {
-                    accept = true;
+                    {
+                        spec.label_size = s_val;
+                    }
                 }
-                if ui.button(crate::i18n::t("Abbrechen")).clicked() {
+            });
+
+            // Switches
+            if spec.kind == 0 {
+                if switch_row(ui, th, &mut spec.unit_circle, "Einheitskreis (|z| = 1)").changed()
+                    && spec.unit_circle
+                {
+                    let axis = diagram::Axis {
+                        min: -1.5,
+                        max: 1.5,
+                        step: 0.5,
+                    };
+                    spec.x = axis;
+                    spec.y = axis;
+                    spec.y_imag = true;
+                    spec.x_log = false;
+                    spec.y_log = false;
+                    spec.x_pi = false;
+                    spec.x_name = "Re".into();
+                    spec.y_name = "Im".into();
+                }
+            }
+            let mut white = !spec.transparent;
+            if switch_row(ui, th, &mut white, "Weisser Hintergrund").changed() {
+                spec.transparent = !white;
+            }
+            let mut hand = spec.sketch.is_some();
+            if switch_row(ui, th, &mut hand, "Handgezeichnet").changed() {
+                spec.sketch = if hand {
+                    Some((1, kritzel_core::sketch::HAND))
+                } else {
+                    None
+                };
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    Kind::Secondary,
+                    None,
+                    "Abbrechen",
+                    true,
+                )
+                .clicked()
+                {
                     close = true;
+                }
+                if button(
+                    ui,
+                    th,
+                    &mut self.text_icons,
+                    Kind::Primary,
+                    Some("mi_Check"),
+                    if dialog.id.is_some() {
+                        "Übernehmen"
+                    } else {
+                        "Einfügen"
+                    },
+                    true,
+                )
+                .clicked()
+                {
+                    spec.x_marks =
+                        Spec::parse_x_marks(&dialog.x_marks_text, spec.x.min, spec.x.max);
+                    accept = true;
                 }
             });
         });
@@ -883,10 +1059,10 @@ impl Editor {
             "Diagramm" => self.diagram.bar_open = true,
             "Zuklappen" => self.diagram.bar_open = false,
             "Achsen" => {
-                self.diagram.dialog = Some(Dialog {
-                    id: Some(dg.id.clone()),
-                    spec: Geo::from_element(dg).spec,
-                });
+                self.diagram.dialog = Some(Dialog::open(
+                    Some(dg.id.clone()),
+                    Geo::from_element(dg).spec,
+                ));
             }
             "Glätten" => self.tidy_diagram(dg),
             "Verschieben" => self.start_diagram_move(&dg.id),

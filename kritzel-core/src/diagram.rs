@@ -10,9 +10,23 @@ const GRID_MAIN: i64 = 0xFFCDD3DAu32 as i32 as i64;
 const GRID_FINE: i64 = 0xFFE6E9EDu32 as i32 as i64;
 const GRID_LOG: i64 = 0xFFDADFE4u32 as i32 as i64;
 const DEFAULT_COLOR: i64 = 0xFF1A1A1Au32 as i32 as i64;
+const POLE_COLOR: i64 = 0xFFCB3A31u32 as i32 as i64;
+const ZERO_COLOR: i64 = 0xFF1769AAu32 as i32 as i64;
+const UNIT_CIRCLE_COLOR: i64 = 0xFF6B7280u32 as i32 as i64;
 /// All characters to be recorded: first the digits, then minus and comma.
 pub const CHARS: &str = "0123456789-,";
 const GAP: f64 = 0.16;
+
+/// High-level category of a chart, used by adaptive toolbars and domain transforms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartRole {
+    UnitCircle,
+    Spectrum,
+    Discrete,
+    Bode,
+    Signal,
+    Function,
+}
 
 /// Settings of a chart (`s` in the `g` element). On logarithmic axes min and max are exponents.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +57,20 @@ pub struct Spec {
     /// Names at the ends of the x and y axes (keys `xn`, `yn`), written in the built-in handwriting.
     pub x_name: String,
     pub y_name: String,
+    /// Hide numeric labels on the x axis (key `hx`); ticks and custom marks remain.
+    pub hide_x_nums: bool,
+    /// Hide numeric labels on the y axis (key `hy`); ticks remain.
+    pub hide_y_nums: bool,
+    /// Format x-axis ticks as symbolic multiples of π (key `xp`), e.g. `-π`, `-π/2`, `0`, `π/2`, `π`.
+    pub x_pi: bool,
+    /// Draw the unit circle `|z| = 1` around the origin (key `uc`), for LTI z-plane pole-zero plots.
+    pub unit_circle: bool,
+    /// Poles `×` in complex coordinates `[re, im]` (key `poles`).
+    pub poles: Vec<[f64; 2]>,
+    /// Zeros `○` in complex coordinates `[re, im]` (key `zeros`).
+    pub zeros: Vec<[f64; 2]>,
+    /// Custom symbolic marks `(axis_x, label)` along the x axis (key `xm`), e.g. `-fc`, `fs/2`.
+    pub x_marks: Vec<(f64, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +104,13 @@ impl Default for Spec {
             sketch: None,
             x_name: String::new(),
             y_name: String::new(),
+            hide_x_nums: false,
+            hide_y_nums: false,
+            x_pi: false,
+            unit_circle: false,
+            poles: Vec::new(),
+            zeros: Vec::new(),
+            x_marks: Vec::new(),
         }
     }
 }
@@ -168,6 +203,196 @@ impl Spec {
         }
     }
 
+    /// Preset "Einheitskreis (z-Ebene)": complex z-plane with `|z| = 1` unit circle for discrete LTI systems.
+    pub fn unit_circle() -> Spec {
+        let axis = Axis {
+            min: -1.5,
+            max: 1.5,
+            step: 0.5,
+        };
+        Spec {
+            x: axis,
+            y: axis,
+            grid: 1,
+            transparent: true,
+            y_imag: true,
+            unit_circle: true,
+            x_name: "Re".into(),
+            y_name: "Im".into(),
+            ..Spec::default()
+        }
+    }
+
+    /// Preset "Spektrum (−π…π)": normalized digital frequency axis from −π to π in steps of π/2.
+    pub fn spectrum_pi() -> Spec {
+        Spec {
+            x: Axis {
+                min: -std::f64::consts::PI,
+                max: std::f64::consts::PI,
+                step: std::f64::consts::FRAC_PI_2,
+            },
+            y: Axis {
+                min: 0.0,
+                max: 2.0,
+                step: 1.0,
+            },
+            grid: 0,
+            transparent: true,
+            x_pi: true,
+            x_name: "Ω".into(),
+            y_name: "|X(Ω)|".into(),
+            ..Spec::default()
+        }
+    }
+
+    /// Preset "Spektrum (frei)": clean frequency axes without numeric clutter, ready for symbolic marks (`fc`, `fs/2`).
+    pub fn spectrum_symbolic() -> Spec {
+        Spec {
+            x: Axis {
+                min: -5.0,
+                max: 5.0,
+                step: 1.0,
+            },
+            y: Axis {
+                min: 0.0,
+                max: 2.0,
+                step: 1.0,
+            },
+            grid: 0,
+            transparent: true,
+            hide_x_nums: true,
+            hide_y_nums: true,
+            x_name: "f".into(),
+            y_name: "|X(f)|".into(),
+            ..Spec::default()
+        }
+    }
+
+    /// Preset "Diskret x[k]": discrete-time sequence axis with integer index `k`.
+    pub fn discrete() -> Spec {
+        Spec {
+            x: Axis {
+                min: -1.0,
+                max: 8.0,
+                step: 1.0,
+            },
+            y: Axis {
+                min: -1.0,
+                max: 2.0,
+                step: 1.0,
+            },
+            grid: 0,
+            transparent: true,
+            x_name: "k".into(),
+            y_name: "x[k]".into(),
+            ..Spec::default()
+        }
+    }
+
+    /// High-level chart category used to adapt the toolbar and offer matching domain transforms.
+    pub fn role(&self) -> ChartRole {
+        if self.unit_circle {
+            ChartRole::UnitCircle
+        } else if self.bode != 0 {
+            ChartRole::Bode
+        } else if self.x_pi
+            || matches!(self.x_name.as_str(), "f" | "ω" | "Ω")
+            || self.y_name.contains("|X")
+            || self.y_name.contains("|H")
+        {
+            ChartRole::Spectrum
+        } else if self.x_name == "k" || self.x_name == "n" || self.y_name.contains('[') {
+            ChartRole::Discrete
+        } else if self.x_name == "t" || self.y_name.contains("(t)") {
+            ChartRole::Signal
+        } else {
+            ChartRole::Function
+        }
+    }
+
+    /// For a discrete-time LTI z-plane plot (`unit_circle`): BIBO-stable iff every pole lies strictly inside `|z| < 1`.
+    pub fn is_stable(&self) -> bool {
+        self.poles.iter().all(|&[re, im]| re.hypot(im) < 1.0 - 1e-6)
+    }
+
+    /// Parses comma-separated symbolic x-axis marks. Supports either explicit `pos:label` entries
+    /// (e.g. `-2:-fc, 0:0, 2:fc, 4:fs/2`) or plain labels (e.g. `-fc, 0, fc, fs/2, fs`) which are
+    /// spaced evenly inside `[min, max]` (anchoring `"0"` at `0.0` when `0` is inside the axis).
+    pub fn parse_x_marks(raw: &str, min: f64, max: f64) -> Vec<(f64, String)> {
+        let parts: Vec<&str> = raw
+            .split([',', ';'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.is_empty() || max <= min {
+            return Vec::new();
+        }
+        let all_explicit = parts.iter().all(|p| {
+            p.split_once(':')
+                .and_then(|(v, _)| v.trim().parse::<f64>().ok())
+                .is_some_and(f64::is_finite)
+        });
+        if all_explicit {
+            return parts
+                .into_iter()
+                .filter_map(|p| {
+                    let (v, label) = p.split_once(':')?;
+                    let v = v.trim().parse::<f64>().ok().filter(|x| x.is_finite())?;
+                    Some((v, label.trim().to_owned()))
+                })
+                .collect();
+        }
+        let n = parts.len();
+        let zero_idx = if min < 0.0 && max > 0.0 {
+            parts.iter().position(|&p| p == "0")
+        } else {
+            None
+        };
+        let mut out = Vec::with_capacity(n);
+        if let Some(zi) = zero_idx {
+            let left_n = zi;
+            let right_n = n - 1 - zi;
+            for (i, &label) in parts.iter().enumerate() {
+                let pos = if i == zi {
+                    0.0
+                } else if i < zi {
+                    min * 0.85 * ((zi - i) as f64 / left_n.max(1) as f64)
+                } else {
+                    max * 0.85 * ((i - zi) as f64 / right_n.max(1) as f64)
+                };
+                out.push((pos, label.to_owned()));
+            }
+        } else if n == 1 {
+            out.push(((min + max) * 0.5, parts[0].to_owned()));
+        } else {
+            let pad = (max - min) * 0.1;
+            let span = (max - min) - 2.0 * pad;
+            for (i, &label) in parts.iter().enumerate() {
+                let pos = min + pad + span * (i as f64 / (n - 1) as f64);
+                out.push((pos, label.to_owned()));
+            }
+        }
+        out
+    }
+
+    /// Formats `x_marks` back into an editable string (`pos:label, ...`).
+    pub fn format_x_marks(&self) -> String {
+        self.x_marks
+            .iter()
+            .map(|(v, l)| {
+                let n = fixed(*v, 2);
+                let n = n.trim_end_matches('0').trim_end_matches('.');
+                let n = if n == "-0" { "0" } else { n };
+                if l.is_empty() {
+                    format!("{n}:")
+                } else {
+                    format!("{n}:{l}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Reads `s` leniently with the legacy Android default values.
     pub fn from_map(s: &Map<String, Value>) -> Spec {
         let d = Spec::default();
@@ -218,6 +443,26 @@ impl Spec {
             }),
             x_name: text("xn"),
             y_name: text("yn"),
+            hide_x_nums: flag("hx"),
+            hide_y_nums: flag("hy"),
+            x_pi: flag("xp"),
+            unit_circle: flag("uc"),
+            poles: read_pairs(s.get("poles")),
+            zeros: read_pairs(s.get("zeros")),
+            x_marks: s
+                .get("xm")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| {
+                            let a = item.as_array()?;
+                            let v = a.first()?.as_f64().filter(|x| x.is_finite())?;
+                            let l = a.get(1)?.as_str()?.to_owned();
+                            Some((v, l))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -243,25 +488,25 @@ impl Spec {
         for (k, v) in pairs {
             s.insert(k.into(), v);
         }
-        if self.help_grid {
-            s.insert("hg".into(), true.into());
-        } else {
-            s.remove("hg");
-        }
-        if self.y_imag {
-            s.insert("yi".into(), true.into());
-        } else {
-            s.remove("yi");
+        for (key, on) in [
+            ("hg", self.help_grid),
+            ("yi", self.y_imag),
+            ("tr", self.transparent),
+            ("hx", self.hide_x_nums),
+            ("hy", self.hide_y_nums),
+            ("xp", self.x_pi),
+            ("uc", self.unit_circle),
+        ] {
+            if on {
+                s.insert(key.into(), true.into());
+            } else {
+                s.remove(key);
+            }
         }
         if self.bode != 0 {
             s.insert("bd".into(), self.bode.into());
         } else {
             s.remove("bd");
-        }
-        if self.transparent {
-            s.insert("tr".into(), true.into());
-        } else {
-            s.remove("tr");
         }
         match self.sketch {
             Some((seed, rough)) => {
@@ -278,7 +523,42 @@ impl Spec {
                 s.insert(key.into(), name.as_str().into());
             }
         }
+        for (key, list) in [("poles", &self.poles), ("zeros", &self.zeros)] {
+            if list.is_empty() {
+                s.remove(key);
+            } else {
+                let r = |v: f64| (v * 1e4).round() / 1e4;
+                let vals: Vec<Value> = list.iter().map(|&[a, b]| json!([r(a), r(b)])).collect();
+                s.insert(key.into(), Value::Array(vals));
+            }
+        }
+        if self.x_marks.is_empty() {
+            s.remove("xm");
+        } else {
+            let r = |v: f64| (v * 1e4).round() / 1e4;
+            let vals: Vec<Value> = self
+                .x_marks
+                .iter()
+                .map(|(v, l)| json!([r(*v), l]))
+                .collect();
+            s.insert("xm".into(), Value::Array(vals));
+        }
     }
+}
+
+fn read_pairs(v: Option<&Value>) -> Vec<[f64; 2]> {
+    v.and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let a = item.as_array()?;
+                    let re = a.first()?.as_f64().filter(|x| x.is_finite())?;
+                    let im = a.get(1)?.as_f64().filter(|x| x.is_finite())?;
+                    Some([re, im])
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A chart with position: `(x, y)` is the top left corner before rotation, `rot` the rotation around the center.
@@ -426,6 +706,46 @@ pub fn fmt(v: f64, step: f64) -> String {
         s.remove(0);
     }
     s
+}
+
+/// Formats a radian axis value as a clean multiple of π (`-π`, `-π/2`, `0`, `π/2`, `π`, `2π`, …).
+pub fn format_pi(v: f64, step: f64) -> String {
+    if !v.is_finite() {
+        return "0".into();
+    }
+    if v.abs() < 1e-6 {
+        return "0".into();
+    }
+    let ratio = v / std::f64::consts::PI;
+    for d in [1_i64, 2, 3, 4, 6] {
+        let scaled = ratio * d as f64;
+        let n = scaled.round() as i64;
+        if (scaled - n as f64).abs() < 2e-3 {
+            if n == 0 {
+                return "0".into();
+            }
+            let g = gcd(n.unsigned_abs(), d as u64) as i64;
+            let (num, den) = (n / g, d / g);
+            return match (num, den) {
+                (1, 1) => "π".into(),
+                (-1, 1) => "-π".into(),
+                (k, 1) => format!("{k}π"),
+                (1, q) => format!("π/{q}"),
+                (-1, q) => format!("-π/{q}"),
+                (k, q) => format!("{k}π/{q}"),
+            };
+        }
+    }
+    fmt(v, step)
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.max(1)
 }
 
 /// Label of the y axis: number, in the complex plane as a multiple of j ("j", "2j", "-j").
@@ -781,13 +1101,24 @@ fn ticks(min: f64, max: f64, step: f64) -> Vec<f64> {
 
 /// With very many ticks only sensible steps are labeled (every 2nd, 5th, 10th, 20th …).
 fn stride(g: &Glyphs, a: Axis, len_px: f64, size: f64, horizontal: bool) -> usize {
+    stride_fmt(g, a, len_px, size, horizontal, false)
+}
+
+fn stride_fmt(g: &Glyphs, a: Axis, len_px: f64, size: f64, horizontal: bool, x_pi: bool) -> usize {
     if a.max <= a.min || a.step <= 0.0 {
         return 1;
     }
     let step_px = len_px * a.step / (a.max - a.min);
     let min_px = if horizontal {
-        g.width(&fmt(a.min, a.step), size)
-            .max(g.width(&fmt(a.max, a.step), size))
+        let label = |v: f64| {
+            if x_pi {
+                format_pi(v, a.step)
+            } else {
+                fmt(v, a.step)
+            }
+        };
+        g.width(&label(a.min), size)
+            .max(g.width(&label(a.max), size))
             + size * 0.8
     } else {
         size * 1.8
@@ -1203,7 +1534,7 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
     let xm = if sp.x_log {
         1
     } else {
-        stride(g, xa, pw, size, true)
+        stride_fmt(g, xa, pw, size, true, sp.x_pi)
     };
     let ym = if sp.y_log {
         1
@@ -1311,6 +1642,32 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             false,
         );
     } else {
+        if sp.unit_circle && !sp.x_log && !sp.y_log {
+            // Dashed unit circle |z| = 1 around the origin (clipped to plot area).
+            let mut circle = Vec::with_capacity(65 * 2);
+            for i in 0..=64 {
+                let a = std::f64::consts::TAU * i as f64 / 64.0;
+                let (cx, cy) = (a.cos(), a.sin());
+                if (xa.min..=xa.max).contains(&cx) && (ya.min..=ya.max).contains(&cy) {
+                    circle.push(fx(cx));
+                    circle.push(fy(cy));
+                } else if circle.len() >= 4 {
+                    o.poly(axis_w * 0.85, UNIT_CIRCLE_COLOR, &circle);
+                    if let Some(s) = o.list.last_mut() {
+                        s.d = Some(1);
+                    }
+                    circle.clear();
+                } else {
+                    circle.clear();
+                }
+            }
+            if circle.len() >= 4 {
+                o.poly(axis_w * 0.85, UNIT_CIRCLE_COLOR, &circle);
+                if let Some(s) = o.list.last_mut() {
+                    s.d = Some(1);
+                }
+            }
+        }
         let ext = size * 0.8;
         o.line(px, x_axis_y, px + pw + ext, x_axis_y, axis_w, None);
         o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, size * 0.55, axis_w);
@@ -1340,6 +1697,46 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         }
     }
 
+    if !bode && !sp.x_log && !sp.y_log {
+        // Draw poles (×) and zeros (○) in complex coordinates.
+        let r_pole = size * 0.42;
+        let r_zero = size * 0.38;
+        let pz_w = (axis_w * 1.25).max(1.2);
+        for &[re, im] in &sp.poles {
+            if (xa.min..=xa.max).contains(&re) && (ya.min..=ya.max).contains(&im) {
+                let (cx, cy) = (fx(re), fy(im));
+                o.line(
+                    cx - r_pole,
+                    cy - r_pole,
+                    cx + r_pole,
+                    cy + r_pole,
+                    pz_w,
+                    Some(POLE_COLOR),
+                );
+                o.line(
+                    cx - r_pole,
+                    cy + r_pole,
+                    cx + r_pole,
+                    cy - r_pole,
+                    pz_w,
+                    Some(POLE_COLOR),
+                );
+            }
+        }
+        for &[re, im] in &sp.zeros {
+            if (xa.min..=xa.max).contains(&re) && (ya.min..=ya.max).contains(&im) {
+                let (cx, cy) = (fx(re), fy(im));
+                let mut ring = Vec::with_capacity(21 * 2);
+                for i in 0..=20 {
+                    let a = std::f64::consts::TAU * i as f64 / 20.0;
+                    ring.push(cx + r_zero * a.cos());
+                    ring.push(cy + r_zero * a.sin());
+                }
+                o.poly(pz_w, ZERO_COLOR, &ring);
+            }
+        }
+    }
+
     if axes_only {
         return;
     }
@@ -1348,6 +1745,9 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         for k in xa.min.ceil() as i32..=xa.max.floor() as i32 {
             let xx = px + frac(10f64.powi(k), xa.min, xa.max, true) * pw;
             o.line(xx, x_axis_y - tick, xx, x_axis_y + tick, axis_w * 0.8, None);
+            if sp.hide_x_nums {
+                continue;
+            }
             // Bode: a little lower, clear of the lowest y number in the corner.
             let base = x_axis_y + tick + size * if bode { 1.45 } else { 1.15 };
             if bode && (-2..=3).contains(&k) {
@@ -1359,28 +1759,61 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             }
         }
     } else {
-        for (i, v) in ticks(xa.min, xa.max, xa.step).into_iter().enumerate() {
-            let xx = fx(v);
-            if i % txm == 0 {
-                o.line(xx, x_axis_y - tick, xx, x_axis_y + tick, axis_w * 0.8, None);
+        let suppress_default_ticks = sp.hide_x_nums && !sp.x_marks.is_empty();
+        if !suppress_default_ticks {
+            for (i, v) in ticks(xa.min, xa.max, xa.step).into_iter().enumerate() {
+                let xx = fx(v);
+                if i % txm == 0 {
+                    o.line(xx, x_axis_y - tick, xx, x_axis_y + tick, axis_w * 0.8, None);
+                }
+                if sp.hide_x_nums || i % xm != 0 {
+                    continue;
+                }
+                let s = if sp.x_pi {
+                    format_pi(v, xa.step)
+                } else {
+                    fmt(v, xa.step)
+                };
+                // The zero where the axes cross sits left of the y axis, clear of it (as in the book).
+                let left = if v.abs() < 1e-9 && (xx - y_axis_x).abs() < 0.5 {
+                    xx - g.width(&s, size) - size * 0.3
+                } else {
+                    xx - g.width(&s, size) / 2.0
+                };
+                g.emit(o, &s, left, x_axis_y + tick + size * 1.15, size, lw);
             }
-            if i % xm != 0 {
+        }
+        // Custom symbolic marks on the x axis (e.g. -fc, 0, fc, fs/2, fs).
+        for (v, label) in &sp.x_marks {
+            if *v < xa.min - 1e-9 || *v > xa.max + 1e-9 {
                 continue;
             }
-            let s = fmt(v, xa.step);
-            // The zero where the axes cross sits left of the y axis, clear of it (as in the book).
-            let left = if v.abs() < 1e-9 && (xx - y_axis_x).abs() < 0.5 {
-                xx - g.width(&s, size) - size * 0.3
-            } else {
-                xx - g.width(&s, size) / 2.0
-            };
-            g.emit(o, &s, left, x_axis_y + tick + size * 1.15, size, lw);
+            let xx = fx(*v);
+            o.line(
+                xx,
+                x_axis_y - tick * 1.25,
+                xx,
+                x_axis_y + tick * 1.25,
+                axis_w * 0.9,
+                None,
+            );
+            if !label.is_empty() {
+                let left = if v.abs() < 1e-9 && (xx - y_axis_x).abs() < 0.5 {
+                    xx - g.width(label, size) - size * 0.3
+                } else {
+                    xx - g.width(label, size) / 2.0
+                };
+                g.emit(o, label, left, x_axis_y + tick + size * 1.25, size, lw);
+            }
         }
     }
     if sp.y_log {
         for k in ya.min.ceil() as i32..=ya.max.floor() as i32 {
             let yy = py + ph - frac(10f64.powi(k), ya.min, ya.max, true) * ph;
             o.line(y_axis_x - tick, yy, y_axis_x + tick, yy, axis_w * 0.8, None);
+            if sp.hide_y_nums {
+                continue;
+            }
             let w = power_width(g, k, size);
             emit_power(
                 g,
@@ -1393,13 +1826,13 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             );
         }
     } else {
-        let x_has_zero = !sp.x_log && xa.min <= 0.0 && xa.max >= 0.0;
+        let x_has_zero = !sp.x_log && !sp.hide_x_nums && xa.min <= 0.0 && xa.max >= 0.0;
         for (i, v) in ticks(ya.min, ya.max, ya.step).into_iter().enumerate() {
             let yy = fy(v);
             if i % tym == 0 {
                 o.line(y_axis_x - tick, yy, y_axis_x + tick, yy, axis_w * 0.8, None);
             }
-            if i % ym != 0 || (v.abs() < 1e-9 && x_has_zero) {
+            if sp.hide_y_nums || i % ym != 0 || (v.abs() < 1e-9 && x_has_zero) {
                 continue;
             }
             let s = y_label(sp, v, ya.step);
@@ -1964,6 +2397,319 @@ fn title_glyph(c: char) -> Option<(f64, Lines)> {
                 (0.56, 0.95),
                 (0.63, 0.70),
                 (0.56, 0.45),
+            ]],
+        ),
+        'π' => (
+            0.62,
+            &[
+                &[(0.02, 0.46), (0.14, 0.40), (0.58, 0.40)],
+                &[(0.20, 0.41), (0.18, 0.75), (0.12, 1.0)],
+                &[(0.44, 0.41), (0.43, 0.82), (0.48, 0.98), (0.58, 0.95)],
+            ],
+        ),
+        '/' => (0.40, &[&[(0.36, 0.02), (0.04, 1.05)]]),
+        '[' => (
+            0.28,
+            &[&[(0.24, -0.08), (0.06, -0.08), (0.06, 1.12), (0.24, 1.12)]],
+        ),
+        ']' => (
+            0.28,
+            &[&[(0.04, -0.08), (0.22, -0.08), (0.22, 1.12), (0.04, 1.12)]],
+        ),
+        '+' => (
+            0.46,
+            &[&[(0.04, 0.55), (0.42, 0.55)], &[(0.23, 0.34), (0.23, 0.76)]],
+        ),
+        '=' => (
+            0.46,
+            &[&[(0.04, 0.44), (0.42, 0.44)], &[(0.04, 0.68), (0.42, 0.68)]],
+        ),
+        '−' => (0.40, &[&[(0.02, 0.56), (0.38, 0.54)]]),
+        '_' => (0.44, &[&[(0.02, 1.05), (0.42, 1.05)]]),
+        '^' => (0.36, &[&[(0.04, 0.32), (0.18, 0.08), (0.32, 0.32)]]),
+        ' ' => (0.34, &[]),
+        'c' => (
+            0.42,
+            &[&[
+                (0.38, 0.48),
+                (0.24, 0.42),
+                (0.10, 0.50),
+                (0.04, 0.70),
+                (0.10, 0.92),
+                (0.24, 0.99),
+                (0.39, 0.92),
+            ]],
+        ),
+        'a' => (
+            0.48,
+            &[
+                &[
+                    (0.40, 0.52),
+                    (0.24, 0.42),
+                    (0.08, 0.54),
+                    (0.04, 0.76),
+                    (0.12, 0.96),
+                    (0.28, 0.98),
+                    (0.40, 0.82),
+                ],
+                &[(0.42, 0.44), (0.42, 1.0)],
+            ],
+        ),
+        'b' => (
+            0.50,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[
+                    (0.06, 0.56),
+                    (0.22, 0.42),
+                    (0.40, 0.50),
+                    (0.46, 0.72),
+                    (0.38, 0.94),
+                    (0.20, 0.99),
+                    (0.05, 0.88),
+                ],
+            ],
+        ),
+        'g' => (
+            0.48,
+            &[
+                &[
+                    (0.40, 0.52),
+                    (0.24, 0.42),
+                    (0.08, 0.54),
+                    (0.04, 0.74),
+                    (0.14, 0.92),
+                    (0.30, 0.92),
+                    (0.42, 0.78),
+                ],
+                &[(0.42, 0.44), (0.40, 1.12), (0.28, 1.28), (0.10, 1.24)],
+            ],
+        ),
+        'l' => (0.18, &[&[(0.09, 0.0), (0.08, 0.92), (0.14, 1.0)]]),
+        'o' => (
+            0.46,
+            &[&[
+                (0.24, 0.42),
+                (0.08, 0.52),
+                (0.04, 0.72),
+                (0.10, 0.92),
+                (0.24, 0.99),
+                (0.38, 0.90),
+                (0.42, 0.70),
+                (0.36, 0.50),
+                (0.24, 0.42),
+            ]],
+        ),
+        'p' => (
+            0.50,
+            &[
+                &[(0.06, 0.42), (0.05, 1.28)],
+                &[
+                    (0.06, 0.54),
+                    (0.22, 0.42),
+                    (0.40, 0.50),
+                    (0.45, 0.72),
+                    (0.36, 0.94),
+                    (0.20, 0.98),
+                    (0.06, 0.88),
+                ],
+            ],
+        ),
+        'q' => (
+            0.50,
+            &[
+                &[
+                    (0.42, 0.54),
+                    (0.26, 0.42),
+                    (0.08, 0.52),
+                    (0.04, 0.74),
+                    (0.14, 0.94),
+                    (0.30, 0.96),
+                    (0.42, 0.84),
+                ],
+                &[(0.43, 0.44), (0.42, 1.28)],
+            ],
+        ),
+        'w' => (
+            0.68,
+            &[&[
+                (0.03, 0.42),
+                (0.18, 0.98),
+                (0.34, 0.54),
+                (0.50, 0.98),
+                (0.65, 0.42),
+            ]],
+        ),
+        'z' => (
+            0.46,
+            &[&[(0.04, 0.44), (0.42, 0.44), (0.04, 0.98), (0.44, 0.98)]],
+        ),
+        'H' => (
+            0.58,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[(0.52, 0.0), (0.51, 1.0)],
+                &[(0.06, 0.48), (0.52, 0.48)],
+            ],
+        ),
+        'X' => (
+            0.56,
+            &[&[(0.04, 0.02), (0.52, 1.0)], &[(0.52, 0.02), (0.04, 1.0)]],
+        ),
+        'Y' => (
+            0.56,
+            &[
+                &[(0.04, 0.02), (0.28, 0.50)],
+                &[(0.52, 0.02), (0.28, 0.50), (0.27, 1.0)],
+            ],
+        ),
+        'Z' => (
+            0.54,
+            &[&[(0.04, 0.02), (0.50, 0.02), (0.04, 0.98), (0.52, 0.98)]],
+        ),
+        'F' => (
+            0.50,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[(0.06, 0.02), (0.48, 0.02)],
+                &[(0.06, 0.48), (0.38, 0.48)],
+            ],
+        ),
+        'G' => (
+            0.60,
+            &[&[
+                (0.54, 0.16),
+                (0.36, 0.02),
+                (0.14, 0.12),
+                (0.04, 0.46),
+                (0.10, 0.84),
+                (0.30, 0.99),
+                (0.50, 0.90),
+                (0.54, 0.56),
+                (0.32, 0.56),
+            ]],
+        ),
+        'S' => (
+            0.52,
+            &[&[
+                (0.46, 0.12),
+                (0.30, 0.02),
+                (0.10, 0.10),
+                (0.08, 0.30),
+                (0.36, 0.52),
+                (0.48, 0.74),
+                (0.36, 0.96),
+                (0.14, 0.98),
+                (0.04, 0.86),
+            ]],
+        ),
+        'C' => (
+            0.54,
+            &[&[
+                (0.50, 0.14),
+                (0.32, 0.02),
+                (0.12, 0.16),
+                (0.04, 0.50),
+                (0.12, 0.86),
+                (0.32, 0.99),
+                (0.50, 0.86),
+            ]],
+        ),
+        'D' => (
+            0.58,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[
+                    (0.06, 0.02),
+                    (0.32, 0.04),
+                    (0.50, 0.24),
+                    (0.54, 0.52),
+                    (0.46, 0.82),
+                    (0.28, 0.98),
+                    (0.05, 1.0),
+                ],
+            ],
+        ),
+        'E' => (
+            0.50,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[(0.06, 0.02), (0.48, 0.02)],
+                &[(0.06, 0.48), (0.38, 0.48)],
+                &[(0.05, 0.98), (0.48, 0.98)],
+            ],
+        ),
+        'K' => (
+            0.54,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[(0.50, 0.04), (0.06, 0.52)],
+                &[(0.20, 0.40), (0.52, 1.0)],
+            ],
+        ),
+        'L' => (0.48, &[&[(0.06, 0.0), (0.05, 0.98), (0.46, 0.98)]]),
+        'M' => (
+            0.76,
+            &[&[
+                (0.05, 1.0),
+                (0.06, 0.02),
+                (0.38, 0.62),
+                (0.70, 0.02),
+                (0.71, 1.0),
+            ]],
+        ),
+        'N' => (
+            0.60,
+            &[&[(0.05, 1.0), (0.06, 0.02), (0.54, 0.98), (0.55, 0.0)]],
+        ),
+        'O' => (
+            0.60,
+            &[&[
+                (0.30, 0.02),
+                (0.10, 0.16),
+                (0.04, 0.50),
+                (0.10, 0.84),
+                (0.30, 0.99),
+                (0.50, 0.84),
+                (0.56, 0.50),
+                (0.50, 0.16),
+                (0.30, 0.02),
+            ]],
+        ),
+        'P' => (
+            0.54,
+            &[
+                &[(0.06, 0.0), (0.05, 1.0)],
+                &[
+                    (0.06, 0.02),
+                    (0.34, 0.02),
+                    (0.48, 0.14),
+                    (0.46, 0.38),
+                    (0.30, 0.50),
+                    (0.06, 0.50),
+                ],
+            ],
+        ),
+        'U' => (
+            0.58,
+            &[&[
+                (0.06, 0.02),
+                (0.06, 0.74),
+                (0.18, 0.96),
+                (0.38, 0.96),
+                (0.52, 0.74),
+                (0.52, 0.02),
+            ]],
+        ),
+        'V' => (0.56, &[&[(0.04, 0.02), (0.28, 1.0), (0.52, 0.02)]]),
+        'W' => (
+            0.78,
+            &[&[
+                (0.04, 0.02),
+                (0.20, 1.0),
+                (0.39, 0.36),
+                (0.58, 1.0),
+                (0.74, 0.02),
             ]],
         ),
         _ => return None,
@@ -2537,5 +3283,62 @@ mod tests {
         assert!(Spec::from_map(&map).transparent);
         Spec::default().write_into(&mut map);
         assert!(!map.contains_key("tr"));
+    }
+
+    #[test]
+    fn pi_formatting_and_new_spec_fields_round_trip() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        assert_eq!(format_pi(-PI, FRAC_PI_2), "-π");
+        assert_eq!(format_pi(-FRAC_PI_2, FRAC_PI_2), "-π/2");
+        assert_eq!(format_pi(0.0, FRAC_PI_2), "0");
+        assert_eq!(format_pi(FRAC_PI_2, FRAC_PI_2), "π/2");
+        assert_eq!(format_pi(PI, FRAC_PI_2), "π");
+        assert_eq!(format_pi(2.0 * PI, FRAC_PI_2), "2π");
+
+        let mut spec = Spec::unit_circle();
+        spec.poles = vec![[0.5, 0.5], [0.5, -0.5]];
+        spec.zeros = vec![[-1.0, 0.0]];
+        assert!(spec.is_stable());
+        spec.poles.push([1.2, 0.0]);
+        assert!(!spec.is_stable());
+        spec.hide_x_nums = true;
+        spec.hide_y_nums = true;
+        spec.x_pi = true;
+        spec.x_marks = Spec::parse_x_marks("-fc, 0, fc, fs/2", -4.0, 4.0);
+        assert_eq!(spec.x_marks.len(), 4);
+        assert_eq!(spec.x_marks[1], (0.0, "0".into()));
+
+        let mut map = Map::new();
+        spec.write_into(&mut map);
+        let back = Spec::from_map(&map);
+        assert!(back.hide_x_nums);
+        assert!(back.hide_y_nums);
+        assert!(back.x_pi);
+        assert!(back.unit_circle);
+        assert_eq!(back.poles.len(), 3);
+        assert_eq!(back.zeros.len(), 1);
+        assert_eq!(back.x_marks.len(), 4);
+    }
+
+    #[test]
+    fn hidden_numbers_reduce_strokes_and_unit_circle_draws_circle_and_poles() {
+        let g = Glyphs::default();
+        let plain = build(&geo(Spec::signal()), &g);
+        let hidden = build(
+            &geo(Spec {
+                hide_x_nums: true,
+                hide_y_nums: true,
+                ..Spec::signal()
+            }),
+            &g,
+        );
+        assert!(hidden.len() < plain.len());
+
+        let mut uc = Spec::unit_circle();
+        let base_count = build(&geo(uc.clone()), &g).len();
+        uc.poles = vec![[0.5, 0.25]];
+        uc.zeros = vec![[-0.5, 0.0]];
+        let with_pz = build(&geo(uc), &g);
+        assert!(with_pz.len() >= base_count + 3);
     }
 }

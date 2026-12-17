@@ -3194,3 +3194,76 @@ Klassisch: schlichtes Papier und tiefes Schwarz. Atelier, Salbei und Morgenrot n
 Atelier	Atelier
 Salbei	Sage
 Morgenrot	Sunset
+Achsen & Darstellung	Axes & display
+Koordinatensystem einfügen	Insert coordinate system
+Diskret	Discrete
+Diskret x[k]	Discrete x[k]
+Diskret x[k] ▾	Discrete x[k] ▾
+Spektrum (−π…π)	Spectrum (−π…π)
+Spektrum (−π…π) ▾	Spectrum (−π…π) ▾
+Spektrum (frei)	Spectrum (free)
+Spektrum ▾	Spectrum ▾
+Spektrum / Kurve	Spectrum / curve
+Einheitskreis	Unit circle
+Einheitskreis (z)	Unit circle (z)
+Einheitskreis (|z| = 1)	Unit circle (|z| = 1)
+Einheitskreis ▾	Unit circle ▾
+Signal x(t)	Signal x(t)
+Signal ▾	Signal ▾
+Funktion ▾	Function ▾
+Bode	Bode
+Bode ▾	Bode ▾
+Gauß-Ebene	Complex plane
+Marken	Marks
+Zahlen	Numbers
+Zahlen X	X numbers
+Zahlen Y	Y numbers
+π-Skala	π scale
+π-Skala (−π…π)	π scale (−π…π)
+j-Achse	j axis
+2D (x / y)	2D (x / y)
+3D (x / y / z)	3D (x / y / z)
+Ansicht & Achsen	View & axes
+Kein Gitter	No grid
+z-Ebene (× / ○ zeichnen oder ziehen)	z-plane (draw or drag × / ○)
++ Pol ×	+ Pole ×
++ Nullstelle ○	+ Zero ○
++ Konjugiertes Polpaar	+ Conjugate pole pair
+Pole & Nullstellen leeren	Clear poles & zeros
+Polstelle im Einheitskreis einfügen	Add pole in unit circle
+Nullstelle im Einheitskreis einfügen	Add zero in unit circle
+→ h[k]	→ h[k]
+→ |H(Ω)|	→ |H(Ω)|
+→ Spektrum	→ Spectrum
+→ Zeitbereich	→ Time domain
+In Zeitbereich umwandeln: LTI-Impulsantwort h[k] daneben erzeugen	Convert to time domain: create LTI impulse response h[k] beside it
+Frequenzgang |H(e^jΩ)| auf −π…π daneben erzeugen	Create frequency response |H(e^jΩ)| on −π…π beside it
+In Zeitbereich umwandeln und daneben einfügen	Convert to time domain and place beside it
+In Frequenzbereich umwandeln und daneben einfügen	Convert to frequency domain and place beside it
+Spektrum in den Zeitbereich transformieren (daneben einfügen)	Transform spectrum to time domain (place beside it)
+Signal in den Frequenzbereich transformieren (daneben einfügen)	Transform signal to frequency domain (place beside it)
+Stabil	Stable
+Instabil	Unstable
+Nullstelle	Zero
+Alle Pole liegen im Einheitskreis (|z| < 1)	All poles lie inside the unit circle (|z| < 1)
+Mindestens ein Pol liegt ausserhalb oder auf dem Einheitskreis (|z| ≥ 1)	At least one pole lies on or outside the unit circle (|z| ≥ 1)
+Mathematische Gleichung einfügen	Insert mathematical equation
+Als mathematische Formel bearbeiten	Edit as mathematical formula
+Berechnetes Signal	Computed signal
+Fläche	Area
+Schraffiert	Hatched
+Gefüllt	Filled
+Fläche unter dem Signal schraffieren oder füllen (oder mit dem Stift schraffieren)	Hatch or fill area under signal (or hatch with the pen)
+Zahlen auf der x-Achse ein- oder ausblenden	Show or hide x-axis numbers
+Vorlage, Darstellung und Signale	Preset, display and signals
+Folge x[k]	Sequence x[k]
+Linien glätten	Smooth lines
+Eigene Ziffern …	Own digits …
+Koordinatensysteme	Coordinate systems
+Eigene Ziffern für Achsen	Own digits for axes
+Eigene Ziffern sind gespeichert. Alle Achsen verwenden deine Handschrift.	Own digits are saved. All axes use your handwriting.
+Einmalig deine eigenen Ziffern schreiben, sonst wird die eingebaute Handschrift genutzt.	Record your own digits once; otherwise the built-in handwriting is used.
+Aufnehmen …	Record …
+Bearbeiten …	Edit …
+Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.	Open a notebook first to record own digits.
+Zeichne zuerst ein Signal in das Koordinatensystem.	Draw a signal into the coordinate system first.

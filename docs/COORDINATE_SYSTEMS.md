@@ -46,16 +46,35 @@ wants to drag the axis, so let him; he drew over it, so take it over; he is draw
   start near a handle still draw.
 - **Helper lines:** while the pen draws into a coordinate system without a grid, and while a handle is dragged, faint
   helper lines at every (half) step show; they go when the pen lifts.
-- **Selected** (tap or lasso): full handles, the selection bar with **Koordinatensystem ▾** (template, insert a
-  signal), **Gleichung**, **Eigene Ziffern**, **Hilfslinien** (grid on/off, one tap) and **Handgezeichnet**; the frame corners scale the
-  whole system and its signals exactly. No rotate handle (nothing to turn on axes).
+- **Selected** (tap or lasso): full handles, modernized **Achsen & Darstellung** card (`material::card`), and an
+  **adaptive selection bar**:
+  - Standard Signal / Function chart: type dropdown (`Signal ▾`), `f(x)` equation editor, `→ Spektrum` (when signals
+    are present), and a 1-tap `Zahlen` toggle to hide/show x-axis numbers.
+  - Unit Circle (`Einheitskreis`, z-plane for LTI systems): `+ Pol ×`, `+ Nullstelle ○`, `→ h[k]` (impulse response),
+    `→ |H(Ω)|` (frequency response on `−π…π`), and a live `Stabil`/`Instabil` indicator.
+  - Spectrum (`−π…π` or free `f`): `f(x)`, `→ Zeitbereich` (inverse Fourier / inverse DTFT), and `Zahlen`.
+  - Rarely used tools (`Werte ablesen`, `Linien glätten`, `Kurve ziehen`, `Eigene Ziffern …`) live in the `⋮` More menu
+    (and `Eigene Ziffern` is also under *Einstellungen › Schreiben und Radieren › Koordinatensysteme*).
 - The old floating diagram bar and its modes are gone.
 
-### 3.3 Drawing signals
+### 3.3 Drawing signals, area hatching, poles/zeros and custom ticks
 
 - With the pen, draw into the coordinate system as on paper. When the pen lifts, a stroke that clearly is a signal
   becomes one, snapped to half steps (finer when zoomed in), so 1.5 stays 1.5: two undo steps, undo gives the ink
   back. Small strokes (labels such as "T", "1", "x(t)") and anything that is not clearly a signal stay handwriting.
+- **Area hatching & fill:** drawing 2+ short diagonal strokes (`///`) or a zig-zag scribble strictly between an
+  existing signal curve and the x-axis (`y = 0`) converts those strokes into clean 45° clipped diagonal hatching
+  (two undo steps). Selected signals also have a 1-tap **Fläche** toggle (`Keine` → `Schraffiert` → `Gefüllt`) with
+  a live integral readout `∫ = …`.
+- **Unit circle poles & zeros:** inside a `unit_circle` chart, drawing a small `×` adds a pole and drawing a small `○`
+  adds a zero (snapped to axes, unit circle, or 0.05 grid). Existing poles and zeros can be dragged interactively
+  (conjugate pairs move symmetrically) with a live `|z|, ∠, Stabil/Instabil` pill.
+- **Custom symbolic axis marks:** when numeric x-axis labels are hidden (`Zahlen` off), drawing a short vertical tick
+  crossing the x-axis snaps a clean tick mark; symbolic labels (`-fc, 0, fc, fs/2, fs`) can also be entered in the
+  **Achsen & Darstellung** card.
+- **Automatic mathematical formulas:** every drawn signal displays its derived formula (e.g. `2·sin(π·t)`,
+  `cos(π·t)`, `rect((t − 1)/2)`) in the selection bar; tapping it opens the live equation editor pre-filled with that
+  formula.
 - **Drawing over** a signal replaces it only when a single existing curve matches the form, color, line pattern,
   period and approximate start and baseline, with at least 60% horizontal overlap. A different color or line
   pattern adds another curve. The counter in the selection bar cycles through overlapping signals.
@@ -132,22 +151,25 @@ wants to drag the axis, so let him; he drew over it, so take it over; he is draw
 - Shape `"k": "SIGNAL"`, `"p"`: polyline (page points), `"sig": {"f": "rect", "t0": 0, "w": 1, "a": 1, "y0": 0, "T": 2,
   "from": -1, "to": 6}` (axis units; `T` absent = single, `from`/`to` absent = whole axis). Older versions draw the
   polyline.
-- Optional fields on a signal shape include `phaseAnchor` in axis units, `expr` for typed equations and `breaks`
-  containing the point indices at which separate visible paths start after clipping.
-- Chart `s`: `"sk": {"seed": n, "rough": r}` (hand-drawn axes), `"xn"`, `"yn"` (axis names). Older versions ignore
-  them.
+- Optional fields on a signal shape include `phaseAnchor` in axis units, `expr` for typed equations, `breaks`
+  containing the point indices at which separate visible paths start after clipping, `shade` (`"hatch"` / `"solid"`),
+  optional `shadeFrom`/`shadeTo`/`shadeBase`, and `stems` / `pts` for discrete-time (`f: "discrete"`) and sampled
+  (`f: "sampled"`) curves.
+- Chart `s`: `"sk": {"seed": n, "rough": r}` (hand-drawn axes), `"xn"`, `"yn"` (axis names), `"hx"`/`"hy"` (hide x/y
+  axis numbers), `"xp"` (π-scale x-axis), `"uc"` (unit circle `|z| = 1`), `"poles"`/`"zeros"` (complex coordinates),
+  and `"xm"` (custom symbolic x-axis marks). Older versions ignore them.
 
 ## 6. Order of work
 
 1. Core signal model, paths, grips, drag, tests.
 2. Core recognition with synthetic strokes (positive and negative cases).
-3. Diagram: built-in digits, axis names, hand-drawn axes, signal preset, frame mapping.
-4. Editor: insert without dialog, recognition on lift, tap to select, handles, axis handles, selection bar, resync.
+3. Diagram: built-in digits, axis names, hand-drawn axes, signal preset, frame mapping, unit circle, π-scale, hidden
+   numbers, symbolic marks.
+4. Editor: insert without dialog, recognition on lift (signals, hatching, poles/zeros, axis ticks), tap to select,
+   handles, axis handles, adaptive selection bar, 1-click domain transforms, modernized axes card, resync.
 5. Wave → coordinate system, example notebook, translations, docs, measurements.
 
 ## 7. Not yet
 
 - Sum and cross-correlation of signals, convolution with a mirrored operand (the earlier signal diagram had them).
-- Showing the symbolic formula of a signal drawn by hand. Typed equations already keep their source.
-- Axis names edited in place; discrete-time stem plots; the "Achsen" dialog as an in-place panel.
 

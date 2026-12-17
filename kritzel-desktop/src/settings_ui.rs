@@ -81,6 +81,8 @@ struct PageResult {
     note_canvas_mode: Option<Option<CanvasMode>>,
     convert_canvas: Option<CanvasMode>,
     open_locations: bool,
+    /// Open the handwritten axis digits recorder in the active editor.
+    open_digit_recording: bool,
     /// "Importieren …" (import) on the "Farben" page: file picker for a GIMP palette.
     import_palette: bool,
     /// "Exportieren …" (export): file name and content of the GIMP palette.
@@ -286,6 +288,14 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         if actions.open_locations {
             self.locations_ui.open = true;
+        }
+        if actions.open_digit_recording {
+            if let Some(editor) = &mut self.editor {
+                editor.begin_digit_recording();
+                self.settings_open = false;
+            } else {
+                self.toast("Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.");
+            }
         }
         if let Some(editor) = &mut self.editor {
             if let Some(mode) = actions.note_canvas_mode {
@@ -2565,6 +2575,52 @@ fn render_section(
                     Some("Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten."),
                 );
             });
+            let mut open_digit_rec = false;
+            card(ui, "Koordinatensysteme", th, result, |c| {
+                let has_own = !s.glyph_json.trim().is_empty() && s.glyph_json.trim() != "{}";
+                let mut clear_own = false;
+                c.row(
+                    "Eigene Ziffern für Achsen",
+                    Some(if has_own {
+                        "Eigene Ziffern sind gespeichert. Alle Achsen verwenden deine Handschrift."
+                    } else {
+                        "Einmalig deine eigenen Ziffern schreiben, sonst wird die eingebaute Handschrift genutzt."
+                    }),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if crate::widgets::button(
+                                ui,
+                                th,
+                                icons,
+                                crate::widgets::Kind::Secondary,
+                                Some("mi_Draw"),
+                                if has_own {
+                                    "Bearbeiten …"
+                                } else {
+                                    "Aufnehmen …"
+                                },
+                                true,
+                            )
+                            .clicked()
+                            {
+                                open_digit_rec = true;
+                            }
+                            if has_own
+                                && crate::widgets::chip(ui, th, false, "Standard").clicked()
+                            {
+                                clear_own = true;
+                            }
+                        });
+                    },
+                );
+                if clear_own {
+                    s.glyph_json.clear();
+                }
+            });
+            if open_digit_rec {
+                result.open_digit_recording = true;
+            }
             // Everything about snapping in one card: the magnet, its parts as picture tiles (greyed out while the magnet
             // is off), guide lines, grid and catch radius (user wish 2026-12-11).
             card(ui, "Einrasten", th, result, |c| {

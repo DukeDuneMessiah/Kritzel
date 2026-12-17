@@ -93,6 +93,14 @@ pub enum MoreItem {
     Ungroup,
     /// Scales the selection by an exact factor (opens a dialog).
     Size,
+    /// Diagram: snap lines and smooth curves.
+    DiagramTidy,
+    /// Diagram: warp a drawn curve interactively.
+    DiagramCurve,
+    /// Diagram: read coordinates at a tapped point.
+    DiagramValues,
+    /// Diagram: record custom handwritten digits for axis labels.
+    DiagramDigits,
 }
 
 /// Button with state: `enabled = false` means grayed out in its place.
@@ -313,16 +321,7 @@ fn objects(s: Summary) -> Layout {
         specific.push(vec![Entry::on(Item::AlignHandwriting)]);
     }
     if unlocked && s.count == 1 && s.diagrams == 1 {
-        specific.push(
-            [
-                Item::DiagramAxes,
-                Item::DiagramTidy,
-                Item::DiagramCurve,
-                Item::DiagramValues,
-            ]
-            .map(Entry::on)
-            .to_vec(),
-        );
+        specific.push(vec![Entry::on(Item::DiagramAxes)]);
     }
     if unlocked && s.count == 1 && s.tables == 1 {
         specific.push(vec![Entry::on(Item::TableEdit)]);
@@ -381,6 +380,12 @@ fn objects(s: Summary) -> Layout {
         }
         more.push(Entry::on(MoreItem::Turn));
         more.push(Entry::on(MoreItem::Mirror));
+    }
+    if unlocked && s.count == 1 && s.diagrams == 1 {
+        more.push(Entry::on(MoreItem::DiagramValues));
+        more.push(Entry::on(MoreItem::DiagramTidy));
+        more.push(Entry::on(MoreItem::DiagramCurve));
+        more.push(Entry::on(MoreItem::DiagramDigits));
     }
     if unlocked && s.parts > 0 {
         more.push(Entry::on(MoreItem::Ungroup));
@@ -643,15 +648,18 @@ mod tests {
                 &ids,
             ))))
         };
-        assert_eq!(
-            pick(&["g"]),
-            [
-                Item::DiagramAxes,
-                Item::DiagramTidy,
-                Item::DiagramCurve,
-                Item::DiagramValues
-            ]
-        );
+        assert_eq!(pick(&["g"]), [Item::DiagramAxes]);
+        let g_more: Vec<MoreItem> = layout(Subject::Objects(Summary::of(
+            &serde_json::from_str::<Vec<Element>>(page).unwrap(),
+            &["g".to_string()],
+        )))
+        .more
+        .into_iter()
+        .map(|e| e.item)
+        .collect();
+        assert!(g_more.contains(&MoreItem::DiagramValues));
+        assert!(g_more.contains(&MoreItem::DiagramTidy));
+        assert!(g_more.contains(&MoreItem::DiagramDigits));
         assert_eq!(pick(&["tab"]), [Item::TableEdit]);
         assert!(pick(&["g", "tab"]).is_empty(), "gemischt nur Gemeinsames");
     }

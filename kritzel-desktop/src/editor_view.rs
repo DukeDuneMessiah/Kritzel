@@ -113,7 +113,7 @@ impl Editor {
         }
     }
 
-    fn canvas_mode(&self) -> CanvasMode {
+    pub(super) fn canvas_mode(&self) -> CanvasMode {
         self.canvas_override().unwrap_or(self.endless_canvas_mode)
     }
 

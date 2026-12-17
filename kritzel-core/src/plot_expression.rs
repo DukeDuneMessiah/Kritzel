@@ -23,6 +23,7 @@ impl Expression {
             .to_ascii_lowercase()
             .replace(['·', '×'], "*")
             .replace('π', "(pi)")
+            .replace(['ω', 'Ω'], "x")
             .replace('−', "-")
             .replace(',', ".")
             .replace('²', "^2");
@@ -30,7 +31,21 @@ impl Expression {
             Some((lhs, rhs))
                 if matches!(
                     lhs.trim(),
-                    "" | "y" | "f(x)" | "f(t)" | "x(t)" | "y(t)" | "u(t)"
+                    "" | "y"
+                        | "f(x)"
+                        | "f(t)"
+                        | "x(t)"
+                        | "y(t)"
+                        | "u(t)"
+                        | "h(t)"
+                        | "x(f)"
+                        | "h(f)"
+                        | "|x(f)|"
+                        | "|h(f)|"
+                        | "|x(x)|"
+                        | "|h(x)|"
+                        | "x[k]"
+                        | "h[k]"
                 ) =>
             {
                 rhs
@@ -117,7 +132,7 @@ impl Parser<'_> {
                 let name = &self.rest[..len];
                 self.rest = &self.rest[len..];
                 match name {
-                    "x" | "t" => self.ops.push(Op::X),
+                    "x" | "t" | "f" | "k" | "w" => self.ops.push(Op::X),
                     "pi" => self.ops.push(Op::Num(PI)),
                     "e" => self.ops.push(Op::Num(E)),
                     _ => {
@@ -135,14 +150,31 @@ impl Parser<'_> {
                                 "sin" => f64::sin,
                                 "cos" => f64::cos,
                                 "tan" => f64::tan,
+                                "sinc" => |v| {
+                                    if v.abs() < 1e-9 {
+                                        1.0
+                                    } else {
+                                        (PI * v).sin() / (PI * v)
+                                    }
+                                },
+                                "si" => |v| if v.abs() < 1e-9 { 1.0 } else { v.sin() / v },
                                 "exp" => f64::exp,
                                 "ln" => f64::ln,
                                 "log" => f64::log10,
                                 "sqrt" => f64::sqrt,
                                 "abs" => f64::abs,
+                                "sgn" => |v| {
+                                    if v > 0.0 {
+                                        1.0
+                                    } else if v < 0.0 {
+                                        -1.0
+                                    } else {
+                                        0.0
+                                    }
+                                },
                                 "rect" => |v| if v.abs() <= 0.5 { 1.0 } else { 0.0 },
                                 "tri" => |v| (1.0 - v.abs()).max(0.0),
-                                "step" => |v| if v >= 0.0 { 1.0 } else { 0.0 },
+                                "step" | "u" => |v| if v >= 0.0 { 1.0 } else { 0.0 },
                                 "ramp" => |v| v.max(0.0),
                                 _ => return None,
                             }));

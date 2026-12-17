@@ -109,6 +109,7 @@ pub mod shapes;
 mod sidecar;
 pub mod signal;
 pub mod signal_recognition;
+pub mod signal_transform;
 pub mod sketch;
 pub mod snap;
 #[cfg(not(target_arch = "wasm32"))]

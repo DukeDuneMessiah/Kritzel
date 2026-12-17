@@ -242,6 +242,10 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::Mirror => ("mi_Flip", "Spiegeln"),
         MoreItem::Ungroup => ("mi_LinkOff", "Bauteil auflösen"),
         MoreItem::Size => ("mi_ZoomIn", "Grösse …"),
+        MoreItem::DiagramValues => ("mi_MyLocation", "Werte ablesen"),
+        MoreItem::DiagramTidy => ("mi_AutoFixHigh", "Linien glätten"),
+        MoreItem::DiagramCurve => ("mi_Gesture", "Kurve ziehen"),
+        MoreItem::DiagramDigits => ("mi_Draw", "Eigene Ziffern …"),
     }
 }
 
@@ -605,6 +609,22 @@ impl Editor {
                 self.turn_selection(item == MoreItem::Mirror, 1);
             }
             Some(Err(MoreItem::Size)) => self.size_dialog = Some(SizeDialog::default()),
+            Some(Err(MoreItem::DiagramValues)) => {
+                if let Some(dg) = self.active_diagram() {
+                    self.diagram_action("Werte", &dg);
+                }
+            }
+            Some(Err(MoreItem::DiagramTidy)) => {
+                if let Some(dg) = self.active_diagram() {
+                    self.diagram_action("Glätten", &dg);
+                }
+            }
+            Some(Err(MoreItem::DiagramCurve)) => {
+                if let Some(dg) = self.active_diagram() {
+                    self.diagram_action("Ziehen", &dg);
+                }
+            }
+            Some(Err(MoreItem::DiagramDigits)) => self.begin_digit_recording(),
             Some(Err(MoreItem::Ungroup)) => {
                 let split = kritzel_core::schematic::split(self.elements(), &self.sel);
                 self.replace_after_command(split);
@@ -1399,8 +1419,11 @@ mod tests {
             "no bar above the selection bar"
         );
         ed.sel = vec!["g".into()];
-        let items: Vec<Item> = ed.sel_layout().items().map(|e| e.item).collect();
-        assert!(items.contains(&Item::DiagramAxes) && items.contains(&Item::DiagramValues));
+        let lay = ed.sel_layout();
+        let items: Vec<Item> = lay.items().map(|e| e.item).collect();
+        let more: Vec<MoreItem> = lay.more.iter().map(|e| e.item).collect();
+        assert!(items.contains(&Item::DiagramAxes));
+        assert!(more.contains(&MoreItem::DiagramValues));
         assert!(draw(&mut ed).is_some());
     }
 
