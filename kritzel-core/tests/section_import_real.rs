@@ -2,7 +2,7 @@
 //!
 //! ```bash
 //! KRITZEL_ONENOTE_DIR="C:/Users/<user>/OneNote/Notebook" cargo test -p kritzel-core --release --features onenote,pdf \
-//!   --test onenote_real -- --ignored --nocapture
+//!   --test section_import_real -- --ignored --nocapture
 //! ```
 //! Result: `target/onenote-lab/out/*.kritzel` and one line per section with content and duration.
 #![cfg(feature = "onenote")]

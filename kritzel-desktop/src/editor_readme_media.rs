@@ -1602,7 +1602,7 @@ mod tests {
         let root = study_folder("import");
         study_notebooks(&root, true);
         // The import dialog is taller than the usual window.
-        let mut rec = Rec::sized("onenote-import", app_for(&root, true), 1280.0, 720.0);
+        let mut rec = Rec::sized("notebook-import", app_for(&root, true), 1280.0, 720.0);
         rec.settle(10);
         rec.app.open_onenote_import();
         rec.settle(4);

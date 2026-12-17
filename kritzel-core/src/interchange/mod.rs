@@ -18,6 +18,7 @@ pub mod excalidraw;
 pub mod flatten;
 pub mod format;
 #[cfg(feature = "goodnotes")]
+#[path = "notebook_archive/mod.rs"]
 pub mod goodnotes;
 #[cfg(feature = "inkml")]
 pub mod inkml;

@@ -1331,7 +1331,7 @@ pub fn sample_page() -> OnePage {
         name: "Aufgaben.docx".into(),
     });
     OnePage {
-        title: "Beispiel OneNote-Import".into(),
+        title: "Beispiel Abschnittsimport".into(),
         level: 1,
         created: 1_763_000_000_000,
         modified: 1_763_100_000_000,

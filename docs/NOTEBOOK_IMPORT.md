@@ -6,7 +6,7 @@ in Kritzel. The goal is that the notebook looks like the page in OneNote.
 ## Usage
 
 Library "Neu" › "Andere Dateitypen importieren" › **OneNote importieren** (import OneNote; classic and tablet menu), in the
-OneNote view in the header bar menu. The dialog (`kritzel-desktop/src/onenote_import.rs`) is shared with "Goodnotes importieren"
+OneNote view in the header bar menu. The dialog (`kritzel-desktop/src/folder_import.rs`) is shared with "Goodnotes importieren"
 and "PDF-Ordner importieren" (`Kind`: the file type, texts and converter differ, the steps are the same, see
 [FORMATS.md](FORMATS.md)). It guides through two steps:
 
@@ -34,8 +34,8 @@ the dialog lists every notebook with its contents (tapping opens it) and what di
 
 Reading is done by the library [`onenote_parser`](https://github.com/msiemens/onenote.rs) 2.1 (MPL-2.0, only as a dependency, no
 copied code). It reads the desktop format of OneNote 2016/365 ([MS-ONESTORE] 2.3, file header `{109ADD3F-…}`) and files from
-OneDrive (FSSHTTP). `kritzel-core/src/onenote/read.rs` (feature `onenote`) translates into a small intermediate model,
-`kritzel-core/src/onenote/mod.rs` builds the notebook from it. That way all rules can be tested without a real `.one` file
+OneDrive (FSSHTTP). `kritzel-core/src/sectioned_notebook/read.rs` (feature `onenote`) translates into a small intermediate model,
+`kritzel-core/src/sectioned_notebook/mod.rs` builds the notebook from it. That way all rules can be tested without a real `.one` file
 (`onenote::sample_page`).
 
 ## Implementation
@@ -81,8 +81,8 @@ new Kritzel files alongside existing imports.
 
 ```bash
 cargo test -p kritzel-core --features onenote --lib onenote            # rules (synthetic page)
-cargo test -p kritzel-desktop --lib onenote_import                       # dialog, folder choice
-KRITZEL_ONENOTE_DIR=<folder> cargo test -p kritzel-core --release --features onenote,pdf --test onenote_real -- --ignored --nocapture
+cargo test -p kritzel-desktop --lib folder_import                       # dialog, folder choice
+KRITZEL_ONENOTE_DIR=<folder> cargo test -p kritzel-core --release --features onenote,pdf --test section_import_real -- --ignored --nocapture
 KRITZEL_ONENOTE_FILE=<section.one> cargo test -p kritzel-desktop --release --lib onenote_real_import -- --ignored
 KRITZEL_QA_NOTEBOOK=<notebook> KRITZEL_QA_ZOOM=3 KRITZEL_QA_AT=x,y cargo test -p kritzel-desktop --release --lib onenote_snapshot -- --ignored
 ```

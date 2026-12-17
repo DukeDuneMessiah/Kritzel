@@ -57,7 +57,11 @@ impl Setup {
                             th,
                             &mut self.profile,
                             &[
-                                (Profile::OneNote, "Wie OneNote", Mock::NotebookNavigation),
+                                (
+                                    Profile::OneNote,
+                                    "Ribbon mit Abschnitten",
+                                    Mock::NotebookNavigation,
+                                ),
                                 (Profile::Goodnotes, "Arbeitsbereich", Mock::RowClassic),
                             ],
                             140.0,

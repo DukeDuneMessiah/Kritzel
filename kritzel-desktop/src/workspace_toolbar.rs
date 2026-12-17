@@ -185,7 +185,7 @@ impl Editor {
                             }
                         }
                         for label in [
-                            "Goodnotes-Datei exportieren",
+                            "Notizbucharchiv exportieren",
                             "Zusammenarbeitslink erstellen",
                             "Externen Bildschirm spiegeln",
                         ] {

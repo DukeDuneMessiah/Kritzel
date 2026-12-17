@@ -663,7 +663,7 @@ fn example_png() -> Vec<u8> {
     out
 }
 
-/// A synthetic Goodnotes notebook for `claude/beispiele/goodnotes/`: a Letter page with a pressure wave, a
+/// A synthetic Goodnotes notebook for `claude/beispiele/notebook-archive/`: a Letter page with a pressure wave, a
 /// highlighter, a filled rectangle, an ellipse, an arc, a line, a picture and a text box, and an infinite board.
 fn example_goodnotes() -> Vec<u8> {
     let doc = "BEISPIEL";
@@ -875,25 +875,25 @@ fn example_goodnotes() -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// Writes `claude/beispiele/goodnotes/`: a synthetic Goodnotes notebook and the notebook its import gives.
+/// Writes `claude/beispiele/notebook-archive/`: a synthetic Goodnotes notebook and the notebook its import gives.
 #[test]
 #[ignore = "writes the example files"]
 fn example_files_goodnotes() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/goodnotes");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../claude/beispiele/notebook-archive");
     std::fs::create_dir_all(&dir).unwrap();
     let bytes = example_goodnotes();
-    std::fs::write(dir.join("Beispiel Goodnotes.goodnotes"), &bytes).unwrap();
+    std::fs::write(dir.join("Beispiel Notizbucharchiv.zip"), &bytes).unwrap();
     let imported = GOODNOTES
         .import(
             ImportInput {
-                name: "Beispiel Goodnotes.goodnotes",
+                name: "Beispiel Notizbucharchiv.zip",
                 bytes,
                 companions: &NoCompanions,
             },
             ImportContext {
                 id: "beispielgoodnotes".into(),
-                title: "Beispiel Goodnotes-Import".into(),
+                title: "Beispiel Archivimport".into(),
                 now: 1_765_324_800_000,
             },
         )
@@ -906,7 +906,7 @@ fn example_files_goodnotes() {
         "the board is an endless page"
     );
     std::fs::write(
-        dir.join("Beispiel Goodnotes-Import.kritzel"),
+        dir.join("Beispiel Archivimport.kritzel"),
         file.write().unwrap(),
     )
     .unwrap();

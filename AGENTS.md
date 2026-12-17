@@ -8,7 +8,13 @@ The dated [repository map](docs/REPOSITORY_MAP.md) locates existing features,
 historical regression fixes, test entry points and platform gaps. Consult it
 alongside the current code and branch history when extending existing behavior.
 
+For requested improvements, first check the existing settings and reproduce the current behavior when practical. Determine whether
+the request needs a settings correction, a bug fix or a missing feature, then make and verify the appropriate change
+unless the user explicitly asks for a different approach.
+
 ## Repository hygiene (mandatory, check before any git command)
+
+Use vendor-neutral names for public files and directories, including examples and media. Keep format extensions and saved keys that existing imports and documents depend on.
 
 This repository is public and starts from a single clean commit. Old local checkouts of Kritzel may still contain private
 history, other branches, tags, remotes and local-only data (recordings, notes). Nothing of that may ever reach this repository.

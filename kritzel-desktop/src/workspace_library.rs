@@ -320,7 +320,8 @@ impl Library {
                         action = Some(Action::Locations);
                     }
                 } else if !self.in_trash && self.directory.is_some() {
-                    let new = crate::widgets::chip(ui, th, true, "+ Neu");
+                    let new = crate::widgets::chip(ui, th, true, "+ Neu")
+                        .on_hover_text(crate::i18n::t("Doppeltippen: Notizbuch direkt anlegen"));
                     let folder = !self.in_archive && self.folder != QUICK_FOLDER;
                     let menu = NewMenu {
                         endless: self.new_endless,
@@ -329,13 +330,9 @@ impl Library {
                         hints: false,
                         quick: true,
                     };
-                    egui::Popup::menu(&new).app_menu().show(|ui| {
-                        new_menu::scrolling(ui, NewMenu::WIDTH, |ui| {
-                            if let Some(n) = menu.show(ui, th, icons) {
-                                action = Some(Action::New(n));
-                            }
-                        })
-                    });
+                    if let Some(next) = workspace_new_action(&new, menu, th, icons) {
+                        action = Some(next);
+                    }
                 }
             });
         });
@@ -415,9 +412,133 @@ impl Library {
     }
 }
 
+fn workspace_new_action(
+    button: &egui::Response,
+    menu: NewMenu<'_>,
+    th: &Theme,
+    icons: &mut Icons,
+) -> Option<Action> {
+    if button.double_clicked() {
+        egui::Popup::close_id(&button.ctx, egui::Popup::default_response_id(button));
+        return Some(Action::NewWorkspaceNotebook(menu.folder.into()));
+    }
+    let mut action = None;
+    egui::Popup::menu(button)
+        .app_menu()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            new_menu::scrolling(ui, NewMenu::WIDTH, |ui| {
+                action = menu.show(ui, th, icons).map(Action::New);
+            });
+        });
+    action
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_new_opens_the_menu_once_and_creates_on_double_tap() {
+        let ctx = egui::Context::default();
+        let mut icons = Icons::default();
+        let mut hit = Pos2::ZERO;
+        let mut popup = egui::Id::NULL;
+        let mut actions = Vec::new();
+        for (step, pressed) in [None, Some(true), Some(false), Some(true), Some(false)]
+            .into_iter()
+            .enumerate()
+        {
+            let events = pressed.map_or_else(Vec::new, |pressed| {
+                vec![
+                    egui::Event::PointerMoved(hit),
+                    egui::Event::PointerButton {
+                        pos: hit,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            });
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                    events,
+                    time: Some(step as f64 * 0.05),
+                    ..Default::default()
+                },
+                |ui| {
+                    let th = &Theme::LIGHT;
+                    let button = crate::widgets::chip(ui, th, true, "+ Neu");
+                    hit = button.rect.center();
+                    popup = egui::Popup::default_response_id(&button);
+                    let menu = NewMenu {
+                        endless: false,
+                        folder: "Practice",
+                        new_folder: Some("Neuer Ordner"),
+                        hints: false,
+                        quick: true,
+                    };
+                    if let Some(action) = workspace_new_action(&button, menu, th, &mut icons) {
+                        actions.push(action);
+                    }
+                },
+            );
+            output.drop_without_applying_deltas();
+            if step == 2 {
+                assert!(egui::Popup::is_id_open(&ctx, popup));
+                assert!(actions.is_empty());
+            }
+        }
+        assert!(
+            matches!(actions.as_slice(), [Action::NewWorkspaceNotebook(path)] if path == "Practice")
+        );
+        assert!(!egui::Popup::is_id_open(&ctx, popup));
+    }
+
+    #[test]
+    fn workspace_paper_inherits_folder_preferences_without_document_links() {
+        let mut lib = Library::new();
+        let fallback = lib.workspace_notebook_page("Practice", "new-page");
+        assert_eq!(
+            (fallback.w, fallback.h, fallback.tpl.as_str()),
+            (595.0, 842.0, "GRID")
+        );
+        assert!(kritzel_core::page_template::paper(&fallback).is_none());
+        for (id, folder, modified, tpl, source) in [
+            ("other", "Other", 50, "LINED", None),
+            ("style", "Practice", 10, "DOTS", None),
+            ("pdf", "Practice", 60, "BLANK", Some("source.pdf")),
+        ] {
+            let mut page = serde_json::json!({
+                "id": "old-page", "w": 842.0, "h": 595.0, "tpl": tpl, "sp": 12.0,
+                "paper": "#fff4cc", "backgroundImage": "only-in-original"
+            });
+            if let Some(source) = source {
+                page["src"] = source.into();
+            }
+            let meta = serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "modified": modified, "folder": folder, "pages": [page]
+            }))
+            .unwrap();
+            lib.entries.push(Entry {
+                path: PathBuf::from(format!("{id}.kritzel")),
+                meta,
+                copies: vec![],
+                placeholder: false,
+            });
+        }
+        let page = lib.workspace_notebook_page("Practice", "new-page");
+        assert_eq!(
+            (page.id.as_str(), page.w, page.h, page.tpl.as_str()),
+            ("new-page", 842.0, 595.0, "DOTS")
+        );
+        assert_eq!(kritzel_core::page_template::spacing(&page), 12.0);
+        assert_eq!(kritzel_core::page_template::paper(&page), Some(0xfff4cc));
+        assert!(!page.extra.contains_key("backgroundImage"));
+        assert_eq!(lib.workspace_notebook_page("Empty", "p").tpl, "LINED");
+    }
+
     #[test]
     fn workspace_navigation_clears_stale_filters_and_reaches_archive_and_quick_notes() {
         let mut lib = Library::new();

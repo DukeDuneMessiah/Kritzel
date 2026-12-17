@@ -19,6 +19,7 @@ local.properties
 .idea/
 *.exe
 *.zip
+!/claude/beispiele/notebook-archive/Beispiel Notizbucharchiv.zip
 .env*
 # Windows download markers (alternate data streams, created when copying from Windows)
 *:Zone.Identifier

@@ -58,6 +58,7 @@ pub struct EraserSession {
     last: Option<(f64, f64)>,
     changed: bool,
     revision: u64,
+    changed_shapes: HashSet<String>,
     /// What may be erased (pens, pencil, marker, text boxes).
     filter: EraseFilter,
 }
@@ -94,6 +95,7 @@ impl EraserSession {
             last: None,
             changed: false,
             revision: 0,
+            changed_shapes: HashSet::new(),
             filter: EraseFilter::default(),
         })
     }
@@ -105,6 +107,11 @@ impl EraserSession {
     }
     pub fn changed(&self) -> bool {
         self.changed
+    }
+
+    /// Shape outlines changed in place by the latest sample, so renderers can refresh them by ID.
+    pub fn changed_shapes(&self) -> &HashSet<String> {
+        &self.changed_shapes
     }
     /// Should touched text boxes disappear? Off: the eraser leaves them alone.
     pub fn set_erase_text(&mut self, erase: bool) {
@@ -133,6 +140,7 @@ impl EraserSession {
         }
     }
     pub fn sample(&mut self, x: f64, y: f64) -> Result<bool, String> {
+        self.changed_shapes.clear();
         if !x.is_finite() || !y.is_finite() {
             return Err("Ungültige Radierposition.".into());
         }
@@ -254,6 +262,9 @@ impl EraserSession {
         if gone {
             self.page.elements.remove(index);
         } else if let Element::Shape(s) = &mut self.page.elements[index] {
+            if !self.changed_shapes.contains(&s.id) {
+                self.changed_shapes.insert(s.id.clone());
+            }
             s.extra.insert(
                 geom::CUT_KEY.to_owned(),
                 cuts.iter()

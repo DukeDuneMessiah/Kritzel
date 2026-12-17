@@ -168,6 +168,17 @@ pub fn paper_page(
     })
 }
 
+/// Build a blank sheet with the paper properties of an ordinary notebook page.
+pub fn paper_like(page: &PageRef, id: &str) -> Option<PageRef> {
+    if page.endless == Some(true)
+        || page.extra.contains_key("src")
+        || page.extra.contains_key("attachedTo")
+    {
+        return None;
+    }
+    paper_page(id, page.w, page.h, &page.tpl, spacing(page), paper(page)).ok()
+}
+
 /// Sets the paper color for pages `first..=last` (page numbers from 0), like [`set_range`]: PDF pages and
 /// endless surfaces stay unchanged, white or `None` removes the value. Returns the number of changed pages.
 pub fn set_range_paper(

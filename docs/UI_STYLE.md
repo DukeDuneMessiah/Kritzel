@@ -96,4 +96,4 @@ the record as the test message says.
 
 The baseline file lists every file that still holds egui default widgets; the biggest as of 2026-12-11 are `library.rs`,
 `settings_ui.rs`, `editor_diagram.rs`, `notebook_tabs.rs`, `editor_ribbon.rs`, `editor_header_dialogs.rs`,
-`onenote_import.rs` and `editor_text_toolbar.rs`. Restyle them with the helpers above and lower the record.
+`folder_import.rs` and `editor_text_toolbar.rs`. Restyle them with the helpers above and lower the record.

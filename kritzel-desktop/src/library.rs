@@ -13,7 +13,7 @@ use kritzel_core::folders;
 use kritzel_core::library::{FileEntry, LibraryInfo, conflict_kinds, dedupe, parse_library};
 use kritzel_core::library_sort::SortOrder;
 use kritzel_core::markdown_files;
-use kritzel_core::model::DocMeta;
+use kritzel_core::model::{DocMeta, PageRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -22,10 +22,10 @@ use std::path::PathBuf;
 mod text_search;
 
 pub const QUICK_FOLDER: &str = "Schnelle Notizen";
-#[path = "goodnotes_library.rs"]
-mod goodnotes_library;
 #[path = "library_select.rs"]
 mod select;
+#[path = "workspace_library.rs"]
+mod workspace_library;
 const RECENT_MAX: usize = 12;
 /// Green of "Neu von anderen" (as the new marks of the change view).
 const INCOMING: Color32 = Color32::from_rgb(0x1F, 0xA2, 0x5E);
@@ -234,6 +234,7 @@ pub enum Action {
     Selection(SelectionAction),
     /// Create, open or import something in the current level (menu "Neu").
     New(New),
+    NewWorkspaceNotebook(String),
     PickRoot,
     Locations,
     Refresh,
@@ -561,6 +562,39 @@ impl Library {
 
     fn used(&self, meta: &DocMeta) -> i64 {
         used_at(meta).max(self.opened_local.get(&meta.id).copied().unwrap_or(0))
+    }
+
+    /// Use the latest ordinary paper in this folder, then in the active storage location.
+    pub(super) fn workspace_notebook_page(&self, folder: &str, id: &str) -> PageRef {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                !entry.placeholder
+                    && !self.is_arch(&entry.meta.folder)
+                    && entry.meta.folder != QUICK_FOLDER
+                    && !markdown_files::is_note(&entry.meta.id)
+            })
+            .filter_map(|entry| {
+                let page = entry
+                    .meta
+                    .pages
+                    .iter()
+                    .find_map(|page| kritzel_core::page_template::paper_like(page, id))?;
+                let priority = (entry.meta.folder == folder, self.used(&entry.meta));
+                Some((priority, page))
+            })
+            .max_by_key(|(priority, _)| *priority)
+            .map_or_else(
+                || PageRef {
+                    id: id.into(),
+                    w: kritzel_core::notebook_new::A4_WIDTH,
+                    h: kritzel_core::notebook_new::A4_HEIGHT,
+                    tpl: "GRID".into(),
+                    endless: None,
+                    extra: Default::default(),
+                },
+                |(_, page)| page,
+            )
     }
 
     /// This device just opened the notebook: record it in "Zuletzt geöffnet" (recently opened). Only in `recent.json`
@@ -2633,7 +2667,7 @@ impl Library {
             return act;
         }
         let tile_height = if self.goodnotes_view {
-            goodnotes_library::folder_card_height(cell)
+            workspace_library::folder_card_height(cell)
         } else {
             cell / 1.2
         };
