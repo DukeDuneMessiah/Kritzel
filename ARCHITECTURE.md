@@ -130,10 +130,10 @@ Workflow for a new feature:
     Older versions show blank paper in that color.
   - Signals in coordinate systems (2026-12-14, `docs/COORDINATE_SYSTEMS.md`): a shape with `"k": "SIGNAL"` whose `p`
     is the drawn polyline (page points) and whose `"sig": {"f", "t0", "w", "a", "y0", "T", "from", "to"}` holds the
-    signal in axis units (`f`: rect, dirac, step, tri, sine, saw, ramp, exp; `T` absent = once; `from`/`to` absent =
-    whole axis). It belongs to the chart (`g`) it lies in, by position. Older versions draw the polyline (impulses as
-    lines without heads). A chart's `s` may hold `"sk": {"seed", "rough"}` (hand-drawn axes) and `"xn"`, `"yn"` (axis
-    names); older versions ignore them.
+    signal in axis units (`f`: rect, dirac, step, tri, sine, saw, ramp, line, exp; `T` absent = once; `from`/`to`
+    absent = whole axis). It belongs to the chart (`g`) it lies in, by position. Older versions draw the polyline
+    (impulses as lines without heads). A chart's `s` may hold `"sk": {"seed", "rough"}` (hand-drawn axes) and `"xn"`,
+    `"yn"` (axis names); older versions ignore them.
     A plotted equation uses `sig.f = "eq"` with the source in the shape's `expr` string. Optional `breaks` lists
     point indices where a new visible run starts after clipping. `phaseAnchor` stores a pinned time in axis units.
     Older readers can display the sampled polyline but may join separate runs. The shape's normal color, width

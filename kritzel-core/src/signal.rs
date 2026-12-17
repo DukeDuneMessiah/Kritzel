@@ -29,6 +29,7 @@ pub enum Form {
     Sine,
     Saw,
     Ramp,
+    Line,
     Exp,
     Equation,
     /// Discrete-time sequence `x[k]` / `h[k]` rendered as stems with circle heads (`extra["stems"]`).
@@ -81,7 +82,7 @@ impl Shade {
 
 impl Form {
     /// All forms in menu order.
-    pub const ALL: [Form; 8] = [
+    pub const ALL: [Form; 9] = [
         Form::Rect,
         Form::Dirac,
         Form::Step,
@@ -89,6 +90,7 @@ impl Form {
         Form::Sine,
         Form::Saw,
         Form::Ramp,
+        Form::Line,
         Form::Exp,
     ];
 
@@ -101,6 +103,7 @@ impl Form {
             Self::Sine => "sine",
             Self::Saw => "saw",
             Self::Ramp => "ramp",
+            Self::Line => "line",
             Self::Exp => "exp",
             Self::Equation => "eq",
             Self::Discrete => "discrete",
@@ -125,6 +128,7 @@ impl Form {
             Self::Sine => "Sinus",
             Self::Saw => "Sägezahn",
             Self::Ramp => "Rampe",
+            Self::Line => "Gerade",
             Self::Exp => "Exponential",
             Self::Equation => "Gleichung",
             Self::Discrete => "Folge x[k]",
@@ -142,9 +146,12 @@ impl Form {
         matches!(self, Self::Sine | Self::Saw)
     }
 
-    /// Uses `width` (pulse length, ramp run, time constant).
+    /// Uses `width` (pulse length, ramp/line run, time constant).
     fn has_width(self) -> bool {
-        matches!(self, Self::Rect | Self::Triangle | Self::Ramp | Self::Exp)
+        matches!(
+            self,
+            Self::Rect | Self::Triangle | Self::Ramp | Self::Line | Self::Exp
+        )
     }
 }
 
@@ -358,6 +365,7 @@ impl Signal {
                     b
                 }
             }
+            Form::Line => b + h * (t - self.t0) / w,
             Form::Saw => {
                 let p = self.period.unwrap_or(1.0);
                 b + h * u / p
@@ -383,7 +391,7 @@ impl Signal {
             Form::Step | Form::Ramp | Form::Exp | Form::Saw | Form::Dirac => &[0.0],
             Form::Rect => &[0.0, w],
             Form::Triangle => &[0.0, w / 2.0, w],
-            Form::Sine | Form::Equation | Form::Discrete | Form::Sampled => &[],
+            Form::Line | Form::Sine | Form::Equation | Form::Discrete | Form::Sampled => &[],
         };
         let mut out: Vec<f64> = self
             .starts(lo, hi)
@@ -754,6 +762,28 @@ impl Signal {
             }
             Form::Equation | Form::Discrete | Form::Sampled => {}
             Form::Ramp => out.push((Role::Height, [self.t0 + w, b + h])),
+            Form::Line => {
+                if h.abs() < 1e-9 {
+                    out.push((Role::Height, [0.5 * (lo + hi), b]));
+                } else {
+                    let (y0, y1) = axes.y_range();
+                    let t_y0 = self.t0 + w * (y0 - b) / h;
+                    let t_y1 = self.t0 + w * (y1 - b) / h;
+                    let vis_lo = lo.max(t_y0.min(t_y1));
+                    let vis_hi = hi.min(t_y0.max(t_y1));
+                    let pt = [self.t0 + w, b + h];
+                    if pt[0] >= vis_lo - 1e-9
+                        && pt[0] <= vis_hi + 1e-9
+                        && pt[1] >= y0 - 1e-8
+                        && pt[1] <= y1 + 1e-8
+                    {
+                        out.push((Role::Height, pt));
+                    } else if vis_hi > vis_lo {
+                        let th = vis_lo + 0.65 * (vis_hi - vis_lo);
+                        out.push((Role::Height, [th, self.value(th, true)]));
+                    }
+                }
+            }
             Form::Saw => {
                 let t = period.unwrap_or(1.0);
                 out.push((Role::Height, [ta + t, b + h]));
@@ -815,15 +845,29 @@ impl Signal {
         if !(self.form == Form::Dirac && period.is_none()) {
             let first = self.from.is_none();
             let last = self.to.is_some();
-            out.push((Role::Start, [lo, self.edge_value(lo, first)]));
-            let edge = if self.form == Form::Ramp {
+            let (start_edge, end_edge) = if self.form == Form::Ramp {
                 let (min, max) = axes.y_range();
                 let limit = if h > 0.0 { max } else { min };
-                hi.min(self.t0 + w * (limit - b) / h)
+                (lo, hi.min(self.t0 + w * (limit - b) / h))
+            } else if self.form == Form::Line && h.abs() >= 1e-9 {
+                let (min, max) = axes.y_range();
+                let t_min = self.t0 + w * (min - b) / h;
+                let t_max = self.t0 + w * (max - b) / h;
+                let vis_lo = lo.max(t_min.min(t_max));
+                let vis_hi = hi.min(t_min.max(t_max));
+                if vis_hi >= vis_lo {
+                    (vis_lo, vis_hi)
+                } else {
+                    (lo, hi)
+                }
             } else {
-                hi
+                (lo, hi)
             };
-            out.push((Role::End, [edge, self.edge_value(edge, last)]));
+            out.push((
+                Role::Start,
+                [start_edge, self.edge_value(start_edge, first)],
+            ));
+            out.push((Role::End, [end_edge, self.edge_value(end_edge, last)]));
         }
         let (y0, y1) = axes.y_range();
         // A narrow pulse needs its width handle right on the falling edge.
@@ -937,10 +981,32 @@ impl Signal {
                 s.to = self.to.map(|v| v + shift);
             }
             Role::Height => {
-                if self.form == Form::Ramp {
-                    s.width = (gt - self.t0).max(ux);
+                if self.form == Form::Line {
+                    if self.height.abs() < 1e-9 {
+                        // Horizontal constant: dragging the center handle shifts y = c up/down.
+                        s.base = gv;
+                    } else {
+                        let run = gt - self.t0;
+                        if run.abs() >= ux {
+                            s.width = run.abs();
+                            s.height = if run >= 0.0 {
+                                gv - self.base
+                            } else {
+                                self.base - gv
+                            };
+                        } else {
+                            s.height = gv - self.base;
+                        }
+                        if s.height.abs() < 1e-9 {
+                            s.height = 0.0;
+                        }
+                    }
+                } else {
+                    if self.form == Form::Ramp {
+                        s.width = (gt - self.t0).max(ux);
+                    }
+                    s.height = nonzero(gv - self.base, self.height);
                 }
-                s.height = nonzero(gv - self.base, self.height);
             }
             Role::Width => {
                 let ta = grip[0] - self.width;
@@ -1038,6 +1104,7 @@ impl Signal {
             }
             Form::Step
             | Form::Ramp
+            | Form::Line
             | Form::Exp
             | Form::Equation
             | Form::Discrete
@@ -1287,6 +1354,35 @@ impl Signal {
                 };
                 with_amp_base(format!("ramp({inner})"), slope, self.base)
             }
+            Form::Line => {
+                let slope = self.height / self.width.max(1e-6);
+                let intercept = self.base - slope * self.t0;
+                let signed = |x: f64| -> String {
+                    if x < -1e-4 {
+                        format!("−{}", num(-x))
+                    } else {
+                        num(x.abs())
+                    }
+                };
+                if slope.abs() < 1e-4 {
+                    signed(self.base)
+                } else {
+                    let term = if (slope - 1.0).abs() < 1e-4 {
+                        v.to_owned()
+                    } else if (slope + 1.0).abs() < 1e-4 {
+                        format!("−{v}")
+                    } else {
+                        format!("{}·{v}", signed(slope))
+                    };
+                    if intercept.abs() < 1e-4 {
+                        term
+                    } else if intercept > 0.0 {
+                        format!("{term} + {}", num(intercept))
+                    } else {
+                        format!("{term} − {}", num(-intercept))
+                    }
+                }
+            }
             Form::Exp => {
                 let arg = if (self.width - 1.0).abs() < 1e-4 {
                     format!("−{}", shifted(self.t0))
@@ -1374,6 +1470,27 @@ impl Signal {
                     slope,
                     self.base,
                 ));
+            }
+            Form::Line => {
+                let slope = self.height / self.width.max(1e-6);
+                let intercept = self.base - slope * self.t0;
+                if slope.abs() < 1e-4 {
+                    return Some(n(self.base));
+                }
+                let term = if (slope - 1.0).abs() < 1e-4 {
+                    v.to_owned()
+                } else if (slope + 1.0).abs() < 1e-4 {
+                    format!("-{v}")
+                } else {
+                    format!("{}*{v}", n(slope))
+                };
+                return Some(if intercept.abs() < 1e-4 {
+                    term
+                } else if intercept > 0.0 {
+                    format!("{term}+{}", n(intercept))
+                } else {
+                    format!("{term}-{}", n(-intercept))
+                });
             }
             Form::Exp => {
                 let sh = shift(self.t0);
@@ -1479,6 +1596,8 @@ impl Signal {
             Role::Height => match self.form {
                 Form::Dirac => vec![("Gewicht", self.height)],
                 Form::Ramp => vec![("Steigung", self.height / self.width)],
+                Form::Line if self.height.abs() < 1e-9 => vec![("y", self.base)],
+                Form::Line => vec![("Steigung", self.height / self.width)],
                 _ => vec![("A", self.height)],
             },
             Role::Width => match self.form {
@@ -1833,6 +1952,9 @@ pub fn resync(elements: &mut [Element]) -> bool {
         moved.apply(shape, axes);
         changed |= *shape != before;
     }
+    for c in &charts {
+        changed |= crate::signal_region::refit_chart_areas(elements, c.id());
+    }
     changed
 }
 
@@ -1922,6 +2044,9 @@ pub fn follow(before: &[Element], after: &mut [Element]) -> bool {
             _ => continue,
         }
         changed |= *shape != before_shape;
+    }
+    for c in &new_charts {
+        changed |= crate::signal_region::refit_chart_areas(after, c.id());
     }
     changed
 }

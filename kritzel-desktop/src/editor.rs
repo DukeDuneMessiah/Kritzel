@@ -6163,6 +6163,7 @@ impl Editor {
         self.show_chart_offer(ui, th, &cx);
         self.formula_panels_ui(ui, th, &cx);
         self.show_area_offer(ui, th, &cx);
+        self.show_line_offer(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);

@@ -61,6 +61,7 @@ pub fn recognize(points: &[f64], axes: &Axes, zoom: f64) -> Option<Signal> {
     let signal = dirac(&ctx)
         .or_else(|| sine(&ctx, true))
         .or_else(|| pieces(&ctx))
+        .or_else(|| straight_line(&ctx))
         .or_else(|| sine(&ctx, false))?;
     Some(signal.sane().fit_range(axes))
 }
@@ -502,22 +503,14 @@ fn pieces(c: &Ctx) -> Option<Signal> {
                 to: None,
             }
         }
-        // A ramp: one slope, from a level or from the time axis.
+        // A ramp: a flat leading level followed by one straight slope (e.g. 0 then rising).
+        // A single straight slope without a leading level is handled by `straight_line` as `Form::Line`.
         "u" | "d" => {
             let s = core[0];
             if !straight(&s) || tail {
                 return None;
             }
-            let base = match lead_level {
-                Some(l) => l,
-                None => {
-                    let zero = c.zero()?;
-                    if (s.a[1] - zero).abs() > 14.0 {
-                        return None;
-                    }
-                    zero
-                }
-            };
+            let base = lead_level?;
             let t0 = c.t(s.a[0]);
             let t1 = c.t(s.b[0]);
             if t1 - t0 < c.unit[0] {
@@ -777,6 +770,102 @@ fn decay(c: &Ctx, pts: &[Point], list: &[Piece]) -> Option<Signal> {
     })
 }
 
+/// A straight line or horizontal constant drawn anywhere inside the chart (any slope up to ~78°, any vertical
+/// offset). A stroke covering most of the x-axis defaults to a full line (`from`/`to` = `None`); a shorter one
+/// defaults to a point-to-point segment (`from`/`to` = drawn endpoints).
+fn straight_line(c: &Ctx) -> Option<Signal> {
+    if c.pts.len() < 2 {
+        return None;
+    }
+    let reversed = c.pts[c.pts.len() - 1][0] < c.pts[0][0];
+    let pts: Vec<Point> = if reversed {
+        c.pts.iter().rev().copied().collect()
+    } else {
+        c.pts.to_vec()
+    };
+    let a = pts[0];
+    let b = pts[pts.len() - 1];
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let chord = dx.hypot(dy);
+    if dx < MIN_SIZE * 0.7 || chord < MIN_SIZE {
+        return None;
+    }
+    let angle = dy.abs().atan2(dx).to_degrees();
+    // Vertical lines stay ink (boundary markers) or were already recognized as Dirac impulses.
+    if angle > 78.0 {
+        return None;
+    }
+    // Small horizontal bars (e.g. a minus sign or the top of a "T" label) stay ink.
+    if angle < 10.0 && chord < 36.0 {
+        return None;
+    }
+    // Must move steadily forward without loops or scribbles.
+    let mut path_len = 0.0;
+    let mut max_x = a[0];
+    for w in pts.windows(2) {
+        if w[1][0] < max_x - 8.0 {
+            return None;
+        }
+        max_x = max_x.max(w[1][0]);
+        path_len += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+    }
+    if path_len > chord * 1.15 {
+        return None;
+    }
+    // Every point must lie close to the straight chord.
+    let tol = (0.065 * chord).clamp(4.5, 12.0);
+    let max_dev = pts
+        .iter()
+        .map(|p| crate::geom::seg_dist(p[0], p[1], a[0], a[1], b[0], b[1]))
+        .fold(0.0_f64, f64::max);
+    if max_dev > tol {
+        return None;
+    }
+    let t_a = c.t(a[0]);
+    let t_b = c.t(b[0]);
+    if t_b - t_a < c.unit[0] {
+        return None;
+    }
+    let (va, vb) = if angle < 8.5 {
+        // Horizontal constant: snap to the mean value so a slightly tilted hand stroke becomes exact y = c.
+        let mean_y = pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64;
+        let v = c.v(mean_y);
+        (v, v)
+    } else {
+        // Least-squares fit so landing/lifting tremors at the ends do not skew the slope.
+        let n = pts.len() as f64;
+        let mx = pts.iter().map(|p| p[0]).sum::<f64>() / n;
+        let my = pts.iter().map(|p| p[1]).sum::<f64>() / n;
+        let (mut sxx, mut sxy) = (0.0, 0.0);
+        for p in &pts {
+            let ex = p[0] - mx;
+            sxx += ex * ex;
+            sxy += ex * (p[1] - my);
+        }
+        let m = if sxx > 1e-9 { sxy / sxx } else { dy / dx };
+        let ya = my + m * (a[0] - mx);
+        let yb = my + m * (b[0] - mx);
+        (c.v(ya), c.v(yb))
+    };
+    let (x0, x1) = c.axes.x_range();
+    let cover = (b[0] - a[0]) / c.k[0] / (x1 - x0);
+    let (from, to) = if cover >= 0.75 {
+        (None, None)
+    } else {
+        (Some(t_a), Some(t_b))
+    };
+    Some(Signal {
+        form: Form::Line,
+        t0: t_a,
+        width: t_b - t_a,
+        height: vb - va,
+        base: va,
+        period: None,
+        from,
+        to,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -994,7 +1083,7 @@ mod tests {
     #[test]
     fn a_drawn_ramp_extends_to_the_frame_but_a_pulse_is_finite() {
         let a = axes();
-        let ramp = recognize(&stroke(&a, &[[0., 0.], [1., 1.]], 0.1), &a, 1.).unwrap();
+        let ramp = recognize(&stroke(&a, &[[-1., 0.], [0., 0.], [1., 1.]], 0.1), &a, 1.).unwrap();
         assert_eq!((ramp.form, ramp.to), (Form::Ramp, None));
         let pulse = recognize(
             &stroke(&a, &[[0., 0.], [0., 1.], [1., 1.], [1., 0.]], 0.1),
@@ -1003,6 +1092,54 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pulse.to, Some(1.));
+    }
+
+    #[test]
+    fn straight_lines_and_constants_are_recognized_anywhere_in_the_chart() {
+        let a = axes();
+        // Horizontal constant (slightly tilted by hand): snaps flat.
+        let flat = recognize(&stroke(&a, &[[0.0, 1.48], [3.0, 1.54]], 0.4), &a, 1.0).unwrap();
+        assert_eq!((flat.form, flat.height, flat.base), (Form::Line, 0.0, 1.5));
+        assert_eq!((flat.from, flat.to), (Some(0.0), Some(3.0)));
+        // Long constant covering most of the axis defaults to full-axis.
+        let full_flat = recognize(&stroke(&a, &[[-0.8, 1.0], [5.5, 1.0]], 0.3), &a, 1.0).unwrap();
+        assert_eq!(
+            (
+                full_flat.form,
+                full_flat.height,
+                full_flat.base,
+                full_flat.from,
+                full_flat.to
+            ),
+            (Form::Line, 0.0, 1.0, None, None)
+        );
+        // Slanted line not starting on y = 0 (previously rejected).
+        let slanted = recognize(&stroke(&a, &[[0.0, 1.0], [3.0, 2.0]], 0.4), &a, 1.0).unwrap();
+        assert_eq!(
+            (
+                slanted.form,
+                slanted.t0,
+                slanted.width,
+                slanted.height,
+                slanted.base
+            ),
+            (Form::Line, 0.0, 3.0, 1.0, 1.0)
+        );
+        assert_eq!((slanted.from, slanted.to), (Some(0.0), Some(3.0)));
+        // Shallow slanted line (angle < 25°, previously classified as Level and rejected).
+        let shallow = recognize(&stroke(&a, &[[0.0, 0.5], [4.0, 1.0]], 0.3), &a, 1.0).unwrap();
+        assert_eq!(shallow.form, Form::Line);
+        assert!((shallow.height - 0.5).abs() < 1e-6);
+        // Falling line from (0, 2) to (2, 0).
+        let falling = recognize(&stroke(&a, &[[0.0, 2.0], [2.0, 0.0]], 0.3), &a, 1.0).unwrap();
+        assert_eq!(
+            (falling.form, falling.base, falling.height),
+            (Form::Line, 2.0, -2.0)
+        );
+        // Formula formatting for constants and lines.
+        assert_eq!(flat.formula("t"), "1.5");
+        assert_eq!(falling.formula("t"), "−t + 2");
+        assert_eq!(falling.editable_expr("t").as_deref(), Some("-t+2"));
     }
 
     #[test]
