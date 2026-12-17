@@ -133,7 +133,9 @@ impl Editor {
             return *th;
         }
         let mut t = *th;
-        t.accc = if th.dark {
+        t.accc = if th.is_expressive() {
+            th.surface2.lerp_to_gamma(th.ink, 0.22)
+        } else if th.dark {
             Color32::from_rgb(0x5C, 0x5E, 0x66)
         } else {
             Color32::from_rgb(0xD2, 0xD4, 0xDA)

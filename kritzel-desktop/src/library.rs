@@ -1671,6 +1671,10 @@ impl Library {
 
         // Top bar (TopAppBar): title or folder name with back arrow, on the right cloud, sync, search, trash, settings
         let bar = Rect::from_min_size(full.min, vec2(full.width(), 64.0));
+        if th.is_expressive() {
+            p.rect_filled(bar, CornerRadius::ZERO, th.head);
+            p.hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
+        }
         let cy = bar.center().y;
         let mut tx = full.left() + 16.0;
         let show_back =
@@ -3419,11 +3423,29 @@ impl Library {
         } else {
             r
         };
+        if th.is_expressive() {
+            ui.painter().add(
+                egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 12,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if th.dark { 42 } else { 18 }),
+                }
+                .as_shape(r, CornerRadius::same(24)),
+            );
+        }
+        let card_stroke = if th.is_expressive() && resp.hovered() {
+            Stroke::new(1.5, th.acc.gamma_multiply(0.55))
+        } else if th.is_expressive() {
+            Stroke::new(1.0, th.line)
+        } else {
+            Stroke::new(0.5, th.line)
+        };
         ui.painter().rect(
             r,
             CornerRadius::same(24),
             th.surface,
-            Stroke::new(0.5, th.line),
+            card_stroke,
             StrokeKind::Inside,
         );
         // Preview: fixed box, or (document format) in aspect ratio; never taller than the card allows.
@@ -5093,10 +5115,27 @@ fn chip(
     let resp = ui.interact(r, ui.scope_id().with(("chip", label)), Sense::click());
     let (bg, fg) = if on {
         (th.acc, th.onacc)
+    } else if th.is_expressive() {
+        (
+            if resp.hovered() {
+                th.surface2
+            } else {
+                th.surface
+            },
+            th.ink,
+        )
     } else {
         (th.surface2, th.muted)
     };
     p.rect_filled(r, CornerRadius::same(16), bg);
+    if th.is_expressive() && !on {
+        p.rect_stroke(
+            r,
+            CornerRadius::same(16),
+            Stroke::new(1.0, th.line),
+            StrokeKind::Inside,
+        );
+    }
     p.text(
         r.center(),
         Align2::CENTER_CENTER,
@@ -5164,22 +5203,43 @@ fn compact_row(
     let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
     let row = space.shrink2(vec2(PAD, 0.0));
     let hit = ui.interact(row, ui.scope_id().with(id), Sense::click());
-    ui.painter().rect_filled(
-        row,
-        7.0,
-        if hit.hovered() {
-            th.hover()
-        } else if folder {
-            th.surface
+    if th.is_expressive() {
+        let card = row.shrink2(vec2(0.0, 2.0));
+        let fill = if hit.hovered() {
+            th.surface2
         } else {
-            th.bg
-        },
-    );
-    ui.painter().hline(
-        row.x_range().shrink(8.0),
-        row.bottom(),
-        Stroke::new(1.0, th.line),
-    );
+            th.surface
+        };
+        let stroke = if hit.hovered() {
+            Stroke::new(1.0, th.acc.gamma_multiply(0.45))
+        } else {
+            Stroke::new(1.0, th.line)
+        };
+        ui.painter().rect(
+            card,
+            CornerRadius::same(12),
+            fill,
+            stroke,
+            StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().rect_filled(
+            row,
+            7.0,
+            if hit.hovered() {
+                th.hover()
+            } else if folder {
+                th.surface
+            } else {
+                th.bg
+            },
+        );
+        ui.painter().hline(
+            row.x_range().shrink(8.0),
+            row.bottom(),
+            Stroke::new(1.0, th.line),
+        );
+    }
     (row, hit)
 }
 

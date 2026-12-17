@@ -1,12 +1,71 @@
-//! Design system "Ruhiges Papier" (calm paper) like the Android app (`Theme.kt`) and `kritzel-web/src/style.css`:
-//! colors
-//! light/dark, font Inter.
+//! Design system: classic "Ruhiges Papier" (light & OLED dark) plus switchable modern themes
+//! (`Atelier`, `Sage`, `Sunset`), each with tailored light and soft dark modes, font Inter.
 
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke};
 use std::sync::Arc;
 
+/// Switchable visual theme style, paired with light/dark mode (`Settings::ui_theme`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ThemeStyle {
+    /// Existing "Ruhiges Papier": crisp cool paper light and OLED pitch-black dark.
+    #[default]
+    Classic,
+    /// Warm modern notebook look: ivory paper in light, soft slate-charcoal with indigo accent in dark.
+    Atelier,
+    /// Calm botanical green & warm stone surfaces.
+    Sage,
+    /// Warm sunlit terracotta & cozy twilight plum.
+    Sunset,
+}
+
+impl ThemeStyle {
+    pub const ALL: [Self; 4] = [Self::Classic, Self::Atelier, Self::Sage, Self::Sunset];
+
+    pub fn parse(key: &str) -> Self {
+        match key {
+            "atelier" => Self::Atelier,
+            "sage" => Self::Sage,
+            "sunset" => Self::Sunset,
+            _ => Self::Classic,
+        }
+    }
+
+    /// Stored value in `Settings::ui_theme` (empty string for default Classic to keep configs minimal).
+    pub const fn setting_value(self) -> &'static str {
+        match self {
+            Self::Classic => "",
+            Self::Atelier => "atelier",
+            Self::Sage => "sage",
+            Self::Sunset => "sunset",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Klassisch",
+            Self::Atelier => "Atelier",
+            Self::Sage => "Salbei",
+            Self::Sunset => "Morgenrot",
+        }
+    }
+
+    pub const fn theme(self, dark: bool) -> Theme {
+        match (self, dark) {
+            (Self::Classic, false) => Theme::LIGHT,
+            (Self::Classic, true) => Theme::DARK,
+            (Self::Atelier, false) => Theme::ATELIER_LIGHT,
+            (Self::Atelier, true) => Theme::ATELIER_DARK,
+            (Self::Sage, false) => Theme::SAGE_LIGHT,
+            (Self::Sage, true) => Theme::SAGE_DARK,
+            (Self::Sunset, false) => Theme::SUNSET_LIGHT,
+            (Self::Sunset, true) => Theme::SUNSET_DARK,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    pub style: ThemeStyle,
     pub dark: bool,
     pub bg: Color32,
     pub surface: Color32,
@@ -47,6 +106,7 @@ const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
 
 impl Theme {
     pub const LIGHT: Theme = Theme {
+        style: ThemeStyle::Classic,
         dark: false,
         bg: hex(0xF3F4F7),
         surface: hex(0xFFFFFF),
@@ -66,6 +126,7 @@ impl Theme {
         add: hex(0x16934F),
     };
     pub const DARK: Theme = Theme {
+        style: ThemeStyle::Classic,
         dark: true,
         bg: hex(0x000000),
         surface: hex(0x131417),
@@ -84,6 +145,205 @@ impl Theme {
         toolbar: hex(0x1B1C20),
         add: hex(0x4FCB82),
     };
+
+    /// Warm modern ivory paper light theme with vibrant indigo accent.
+    pub const ATELIER_LIGHT: Theme = Theme {
+        style: ThemeStyle::Atelier,
+        dark: false,
+        bg: hex(0xF6F3EC),
+        surface: hex(0xFFFDF9),
+        surface2: hex(0xEFEBE2),
+        ink: hex(0x1D2130),
+        muted: hex(0x5A6174),
+        acc: hex(0x4B55E8),
+        onacc: hex(0xFFFFFF),
+        accc: hex(0xE5E8FF),
+        line: rgba(29, 33, 48, 0.09),
+        line2: rgba(29, 33, 48, 0.17),
+        desk: hex(0xE8E3D8),
+        star: hex(0xF59E0B),
+        err: hex(0xD9382E),
+        head: hex(0xECE7DC),
+        toolbar: hex(0xFFFDF9),
+        add: hex(0x149668),
+    };
+
+    /// Soft velvety slate-charcoal dark theme (never pitch black) with luminous periwinkle accent.
+    pub const ATELIER_DARK: Theme = Theme {
+        style: ThemeStyle::Atelier,
+        dark: true,
+        bg: hex(0x181B22),
+        surface: hex(0x212530),
+        surface2: hex(0x292E3C),
+        ink: hex(0xF1F4FA),
+        muted: hex(0x9FA9BE),
+        acc: hex(0x8898FF),
+        onacc: hex(0x0E1226),
+        accc: hex(0x272E4E),
+        line: rgba(224, 232, 255, 0.10),
+        line2: rgba(224, 232, 255, 0.19),
+        desk: hex(0x12151B),
+        star: hex(0xFBBF24),
+        err: hex(0xF87171),
+        head: hex(0x1D212A),
+        toolbar: hex(0x242834),
+        add: hex(0x45D69E),
+    };
+
+    /// Fresh botanical sage & warm stone light theme.
+    pub const SAGE_LIGHT: Theme = Theme {
+        style: ThemeStyle::Sage,
+        dark: false,
+        bg: hex(0xF2F6F2),
+        surface: hex(0xFCFDFB),
+        surface2: hex(0xE7F0E9),
+        ink: hex(0x16241D),
+        muted: hex(0x4F655A),
+        acc: hex(0x137048),
+        onacc: hex(0xFFFFFF),
+        accc: hex(0xE0F5EB),
+        line: rgba(22, 36, 29, 0.09),
+        line2: rgba(22, 36, 29, 0.17),
+        desk: hex(0xE0EAE2),
+        star: hex(0xE59B00),
+        err: hex(0xCF322E),
+        head: hex(0xE5EFE7),
+        toolbar: hex(0xFCFDFB),
+        add: hex(0x178254),
+    };
+
+    /// Calm deep forest-slate dark theme with luminous sage-mint accent.
+    pub const SAGE_DARK: Theme = Theme {
+        style: ThemeStyle::Sage,
+        dark: true,
+        bg: hex(0x161C1A),
+        surface: hex(0x1F2824),
+        surface2: hex(0x27332E),
+        ink: hex(0xEEF5F0),
+        muted: hex(0x9BB0A5),
+        acc: hex(0x52CF9E),
+        onacc: hex(0x081E15),
+        accc: hex(0x1D3A2F),
+        line: rgba(218, 242, 228, 0.10),
+        line2: rgba(218, 242, 228, 0.19),
+        desk: hex(0x101513),
+        star: hex(0xF5C542),
+        err: hex(0xF57575),
+        head: hex(0x1B221F),
+        toolbar: hex(0x222C28),
+        add: hex(0x5BDCA8),
+    };
+
+    /// Warm sunlit blush-ivory light theme with coral-terracotta accent.
+    pub const SUNSET_LIGHT: Theme = Theme {
+        style: ThemeStyle::Sunset,
+        dark: false,
+        bg: hex(0xF9F4F0),
+        surface: hex(0xFFFCFA),
+        surface2: hex(0xF3E9E3),
+        ink: hex(0x251A1C),
+        muted: hex(0x6B585C),
+        acc: hex(0xB5381C),
+        onacc: hex(0xFFFFFF),
+        accc: hex(0xFDECE7),
+        line: rgba(37, 26, 28, 0.09),
+        line2: rgba(37, 26, 28, 0.17),
+        desk: hex(0xECE1DA),
+        star: hex(0xE09100),
+        err: hex(0xC92A2A),
+        head: hex(0xF1E6DF),
+        toolbar: hex(0xFFFCFA),
+        add: hex(0x198B56),
+    };
+
+    /// Cozy twilight plum-charcoal dark theme with warm coral-peach accent.
+    pub const SUNSET_DARK: Theme = Theme {
+        style: ThemeStyle::Sunset,
+        dark: true,
+        bg: hex(0x1B171E),
+        surface: hex(0x25202B),
+        surface2: hex(0x2F2937),
+        ink: hex(0xF7F1F4),
+        muted: hex(0xB6A6B4),
+        acc: hex(0xF59072),
+        onacc: hex(0x240F0A),
+        accc: hex(0x3F2A31),
+        line: rgba(246, 226, 234, 0.10),
+        line2: rgba(246, 226, 234, 0.19),
+        desk: hex(0x141117),
+        star: hex(0xFBBF24),
+        err: hex(0xF87171),
+        head: hex(0x201C25),
+        toolbar: hex(0x28232F),
+        add: hex(0x52D191),
+    };
+
+    /// True for the expressive modern styles (Atelier, Sage, Sunset); false for the unchanged Classic look.
+    pub const fn is_expressive(&self) -> bool {
+        !matches!(self.style, ThemeStyle::Classic)
+    }
+
+    /// Key for storing the active theme style in egui context memory so dialogs without `&Theme` follow it.
+    const CTX_STYLE_KEY: &'static str = "kritzel_active_theme_style";
+
+    /// Reads the currently applied theme from egui's context (for helpers like `material::modal`).
+    pub fn from_ctx(ctx: &egui::Context) -> Theme {
+        let dark = ctx.global_style().visuals.dark_mode;
+        let style = ctx
+            .data(|d| d.get_temp::<ThemeStyle>(egui::Id::unique(Self::CTX_STYLE_KEY)))
+            .unwrap_or(ThemeStyle::Classic);
+        style.theme(dark)
+    }
+
+    /// Translucent frosted surface color for floating bars and panels.
+    pub fn glass_surface(&self, alpha: f32) -> Color32 {
+        let base = if self.is_expressive() {
+            if self.dark {
+                self.toolbar
+            } else {
+                self.surface
+            }
+        } else if self.dark {
+            hex(0x1E1F24)
+        } else {
+            Color32::WHITE
+        };
+        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), a)
+    }
+
+    /// Soft accent color per settings category (0..7) for expressive themes, giving the sidebar gentle warmth.
+    pub fn section_accent(&self, index: usize) -> Color32 {
+        if !self.is_expressive() {
+            return self.acc;
+        }
+        if self.dark {
+            match index {
+                0 => self.acc,
+                1 => hex(0x58B4FF), // Pen, buttons & gestures: sky blue
+                2 => hex(0x4ADE80), // Writing & erasing: emerald
+                3 => hex(0xFBBF24), // Pages & notebooks: warm amber
+                4 => hex(0xE879F9), // Colors: orchid/magenta
+                5 => hex(0x2DD4BF), // Storage & backup: teal
+                _ => hex(0xFB923C), // Help: tangerine
+            }
+        } else {
+            match index {
+                0 => self.acc,
+                1 => hex(0x0284C7), // sky
+                2 => hex(0x16A34A), // emerald
+                3 => hex(0xD97706), // amber
+                4 => hex(0xC026D3), // orchid
+                5 => hex(0x0D9488), // teal
+                _ => hex(0xEA580C), // warm orange
+            }
+        }
+    }
+
+    /// Three cheerful palette accents for the procedural theme preview tiles.
+    pub const fn swatch_preview(&self) -> [Color32; 3] {
+        [self.acc, self.add, self.star]
+    }
 
     /// Light highlight on hover, matching the theme.
     pub fn hover(&self) -> Color32 {
@@ -121,7 +381,11 @@ impl Theme {
             offset: [0, 6],
             blur: 24,
             spread: 0,
-            color: Color32::from_black_alpha(if self.dark { 110 } else { 40 }),
+            color: Color32::from_black_alpha(if self.dark {
+                if self.is_expressive() { 82 } else { 110 }
+            } else {
+                36
+            }),
         };
         for w in [
             &mut v.widgets.inactive,
@@ -143,6 +407,7 @@ impl Theme {
 
     /// egui base settings matching the theme.
     pub fn apply(&self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(Self::CTX_STYLE_KEY), self.style));
         ctx.set_visuals(self.visuals());
         // Otherwise egui requests pass after pass over buttons with a tooltip until the pointer rests.
         // The wait after the last motion still applies, just with a timer instead of a loop.
@@ -333,6 +598,60 @@ fn add_symbol_fallback(defs: &mut FontDefinitions) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_themes_meet_wcag_aa_contrast_for_text_and_accents() {
+        fn luminance(c: Color32) -> f64 {
+            let ch = |v: u8| {
+                let s = f64::from(v) / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+        }
+        fn contrast(a: Color32, b: Color32) -> f64 {
+            let (la, lb) = (luminance(a), luminance(b));
+            let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+            (hi + 0.05) / (lo + 0.05)
+        }
+        for style in ThemeStyle::ALL {
+            for dark in [false, true] {
+                let t = style.theme(dark);
+                assert_eq!(t.style, style);
+                assert_eq!(t.dark, dark);
+                for (name, fg, bg) in [
+                    ("ink/bg", t.ink, t.bg),
+                    ("ink/surface", t.ink, t.surface),
+                    ("ink/surface2", t.ink, t.surface2),
+                    ("ink/head", t.ink, t.head),
+                    ("ink/toolbar", t.ink, t.toolbar),
+                    ("muted/bg", t.muted, t.bg),
+                    ("muted/surface", t.muted, t.surface),
+                    ("onacc/acc", t.onacc, t.acc),
+                    ("acc/surface", t.acc, t.surface),
+                    ("acc/accc", t.acc, t.accc),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{style:?} dark={dark} {name}: contrast {ratio:.2} < 4.5"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn from_ctx_returns_the_applied_theme_style() {
+        let ctx = egui::Context::default();
+        Theme::ATELIER_DARK.apply(&ctx);
+        let active = Theme::from_ctx(&ctx);
+        assert_eq!(active.style, ThemeStyle::Atelier);
+        assert!(active.dark);
+    }
 
     /// Windowless capture of an app-style menu (same frame as all context and popup menus):
     /// `cargo test -p kritzel-desktop --lib menu_snapshot -- --ignored`, images under `target/onenote-qa/`.

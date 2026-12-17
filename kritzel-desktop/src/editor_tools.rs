@@ -1161,7 +1161,9 @@ impl Editor {
                 } else {
                     egui::Theme::Light
                 }))
-                .fill(if th.dark {
+                .fill(if th.is_expressive() {
+                    th.surface
+                } else if th.dark {
                     Color32::from_rgb(34, 31, 38)
                 } else {
                     Color32::from_rgb(243, 237, 247)

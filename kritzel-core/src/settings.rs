@@ -121,8 +121,8 @@ pub struct Settings {
     /// (touching is enough). See [`crate::selection::LassoMode`].
     #[serde(rename = "lassoMode")]
     pub lasso_mode: String,
-    /// Pen prediction (drawn piece ahead of the real tip). `None` = the platform's default:
-    /// on for the desktop, off in the browser (where it hits the frame times worse). See [`Settings::prediction_ms`].
+    /// Pen prediction (drawn piece ahead of the real tip). Off by default for new installations (`None` = off;
+    /// existing desktop configs without this key keep it on via `Config::from_json`). See [`Settings::prediction_ms`].
     #[serde(rename = "penPrediction", skip_serializing_if = "Option::is_none")]
     pub pen_prediction: Option<bool>,
     /// Highest prediction time in milliseconds (10–80), default 60.
@@ -403,6 +403,9 @@ pub struct Settings {
     pub tab_order: Vec<String>,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
+    /// Visual theme style (`""` / `"paper"` classic, `"atelier"`, `"sage"`, `"sunset"`), paired with `dark_mode`.
+    #[serde(rename = "uiTheme", skip_serializing_if = "String::is_empty")]
+    pub ui_theme: String,
     /// Ribbon view (header bar with pill tabs and ribbon) instead of the classic view. On by default for new
     /// installations; saved configs keep their stored `oneNoteLayout` value.
     #[serde(rename = "oneNoteLayout")]
@@ -626,7 +629,7 @@ impl Default for Settings {
             shape_sketch: 0,
             chart_suggestions: true,
             angle_suggestions: true,
-            scribble_erase: true,
+            scribble_erase: false,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
             math_templates: String::new(),
@@ -641,9 +644,9 @@ impl Default for Settings {
             ribbon_draw_tools: DEFAULT_RIBBON_DRAW_TOOLS,
             ink_style: "subtle".into(),
             ink_end_dot: true,
-            double_tip_toggle: true,
-            triple_tip_next_pen: true,
-            finger_undo: true,
+            double_tip_toggle: false,
+            triple_tip_next_pen: false,
+            finger_undo: false,
             smoothing: 1,
             auto_backup: true,
             backup_to_cloud: true,
@@ -712,6 +715,7 @@ impl Default for Settings {
             language: String::new(),
             tab_order: Vec::new(),
             dark_mode: 0,
+            ui_theme: String::new(),
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
             show_notebook_navigation: false,
@@ -920,9 +924,14 @@ impl Settings {
         ))
     }
 
-    /// Effective prediction time in milliseconds, 0 = off. `browser`: in the browser it is off with no choice.
-    pub fn prediction_ms(&self, browser: bool) -> u32 {
-        if self.pen_prediction.unwrap_or(!browser) {
+    /// Whether pen prediction is enabled (`false` by default for new installations).
+    pub fn pen_prediction_enabled(&self) -> bool {
+        self.pen_prediction.unwrap_or(false)
+    }
+
+    /// Effective prediction time in milliseconds, 0 = off.
+    pub fn prediction_ms(&self, _browser: bool) -> u32 {
+        if self.pen_prediction_enabled() {
             self.pen_prediction_ms.clamp(10, 80)
         } else {
             0
@@ -994,6 +1003,15 @@ impl Settings {
             1 => "light",
             2 => "dark",
             _ => "system",
+        }
+    }
+
+    pub fn ui_theme(&self) -> &'static str {
+        match self.ui_theme.as_str() {
+            "atelier" => "atelier",
+            "sage" => "sage",
+            "sunset" => "sunset",
+            _ => "paper",
         }
     }
     pub fn smoothing_level(&self) -> u8 {

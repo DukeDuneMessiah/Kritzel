@@ -37,6 +37,8 @@ pub(super) struct SearchWindow {
     placed: bool,
     /// Bring this page point into view once the page is shown (page index, x, y).
     reveal: Option<(usize, f64, f64)>,
+    /// Waiting for exact word match bounds inside an inserted PDF image or clip to refine pan-to-hit.
+    reveal_pdf_element: Option<(usize, String)>,
     /// The list scrolls to the chosen row once.
     scroll_list: bool,
 }
@@ -53,14 +55,46 @@ impl Drop for SearchTask {
 }
 
 impl SearchTask {
-    fn start(ctx: &egui::Context, file: &KritzelFile, query: String) -> Self {
-        let book = BookText::with_pdf(file);
+    fn start(
+        ctx: &egui::Context,
+        file: &KritzelFile,
+        sidecar_dir: Option<std::path::PathBuf>,
+        query: String,
+    ) -> Self {
+        // Check if any referenced PDF source lives only in the `<notebook>.src/` sidecar folder.
+        let missing: Vec<String> = sidecar_dir
+            .as_ref()
+            .map(|_| {
+                kritzel_core::search::pdf_source_names(file)
+                    .into_iter()
+                    .filter(|s| file.entry(&format!("sources/{s}.pdf")).is_none())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let file_for_sidecar = (!missing.is_empty()).then(|| file.clone());
+        let book = missing.is_empty().then(|| BookText::with_pdf(file));
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         host::spawn_job(move || {
             let report = std::panic::catch_unwind(|| {
+                let book = match book {
+                    Some(book) => book,
+                    None => {
+                        let mut file =
+                            file_for_sidecar.expect("file present when sidecars missing");
+                        if let Some(dir) = sidecar_dir {
+                            for source in missing {
+                                if let Ok(bytes) = std::fs::read(dir.join(format!("{source}.pdf")))
+                                {
+                                    file.set_entry(&format!("sources/{source}.pdf"), bytes);
+                                }
+                            }
+                        }
+                        BookText::with_pdf(&file)
+                    }
+                };
                 book.search(&query, || worker_cancelled.load(Ordering::Relaxed))
             })
             .map_err(|_| "Der Heftinhalt konnte nicht durchsucht werden.".into());
@@ -117,15 +151,19 @@ impl Editor {
             current: None,
             placed: true,
             reveal: None,
+            reveal_pdf_element: None,
             scroll_list: false,
         });
     }
 
     /// Marks of the text boxes and comments with a hit (page coordinates), worked out once per report or step, so the
-    /// frame only paints them.
+    /// frame only paints them. Inserted PDF pages and clips are highlighted word-by-word via `paint_pdf_element_matches`.
     fn mark_hits(&mut self, report: &SearchResult, current: Option<usize>) {
         let mut marks = Vec::new();
         for (index, hit) in report.hits.iter().enumerate() {
+            if hit.kind == TextKind::Pdf {
+                continue;
+            }
             let Some(id) = &hit.element else {
                 continue;
             };
@@ -173,31 +211,52 @@ impl Editor {
             self.go_aligned(page, super::scroll::Align::Top);
         }
         if hit.kind == TextKind::Pdf {
-            self.show_pdf_matches(ctx, search.query.clone());
+            self.show_pdf_matches(ctx, search.query.clone(), hit.element.clone());
         } else {
             self.clear_pdf_matches();
         }
         search.current = Some(index);
         search.scroll_list = true;
-        let (kind, element) = (hit.kind, hit.element.clone());
+        let (kind, element, page_id) = (hit.kind, hit.element.clone(), hit.page_id.clone());
         let marks_report = search.report.take();
         if let Some(Ok(report)) = &marks_report {
             self.mark_hits(report, search.current);
         }
         search.report = marks_report;
-        search.reveal = element.and_then(|id| {
-            self.search_marks
-                .iter()
-                .find(|(_, _, current)| *current)
-                .map(|(_, b, _)| (page, (b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
-                .filter(|_| kind != TextKind::Pdf && !id.is_empty())
-        });
+        search.reveal_pdf_element = None;
+        search.reveal = if kind == TextKind::Pdf {
+            element.and_then(|id| {
+                if id.is_empty() {
+                    return None;
+                }
+                if let Some((x, y)) = self.pdf_element_match_point(&page_id, &id) {
+                    return Some((page, x, y));
+                }
+                search.reveal_pdf_element = Some((page, id.clone()));
+                self.file.pages.get(&page_id).and_then(|p| {
+                    p.elements
+                        .iter()
+                        .find(|e| e.id().is_some_and(|e| e == id.as_str()))
+                        .and_then(kritzel_core::geom::element_bounds)
+                        .map(|b| (page, (b.l + b.r) / 2.0, b.t + (b.b - b.t).min(240.0) * 0.5))
+                })
+            })
+        } else {
+            element.and_then(|id| {
+                self.search_marks
+                    .iter()
+                    .find(|(_, _, current)| *current)
+                    .map(|(_, b, _)| (page, (b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
+                    .filter(|_| !id.is_empty())
+            })
+        };
     }
 
     /// A new report: mark what is on the current page, without jumping (none there: nothing moves).
     fn place_report(&mut self, ctx: &egui::Context, search: &mut SearchWindow) {
         search.placed = true;
         search.current = None;
+        search.reveal_pdf_element = None;
         let Some(Ok(report)) = &search.report else {
             self.search_marks.clear();
             return;
@@ -208,6 +267,10 @@ impl Editor {
             .hits
             .iter()
             .any(|hit| hit.page_id == here && hit.kind == TextKind::Pdf);
+        let active_pdf_element = first
+            .and_then(|i| report.hits.get(i))
+            .filter(|hit| hit.kind == TextKind::Pdf)
+            .and_then(|hit| hit.element.clone());
         let marks_report = search.report.take();
         if let Some(Ok(report)) = &marks_report {
             self.mark_hits(report, first);
@@ -216,12 +279,23 @@ impl Editor {
         search.current = first;
         search.scroll_list = first.is_some();
         if pdf_here {
-            self.show_pdf_matches(ctx, search.query.clone());
+            self.show_pdf_matches(ctx, search.query.clone(), active_pdf_element);
         }
     }
 
     /// Brings the chosen hit into view once its page is laid out.
     fn reveal_hit(&mut self, search: &mut SearchWindow) {
+        if let Some((page, id)) = search.reveal_pdf_element.clone() {
+            if page == self.page {
+                let page_id = self.page_ref().id.clone();
+                if let Some((x, y)) = self.pdf_element_match_point(&page_id, &id) {
+                    search.reveal_pdf_element = None;
+                    search.reveal = Some((page, x, y));
+                }
+            } else {
+                search.reveal_pdf_element = None;
+            }
+        }
         let Some((page, x, y)) = search.reveal else {
             return;
         };
@@ -354,9 +428,11 @@ impl Editor {
                         });
                         if start {
                             search.report = None;
+                            let sidecar_dir = editor.path.as_ref().map(|p| p.with_extension("src"));
                             search.task = Some(SearchTask::start(
                                 ui.ctx(),
                                 &editor.file,
+                                sidecar_dir,
                                 search.query.clone(),
                             ));
                         }
@@ -792,5 +868,57 @@ mod tests {
         };
         full(&mut ed, &ctx, vec![escape], vec![]);
         assert!(ed.search_window.is_none());
+    }
+
+    #[test]
+    fn inserted_pdf_pages_on_canvas_are_searchable_highlighted_and_revealed() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        let page_id = ed.file.meta.pages[0].id.clone();
+        // Place a two-page PDF far down on the canvas so revealing it must pan.
+        let bytes = include_bytes!("../../kritzel-core/tests/fixtures/media.pdf").to_vec();
+        let ids = kritzel_core::assets::place_pdf_pages(
+            &mut ed.file,
+            &page_id,
+            "slides",
+            bytes,
+            (80.0, 2000.0),
+            24.0,
+        )
+        .unwrap();
+        assert_eq!(ids.len(), 2);
+
+        let ctx = egui::Context::default();
+        full(&mut ed, &ctx, vec![], vec![]);
+        let report = BookText::with_pdf(&ed.file).search("zweite seite", || false);
+        assert_eq!(report.hits.len(), 1);
+        assert_eq!(report.hits[0].kind, TextKind::Pdf);
+        assert_eq!(report.hits[0].element.as_deref(), Some(ids[1].as_str()));
+
+        ed.begin_search();
+        let mut search = ed.search_window.take().unwrap();
+        search.query = "zweite seite".into();
+        search.report = Some(Ok(report));
+        ed.go_to_hit(&ctx, &mut search, 0);
+        // Should schedule revealing the inserted PDF element (and not paint a whole-image search mark).
+        assert!(ed.search_marks.is_empty());
+        assert!(search.reveal.is_some());
+        let before_y = ed.offset.y;
+        ed.reveal_hit(&mut search);
+        assert!(
+            ed.offset.y < before_y,
+            "stepping to an inserted PDF hit below the viewport must scroll down to it"
+        );
+        // Wait briefly for the background PDF match job to deliver word highlight bounds.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut found_point = None;
+        while std::time::Instant::now() < deadline {
+            if let Some(pt) = ed.pdf_element_match_point(&page_id, &ids[1]) {
+                found_point = Some(pt);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (_, match_y) = found_point.expect("PDF match bounds inside inserted page image");
+        assert!(match_y > 2000.0, "match coordinates map into canvas space");
     }
 }

@@ -76,3 +76,77 @@ fn finds_embedded_pdf_text_and_counts_missing_or_invalid_pages() {
     let second = book.search("zweite seite", || false);
     assert_eq!(second.hits[0].page_id, "pdf1");
 }
+
+#[cfg(feature = "pdf")]
+#[test]
+fn finds_inserted_pdf_pages_and_clips_on_canvas() {
+    let mut file = notebook();
+    let bytes = include_bytes!("fixtures/media.pdf").to_vec();
+    let ids = kritzel_core::assets::place_pdf_pages(
+        &mut file,
+        "p1",
+        "canvaspdf",
+        bytes,
+        (40.0, 80.0),
+        16.0,
+    )
+    .unwrap();
+    assert_eq!(ids.len(), 2);
+
+    // Also attach a PDF clip with embedded clipText on page 2.
+    let layout = kritzel_core::pdf_select::PageText {
+        text: "Aufgabe Kraftfluss".into(),
+        glyphs: "Aufgabe Kraftfluss"
+            .char_indices()
+            .enumerate()
+            .map(|(i, (byte, ch))| kritzel_core::pdf_select::TextGlyph {
+                range: byte..byte + ch.len_utf8(),
+                bounds: kritzel_core::geom::Bounds {
+                    l: 0.05 + i as f64 * 0.04,
+                    t: 0.2,
+                    r: 0.09 + i as f64 * 0.04,
+                    b: 0.4,
+                },
+            })
+            .collect(),
+    };
+    let clip_value = kritzel_core::clip_text::encode(&layout, [0.0, 0.0, 1.0, 1.0]).unwrap();
+    let mut clip_img: kritzel_core::Element = serde_json::from_value(json!({
+        "t": "i", "id": "clip1", "file": "clip1.png", "x": 10.0, "y": 20.0, "w": 200.0, "h": 100.0
+    }))
+    .unwrap();
+    if let kritzel_core::Element::Image(ref mut image) = clip_img {
+        image
+            .extra
+            .insert(kritzel_core::clip_text::KEY.into(), clip_value);
+    }
+    file.pages.get_mut("p2").unwrap().elements.push(clip_img);
+
+    assert_eq!(
+        kritzel_core::search::pdf_source_names(&file),
+        vec!["canvaspdf".to_string()]
+    );
+
+    let book = BookText::with_pdf(&file);
+    let first = book.search("mathe: 2 + 2", || false);
+    assert_eq!(first.hits.len(), 1);
+    assert_eq!(first.hits[0].kind, TextKind::Pdf);
+    assert_eq!(first.hits[0].page_id, "p1");
+    assert_eq!(first.hits[0].element.as_deref(), Some(ids[0].as_str()));
+
+    let second = book.search("zweite seite", || false);
+    assert_eq!(second.hits.len(), 1);
+    assert_eq!(second.hits[0].page_id, "p1");
+    assert_eq!(second.hits[0].element.as_deref(), Some(ids[1].as_str()));
+
+    let clip = book.search("kraftfluss", || false);
+    assert_eq!(clip.hits.len(), 1);
+    assert_eq!(clip.hits[0].kind, TextKind::Pdf);
+    assert_eq!(clip.hits[0].page_id, "p2");
+    assert_eq!(clip.hits[0].element.as_deref(), Some("clip1"));
+
+    // Verify match_bounds locates the word inside the decoded clip layout.
+    let rects = layout.match_bounds("kraftfluss");
+    assert_eq!(rects.len(), 1);
+    assert!(rects[0].l > 0.3 && rects[0].r > rects[0].l);
+}

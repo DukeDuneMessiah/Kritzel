@@ -117,10 +117,18 @@ pub(super) struct PdfJob {
     at: (f64, f64),
     bytes: Arc<Vec<u8>>,
 }
+type PdfMatchResult = (Vec<Bounds>, Vec<(String, Bounds)>);
+
 struct PdfMatches {
     page: String,
-    bounds: Vec<Bounds>,
-    pending: Option<mpsc::Receiver<Vec<Bounds>>>,
+    query: String,
+    /// Highlight rectangles on the page's background PDF (fractions 0..1 of the page).
+    background: Vec<Bounds>,
+    /// Highlight rectangles on inserted PDF page images or PDF clips (in page coordinates), tagged with element ID.
+    elements: Vec<(String, Bounds)>,
+    /// Currently selected inserted PDF image/clip element ID (gets an accent outline on its matches).
+    active_element: Option<String>,
+    pending: Option<mpsc::Receiver<PdfMatchResult>>,
 }
 impl Default for Media {
     fn default() -> Self {
@@ -176,27 +184,142 @@ impl Editor {
         self.media.matches.take().is_some()
     }
 
-    pub(super) fn show_pdf_matches(&mut self, ctx: &egui::Context, query: String) {
-        self.clear_pdf_matches();
+    pub(super) fn show_pdf_matches(
+        &mut self,
+        ctx: &egui::Context,
+        query: String,
+        active_element: Option<String>,
+    ) {
         let page = self.page_ref().clone();
-        let Some((_, index, bytes)) = self.pdf_source(&page) else {
+        if let Some(existing) = &mut self.media.matches
+            && existing.page == page.id
+            && existing.query == query
+        {
+            existing.active_element = active_element;
             return;
-        };
+        }
+        self.clear_pdf_matches();
+        let bg = self
+            .pdf_source(&page)
+            .map(|(_, index, bytes)| (bytes, index));
+        // Inserted PDF pages (`src`/`idx`) and PDF clips (`clipText`) on the current page.
+        let mut pdf_elements: Vec<(String, Arc<Vec<u8>>, usize, Bounds)> = Vec::new();
+        let mut clip_elements: Vec<(String, kritzel_core::pdf_select::PageText, Bounds)> =
+            Vec::new();
+        let elements: Vec<kritzel_core::model::Element> = self.elements().to_vec();
+        for element in &elements {
+            let kritzel_core::model::Element::Image(image) = element else {
+                continue;
+            };
+            let rect = Bounds {
+                l: image.x,
+                t: image.y,
+                r: image.x + image.w,
+                b: image.y + image.h,
+            };
+            if let Some((source, index)) = assets::pdf_image_source(element) {
+                if let Some(bytes) = self.source_bytes(&source) {
+                    pdf_elements.push((image.id.clone(), bytes, index, rect));
+                }
+            } else if let Some(layout) = kritzel_core::clip_text::decode(image) {
+                clip_elements.push((image.id.clone(), layout, rect));
+            }
+        }
+        if bg.is_none() && pdf_elements.is_empty() && clip_elements.is_empty() {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
+        let job_query = query.clone();
         host::spawn_job(move || {
-            let bounds = std::panic::catch_unwind(|| pdf::page_matches(bytes, index, &query))
-                .ok()
-                .and_then(Result::ok)
+            let background = bg
+                .and_then(|(bytes, index)| {
+                    std::panic::catch_unwind(|| pdf::page_matches(bytes, index, &job_query))
+                        .ok()
+                        .and_then(Result::ok)
+                })
                 .unwrap_or_default();
-            let _ = tx.send(bounds);
+            let mut elem_bounds = Vec::new();
+            for (id, bytes, index, place) in pdf_elements {
+                let found =
+                    std::panic::catch_unwind(|| pdf::page_matches(bytes, index, &job_query))
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default();
+                let (w, h) = (place.r - place.l, place.b - place.t);
+                for b in found {
+                    elem_bounds.push((
+                        id.clone(),
+                        Bounds {
+                            l: place.l + b.l * w,
+                            t: place.t + b.t * h,
+                            r: place.l + b.r * w,
+                            b: place.t + b.b * h,
+                        },
+                    ));
+                }
+            }
+            for (id, layout, place) in clip_elements {
+                let (w, h) = (place.r - place.l, place.b - place.t);
+                for b in layout.match_bounds(&job_query) {
+                    elem_bounds.push((
+                        id.clone(),
+                        Bounds {
+                            l: place.l + b.l * w,
+                            t: place.t + b.t * h,
+                            r: place.l + b.r * w,
+                            b: place.t + b.b * h,
+                        },
+                    ));
+                }
+            }
+            let _ = tx.send((background, elem_bounds));
             ctx.request_repaint();
         });
         self.media.matches = Some(PdfMatches {
             page: page.id,
-            bounds: vec![],
+            query,
+            background: vec![],
+            elements: vec![],
+            active_element,
             pending: Some(rx),
         });
+    }
+
+    fn poll_pdf_matches(&mut self) {
+        let Some(matches) = &mut self.media.matches else {
+            return;
+        };
+        let Some(pending) = &matches.pending else {
+            return;
+        };
+        match pending.try_recv() {
+            Ok((background, elements)) => {
+                matches.background = background;
+                matches.elements = elements;
+                matches.pending = None;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => matches.pending = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Center of the first highlighted match inside an inserted PDF image or clip (page coordinates), if ready.
+    pub(super) fn pdf_element_match_point(
+        &mut self,
+        page: &str,
+        element: &str,
+    ) -> Option<(f64, f64)> {
+        self.poll_pdf_matches();
+        let matches = self.media.matches.as_ref()?;
+        if matches.page != page || matches.pending.is_some() {
+            return None;
+        }
+        matches
+            .elements
+            .iter()
+            .find(|(id, _)| id == element)
+            .map(|(_, b)| ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
     }
 
     pub(super) fn paint_pdf_matches(
@@ -205,30 +328,58 @@ impl Editor {
         page: &PageRef,
         rect: Rect,
     ) {
-        let Some(matches) = &mut self.media.matches else {
+        self.poll_pdf_matches();
+        let Some(matches) = &self.media.matches else {
             return;
         };
-        if matches.page != page.id {
+        if matches.page != page.id || matches.background.is_empty() {
             return;
-        }
-        if let Some(pending) = &matches.pending {
-            match pending.try_recv() {
-                Ok(bounds) => {
-                    matches.bounds = bounds;
-                    matches.pending = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => matches.pending = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
         }
         let to_screen =
             |x: f64, y: f64| rect.min + vec2(x as f32 * rect.width(), y as f32 * rect.height());
-        for bounds in &matches.bounds {
+        for bounds in &matches.background {
             let area =
                 Rect::from_min_max(to_screen(bounds.l, bounds.t), to_screen(bounds.r, bounds.b))
                     .intersect(rect);
             if area.is_positive() {
                 painter.rect_filled(area, 1.0, Color32::from_rgba_unmultiplied(255, 197, 0, 96));
+            }
+        }
+    }
+
+    /// Highlight rectangles on inserted PDF page images and clips, drawn over the finished elements layer.
+    pub(super) fn paint_pdf_element_matches(
+        &mut self,
+        painter: &egui::Painter,
+        page: &str,
+        view: super::View,
+    ) {
+        self.poll_pdf_matches();
+        let Some(matches) = &self.media.matches else {
+            return;
+        };
+        if matches.page != page || matches.elements.is_empty() {
+            return;
+        }
+        let clip = painter.clip_rect();
+        for (id, bounds) in &matches.elements {
+            let area = Rect::from_min_max(
+                view.to_screen(bounds.l as f32, bounds.t as f32),
+                view.to_screen(bounds.r as f32, bounds.b as f32),
+            );
+            if !area.intersects(clip) {
+                continue;
+            }
+            let active = matches.active_element.as_deref() == Some(id.as_str());
+            let fill = Color32::from_rgba_unmultiplied(255, 197, 0, if active { 115 } else { 78 });
+            painter.rect_filled(area, 2.0, fill);
+            if active {
+                painter.rect_stroke(
+                    area,
+                    2.0,
+                    egui::Stroke::new(1.5, Color32::from_rgb(0xF5, 0x8A, 0x00)),
+                    egui::StrokeKind::Outside,
+                );
             }
         }
     }

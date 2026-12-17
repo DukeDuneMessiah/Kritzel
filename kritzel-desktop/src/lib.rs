@@ -248,6 +248,14 @@ impl Config {
         {
             settings.one_note_layout = true;
         }
+        // Existing desktop configs that never saved `penPrediction` relied on the previous desktop-on default;
+        // brand-new installations (`v.get("settings").is_none()`) start with prediction off.
+        if !cfg!(target_arch = "wasm32")
+            && v.get("settings")
+                .is_some_and(|s| s.get("penPrediction").is_none())
+        {
+            settings.pen_prediction = Some(true);
+        }
         if v.get("settings").and_then(|s| s.get("darkMode")).is_none() {
             settings.dark_mode = match v.get("theme").and_then(|t| t.as_str()) {
                 Some("light") => 1,
@@ -529,7 +537,7 @@ struct App {
     /// The window had focus in the last frame (a switch to "lost" saves immediately).
     was_focused: bool,
     show_stats: bool,
-    applied_theme: Option<(egui::Theme, bool)>,
+    applied_theme: Option<(egui::Theme, crate::theme::ThemeStyle, bool)>,
     frames: VecDeque<Instant>,
     frame_ms: f32,
     /// Trace log for the latency hunt (`KRITZEL_TRACE=datei.csv`): one line per frame.
@@ -705,7 +713,8 @@ impl App {
             cfg.root = Some(PathBuf::from("browser"));
         }
         let mut open_file = None;
-        if !PREDICT_FROM_ENV.load(std::sync::atomic::Ordering::Relaxed) {
+        // Tests run in parallel and share the process-global `PREDICT_MS` (e.g. `native_wet` tests).
+        if !cfg!(test) && !PREDICT_FROM_ENV.load(std::sync::atomic::Ordering::Relaxed) {
             editor::PREDICT_MS.store(
                 cfg.settings.prediction_ms(cfg!(target_arch = "wasm32")),
                 std::sync::atomic::Ordering::Relaxed,
@@ -865,7 +874,8 @@ impl App {
             "light" => false,
             _ => ctx.system_theme() == Some(egui::Theme::Dark),
         };
-        if dark { Theme::DARK } else { Theme::LIGHT }
+        let style = crate::theme::ThemeStyle::parse(self.cfg.settings.ui_theme());
+        style.theme(dark)
     }
 
     fn toast(&mut self, s: impl Into<String>) {
@@ -2103,7 +2113,7 @@ impl eframe::App for App {
                 self.toast(text);
             }
         }
-        let theme = (ctx.theme(), th.dark);
+        let theme = (ctx.theme(), th.style, th.dark);
         if self.applied_theme != Some(theme) {
             th.apply(&ctx);
             self.applied_theme = Some(theme);
@@ -4140,4 +4150,46 @@ fn export_vector(
             glyphs: Some(kritzel_core::diagram::Glyphs::from_json(glyph_json)),
         },
     )
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::Config;
+    use serde_json::json;
+
+    #[test]
+    fn fresh_install_disables_prediction_scribble_and_tap_gestures_while_existing_configs_keep_them()
+     {
+        let fresh = Config::from_json(serde_json::Value::Null);
+        assert!(!fresh.settings.pen_prediction_enabled());
+        assert_eq!(fresh.settings.prediction_ms(false), 0);
+        assert!(!fresh.settings.scribble_erase);
+        assert!(!fresh.settings.finger_undo);
+        assert!(!fresh.settings.finger_clipboard);
+        assert!(!fresh.settings.double_tip_toggle);
+        assert!(!fresh.settings.triple_tip_next_pen);
+        assert_eq!(fresh.settings.ui_theme(), "paper");
+
+        let existing = Config::from_json(json!({
+            "settings": {
+                "scribbleErase": true,
+                "fingerUndo": true,
+                "doubleTip": true,
+                "tripleTipNextPen": true,
+                "uiTheme": "atelier"
+            }
+        }));
+        assert!(existing.settings.pen_prediction_enabled());
+        assert_eq!(existing.settings.prediction_ms(false), 60);
+        assert!(existing.settings.scribble_erase);
+        assert!(existing.settings.finger_undo);
+        assert!(existing.settings.double_tip_toggle);
+        assert!(existing.settings.triple_tip_next_pen);
+        assert_eq!(existing.settings.ui_theme(), "atelier");
+
+        let existing_off = Config::from_json(json!({
+            "settings": { "penPrediction": false }
+        }));
+        assert!(!existing_off.settings.pen_prediction_enabled());
+    }
 }

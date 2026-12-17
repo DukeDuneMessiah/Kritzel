@@ -151,6 +151,10 @@ impl Editor {
                     &to_screen,
                     &to_page,
                 );
+                if !self.search_marks.is_empty() {
+                    let page_id = self.page_ref().id.clone();
+                    self.paint_search_marks(&painter, &page_id, view);
+                }
             }
             return;
         }

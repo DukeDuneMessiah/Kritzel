@@ -26,13 +26,7 @@ fn invalid_known_values_are_bounded_without_changing_future_fields() {
 #[test]
 fn all_android_preferences_and_legacy_pen_bindings_have_one_shared_model() {
     let defaults = Settings::default();
-    assert!(
-        defaults.stylus_only
-            && defaults.shape_recognition
-            && defaults.double_tip_toggle
-            && defaults.triple_tip_next_pen
-            && defaults.finger_undo
-    );
+    assert!(defaults.stylus_only && defaults.shape_recognition);
     assert!(
         defaults.auto_backup
             && defaults.backup_to_cloud
@@ -41,7 +35,11 @@ fn all_android_preferences_and_legacy_pen_bindings_have_one_shared_model() {
             && defaults.quick_hint
     );
     assert!(
-        !defaults.finger_clipboard
+        !defaults.scribble_erase
+            && !defaults.double_tip_toggle
+            && !defaults.triple_tip_next_pen
+            && !defaults.finger_undo
+            && !defaults.finger_clipboard
             && !defaults.ink_search
             && !defaults.marker_square
             && !defaults.bug_reports
@@ -82,10 +80,11 @@ fn settings_patch_keeps_other_sections_and_failed_patch_keeps_everything() {
 }
 
 #[test]
-fn pen_prediction_is_off_in_the_browser_unless_chosen() {
+fn pen_prediction_is_off_by_default_unless_chosen() {
     use kritzel_core::settings::Settings;
     let mut s = Settings::default();
-    assert_eq!(s.prediction_ms(false), 60);
+    assert!(!s.pen_prediction_enabled());
+    assert_eq!(s.prediction_ms(false), 0);
     assert_eq!(s.prediction_ms(true), 0);
     s.pen_prediction = Some(true);
     s.pen_prediction_ms = 30;

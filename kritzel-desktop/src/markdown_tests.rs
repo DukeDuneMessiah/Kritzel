@@ -1160,7 +1160,8 @@ fn a_card_is_written_right_on_the_page() {
     // Rendered and back, still on the page.
     b.click("Gerendert");
     assert!(b.find("Tabelle").is_none(), "no writing tools there");
-    b.click("Text");
+    // The Ribbon also has a "Text" tool button at the top; click the card's "Text" toggle further down.
+    b.press(b.at_most("Text", |p| p.y), egui::PointerButton::Primary);
     b.run(vec![]);
     b.run(vec![egui::Event::Text("?".into())]);
     b.key(Key::Escape, Modifiers::NONE);

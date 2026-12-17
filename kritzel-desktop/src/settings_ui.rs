@@ -409,24 +409,47 @@ fn render_page(
         let available = ui.available_size();
         ui.horizontal_top(|ui| {
             if wide {
+                let nav_w = if th.is_expressive() { 252. } else { 236. };
                 ui.allocate_ui_with_layout(
-                    vec2(236., available.y),
+                    vec2(nav_w, available.y),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        search.field(ui, th, icons);
-                        ui.add_space(8.);
-                        ui.spacing_mut().item_spacing.y = 2.;
-                        let searching = search.active();
-                        for (i, (label, icon)) in SECTIONS.iter().enumerate() {
-                            let on = !searching && state.section == i;
-                            if nav_item(ui, th, icons, label, icon, on).clicked() {
-                                state.section = i;
-                                search.clear_query();
+                        let mut render_nav = |ui: &mut egui::Ui| {
+                            search.field(ui, th, icons);
+                            ui.add_space(8.);
+                            ui.spacing_mut().item_spacing.y =
+                                if th.is_expressive() { 4. } else { 2. };
+                            let searching = search.active();
+                            for (i, (label, icon)) in SECTIONS.iter().enumerate() {
+                                let on = !searching && state.section == i;
+                                if nav_item(ui, th, icons, i, label, icon, on).clicked() {
+                                    state.section = i;
+                                    search.clear_query();
+                                }
                             }
+                        };
+                        if th.is_expressive() {
+                            egui::Frame::new()
+                                .fill(th.surface)
+                                .stroke(Stroke::new(1., th.line))
+                                .corner_radius(16.)
+                                .inner_margin(egui::Margin::same(10))
+                                .shadow(egui::Shadow {
+                                    offset: [0, 2],
+                                    blur: 12,
+                                    spread: 0,
+                                    color: Color32::from_black_alpha(if th.dark { 34 } else { 14 }),
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width(nav_w - 22.);
+                                    render_nav(ui);
+                                });
+                        } else {
+                            render_nav(ui);
                         }
                     },
                 );
-                ui.add_space(12.);
+                ui.add_space(if th.is_expressive() { 16. } else { 12. });
             }
             // Desktop: content at most 780 wide; tablet like the legacy Android app across the whole remaining width.
             let max_width = if cfg!(target_os = "android") {
@@ -477,34 +500,73 @@ fn nav_item(
     ui: &mut egui::Ui,
     th: &Theme,
     icons: &mut Icons,
+    index: usize,
     label: &str,
     icon: &'static str,
     active: bool,
 ) -> egui::Response {
     // Tablet like the legacy Android app: 48 dp rows without an icon.
     let android = cfg!(target_os = "android");
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(228., if android { 48. } else { 40. }),
-        egui::Sense::click(),
-    );
+    let expressive = th.is_expressive();
+    let row_w = if expressive {
+        ui.available_width().max(180.)
+    } else {
+        228.
+    };
+    let row_h = if android {
+        48.
+    } else if expressive {
+        42.
+    } else {
+        40.
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(row_w, row_h), egui::Sense::click());
+    let radius = if expressive { 11. } else { 10. };
     if active {
-        ui.painter().rect_filled(rect, 10., th.accc);
+        ui.painter().rect_filled(rect, radius, th.accc);
+        if expressive {
+            let bar = Rect::from_min_size(
+                pos2(rect.left() + 2., rect.center().y - 10.),
+                vec2(3.5, 20.),
+            );
+            ui.painter().rect_filled(bar, 2., th.acc);
+        }
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 10., th.hover());
+        ui.painter().rect_filled(rect, radius, th.hover());
     }
-    let color = if active { th.acc } else { th.ink };
+    let text_color = if active { th.acc } else { th.ink };
     if !android {
-        icons.paint(
-            ui.painter(),
-            pos2(rect.left() + 22., rect.center().y),
-            19.,
-            icon,
-            color,
-        );
+        if expressive {
+            let accent = th.section_accent(index);
+            let badge =
+                Rect::from_center_size(pos2(rect.left() + 24., rect.center().y), vec2(28., 28.));
+            let badge_fill = if active {
+                accent.gamma_multiply(if th.dark { 0.24 } else { 0.16 })
+            } else {
+                accent.gamma_multiply(if th.dark { 0.16 } else { 0.12 })
+            };
+            ui.painter().rect_filled(badge, 8., badge_fill);
+            icons.paint(ui.painter(), badge.center(), 17., icon, accent);
+        } else {
+            icons.paint(
+                ui.painter(),
+                pos2(rect.left() + 22., rect.center().y),
+                19.,
+                icon,
+                text_color,
+            );
+        }
     }
     ui.painter().text(
         pos2(
-            rect.left() + if android { 16. } else { 42. },
+            rect.left()
+                + if android {
+                    16.
+                } else if expressive {
+                    46.
+                } else {
+                    42.
+                },
             rect.center().y,
         ),
         Align2::LEFT_CENTER,
@@ -513,9 +575,9 @@ fn nav_item(
             if android { 16. } else { 14. },
             if active { W::Semi } else { W::Medium },
         ),
-        color,
+        text_color,
     );
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Response {
@@ -524,17 +586,20 @@ fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Respo
         .layout_no_wrap(crate::i18n::tx(label), font(13., W::Medium), th.ink);
     let (rect, response) =
         ui.allocate_exact_size(vec2(galley.size().x + 28., 34.), egui::Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        17.,
-        if active {
-            th.accc
-        } else if response.hovered() {
-            th.hover()
-        } else {
-            Color32::TRANSPARENT
-        },
-    );
+    let fill = if active {
+        th.accc
+    } else if response.hovered() {
+        th.hover()
+    } else if th.is_expressive() {
+        th.surface
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 17., fill);
+    if th.is_expressive() && !active {
+        ui.painter()
+            .rect_stroke(rect, 17., Stroke::new(1., th.line), StrokeKind::Inside);
+    }
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -1171,6 +1236,47 @@ fn header_bar_editor(
     changed
 }
 
+fn card_heading(ui: &mut egui::Ui, title: &str, th: &Theme) -> egui::Response {
+    if th.is_expressive() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.;
+            let (dot, _) = ui.allocate_exact_size(vec2(6., 14.), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), 3., th.acc.gamma_multiply(0.85));
+            ui.label(
+                egui::RichText::new(crate::i18n::tx(title).to_uppercase())
+                    .font(font(11.5, W::Semi))
+                    .color(th.muted),
+            )
+        })
+        .inner
+    } else {
+        ui.label(
+            egui::RichText::new(crate::i18n::tx(title).to_uppercase())
+                .font(font(11.5, W::Semi))
+                .color(th.muted),
+        )
+    }
+}
+
+fn card_frame(th: &Theme) -> egui::Frame {
+    let frame = egui::Frame::new()
+        .fill(th.surface)
+        .stroke(Stroke::new(1., th.line))
+        .corner_radius(if th.is_expressive() { 16. } else { 14. })
+        .inner_margin(egui::Margin::symmetric(16, 2));
+    if th.is_expressive() {
+        frame.shadow(egui::Shadow {
+            offset: [0, 2],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(if th.dark { 32 } else { 14 }),
+        })
+    } else {
+        frame
+    }
+}
+
 /// Card like in the settings, for other dialogs (export, …): heading, rows with a thin line.
 pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl FnOnce(&mut Card)) {
     if search::group(ui, title) {
@@ -1178,25 +1284,16 @@ pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl 
         return;
     }
     ui.add_space(6.);
-    let heading = ui.label(
-        egui::RichText::new(crate::i18n::tx(title).to_uppercase())
-            .font(font(11.5, W::Semi))
-            .color(th.muted),
-    );
+    let heading = card_heading(ui, title, th);
     search::jump(ui, title, &heading);
     let width = ui.available_width();
-    egui::Frame::new()
-        .fill(th.surface)
-        .stroke(Stroke::new(1., th.line))
-        .corner_radius(14.)
-        .inner_margin(egui::Margin::symmetric(16, 2))
-        .show(ui, |ui| {
-            ui.set_width((width - 34.).max(100.));
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing = vec2(10., 0.);
-                content(&mut Card { ui, th, rows: 0 });
-            });
+    card_frame(th).show(ui, |ui| {
+        ui.set_width((width - 34.).max(100.));
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 0.);
+            content(&mut Card { ui, th, rows: 0 });
         });
+    });
     ui.add_space(8.);
 }
 
@@ -1212,25 +1309,16 @@ fn card(
         return;
     }
     ui.add_space(6.);
-    let heading = ui.label(
-        egui::RichText::new(crate::i18n::tx(title).to_uppercase())
-            .font(font(11.5, W::Semi))
-            .color(th.muted),
-    );
+    let heading = card_heading(ui, title, th);
     search::jump(ui, title, &heading);
     let width = ui.available_width();
-    let response = egui::Frame::new()
-        .fill(th.surface)
-        .stroke(Stroke::new(1., th.line))
-        .corner_radius(14.)
-        .inner_margin(egui::Margin::symmetric(16, 2))
-        .show(ui, |ui| {
-            ui.set_width((width - 34.).max(100.));
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing = vec2(10., 0.);
-                content(&mut Card { ui, th, rows: 0 });
-            });
+    let response = card_frame(th).show(ui, |ui| {
+        ui.set_width((width - 34.).max(100.));
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 0.);
+            content(&mut Card { ui, th, rows: 0 });
         });
+    });
     #[cfg(test)]
     result.groups.push(response.response.rect);
     #[cfg(not(test))]
@@ -1640,6 +1728,21 @@ fn render_section(
                                 (2, "Dunkel", Mock::ThemeDark),
                             ],
                         );
+                    },
+                );
+                c.stacked(
+                    "Design-Stil",
+                    Some("Klassisch: schlichtes Papier und tiefes Schwarz. Atelier, Salbei und Morgenrot nutzen weichere Flächen und freundliche Farben – auch im Dunkelmodus."),
+                    |ui| {
+                        use crate::theme::ThemeStyle;
+                        let mut style = ThemeStyle::parse(s.ui_theme());
+                        let options: Vec<_> = ThemeStyle::ALL
+                            .into_iter()
+                            .map(|item| (item, item.label(), Mock::Style(item)))
+                            .collect();
+                        if tiles(ui, th, &mut style, &options) {
+                            s.ui_theme = style.setting_value().to_string();
+                        }
                     },
                 );
                 c.stacked(
@@ -2147,17 +2250,15 @@ fn render_section(
                     Some("Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen."),
                 );
                 c.preview(Anim::Smoothing(s.smoothing_level()));
-                let mut predict = s.pen_prediction.unwrap_or(!info.browser);
+                let mut predict = s.pen_prediction_enabled();
                 c.switch(
                     &mut predict,
                     "Stiftvorhersage",
-                    Some(if info.browser {
-                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt. Im Browser standardmässig aus."
-                    } else {
-                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt."
-                    }),
+                    Some(
+                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt.",
+                    ),
                 );
-                if predict != s.pen_prediction.unwrap_or(!info.browser) {
+                if predict != s.pen_prediction_enabled() {
                     s.pen_prediction = Some(predict);
                 }
                 let mut ms = s.pen_prediction_ms.clamp(10, 80);

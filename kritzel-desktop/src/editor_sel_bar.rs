@@ -35,13 +35,9 @@ pub(super) struct Look {
 impl Look {
     /// Top center: frosted glass, 1 dp border.
     pub fn top(th: &Theme) -> Look {
-        let (base, alpha) = if th.dark {
-            ((0x1E, 0x1F, 0x24), 0.86)
-        } else {
-            ((0xFF, 0xFF, 0xFF), 0.88)
-        };
+        let alpha = if th.dark { 0.86 } else { 0.88 };
         Look {
-            bg: Color32::from_rgba_unmultiplied(base.0, base.1, base.2, (alpha * 255.0) as u8),
+            bg: th.glass_surface(alpha),
             ink: th.ink,
             hover: th.surface2,
             on: th.acc.gamma_multiply(0.18),

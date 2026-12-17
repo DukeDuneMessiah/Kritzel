@@ -737,11 +737,7 @@ impl Editor {
 
     /// Menu in both views to put a note on the page.
     pub(super) fn note_items(&mut self, ui: &mut Ui) -> Option<EdAction> {
-        let th = if ui.visuals().dark_mode {
-            Theme::DARK
-        } else {
-            Theme::LIGHT
-        };
+        let th = Theme::from_ctx(ui.ctx());
         let icons = &mut self.text_icons;
         if super::pointer::menu_row(
             ui,

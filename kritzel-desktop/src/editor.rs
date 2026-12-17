@@ -3504,13 +3504,8 @@ impl Editor {
     pub(super) fn panel(ui: &Ui, r: Rect, th: &Theme, alpha: f32) {
         let p = ui.painter();
         Self::soft_shadow(p, r, 24, th);
-        let (base, a) = if th.dark {
-            ((0x1E, 0x1F, 0x24), 0.74)
-        } else {
-            ((0xFF, 0xFF, 0xFF), 0.76)
-        };
-        let a = (a * alpha).clamp(0.0, 1.0);
-        let glass = Color32::from_rgba_unmultiplied(base.0, base.1, base.2, (a * 255.0) as u8);
+        let a = if th.dark { 0.74 } else { 0.76 } * alpha;
+        let glass = th.glass_surface(a);
         p.rect(
             r,
             CornerRadius::same(24),
@@ -6169,6 +6164,15 @@ impl Editor {
         let mut shapes = self.paint_finished(ui, &painter, rect, view);
         self.push_live_shapes(&painter, th, view, &mut shapes);
         painter.extend(shapes);
+        if endless {
+            let page_id = self.page_ref().id.clone();
+            self.paint_pdf_element_matches(&painter, &page_id, view);
+        } else {
+            for (j, page_view) in self.drawn_pages(rect, view, 0.0) {
+                let page_id = self.file.meta.pages[j].id.clone();
+                self.paint_pdf_element_matches(&painter, &page_id, page_view);
+            }
+        }
         self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);
         self.show_focus_timer(ui, rect, th);

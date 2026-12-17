@@ -21,6 +21,7 @@ pub(crate) enum Mock {
     ThemeSystem,
     ThemeLight,
     ThemeDark,
+    Style(crate::theme::ThemeStyle),
     OneNote,
     NotebookNavigation,
     Classic,
@@ -138,63 +139,76 @@ fn tiles_sized<T: PartialEq + Clone>(
     options: &[(T, &str, Mock)],
     height: Option<f32>,
 ) -> bool {
-    let n = options.len().max(1) as f32;
+    let total = options.len().max(1);
     let gap = 10.0;
+    let available = ui.available_width();
+    // Wrap 4+ tiles into 2 columns on narrow windows/phones so every tile stays legible and tappable.
+    let cols = if total >= 4 && available < 460.0 {
+        2
+    } else {
+        total
+    };
+    let n = cols as f32;
     let (w, h) = match height {
-        Some(h) => (((ui.available_width() - gap * (n - 1.0)) / n).max(96.0), h),
+        Some(h) => (((available - gap * (n - 1.0)) / n).max(96.0), h),
         None => {
-            let w = ((ui.available_width() - gap * (n - 1.0)) / n).clamp(96.0, 200.0);
+            let w = ((available - gap * (n - 1.0)) / n).clamp(96.0, 200.0);
             (w, (w * 0.6).round())
         }
     };
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (option, label, mock) in options {
-            let (rect, response) = ui.allocate_exact_size(vec2(w, h + 28.0), Sense::click());
-            let on = value == option;
-            let picture = Rect::from_min_size(rect.min, vec2(w, h));
-            let p = ui.painter();
-            p.rect_filled(picture, CornerRadius::same(10), th.surface2);
-            draw_mock(&p.with_clip_rect(picture.shrink(1.0)), picture, *mock, th);
-            p.rect_stroke(
-                picture,
-                CornerRadius::same(10),
-                if on {
-                    Stroke::new(2.5, th.acc)
-                } else if response.hovered() {
-                    Stroke::new(1.5, th.line2)
-                } else {
-                    Stroke::new(1.0, th.line)
-                },
-                StrokeKind::Inside,
-            );
-            if on {
-                let badge = picture.right_top() + vec2(-14.0, 14.0);
-                p.circle_filled(badge, 9.0, th.acc);
-                p.line_segment(
-                    [badge + vec2(-4.0, 0.0), badge + vec2(-1.0, 3.0)],
-                    Stroke::new(2.0, th.onacc),
-                );
-                p.line_segment(
-                    [badge + vec2(-1.0, 3.0), badge + vec2(4.0, -3.0)],
-                    Stroke::new(2.0, th.onacc),
-                );
-            }
-            p.text(
-                pos2(rect.center().x, picture.bottom() + 14.0),
-                Align2::CENTER_CENTER,
-                crate::i18n::tx(label),
-                font(13.0, if on { W::Semi } else { W::Medium }),
-                if on { th.acc } else { th.ink },
-            );
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.clicked() && !on {
-                *value = option.clone();
-                changed = true;
-            }
+    for (row_idx, chunk) in options.chunks(cols).enumerate() {
+        if row_idx > 0 {
+            ui.add_space(6.0);
         }
-    });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (option, label, mock) in chunk {
+                let (rect, response) = ui.allocate_exact_size(vec2(w, h + 28.0), Sense::click());
+                let on = value == option;
+                let picture = Rect::from_min_size(rect.min, vec2(w, h));
+                let p = ui.painter();
+                p.rect_filled(picture, CornerRadius::same(10), th.surface2);
+                draw_mock(&p.with_clip_rect(picture.shrink(1.0)), picture, *mock, th);
+                p.rect_stroke(
+                    picture,
+                    CornerRadius::same(10),
+                    if on {
+                        Stroke::new(2.5, th.acc)
+                    } else if response.hovered() {
+                        Stroke::new(1.5, th.line2)
+                    } else {
+                        Stroke::new(1.0, th.line)
+                    },
+                    StrokeKind::Inside,
+                );
+                if on {
+                    let badge = picture.right_top() + vec2(-14.0, 14.0);
+                    p.circle_filled(badge, 9.0, th.acc);
+                    p.line_segment(
+                        [badge + vec2(-4.0, 0.0), badge + vec2(-1.0, 3.0)],
+                        Stroke::new(2.0, th.onacc),
+                    );
+                    p.line_segment(
+                        [badge + vec2(-1.0, 3.0), badge + vec2(4.0, -3.0)],
+                        Stroke::new(2.0, th.onacc),
+                    );
+                }
+                p.text(
+                    pos2(rect.center().x, picture.bottom() + 14.0),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::tx(label),
+                    font(13.0, if on { W::Semi } else { W::Medium }),
+                    if on { th.acc } else { th.ink },
+                );
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if response.clicked() && !on {
+                    *value = option.clone();
+                    changed = true;
+                }
+            }
+        });
+    }
     changed
 }
 
@@ -917,16 +931,139 @@ fn mini_notebook_navigation(p: &Painter, r: Rect, th: &Theme) {
     }
 }
 
+/// Mini workspace preview for a theme style: header bar, sidebar with colored dots, floating cards and palette strip.
+fn mini_theme_style(p: &Painter, r: Rect, style: crate::theme::ThemeStyle, dark: bool) {
+    let t = style.theme(dark);
+    p.rect_filled(r, CornerRadius::same(8), t.bg);
+    let head_h = (r.height() * 0.19).max(12.0);
+    let head = Rect::from_min_size(r.min, vec2(r.width(), head_h));
+    p.rect_filled(head, CornerRadius::ZERO, t.head);
+    p.hline(head.x_range(), head.bottom(), Stroke::new(0.8, t.line));
+    // Two pill tabs in the header.
+    let tab1 = Rect::from_min_size(
+        pos2(head.left() + 6.0, head.top() + head_h * 0.24),
+        vec2(r.width() * 0.24, head_h * 0.52),
+    );
+    let tab2 = Rect::from_min_size(
+        pos2(tab1.right() + 4.0, tab1.top()),
+        vec2(r.width() * 0.18, tab1.height()),
+    );
+    p.rect_filled(tab1, CornerRadius::same(4), t.acc);
+    p.rect_filled(tab2, CornerRadius::same(4), t.line2);
+
+    // Body: left mini sidebar + right cards.
+    let body = Rect::from_min_max(
+        pos2(r.left() + 6.0, head.bottom() + 6.0),
+        r.max - vec2(6.0, 6.0),
+    );
+    let side_w = (body.width() * 0.30).max(24.0);
+    let side = Rect::from_min_size(body.min, vec2(side_w, body.height()));
+    if t.is_expressive() {
+        p.rect_filled(side, CornerRadius::same(5), t.surface);
+        p.rect_stroke(
+            side,
+            CornerRadius::same(5),
+            Stroke::new(0.8, t.line),
+            StrokeKind::Inside,
+        );
+    }
+    let row_step = ((side.height() - 8.0) / 3.0).clamp(8.0, 14.0);
+    for i in 0..3 {
+        let row = Rect::from_min_size(
+            pos2(side.left() + 3.0, side.top() + 4.0 + i as f32 * row_step),
+            vec2(side.width() - 6.0, (row_step - 2.0).max(5.0)),
+        );
+        if i == 0 {
+            p.rect_filled(row, CornerRadius::same(3), t.accc);
+        }
+        let dot_c = pos2(row.left() + 4.5, row.center().y);
+        let dot_col = if t.is_expressive() {
+            t.section_accent(i)
+        } else if i == 0 {
+            t.acc
+        } else {
+            t.muted
+        };
+        p.circle_filled(dot_c, 2.2, dot_col);
+        let line_end = (row.right() - 3.0).max(dot_c.x + 5.0);
+        p.line_segment(
+            [
+                pos2(dot_c.x + 4.5, row.center().y),
+                pos2(line_end, row.center().y),
+            ],
+            Stroke::new(
+                1.8,
+                if i == 0 {
+                    t.acc
+                } else {
+                    t.muted.gamma_multiply(0.75)
+                },
+            ),
+        );
+    }
+
+    // Right: two rounded cards with text lines and an active toggle pill.
+    let content = Rect::from_min_max(pos2(side.right() + 6.0, body.top()), body.max);
+    let card_h = (content.height() - 5.0) * 0.52;
+    let card1 = Rect::from_min_size(content.min, vec2(content.width(), card_h));
+    let card2 = Rect::from_min_max(pos2(content.left(), card1.bottom() + 5.0), content.max);
+    for (idx, card) in [card1, card2].into_iter().enumerate() {
+        p.rect_filled(card, CornerRadius::same(5), t.surface);
+        p.rect_stroke(
+            card,
+            CornerRadius::same(5),
+            Stroke::new(0.8, t.line),
+            StrokeKind::Inside,
+        );
+        let y1 = card.top() + card.height() * 0.38;
+        let y2 = card.top() + card.height() * 0.70;
+        p.line_segment(
+            [
+                pos2(card.left() + 6.0, y1),
+                pos2(card.left() + card.width() * 0.56, y1),
+            ],
+            Stroke::new(2.0, t.ink.gamma_multiply(0.85)),
+        );
+        p.line_segment(
+            [
+                pos2(card.left() + 6.0, y2),
+                pos2(card.left() + card.width() * 0.42, y2),
+            ],
+            Stroke::new(1.5, t.muted.gamma_multiply(0.75)),
+        );
+        if idx == 0 {
+            // Active mini toggle pill on the right.
+            let pill =
+                Rect::from_center_size(pos2(card.right() - 12.0, card.center().y), vec2(14.0, 8.0));
+            p.rect_filled(pill, CornerRadius::same(4), t.acc);
+            p.circle_filled(pos2(pill.right() - 4.0, pill.center().y), 2.5, t.onacc);
+        } else {
+            // Three cheerful palette dots at the bottom right.
+            let swatches = t.swatch_preview();
+            for (k, col) in swatches.into_iter().enumerate() {
+                let cx = card.right() - 7.0 - (2 - k) as f32 * 8.5;
+                p.circle_filled(pos2(cx, card.center().y), 3.0, col);
+            }
+        }
+    }
+    p.rect_stroke(
+        r,
+        CornerRadius::same(8),
+        Stroke::new(0.8, t.line),
+        StrokeKind::Inside,
+    );
+}
+
 fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
     let inner = r.shrink(10.0);
     match mock {
-        Mock::ThemeLight => mini_window(p, inner, &Theme::LIGHT, true),
-        Mock::ThemeDark => mini_window(p, inner, &Theme::DARK, true),
+        Mock::ThemeLight => mini_window(p, inner, &th.style.theme(false), true),
+        Mock::ThemeDark => mini_window(p, inner, &th.style.theme(true), true),
         Mock::ThemeSystem => {
-            mini_window(p, inner, &Theme::LIGHT, true);
+            mini_window(p, inner, &th.style.theme(false), true);
             // Right half dark: follows the system.
             let half = Rect::from_min_max(pos2(inner.center().x, inner.top()), inner.max);
-            mini_window(&p.with_clip_rect(half), inner, &Theme::DARK, true);
+            mini_window(&p.with_clip_rect(half), inner, &th.style.theme(true), true);
             p.line_segment(
                 [
                     pos2(inner.center().x, inner.top()),
@@ -935,6 +1072,7 @@ fn draw_mock(p: &Painter, r: Rect, mock: Mock, th: &Theme) {
                 Stroke::new(1.5, th.acc),
             );
         }
+        Mock::Style(style) => mini_theme_style(p, r.shrink(6.0), style, th.dark),
         Mock::OneNote => mini_window(p, inner, th, true),
         Mock::NotebookNavigation => mini_notebook_navigation(p, inner, th),
         Mock::Classic => {

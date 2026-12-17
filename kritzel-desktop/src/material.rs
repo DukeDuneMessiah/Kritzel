@@ -10,8 +10,11 @@ fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-/// `surfaceContainerHigh` from Material 3 (dark 2B2930, light ECE6F0).
+/// `surfaceContainerHigh` from Material 3 (classic: dark 2B2930, light ECE6F0; expressive themes: `th.surface`).
 fn surface(th: &Theme) -> Color32 {
+    if th.is_expressive() {
+        return th.surface;
+    }
     if th.dark {
         rgb(0x2B2930)
     } else {
@@ -21,6 +24,9 @@ fn surface(th: &Theme) -> Color32 {
 
 /// `secondaryContainer`: slider track and selected chip.
 fn container(th: &Theme) -> Color32 {
+    if th.is_expressive() {
+        return th.accc;
+    }
     if th.dark {
         rgb(0x4A4458)
     } else {
@@ -30,6 +36,9 @@ fn container(th: &Theme) -> Color32 {
 
 /// `outline` from Material 3.
 fn outline(th: &Theme) -> Color32 {
+    if th.is_expressive() {
+        return th.muted;
+    }
     if th.dark {
         rgb(0x938F99)
     } else {
@@ -286,11 +295,8 @@ pub(super) fn modal<R>(
         return egui::Modal::new(id).show(ctx, add);
     }
     let modal = egui::Modal::new(id).area(anchored(ctx, id));
-    let th = if ctx.global_style().visuals.dark_mode {
-        &Theme::DARK
-    } else {
-        &Theme::LIGHT
-    };
+    let active = Theme::from_ctx(ctx);
+    let th = &active;
     let frame = egui::Frame::new()
         .fill(surface(th))
         .corner_radius(CornerRadius::same(28))
@@ -326,7 +332,9 @@ fn style_dialog(ui: &mut Ui, th: &Theme) {
     style.spacing.icon_width = 24.0;
     style.spacing.icon_width_inner = 14.0;
     style.spacing.slider_rail_height = 16.0;
-    style.visuals.extreme_bg_color = if th.dark {
+    style.visuals.extreme_bg_color = if th.is_expressive() {
+        th.surface2
+    } else if th.dark {
         rgb(0x211F26)
     } else {
         rgb(0xF7F2FA)
