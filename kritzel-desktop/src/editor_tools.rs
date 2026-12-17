@@ -1885,6 +1885,26 @@ mod tests {
                 .unwrap(),
             );
         }
+        ed.elements_mut().push(
+            serde_json::from_value(serde_json::json!({
+                "t":"x","id":"shape-intro","x":48,"y":418,"size":16,"c":-16777216,
+                "text":"Gerade Formen: Beim Radieren soll die Lücke sofort sichtbar sein."
+            }))
+            .unwrap(),
+        );
+        for (id, y) in [("standard-shape", 515.0), ("precision-shape", 610.0)] {
+            let shape = kritzel_core::shapes::shape_from_drag(
+                "LINE",
+                (50.0, y),
+                (500.0, y),
+                id,
+                "BALLPOINT",
+                -16777216,
+                3.0,
+            )
+            .unwrap();
+            ed.elements_mut().push(shape);
+        }
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/radierer");
         std::fs::create_dir_all(&dir).unwrap();

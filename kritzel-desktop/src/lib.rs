@@ -1639,6 +1639,8 @@ impl App {
                 self.cfg.settings.quick_page(format!("{id}p1"))
             } else if endless {
                 kritzel_core::endless::new_page(format!("{id}p1"))
+            } else if self.cfg.settings.goodnotes_view && !self.cfg.settings.one_note_layout {
+                self.lib.workspace_notebook_page(folder, &format!("{id}p1"))
             } else {
                 PageRef {
                     id: format!("{id}p1"),
@@ -3339,6 +3341,9 @@ impl eframe::App for App {
                 Some(Action::New(new)) => {
                     let folder = self.lib.current_folder().to_owned();
                     self.create(&ctx, new, &folder, false);
+                }
+                Some(Action::NewWorkspaceNotebook(folder)) => {
+                    self.new_note_in(false, None, &folder);
                 }
                 Some(
                     a @ (Action::FolderRename(..)

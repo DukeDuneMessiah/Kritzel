@@ -38,4 +38,6 @@ Select Workspace under General > Appearance > Layout or during quick setup. Its 
 
 The reference library shows a Documents sidebar, colored folders, notebook previews and a New menu. On narrow windows the sidebar becomes a menu. The editor has a tool header and a floating row for the active tool; both follow the selected color scheme and theme style. Pen widths, palettes, lasso filters, standard, precision and stroke erasing, tape, page creation and exports use the corresponding Kritzel commands.
 
+Double-tap **New** to create and open one notebook in the current folder. When the default is paper, the new sheet takes its size, template, spacing and color from the most recently used paper notebook in that folder, then from the active storage location. The fallback is white A4 graph paper. A single tap opens the menu, where **Notebook with paper pages** lets you choose a different paper setup.
+
 Pending entries visible in the UI include Shared, Marketplace, handwriting spell checking, AI assistant, Image Playground, stickers/GIF search and external display mirroring. They are disabled. Pen-tip sharpness, roundness and per-pen stabilization are marked in the pen menu. Collaboration links and Goodnotes-format export are marked in the sharing menu. Image insertion opens the existing Kritzel picker; the recent-photo gallery remains pending.

@@ -553,6 +553,49 @@ mod tests {
         texts
     }
 
+    #[test]
+    fn partial_erasers_refresh_the_recognized_line_before_lift_off() {
+        for mode in [EraserMode::Standard, EraserMode::Pixel] {
+            let mut ed = editor_pages(1, Tool::Pen("FOUNTAIN"));
+            ed.shape_recognition = true;
+            let ctx = egui::Context::default();
+            frame(&mut ed, &ctx, 0, vec![]);
+            draw(&mut ed, &ctx, 100);
+            frame(&mut ed, &ctx, 1200, vec![]);
+            frame(&mut ed, &ctx, 1300, vec![sample(Phase::Up, 240.0, 140.0)]);
+            frame(&mut ed, &ctx, 1350, vec![]);
+            let [Element::Shape(line)] = ed.elements() else {
+                panic!("the held stroke should be committed as a line");
+            };
+            assert_eq!(line.k, "LINE");
+            let id = line.id.clone();
+            let x = (line.p[0] + line.p[2]) as f32 / 2.0;
+            let y = (line.p[1] + line.p[3]) as f32 / 2.0;
+            let before = ed.cache[&id].shape.clone();
+
+            ed.select_tool(Tool::Eraser);
+            ed.eraser_mode = mode;
+            ed.erase_at(x, y);
+            frame(&mut ed, &ctx, 1400, vec![]);
+            assert!(ed.erase_session.is_some());
+            let [Element::Shape(cut)] = ed.elements() else {
+                panic!("partial erasing must keep the shape editable");
+            };
+            assert_eq!(cut.id, id);
+            assert_eq!(geom::visible_paths(cut).unwrap().len(), 2);
+            assert_ne!(
+                ed.cache[&id].shape, before,
+                "the cut must already be visible"
+            );
+
+            ed.finish_erase();
+            ed.do_undo();
+            assert!(
+                matches!(ed.elements(), [Element::Shape(line)] if geom::cuts_of(line).is_empty())
+            );
+        }
+    }
+
     /// User report, 2026-11-16: recognized shapes take over the chosen pen width, also from a favorite and
     /// also on wide pages (PDF slides, page scale above 1), where they used to get thicker by the scale.
     #[test]

@@ -6388,10 +6388,19 @@ impl Editor {
             if session.set_radius(radius).is_err() {
                 return;
             }
-            if session.sample(x as f64, y as f64).is_err() {
-                self.erase_session = None;
-                self.erasing = false;
-                self.invalidate_shapes();
+            match session.sample(x as f64, y as f64) {
+                Ok(true) => {
+                    // Partial cuts keep the shape's ID. Refresh the vector preview and its layer key now.
+                    for id in session.changed_shapes() {
+                        self.cache.remove(id);
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    self.erase_session = None;
+                    self.erasing = false;
+                    self.invalidate_shapes();
+                }
             }
         }
         // Study tape the eraser touches (filter "Abdeckband"): removed when the gesture ends.

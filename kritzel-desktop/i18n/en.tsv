@@ -3439,3 +3439,4 @@ Im Diagramm ziehen: Punkte ändern Höhe und Breite, „+“ macht periodisch, L
 H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)	Typing H(s) draws the curve; drawn lines stay ink (asymptotes)
 Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt	Just draw into it: rectangle, Dirac, step, sine … are recognized
 Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben	Tap a signal above to change only it; Transform puts the result beside it
+Doppeltippen: Notizbuch direkt anlegen	Double-tap to create a notebook
