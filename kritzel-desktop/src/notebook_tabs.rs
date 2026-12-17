@@ -546,12 +546,31 @@ impl App {
             );
             return None;
         }
+        let open_here = self.opening.is_none() && self.open_path() == Some(tab.path.as_path());
         let folders = self.lib.all_folders();
         let edit = TabEdit::of(&mut self.tab_edit, &tab.path, &tab.title);
         let icons = &mut self.icons;
         let mut act = None;
         ui.set_width(280.0);
         ui.spacing_mut().item_spacing.y = 0.0;
+        // The open notebook's pages, to the side (user wish 2026-12-17): jump to one or add one.
+        if open_here && let Some(ed) = self.editor.as_mut() {
+            let count = ed.navigation_page_indices().1.len();
+            let label = crate::i18n::trs(format!("Seiten ({count})"));
+            let extra = crate::new_menu::Extra {
+                unfolded: Some(false),
+                ..Default::default()
+            };
+            let trigger = crate::new_menu::row(ui, th, icons, "r_side", &label, extra);
+            let choice = egui::containers::menu::SubMenu::new()
+                .show(ui, &trigger, |ui| ed.page_list_items(ui, th, icons))
+                .and_then(|menu| menu.inner);
+            if let Some(choice) = choice {
+                ed.run_page_list_choice(choice);
+                ui.close();
+            }
+            menu_separator(ui, th);
+        }
         match name_and_color_rows(ui, th, icons, &mut edit.name, &tab.title, tab.color) {
             Some(NameOrColor::Rename(name)) => {
                 act = Some(HeadAction::Rename(tab.path.clone(), name))

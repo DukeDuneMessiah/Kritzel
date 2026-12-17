@@ -2,6 +2,7 @@
 //! a right click (long press on the tablet) opens the menu of a row, dragging sorts, names are typed into the row.
 
 use super::*;
+use crate::editor::{PAGE_MENU_WIDTH, PageKind, PagePlace};
 use crate::i18n::{t, trs};
 use crate::library::{QUICK_FOLDER, TabEntry};
 use crate::new_menu::{self, Extra, New, NewMenu, caption, row as menu_row};
@@ -706,7 +707,7 @@ impl Navigation {
                         .show(|ui| {
                             new_menu::scrolling(ui, 240.0, |ui| {
                                 if let Some(chosen) =
-                                    page_menu(ui, th, icons, &pages, row, page, prev_depth)
+                                    page_menu(ui, th, icons, ed, &pages, row, prev_depth)
                                 {
                                     action = Some(chosen);
                                     ui.close();
@@ -794,25 +795,13 @@ impl Navigation {
                     self.rename = Some((Rename::Page(id), String::new(), true));
                 }
             }
-            Some(PageAction::AddKind { endless, template }) => {
-                if let Some(index) = ed.add_navigation_page_kind(endless, template) {
-                    let id = ed.file.meta.pages[index].id.clone();
-                    self.rename = Some((Rename::Page(id), String::new(), true));
-                }
-            }
-            Some(PageAction::AddSavedTemplate(tpl_id)) => {
-                if let Some(index) = ed.add_page_from_template(&tpl_id) {
-                    let id = ed.file.meta.pages[index].id.clone();
-                    self.rename = Some((Rename::Page(id), String::new(), true));
-                }
-            }
-            Some(PageAction::OpenInsertDialog) => ed.open_insert_dialog(),
-            Some(PageAction::AddSubpage(under)) => {
-                let parent_idx = under.unwrap_or_else(|| ed.current_page_index());
-                if let Some(parent) = ed.file.meta.pages.get(parent_idx) {
+            Some(PageAction::AddAt(reference, place, kind)) => {
+                if place == PagePlace::Sub
+                    && let Some(parent) = ed.file.meta.pages.get(reference)
+                {
                     self.collapsed_pages.remove(&parent.id);
                 }
-                if let Some(index) = ed.add_navigation_subpage(under) {
+                if let Some(index) = ed.add_page_at(reference, place, kind) {
                     let id = ed.file.meta.pages[index].id.clone();
                     self.rename = Some((Rename::Page(id), String::new(), true));
                 }
@@ -1048,13 +1037,8 @@ fn group_menu(
 enum PageAction {
     Open(usize),
     Add,
-    AddKind {
-        endless: bool,
-        template: &'static str,
-    },
-    AddSavedTemplate(String),
-    OpenInsertDialog,
-    AddSubpage(Option<usize>),
+    /// A page of the chosen kind before, after or under the page (`editor_page_list`).
+    AddAt(usize, PagePlace, PageKind),
     StartRename(String, String),
     Rename(String, String),
     SetDepth(String, usize),
@@ -1194,7 +1178,7 @@ fn add_page_split_button(
             .app_menu()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                new_menu::scrolling(ui, 260.0, |ui| {
+                new_menu::scrolling(ui, PAGE_MENU_WIDTH, |ui| {
                     if let Some(chosen) = add_page_menu(ui, th, icons, ed) {
                         action = Some(chosen);
                         ui.close();
@@ -1211,73 +1195,18 @@ fn add_page_menu(
     icons: &mut icons::Icons,
     ed: &Editor,
 ) -> Option<PageAction> {
-    let mut chosen = None;
-    let plain = Extra::default;
-    let current_endless = ed
-        .file
-        .meta
-        .pages
-        .get(ed.current_page_index())
-        .is_some_and(|p| p.endless == Some(true));
-    let templates = [
-        ("BLANK", "a_description", "Leer"),
-        ("LINED", "r_format", "Liniert"),
-        ("GRID", "r_grid", "Kariert"),
-        ("DOTS", "r_linegrid", "Gepunktet"),
-    ];
-    let sections = if current_endless {
-        [(true, t("Endlosseite")), (false, t("Papierseite (A4)"))]
-    } else {
-        [(false, t("Papierseite")), (true, t("Endlosseite"))]
-    };
-    for (idx, (endless, heading)) in sections.into_iter().enumerate() {
-        if idx > 0 {
-            ui.separator();
-        }
-        caption(ui, th, heading);
-        for (tpl, icon, label) in templates {
-            if menu_row(ui, th, icons, icon, t(label), plain()).clicked() {
-                chosen = Some(PageAction::AddKind {
-                    endless,
-                    template: tpl,
-                });
-            }
-        }
-        if !endless {
-            let more = Extra {
-                hint: Some(t("A4, A5, 16:9, Cornell, Noten …")),
-                ..Default::default()
-            };
-            if menu_row(
-                ui,
-                th,
-                icons,
-                "r_palette",
-                t("Weitere Formate & Vorlagen …"),
-                more,
-            )
-            .clicked()
-            {
-                chosen = Some(PageAction::OpenInsertDialog);
-            }
-            let own = crate::page_templates_host::list();
-            if !own.is_empty() {
-                caption(ui, th, t("Eigene Vorlagen"));
-                for info in own {
-                    if menu_row(ui, th, icons, "mi_Bookmarks", &info.name, plain()).clicked() {
-                        chosen = Some(PageAction::AddSavedTemplate(info.id));
-                    }
-                }
-            }
-        }
-    }
+    let here = ed.current_page_index();
+    let mut chosen = ed
+        .page_kind_items(ui, th, icons, here)
+        .map(|kind| PageAction::AddAt(here, PagePlace::After, kind));
     ui.separator();
-    let sub = Extra {
-        hint: Some(t("Eingerückt unter aktueller Seite")),
-        ..Default::default()
-    };
-    if menu_row(ui, th, icons, "r_addpage", t("Unterseite hinzufügen"), sub).clicked() {
-        chosen = Some(PageAction::AddSubpage(None));
+    let sub = (
+        "r_addpage",
+        "Unterseite hinzufügen",
+        Some(t("Eingerückt unter aktueller Seite")),
+    );
+    if let Some(kind) = ed.page_kind_submenu(ui, th, icons, sub, here) {
+        chosen = Some(PageAction::AddAt(here, PagePlace::Sub, kind));
     }
     if menu_row(
         ui,
@@ -1285,11 +1214,11 @@ fn add_page_menu(
         icons,
         "r_dup",
         t("Aktuelle Seite duplizieren"),
-        plain(),
+        Extra::default(),
     )
     .clicked()
     {
-        chosen = Some(PageAction::Duplicate(ed.current_page_index()));
+        chosen = Some(PageAction::Duplicate(here));
     }
     chosen
 }
@@ -1298,12 +1227,13 @@ fn page_menu(
     ui: &mut Ui,
     th: &Theme,
     icons: &mut icons::Icons,
+    ed: &Editor,
     pages: &[usize],
     row: usize,
-    page: &kritzel_core::model::PageRef,
     prev_depth: Option<usize>,
 ) -> Option<PageAction> {
     let index = pages[row];
+    let page = &ed.file.meta.pages[index];
     let depth = page.navigation_depth();
     let mut chosen = None;
     let plain = Extra::default;
@@ -1311,18 +1241,17 @@ fn page_menu(
         let title = page.title().unwrap_or_default().to_owned();
         chosen = Some(PageAction::StartRename(page.id.clone(), title));
     }
-    if menu_row(
-        ui,
-        th,
-        icons,
-        "r_addpage",
-        t("Unterseite hinzufügen"),
-        plain(),
-    )
-    .clicked()
-    {
-        chosen = Some(PageAction::AddSubpage(Some(index)));
+    ui.separator();
+    for (place, icon, label) in [
+        (PagePlace::Before, "r_up", "Neue Seite darüber"),
+        (PagePlace::After, "r_down", "Neue Seite darunter"),
+        (PagePlace::Sub, "r_addpage", "Unterseite hinzufügen"),
+    ] {
+        if let Some(kind) = ed.page_kind_submenu(ui, th, icons, (icon, label, None), index) {
+            chosen = Some(PageAction::AddAt(index, place, kind));
+        }
     }
+    ui.separator();
     let can_indent = prev_depth.is_some_and(|prev| depth <= prev) && depth < 8;
     let indent = ui
         .add_enabled_ui(can_indent, |ui| {

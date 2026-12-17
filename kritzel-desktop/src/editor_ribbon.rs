@@ -106,7 +106,6 @@ pub(super) enum Cmd {
     Format,
     Paper,
     AddPage,
-    PageFromTemplate,
     CommentPage,
     DupPage,
     DelPage,
@@ -130,6 +129,8 @@ pub(super) enum Cmd {
     FocusTimer,
     /// The notebook's versions from Git, with the changes on the pages (`versions_ui.rs`).
     History,
+    /// The page list (`editor_page_list`): jump to a page, add one.
+    Pages,
 }
 
 // Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
@@ -315,9 +316,8 @@ impl Cmd {
             Self::Markdown => ("a_description", "Markdown", true, true),
             Self::Format => ("r_format", "Endlosblatt", true, true),
             Self::Paper => ("r_palette", "Papierfarbe", true, true),
-            Self::AddPage => ("r_addpage", "Neue Seite", true, false),
+            Self::AddPage => ("r_addpage", "Neue Seite", true, true),
             Self::CommentPage => ("r_comment", "Kommentarseite", true, true),
-            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", false, false),
             Self::DupPage => ("r_dup", "Seite duplizieren", false, false),
             Self::DelPage => ("r_del", "Seite löschen", false, false),
             Self::PageUp => ("r_up", "Seite nach oben", false, false),
@@ -339,6 +339,7 @@ impl Cmd {
             Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
             Self::FocusTimer => ("r_study", "Fokus-Timer", true, true),
             Self::History => ("r_history", "Verlauf", true, false),
+            Self::Pages => ("r_side", "Seiten", true, true),
         };
         Info {
             icon,
@@ -436,7 +437,6 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::Format => "Blatt",
         Cmd::Paper => "Papier",
         Cmd::AddPage => "Neu",
-        Cmd::PageFromTemplate => "Vorlage",
         Cmd::CommentPage => "Komm.-Seite",
         Cmd::DupPage => "Dupl.",
         Cmd::DelPage => "Löschen",
@@ -457,6 +457,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::TaskSolution => "Aufgabe",
         Cmd::FocusTimer => "Fokus",
         Cmd::History => "Verlauf",
+        Cmd::Pages => "Seiten",
         Cmd::Diagram => "Koord.",
         Cmd::Lasso
         | Cmd::Text
@@ -616,6 +617,8 @@ impl Editor {
             Ribbon::Page if a.is_endless_page() => {
                 let mut groups = vec![
                     vec![Item::Background, Item::Cmd(Paper)],
+                    // Pages like on paper (user wish 2026-12-17): the list and the same "Neue Seite" menu.
+                    cmds(&[Pages, AddPage, DupPage, DelPage]),
                     cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
                     cmds(&[Comments]),
                 ];
@@ -629,7 +632,8 @@ impl Editor {
                 if a.can_convert_to_endless() {
                     paper.push(Item::Cmd(Format));
                 }
-                let mut pages = vec![AddPage, PageFromTemplate];
+                // "Seite aus Vorlage …" is in the menu of "Neue Seite" ("Weitere Formate & Vorlagen …").
+                let mut pages = vec![Pages, AddPage];
                 if a.can_add_comment_page() {
                     pages.push(CommentPage);
                 }
@@ -690,12 +694,12 @@ impl Editor {
             Cmd::Redo => a.can_redo(),
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
-            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => {
-                a.can_add_paper_pages() || a.navigation_pages
-            }
+            // The menu of "Neue Seite" greys out what cannot be added here.
+            Cmd::AddPage | Cmd::Pages => true,
+            Cmd::DupPage => a.can_add_paper_pages() || a.mixes_pages(),
             Cmd::CommentPage => a.can_add_comment_page(),
             Cmd::DelPage => {
-                (a.can_add_paper_pages() || a.navigation_pages) && a.file.meta.pages.len() > 1
+                (a.can_add_paper_pages() || a.mixes_pages()) && a.file.meta.pages.len() > 1
             }
             Cmd::PageUp => a.page > 0,
             Cmd::PageDown => a.page + 1 < a.file.meta.pages.len(),
@@ -715,9 +719,7 @@ impl Editor {
             Cmd::Redo => "Nichts zum Wiederholen.",
             Cmd::PdfSelect => "Nur verfügbar, wenn auf dieser Seite eine PDF liegt.",
             Cmd::PdfPages => "In diesem Heft können keine PDF-Seiten eingefügt werden.",
-            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => {
-                "Nur auf Papierseiten verfügbar, nicht im Endlosheft."
-            }
+            Cmd::DupPage => "Nur auf Papierseiten verfügbar, nicht im Endlosheft.",
             Cmd::CommentPage => {
                 "Kommentarseiten sind nur neben einer Papier- oder PDF-Seite möglich."
             }
@@ -902,10 +904,6 @@ impl Editor {
             Cmd::AddPage => {
                 // Below the current page like the legacy Android app; `add_page` flips there.
                 self.active_mut().add_page();
-                Ok(None)
-            }
-            Cmd::PageFromTemplate => {
-                self.active_mut().open_insert_dialog();
                 Ok(None)
             }
             Cmd::DupPage => {
@@ -1574,6 +1572,45 @@ impl Editor {
                 egui::Popup::menu(&resp)
                     .app_menu()
                     .show(|ui| act = self.format_items(ui, th));
+            }
+            Cmd::Pages => {
+                self.active_mut()
+                    .page_list_popup(&resp, th, icons, egui::RectAlign::BOTTOM_START);
+            }
+            // The same page-kind menu as the page navigation and the page bar (`editor_page_list`).
+            Cmd::AddPage => {
+                let mut add = None;
+                egui::Popup::menu(&resp).app_menu().show(|ui| {
+                    let ed = self.active();
+                    let here = ed.current_page_index();
+                    crate::new_menu::scrolling(ui, super::PAGE_MENU_WIDTH, |ui| {
+                        if let Some(kind) = ed.page_kind_items(ui, th, icons, here) {
+                            add = Some((super::PagePlace::After, kind));
+                        }
+                        if ed.navigation_pages {
+                            ui.separator();
+                            if let Some(kind) = ed.page_kind_submenu(
+                                ui,
+                                th,
+                                icons,
+                                ("r_addpage", "Unterseite hinzufügen", None),
+                                here,
+                            ) {
+                                add = Some((super::PagePlace::Sub, kind));
+                            }
+                        }
+                    });
+                    if add.is_some() {
+                        ui.close();
+                    }
+                });
+                if let Some((place, kind)) = add {
+                    let ed = self.active_mut();
+                    let here = ed.current_page_index();
+                    if ed.add_page_at(here, place, kind).is_some() && !ed.scroll_pages {
+                        ed.scroll_hint_since = Some(Instant::now());
+                    }
+                }
             }
             // A page beside the current one for longer comments, in a chosen format.
             Cmd::CommentPage => {
@@ -4798,7 +4835,6 @@ mod tests {
             Format,
             Paper,
             AddPage,
-            PageFromTemplate,
             CommentPage,
             DupPage,
             DelPage,
@@ -4821,6 +4857,7 @@ mod tests {
             TaskSolution,
             FocusTimer,
             History,
+            Pages,
         ] {
             let info = cmd.info();
             assert!(

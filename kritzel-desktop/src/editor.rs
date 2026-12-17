@@ -157,6 +157,8 @@ mod modes;
 mod object_touch;
 #[path = "editor_page_history.rs"]
 mod page_history;
+#[path = "editor_page_list.rs"]
+mod page_list;
 #[path = "editor_page_panel.rs"]
 mod page_panel;
 #[path = "editor_paint.rs"]
@@ -193,6 +195,8 @@ mod task_picker;
 #[path = "editor_zoom.rs"]
 mod zoom;
 pub(crate) use math::math_demo;
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use page_list::{PAGE_MENU_WIDTH, PageKind, PageListChoice, PagePlace};
 pub use ribbon::Ribbon;
 pub(crate) use ribbon::draw_toolbar_settings;
 #[path = "editor_bookmarks.rs"]
@@ -2003,51 +2007,40 @@ impl Editor {
         self.go_aligned(index, scroll::Align::Top);
     }
 
+    /// New page like the current one, after it and its subpages (the plain "Seite hinzufügen" click).
     pub(super) fn add_navigation_page(&mut self) -> Option<usize> {
-        self.split.active = false;
-        let like = self.page_ref().clone();
-        self.insert_page(self.after_row(), &like, like.endless == Some(true))
+        self.add_page_at(self.page, PagePlace::After, PageKind::Like)
     }
 
     /// Inserts a new navigation page (paper or endless) with a chosen background template.
     #[cfg(test)]
-    pub(super) fn add_navigation_page_with_template(&mut self, template: &str) -> Option<usize> {
+    pub(super) fn add_navigation_page_with_template(
+        &mut self,
+        template: &'static str,
+    ) -> Option<usize> {
         let endless = self.page_ref().endless == Some(true);
         self.add_navigation_page_kind(endless, template)
     }
 
     /// Inserts a new navigation page of an explicitly chosen kind (`endless` = infinite canvas vs bounded paper page,
     /// defaulting to A4 when the current page is endless) and background template.
+    #[cfg(test)]
     pub(super) fn add_navigation_page_kind(
         &mut self,
         endless: bool,
-        template: &str,
+        template: &'static str,
     ) -> Option<usize> {
-        self.split.active = false;
-        let mut like = self.page_ref().clone();
-        if !endless && like.endless == Some(true) {
-            // Switching from an endless page to a bounded paper page: start with A4 portrait (keeping paper color).
-            like.w = 595.0;
-            like.h = 842.0;
-            like.endless = None;
-            if let Some(paper) = self.endless_config.as_ref().and_then(|c| c.paper) {
-                like.extra.insert("paper".into(), paper.into());
-            }
-        }
-        self.insert_page_with_template(self.after_row(), &like, endless, Some(template))
+        self.add_page_at(
+            self.page,
+            PagePlace::After,
+            PageKind::Template { endless, template },
+        )
     }
 
     /// Inserts a new navigation page nested one level deeper under the current page (or under `under`).
+    #[cfg(test)]
     pub(super) fn add_navigation_subpage(&mut self, under: Option<usize>) -> Option<usize> {
-        self.split.active = false;
-        if let Some(index) = under {
-            self.go_aligned(index, scroll::Align::Top);
-        }
-        let like = self.page_ref().clone();
-        let depth = (like.navigation_depth() + 1).min(8);
-        let at = self.insert_page(self.after_row(), &like, like.endless == Some(true))?;
-        self.file.meta.pages[at].set_navigation_depth(depth);
-        Some(at)
+        self.add_page_at(under.unwrap_or(self.page), PagePlace::Sub, PageKind::Like)
     }
 
     pub(super) fn rename_navigation_page(&mut self, id: &str, title: &str) {
@@ -2185,7 +2178,7 @@ impl Editor {
         canvas: bool,
         template: Option<&str>,
     ) -> Option<usize> {
-        if !canvas && !self.can_add_paper_pages() && !self.navigation_pages {
+        if !canvas && !self.can_add_paper_pages() && !self.mixes_pages() {
             return None;
         }
         self.finish_pending_dot();
@@ -5209,6 +5202,20 @@ impl Editor {
         };
         Self::soft_shadow(p, r, 23, th);
         p.rect_filled(r, CornerRadius::same(23), bg);
+        // The number opens the page list (user wish 2026-12-17: in the Ribbon view the pill was the only sign of
+        // further pages on an endless canvas).
+        let number = Rect::from_min_max(
+            pos2(r.left() + 40.0, r.top() + 4.0),
+            pos2(r.right() - 40.0, r.bottom() - 4.0),
+        );
+        let list = ui.interact(number, ui.scope_id().with("navlist"), Sense::click());
+        let label = crate::i18n::t("Seitenliste");
+        list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let list = list.on_hover_text(label);
+        let list_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&list));
+        if list.hovered() || list_open {
+            p.rect_filled(number, CornerRadius::same(15), th.hover());
+        }
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
@@ -5270,6 +5277,7 @@ impl Editor {
             self.save_or_toast_in_background();
             self.go_aligned(next, scroll::Align::Top);
         }
+        self.page_list_popup(&list, th, icons, egui::RectAlign::TOP_END);
     }
 
     /// Dropdown of the pill: colors and width (like ToolOptions in the app).
@@ -5906,7 +5914,7 @@ impl Editor {
     }
 
     pub(super) fn duplicate_page(&mut self) {
-        if !self.can_add_paper_pages() && !self.navigation_pages {
+        if !self.can_add_paper_pages() && !self.mixes_pages() {
             return;
         }
         self.finish_pending_dot();
@@ -6793,14 +6801,20 @@ mod toolbar_layout_tests {
         ed.strip_menu = None;
         {
             ed.menu_on_page(1);
-            ed.run_page_cmd(page_panel::PageCmd::Below, &egui::Context::default());
+            ed.run_page_cmd(
+                page_panel::PageCmd::Add(PagePlace::After, PageKind::Like),
+                &egui::Context::default(),
+            );
         }
         assert_eq!(ed.page, 2, "neue Seite unter p2 ist die aktuelle");
         let below = ids(&ed)[2].clone();
         assert!(!["p1", "p2", "p3"].contains(&below.as_str()));
         {
             ed.menu_on_page(0);
-            ed.run_page_cmd(page_panel::PageCmd::Above, &egui::Context::default());
+            ed.run_page_cmd(
+                page_panel::PageCmd::Add(PagePlace::Before, PageKind::Like),
+                &egui::Context::default(),
+            );
         }
         assert_eq!(ed.page, 0);
         assert_eq!(
@@ -6824,7 +6838,10 @@ mod toolbar_layout_tests {
         let before = ids(&ed).len();
         {
             ed.menu_on_page(0);
-            ed.run_page_cmd(page_panel::PageCmd::Below, &egui::Context::default());
+            ed.run_page_cmd(
+                page_panel::PageCmd::Add(PagePlace::After, PageKind::Like),
+                &egui::Context::default(),
+            );
         }
         ed.do_undo();
         assert_eq!(ids(&ed).len(), before);

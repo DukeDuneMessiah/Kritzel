@@ -28,6 +28,9 @@ pub(super) struct Media {
     /// Open "Seite einfügen" (insert page) dialog: choice and format (0 = like the current page, otherwise
     /// `paper_picker::FORMATS[i - 1]`).
     pub insert_dialog: Option<(crate::paper_picker::Choice, usize)>,
+    /// Slot (page index, navigation depth) chosen in a page menu for the insert dialog or a saved template
+    /// (`editor_page_list`); `None`: right after the current page.
+    pub insert_place: Option<(usize, usize)>,
     /// Page overview (Android): selection mode and selected pages (from 0).
     /// "+" menu of the page bar (anchor) and dialogs for custom page templates.
     pub add_menu: Option<Rect>,
@@ -128,6 +131,7 @@ impl Default for Media {
             overview: false,
             bg_dialog: None,
             insert_dialog: None,
+            insert_place: None,
             add_menu: None,
             tpl_save: None,
             tpl_delete: false,
@@ -1633,7 +1637,7 @@ impl Editor {
     /// Opens "Seite einfügen" (insert page): template, spacing and paper color like the current page (a PDF page
     /// suggests blank paper), format like the current page (or A4 portrait when starting from an endless page).
     pub(crate) fn open_insert_dialog(&mut self) {
-        if !self.can_add_paper_pages() && !self.navigation_pages {
+        if !self.can_add_paper_pages() && !self.mixes_pages() {
             self.pending_toast =
                 Some("In diesem Heft können keine Papierseiten eingefügt werden.".into());
             return;
@@ -1674,9 +1678,13 @@ impl Editor {
             choice.spacing_pt(),
             choice.paper,
         )?;
+        let (index, depth) = self.take_insert_place();
         let at = self
-            .insert_page_like(self.page + 1, &like)
+            .insert_page_like(index, &like)
             .ok_or_else(|| self.pending_toast.take().unwrap_or_default())?;
+        if let Some(depth) = depth {
+            self.place_depth(at, depth);
+        }
         self.invalidate_shapes();
         self.strip_cache.clear();
         Ok(at)
@@ -1750,6 +1758,7 @@ impl Editor {
             }
         } else if pressed == Some(0) || modal.should_close() {
             self.media.insert_dialog = None;
+            self.media.insert_place = None;
         } else {
             self.media.insert_dialog = Some((choice, format));
         }

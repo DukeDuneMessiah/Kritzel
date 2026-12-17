@@ -13,6 +13,9 @@ struct Bench {
     labels: Vec<(String, Rect)>,
     /// When the last frame wanted the next one.
     next: Duration,
+    /// Pictures follow: every frame hands its textures to the picture renderer (`qa_render`), so pictures can be
+    /// taken between ordinary frames.
+    capture: bool,
 }
 
 impl Drop for Bench {
@@ -58,6 +61,7 @@ impl Bench {
             size: vec2(1280.0, 800.0),
             labels: Vec::new(),
             next: Duration::MAX,
+            capture: false,
         }
     }
 
@@ -90,7 +94,11 @@ impl Bench {
         let mut out = self.ctx.run_ui(input, |ui| {
             eframe::App::ui(app, ui, &mut frame);
         });
-        out.textures_delta.clear();
+        if self.capture {
+            crate::qa_render::upload(&mut out);
+        } else {
+            out.textures_delta.clear();
+        }
         let root = &out.viewport_output[&egui::ViewportId::ROOT];
         self.next = root.repaint_delay;
         let tree = out.platform_output.accesskit_update.take();
@@ -110,6 +118,21 @@ impl Bench {
     fn find(&self, label: &str) -> Option<egui::Pos2> {
         let found = self.labels.iter().find(|(text, _)| text == label);
         found.map(|(_, rect)| rect.center())
+    }
+
+    /// Place of the button or text with this label that lies furthest along `key` (a side menu lies to the right, a
+    /// later section of a menu further down).
+    fn at_most(&self, label: &str, key: impl Fn(egui::Pos2) -> f32) -> egui::Pos2 {
+        let found = self
+            .labels
+            .iter()
+            .filter(|(text, _)| text == label)
+            .map(|(_, rect)| rect.center())
+            .max_by(|a, b| key(*a).total_cmp(&key(*b)));
+        found.unwrap_or_else(|| {
+            let all: Vec<_> = self.labels.iter().map(|(text, _)| text).collect();
+            panic!("{label:?} is not on screen: {all:?}")
+        })
     }
 
     fn at(&self, label: &str) -> egui::Pos2 {
@@ -156,7 +179,8 @@ impl Bench {
             if let Some(out) = output.as_mut() {
                 qa_render::upload(out);
             }
-            let mut input = qa_render::input(self.size.x, self.size.y, i);
+            // Time goes on from the ordinary frames before.
+            let mut input = qa_render::input(self.size.x, self.size.y, self.frame + i);
             if let Some(pos) = click.filter(|_| i == 4 || i == 5) {
                 input.events = vec![
                     egui::Event::PointerMoved(pos),
@@ -174,6 +198,7 @@ impl Bench {
             }));
             std::thread::sleep(Duration::from_millis(30));
         }
+        self.frame += 12;
         let out = output.unwrap();
         qa_render::save(&self.ctx, out, self.size.x, self.size.y, name);
     }
@@ -1351,11 +1376,14 @@ fn add_page_kind_menu_and_subpage_nesting_work_in_navigation() {
     b.type_text("Rechnung");
     assert_eq!(b.editor().file.meta.pages[1].tpl, "GRID");
     assert_eq!(b.editor().file.meta.pages[1].title(), Some("Rechnung"));
-    // Add a subpage directly from the same menu.
+    // Add a subpage from the same menu: it offers the same kinds in a side menu.
     b.click("Seitenart wählen");
     b.click("Unterseite hinzufügen");
+    let dotted = b.at_most("Gepunktet", |p| p.x);
+    b.press(dotted, egui::PointerButton::Primary);
     b.type_text("Nebenrechnung");
     assert_eq!(b.editor().file.meta.pages[2].navigation_depth(), 1);
+    assert_eq!(b.editor().file.meta.pages[2].tpl, "DOTS");
     assert_eq!(b.editor().file.meta.pages[2].title(), Some("Nebenrechnung"));
     // Outdent via context menu.
     b.press(b.at("Nebenrechnung"), egui::PointerButton::Secondary);
@@ -1366,6 +1394,212 @@ fn add_page_kind_menu_and_subpage_nesting_work_in_navigation() {
     b.drag(from, to);
     assert_eq!(b.editor().file.meta.pages[1].title(), Some("Nebenrechnung"));
     assert_eq!(b.editor().file.meta.pages[1].navigation_depth(), 1);
+}
+
+/// User wish 2026-12-17: one page-kind menu everywhere (also for subpages and "Neue Seite darunter"), and a page
+/// list behind the "1 / 4" pill that jumps to a page and adds one.
+#[test]
+fn page_list_and_page_kind_menus_work_alike_everywhere() {
+    let mut b = Bench::new("page-list", true);
+    b.app.cfg.settings.show_notebook_navigation = true;
+    b.open("nb1.kritzel");
+    b.run(vec![]);
+    let pages = |b: &mut Bench| -> Vec<(Option<String>, String, Option<bool>, usize)> {
+        b.editor()
+            .file
+            .meta
+            .pages
+            .iter()
+            .map(|p| {
+                (
+                    p.title().map(str::to_owned),
+                    p.tpl.clone(),
+                    p.endless,
+                    p.navigation_depth(),
+                )
+            })
+            .collect()
+    };
+    // An endless dotted page from the paper notebook: the endless section comes second.
+    b.click("Seitenart wählen");
+    let endless_dots = b.at_most("Gepunktet", |p| p.y);
+    b.press(endless_dots, egui::PointerButton::Primary);
+    b.type_text("Tafel");
+    assert_eq!(
+        pages(&mut b)[1],
+        (Some("Tafel".into()), "DOTS".into(), Some(true), 0)
+    );
+    assert_eq!(b.editor().current_page_index(), 1);
+
+    // The pill opens the list; a row jumps to its page.
+    b.click("Seitenliste");
+    b.press(b.at_most("Seite 1", |p| p.x), egui::PointerButton::Primary);
+    assert_eq!(b.editor().current_page_index(), 0);
+    assert!(
+        b.find("Seiten (2)").is_none(),
+        "the list closes after a choice"
+    );
+
+    // Adding from the list: a squared paper page after the current one (the paper section is the upper one).
+    b.click("Seitenliste");
+    // The menu is measured in an invisible first frame; click where it then stands.
+    b.run(vec![]);
+    b.press(
+        b.at_most("Seite hinzufügen", |p| p.x),
+        egui::PointerButton::Primary,
+    );
+    b.press(b.at_most("Kariert", |p| -p.y), egui::PointerButton::Primary);
+    let now = pages(&mut b);
+    assert_eq!(now[1], (None, "GRID".into(), None, 0));
+    assert_eq!(now[2].0.as_deref(), Some("Tafel"));
+    assert_eq!(b.editor().current_page_index(), 1);
+    b.editor().file.meta.pages[1].set_title("Rechnung");
+    b.run(vec![]);
+
+    // A subpage under "Rechnung", then "Neue Seite darunter" of "Rechnung" lands behind its subpage.
+    b.click("Seitenart wählen");
+    b.click("Unterseite hinzufügen");
+    b.press(
+        b.at_most("Wie diese Seite", |p| p.x),
+        egui::PointerButton::Primary,
+    );
+    b.type_text("Nebenrechnung");
+    b.press(b.at("Rechnung"), egui::PointerButton::Secondary);
+    b.click("Neue Seite darunter");
+    b.press(b.at_most("Liniert", |p| p.x), egui::PointerButton::Primary);
+    b.type_text("Danach");
+    let titles: Vec<_> = pages(&mut b).into_iter().map(|p| (p.0, p.3)).collect();
+    assert_eq!(
+        titles,
+        [
+            (None, 0),
+            (Some("Rechnung".into()), 0),
+            (Some("Nebenrechnung".into()), 1),
+            (Some("Danach".into()), 0),
+            (Some("Tafel".into()), 0),
+        ]
+    );
+    assert_eq!(pages(&mut b)[3].1, "LINED");
+}
+
+/// `claude/beispiele/seiten/Beispiel Seiten.kritzel`: paper and endless pages mixed, with a subpage, to try the page
+/// list ("1 / 5" pill, ribbon "Seiten", tab menu) and the page-kind menus.
+#[test]
+#[ignore]
+fn example_notebook_pages() {
+    use crate::editor::{PageKind, PagePlace};
+    let mut b = Bench::new("beispiel-seiten", true);
+    b.open("nb1.kritzel");
+    let add = |b: &mut Bench, reference: usize, place, kind, title: &str| {
+        let at = b.editor().add_page_at(reference, place, kind).unwrap();
+        b.editor().file.meta.pages[at].set_title(title);
+        at
+    };
+    let tpl = |endless, template| PageKind::Template { endless, template };
+    b.editor().file.meta.pages[0].set_title("Einleitung");
+    let regression = add(
+        &mut b,
+        0,
+        PagePlace::After,
+        tpl(false, "GRID"),
+        "Regression",
+    );
+    add(
+        &mut b,
+        regression,
+        PagePlace::Sub,
+        tpl(false, "LINED"),
+        "Beispiel Einkommen",
+    );
+    let board = add(
+        &mut b,
+        regression,
+        PagePlace::After,
+        tpl(true, "DOTS"),
+        "Tafel",
+    );
+    add(
+        &mut b,
+        board,
+        PagePlace::After,
+        tpl(false, "LINED"),
+        "Übungen",
+    );
+    let ed = b.editor();
+    ed.file.meta.id = "beispiel-seiten".into();
+    ed.file.meta.title = "Beispiel Seiten".into();
+    ed.file.meta.folder.clear();
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/seiten");
+    std::fs::create_dir_all(&directory).unwrap();
+    host::save_notebook(&ed.file, &directory.join("Beispiel Seiten.kritzel")).unwrap();
+}
+
+/// Pictures of the page list and the page-kind menus (`target/onenote-qa/seiten-*.png`).
+#[test]
+#[ignore]
+fn page_menus_snapshot() {
+    use crate::editor::{PageKind, PagePlace};
+    let mut b = Bench::new("seiten-bilder", true);
+    b.capture = true;
+    b.app.cfg.settings.dark_mode = 1;
+    b.app.cfg.settings.show_notebook_navigation = true;
+    b.open("nb1.kritzel");
+    let add = |b: &mut Bench, place, kind, title: &str| {
+        let ed = b.editor();
+        let here = ed.current_page_index();
+        let at = ed.add_page_at(here, place, kind).unwrap();
+        ed.file.meta.pages[at].set_title(title);
+    };
+    b.editor().file.meta.pages[0].set_title("Einleitung");
+    let tpl = |endless, template| PageKind::Template { endless, template };
+    add(&mut b, PagePlace::After, tpl(false, "GRID"), "Regression");
+    add(
+        &mut b,
+        PagePlace::Sub,
+        tpl(false, "GRID"),
+        "Beispiel Einkommen",
+    );
+    b.editor()
+        .run_page_list_choice(crate::editor::PageListChoice::Open(1));
+    add(&mut b, PagePlace::After, tpl(true, "DOTS"), "Tafel");
+    add(&mut b, PagePlace::After, tpl(false, "LINED"), "Übungen");
+    let tafel = b
+        .editor()
+        .file
+        .meta
+        .pages
+        .iter()
+        .position(|p| p.title() == Some("Tafel"))
+        .unwrap();
+    b.app.cfg.settings.show_notebook_navigation = false;
+    b.editor()
+        .run_page_list_choice(crate::editor::PageListChoice::Open(tafel));
+    b.settle();
+    // 1. The "1 / 5" pill opens the page list.
+    let pill = b.at("Seitenliste");
+    b.picture("seiten-1-liste", Some(pill));
+    b.run(vec![]);
+    // 2. "Seite hinzufügen ›" in the list unfolds the page-kind menu.
+    let add_row = b.at_most("Seite hinzufügen", |p| p.x);
+    b.picture("seiten-2-liste-hinzufuegen", Some(add_row));
+    b.run(vec![]);
+    b.key(Key::Escape, Modifiers::NONE);
+    b.key(Key::Escape, Modifiers::NONE);
+    // 3. Ribbon section "Seite" on the endless page: "Seiten" and "Neue Seite".
+    b.click("Seite");
+    b.settle();
+    let new_page = b.at("Neue Seite");
+    b.picture("seiten-3-ribbon-neue-seite", Some(new_page));
+    b.run(vec![]);
+    b.key(Key::Escape, Modifiers::NONE);
+    b.key(Key::Escape, Modifiers::NONE);
+    // 4. The page navigation: "Neue Seite darunter" of a page.
+    b.app.cfg.settings.show_notebook_navigation = true;
+    b.settle();
+    let row = b.at("Regression");
+    b.press(row, egui::PointerButton::Secondary);
+    let below = b.at_most("Neue Seite darunter", |p| p.x);
+    b.picture("seiten-4-navigation-darunter", Some(below));
 }
 
 /// User wish 2026-12-13: in the navigation layout the header starts with the navigation switch, undo, redo and the
