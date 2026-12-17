@@ -67,6 +67,7 @@ impl Editor {
         if self.shape_hold.deadline().is_none() {
             return;
         }
+        self.shape_hold.set_templates(self.templates.clone());
         // Math mode protects the signs of a calculation (otherwise a fraction bar would become a line and a "0" an
         // ellipse); large shapes still come from holding.
         self.shape_hold.set_math(

@@ -152,6 +152,10 @@ pub struct Settings {
     /// the legacy Android app does not know it and keeps it as an unknown field).
     #[serde(rename = "mathMode")]
     pub math_mode: bool,
+    /// The user's own examples of math signs, as written by `stroke_template::TemplateSet::to_json` (empty: none
+    /// taught). Local to the device; "Transfer settings" carries them along.
+    #[serde(rename = "mathTemplates")]
+    pub math_templates: String,
     /// Schematic mode: pen strokes from a connection become wires, wires follow moved components.
     #[serde(rename = "schematicMode")]
     pub schematic_mode: bool,
@@ -619,6 +623,7 @@ impl Default for Settings {
             scribble_erase: true,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
+            math_templates: String::new(),
             schematic_mode: false,
             side_button_eraser: true,
             hover_marker: cfg!(target_os = "android"),

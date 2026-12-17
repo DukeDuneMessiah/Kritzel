@@ -608,6 +608,12 @@ Tracked for future work (from GitHub #2):
 - **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges). **Partly done 2026-12-16:** the favorites bar of the classic view can sit at the left, the right or the bottom edge (setting `favoritesSide`, `kritzel_core::toolbar::FavSide`; the page is fitted beside it, strokes never start on it). Free floating and detaching, and the other bars (page bar, tool row, selection bar), stay open.
 - **Rich text formatting bar (Word / Google Docs style)**: dedicated persistent or floating formatting strip for text boxes (headings, alignment, lists, colors, indentation, callouts) beyond the current inline text format bar.
 - **Handwriting OCR & math equation solver**: converting handwritten notes/equations to searchable text or LaTeX and evaluating expressions.
+  **Step 1 done 2026-12-17 (teach your handwriting, GitHub #2):** the dialog "Zeichen anlernen" (long press or right-click
+  on "Mathe" › "Zeichen anlernen …", `editor_teach.rs`) lets the user write a math sign a few times, or teach strokes as
+  counter-examples. The examples (`kritzel_core::stroke_template`, template matching with a score instead of fixed
+  thresholds, settings key `mathTemplates`, local to the device) decide for roots in math mode and for all math signs
+  from drawing and holding; the geometric rules stay as the fallback. Still open: learning from "undo" after a
+  correction, digits and operators for the solver, tuning the thresholds with real strokes.
 - **Flood-fill / paint bucket tool** for closed ink shapes and diagrams. **Done 2026-12-16:** the paint bucket (`editor_bucket.rs`, core `region_fill.rs`) fills a shape, recolors an earlier fill or fills the closed area between the ink (gaps up to 5 points close); its options ("Deckend", "Füllung entfernen", "Muster") sit behind a long press, and it replaces "Form füllen" of the selection bar.
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).

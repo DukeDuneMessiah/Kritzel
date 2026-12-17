@@ -2306,6 +2306,7 @@ impl eframe::App for App {
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
+            ed.sync_templates(&self.cfg.settings.math_templates);
             ed.schematic_mode = self.cfg.settings.schematic_mode;
             // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
             let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
@@ -2698,6 +2699,13 @@ impl eframe::App for App {
                 Some(EdAction::MathMode(on)) => {
                     self.cfg.settings.math_mode = on;
                     ed.math_mode = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::MathTemplates(json)) => {
+                    ed.sync_templates(&json);
+                    self.cfg.settings.math_templates = json;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }

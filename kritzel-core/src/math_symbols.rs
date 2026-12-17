@@ -5,7 +5,12 @@
 //!
 //! Distinction: math mode (`math_mode.rs`, from the legacy Android MathAssist) cleans up fraction bars and roots over
 //! an expression while writing; this is about single symbols as shapes.
-use crate::{geom, shape_recognition::RecognizedShape, stroke_tools::simplify_indices};
+use crate::{
+    geom,
+    shape_recognition::RecognizedShape,
+    stroke_template::{Sample, TemplateSet},
+    stroke_tools::simplify_indices,
+};
 
 type Point = [f64; 2];
 
@@ -55,6 +60,13 @@ fn in_order(vertices: &[[f64; 2]], checks: &[&dyn Fn([f64; 2]) -> bool]) -> Opti
 /// Recognizes ∫, Σ, √ and single brackets ( ) [ ] { } in one stroke (x, y, pressure in page points).
 /// `None` for everything else.
 pub fn recognize_math(input: &[f64]) -> Option<RecognizedShape> {
+    recognize_math_with(input, &TemplateSet::new())
+}
+
+/// Like [`recognize_math`], taught by the user's own examples ([`TemplateSet`]): a stroke the rules do not know becomes
+/// the sign it resembles (any kind of the math menu), and a sign the user rejected stays ink. Without examples this is
+/// exactly [`recognize_math`].
+pub fn recognize_math_with(input: &[f64], templates: &TemplateSet) -> Option<RecognizedShape> {
     if !input.len().is_multiple_of(3) || input.len() < 18 || input.iter().any(|v| !v.is_finite()) {
         return None;
     }
@@ -74,10 +86,24 @@ pub fn recognize_math(input: &[f64]) -> Option<RecognizedShape> {
     if crate::curve_shapes::recognize_curve_arrow(&points).is_some() {
         return None;
     }
-    integral(&points, (l, t, r, b))
-        .or_else(|| sum(&points, (l, t, r, b)))
-        .or_else(|| root(&points, (l, t, r, b)))
-        .or_else(|| bracket(&points, (l, t, r, b)))
+    let drawn = (l, t, r, b);
+    let by_rules = integral(&points, drawn)
+        .or_else(|| sum(&points, drawn))
+        .or_else(|| root(&points, drawn))
+        .or_else(|| bracket(&points, drawn));
+    if templates.is_empty() {
+        return by_rules;
+    }
+    let sample = Sample::from_xyp_f64(input)?;
+    if let Some(found) = by_rules {
+        // "ROOT_HOOK" is a root for the examples.
+        let family = found.kind.split('_').next().unwrap_or(found.kind);
+        let vetoed = templates.rejects(&sample, found.kind) || templates.rejects(&sample, family);
+        return (!vetoed).then_some(found);
+    }
+    let label = templates.recognize(&sample)?.label;
+    let (kind, _) = geom::MATH_KINDS.iter().find(|(kind, _)| *kind == label)?;
+    frame(kind, drawn)
 }
 
 /// Single bracket: tall, starting at the top and ending at the bottom (or vice versa), both ends on the same side.
@@ -355,6 +381,83 @@ mod tests {
             [70., 38.],
         ]);
         assert_ne!(recognize_math(&long).map(|s| s.kind), Some("ROOT_HOOK"));
+    }
+
+    /// Root variants a hand really makes but the strict rules refuse (the stroke starts at the very top; a very long
+    /// left leg; a bar that starts far from the peak).
+    const CROOKED_ROOTS: [&[[f64; 2]]; 3] = [
+        &[[0., 3.], [14., 40.], [26., 0.], [70., 0.]],
+        &[[0., 1.], [10., 41.], [30., 2.], [66., 0.]],
+        &[[0., 6.], [12., 40.], [24., 4.], [32., 0.], [72., 2.]],
+    ];
+
+    fn taught(label: &str, shapes: &[&[[f64; 2]]]) -> TemplateSet {
+        let mut set = TemplateSet::new();
+        for shape in shapes {
+            let sample = Sample::from_xyp_f64(&polyline(shape)).unwrap();
+            assert!(set.add(label, &sample, false));
+        }
+        set
+    }
+
+    #[test]
+    fn a_crooked_root_the_rules_refuse_is_taken_once_the_user_has_taught_it() {
+        let probe = polyline(&[[0., 4.], [13., 41.], [27., 1.], [69., 1.]]);
+        assert_eq!(recognize_math(&probe), None, "premise: the rules refuse it");
+        let set = taught("ROOT", &CROOKED_ROOTS);
+        let shape = recognize_math_with(&probe, &set).expect("taught root");
+        assert_eq!(shape.kind, "ROOT");
+        // The clean root covers the drawn area, like a root from the rules.
+        let element = shape.as_element(shape.points.clone(), "BALLPOINT", 0, 2.0);
+        let area = geom::element_bounds(&element).unwrap();
+        assert!(area.r - area.l > 60.0 && area.b - area.t > 30.0, "{area:?}");
+    }
+
+    #[test]
+    fn taught_signs_do_not_catch_ticks_or_other_strokes() {
+        let set = taught("ROOT", &CROOKED_ROOTS);
+        let tick = polyline(&[[0., 20.], [12., 40.], [30., 4.], [44., 0.]]);
+        let line = polyline(&[[0., 0.], [70., 3.]]);
+        let zee = polyline(&[[0., 0.], [40., 0.], [0., 40.], [40., 40.]]);
+        for (name, stroke) in [("tick", tick), ("line", line), ("Z", zee)] {
+            assert_ne!(
+                recognize_math_with(&stroke, &set).map(|s| s.kind),
+                Some("ROOT"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rejected_example_keeps_the_rules_from_taking_a_stroke_for_a_root() {
+        let plain = polyline(&[[0., 25.], [6., 22.], [14., 40.], [24., 0.], [70., 0.]]);
+        assert_eq!(recognize_math(&plain).map(|s| s.kind), Some("ROOT"));
+        let mut set = TemplateSet::new();
+        set.add(
+            "ROOT",
+            &Sample::from_xyp_f64(&polyline(CROOKED_ROOTS[0])).unwrap(),
+            false,
+        );
+        // Without a negative example the rules still decide.
+        assert_eq!(
+            recognize_math_with(&plain, &set).map(|s| s.kind),
+            Some("ROOT")
+        );
+        // "This was not a root": the same kind of stroke stays ink from now on.
+        set.add("ROOT", &Sample::from_xyp_f64(&plain).unwrap(), true);
+        assert_eq!(recognize_math_with(&plain, &set), None);
+    }
+
+    #[test]
+    fn without_examples_the_taught_variant_is_exactly_the_old_function() {
+        let empty = TemplateSet::new();
+        for shape in CROOKED_ROOTS {
+            let stroke = polyline(shape);
+            assert_eq!(
+                recognize_math_with(&stroke, &empty),
+                recognize_math(&stroke)
+            );
+        }
     }
 
     /// GitHub #2 (v0.4.2): quick ticks that swing out to the right at the top became roots when the pen rested.

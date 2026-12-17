@@ -191,7 +191,7 @@ impl Editor {
                 }
                 pointer::menu_separator(ui, th);
                 ui.menu_button(crate::i18n::t("Mathe-Funktionen …"), |ui| {
-                    self.math_menu_items(ui)
+                    self.math_menu_items(ui, th)
                 });
             });
         act

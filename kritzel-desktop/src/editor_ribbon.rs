@@ -1646,7 +1646,7 @@ impl Editor {
                 }
                 egui::Popup::context_menu(&resp)
                     .app_menu()
-                    .show(|ui| self.math_menu_items(ui));
+                    .show(|ui| self.math_menu_items(ui, th));
             }
             _ => {
                 if resp.clicked() {

@@ -113,6 +113,7 @@ pub mod sketch;
 pub mod snap;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod storage;
+pub mod stroke_template;
 pub mod stroke_tools;
 pub mod study;
 pub mod sync_all;

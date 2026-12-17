@@ -3142,21 +3142,20 @@ Eimer	Bucket
 Bereich nicht geschlossen.	The area is not closed.
 Auf die Linie getippt, bitte daneben tippen.	You tapped the line, please tap beside it.
 Ungültiger Punkt.	Invalid point.
-Füllung entfernen	Remove fill
+Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)	Paint bucket: tap an area to fill it (long press: options)
 Stifte links	Pens on the left
 Stifte rechts	Pens on the right
 Stifte unten	Pens at the bottom
 Unten	Bottom
 Wo die Leiste mit den gespeicherten Stiften sitzt (klassische Ansicht). Rechts oder unten ist praktisch, wenn die Hand die Stifte links verdeckt.	Where the bar with the saved pens sits (classic view). Right or bottom helps when your hand covers the pens on the left.
-Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)	Paint bucket: tap an area to fill it (long press: options)
 Getönt	Tinted
+Muster: aus	Pattern: off
 To-do-Dienst	To-do service
 Eigene To-do-App	Own to-do app
 Todoist	Todoist
 Persönliches API-Token (Todoist › Einstellungen › Integrationen › Entwickler)	Personal API token (Todoist › Settings › Integrations › Developer)
 Todoist braucht dein persönliches API-Token.	Todoist needs your personal API token.
 Die To-do-App lehnt das Token ab (Fehler {code}).	The to-do app rejects the token (error {code}).
-Muster: aus	Pattern: off
 Als Unterseite	As subpage
 Seitenart wählen	Choose page type
 Neue Seite (Rechtsklick für Auswahl)	New page (right-click for options)
@@ -3165,3 +3164,16 @@ Eingerückt unter aktueller Seite	Nested under the current page
 Unterseite hinzufügen	Add subpage
 Aktuelle Seite duplizieren	Duplicate current page
 Als Unterseite einrücken	Indent as subpage
+Zeichen anlernen	Teach signs
+Zeichen anlernen …	Teach signs …
+Wähle ein Zeichen und schreibe es mehrmals ins Feld. So erkennt die App deine Handschrift.	Choose a sign and write it into the field several times. This is how the app learns your handwriting.
+Zu kurz, bitte grösser schreiben.	Too short, please write larger.
+Als Gegenbeispiel gelernt.	Learned as a counter-example.
+Neu gelernt.	Learned.
+Vorher erkannt zu {} %	Recognized before at {} %
+Beispiele: {} von {}	Examples: {} of {}
+Gegenbeispiele: {}	Counter-examples: {}
+Als Gegenbeispiel lernen (das ist dieses Zeichen nicht)	Learn as a counter-example (this is not that sign)
+Beispiele dieses Zeichens löschen	Delete the examples of this sign
+Hier schreiben	Write here
+Schreibe Wurzel, Summe oder Klammern ein paar Mal, damit die App deine Handschrift erkennt	Write a root, sum or brackets a few times so the app learns your handwriting

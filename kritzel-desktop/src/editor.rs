@@ -222,6 +222,8 @@ mod search;
 mod shape_hold;
 #[path = "editor_split.rs"]
 mod split;
+#[path = "editor_teach.rs"]
+mod teach;
 pub(crate) use split::Split as AlongsidePdf;
 #[path = "editor_study.rs"]
 mod study;
@@ -428,6 +430,8 @@ pub enum EdAction {
     ScribbleErase(bool),
     /// Setting "Mathe-Modus" (math mode) from the ribbon.
     MathMode(bool),
+    /// The user's taught examples of math signs, as the settings text (dialog "Zeichen anlernen").
+    MathTemplates(String),
     /// Setting "Schaltplan-Modus" (schematic mode) from the modes or the ribbon.
     SchematicMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
@@ -744,6 +748,10 @@ pub struct Editor {
     pub scribble_erase_turns: u8,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
     pub math_mode: bool,
+    /// The user's own examples of math signs (`kritzel_core::stroke_template`), read from the settings text
+    /// `templates_src` by [`Editor::sync_templates`].
+    pub templates: std::sync::Arc<kritzel_core::stroke_template::TemplateSet>,
+    pub templates_src: String,
     /// Strokes from a connection become wires; wires follow moved components.
     pub schematic_mode: bool,
     /// While dragging a middle wire: the axis it must not move along (computed once on grab).
@@ -1071,6 +1079,8 @@ pub struct Editor {
     block_gallery: Option<blocks_ui::BlockGallery>,
     /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
     size_dialog: Option<sel_bar::SizeDialog>,
+    /// Dialog "Zeichen anlernen" (`editor_teach.rs`).
+    teach: Option<teach::TeachDialog>,
     /// Open "Winkel" or "Welle" dialog (`editor_geometry`).
     geometry_dialog: Option<geometry_ui::GeometryDialog>,
     /// Pen or mouse pressed on the value of an angle (the angle's id): a tap opens its dialog.
@@ -1405,6 +1415,8 @@ impl Editor {
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
+            templates: Default::default(),
+            templates_src: String::new(),
             schematic_mode: false,
             move_locked_axis: None,
             live_wires: None,
@@ -1590,6 +1602,7 @@ impl Editor {
             search_marks: Vec::new(),
             block_gallery: None,
             size_dialog: None,
+            teach: None,
             geometry_dialog: None,
             angle_tap: None,
             wave_cache: None,
@@ -2237,6 +2250,7 @@ impl Editor {
                 .as_ref()
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
+            || self.teach.is_some()
             || self.geometry_dialog.is_some()
             || self.alignment.is_some()
             // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).
@@ -2653,6 +2667,9 @@ impl Editor {
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
         self.size_dialog_ui(ui, th);
+        if let Some(taught) = self.teach_dialog_ui(ui, th) {
+            act = Some(taught);
+        }
         self.geometry_dialog_ui(ui, th);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
@@ -3655,7 +3672,7 @@ impl Editor {
             } else {
                 egui::Popup::context_menu(&response).app_menu().show(|ui| {
                     if id == 15 {
-                        self.math_menu_items(ui);
+                        self.math_menu_items(ui, th);
                         ui.separator();
                     }
                     let label = if in_more {

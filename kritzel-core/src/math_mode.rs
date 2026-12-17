@@ -8,6 +8,7 @@
 //! Deliberate deviation: instead of the global fields `lastNote`/`signReject`, [`process`] and [`analyze_sign_why`]
 //! return the reason for the rejection as a return value.
 
+use crate::stroke_template::{Sample, TemplateSet};
 use std::collections::HashSet;
 
 const ON_AXIS: f32 = 5.5; // minus-like strokes this close to the fraction bar lie on the math axis
@@ -148,6 +149,19 @@ pub fn process(
     roots: &[RootRef],
     locked: &HashSet<String>,
 ) -> (Option<Plan>, Option<String>) {
+    process_with(s, ink, bars, roots, locked, &TemplateSet::new())
+}
+
+/// Like [`process`], taught by the user's own examples: a root sign the rules reject is still taken if it resembles an
+/// example of "ROOT", and one the user rejected ("not a root") is left alone.
+pub fn process_with(
+    s: &Ink,
+    ink: &[Ink],
+    bars: &[BarRef],
+    roots: &[RootRef],
+    locked: &HashSet<String>,
+    templates: &TemplateSet,
+) -> (Option<Plan>, Option<String>) {
     if s.pts.len() < 6 {
         return (None, None);
     }
@@ -188,7 +202,7 @@ pub fn process(
             }
         }
         // 2. sign and overbar in two strokes
-        if let Some((under, sg)) = sign_under(&flat, ink, &known, &s.id) {
+        if let Some((under, sg)) = sign_under(&flat, ink, &known, &s.id, templates) {
             let end = flat[1];
             let rad = radicand(sg.tx, sg.ty, sg.by, end, ink, Some(&s.id), Some(&under.id));
             return (
@@ -245,7 +259,7 @@ pub fn process(
     }
 
     // 4. Wurzelzeichen
-    let sign = analyze_sign(&s.pts);
+    let sign = analyze_sign_with(&s.pts, templates);
     if let Some(sign) = sign.filter(|g| g.bar_end.is_none()) {
         // root sign after an existing long stroke: the stroke is its overbar
         for c in ink {
@@ -344,7 +358,7 @@ pub fn process(
             continue;
         };
         // a stroke over a root sign without an overbar is its overbar, not a fraction bar
-        if let Some((under, sg)) = sign_under(&cf, ink, &known, &c.id) {
+        if let Some((under, sg)) = sign_under(&cf, ink, &known, &c.id, templates) {
             if !used.contains(&under.id) {
                 let end = cf[1];
                 let rad = radicand(sg.tx, sg.ty, sg.by, end, ink, Some(&c.id), Some(&under.id));
@@ -828,6 +842,7 @@ fn sign_under<'a>(
     ink: &'a [Ink],
     known: &HashSet<&str>,
     exclude: &str,
+    templates: &TemplateSet,
 ) -> Option<(&'a Ink, Sign)> {
     let mut best: Option<(&Ink, Sign)> = None;
     let mut best_d = f32::MAX;
@@ -835,7 +850,7 @@ fn sign_under<'a>(
         if c.id == exclude || known.contains(c.id.as_str()) {
             continue;
         }
-        let Some(sg) = analyze_sign(&c.pts) else {
+        let Some(sg) = analyze_sign_with(&c.pts, templates) else {
             continue;
         };
         if sg.bar_end.is_some() || !bar_fits(flat, &sg) {
@@ -870,6 +885,42 @@ pub struct Sign {
 
 pub fn analyze_sign(p: &[f32]) -> Option<Sign> {
     analyze_sign_why(p).ok()
+}
+
+/// [`analyze_sign`] with the user's examples. Without examples this is the same call. With them, a stroke the rules
+/// refuse is read leniently if it resembles a taught "ROOT", and a root the user rejected is refused.
+pub fn analyze_sign_with(p: &[f32], templates: &TemplateSet) -> Option<Sign> {
+    let strict = analyze_sign(p);
+    if templates.is_empty() {
+        return strict;
+    }
+    let sample = Sample::from_xyp(p)?;
+    if strict.is_some() {
+        return (!templates.rejects(&sample, "ROOT")).then_some(strict?);
+    }
+    if templates.recognize(&sample)?.label != "ROOT" {
+        return None;
+    }
+    lenient_sign(p)
+}
+
+/// Geometry of a stroke that is known to be a root sign (an example says so) but crooked for the rules: low point and
+/// peak as [`locate`] finds them (the same the clean-up uses), the overbar as far as there is one.
+fn lenient_sign(p: &[f32]) -> Option<Sign> {
+    let (ib, it) = locate(p)?;
+    let n = p.len() / 3;
+    let (tx, ty, by) = (p[it * 3], p[it * 3 + 1], p[ib * 3 + 1]);
+    if by - ty < MIN_ROOT_H {
+        return None;
+    }
+    let ex = (it..n).map(|i| p[i * 3]).fold(f32::MIN, f32::max);
+    Some(Sign {
+        tx,
+        ty,
+        by,
+        has_hook: false,
+        bar_end: (ex - tx >= 0.55 * (by - ty)).then_some(ex),
+    })
 }
 
 /// Like [`analyze_sign`], with the reason for the rejection.
@@ -1998,6 +2049,56 @@ mod tests {
             }
             assert!(ok >= 18, "{name}: {ok}/20");
         }
+    }
+
+    #[test]
+    fn a_crooked_root_is_cleaned_once_taught_and_a_rejected_stroke_is_left_alone() {
+        // The stroke starts at the height of its peak: the strict rules call that "not a root".
+        let crooked: [&[f32]; 3] = [
+            &[500., 100., 514., 140., 526., 98., 570., 98.],
+            &[300., 201., 311., 241., 326., 199., 372., 200.],
+            &[80., 52., 92., 90., 104., 50., 150., 51., 150., 60.],
+        ];
+        let probe = hand(
+            "s",
+            &[700., 303., 713., 343., 727., 301., 772., 301.],
+            &mut Rnd(4),
+        );
+        assert!(
+            analyze_sign(&probe.pts).is_none(),
+            "premise: the rules refuse it"
+        );
+        let own = std::slice::from_ref(&probe);
+        let (plain, _) = process(&probe, own, &[], &[], &none());
+        assert!(plain.is_none_or(|p| !p.outs[0].is_root));
+
+        let mut set = TemplateSet::new();
+        for (i, px) in crooked.iter().enumerate() {
+            let s = hand("t", px, &mut Rnd(10 + i as u64));
+            assert!(set.add("ROOT", &Sample::from_xyp(&s.pts).unwrap(), false));
+        }
+        let (plan, _) = process_with(&probe, own, &[], &[], &none(), &set);
+        let out = &plan.expect("taught root").outs[0];
+        assert!(out.is_root);
+        assert_eq!(out.meta.len(), 4);
+        assert!(
+            root_geometry(&out.pts).is_some(),
+            "the clean root is found again later"
+        );
+
+        // The user says "this was not a root": it stays handwriting, also for the strict rules.
+        let strict = hand(
+            "v",
+            &[
+                463., 138., 490., 132., 485., 157., 500., 105., 512., 106., 570., 110.,
+            ],
+            &mut Rnd(2),
+        );
+        assert!(analyze_sign(&strict.pts).is_some());
+        let mut vetoed = TemplateSet::new();
+        vetoed.add("ROOT", &Sample::from_xyp(&strict.pts).unwrap(), true);
+        assert!(analyze_sign_with(&strict.pts, &vetoed).is_none());
+        assert!(analyze_sign_with(&strict.pts, &TemplateSet::new()).is_some());
     }
 
     #[test]
