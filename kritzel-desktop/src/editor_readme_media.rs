@@ -984,28 +984,36 @@ mod tests {
         rec.finish();
     }
 
-    /// Dark and light: the same page fades from one to the other and back.
+    /// The four looks (Atelier, Sage, Sunset, Classic), dark and light: the same page fades from one to the next.
     #[test]
     #[ignore = "Fensterlose GPU-Aufnahme für das README"]
     fn readme_media_theme() {
         let root = study_folder("theme");
-        let study = study_notebooks(&root, true);
+        study_notebooks(&root, true);
+        // The start page shows more of the look than a full page would.
         let mut rec = Rec::new("theme", app_for(&root, true));
-        rec.app.open_wait(&study.analysis);
-        rec.ed().show_pages = false;
-        rec.settle(12);
-        rec.caption = Some("Dark or light · switchable in the settings".into());
-        rec.hold(1.6);
-        let dark = rec.last_name();
-        rec.app.cfg.settings.dark_mode = 1;
-        rec.settle(3);
-        rec.hold(2.0);
-        rec.crossfade(&dark, 8);
-        let light = rec.last_name();
-        rec.app.cfg.settings.dark_mode = 2;
-        rec.settle(3);
-        rec.hold(1.0);
-        rec.crossfade(&light, 8);
+        rec.settle(20);
+        // The four looks, each dark or light; back to the first one at the end so the GIF loops smoothly.
+        let mut previous: Option<String> = None;
+        for (style, dark, caption) in [
+            ("atelier", 2, "Atelier · dark"),
+            ("atelier", 1, "Atelier · light"),
+            ("sage", 1, "Sage · light"),
+            ("sunset", 2, "Sunset · dark"),
+            ("paper", 2, "Classic · plain paper and deep black"),
+            ("paper", 1, "Classic · light"),
+            ("atelier", 2, "Atelier · dark"),
+        ] {
+            rec.app.cfg.settings.ui_theme = style.into();
+            rec.app.cfg.settings.dark_mode = dark;
+            rec.caption = Some(caption.into());
+            rec.settle(3);
+            rec.hold(1.6);
+            if let Some(from) = &previous {
+                rec.crossfade(from, 7);
+            }
+            previous = Some(rec.last_name());
+        }
         rec.finish();
     }
 
@@ -1755,6 +1763,232 @@ mod tests {
         rec.click(pos2(W - 72.0, H - 54.0), false);
         rec.settle(4);
         rec.hold(1.0);
+        rec.finish();
+    }
+
+    /// A notebook with one empty page of this paper, saved in the study folder.
+    fn blank_notebook(root: &std::path::Path, id: &str, title: &str, tpl: &str) -> PathBuf {
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": id, "title": title, "pages": [{"id": "p0", "w": 595, "h": 842, "tpl": tpl}]
+        }))
+        .unwrap();
+        save_notebook(&kritzel_core::KritzelFile::new(meta), root, id)
+    }
+
+    /// A hand-drawn ring around (cx, cy) in page points, closing a little past its start.
+    fn ring(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<(f32, f32)> {
+        (0..=44)
+            .map(|i| {
+                let a = i as f32 / 42.0 * std::f32::consts::TAU - 1.9;
+                // A hand is never quite round.
+                let wobble = 1.0 + 0.025 * (a * 3.0).sin();
+                (cx + rx * wobble * a.cos(), cy + ry * wobble * a.sin())
+            })
+            .collect()
+    }
+
+    /// Points along a polyline, `per_side` per side.
+    fn along(corners: &[(f32, f32)], per_side: usize) -> Vec<(f32, f32)> {
+        let mut out = Vec::new();
+        for pair in corners.windows(2) {
+            let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
+            for i in 0..per_side {
+                let t = i as f32 / per_side as f32;
+                out.push((ax + (bx - ax) * t, ay + (by - ay) * t));
+            }
+        }
+        out.extend(corners.last());
+        out
+    }
+
+    /// A pen tap at a page point.
+    fn tap(rec: &mut Rec, x: f32, y: f32) {
+        let at = rec.screen(x, y);
+        rec.pen_path(&[at, at], 2, 0.5);
+    }
+
+    /// Paint bucket: draw closed shapes by hand, then tap inside them to fill exactly the area the ink encloses.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_bucket() {
+        let root = study_folder("bucket");
+        study_notebooks(&root, true);
+        let path = blank_notebook(&root, "sets", "Set theory", "DOTS");
+        let mut rec = Rec::new("bucket", app_for(&root, true));
+        rec.app.open_wait(&path);
+        rec.ed().show_pages = false;
+        rec.settle(10);
+        let zoom = rec.ed().zoom;
+        rec.ed().zoom = zoom * 0.82;
+        rec.settle(2);
+        let ink_color = 0xff1a1a1a;
+        let pen = preset(rec.ed(), "FOUNTAIN", ink_color);
+        rec.ed().apply_preset(pen);
+        rec.caption = Some("Draw closed shapes by hand …".into());
+        rec.hold(0.6);
+        // Two overlapping sets and a house.
+        rec.stroke(&ring(170.0, 170.0, 92.0, 80.0), 4, 0.6);
+        rec.stroke(&ring(290.0, 170.0, 92.0, 80.0), 4, 0.6);
+        let house = [
+            (420.0, 250.0),
+            (420.0, 160.0),
+            (470.0, 104.0),
+            (520.0, 160.0),
+            (520.0, 250.0),
+            (420.0, 250.0),
+            (420.0, 232.0),
+        ];
+        rec.stroke(&along(&house, 6), 4, 0.6);
+        for stroke in script("A", 120.0, 280.0, 18.0)
+            .into_iter()
+            .chain(script("B", 330.0, 280.0, 18.0))
+        {
+            rec.stroke(&stroke, 6, 0.6);
+        }
+        rec.hold(0.8);
+        // The bucket: every tap fills only the area around it, below the ink.
+        rec.ed().select_tool(Tool::Bucket);
+        rec.caption = Some("… and the paint bucket fills exactly the area you tap".into());
+        for (x, y, color) in [
+            (120.0, 170.0, 0xff4c95ffu32),
+            (340.0, 170.0, 0xffff6b6b),
+            (230.0, 170.0, 0xffb388ff),
+            (470.0, 205.0, 0xffffd54f),
+        ] {
+            rec.ed().pen_color = color;
+            rec.settle(1);
+            rec.hold(0.5);
+            tap(&mut rec, x, y);
+            rec.hold(0.6);
+        }
+        let fills = rec
+            .ed()
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Shape(s) if kritzel_core::region_fill::is_region(s)))
+            .count();
+        if fills < 3 {
+            eprintln!("bucket scene: only {fills} areas were filled");
+        }
+        rec.hold(2.0);
+        rec.finish();
+    }
+
+    /// Coordinate system: inserted at once, signals drawn into it by hand become clean, editable signals.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_signals() {
+        use crate::editor::Ribbon;
+        let root = study_folder("signals");
+        study_notebooks(&root, true);
+        let path = blank_notebook(&root, "signals", "Signals and Systems", "GRID");
+        let mut rec = Rec::new("signals", app_for(&root, true));
+        rec.app.open_wait(&path);
+        rec.ed().show_pages = false;
+        rec.app.ribbon = Ribbon::Insert;
+        rec.settle(10);
+        let zoom = rec.ed().zoom;
+        rec.ed().zoom = zoom * 0.95;
+        rec.settle(2);
+        rec.caption = Some("Insert › Coordinate system: axes at once, no dialog".into());
+        rec.hold(1.0);
+        rec.ed().insert_coordinate_system(Some((70.0, 80.0)));
+        let chart = rec.ed().sel[0].clone();
+        rec.ed().sel.clear();
+        rec.ed().invalidate_shapes();
+        rec.settle(2);
+        rec.hold(1.0);
+        let axes = rec
+            .ed()
+            .elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Diagram(d) if d.id == chart => kritzel_core::signal::Axes::of(d),
+                _ => None,
+            })
+            .expect("axes");
+        let page = |corners: &[[f64; 2]]| -> Vec<(f32, f32)> {
+            let points: Vec<(f32, f32)> = corners
+                .iter()
+                .map(|&c| {
+                    let [x, y] = axes.page(c);
+                    (x as f32, y as f32)
+                })
+                .collect();
+            along(&points, 8)
+        };
+        rec.caption = Some("Draw a signal into it by hand …".into());
+        let blue = preset(rec.ed(), "FOUNTAIN", BLUE);
+        rec.ed().apply_preset(blue);
+        let before = rec.ed().elements().len();
+        rec.stroke(
+            &page(&[[0.5, 0.0], [0.5, 1.5], [2.0, 1.5], [2.0, 0.0]]),
+            4,
+            0.6,
+        );
+        rec.settle(2);
+        rec.hold(0.8);
+        rec.caption = Some("… it becomes a clean signal you can change by dragging".into());
+        let red = preset(rec.ed(), "FOUNTAIN", RED);
+        rec.ed().apply_preset(red);
+        rec.stroke(&page(&[[3.0, 0.0], [4.0, 1.0], [5.0, 0.0]]), 4, 0.6);
+        rec.settle(2);
+        rec.hold(0.8);
+        let signals = rec.ed().elements().len() - before;
+        if signals != 2 {
+            eprintln!("signals scene: {signals} new elements instead of two signals");
+        }
+        // Tap the pulse: its handles for height, width and position show.
+        tap(
+            &mut rec,
+            axes.page([1.2, 1.5])[0] as f32,
+            axes.page([1.2, 1.5])[1] as f32,
+        );
+        rec.settle(2);
+        rec.hold(2.4);
+        rec.finish();
+    }
+
+    /// Markdown note: source and rendered side by side, then writing right in the rendered note.
+    #[test]
+    #[ignore = "Fensterlose GPU-Aufnahme für das README"]
+    fn readme_media_markdown() {
+        let root = study_folder("markdown");
+        study_notebooks(&root, true);
+        let path = root.join("_data").join("Exam prep.md");
+        std::fs::write(
+            &path,
+            "# Exam prep · Linear Algebra\n\n\
+             Exam on **Feb 12**, open book, 90 minutes.\n\n\
+             ## To do\n\n\
+             - [x] Summary of chapter 4 (eigenvalues)\n\
+             - [x] Problem sets 1–6\n\
+             - [ ] Old exam 2024, problems 3 and 5\n\
+             - [ ] Ask about the *Jordan form* in the tutorial\n\n\
+             ## Formulas\n\n\
+             | Term | Meaning |\n\
+             |---|---|\n\
+             | det(A) ≠ 0 | A is invertible |\n\
+             | Av = λv | v is an eigenvector |\n\
+             | rank + nullity = n | dimension theorem |\n\n\
+             > Tip: redo the problems without looking at the solutions first.\n",
+        )
+        .unwrap();
+        let mut rec = Rec::new(
+            "markdown",
+            app_with(&root, true, |s| s.markdown_view = "both".into()),
+        );
+        rec.settle(6);
+        rec.app.open_wait(&path);
+        rec.settle(10);
+        rec.caption = Some("Markdown notes · plain .md files next to your notebooks".into());
+        rec.hold(2.4);
+        let both = rec.last_name();
+        rec.app.cfg.settings.markdown_view = "write".into();
+        rec.caption = Some("Write right in the rendered note, without seeing Markdown".into());
+        rec.settle(4);
+        rec.hold(2.6);
+        rec.crossfade(&both, 8);
         rec.finish();
     }
 
