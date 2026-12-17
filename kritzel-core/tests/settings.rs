@@ -215,3 +215,47 @@ fn the_library_shows_cards_unless_a_list_is_chosen_or_the_notebook_navigation_is
     s.show_notebook_navigation = false;
     assert!(s.library_list());
 }
+
+/// In Ribbon view the library follows the Ribbon tab order by default (even when upgrading a config that saved the old
+/// `"modified-desc"` default), while an explicit choice in the sort menu is always respected.
+#[test]
+fn ribbon_view_library_follows_tab_order_unless_explicitly_overridden() {
+    use kritzel_core::library_sort::{SortKey, SortOrder};
+
+    let tabs = SortOrder {
+        key: SortKey::Tabs,
+        ascending: true,
+    };
+    let modified = SortOrder {
+        key: SortKey::Modified,
+        ascending: false,
+    };
+
+    let fresh: Settings = serde_json::from_str("{}").unwrap();
+    assert!(fresh.one_note_layout);
+    assert_eq!(fresh.effective_library_sort(), tabs);
+
+    let upgraded: Settings =
+        serde_json::from_str(r#"{"oneNoteLayout":true,"librarySort":"modified-desc"}"#).unwrap();
+    assert_eq!(upgraded.effective_library_sort(), tabs);
+
+    let classic: Settings =
+        serde_json::from_str(r#"{"oneNoteLayout":false,"librarySort":"modified-desc"}"#).unwrap();
+    assert_eq!(classic.effective_library_sort(), modified);
+
+    let explicit_name: Settings =
+        serde_json::from_str(r#"{"oneNoteLayout":true,"librarySort":"name-asc"}"#).unwrap();
+    assert_eq!(
+        explicit_name.effective_library_sort(),
+        SortOrder {
+            key: SortKey::Name,
+            ascending: true,
+        }
+    );
+
+    let explicit_modified: Settings = serde_json::from_str(
+        r#"{"oneNoteLayout":true,"librarySort":"modified-desc","librarySortChosen":true}"#,
+    )
+    .unwrap();
+    assert_eq!(explicit_modified.effective_library_sort(), modified);
+}

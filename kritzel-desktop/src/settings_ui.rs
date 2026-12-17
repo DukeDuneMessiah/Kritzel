@@ -1801,7 +1801,7 @@ fn render_section(
                     c.switch(
                         &mut s.library_show_recent,
                         "Zuletzt geöffnet zeigen",
-                        Some("Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast."),
+                        Some("Auf der Startseite ganz oben eine Reihe mit den Heften, die du zuletzt geöffnet hast."),
                     );
                     c.stacked(
                         "Vorschau der Hefte",

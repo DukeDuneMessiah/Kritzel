@@ -3,7 +3,6 @@
 
 use crate::icons::Icons;
 use crate::new_menu::{self, New, NewMenu};
-use crate::render;
 use crate::theme::AppMenu;
 use crate::theme::{Theme, W, font};
 use eframe::egui::{
@@ -14,8 +13,8 @@ use kritzel_core::folders;
 use kritzel_core::library::{FileEntry, LibraryInfo, conflict_kinds, dedupe, parse_library};
 use kritzel_core::library_sort::SortOrder;
 use kritzel_core::markdown_files;
-use kritzel_core::model::{DocMeta, Element, PageRef};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use kritzel_core::model::DocMeta;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,9 +30,6 @@ const INCOMING: Color32 = Color32::from_rgb(0x1F, 0xA2, 0x5E);
 /// Grid like `GridCells.Adaptive(190.dp)` with a 24 dp margin and 20 dp spacing.
 const CELL_MIN: f32 = 190.0;
 const PAD: f32 = 24.0;
-/// Longer edge of the PDF preview in pixels (card ~200 dp wide, sharp even at 2× scaling).
-const PDF_THUMB_EDGE: u16 = 480;
-type PdfThumbResult = (String, Result<kritzel_core::pdf::Raster, String>);
 const GAP: f32 = 20.0;
 /// Card: 12 dp margin, preview 222 dp, title and date below.
 const CARD_H: f32 = 300.0;
@@ -272,10 +268,18 @@ pub enum SelectionAction {
     Merge(Vec<PathBuf>, String),
 }
 
-struct Thumb {
-    page: PageRef,
-    els: Vec<Element>,
+#[derive(Clone)]
+struct ScanOutput {
+    entries: Vec<Entry>,
+    trashed: Vec<Entry>,
+    info: LibraryInfo,
+    colors: folders::Entries,
+    notes: markdown_files::Index,
+    trash_since: HashMap<String, i64>,
+    unreadable: Vec<String>,
 }
+
+type NoteThumbResult = (String, Vec<kritzel_core::markdown::PreviewLine>);
 
 pub struct Library {
     #[cfg(not(target_arch = "wasm32"))]
@@ -292,10 +296,20 @@ pub struct Library {
     #[cfg(not(target_arch = "wasm32"))]
     subject_counts_rx: Option<std::sync::mpsc::Receiver<HashMap<Option<String>, usize>>>,
     entries: Vec<Entry>,
+    /// Precomputed IDs with conflict badges (recomputed on scan/add instead of per card per frame).
+    conflict_ids: BTreeSet<String>,
     pub(super) navigation_revision: u64,
     trashed: Vec<Entry>,
     info: LibraryInfo,
     colors: folders::Entries,
+    /// Generation counter for background directory scans so stale results are ignored.
+    scan_gen: u64,
+    /// A background directory scan is currently running for `directory`.
+    scanning: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    scan_rx: Option<std::sync::mpsc::Receiver<(u64, PathBuf, ScanOutput)>>,
+    /// Per-directory metadata cache so switching back to a visited subject is instant while refreshing in background.
+    scan_cache: HashMap<PathBuf, ScanOutput>,
     chip: Chip,
     folder: String,
     in_archive: bool,
@@ -306,11 +320,15 @@ pub struct Library {
     search_open: bool,
     /// The search was just opened: its field takes the keyboard focus in the next frame.
     search_focus: bool,
-    thumbs: HashMap<String, Option<Thumb>>,
+    /// Background notebook card previews (reads ZIP/PDF/images off the UI thread and caches strokes on GPU).
+    previews: crate::card_preview::Previews,
     /// Folders, marks and trash of the Markdown notes (`_markdown.json`).
     notes: markdown_files::Index,
-    /// Beginning of each note shown as a card.
+    /// Beginning of each note shown as a card (loaded asynchronously off the UI thread).
     note_thumbs: HashMap<String, Vec<kritzel_core::markdown::PreviewLine>>,
+    note_pending: HashSet<String>,
+    note_tx: std::sync::mpsc::Sender<NoteThumbResult>,
+    note_rx: std::sync::mpsc::Receiver<NoteThumbResult>,
     /// State of the cloud icon (OneDrive sign-in).
     #[cfg(not(target_arch = "wasm32"))]
     cloud: crate::onedrive_ui::CloudState,
@@ -364,22 +382,20 @@ pub struct Library {
     selected_folders: BTreeSet<String>,
     /// Open "Hefte zusammenfügen" (merge notebooks) dialog with title.
     merge_title: Option<String>,
-    textures: HashMap<String, render::Textures>,
-    /// Rendered PDF backgrounds of the first page per notebook ID (`None` = not renderable).
-    pdf_thumbs: HashMap<String, Option<egui::TextureHandle>>,
-    pdf_tx: std::sync::mpsc::Sender<PdfThumbResult>,
-    pdf_rx: std::sync::mpsc::Receiver<PdfThumbResult>,
     pub status: String,
     /// Preview in document format instead of equally sized cards (setting `libraryPreview`).
     pub preview_format: bool,
     /// Size of the notebook cards (setting `libraryCardSize`).
     pub card_size: CardSize,
-    /// The start page shows the row "Zuletzt geöffnet" below the notebooks (setting `libraryShowRecent`).
+    /// The start page shows the row "Zuletzt geöffnet" at the top (setting `libraryShowRecent`).
     pub show_recent: bool,
     /// The plain "new notebook" is an endless one (setting), marked in the menu "Neu".
     pub new_endless: bool,
     /// Order of notebooks and folders (setting `librarySort`).
     pub sort: SortOrder,
+    /// Custom tab order and pinned tabs from the Ribbon view (used by `SortKey::Tabs`).
+    tab_order: Vec<String>,
+    pinned_tabs: Vec<String>,
 }
 
 /// Date in the UI language (`03.11.2025`, `3 Nov 2025`).
@@ -571,8 +587,80 @@ impl Library {
         }
     }
 
+    /// Updates the Ribbon tab order and pinned tab IDs used by `SortKey::Tabs` (allocates only on change).
+    pub fn set_tab_order(&mut self, order: &[String], pinned: &[String]) {
+        if self.tab_order != order {
+            self.tab_order.clear();
+            self.tab_order.extend_from_slice(order);
+        }
+        if self.pinned_tabs != pinned {
+            self.pinned_tabs.clear();
+            self.pinned_tabs.extend_from_slice(pinned);
+        }
+    }
+
+    /// Most recently opened non-placeholder, non-archived notebook or note in the current storage location.
+    pub fn most_recent_openable(&self) -> Option<Entry> {
+        let mut recent: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                !e.placeholder
+                    && !self.is_arch(&e.meta.folder)
+                    && (e
+                        .meta
+                        .extra
+                        .get("opened")
+                        .and_then(|v| v.as_i64())
+                        .is_some()
+                        || self.opened_local.contains_key(&e.meta.id))
+            })
+            .collect();
+        recent.sort_by_key(|e| std::cmp::Reverse(self.used(&e.meta)));
+        recent.into_iter().next().cloned()
+    }
+
+    /// First openable (non-placeholder, non-archived) notebook or note in Ribbon tab order (root level first, then
+    /// subfolders alphabetically). Used as fallback when switching to a subject whose notebooks were never opened.
+    pub fn first_openable_in_tab_order(
+        &self,
+        tab_order: &[String],
+        pinned_tabs: &[String],
+    ) -> Option<Entry> {
+        let mut folders = vec![String::new()];
+        folders.extend(self.all_folders());
+        let tabs_order = SortOrder {
+            key: kritzel_core::library_sort::SortKey::Tabs,
+            ascending: true,
+        };
+        for folder in folders {
+            let mut docs: Vec<Entry> = self
+                .entries
+                .iter()
+                .filter(|e| {
+                    !e.placeholder && e.meta.folder == folder && !self.is_arch(&e.meta.folder)
+                })
+                .cloned()
+                .collect();
+            if docs.is_empty() {
+                continue;
+            }
+            kritzel_core::library_sort::sort_notebooks_with_tabs(
+                &mut docs,
+                tabs_order,
+                tab_order,
+                pinned_tabs,
+                |e| (&e.meta, !e.placeholder),
+            );
+            if let Some(first) = docs.into_iter().next() {
+                return Some(first);
+            }
+        }
+        None
+    }
+
     pub fn new() -> Self {
-        let (pdf_tx, pdf_rx) = std::sync::mpsc::channel();
+        let (note_tx, note_rx) = std::sync::mpsc::channel();
         Library {
             #[cfg(not(target_arch = "wasm32"))]
             release_update: Default::default(),
@@ -585,10 +673,16 @@ impl Library {
             #[cfg(not(target_arch = "wasm32"))]
             subject_counts_rx: None,
             entries: vec![],
+            conflict_ids: BTreeSet::new(),
             navigation_revision: 0,
             trashed: vec![],
             info: LibraryInfo::default(),
             colors: Default::default(),
+            scan_gen: 0,
+            scanning: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            scan_rx: None,
+            scan_cache: HashMap::new(),
             chip: Chip::All,
             folder: String::new(),
             in_archive: false,
@@ -597,9 +691,12 @@ impl Library {
             query: String::new(),
             search_open: false,
             search_focus: false,
+            previews: crate::card_preview::Previews::with_workers(2),
             notes: Default::default(),
             note_thumbs: HashMap::new(),
-            thumbs: HashMap::new(),
+            note_pending: HashSet::new(),
+            note_tx,
+            note_rx,
             #[cfg(not(target_arch = "wasm32"))]
             cloud: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -628,16 +725,14 @@ impl Library {
             selected: BTreeSet::new(),
             selected_folders: BTreeSet::new(),
             merge_title: None,
-            textures: HashMap::new(),
-            pdf_thumbs: HashMap::new(),
-            pdf_tx,
-            pdf_rx,
             status: String::new(),
             preview_format: false,
             card_size: CardSize::Medium,
             show_recent: true,
             new_endless: false,
             sort: SortOrder::default(),
+            tab_order: Vec::new(),
+            pinned_tabs: Vec::new(),
         }
     }
 
@@ -828,7 +923,7 @@ impl Library {
             copies: vec![],
             placeholder: false,
         };
-        self.thumbs.remove(&id);
+        self.previews.invalidate(&id);
         let list = if self.info.trashed.contains(&id) {
             &mut self.trashed
         } else {
@@ -840,6 +935,10 @@ impl Library {
                 existing.meta = entry.meta;
             }
             None => list.push(entry),
+        }
+        self.recompute_conflicts();
+        if let Some(dir) = &self.directory {
+            self.scan_cache.remove(dir);
         }
     }
 
@@ -1205,7 +1304,7 @@ impl Library {
         let _ = ctx;
     }
 
-    pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
+    fn reset_location_state(&mut self, directory: Option<PathBuf>, name: Option<String>) {
         if self.directory != directory || self.location != name {
             self.git_states.clear();
             self.directory = directory;
@@ -1218,100 +1317,131 @@ impl Library {
             self.in_trash = false;
             self.info = LibraryInfo::default();
             self.colors.clear();
-            self.textures.clear();
+            self.previews.clear_queue();
+            self.note_thumbs.clear();
+            self.note_pending.clear();
         }
+    }
+
+    pub fn set_location(&mut self, directory: Option<PathBuf>, name: Option<String>) {
+        self.reset_location_state(directory, name);
         self.scan();
     }
 
-    /// Reload the folder (only `doc.json` of each file, like the web app).
-    pub fn scan(&mut self) {
-        self.navigation_revision += 1;
-        self.entries.clear();
-        self.trashed.clear();
-        self.thumbs.clear();
-        self.note_thumbs.clear();
-        self.pdf_thumbs.clear();
-        self.status.clear();
-        let Some(dir) = self.directory.as_ref() else {
+    /// Switches to `directory` without blocking the UI thread: immediately shows cached entries if visited earlier in
+    /// this session, and refreshes the directory metadata on a background thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_location_async(
+        &mut self,
+        ctx: &egui::Context,
+        directory: Option<PathBuf>,
+        name: Option<String>,
+    ) {
+        self.reset_location_state(directory, name);
+        self.scan_gen += 1;
+        let Some(dir) = self.directory.clone() else {
+            self.scanning = false;
+            self.scan_rx = None;
+            self.entries.clear();
+            self.conflict_ids.clear();
+            self.trashed.clear();
+            self.status.clear();
+            self.navigation_revision += 1;
             return;
         };
-        self.notes = read_notes(dir);
-        let mut notes: Vec<(PathBuf, String)> = vec![];
-        let mut files: Vec<(PathBuf, FileEntry)> = vec![];
-        let mut unreadable: Vec<String> = vec![];
-        #[allow(unused_mut)]
-        let mut placeholders: Vec<Entry> = vec![];
-        if let Ok(rd) = crate::host::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let name = e.file_name().to_string_lossy().to_string();
-                // Do not read on-demand files of the Nextcloud client: that would download them here within the frame.
-                #[cfg(not(target_arch = "wasm32"))]
-                if (name.ends_with(".kritzel")
-                    || markdown_files::is_note(name.trim_end_matches(".nextcloud"))
-                    || name.ends_with(".kritzel.nextcloud"))
-                    && crate::nextcloud_client_host::is_dehydrated(&p, &name)
+        if let Some(cached) = self.scan_cache.get(&dir).cloned() {
+            self.apply_scan(&dir, cached, false);
+        } else {
+            self.entries.clear();
+            self.conflict_ids.clear();
+            self.trashed.clear();
+            self.status.clear();
+            self.navigation_revision += 1;
+        }
+        self.scan_async(ctx);
+    }
+
+    /// Scans the active directory on a background thread so opening a subject folder never blocks the UI thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn scan_async(&mut self, ctx: &egui::Context) {
+        let Some(dir) = self.directory.clone() else {
+            self.scanning = false;
+            self.scan_rx = None;
+            return;
+        };
+        self.scan_gen += 1;
+        let generation = self.scan_gen;
+        self.scanning = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.scan_rx = Some(rx);
+        let ctx = ctx.clone();
+        crate::host::spawn_job(move || {
+            let out = scan_directory(&dir);
+            let _ = tx.send((generation, dir, out));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn is_scanning(&self) -> bool {
+        self.scanning
+    }
+
+    /// Returns `true` when the active location already has cached metadata from an earlier scan in this session.
+    pub fn has_cached_scan(&self) -> bool {
+        self.directory
+            .as_ref()
+            .is_some_and(|dir| self.scan_cache.contains_key(dir))
+    }
+
+    /// Takes over a finished background scan. Returns `true` if a fresh scan completed on this frame.
+    pub fn poll_scan(&mut self, ctx: &egui::Context) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let result = match &self.scan_rx {
+                Some(rx) => match rx.try_recv() {
+                    Ok(item) => Some(Ok(item)),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(())),
+                },
+                None => None,
+            };
+            if let Some(result) = result {
+                self.scan_rx = None;
+                self.scanning = false;
+                if let Ok((generation, dir, out)) = result
+                    && generation == self.scan_gen
+                    && self.directory.as_ref() == Some(&dir)
                 {
-                    placeholders.push(placeholder_entry(p, &name));
-                    continue;
-                }
-                if markdown_files::is_note(&name) {
-                    notes.push((p, name));
-                    continue;
-                }
-                if !name.ends_with(".kritzel") {
-                    continue;
-                }
-                match crate::host::read_notebook_meta(&p) {
-                    Ok(meta) => files.push((p, FileEntry { name, meta })),
-                    Err(_) => unreadable.push(name),
+                    self.apply_scan(&dir, out, true);
+                    ctx.request_repaint();
+                    return true;
                 }
             }
         }
-        self.info = crate::host::fs::read_to_string(dir.join("_library.json"))
-            .ok()
-            .and_then(|t| parse_library(&t))
-            .unwrap_or_default();
-        let legacy: folders::Entries = self
-            .info
-            .folder_colors
-            .iter()
-            .map(|(k, c)| (k.clone(), folders::FolderEntry::new(*c, 0, 0)))
-            .collect();
-        let file_colors = crate::host::fs::read_to_string(dir.join("_folders.json"))
-            .ok()
-            .and_then(|t| folders::parse(&t))
-            .unwrap_or_default();
-        self.colors = folders::merge(&legacy, &file_colors, now_ms());
-        let list: Vec<FileEntry> = files.iter().map(|(_, f)| f.clone()).collect();
-        let d = dedupe(&list);
-        for i in d.shown {
-            let e = Entry {
-                path: files[i].0.clone(),
-                meta: files[i].1.meta.clone(),
-                copies: d.conflict.get(&i).cloned().unwrap_or_default(),
-                placeholder: false,
-            };
-            if self.info.trashed.contains(&e.meta.id) {
-                self.trashed.push(e);
-            } else {
-                self.entries.push(e);
-            }
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+        false
+    }
+
+    fn recompute_conflicts(&mut self) {
+        let all: Vec<&DocMeta> = self.entries.iter().map(|x| &x.meta).collect();
+        self.conflict_ids = conflict_kinds(&all).into_keys().collect();
+    }
+
+    fn apply_scan(&mut self, dir: &std::path::Path, out: ScanOutput, update_cache: bool) {
+        if update_cache {
+            self.scan_cache.insert(dir.to_path_buf(), out.clone());
         }
-        for (path, name) in notes {
-            let entry = Entry {
-                meta: self.notes.meta(&name, crate::host::modified_ms(&path)),
-                path,
-                copies: vec![],
-                placeholder: false,
-            };
-            if self.notes.trashed(&name).is_some() {
-                self.trashed.push(entry);
-            } else {
-                self.entries.push(entry);
-            }
-        }
-        self.entries.extend(placeholders);
+        self.navigation_revision += 1;
+        self.entries = out.entries;
+        self.trashed = out.trashed;
+        self.info = out.info;
+        self.colors = out.colors;
+        self.notes = out.notes;
+        self.trash_since = out.trash_since;
+        self.note_thumbs.clear();
+        self.note_pending.clear();
+        self.recompute_conflicts();
         // Android widget: fill once per start, so it is not empty before the first open.
         #[cfg(target_os = "android")]
         {
@@ -1325,21 +1455,7 @@ impl Library {
         {
             self.client.due = true;
         }
-        // Remaining time in the trash: the timestamp per notebook lives next to the configuration (sync/startup write
-        // it).
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.trashed.is_empty() {
-            self.trash_since = crate::config_path()
-                .and_then(|p| p.parent().map(|d| d.join("trash_since.json")))
-                .and_then(|f| std::fs::read_to_string(f).ok())
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or_default();
-        }
-        for entry in &self.trashed {
-            if let Some(at) = self.notes.trashed(&entry.meta.id) {
-                self.trash_since.insert(entry.meta.id.clone(), at);
-            }
-        }
+        let mut unreadable = out.unreadable;
         // Unreadable files (for example an empty archive from the legacy Android app): the notice skips notebooks in
         // the trash, reports the others once per file and session (not every time a notebook is left).
         unreadable.retain(|name| {
@@ -1362,6 +1478,28 @@ impl Library {
             format!("{} Datei(en) nicht lesbar: {names}", new.len())
         };
         self.reported_unreadable.extend(unreadable);
+    }
+
+    /// Reload the folder synchronously (only `doc.json` of each file, like the web app).
+    pub fn scan(&mut self) {
+        self.scan_gen += 1;
+        self.scanning = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.scan_rx = None;
+        }
+        let Some(dir) = self.directory.clone() else {
+            self.navigation_revision += 1;
+            self.entries.clear();
+            self.conflict_ids.clear();
+            self.trashed.clear();
+            self.note_thumbs.clear();
+            self.note_pending.clear();
+            self.status.clear();
+            return;
+        };
+        let out = scan_directory(&dir);
+        self.apply_scan(&dir, out, true);
     }
 
     /// Like [`Self::is_arch`], but also counts a folder that is in the archive only because of archived subfolders:
@@ -1455,85 +1593,31 @@ impl Library {
         m
     }
 
-    fn thumb(&mut self, ctx: &egui::Context, e: &Entry) {
-        if markdown_files::is_note(&e.meta.id) {
-            self.note_thumbs
-                .entry(e.meta.id.clone())
-                .or_insert_with(|| {
-                    // The beginning is enough for a card and costs the same for every note.
-                    let start = crate::host::read_start(&e.path, 4096).unwrap_or_default();
-                    kritzel_core::markdown::preview(&String::from_utf8_lossy(&start), 14)
-                });
+    /// Requests a Markdown note preview on a background thread (never touches disk on the UI thread).
+    fn request_note_thumb(&mut self, ctx: &egui::Context, e: &Entry) {
+        if self.note_thumbs.contains_key(&e.meta.id) || !self.note_pending.insert(e.meta.id.clone())
+        {
             return;
         }
-        if self.thumbs.contains_key(&e.meta.id) {
-            return;
-        }
-        let t = crate::host::read_notebook_preview(&e.path)
-            .ok()
-            .flatten()
-            .map(|mut preview| {
-                // Source in the archive, otherwise as a file next to the archive (`<heft>.src/<id>.pdf`, legacy Android
-                // app / OneDrive sync).
-                #[cfg(not(target_arch = "wasm32"))]
-                let side = if preview.pdf.is_none() {
-                    crate::card_preview::side_pdf(&e.path, &preview.page)
-                } else {
-                    None
-                };
-                #[cfg(target_arch = "wasm32")]
-                let side: Option<(std::path::PathBuf, usize)> = None;
-                if preview.pdf.is_some() || side.is_some() {
-                    let (id, tx, ctx) = (e.meta.id.clone(), self.pdf_tx.clone(), ctx.clone());
-                    let archive_pdf = preview.pdf.take();
-                    crate::host::spawn_job(move || {
-                        let raster = std::panic::catch_unwind(|| {
-                            let (bytes, index) = match (archive_pdf, side) {
-                                (Some(found), _) => found,
-                                (None, Some((path, index))) => (
-                                    crate::host::fs::read(path)
-                                        .map_err(|_| "PDF-Quelle nicht gefunden.".to_owned())?,
-                                    index,
-                                ),
-                                (None, None) => return Err("Keine PDF-Quelle.".to_owned()),
-                            };
-                            kritzel_core::pdf::render_page(
-                                std::sync::Arc::new(bytes),
-                                index,
-                                PDF_THUMB_EDGE,
-                            )
-                        })
-                        .unwrap_or_else(|_| Err("PDF-Verarbeitung fehlgeschlagen.".into()));
-                        let _ = tx.send((id, raster));
-                        ctx.request_repaint();
-                    });
-                }
-                let tex = self.textures.entry(e.meta.id.clone()).or_default();
-                render::load_image_data(ctx, &preview.elements, tex, |name| {
-                    preview.images.get(name).map(Vec::as_slice)
-                });
-                Thumb {
-                    page: preview.page,
-                    els: preview.elements,
-                }
-            });
-        self.thumbs.insert(e.meta.id.clone(), t);
+        let (id, path, tx, ctx) = (
+            e.meta.id.clone(),
+            e.path.clone(),
+            self.note_tx.clone(),
+            ctx.clone(),
+        );
+        crate::host::spawn_job(move || {
+            let start = crate::host::read_start(&path, 4096).unwrap_or_default();
+            let lines = kritzel_core::markdown::preview(&String::from_utf8_lossy(&start), 14);
+            let _ = tx.send((id, lines));
+            ctx.request_repaint();
+        });
     }
 
-    /// Take over finished PDF previews as textures.
-    fn poll_pdf_thumbs(&mut self, ctx: &egui::Context) {
-        while let Ok((id, raster)) = self.pdf_rx.try_recv() {
-            if !self.thumbs.contains_key(&id) {
-                continue;
-            }
-            let texture = raster.ok().map(|r| {
-                ctx.load_texture(
-                    format!("lib-pdf:{id}"),
-                    egui::ColorImage::from_rgba_unmultiplied([r.width, r.height], &r.rgba),
-                    egui::TextureOptions::LINEAR,
-                )
-            });
-            self.pdf_thumbs.insert(id, texture);
+    /// Takes over finished Markdown note previews from the background thread.
+    fn poll_note_thumbs(&mut self) {
+        while let Ok((id, lines)) = self.note_rx.try_recv() {
+            self.note_pending.remove(&id);
+            self.note_thumbs.insert(id, lines);
         }
     }
 
@@ -1574,6 +1658,9 @@ impl Library {
         compact: bool,
     ) -> Option<Action> {
         let mut act = None;
+        self.poll_scan(ui.ctx());
+        self.poll_note_thumbs();
+        self.previews.pump(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         self.client_tick(ui.ctx());
         self.poll_subject_counts(ui.ctx());
@@ -2247,9 +2334,13 @@ impl Library {
             .filter(|e| q.is_empty() || e.meta.title.to_lowercase().contains(&q))
             .cloned()
             .collect();
-        kritzel_core::library_sort::sort_notebooks(&mut list, self.sort, |e| {
-            (&e.meta, !e.placeholder)
-        });
+        kritzel_core::library_sort::sort_notebooks_with_tabs(
+            &mut list,
+            self.sort,
+            &self.tab_order,
+            &self.pinned_tabs,
+            |e| (&e.meta, !e.placeholder),
+        );
         let mut folders = if self.chip == Chip::All && q.is_empty() {
             self.subfolders()
         } else if self.chip == Chip::Fav
@@ -2277,6 +2368,10 @@ impl Library {
         };
         kritzel_core::library_sort::sort_folders(&mut folders, self.sort, |(path, _)| path);
         if list.is_empty() && folders.is_empty() && !search_on {
+            if self.scanning {
+                empty(ui, th, "Wird geladen …");
+                return act;
+            }
             let msg = match self.chip {
                 Chip::Fav => {
                     "Keine Favoriten. Wähle ein Heft und tippe auf den Stern, oder halte einen Ordner gedrückt und wähle „Zu Favoriten“."
@@ -2291,6 +2386,22 @@ impl Library {
             };
             empty(ui, th, msg);
             return act;
+        }
+
+        // Recently opened at the very top of the start page (only notebooks really opened; can be switched off).
+        let mut showed_recent = false;
+        if self.show_recent
+            && !compact
+            && self.folder.is_empty()
+            && self.chip == Chip::All
+            && q.is_empty()
+            && !self.in_archive
+        {
+            let (shown, recent_act) = self.recent_row(ui, th, icons);
+            showed_recent = shown;
+            if recent_act.is_some() {
+                act = recent_act;
+            }
         }
 
         if compact {
@@ -2322,8 +2433,12 @@ impl Library {
                 }
             }
         } else if !folders.is_empty() {
-            // The legacy Android app shows the folders directly under "Alle Hefte", without a heading of their own.
-            ui.add_space(8.0);
+            if showed_recent {
+                header(ui, th, "Ordner", 12.0);
+            } else {
+                // Without "Zuletzt geöffnet" above, the folders sit directly under the filter row.
+                ui.add_space(8.0);
+            }
             for row in folders.chunks(cols) {
                 let (r, _) = ui.allocate_exact_size(
                     vec2(ui.available_width(), cell / 1.2 + GAP),
@@ -2358,7 +2473,7 @@ impl Library {
         }
 
         if !list.is_empty() {
-            if !folders.is_empty() {
+            if !folders.is_empty() || showed_recent {
                 header(ui, th, "Hefte", 12.0);
             }
             let action = if compact {
@@ -2369,18 +2484,6 @@ impl Library {
             if action.is_some() {
                 act = action;
             }
-        }
-
-        // Recently opened, below the notebooks of the start page (only notebooks really opened; can be switched off).
-        if self.show_recent
-            && !compact
-            && self.folder.is_empty()
-            && self.chip == Chip::All
-            && q.is_empty()
-            && !self.in_archive
-            && let Some(a) = self.recent_row(ui, th, icons)
-        {
-            act = Some(a);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if search_on && let Some(a) = self.text_results(ui, th) {
@@ -3127,13 +3230,16 @@ impl Library {
         self.card_with(ui, th, icons, e, r, true)
     }
 
-    /// Row "Zuletzt geöffnet" (recently opened) on the start page, below the notebooks: the notebooks this device
-    /// really opened, newest first, each with its folder path.
-    fn recent_row(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) -> Option<Action> {
+    /// Row "Zuletzt geöffnet" (recently opened) at the top of the start page: the notebooks this device
+    /// really opened, newest first, each with its folder path. Returns `(shown, action)`.
+    fn recent_row(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) -> (bool, Option<Action>) {
         let mut act = None;
         let recent = self.recent_entries();
         let (card_h, recent_w) = (self.card_size.card_h(), self.card_size.recent_w());
-        if !recent.is_empty() {
+        if recent.is_empty() {
+            return (false, None);
+        }
+        {
             header(ui, th, "Zuletzt geöffnet", 4.0);
             // Tablet: the row scrolls only on a horizontal swipe. A vertical swipe over the cards
             // scrolls the page as in the legacy Android app (otherwise the row swallows every drag).
@@ -3243,7 +3349,7 @@ impl Library {
                 });
             }
         }
-        act
+        (true, act)
     }
 
     /// Folder path below a card in "Zuletzt geöffnet" like the legacy Android app: the levels with a color dot,
@@ -3307,18 +3413,13 @@ impl Library {
         if !ui.is_rect_visible(r) {
             return None;
         }
-        // Do not read on-demand files (would download them within the frame).
-        if !e.placeholder {
-            self.thumb(ui.ctx(), e);
-        }
-        self.poll_pdf_thumbs(ui.ctx());
-        let p = ui.painter();
+        let note = markdown_files::is_note(&e.meta.id);
         let r = if resp.is_pointer_button_down_on() {
             r.shrink2(r.size() * 0.02)
         } else {
             r
         };
-        p.rect(
+        ui.painter().rect(
             r,
             CornerRadius::same(24),
             th.surface,
@@ -3330,8 +3431,10 @@ impl Library {
             .thumb_height(e, r.width())
             .min(r.height() - (CARD_H - THUMB_H));
         let thumb = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(r.width() - 24.0, thumb_h));
-        p.rect_filled(thumb, CornerRadius::same(12), Color32::WHITE);
+        ui.painter()
+            .rect_filled(thumb, CornerRadius::same(12), Color32::WHITE);
         if e.placeholder {
+            let p = ui.painter();
             icons.paint(
                 p,
                 thumb.center() - vec2(0.0, 12.0),
@@ -3346,66 +3449,22 @@ impl Library {
                 font(12.0, W::Regular),
                 th.muted,
             );
-        }
-        let note = markdown_files::is_note(&e.meta.id);
-        if let Some(lines) = self.note_thumbs.get(&e.meta.id) {
-            paint_note(
-                &p.with_clip_rect(thumb.intersect(ui.clip_rect())),
-                thumb,
-                lines,
-            );
-        }
-        if let Some(Some(t)) = self.thumbs.get(&e.meta.id) {
-            let (pw, ph) = (t.page.w.max(1.0) as f32, t.page.h.max(1.0) as f32);
-            // Same size: page fit to width (cut off at the bottom). Document format: whole page, centered.
-            let fit = self.preview_format && t.page.endless != Some(true);
-            let z = if fit {
-                (thumb.width() / pw).min(thumb.height() / ph)
-            } else {
-                thumb.width() / pw
-            };
-            let o = if fit {
-                thumb.center() - vec2(pw * z, ph * z) / 2.0
-            } else {
-                thumb.min
-            };
-            let to_s = move |x: f32, y: f32| pos2(o.x + x * z, o.y + y * z);
-            let to_p = move |q: Pos2| ((q.x - o.x) / z, (q.y - o.y) / z);
-            let clip = p.with_clip_rect(thumb);
-            // In document format only on the page itself (for bounded formats the margin stays free).
-            let page_rect = if fit {
-                Rect::from_min_size(o, vec2(pw * z, ph * z)).intersect(thumb)
-            } else {
-                thumb
-            };
-            render::background(
-                &clip,
-                &render::Background::of(&t.page),
-                page_rect,
-                z,
-                false,
-                &to_s,
-                &to_p,
-            );
-            if let Some(Some(pdf)) = self.pdf_thumbs.get(&e.meta.id) {
-                let page =
-                    Rect::from_min_max(to_s(0.0, 0.0), to_s(t.page.w as f32, t.page.h as f32));
-                clip.image(
-                    pdf.id(),
-                    page,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                    Color32::WHITE,
+        } else if note {
+            self.request_note_thumb(ui.ctx(), e);
+            if let Some(lines) = self.note_thumbs.get(&e.meta.id) {
+                paint_note(
+                    &ui.painter().with_clip_rect(thumb.intersect(ui.clip_rect())),
+                    thumb,
+                    lines,
                 );
             }
-            let empty = render::Textures::new();
-            let tex = self.textures.get(&e.meta.id).unwrap_or(&empty);
-            let shapes: Vec<Shape> = t
-                .els
-                .iter()
-                .map(|el| render::element_thumb(el, z, &to_s, &clip, tex))
-                .collect();
-            clip.extend(shapes);
+        } else {
+            // Asynchronous preview: reads ZIP, PDF and images off the UI thread and caches strokes on GPU.
+            let _ = self
+                .previews
+                .paint(ui, &e.meta, &e.path, thumb, self.preview_format);
         }
+        let p = ui.painter();
         let badge_bg = th.surface.gamma_multiply(0.92);
         // top left: star, conflict, quick note
         let fav = e.meta.extra.get("fav").and_then(|v| v.as_bool()) == Some(true);
@@ -3420,8 +3479,7 @@ impl Library {
             );
             bx += 32.0;
         }
-        let all: Vec<&DocMeta> = self.entries.iter().map(|x| &x.meta).collect();
-        if conflict_kinds(&all).contains_key(&e.meta.id) || !e.copies.is_empty() {
+        if self.conflict_ids.contains(&e.meta.id) || !e.copies.is_empty() {
             let c = pos2(bx + 13.0, thumb.top() + 19.0);
             p.circle_filled(
                 c,
@@ -4191,8 +4249,10 @@ impl Library {
         {
             self.navigation_revision += 1;
             entry.meta.clone_from(meta);
-            self.thumbs.remove(&meta.id);
-            self.pdf_thumbs.remove(&meta.id);
+            self.previews.invalidate(&meta.id);
+            if let Some(dir) = &self.directory {
+                self.scan_cache.remove(dir);
+            }
         }
     }
 
@@ -4227,6 +4287,10 @@ impl Library {
         }
         self.selected
             .retain(|path| self.entries.iter().any(|entry| entry.path == *path));
+        self.recompute_conflicts();
+        if let Some(dir) = &self.directory {
+            self.scan_cache.remove(dir);
+        }
         if trashed {
             self.trash_since.entry(id.into()).or_insert_with(now_ms);
         } else {
@@ -4269,7 +4333,11 @@ impl Library {
             let modified = crate::host::modified_ms(path);
             entry.meta = self.notes.meta(&entry.meta.id, modified);
             self.note_thumbs.remove(&entry.meta.id);
+            self.note_pending.remove(&entry.meta.id);
             self.navigation_revision += 1;
+            if let Some(dir) = &self.directory {
+                self.scan_cache.remove(dir);
+            }
         }
     }
 
@@ -4425,6 +4493,111 @@ impl Library {
 }
 
 /// Write to a side file first, then rename, so an abort does not leave the file half empty.
+fn scan_directory(dir: &std::path::Path) -> ScanOutput {
+    let notes_index = read_notes(dir);
+    let mut notes: Vec<(PathBuf, String)> = vec![];
+    let mut files: Vec<(PathBuf, FileEntry)> = vec![];
+    let mut unreadable: Vec<String> = vec![];
+    #[allow(unused_mut)]
+    let mut placeholders: Vec<Entry> = vec![];
+    if let Ok(rd) = crate::host::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            // Do not read on-demand files of the Nextcloud client: that would download them here within the frame.
+            #[cfg(not(target_arch = "wasm32"))]
+            if (name.ends_with(".kritzel")
+                || markdown_files::is_note(name.trim_end_matches(".nextcloud"))
+                || name.ends_with(".kritzel.nextcloud"))
+                && crate::nextcloud_client_host::is_dehydrated(&p, &name)
+            {
+                placeholders.push(placeholder_entry(p, &name));
+                continue;
+            }
+            if markdown_files::is_note(&name) {
+                notes.push((p, name));
+                continue;
+            }
+            if !name.ends_with(".kritzel") {
+                continue;
+            }
+            match crate::host::read_notebook_meta(&p) {
+                Ok(meta) => files.push((p, FileEntry { name, meta })),
+                Err(_) => unreadable.push(name),
+            }
+        }
+    }
+    let info = crate::host::fs::read_to_string(dir.join("_library.json"))
+        .ok()
+        .and_then(|t| parse_library(&t))
+        .unwrap_or_default();
+    let legacy: folders::Entries = info
+        .folder_colors
+        .iter()
+        .map(|(k, c)| (k.clone(), folders::FolderEntry::new(*c, 0, 0)))
+        .collect();
+    let file_colors = crate::host::fs::read_to_string(dir.join("_folders.json"))
+        .ok()
+        .and_then(|t| folders::parse(&t))
+        .unwrap_or_default();
+    let colors = folders::merge(&legacy, &file_colors, now_ms());
+    let list: Vec<FileEntry> = files.iter().map(|(_, f)| f.clone()).collect();
+    let d = dedupe(&list);
+    let mut entries = Vec::new();
+    let mut trashed = Vec::new();
+    for i in d.shown {
+        let e = Entry {
+            path: files[i].0.clone(),
+            meta: files[i].1.meta.clone(),
+            copies: d.conflict.get(&i).cloned().unwrap_or_default(),
+            placeholder: false,
+        };
+        if info.trashed.contains(&e.meta.id) {
+            trashed.push(e);
+        } else {
+            entries.push(e);
+        }
+    }
+    for (path, name) in notes {
+        let entry = Entry {
+            meta: notes_index.meta(&name, crate::host::modified_ms(&path)),
+            path,
+            copies: vec![],
+            placeholder: false,
+        };
+        if notes_index.trashed(&name).is_some() {
+            trashed.push(entry);
+        } else {
+            entries.push(entry);
+        }
+    }
+    entries.extend(placeholders);
+    #[allow(unused_mut)]
+    let mut trash_since: HashMap<String, i64> = HashMap::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if !trashed.is_empty() {
+        trash_since = crate::config_path()
+            .and_then(|p| p.parent().map(|d| d.join("trash_since.json")))
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+    }
+    for entry in &trashed {
+        if let Some(at) = notes_index.trashed(&entry.meta.id) {
+            trash_since.insert(entry.meta.id.clone(), at);
+        }
+    }
+    ScanOutput {
+        entries,
+        trashed,
+        info,
+        colors,
+        notes: notes_index,
+        trash_since,
+        unreadable,
+    }
+}
+
 fn read_notes(dir: &std::path::Path) -> markdown_files::Index {
     crate::host::fs::read_to_string(dir.join(markdown_files::INDEX))
         .map(|text| markdown_files::Index::parse(&text))
@@ -5854,5 +6027,67 @@ mod subjects_overview_tests {
         lib.set_subjects(vec![], None);
         assert!(!lib.has_subjects());
         assert!(!lib.in_subjects());
+    }
+
+    #[test]
+    fn recently_opened_row_appears_above_notebooks_and_async_scan_loads_without_blocking() {
+        let root = std::env::temp_dir().join(format!(
+            "kritzel-lib-recent-top-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("alpha.kritzel");
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "alpha", "title": "Alpha", "folder": "", "created": 10, "modified": 10,
+            "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+        }))
+        .unwrap();
+        crate::host::save_notebook(&kritzel_core::KritzelFile::new(meta), &path).unwrap();
+
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut lib = Library::new();
+        lib.mark_opened("alpha");
+        lib.set_location_async(&ctx, Some(root.clone()), Some("STOC".into()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while lib.is_scanning() && std::time::Instant::now() < deadline {
+            if lib.poll_scan(&ctx) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!lib.is_scanning());
+        assert!(lib.has_notebook("alpha"));
+
+        let mut icons = Icons::default();
+        let mut shapes = Vec::new();
+        for frame in 0..3 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(frame as f64 * 0.05),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 900.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = lib.ui(ui, &Theme::LIGHT, &mut icons, false);
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+        let recent_y = find_text(&shapes, "Zuletzt geöffnet")
+            .expect("Zuletzt geöffnet heading must be rendered")
+            .y;
+        let hefte_y = find_text(&shapes, "Hefte")
+            .expect("Hefte heading must be rendered below Zuletzt geöffnet")
+            .y;
+        assert!(
+            recent_y < hefte_y,
+            "Zuletzt geöffnet ({recent_y}) must appear above Hefte ({hefte_y})"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

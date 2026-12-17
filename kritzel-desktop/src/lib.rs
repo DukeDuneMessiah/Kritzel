@@ -464,6 +464,14 @@ struct App {
     tab_group: String,
     /// Notebook `tab_group` was last aligned to.
     tab_synced: Option<PathBuf>,
+    /// Waiting for the newly selected subject's background scan to finish so its most recently opened notebook opens
+    /// directly without bouncing back to the library view.
+    pending_subject_open: bool,
+    /// Keeps the Ribbon header and section navigation visible while transitioning to another notebook (after switching
+    /// subjects or trashing the open notebook) so the library never flashes in between.
+    opening_in_ribbon: bool,
+    /// When the current subject switch started (for the loading bar delay).
+    subject_switch_since: Option<Instant>,
     navigation: notebook_navigation::Navigation,
     /// Open Markdown note. Either this or `editor` is set, or neither (library).
     note: Option<markdown::Note>,
@@ -651,13 +659,18 @@ impl App {
         }
     }
 
+    fn ribbon_transitioning(&self) -> bool {
+        self.cfg.settings.one_note_layout
+            && (self.pending_subject_open || (self.opening_in_ribbon && self.opening.is_some()))
+    }
+
     fn uses_notebook_navigation(&self) -> bool {
         self.cfg.settings.one_note_layout
             && self.cfg.settings.show_notebook_navigation
             && self.full_view.is_none()
             && match &self.editor {
                 Some(ed) => ed.navigation_visible(),
-                None => self.note.is_some(),
+                None => self.note.is_some() || self.ribbon_transitioning(),
             }
     }
 
@@ -782,6 +795,9 @@ impl App {
             screen_clip: Default::default(),
             tab_group: String::new(),
             tab_synced: None,
+            pending_subject_open: false,
+            opening_in_ribbon: false,
+            subject_switch_since: None,
             navigation: Default::default(),
             note: None,
             retiring_notes: Vec::new(),
@@ -858,6 +874,10 @@ impl App {
     }
 
     fn refresh_library_location(&mut self) {
+        self.refresh_library_location_with(None);
+    }
+
+    fn refresh_library_location_with(&mut self, ctx: Option<&egui::Context>) {
         #[cfg(not(target_arch = "wasm32"))]
         let label = self.cfg.locations.active.as_ref().map(|id| {
             self.cfg
@@ -876,13 +896,43 @@ impl App {
             self.ablage_due = true;
         }
         match self.cfg.data_directory() {
-            Ok(directory) => self.lib.set_location(directory, label),
+            Ok(directory) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(ctx) = ctx {
+                    self.lib.set_location_async(ctx, directory, label);
+                } else {
+                    self.lib.set_location(directory, label);
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = ctx;
+                    self.lib.set_location(directory, label);
+                }
+            }
             Err(error) => {
                 self.lib.set_location(None, label);
                 self.toast(error);
             }
         }
         self.sync_library_subjects();
+    }
+
+    /// Opens the most recently opened notebook or note in the current storage location (falling back to the first
+    /// openable entry in Ribbon tab order). Returns `false` if the location has no openable entries.
+    pub(crate) fn try_open_recent_in_location(&mut self) -> bool {
+        let target = self.lib.most_recent_openable().or_else(|| {
+            self.lib.first_openable_in_tab_order(
+                &self.cfg.settings.tab_order,
+                &self.cfg.settings.pinned_tabs,
+            )
+        });
+        let Some(entry) = target else {
+            return false;
+        };
+        self.tab_group = entry.meta.folder.clone();
+        self.opening_in_ribbon = true;
+        self.open(&entry.path);
+        true
     }
 
     pub(crate) fn sync_library_subjects(&mut self) {
@@ -1068,6 +1118,9 @@ impl App {
             self.retire_current();
             self.pen_router.cancel();
             self.restore_alongside_pdf(&mut ed);
+            self.lib.mark_opened(&ed.file.meta.id);
+            self.opening_in_ribbon = false;
+            self.subject_switch_since = None;
             self.editor = Some(ed);
             // Its tab may have been closed meanwhile (closed with ×, or left unused): it gets one again.
             if !self.cfg.settings.one_note_layout {
@@ -1077,7 +1130,12 @@ impl App {
         }
         if self.resume_note(path) {
             self.opening = None;
+            self.opening_in_ribbon = false;
+            self.subject_switch_since = None;
             self.pen_router.cancel();
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                self.lib.mark_opened(name);
+            }
             if !self.cfg.settings.one_note_layout && path.parent() == self.lib.data_dir() {
                 self.classic_tab_opened(path);
             }
@@ -1200,6 +1258,8 @@ impl App {
         };
         let path = opening.path.clone();
         self.opening = None;
+        self.opening_in_ribbon = false;
+        self.subject_switch_since = None;
         // Switching directly from one notebook to another (OneNote tabs, classic tabs): the left one keeps saving in
         // the background.
         if match &result {
@@ -2111,6 +2171,13 @@ impl eframe::App for App {
         #[cfg(target_arch = "wasm32")]
         let ui = &mut browser_body;
         self.poll_root_dialog();
+        if self.lib.poll_scan(&ctx) && self.pending_subject_open {
+            self.pending_subject_open = false;
+            if !self.try_open_recent_in_location() {
+                self.opening_in_ribbon = false;
+                self.subject_switch_since = None;
+            }
+        }
         self.poll_opening(&ctx);
         #[cfg(target_os = "android")]
         self.poll_widget_request();
@@ -2207,7 +2274,7 @@ impl eframe::App for App {
         }
         let mut tabbed_body;
         let ui = if self.cfg.settings.one_note_layout
-            && self.document_open()
+            && (self.document_open() || self.ribbon_transitioning())
             && self.full_view.is_none()
         {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
@@ -3146,6 +3213,16 @@ impl eframe::App for App {
             if let Some(opening) = &self.opening {
                 loading_overlay(ui, &th, page, opening);
             }
+        } else if self.ribbon_transitioning() {
+            let page = ui.max_rect();
+            ui.painter().rect_filled(page, CornerRadius::ZERO, th.bg);
+            if let Some(opening) = &self.opening {
+                loading_overlay(ui, &th, page, opening);
+            } else if let Some(since) = self.subject_switch_since {
+                let name = self.fach_name();
+                loading_overlay_named(ui, &th, page, &name, since);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else {
             // Quiet hint like Android: more than 5 unsorted quick notes, at most once a day.
             let (quick, in_quick) = self.lib.quick_notes();
@@ -3162,8 +3239,9 @@ impl eframe::App for App {
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
-            self.lib.sort =
-                kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
+            self.lib.sort = self.cfg.settings.effective_library_sort();
+            self.lib
+                .set_tab_order(&self.cfg.settings.tab_order, &self.cfg.settings.pinned_tabs);
             self.lib.card_size = library::CardSize::parse(&self.cfg.settings.library_card_size);
             self.lib.show_recent = self.cfg.settings.library_show_recent;
             // One library for both views: cards or list is a choice of its own (`libraryLayout`).
@@ -3250,6 +3328,7 @@ impl eframe::App for App {
                 }
                 Some(Action::Sort(order)) => {
                     self.cfg.settings.library_sort = order.to_setting();
+                    self.cfg.settings.library_sort_chosen = true;
                     if let Err(e) = self.cfg.save() {
                         self.toast(e);
                     }
@@ -3640,11 +3719,15 @@ struct Opening {
 /// Above the page area while another notebook loads: a thin running bar at the top, after a short
 /// while a notice with the name. The header bar with the tabs stays freely usable.
 fn loading_overlay(ui: &egui::Ui, th: &Theme, rect: Rect, opening: &Opening) {
+    loading_overlay_named(ui, th, rect, &opening.title, opening.since);
+}
+
+fn loading_overlay_named(ui: &egui::Ui, th: &Theme, rect: Rect, title: &str, since: Instant) {
     let painter = ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("kritzel_opening"),
     ));
-    let t = opening.since.elapsed().as_secs_f32();
+    let t = since.elapsed().as_secs_f32();
     // Moving (indeterminate) bar: 3 px below the header bar.
     let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 3.0));
     painter.rect_filled(bar, CornerRadius::ZERO, th.accc);
@@ -3668,7 +3751,7 @@ fn loading_overlay(ui: &egui::Ui, th: &Theme, rect: Rect, opening: &Opening) {
         );
         // Notice as a pill so it is readable on light and dark paper.
         let galley = painter.layout_no_wrap(
-            crate::i18n::trs(format!("„{}“ wird geladen …", opening.title)),
+            crate::i18n::trs(format!("„{title}“ wird geladen …")),
             theme::font(14.0, theme::W::Medium),
             th.ink.gamma_multiply(fade),
         );

@@ -7,7 +7,7 @@ use crate::render;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Shape, pos2, vec2};
 use kritzel_core::model::{Element, PageRef};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -16,6 +16,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 const PDF_EDGE: u16 = 480;
 /// Longer edge of an image on a preview in pixels: a card shows it small.
 const IMAGE_EDGE: u32 = 512;
+/// Maximum cached ready card previews across folders/subjects so RAM and GPU textures stay bounded.
+const MAX_CACHED: usize = 120;
 
 /// The first page as read in the background.
 struct Loaded {
@@ -32,6 +34,7 @@ struct Ready {
     textures: render::Textures,
     pdf: Option<egui::TextureHandle>,
     layer: render::ShapeLayer,
+    last_used: u64,
 }
 
 enum State {
@@ -45,21 +48,47 @@ enum State {
 pub(crate) struct Previews {
     cards: HashMap<(String, i64), State>,
     queue: VecDeque<((String, i64), PathBuf)>,
-    busy: bool,
+    in_flight: HashSet<(String, i64)>,
+    max_workers: usize,
+    tick: u64,
     tx: Sender<((String, i64), Option<Loaded>)>,
     rx: Receiver<((String, i64), Option<Loaded>)>,
 }
 
 impl Default for Previews {
     fn default() -> Self {
+        Self::with_workers(1)
+    }
+}
+
+impl Previews {
+    /// Creates a preview cache with up to `max_workers` concurrent background jobs (`1` alongside the editor so the
+    /// pen keeps its cores, `2` in the library where no editor is active).
+    pub(crate) fn with_workers(max_workers: usize) -> Self {
         let (tx, rx) = channel();
         Self {
             cards: HashMap::new(),
             queue: VecDeque::new(),
-            busy: false,
+            in_flight: HashSet::new(),
+            max_workers: max_workers.max(1),
+            tick: 0,
             tx,
             rx,
         }
+    }
+
+    /// Drops queued unstarted previews (e.g. when switching subjects) while keeping already-loaded previews cached.
+    pub(crate) fn clear_queue(&mut self) {
+        self.queue.clear();
+        let in_flight = &self.in_flight;
+        self.cards
+            .retain(|k, state| !matches!(state, State::Waiting) || in_flight.contains(k));
+    }
+
+    /// Removes cached previews for notebook `id` (after its file changed on disk).
+    pub(crate) fn invalidate(&mut self, id: &str) {
+        self.cards.retain(|(k, _), _| k != id);
+        self.queue.retain(|((k, _), _)| k != id);
     }
 }
 
@@ -127,9 +156,10 @@ fn load(path: &Path) -> Option<Loaded> {
 
 impl Previews {
     /// Takes finished previews over (textures) and starts the next job. Cheap when nothing arrived.
-    fn pump(&mut self, ctx: &egui::Context) {
+    pub(crate) fn pump(&mut self, ctx: &egui::Context) {
         while let Ok((key, loaded)) = self.rx.try_recv() {
-            self.busy = false;
+            self.in_flight.remove(&key);
+            self.tick += 1;
             let state = match loaded {
                 Some(loaded) => {
                     let name = |what: &str| format!("card-preview:{}:{what}", key.0);
@@ -156,24 +186,50 @@ impl Previews {
                         textures,
                         pdf,
                         layer: render::ShapeLayer::default(),
+                        last_used: self.tick,
                     }))
                 }
                 None => State::Missing,
             };
             self.cards.insert(key, state);
+            self.evict_if_full();
         }
-        if self.busy {
+        while self.in_flight.len() < self.max_workers {
+            let Some((key, path)) = self.queue.pop_front() else {
+                break;
+            };
+            if !self.in_flight.insert(key.clone()) {
+                continue;
+            }
+            let (tx, ctx) = (self.tx.clone(), ctx.clone());
+            crate::host::spawn_job(move || {
+                let _ = tx.send((key, load(&path)));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    fn evict_if_full(&mut self) {
+        let ready_count = self
+            .cards
+            .values()
+            .filter(|s| matches!(s, State::Ready(_)))
+            .count();
+        if ready_count <= MAX_CACHED {
             return;
         }
-        let Some((key, path)) = self.queue.pop_front() else {
-            return;
-        };
-        self.busy = true;
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        crate::host::spawn_job(move || {
-            let _ = tx.send((key, load(&path)));
-            ctx.request_repaint();
-        });
+        let oldest = self
+            .cards
+            .iter()
+            .filter_map(|(k, v)| match v {
+                State::Ready(r) => Some((r.last_used, k.clone())),
+                _ => None,
+            })
+            .min_by_key(|(used, _)| *used)
+            .map(|(_, k)| k);
+        if let Some(key) = oldest {
+            self.cards.remove(&key);
+        }
     }
 
     /// Draws the first page of `meta` into `thumb` (white paper; `fit`: the whole page in its proportions, otherwise
@@ -196,9 +252,12 @@ impl Previews {
             self.queue.push_back((key.clone(), path.to_path_buf()));
         }
         self.pump(&ctx);
+        self.tick += 1;
+        let tick = self.tick;
         let Some(State::Ready(ready)) = self.cards.get_mut(&key) else {
             return false;
         };
+        ready.last_used = tick;
         let p = ui.painter().with_clip_rect(thumb.intersect(ui.clip_rect()));
         p.rect_filled(thumb, CornerRadius::same(12), Color32::WHITE);
         let (pw, ph) = (ready.page.w.max(1.0) as f32, ready.page.h.max(1.0) as f32);

@@ -104,14 +104,19 @@ pub struct Settings {
     /// Size of the library cards and their preview: `small`, `medium` (default) or `large` (the size before).
     #[serde(rename = "libraryCardSize")]
     pub library_card_size: String,
-    /// The start page in cards mode shows the row "Zuletzt geöffnet" (recently opened) below the notebooks
+    /// The start page in cards mode shows the row "Zuletzt geöffnet" (recently opened) at the top
     /// (default `true`); off, the start page shows only folders and notebooks.
     #[serde(rename = "libraryShowRecent")]
     pub library_show_recent: bool,
-    /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
-    /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
+    /// Order of notebooks and folders in the library: `auto` (Ribbon view: same order as tabs, classic view:
+    /// `modified-desc`) or an explicit choice like `tabs-asc`, `name-asc`, `modified-desc`.
+    /// See [`Settings::effective_library_sort`] and [`crate::library_sort::SortOrder::parse`].
     #[serde(rename = "librarySort")]
     pub library_sort: String,
+    /// Whether the user explicitly chose a library sort order in the sort menu. When `false`, the old serialized
+    /// default `"modified-desc"` upgrades to the Ribbon tab order in Ribbon view.
+    #[serde(rename = "librarySortChosen", default)]
+    pub library_sort_chosen: bool,
     /// Lasso: `whole` (enclose fully), `half` (at least half, default like the legacy Android app) or `partly`
     /// (touching is enough). See [`crate::selection::LassoMode`].
     #[serde(rename = "lassoMode")]
@@ -613,7 +618,8 @@ impl Default for Settings {
             library_layout: "auto".into(),
             library_card_size: "medium".into(),
             library_show_recent: true,
-            library_sort: "modified-desc".into(),
+            library_sort: "auto".into(),
+            library_sort_chosen: false,
             lasso_mode: "half".into(),
             shape_recognition: true,
             shape_colors: Default::default(),
@@ -826,6 +832,28 @@ impl Settings {
             "cards" => false,
             _ => self.one_note_layout && self.show_notebook_navigation,
         }
+    }
+
+    /// Effective notebook order in the library. In Ribbon view, follows the Ribbon tab order (`SortKey::Tabs`) by
+    /// default — also for existing configs that only persisted the old `"modified-desc"` default — until the user
+    /// explicitly chooses another order in the library sort menu (`library_sort_chosen`).
+    pub fn effective_library_sort(&self) -> crate::library_sort::SortOrder {
+        use crate::library_sort::{SortKey, SortOrder};
+        if !self.library_sort_chosen
+            && self.one_note_layout
+            && (self.library_sort.is_empty()
+                || self.library_sort == "auto"
+                || self.library_sort == "modified-desc")
+        {
+            return SortOrder {
+                key: SortKey::Tabs,
+                ascending: true,
+            };
+        }
+        if self.library_sort.is_empty() || self.library_sort == "auto" {
+            return SortOrder::default();
+        }
+        SortOrder::parse(&self.library_sort)
     }
 
     /// All settings as a small file to keep or to move to another device (GitHub #2: "Can my custom settings be
