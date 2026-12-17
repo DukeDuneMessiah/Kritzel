@@ -14,6 +14,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// Longer edge of the PDF preview in pixels (as the library cards).
 const PDF_EDGE: u16 = 480;
+/// Longer edge of the cached element layer in logical points (rendered at 2x `pixels_per_point`, so 480 px at 1x,
+/// matching `PDF_EDGE`, and shared across all card sizes such as "Recently opened" and the main grid).
+const LAYER_EDGE: f32 = 240.0;
 /// Longer edge of an image on a preview in pixels: a card shows it small.
 const IMAGE_EDGE: u32 = 512;
 /// Maximum cached ready card previews across folders/subjects so RAM and GPU textures stay bounded.
@@ -34,6 +37,9 @@ struct Ready {
     textures: render::Textures,
     pdf: Option<egui::TextureHandle>,
     layer: render::ShapeLayer,
+    /// `(frame, hash)` of the last `layer` draw so painting the same notebook twice in one frame (e.g.
+    /// "Recently opened" and the main grid) never redraws or consumes `ShapeLayer::stale`'s follow-up pass early.
+    drawn_frame: Option<(u64, u64)>,
     last_used: u64,
 }
 
@@ -119,11 +125,12 @@ fn load(path: &Path) -> Option<Loaded> {
         .ok()
         .flatten()
     });
+    let mut seen_images = HashSet::new();
     let images = preview
         .elements
         .iter()
         .filter_map(|e| match e {
-            Element::Image(i) => Some(i.file.clone()),
+            Element::Image(i) if seen_images.insert(i.file.clone()) => Some(i.file.clone()),
             _ => None,
         })
         .map(|file| {
@@ -159,6 +166,9 @@ impl Previews {
     pub(crate) fn pump(&mut self, ctx: &egui::Context) {
         while let Ok((key, loaded)) = self.rx.try_recv() {
             self.in_flight.remove(&key);
+            if !matches!(self.cards.get(&key), Some(State::Waiting)) {
+                continue;
+            }
             self.tick += 1;
             let state = match loaded {
                 Some(loaded) => {
@@ -186,6 +196,7 @@ impl Previews {
                         textures,
                         pdf,
                         layer: render::ShapeLayer::default(),
+                        drawn_frame: None,
                         last_used: self.tick,
                     }))
                 }
@@ -248,6 +259,7 @@ impl Previews {
         if !self.cards.contains_key(&key) {
             // An older version of the same notebook goes.
             self.cards.retain(|(id, _), _| *id != meta.id);
+            self.queue.retain(|((id, _), _)| *id != meta.id);
             self.cards.insert(key.clone(), State::Waiting);
             self.queue.push_back((key.clone(), path.to_path_buf()));
         }
@@ -296,6 +308,9 @@ impl Previews {
                 Color32::WHITE,
             );
         }
+        if ready.elements.is_empty() {
+            return true;
+        }
         if render::GPU.get().is_none() {
             // No GPU (tests): drawn directly.
             let shapes: Vec<Shape> = ready
@@ -306,37 +321,44 @@ impl Previews {
             p.extend(shapes);
             return true;
         }
+        // Render the page's elements once into a canonical texture independent of the card rect, then sample it into
+        // every card showing this notebook ("Recently opened", main grid, split picker) without reallocating or
+        // freeing the GPU texture mid-frame.
+        let layer_w = pw;
+        let layer_h = if ready.page.endless == Some(true) {
+            ph.max(pw * 1.6)
+        } else {
+            ph
+        };
+        let layer_z = LAYER_EDGE / layer_w.max(layer_h);
         // Twice the resolution, averaged down when drawn (as the page strip): thin strokes stay whole.
-        let ppp = ctx.pixels_per_point() * 2.0;
+        let ppp = (ctx.pixels_per_point() * 2.0).clamp(1.0, 6.0);
         let size = [
-            (thumb.width() * ppp).round() as u32,
-            (thumb.height() * ppp).round() as u32,
+            (layer_w * layer_z * ppp).round().max(1.0) as u32,
+            (layer_h * layer_z * ppp).round().max(1.0) as u32,
         ];
-        let offset = o - thumb.min;
+        let tex_w = size[0] as f32 / ppp;
+        let tex_h = size[1] as f32 / ppp;
         let mut hash = DefaultHasher::new();
-        (
-            z.to_bits(),
-            size,
-            ppp.to_bits(),
-            offset.x.to_bits(),
-            offset.y.to_bits(),
-        )
-            .hash(&mut hash);
-        if ready.layer.stale(hash.finish()) {
-            let to_t = move |x: f32, y: f32| pos2(offset.x + x * z, offset.y + y * z);
+        (layer_z.to_bits(), size, ppp.to_bits()).hash(&mut hash);
+        let key = hash.finish();
+        let frame = ctx.cumulative_frame_nr();
+        if ready.drawn_frame != Some((frame, key)) && ready.layer.stale(key) {
+            let to_t = move |x: f32, y: f32| pos2(x * layer_z, y * layer_z);
             let shapes: Vec<Shape> = ready
                 .elements
                 .iter()
-                .map(|e| render::element_thumb(e, z, &to_t, &p, &ready.textures))
+                .map(|e| render::element_thumb(e, layer_z, &to_t, &p, &ready.textures))
                 .collect();
             ready.layer.draw(
                 &ctx,
                 size,
                 ppp,
-                Rect::from_min_size(Pos2::ZERO, thumb.size()),
+                Rect::from_min_size(Pos2::ZERO, vec2(tex_w, tex_h)),
                 &shapes,
                 eframe::wgpu::FilterMode::Linear,
             );
+            ready.drawn_frame = Some((frame, key));
             if ready.layer.redraw_pending() {
                 ctx.request_repaint_after(std::time::Duration::from_nanos(1));
             }
@@ -344,7 +366,7 @@ impl Previews {
         if let Some(texture) = ready.layer.texture() {
             p.image(
                 texture,
-                thumb,
+                Rect::from_min_max(to_s(0.0, 0.0), to_s(tex_w / layer_z, tex_h / layer_z)),
                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
