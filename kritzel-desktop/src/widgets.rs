@@ -12,7 +12,7 @@ use eframe::egui::{
 
 /// Height of a chip or button row: 34 pt on the desktop, 44 dp touch target on the tablet.
 pub(crate) fn row_height() -> f32 {
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         44.0
     } else {
         34.0
@@ -147,6 +147,18 @@ pub(crate) fn icon_button(
     on: bool,
     tip: &str,
 ) -> Response {
+    painted_icon_button(ui, th, on, tip, |p, center, ink| {
+        icons.paint(p, center, 20.0, icon, ink);
+    })
+}
+
+pub(crate) fn painted_icon_button(
+    ui: &mut Ui,
+    th: &Theme,
+    on: bool,
+    tip: &str,
+    paint: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> Response {
     let size = row_height();
     let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let p = ui.painter();
@@ -155,7 +167,7 @@ pub(crate) fn icon_button(
     } else if resp.hovered() {
         p.circle_filled(r.center(), PILL_H / 2.0, th.hover());
     }
-    icons.paint(p, r.center(), 20.0, icon, if on { th.acc } else { th.ink });
+    paint(p, r.center(), if on { th.acc } else { th.ink });
     resp.on_hover_text(crate::i18n::tx(tip))
 }
 

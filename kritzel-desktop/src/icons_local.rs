@@ -116,6 +116,49 @@ pub const RIBBON: [&str; 74] = [
 
 pub fn svg(name: &str) -> Option<&'static str> {
     Some(match name {
+        // Workspace drawing tools: consistent, rounded outlines with Kritzel's own glyphs.
+        "workspace_pages" => sv!(
+            r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16M5.5 8h2m-2 4h2m-2 4h2"/>"#
+        ),
+        "workspace_lasso" => sv!(
+            r#"<path stroke-dasharray="2.6 2.5" d="M11 18C6 18 2 14 3 9s6-6 11-5 7 4 7 8"/><path d="m11 11 10 4-4.5 1.5-1.8 4.5z"/>"#
+        ),
+        "workspace_pen" => sv!(
+            r#"<path d="m4 19 1.8-5.4L16 3.4a2.7 2.7 0 0 1 3.8 3.8L9.6 17.4 4 19Zm1.8-5.4 3.8 3.8M11 21c2-2.2 3.2-2.6 5-1.7 1.3.7 2.8.6 4-.5"/>"#
+        ),
+        "workspace_pen_ink" => mat!("M4 19l1.8-5.4L16 3.4a2.7 2.7 0 0 1 3.8 3.8L9.6 17.4Z"),
+        "workspace_pencil" => sv!(
+            r#"<path d="m3 21 2.2-6.6L15.9 3.7a1.8 1.8 0 0 1 2.5 0l1.9 1.9a1.8 1.8 0 0 1 0 2.5L9.6 18.8 3 21Zm2.2-6.6 4.4 4.4M7.4 16.6l8.2-8.2m-2.2-2.2 4.4 4.4"/>"#
+        ),
+        "workspace_pencil_ink" => mat!("m5.2 14.4 8.2-8.2 4.4 4.4-8.2 8.2Z"),
+        "workspace_marker" => sv!(
+            r#"<path d="m5 14 8.9-10.1a2.1 2.1 0 0 1 3-.2l3.5 3.1a2.1 2.1 0 0 1 .2 3L12 19.5H3v-3.2L5 14Zm0 0 7 5.5m-2-11 6.8 6"/>"#
+        ),
+        "workspace_marker_ink" => mat!("M3 16.3 10 8.5 16.8 14.5 12 19.5H3Z M4 21h9v1.7H4Z"),
+        "workspace_eraser" => sv!(
+            r#"<path d="m4 13.5 9.4-9.4a2 2 0 0 1 2.8 0l4.5 4.5a2 2 0 0 1 0 2.8L13.1 19H7.5L4 15.5a1.4 1.4 0 0 1 0-2ZM9.5 8l7 7M13 19h7"/>"#
+        ),
+        "workspace_text" => {
+            sv!(r#"<path d="M8 10V8h8v2m-4-2v8m-2 0h4M7 4H4v3m13-3h3v3M4 17v3h3m10 0h3v-3"/>"#)
+        }
+        "workspace_shapes" => sv!(
+            r#"<path d="m3 10 4-6 4 6Z"/><rect x="14" y="4" width="7" height="7" rx="1.4"/><circle cx="12" cy="17.5" r="3.5"/>"#
+        ),
+        "workspace_blocks" => sv!(
+            r#"<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 3v18M3 12h18m-5.8 4.5h2.5"/>"#
+        ),
+        "workspace_image" => sv!(
+            r#"<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.4"/><path d="m4 17 4-3.5L11 16l4.5-5 4.5 4.5"/>"#
+        ),
+        "workspace_tape" => sv!(
+            r#"<path d="M5 6h14v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V6Z"/><path d="M9 12h6" stroke-dasharray="1 2"/>"#
+        ),
+        "workspace_laser" => sv!(
+            r#"<path d="M4.5 15.7 11 9.2a2 2 0 0 1 2.8 0l1 1a2 2 0 0 1 0 2.8l-6.5 6.5a2 2 0 0 1-2.8 0l-1-1a2 2 0 0 1 0-2.8Zm6.5-6.5 3.8 3.8M17.5 6.5l2-2m-4 0V2m4 6h2.5"/>"#
+        ),
+        "workspace_page_add" => sv!(
+            r#"<path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6m-7 3v6m-3-3h6"/>"#
+        ),
         "mi_Tune" => mat!(
             "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"
         ),

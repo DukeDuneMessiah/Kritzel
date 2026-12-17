@@ -2368,8 +2368,8 @@ mod tests {
         }
         app.poll_opening_wait();
         assert_eq!(
-            app.open_path(),
-            Some(subject_recent.as_path()),
+            app.open_path().map(|path| path.canonicalize().unwrap()),
+            Some(subject_recent.canonicalize().unwrap()),
             "must automatically open the most recently opened notebook in the subject"
         );
         assert!(!app.ribbon_transitioning());

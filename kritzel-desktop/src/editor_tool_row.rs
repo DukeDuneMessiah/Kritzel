@@ -3,6 +3,7 @@
 //! colors. Marker: three widths | the colors. Eraser: mode | advanced settings | three sizes. Pen, color and preset
 //! are chosen independently (the rules and the stored presets are in the core, `tool_bar`). Tapping the chosen
 //! preset opens its menu (width slider, stroke type), tapping the chosen color mixes a new one.
+use super::goodnotes_toolbar::WorkspaceInk;
 use super::tools::ShapeChoice;
 use super::*;
 use kritzel_core::tool_bar::{self, PenSlot};
@@ -224,6 +225,13 @@ impl Editor {
         self.tool_bar.set_eraser_size(self.eraser_radius);
     }
 
+    pub(super) fn choose_eraser_mode(&mut self, mode: EraserMode) {
+        self.eraser_mode = mode;
+        if let Some(right) = &mut self.split.editor {
+            right.eraser_mode = mode;
+        }
+    }
+
     /// Room the row takes at the top of the canvas (last frame), so the pen does not start on it.
     pub(super) fn tool_row_block(&self) -> Option<Rect> {
         (self.goodnotes && self.row_kind().is_some())
@@ -267,7 +275,9 @@ impl Editor {
         let right = canvas.right() - self.inset_right;
         let avail = right - 8.0 - left;
         let width_at = |fold: u8| {
-            let pens = if fold >= 1 {
+            let pens = if self.goodnotes_view {
+                BTN * if fold >= 1 { 3.0 } else { 5.0 }
+            } else if fold >= 1 {
                 COMPACT_W
             } else {
                 ROW_PENS.len() as f32 * BTN
@@ -276,7 +286,13 @@ impl Editor {
             let palette = if fold >= 2 { COMPACT_W } else { colors_w };
             16.0 + match row {
                 Row::Pen => pens + sep + 3.0 * 46.0 + sep + palette,
-                Row::Marker => mode + sep + 3.0 * 46.0 + sep + palette,
+                Row::Marker => {
+                    (if self.goodnotes_view { pens } else { mode })
+                        + sep
+                        + 3.0 * 46.0
+                        + sep
+                        + palette
+                }
                 Row::Eraser => 156.0 + BTN + sep + 3.0 * 46.0,
                 Row::Shape if fold >= 1 => COMPACT_W + BTN + sep + 78.0,
                 Row::Shape => 11.0 * BTN + 2.0 * sep + sep + 78.0,
@@ -323,40 +339,34 @@ impl Editor {
                 // Modern: the buttons sit higher, their labels below.
                 let cy = rect.center().y;
                 match row {
-                    Row::Pen => {
-                        x = if fold >= 1 {
+                    Row::Pen | Row::Marker => {
+                        x = if self.goodnotes_view {
+                            self.drawing_tools(ui, &p, th, icons, pos2(x, cy), fold >= 1)
+                        } else if row == Row::Marker {
+                            // Narrow: only the icon (the menu still names the mode).
+                            self.row_dropdown(
+                                ui,
+                                &p,
+                                th,
+                                icons,
+                                x,
+                                cy,
+                                if fold >= 1 { COMPACT_W - 4.0 } else { 168.0 },
+                                "g_HIGHLIGHTER",
+                                if fold >= 1 {
+                                    ""
+                                } else if self.marker_pdf_text {
+                                    "Text markieren"
+                                } else {
+                                    "Frei markieren"
+                                },
+                                RowMenu::MarkerMode,
+                            )
+                        } else if fold >= 1 {
                             self.row_pen_button(ui, &p, th, icons, x, cy)
                         } else {
                             self.row_pens(ui, &p, th, x, cy)
                         };
-                        x = row_separator(&p, th, x, cy);
-                        x = self.row_slots(ui, &p, th, row, x, cy);
-                        x = row_separator(&p, th, x, cy);
-                        if fold >= 2 {
-                            self.row_palette_button(ui, &p, th, icons, row, x, cy);
-                        } else {
-                            self.row_colors(ui, &p, th, icons, row, x, cy);
-                        }
-                    }
-                    Row::Marker => {
-                        let label = if self.marker_pdf_text {
-                            "Text markieren"
-                        } else {
-                            "Frei markieren"
-                        };
-                        // Narrow: only the icon (the menu still names the mode).
-                        x = self.row_dropdown(
-                            ui,
-                            &p,
-                            th,
-                            icons,
-                            x,
-                            cy,
-                            if fold >= 1 { COMPACT_W - 4.0 } else { 168.0 },
-                            "g_HIGHLIGHTER",
-                            if fold >= 1 { "" } else { label },
-                            RowMenu::MarkerMode,
-                        );
                         x = row_separator(&p, th, x, cy);
                         x = self.row_slots(ui, &p, th, row, x, cy);
                         x = row_separator(&p, th, x, cy);
@@ -382,6 +392,108 @@ impl Editor {
                 }
             });
         self.row_menus(ui, &base_theme, icons, row);
+    }
+
+    fn drawing_tools(
+        &mut self,
+        ui: &mut Ui,
+        p: &egui::Painter,
+        th: &Theme,
+        icons: &mut Icons,
+        start: Pos2,
+        compact: bool,
+    ) -> f32 {
+        let pen = match self.tool {
+            Tool::Pen(kind) if kind != "HIGHLIGHTER" => kind,
+            _ => self.last_ink_pen,
+        };
+        let mut x = start.x;
+        let cy = start.y;
+        for (glyph, label, tool, menu, color) in [
+            (
+                WorkspaceInk::Pen,
+                "Stift",
+                Tool::Pen(pen),
+                RowMenu::PenKind,
+                self.pen_color,
+            ),
+            (
+                WorkspaceInk::Marker,
+                "Textmarker",
+                Tool::Pen("HIGHLIGHTER"),
+                RowMenu::MarkerMode,
+                self.hl_color,
+            ),
+        ] {
+            let r = Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
+            let hit = ui
+                .interact(
+                    r,
+                    ui.scope_id().with(("workspace_ink", label)),
+                    Sense::click(),
+                )
+                .on_hover_text(crate::i18n::t(label));
+            let active = self.tool == tool;
+            if active || hit.hovered() {
+                p.rect_filled(r.shrink(2.0), 8, if active { th.accc } else { th.hover() });
+            }
+            glyph.paint(icons, p, r.center(), 32.0, argb(color), th.ink);
+            if hit.clicked() {
+                if active {
+                    self.toggle_row_menu(menu, r.center_bottom());
+                } else {
+                    self.last_ink_pen = pen;
+                    self.row_menu = None;
+                    self.select_tool(tool);
+                    ui.ctx().request_repaint();
+                }
+            }
+            x += BTN;
+        }
+        let extra = [
+            ("workspace_tape", "Klebeband", None),
+            ("workspace_shapes", "Formen", Some(Tool::Shape)),
+            ("workspace_pencil", "Bleistift", Some(Tool::Pen("PENCIL"))),
+        ];
+        for (icon, label, tool) in extra
+            .into_iter()
+            .take(if compact { 1 } else { extra.len() })
+        {
+            let r = Rect::from_center_size(pos2(x + BTN / 2.0, cy), vec2(BTN, BTN));
+            let hit = ui
+                .interact(
+                    r,
+                    ui.scope_id().with(("drawing_tool", icon)),
+                    Sense::click(),
+                )
+                .on_hover_text(crate::i18n::t(label));
+            if hit.hovered() {
+                p.rect_filled(r, 8, th.hover());
+            }
+            if tool == Some(Tool::Pen("PENCIL")) {
+                WorkspaceInk::Pencil.paint(
+                    icons,
+                    p,
+                    r.center(),
+                    30.0,
+                    argb(self.pen_color),
+                    th.ink,
+                );
+            } else {
+                icons.paint(p, r.center(), 22.0, icon, th.ink);
+            }
+            if hit.clicked() {
+                self.row_menu = None;
+                if let Some(tool) = tool {
+                    self.select_tool(tool);
+                } else {
+                    self.cover_button();
+                }
+                ui.ctx().request_repaint();
+            }
+            x += BTN;
+        }
+        x
     }
 
     fn row_pens(&mut self, ui: &mut Ui, p: &egui::Painter, th: &Theme, mut x: f32, cy: f32) -> f32 {
@@ -499,7 +611,15 @@ impl Editor {
                 Row::Eraser => {
                     // Eraser size as a circle (like Goodnotes), largest fills the button.
                     let radius = (self.tool_bar.eraser[slot] as f32 * 0.45).clamp(4.0, 16.0);
-                    p.circle_filled(r.center(), radius, th.surface);
+                    p.circle_filled(
+                        r.center(),
+                        radius,
+                        if self.goodnotes_view {
+                            th.ink.gamma_multiply(0.9)
+                        } else {
+                            th.surface
+                        },
+                    );
                     p.circle_stroke(
                         r.center(),
                         radius,
@@ -707,7 +827,7 @@ impl Editor {
         }
     }
 
-    fn toggle_row_menu(&mut self, menu: RowMenu, anchor: Pos2) {
+    pub(super) fn toggle_row_menu(&mut self, menu: RowMenu, anchor: Pos2) {
         self.row_menu = if self.row_menu == Some(menu) {
             None
         } else {
@@ -746,12 +866,13 @@ impl Editor {
                 th.surface
             },
         );
-        icons.paint(p, pos2(r.left() + 18.0, cy), 20.0, "g_erase", th.ink);
-        let label = if self.eraser_pixel {
-            "Pixel"
+        let icon = if self.goodnotes_view {
+            "workspace_eraser"
         } else {
-            "Ganzer Strich"
+            "g_erase"
         };
+        icons.paint(p, pos2(r.left() + 18.0, cy), 20.0, icon, th.ink);
+        let label = eraser_mode_short_label(self.eraser_mode);
         p.text(
             pos2(r.left() + 34.0, cy),
             Align2::LEFT_CENTER,
@@ -883,6 +1004,18 @@ impl Editor {
                         let p = ui.painter().clone();
                         let before = self.tool;
                         self.row_pens(ui, &p, th, r.left(), r.center().y);
+                        if self.goodnotes_view {
+                            for label in [
+                                "Schärfe der Spitze",
+                                "Rundung der Spitze",
+                                "Stabilisierung pro Stift",
+                            ] {
+                                super::pointer::menu_row(
+                                    ui, icons, th, "mi_Tune", label, "", false,
+                                )
+                                .on_hover_text(crate::i18n::t("Noch nicht verfügbar"));
+                            }
+                        }
                         if self.tool != before {
                             self.row_menu = None;
                         }
@@ -1117,14 +1250,17 @@ impl Editor {
     fn eraser_mode_menu(&mut self, ui: &mut Ui, th: &Theme, icons: &mut Icons) {
         ui.set_width(200.0);
         ui.spacing_mut().item_spacing.y = 0.0;
-        for (pixel, label) in [(false, "Ganzer Strich"), (true, "Pixel")] {
-            if super::pointer::menu_choice(ui, icons, th, label, self.eraser_pixel == pixel)
-                .clicked()
+        for mode in ERASER_MODES {
+            if super::pointer::menu_choice(
+                ui,
+                icons,
+                th,
+                eraser_mode_label(mode),
+                self.eraser_mode == mode,
+            )
+            .clicked()
             {
-                self.eraser_pixel = pixel;
-                if let Some(right) = &mut self.split.editor {
-                    right.eraser_pixel = pixel;
-                }
+                self.choose_eraser_mode(mode);
                 self.row_menu = None;
             }
         }
@@ -2311,6 +2447,133 @@ mod tests {
         // The pen row has no "Wie Stift": nothing changes.
         ed.choose_tool_palette(false, None);
         assert_eq!(ed.tool_palette_index(false), Some(3));
+    }
+
+    #[test]
+    fn workspace_ink_switches_both_ways_in_the_compact_row() {
+        let mut ed = ink_page();
+        ed.goodnotes_view = true;
+        ed.select_tool(Tool::Pen("FOUNTAIN"));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(384.0, 600.0));
+        let mut icons = Icons::default();
+        let mut frame = |ed: &mut Editor, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| ed.tool_row(ui, &Theme::DARK, &mut icons, screen),
+            )
+            .drop_without_applying_deltas();
+        };
+        frame(&mut ed, vec![]);
+        frame(&mut ed, vec![]);
+        assert!(ed.row_fold >= 1);
+        for (index, tool, menu) in [
+            (1.5, Tool::Pen("HIGHLIGHTER"), None),
+            (1.5, Tool::Pen("HIGHLIGHTER"), Some(RowMenu::MarkerMode)),
+            (0.5, Tool::Pen("FOUNTAIN"), None),
+        ] {
+            let row = ed.tool_row_rect.unwrap();
+            let pos = pos2(row.left() + 8.0 + index * BTN, row.center().y);
+            for pressed in [true, false] {
+                frame(
+                    &mut ed,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert!(ed.tool == tool);
+            assert_eq!(ed.row_menu, menu);
+        }
+    }
+
+    #[test]
+    fn workspace_tape_enters_and_exits_from_the_lower_toolbar() {
+        let mut ed = ink_page();
+        ed.goodnotes_view = true;
+        ed.show_pages = false;
+        ed.show_favs = false;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(384.0, 600.0));
+        let pen = crate::pen::PenFrame {
+            samples: vec![],
+            near: false,
+        };
+        let mut icons = Icons::default();
+        let mut time = 0.0;
+        let mut frame = |ed: &mut Editor, events| {
+            time += 0.25;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    ed.editor_ui(ui, &Theme::DARK, &mut icons, &pen, false);
+                },
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        frame(&mut ed, vec![]);
+        frame(&mut ed, vec![]);
+        let mut click = |ed: &mut Editor, pos| {
+            for pressed in [true, false] {
+                frame(
+                    ed,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            frame(ed, vec![]);
+            frame(ed, vec![])
+        };
+        let row = ed.tool_row_rect.unwrap();
+        assert!(ed.row_fold >= 1);
+        let shapes = click(&mut ed, pos2(row.left() + 8.0 + 2.5 * BTN, row.center().y));
+        assert!(ed.study.covering);
+        assert!(
+            ed.tool_row_rect.is_none(),
+            "the tape options replace the pen row"
+        );
+        let tape_bar = ed.study.toolbar.unwrap();
+        let active_button = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                Shape::Circle(circle)
+                    if circle.fill == Theme::DARK.accc && tape_bar.contains(circle.center) =>
+                {
+                    Some(circle.center)
+                }
+                _ => None,
+            })
+            .expect("the selected tape button is visible inside the lower toolbar");
+        click(&mut ed, active_button);
+        assert!(!ed.study.covering);
+        assert!(ed.study.toolbar.is_none());
+        assert!(ed.tool_row_rect.is_some(), "the pen row is restored");
     }
 
     #[test]

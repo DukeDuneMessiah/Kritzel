@@ -4,6 +4,10 @@
 computation in `kritzel-core`, presentation and interaction once in `kritzel-desktop` (`kritzel_ui`), platform adaptation only
 in the thin hosts. Everything is Rust; there is no Kotlin or TypeScript app to keep in sync.
 
+The dated [repository map](docs/REPOSITORY_MAP.md) locates existing features,
+historical regression fixes, test entry points and platform gaps. Consult it
+alongside the current code and branch history when extending existing behavior.
+
 ## Repository hygiene (mandatory, check before any git command)
 
 This repository is public and starts from a single clean commit. Old local checkouts of Kritzel may still contain private

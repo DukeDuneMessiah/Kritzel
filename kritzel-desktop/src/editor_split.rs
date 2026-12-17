@@ -115,7 +115,7 @@ struct Tools {
     text_color: u32,
     shape_choice: ShapeChoice,
     shape_pen: &'static str,
-    eraser_pixel: bool,
+    eraser_mode: EraserMode,
     eraser_radius: f64,
     marker_pdf_text: bool,
     marker_merge: bool,
@@ -133,7 +133,7 @@ impl Tools {
             text_color: ed.text_color,
             shape_choice: ed.shape_choice,
             shape_pen: ed.shape_pen,
-            eraser_pixel: ed.eraser_pixel,
+            eraser_mode: ed.eraser_mode,
             eraser_radius: ed.eraser_radius,
             marker_pdf_text: ed.marker_pdf_text,
             marker_merge: ed.marker_merge,
@@ -153,7 +153,7 @@ impl Tools {
         ed.text_color = self.text_color;
         ed.shape_choice = self.shape_choice;
         ed.shape_pen = self.shape_pen;
-        ed.eraser_pixel = self.eraser_pixel;
+        ed.eraser_mode = self.eraser_mode;
         ed.eraser_radius = self.eraser_radius;
         ed.marker_pdf_text = self.marker_pdf_text;
         ed.marker_merge = self.marker_merge;

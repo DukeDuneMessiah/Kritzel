@@ -22,8 +22,7 @@ is not published. Contributors record their own data and keep it in the same fol
   OneNote. It writes `predict/stift-<label>-<timestamp>.log` and `sitzungen/<label>-<timestamp>.json`, then runs
   `organize_training.py`. The automatic completion diagnosis is stored locally under
   `target/ink-training/sessions/<session ID>/completion.json`. Only train on logs from completed sessions, never on running ones.
-  The script's `--publish` option commits and pushes the recording; this is meant for the maintainers' own setup and does not
-  apply to the gitignored public layout, so leave it off.
+  The recorder only saves locally. It has no option to stage, commit or push recordings.
 - **Any other pen log** in the training format (`stift-*.log` with `HID` lines, e.g. from `KRITZEL_PEN_LOG`) can be placed in
   `trainingsdaten/predict/`, `docs/stift-latenz/` or `target/ink-training/`; `organize_training.py` collects all three.
 - Raw data format: the existing HID text logs, report 20, position/pressure and device scan time; the device configuration and

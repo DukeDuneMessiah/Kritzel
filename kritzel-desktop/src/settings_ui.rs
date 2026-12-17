@@ -75,6 +75,7 @@ struct Info {
 }
 #[derive(Default)]
 struct PageResult {
+    quick_setup: bool,
     close: bool,
     pick_root: bool,
     export: bool,
@@ -281,6 +282,9 @@ impl App {
             self.settings_open = false;
             self.learn_pen = false;
             search::clear(ctx);
+        }
+        if actions.quick_setup {
+            self.setup = Some(crate::setup::Setup::new(&self.cfg.settings));
         }
         if actions.pick_root {
             self.pick_root(ctx);
@@ -1681,6 +1685,17 @@ fn render_section(
     match state.section {
         // ---------------- General
         0 => {
+            let mut open_setup = false;
+            card(ui, "Schnelleinrichtung", th, result, |c| {
+                c.row(
+                    "Arbeitsweise wählen",
+                    Some("OneNote oder Arbeitsbereich wählen und anschließend anpassen."),
+                    |ui| {
+                        open_setup = widgets::chip(ui, th, false, "Einrichtung öffnen").clicked();
+                    },
+                );
+            });
+            result.quick_setup |= open_setup;
             card(ui, "Darstellung", th, result, |c| {
                 use crate::settings_preview::{Mock, tiles};
                 // Bilingual title: whoever does not understand the current language still finds it. The languages
@@ -1759,15 +1774,20 @@ fn render_section(
                     "Anordnung",
                     Some("Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
                     |ui| {
-                        tiles(
+                        let mut view = if s.one_note_layout { 0 } else if s.goodnotes_view { 2 } else { 1 };
+                        if tiles(
                             ui,
                             th,
-                            &mut s.one_note_layout,
+                            &mut view,
                             &[
-                                (true, "Ribbon-Ansicht", Mock::OneNote),
-                                (false, "Klassisch", Mock::Classic),
+                                (0, "Ribbon-Ansicht", Mock::OneNote),
+                                (1, "Klassisch", Mock::Classic),
+                                (2, "Arbeitsbereich", Mock::RowClassic),
                             ],
-                        );
+                        ) {
+                            s.one_note_layout = view == 0;
+                            s.set_goodnotes_view(view == 2);
+                        }
                     },
                 );
                 if s.one_note_layout {
@@ -1802,6 +1822,8 @@ fn render_section(
                         "Lieblingsstifte",
                         Some("Wo die Leiste mit den gespeicherten Stiften sitzt (klassische Ansicht). Rechts oder unten ist praktisch, wenn die Hand die Stifte links verdeckt."),
                     );
+                }
+                if !s.one_note_layout && !s.goodnotes_view {
                     c.switch(
                         &mut s.goodnotes_style,
                         "Werkzeugzeile oben",
@@ -1811,7 +1833,7 @@ fn render_section(
                 }
                 // In the Goodnotes style the tool row is at the top and the selection bar always at the selection, so
                 // the choice is not shown there (user wish 2026-12-01).
-                if !(s.goodnotes_style && !s.one_note_layout) {
+                if s.one_note_layout || !(s.goodnotes_style || s.goodnotes_view) {
                     c.switch(
                         &mut s.selection_bar_top,
                         "Auswahlleiste oben in der Mitte",
@@ -1822,7 +1844,7 @@ fn render_section(
                     ));
                 }
                 // Look of the tool row (only in Goodnotes style).
-                if s.goodnotes_style && !s.one_note_layout {
+                if (s.goodnotes_style || s.goodnotes_view) && !s.one_note_layout {
                     c.stacked(
                         "Leistenstil",
                         Some("Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit Kacheln, wie die Favoritenspalte. Gilt auch für Abdecken und Lernmodus."),
@@ -2743,21 +2765,25 @@ fn render_section(
             card(ui, "Radierer", th, result, |c| {
                 // Mode and size in one row (user wish 2026-12-11).
                 let mut radius = s.eraser_radius.clamp(3., 40.);
+                let mut mode = s.eraser_mode();
+                let modes = crate::editor::ERASER_MODES
+                    .map(|mode| (mode, crate::editor::eraser_mode_short_label(mode)));
                 c.pair(
                     "Modus",
                     |ui| {
-                        segmented(
-                            ui,
-                            th,
-                            &mut s.last_eraser_pixel,
-                            &[(false, "Ganzer Strich"), (true, "Pixel")],
-                        );
+                        if cfg!(any(target_os = "android", target_os = "ios")) {
+                            ui.spacing_mut().interact_size.y = 52.0;
+                        }
+                        segmented(ui, th, &mut mode, &modes);
                     },
                     "Grösse",
                     |ui| {
                         ui.add(egui::Slider::new(&mut radius, 3.0..=40.0).show_value(true));
                     },
                 );
+                if mode != s.eraser_mode() {
+                    s.set_eraser_mode(mode);
+                }
                 if radius != s.eraser_radius.clamp(3., 40.) {
                     s.eraser_radius = radius;
                 }

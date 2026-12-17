@@ -422,6 +422,11 @@ fn app_write_bench() {
     };
     // `KRITZEL_BENCH_CLASSIC=1` measures the classic view (bars float above the drawing area).
     cfg.settings.one_note_layout = std::env::var("KRITZEL_BENCH_CLASSIC").is_err();
+    // Exercise the workspace with the same document and input script as the other views.
+    if std::env::var_os("KRITZEL_BENCH_WORKSPACE").is_some() {
+        cfg.settings.set_goodnotes_view(true);
+        cfg.settings.one_note_layout = false;
+    }
     cfg.settings.show_notebook_navigation = std::env::var_os("KRITZEL_BENCH_NAVIGATION").is_some();
     // `KRITZEL_BENCH_PEN=HIGHLIGHTER` measures the highlighter.
     if let Ok(pen) = std::env::var("KRITZEL_BENCH_PEN") {

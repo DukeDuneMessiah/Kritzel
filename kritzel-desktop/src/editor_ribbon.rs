@@ -1302,7 +1302,7 @@ impl Editor {
         match self.tool {
             Tool::Eraser => format!(
                 "{} {}",
-                if self.eraser_pixel { "Pixel" } else { "Strich" },
+                crate::i18n::tx(eraser_mode_short_label(self.eraser_mode)),
                 fmt_w(self.eraser_radius.round())
             ),
             Tool::Text => format!("Aa {}", fmt_w(self.text_size)),
@@ -2041,12 +2041,9 @@ impl Editor {
         let cell = Rect::from_min_size(pos2(x, row.top()), vec2(CELL, row.height()));
         let on = self.tool == Tool::Eraser;
         let tip = format!(
-            "Radierer · {}. Nochmal tippen öffnet Modus und Grösse.",
-            if self.eraser_pixel {
-                "Pixel"
-            } else {
-                "ganzer Strich"
-            }
+            "{}. {}",
+            crate::i18n::tx(eraser_mode_label(self.eraser_mode)),
+            crate::i18n::tx("Nochmal tippen öffnet Modus und Grösse.")
         );
         let resp = Self::pen_cell(
             ui,
@@ -2056,7 +2053,7 @@ impl Editor {
             &tip,
             art,
             PenKind::Eraser {
-                strokes: !self.eraser_pixel,
+                strokes: self.eraser_mode == EraserMode::Stroke,
             },
             ERASER_PAD,
             1.0,
@@ -3020,7 +3017,7 @@ impl Editor {
         let (kind, color, width) = if self.tool == Tool::Eraser {
             (
                 PenKind::Eraser {
-                    strokes: !self.eraser_pixel,
+                    strokes: self.eraser_mode == EraserMode::Stroke,
                 },
                 ERASER_PAD,
                 1.0,

@@ -1833,6 +1833,64 @@ mod tests {
             .unwrap();
     }
 
+    /// Compare the same eraser movement on identical strokes and leave room to try it.
+    #[test]
+    #[ignore]
+    fn example_notebook_eraser_modes() {
+        use crate::editor::{ERASER_MODES, eraser_mode_label};
+        use kritzel_core::{eraser::EraserSession, model::Page};
+
+        let meta: DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "example-eraser-modes", "title": "Beispiel Radierer", "pages": [
+                {"id": "p1", "w": 595, "h": 842, "tpl": "GRID"}
+            ]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.elements_mut().push(
+            serde_json::from_value(serde_json::json!({
+                "t":"x","id":"intro","x":48,"y":38,"size":16,"c":-16777216,
+                "text":"Links das Ergebnis. Rechts kannst du die drei Radierer ausprobieren."
+            }))
+            .unwrap(),
+        );
+        for (index, mode) in ERASER_MODES.into_iter().enumerate() {
+            let y = 130.0 + index as f64 * 105.0;
+            let line = |suffix, x, y, color| {
+                serde_json::from_value(serde_json::json!({
+                    "t":"s","id":format!("{index}-{suffix}"),"pen":"BALLPOINT","c":color,
+                    "w":3,"p":[x,y,0.5,x+170.0,y,0.5]
+                }))
+                .unwrap()
+            };
+            let page = Page {
+                elements: vec![
+                    line("cut", 50.0, y, -16777216),
+                    line("nearby", 50.0, y + 14.0, -14265912),
+                ],
+                extra: Default::default(),
+            };
+            let mut eraser =
+                EraserSession::new(page, mode, 10.0, format!("example-{index}")).unwrap();
+            eraser.sample(135.0, y - 9.0).unwrap();
+            ed.elements_mut().extend(eraser.into_page().elements);
+            ed.elements_mut().push(line("try", 330.0, y, -16777216));
+            ed.elements_mut()
+                .push(line("try-nearby", 330.0, y + 14.0, -14265912));
+            ed.elements_mut().push(
+                serde_json::from_value(serde_json::json!({
+                    "t":"x","id":format!("name-{index}"),"x":50,"y":y-33.0,
+                    "size":14,"c":-16777216,"text":eraser_mode_label(mode)
+                }))
+                .unwrap(),
+            );
+        }
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/radierer");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::host::save_notebook(&ed.file, &dir.join("Beispiel-Radierer.kritzel")).unwrap();
+    }
+
     /// User request 2026-12-09: the repetitions of a sine are adjustable, for the next one and for a selected one.
     #[test]
     fn the_repetitions_of_a_sine_can_be_chosen_and_changed_afterwards() {
@@ -3148,23 +3206,26 @@ Rechtecke, Dreiecke, Ellipsen, Rauten und Sterne rasten beim Aufziehen und an ih
     }
 
     #[test]
-    fn native_pixel_eraser_uses_core_fragments_and_protects_images() {
-        let mut ed = editor();
-        ed.eraser_pixel = true;
-        ed.eraser_radius = 4.0;
-        for value in [
-            serde_json::json!({"t":"s","id":"s","pen":"BALLPOINT","c":-1,"w":2,"p":[0,30,0.2,100,30,0.8]}),
-            serde_json::json!({"t":"i","id":"i","file":"a","x":0,"y":0,"w":100,"h":100}),
-        ] {
-            ed.elements_mut()
-                .push(serde_json::from_value(value).unwrap());
+    fn partial_erasers_use_core_fragments_and_protect_images() {
+        use kritzel_core::eraser::EraserMode;
+        for mode in [EraserMode::Pixel, EraserMode::Standard] {
+            let mut ed = editor();
+            ed.eraser_mode = mode;
+            ed.eraser_radius = 4.0;
+            for value in [
+                serde_json::json!({"t":"s","id":"s","pen":"BALLPOINT","c":-1,"w":2,"p":[0,30,0.2,100,30,0.8]}),
+                serde_json::json!({"t":"i","id":"i","file":"a","x":0,"y":0,"w":100,"h":100}),
+            ] {
+                ed.elements_mut()
+                    .push(serde_json::from_value(value).unwrap());
+            }
+            ed.erase_at(50., 30.);
+            ed.finish_erase();
+            assert_eq!(ed.elements().len(), 3);
+            assert!(ed.elements().iter().any(|e| e.id() == Some("i")));
+            ed.do_undo();
+            assert_eq!(ed.elements().len(), 2);
         }
-        ed.erase_at(50., 30.);
-        ed.finish_erase();
-        assert_eq!(ed.elements().len(), 3);
-        assert!(ed.elements().iter().any(|e| e.id() == Some("i")));
-        ed.do_undo();
-        assert_eq!(ed.elements().len(), 2);
     }
 
     #[test]

@@ -479,7 +479,8 @@ impl WinitView {
         let mut touch_events = Vec::new();
         let os_supports_force = app_state::os_capabilities().force_touch;
         for touch in touches {
-            let logical_location = touch.locationInView(None);
+            // KRITZEL_PATCH: locations use the same local view as Metal rendering.
+            let logical_location = touch.locationInView(Some(self));
             let touch_type = touch.r#type();
             let force = if os_supports_force {
                 let trait_collection = self.traitCollection();
@@ -507,7 +508,11 @@ impl WinitView {
             } else {
                 None
             };
-            let touch_id = touch as *const UITouch as u64;
+            // KRITZEL_PATCH: preserve UIKit's explicit Pencil type through
+            // winit 0.30/egui's otherwise untyped Touch event. Pointer identity
+            // stays in the lower 63 bits, including pressureless End/Cancel.
+            let touch_id = (touch as *const UITouch as u64 & !(1u64 << 63))
+                | if touch_type == UITouchType::Pencil { 1u64 << 63 } else { 0 };
             let phase = touch.phase();
             let phase = match phase {
                 UITouchPhase::Began => TouchPhase::Started,

@@ -1,0 +1,58 @@
+name: iOS compatibility check
+
+# This diagnostic job does not produce an installable IPA yet. It checks the
+# shared UI and the iPad entry point against the iPhoneOS SDK. Codemagic packages the IPA.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['dev', 'main']
+    paths:
+      - '.github/workflows/ios.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'kritzel-core/**'
+      - 'kritzel-desktop/**'
+      - 'kritzel-ios/**'
+  pull_request:
+    branches: ['dev']
+    paths:
+      - '.github/workflows/ios.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'kritzel-core/**'
+      - 'kritzel-desktop/**'
+      - 'kritzel-ios/**'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios-compatibility
+      - name: Check shared UI with the iPhoneOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcodebuild -version
+          rustc --version
+          cargo check --locked -p kritzel-desktop --bin kritzel-desktop --target aarch64-apple-ios 2>&1 | tee ios-check.log
+      - name: Keep compiler diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-compiler-log
+          path: ios-check.log
+          if-no-files-found: ignore

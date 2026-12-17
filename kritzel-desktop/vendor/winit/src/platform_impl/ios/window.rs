@@ -184,13 +184,10 @@ impl Inner {
     }
 
     pub fn inner_size(&self) -> PhysicalSize<u32> {
-        let scale_factor = self.scale_factor();
-        let safe_area = self.safe_area_screen_space();
-        let size = LogicalSize {
-            width: safe_area.size.width as f64,
-            height: safe_area.size.height as f64,
-        };
-        size.to_physical(scale_factor)
+        // KRITZEL_PATCH: Metal renders the full UIKit view. Safe-area insets
+        // constrain app layout separately. A smaller surface scales rendering
+        // while touch locations still refer to the full view.
+        self.outer_size()
     }
 
     pub fn outer_size(&self) -> PhysicalSize<u32> {

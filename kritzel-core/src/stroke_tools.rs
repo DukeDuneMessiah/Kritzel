@@ -270,6 +270,75 @@ pub fn erase_stroke(stroke: &Stroke, x: f64, y: f64, radius: f64) -> Option<Vec<
     Some(result)
 }
 
+/// Cut an already hit stroke, extending each cut a little along the path. Only actual
+/// contacts start a cut, so a nearby parallel stroke or a separate loop is left alone.
+pub(crate) fn erase_segment(
+    mut stroke: Stroke,
+    x: f64,
+    y: f64,
+    radius: f64,
+) -> Option<Vec<Stroke>> {
+    let samples = std::mem::take(&mut stroke.p);
+    let points = samples.as_chunks::<3>().0;
+    let reach = radius + stroke.w / 2.0;
+    let margin = (radius * 0.3).clamp(1.0, 4.0);
+    let mut distances = Vec::with_capacity(points.len());
+    distances.push(0.0);
+    let mut cuts: Vec<(f64, f64)> = Vec::new();
+    let mut walked = 0.0;
+    for pair in points.windows(2) {
+        let ([ax, ay, _], [bx, by, _]) = (pair[0], pair[1]);
+        let len = (bx - ax).hypot(by - ay);
+        if let Some((start, end)) = geom::circle_segment_interval([ax, ay], [bx, by], [x, y], reach)
+        {
+            let start = (walked + start * len - margin).max(0.0);
+            let end = walked + end * len + margin;
+            if let Some(last) = cuts.last_mut().filter(|last| start <= last.1) {
+                last.1 = last.1.max(end);
+            } else {
+                cuts.push((start, end));
+            }
+        }
+        walked += len;
+        distances.push(walked);
+    }
+    // A hit stroke with no length is a dot.
+    if walked == 0.0 {
+        return Some(Vec::new());
+    }
+    if cuts.is_empty() {
+        return None;
+    }
+
+    let point_at = |distance: f64| {
+        let next = distances.partition_point(|&at| at <= distance);
+        if next == points.len() {
+            return points[next - 1];
+        }
+        let t = (distance - distances[next - 1]) / (distances[next] - distances[next - 1]);
+        let (from, to) = (points[next - 1], points[next]);
+        std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * t)
+    };
+    let mut from = 0.0;
+    let mut pieces = Vec::new();
+    for (start, end) in cuts.into_iter().chain([(walked, walked)]) {
+        if start > from {
+            let first = distances.partition_point(|&at| at <= from);
+            let last = distances.partition_point(|&at| at < start);
+            let mut p = Vec::with_capacity(3 * (last - first + 2));
+            p.extend(point_at(from));
+            p.extend(points[first..last].iter().flatten().copied());
+            p.extend(point_at(start));
+            pieces.push(Stroke {
+                p,
+                ..stroke.clone()
+            });
+        }
+        from = end;
+    }
+    Some(pieces)
+}
+
 #[cfg(test)]
 mod corner_tests {
     use super::*;

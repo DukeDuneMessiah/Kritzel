@@ -28,6 +28,8 @@ mod icons_local;
 mod ink;
 #[cfg(windows)]
 mod ink_trail;
+#[cfg(any(target_os = "ios", test))]
+mod ios;
 mod library;
 mod library_conflicts;
 mod library_folders;
@@ -100,6 +102,7 @@ mod render;
 mod screen_clip;
 mod settings_preview;
 mod settings_ui;
+mod setup;
 mod tasks_host;
 mod text_render;
 mod theme;
@@ -126,6 +129,7 @@ use web_time::Instant;
 /// Desktop app settings (file `config.json` in the system's configuration folder).
 #[derive(Default)]
 struct Config {
+    setup_completed: bool,
     root: Option<PathBuf>,
     locations: kritzel_core::notebook_locations::NotebookLocations,
     settings: kritzel_core::settings::Settings,
@@ -146,7 +150,14 @@ pub(crate) fn config_path() -> Option<PathBuf> {
         let dir = std::env::temp_dir().join(format!("kritzel-test-config-{}", std::process::id()));
         Some(dir.join("config.json"))
     }
-    #[cfg(all(not(test), not(target_arch = "wasm32")))]
+    #[cfg(all(not(test), target_os = "ios"))]
+    {
+        Some(
+            PathBuf::from(std::env::var_os("HOME")?)
+                .join("Library/Application Support/Kritzel/config.json"),
+        )
+    }
+    #[cfg(not(any(test, target_arch = "wasm32", target_os = "ios")))]
     {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
@@ -270,6 +281,12 @@ impl Config {
             };
         }
         Config {
+            // Existing installations keep their preferences. Only a genuinely
+            // absent configuration starts the first-run guide automatically.
+            setup_completed: v
+                .get("quickSetupCompleted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(v.is_object()),
             root: v.get("root").and_then(|r| r.as_str()).map(PathBuf::from),
             locations: v
                 .get("notebookLocations")
@@ -286,6 +303,7 @@ impl Config {
     }
     fn json(&self) -> serde_json::Value {
         let mut value = self.extra.clone();
+        value.insert("quickSetupCompleted".into(), self.setup_completed.into());
         value.insert("root".into(), serde_json::json!(self.root));
         value.insert(
             "notebookLocations".into(),
@@ -377,6 +395,9 @@ struct AutoSync {
 }
 
 struct App {
+    setup: Option<setup::Setup>,
+    #[cfg(target_os = "ios")]
+    pencil_pointer: ios::PencilPointer,
     cfg: Config,
     lib: Library,
     /// OneDrive window and sign-in (not in the browser).
@@ -729,13 +750,19 @@ impl App {
         if let Some(a) = arg {
             if a.is_dir() {
                 cfg.root = Some(a);
-                cfg.locations.active = None;
+                #[cfg(not(target_os = "ios"))]
+                {
+                    cfg.locations.active = None;
+                }
             } else {
                 open_file = Some(a);
             }
         }
         let show_stats = cfg.settings.show_perf;
         let mut app = App {
+            setup: (!cfg.setup_completed && !cfg!(test)).then(|| setup::Setup::new(&cfg.settings)),
+            #[cfg(target_os = "ios")]
+            pencil_pointer: Default::default(),
             root_dialog: None,
             folder_dialog: None,
             solve_dialog: None,
@@ -1909,6 +1936,11 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(target_os = "ios")]
+        ios::update_safe_area(raw, ctx.zoom_factor());
+        #[cfg(target_os = "ios")]
+        self.pencil_pointer
+            .promote(raw, ctx.input(|i| i.pointer.any_down()));
         // New Android app: "Einfügen" (paste) next to a text field stores the text; here it becomes the paste event
         // that the focused field handles like Ctrl+V (the on-screen keyboard does not deliver it).
         #[cfg(target_os = "android")]
@@ -1973,6 +2005,10 @@ impl eframe::App for App {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "ios")]
+        let mut content_ui = ios::content_ui(ui);
+        #[cfg(target_os = "ios")]
+        let ui = &mut content_ui;
         #[cfg(target_arch = "wasm32")]
         let _ = &frame;
         let start = Instant::now();
@@ -1988,6 +2024,19 @@ impl eframe::App for App {
             qa.tick(&ctx);
         }
         let th = self.theme(&ctx);
+        if self.setup.is_some() {
+            let theme = (ctx.theme(), th.style, th.dark);
+            if self.applied_theme != Some(theme) {
+                th.apply(&ctx);
+                self.applied_theme = Some(theme);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.autosave(&ctx, false);
+            self.setup_ui(&ctx, &th);
+            #[cfg(target_arch = "wasm32")]
+            crate::web::end_frame(self);
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             // Once per session: permanently delete notebooks that have been in the trash for more than 30 days (also
@@ -2301,14 +2350,20 @@ impl eframe::App for App {
             let frame = title_bar::shown(&ctx, &self.cfg.settings);
             let classic = !self.cfg.settings.one_note_layout;
             let mut tab_action = None;
-            let (body, action) =
-                title_bar::plain_bar(ui, &th, notebook_tabs::HEAD_HEIGHT, frame, |row, rect| {
+            let tab_theme = th;
+            let (body, action) = title_bar::plain_bar(
+                ui,
+                &tab_theme,
+                notebook_tabs::HEAD_HEIGHT,
+                frame,
+                |row, rect| {
                     if classic {
-                        tab_action = self.classic_tab_strip(row, rect, &th);
+                        tab_action = self.classic_tab_strip(row, rect, &tab_theme);
                     } else if frame {
                         title_bar::add_caption_rect(rect);
                     }
-                });
+                },
+            );
             tabbed_body = body;
             if action == Some(title_bar::BarAction::Home) {
                 self.go_home();
@@ -2392,7 +2447,10 @@ impl eframe::App for App {
             ed.sync_templates(&self.cfg.settings.math_templates);
             ed.schematic_mode = self.cfg.settings.schematic_mode;
             // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
-            let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
+            ed.goodnotes_view =
+                self.cfg.settings.goodnotes_view && !self.cfg.settings.one_note_layout;
+            let goodnotes = ed.goodnotes_view
+                || (self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout);
             if goodnotes && !ed.goodnotes {
                 ed.apply_tool_bar();
                 ed.sync_eraser_from_bar();
@@ -3252,6 +3310,8 @@ impl eframe::App for App {
                 let _ = self.cfg.save();
                 self.toast(format!("{quick} schnelle Notizen warten auf Sortierung"));
             }
+            self.lib.goodnotes_view =
+                self.cfg.settings.goodnotes_view && !self.cfg.settings.one_note_layout;
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
@@ -3786,7 +3846,23 @@ fn loading_overlay_named(ui: &egui::Ui, th: &Theme, rect: Rect, title: &str, sin
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+// winit starts UIKit from the main thread. Resolve the sandbox again on each launch.
+#[cfg(target_os = "ios")]
+pub fn run_native() -> eframe::Result {
+    eframe::run_native(
+        "Kritzel",
+        eframe::NativeOptions::default(),
+        Box::new(|cc| {
+            let home = std::env::var_os("HOME")
+                .ok_or_else(|| std::io::Error::other("Missing iOS app container"))?;
+            let root = PathBuf::from(home).join("Documents/Kritzel");
+            std::fs::create_dir_all(root.join("_data"))?;
+            Ok(Box::new(App::new(cc, Some(root))))
+        }),
+    )
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn run_native() -> eframe::Result {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

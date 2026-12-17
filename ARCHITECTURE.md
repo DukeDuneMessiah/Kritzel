@@ -14,14 +14,14 @@ are historical references only.
 ## 0. One codebase for all
 
 **One change, effective everywhere.** There is one Kritzel app: core (`kritzel-core`), UI (`kritzel-desktop`, library name
-`kritzel_ui`) and thin hosts per platform (native window, browser, Android; iPhone/iPad later). Platform adapters only cover
+`kritzel_ui`) and thin hosts per platform (native window, browser, Android and experimental iPad). Platform adapters only cover
 device events, file/folder access, runtime and window/canvas. Everything else exists exactly once.
 
 ## 1. Goals
 
 - **Windows and Linux are never a web app.** No WebView (Tauri, Electron), no browser window. The pen must feel like paper:
   the stroke appears in the same screen frame in which the pen moves.
-- **Platforms:** Windows, Linux, Android, later iPhone/iPad, all native, **plus a browser version** for devices without the
+- **Platforms:** Windows, Linux, Android and experimental iPad, all native, **plus a browser version** for devices without the
   app. The browser version is never the basis of the desktop apps.
 - **One core, one UI.** File format, sync, conflicts, geometry and image processing exist exactly **once**, in Rust. In the
   browser the same code runs as WebAssembly.
@@ -78,8 +78,8 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
 │                  selection, shapes, text, PDF, sync rules,    │
 │                  3-way merge/conflicts, prediction            │
 ├───────────────────────────────────────────────────────────────┤
-│ kritzel-ffi      UniFFI bindings to Kotlin/Swift (prepared    │
-│                  for a future iOS host)                       │
+│ kritzel-ffi      UniFFI bindings to Kotlin/Swift helpers       │
+│                  (the iPad host uses the shared UI directly)  │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -91,8 +91,11 @@ Rules:
    with clear input/output is a function in `kritzel-core` with a test. It is never rebuilt in the UI or in a host.
 3. **The UI decides presentation and interaction** (`kritzel-desktop`): it passes events to the core and draws what it
    returns. UI code is written once for all hosts.
-4. **Hosts only adapt the platform** (device events, files, runtime, window). Behavior that must differ on the tablet goes
-   behind `cfg!(target_os = "android")` with a comment and is listed in [docs/PLATFORM_DIFFERENCES.md](docs/PLATFORM_DIFFERENCES.md).
+4. **Hosts only adapt the platform** (device events, files, runtime, window). Behavior that must differ on a tablet uses
+   the relevant `target_os = "android"` or `target_os = "ios"` condition with a comment and is listed in
+   [docs/PLATFORM_DIFFERENCES.md](docs/PLATFORM_DIFFERENCES.md). iPad startup, safe areas and Pencil event adaptation
+   stay in the host; eraser geometry and setup profiles stay in the shared core. Workspace controls reuse the shared
+   editor/library commands and settings, including theme choice. There is no second iPad editor.
 5. **Hot path** (pen moves → pixels): no file I/O, no JSON, no allocation per point, no waiting for sync. Saving runs in the
    background.
 
@@ -161,6 +164,9 @@ Conflicts are resolved **per element**, not per file:
   the notebook mode. The **classic view** keeps the compact floating bars (tablet-style layout). Wire every feature into
   **both** views and show what is still missing greyed out. The Ribbon view can replace horizontal notebook tabs with a section tree
   and page list. Both use the same library folders and notebook files. The browser draws the header inside the app.
+- **Workspace** is an optional classic-view layout, selected in Appearance or quick setup. It shares the library,
+  tool row, editing actions, eraser rules and settings with the existing views. Layout-specific choices survive
+  switching views; the color scheme and theme remain global preferences.
 - **Own title bar (Windows, Linux):** the window has no system frame; `title_bar.rs` draws the Kritzel logo (back to the
   library), the tabs and minimize/maximize/close in one row, empty space moves the window, the edges resize it. The OneNote
   view shows all notebooks of the folder as tabs, the classic view only the opened ones with × and `+` (`classic_tabs.rs`,

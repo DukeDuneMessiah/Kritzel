@@ -881,6 +881,13 @@ impl PenInput {
 
     /// Before egui's hit testing: the Linux tablet operates the same widgets as mouse/Windows pen.
     pub fn prepare_raw(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(target_os = "ios")]
+        {
+            // UIKit explicitly marks Pencil contacts in our winit adapter.
+            // Keep identity through End/Cancel, independent of pressure.
+            self.pen_ids.clear();
+            self.pen_ids.extend(crate::ios::pencil_ids(raw));
+        }
         self.signals.clear();
         self.hover.clear();
         let mut tablet = PenFrame {

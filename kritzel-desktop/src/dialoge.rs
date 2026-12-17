@@ -1,9 +1,16 @@
-//! System file dialogs. Desktop: `rfd`. Browser: file selection via `host.rs`, here "nothing selected". Android: not
-//! yet connected (phase 1 of the Android plan, Storage Access Framework); until then all calls return "nothing
-//! selected".
+//! System file dialogs. Desktop: `rfd`. Browser: file selection via `host.rs`.
+//! Android: Storage Access Framework via JNI. iOS: temporary cancellation adapter
+//! for compiler bring-up; UIKit document selection is not implemented yet.
+#[cfg(not(target_os = "ios"))]
 use std::path::PathBuf;
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+#[cfg(target_os = "ios")]
+#[path = "dialoge_ios.rs"]
+mod ios;
+#[cfg(target_os = "ios")]
+pub use ios::{pick_file, pick_files, pick_folder, save_file};
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 pub fn pick_folder(title: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_folder()
 }
@@ -27,7 +34,7 @@ pub fn pick_folder(_title: &str) -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 pub fn pick_file(
     title: &str,
     filter: (&str, &[&str]),
@@ -43,7 +50,7 @@ pub fn pick_file(
 }
 
 /// Pick several files (e.g. import several PDFs at once). Empty = cancelled.
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 pub fn pick_files(
     title: &str,
     filter: (&str, &[&str]),
@@ -195,7 +202,7 @@ pub fn pick_file(
     None
 }
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 pub fn save_file(
     title: &str,
     name: String,

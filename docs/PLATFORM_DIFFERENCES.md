@@ -4,6 +4,70 @@ The code is a shared Rust core with one UI (`kritzel-desktop`). Where the **new 
 intentionally behaves differently from the PC is listed here. In code these are `cfg!(target_os = "android")` branches, each with a
 comment mentioning "tablet" or "legacy Android app".
 
+## iOS build preparation (2026-12-14)
+
+The iPad entry point starts the shared UI with winit's UIKit event loop. GitHub Actions checks
+the executable for `aarch64-apple-ios`. The manual Codemagic workflow builds the executable
+and packages it with `kritzel-ios/Info.plist` as `Kritzel-unsigned.ipa` for device signing.
+The app uses its current sandbox's `Documents/Kritzel` for the default notebook storage and
+keeps preferences in `Library/Application Support/Kritzel`.
+
+For device testing, Codemagic pins Xcode 26.2 and uses a separate Cargo target directory.
+The current winit 0.30 host uses the legacy UIKit lifecycle. Linking it with SDK 27 causes
+an immediate launch trap on iPadOS 27 in
+`UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`.
+SDK 26 is a temporary compatibility measure. The host must adopt UIScene before
+moving to SDK 27. The packaging log records the executable's SDK with `vtool`.
+
+The patched iOS winit host reports the full UIKit view size as its drawable
+inner size. Metal surface creation/resizing and egui input therefore use the
+same dimensions in fullscreen and windowed mode. Touch locations are relative
+to that view. The previous safe-area-sized surface scaled the drawing relative
+to the touch coordinates.
+
+The iOS input adapter queries the legacy UIKit key window's safe-area insets
+on each input frame and converts UIKit points using the current egui zoom.
+This follows rotation and window resizing, including decreasing insets.
+egui-winit's scene-based safe-area query misses the legacy UIKit window.
+The adapter reserves the status-bar and home-indicator regions in egui's content
+area. The iOS host also gives
+the shared app a child Ui bounded and clipped to that content rectangle:
+eframe's root Ui spans the full viewport regardless of safe-area insets.
+Pointer coordinates stay in the same viewport coordinate system. A headless
+egui regression test checks layout bounds across rotation and a moved/resized
+window. A second headless test checks visible button hits at different window
+sizes and zoom levels. iPad display and touch behavior still require device verification.
+
+The UIKit touch adapter preserves `UITouchType::Pencil` in bit 63 of winit's
+touch ID. Kritzel registers those contacts as pen identities before shared
+input processing, including pressureless release/cancellation. Finger contacts
+keep their type regardless of pressure. Apple Pencil models without pressure
+reporting therefore use the same pen classification. A headless test covers
+this identity contract. Pressure and drawing latency still require device tests.
+
+For widget interaction, the iOS adapter promotes Pencil contacts to primary
+pointer events even when a resting finger owns egui-winit's first-touch pointer.
+It suppresses duplicate promoted pointers during Pencil input, cancels an
+existing finger press on takeover and uses the Pencil's release position.
+The original touch events remain available for shared stroke processing.
+Headless tests cover a resting finger, quick repeated taps within one frame,
+and cancellation without selecting a tool.
+
+| Topic | Existing hosts | iOS compatibility build | Code |
+|---|---|---|---|
+| eframe features | Existing GPU, fonts, Wayland, X11 and clipboard features are preserved, including Android's NativeActivity feature | GPU and fonts only; the desktop clipboard's arboard/Wayland dependency is excluded. System clipboard integration still needs an iOS implementation | `kritzel-desktop/Cargo.toml` |
+| Desktop tablet drivers | Windows and Linux include octotablet. macOS, Android and browser builds exclude it | Apple Pencil input still needs device verification | `kritzel-desktop/Cargo.toml` |
+
+The iOS compatibility build excludes `rfd`, which has no UIKit backend. Its temporary
+`dialoge_ios.rs` adapter logs an unsupported request and returns cancellation for folder selection,
+file selection and save dialogs. It never supplies a fake path or reports a successful export.
+This is compiler bring-up only: native document selection must replace it before shipping an iOS app.
+Desktop, browser and Android dialog implementations are preserved.
+
+The iPad work includes build configuration, startup, file access, drawable geometry
+and Pencil event adaptation. Device drawing latency has not been measured.
+The latest input fixes still require compilation and device acceptance.
+
 ## Rule for new features
 
 **When something new is built or changed on the PC (or in the browser), check whether it needs to be adapted for the new Android
