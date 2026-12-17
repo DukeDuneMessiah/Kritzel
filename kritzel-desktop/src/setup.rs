@@ -15,7 +15,7 @@ impl Setup {
         let profile = if settings.one_note_layout {
             Profile::OneNote
         } else {
-            Profile::Goodnotes
+            Profile::TopToolRow
         };
         let mut draft = settings.clone();
         profile.apply(&mut draft);
@@ -62,7 +62,7 @@ impl Setup {
                                     "Ribbon mit Abschnitten",
                                     Mock::NotebookNavigation,
                                 ),
-                                (Profile::Goodnotes, "Arbeitsbereich", Mock::RowClassic),
+                                (Profile::TopToolRow, "Werkzeugzeile oben", Mock::RowClassic),
                             ],
                             140.0,
                         ) {
@@ -71,7 +71,7 @@ impl Setup {
                         ui.add_space(12.0);
                         ui.label(i18n::t(match self.profile {
                             Profile::OneNote => "Ribbon mit Zeichnen, Einfügen, Seite und Lernen. Abschnitte und Seiten links, neue Notizflächen wachsen nach rechts und unten.",
-                            Profile::Goodnotes => "Werkzeugleiste mit Stift, Textmarker, Radierer, Dicken und Farben. Papierseiten mit Seitenübersicht und Auswahlleiste am Objekt.",
+                            Profile::TopToolRow => "Werkzeugleiste mit Stift, Textmarker, Radierer, Dicken und Farben. Papierseiten mit Seitenübersicht und Auswahlleiste am Objekt.",
                         }));
                     }
                     if let Some(error) = &self.error {
@@ -258,7 +258,7 @@ mod tests {
         let settings = Settings::default();
         let original = settings.clone();
         let mut setup = Setup::new(&settings);
-        setup.profile = Profile::Goodnotes;
+        setup.profile = Profile::TopToolRow;
         setup.profile.apply(&mut setup.draft);
         assert_eq!(settings, original);
         assert!(setup.draft.goodnotes_style);

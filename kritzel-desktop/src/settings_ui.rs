@@ -1689,7 +1689,7 @@ fn render_section(
             card(ui, "Schnelleinrichtung", th, result, |c| {
                 c.row(
                     "Arbeitsweise wählen",
-                    Some("Ribbon oder Arbeitsbereich wählen und anschließend anpassen."),
+                    Some("Ribbon oder Werkzeugzeile oben wählen und anschließend anpassen."),
                     |ui| {
                         open_setup = widgets::chip(ui, th, false, "Einrichtung öffnen").clicked();
                     },
@@ -1772,9 +1772,17 @@ fn render_section(
                 );
                 c.stacked(
                     "Anordnung",
-                    Some("Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
+                    Some("Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite. Werkzeugzeile oben: die klassische Ansicht, Stift, Textmarker und Radierer bekommen eine zweite Zeile mit Stiftarten, drei Dicken und den Farben."),
                     |ui| {
-                        let mut view = if s.one_note_layout { 0 } else if s.goodnotes_view { 2 } else { 1 };
+                        // The third tile is the classic view with the tool row at the top (`goodnotesStyle`), not a
+                        // separate view (see AGENTS.md, "One app, not one per developer").
+                        let mut view = if s.one_note_layout {
+                            0
+                        } else if s.goodnotes_style {
+                            2
+                        } else {
+                            1
+                        };
                         if tiles(
                             ui,
                             th,
@@ -1782,11 +1790,13 @@ fn render_section(
                             &[
                                 (0, "Ribbon-Ansicht", Mock::OneNote),
                                 (1, "Klassisch", Mock::Classic),
-                                (2, "Arbeitsbereich", Mock::RowClassic),
+                                (2, "Werkzeugzeile oben", Mock::RowClassic),
                             ],
                         ) {
                             s.one_note_layout = view == 0;
-                            s.set_goodnotes_view(view == 2);
+                            if view != 0 {
+                                s.goodnotes_style = view == 2;
+                            }
                         }
                     },
                 );
@@ -1823,17 +1833,12 @@ fn render_section(
                         Some("Wo die Leiste mit den gespeicherten Stiften sitzt (klassische Ansicht). Rechts oder unten ist praktisch, wenn die Hand die Stifte links verdeckt."),
                     );
                 }
-                if !s.one_note_layout && !s.goodnotes_view {
-                    c.switch(
-                        &mut s.goodnotes_style,
-                        "Werkzeugzeile oben",
-                        Some("Stift, Textmarker und Radierer bekommen eine zweite Zeile: Stiftarten, drei Dicken und die Farben. Stift, Farbe und Dicke wählst du einzeln; die Farb- und Dickenauswahl neben dem Stift fällt weg."),
-                    );
+                if !s.one_note_layout {
                     c.preview(crate::settings_preview::Anim::Goodnotes(s.goodnotes_style));
                 }
                 // In the Goodnotes style the tool row is at the top and the selection bar always at the selection, so
                 // the choice is not shown there (user wish 2026-12-01).
-                if s.one_note_layout || !(s.goodnotes_style || s.goodnotes_view) {
+                if s.one_note_layout || !s.goodnotes_style {
                     c.switch(
                         &mut s.selection_bar_top,
                         "Auswahlleiste oben in der Mitte",
@@ -1844,7 +1849,7 @@ fn render_section(
                     ));
                 }
                 // Look of the tool row (only in Goodnotes style).
-                if (s.goodnotes_style || s.goodnotes_view) && !s.one_note_layout {
+                if s.goodnotes_style && !s.one_note_layout {
                     c.stacked(
                         "Leistenstil",
                         Some("Klassisch: die helle Zeile unter der Kopfzeile. Modern: eine durchscheinende, runde Leiste mit Kacheln, wie die Favoritenspalte. Gilt auch für Abdecken und Lernmodus."),

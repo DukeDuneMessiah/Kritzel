@@ -4,10 +4,10 @@ The shared UI offers a two-step guide on a fresh installation. Existing installa
 
 Profiles are ordinary settings applied by `kritzel_core::setup::Profile`, not separate editors or feature gates. Every option remains independently editable. Existing notebooks are not converted.
 
-| Setting | Ribbon starting point | Workspace starting point |
+| Setting | Ribbon starting point | Top tool row starting point |
 | --- | --- | --- |
-| Interface | Ribbon | Tool header and floating tool options using the selected theme |
-| Notebook navigation | Sections and pages | Documents sidebar and optional page overview |
+| Interface | Ribbon | Classic view with the tool row at the top ("Werkzeugzeile oben") |
+| Notebook navigation | Sections and pages | Classic tabs and optional page overview |
 | New notebooks | Endless, anchored at top left | Paper pages, continuous scroll |
 | Selection controls | Top bar | Near selected object |
 | Library | List, uniform previews | Cards, page-format previews |
@@ -32,12 +32,16 @@ See the [iPad integration review](IPAD_INTEGRATION_REVIEW.md) for the current Wi
 
 The wizard uses shared tablet controls and scrolls within small windows. No drawing/input/rendering path was changed; setup blocks editing while open and adds only an inactive optional-state check during normal use. Android, iPad and Linux builds/device interaction remain unverified locally.
 
-## Workspace view and pending commands
+## The top tool row profile
 
-Select Workspace under General > Appearance > Layout or during quick setup. Its toolbar style is adjustable under Appearance; pen-only drawing and eraser behavior use the existing writing preferences. Switching views keeps separate choices for library layout, page navigation, tool presets, pen-only drawing and eraser options. Both views use the same notebook files.
+The second profile selects the third tile under General > Appearance > Layout, "Werkzeugzeile oben": the classic view
+with the tool row under the header bar (stored as `goodnotesStyle`). It is a variant of the classic view with the same
+header bar, library and settings, not a separate view. Switching views changes only the layout; all other choices stay
+as they are.
 
-The reference library shows a Documents sidebar, colored folders, notebook previews and a New menu. On narrow windows the sidebar becomes a menu. The editor has a tool header and a floating row for the active tool; both follow the selected color scheme and theme style. Pen widths, palettes, lasso filters, standard, precision and stroke erasing, tape, page creation and exports use the corresponding Kritzel commands.
-
-Double-tap **New** to create and open one notebook in the current folder. When the default is paper, the new sheet takes its size, template, spacing and color from the most recently used paper notebook in that folder, then from the active storage location. The fallback is white A4 graph paper. A single tap opens the menu, where **Notebook with paper pages** lets you choose a different paper setup.
-
-Pending entries visible in the UI include Shared, Marketplace, handwriting spell checking, AI assistant, Image Playground, stickers/GIF search and external display mirroring. They are disabled. Pen-tip sharpness, roundness and per-pen stabilization are marked in the pen menu. Collaboration links and Goodnotes-format export are marked in the sharing menu. Image insertion opens the existing Kritzel picker; the recent-photo gallery remains pending.
+An earlier version offered a separate "Workspace" view with its own header bar, library and tool row variant, which
+kept its own copy of the settings. It was removed again on 2026-12-17 (see `AGENTS.md`, "One app, not one per
+developer"); settings that had it switched on open in the top tool row variant. Its ideas that are not built yet
+(stickers, AI assistant, handwriting spell checking, mirroring to an external display, collaboration links) are only
+built for the whole app. New notebooks that take the paper of the last notebook are a wish for a general setting
+(`docs/FEATURE_WISHES.md`).

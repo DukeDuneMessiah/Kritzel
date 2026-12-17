@@ -158,6 +158,13 @@ Workspace 0.173 ms. Lift-off p99: 1.042 / 0.737 / 0.929 ms; no full redraws whil
 writing. Largest quiet frame: 5.412 / 5.739 / 5.312 ms. The new view reuses shared
 commands and respects the selected theme. Device Pencil latency remains unmeasured.
 
+2026-12-17, later: Workspace folded back into the classic view (third layout tile "Werkzeugzeile oben"). Same machine
+and build flags, on mains power; the top tool row measured with `KRITZEL_BENCH_TOP_ROW=1`, before and after run
+alternately. Writing p50 before 0.216 / 0.223 ms, after 0.219 / 0.224 ms; lift-off p50 0.271 / 0.284 against
+0.278 / 0.288 ms; no full redraws while writing. Unchanged: the top tool row runs the same code as before, only
+Workspace branches were removed. (On battery the same machine measured about three times slower in every view, so
+compare only runs taken under the same power state.)
+
 Windowless benchmarks (CPU of the UI thread; with a software GPU in WSL, GPU times are not meaningful):
 
 ```bash

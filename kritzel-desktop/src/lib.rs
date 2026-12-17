@@ -253,6 +253,7 @@ impl Config {
             .cloned()
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default();
+        settings.migrate_removed_views();
         // Existing configs without an explicit `oneNoteLayout` key also use the Ribbon view default.
         if v.get("settings")
             .is_some_and(|s| s.get("oneNoteLayout").is_none())
@@ -1639,8 +1640,6 @@ impl App {
                 self.cfg.settings.quick_page(format!("{id}p1"))
             } else if endless {
                 kritzel_core::endless::new_page(format!("{id}p1"))
-            } else if self.cfg.settings.goodnotes_view && !self.cfg.settings.one_note_layout {
-                self.lib.workspace_notebook_page(folder, &format!("{id}p1"))
             } else {
                 PageRef {
                     id: format!("{id}p1"),
@@ -2449,11 +2448,8 @@ impl eframe::App for App {
             ed.math_mode = self.cfg.settings.math_mode;
             ed.sync_templates(&self.cfg.settings.math_templates);
             ed.schematic_mode = self.cfg.settings.schematic_mode;
-            // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
-            ed.goodnotes_view =
-                self.cfg.settings.goodnotes_view && !self.cfg.settings.one_note_layout;
-            let goodnotes = ed.goodnotes_view
-                || (self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout);
+            // Top tool row (classic view): the tool row takes the top, so the selection bar sits at the selection.
+            let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
             if goodnotes && !ed.goodnotes {
                 ed.apply_tool_bar();
                 ed.sync_eraser_from_bar();
@@ -3313,8 +3309,6 @@ impl eframe::App for App {
                 let _ = self.cfg.save();
                 self.toast(format!("{quick} schnelle Notizen warten auf Sortierung"));
             }
-            self.lib.goodnotes_view =
-                self.cfg.settings.goodnotes_view && !self.cfg.settings.one_note_layout;
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
@@ -3341,9 +3335,6 @@ impl eframe::App for App {
                 Some(Action::New(new)) => {
                     let folder = self.lib.current_folder().to_owned();
                     self.create(&ctx, new, &folder, false);
-                }
-                Some(Action::NewWorkspaceNotebook(folder)) => {
-                    self.new_note_in(false, None, &folder);
                 }
                 Some(
                     a @ (Action::FolderRename(..)

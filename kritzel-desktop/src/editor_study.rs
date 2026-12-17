@@ -558,7 +558,6 @@ impl Editor {
         );
         // Goodnotes style: the colors of the tool row (modern: neutral selection).
         let (goodnotes, modern) = (self.goodnotes, self.row_modern);
-        let workspace_tape = self.goodnotes_view && !active;
         let row_theme = if goodnotes { self.row_theme(th) } else { *th };
         let th = &row_theme;
         let bar = egui::Area::new(ui.scope_id().with("study_toolbar"))
@@ -604,7 +603,7 @@ impl Editor {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let icons = &mut self.text_icons;
-                        let render_items = |ui: &mut Ui| {
+                        ui.horizontal(|ui| {
                             if active && folded {
                                 if bar_item(
                                     ui,
@@ -704,20 +703,6 @@ impl Editor {
                                     action = Some(Action::Tape);
                                 }
                             } else {
-                                // The workspace keeps its selected tape tool beside the tape colors.
-                                if workspace_tape
-                                    && crate::widgets::icon_button(
-                                        ui,
-                                        th,
-                                        icons,
-                                        "workspace_tape",
-                                        true,
-                                        "Klebeband",
-                                    )
-                                    .clicked()
-                                {
-                                    action = Some(Action::Done);
-                                }
                                 let palette_button = bar_item(
                                     ui,
                                     icons,
@@ -860,26 +845,15 @@ impl Editor {
                             } else {
                                 ("mi_Check", "Fertig", Action::Done)
                             };
-                            if !workspace_tape
-                                && bar_item(ui, icons, th, icon, label, false, true, false)
-                                    .clicked()
-                            {
+                            if bar_item(ui, icons, th, icon, label, false, true, false).clicked() {
                                 action = Some(leave);
                             }
-                        };
-                        if workspace_tape {
-                            ui.horizontal_wrapped(render_items);
-                        } else {
-                            ui.horizontal(render_items);
-                        }
+                        });
                     });
             });
         self.study.toolbar = Some(bar.response.rect.intersect(rect));
         if let Some(action) = action {
             self.study_action(action);
-            if workspace_tape {
-                ui.ctx().request_repaint();
-            }
         }
     }
 

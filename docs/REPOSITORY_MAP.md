@@ -27,6 +27,8 @@ canvas search. The workspace uses existing library and editor commands; eraser
 geometry and profile settings stay in the core. Theme selection applies to the
 workspace too, and eraser preferences use the shared settings controls.
 The feature branch is retired after integration; ongoing work belongs on dev.
+Later the same day the separate Workspace view was folded back into the classic view (third layout tile
+"Werkzeugzeile oben"); see the follow-up in the [iPad integration review](IPAD_INTEGRATION_REVIEW.md).
 
 ## Runtime and ownership
 

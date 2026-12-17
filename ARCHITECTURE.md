@@ -94,8 +94,8 @@ Rules:
 4. **Hosts only adapt the platform** (device events, files, runtime, window). Behavior that must differ on a tablet uses
    the relevant `target_os = "android"` or `target_os = "ios"` condition with a comment and is listed in
    [docs/PLATFORM_DIFFERENCES.md](docs/PLATFORM_DIFFERENCES.md). iPad startup, safe areas and Pencil event adaptation
-   stay in the host; eraser geometry and setup profiles stay in the shared core. Workspace controls reuse the shared
-   editor/library commands and settings, including theme choice. There is no second iPad editor.
+   stay in the host; eraser geometry and setup profiles stay in the shared core. The iPad uses the same views, editor and
+   library as every other host. There is no second iPad editor and no iPad-only view.
 5. **Hot path** (pen moves → pixels): no file I/O, no JSON, no allocation per point, no waiting for sync. Saving runs in the
    background.
 
@@ -171,9 +171,11 @@ Conflicts are resolved **per element**, not per file:
   the notebook mode. The **classic view** keeps the compact floating bars (tablet-style layout). Wire every feature into
   **both** views and show what is still missing greyed out. The Ribbon view can replace horizontal notebook tabs with a section tree
   and page list. Both use the same library folders and notebook files. The browser draws the header inside the app.
-- **Workspace** is an optional classic-view layout, selected in Appearance or quick setup. It shares the library,
-  tool row, editing actions, eraser rules and settings with the existing views. Layout-specific choices survive
-  switching views; the color scheme and theme remain global preferences.
+- **Top tool row** ("Werkzeugzeile oben", stored as `goodnotesStyle`) is a variant of the classic view, not a third view:
+  the tool row sits under the header bar and pen, marker and eraser get a second row with presets and colors
+  (`editor_tool_row.rs`). It is the third tile under Settings › Darstellung › Anordnung and the second quick setup
+  profile. It uses the same header bar, library and settings as the classic view. No further views or parallel UIs
+  (see `AGENTS.md`, "One app, not one per developer").
 - **Own title bar (Windows, Linux):** the window has no system frame; `title_bar.rs` draws the Kritzel logo (back to the
   library), the tabs and minimize/maximize/close in one row, empty space moves the window, the edges resize it. The OneNote
   view shows all notebooks of the folder as tabs, the classic view only the opened ones with × and `+` (`classic_tabs.rs`,

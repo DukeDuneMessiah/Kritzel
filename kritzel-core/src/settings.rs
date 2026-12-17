@@ -248,15 +248,9 @@ pub struct Settings {
     /// After an eraser stroke, back to the tool used before (Goodnotes "Auto-Deselect"). Off by default.
     #[serde(rename = "eraserAutoDeselect")]
     pub eraser_auto_deselect: bool,
-    #[serde(rename = "goodnotesView")]
-    pub goodnotes_view: bool,
-    #[serde(
-        rename = "inactiveViewOptions",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub inactive_view_options: Option<Box<crate::setup::ViewOptions>>,
-    /// Goodnotes style of the classic view (user request 2026-11-30): pen, marker and eraser get a second row with
-    /// three presets and the colors; the selection bar then always sits at the selection.
+    /// Classic view with the tool row at the top ("Werkzeugzeile oben", user request 2026-11-30; the third tile under
+    /// Settings › Darstellung › Anordnung): pen, marker and eraser get a second row with three presets and the colors;
+    /// the selection bar then always sits at the selection. The key keeps its old name for existing settings.
     #[serde(rename = "goodnotesStyle")]
     pub goodnotes_style: bool,
     /// Presets of that row (`tool_bar`).
@@ -678,8 +672,6 @@ impl Default for Settings {
             eraser_erases_marker: true,
             eraser_erases_tape: true,
             eraser_auto_deselect: false,
-            goodnotes_view: false,
-            inactive_view_options: None,
             goodnotes_style: false,
             tool_bar: Default::default(),
             show_favorites: true,
@@ -848,6 +840,16 @@ const DEVICE_KEYS: &[&str] = &[
 ];
 
 impl Settings {
+    /// Settings from the short-lived separate Workspace view (`goodnotesView`, 2026-12-17) open in the classic view
+    /// with the top tool row, which replaced it; its stored copy of the other view's settings is dropped.
+    pub fn migrate_removed_views(&mut self) {
+        let workspace = self.extra.remove("goodnotesView");
+        self.extra.remove("inactiveViewOptions");
+        if workspace.and_then(|v| v.as_bool()) == Some(true) && !self.one_note_layout {
+            self.goodnotes_style = true;
+        }
+    }
+
     pub fn eraser_mode(&self) -> EraserMode {
         self.last_eraser_mode.unwrap_or(if self.last_eraser_pixel {
             EraserMode::Pixel

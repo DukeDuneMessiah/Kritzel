@@ -91,3 +91,17 @@ Headless tests cover safe-area layout, zoomed hit targets, Pencil identity and
 widget takeover with a resting finger. Actual iPad pressure, drawing latency,
 rotation behavior, signing and update data retention still require device
 verification. These limitations are not covered by the Windows checks.
+
+## Follow-up 2026-12-17: Workspace folded into the classic view
+
+After talking with the contributor, the separate Workspace view was removed again; the project keeps one header bar,
+one tool row and one library (`AGENTS.md`, "One app, not one per developer"). Its place in Settings › Darstellung ›
+Anordnung is now the third tile "Werkzeugzeile oben": the classic view with the tool row at the top
+(`goodnotesStyle`), which replaces the former switch of that name. The quick setup's second profile selects it.
+
+Kept: the iPad host, safe areas and Pencil routing, 44-point targets, the three eraser modes (standard, precision,
+stroke) in every view, the live refresh of erased shapes, quick setup, and the hygiene fixes. Removed: the Workspace
+header bar, its document library, its tool row variant, the greyed-out entries for features that do not exist yet,
+the per-view copy of the settings (`inactiveViewOptions`) and the paper copying for new notebooks (wanted later as a
+general setting, `docs/FEATURE_WISHES.md`). Stored settings with `goodnotesView` on open in the top tool row variant
+(`Settings::migrate_removed_views`).

@@ -47,7 +47,7 @@ impl Editor {
         };
         self.tool_bar = s.tool_bar.clone();
         self.tool_bar.sanitize();
-        self.goodnotes = (s.goodnotes_style || s.goodnotes_view) && !s.one_note_layout;
+        self.goodnotes = s.goodnotes_style && !s.one_note_layout;
         if self.goodnotes {
             self.apply_tool_bar();
             self.sync_eraser_from_bar();
@@ -128,16 +128,6 @@ impl Editor {
         }
         self.triple_tip = after.triple_tip_next_pen;
         self.tap_action.clone_from(&after.tap_action);
-        if before.goodnotes_view != after.goodnotes_view {
-            self.tool_bar = after.tool_bar.clone();
-            self.tool_bar.sanitize();
-            self.goodnotes =
-                (after.goodnotes_view || after.goodnotes_style) && !after.one_note_layout;
-            if self.goodnotes {
-                self.apply_tool_bar();
-            }
-            self.tool_bar_changed = false;
-        }
         if before.eraser_radius != after.eraser_radius {
             self.eraser_radius = after.eraser_radius;
             self.remember_eraser_size();

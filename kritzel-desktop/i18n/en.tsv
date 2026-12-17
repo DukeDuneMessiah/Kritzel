@@ -1121,7 +1121,7 @@ Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ we
 Wie das System	Like the system
 Hell	Light
 Dunkel	Dark
-Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite. Werkzeugzeile oben: die klassische Ansicht, Stift, Textmarker und Radierer bekommen eine zweite Zeile mit Stiftarten, drei Dicken und den Farben.	Ribbon view: a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page. Top tool row: the classic view where pen, highlighter and eraser get a second row with pen types, three widths and the colors.
 Ribbon-Ansicht	Ribbon view
 Gleiche Grösse	Same size
 Vorschau der Hefte	Notebook previews
@@ -3010,36 +3010,16 @@ Finger verschieben die Seite. Ausgeschaltet zeichnest du auch mit Maus oder Fing
 Stift, Textmarker, Radierer, Lasso, Text, Formen und PDF-Werkzeuge stehen in beiden Ansichten bereit.	Pen, highlighter, eraser, lasso, text, shapes and PDF tools are available in both views.
 Schnelleinrichtung	Quick setup
 Arbeitsweise wählen	Choose your workflow
-Ribbon oder Arbeitsbereich wählen und anschließend anpassen.	Choose Ribbon or Workspace, then customize it.
+Ribbon oder Werkzeugzeile oben wählen und anschließend anpassen.	Choose Ribbon or Top tool row, then customize it.
 Einrichtung öffnen	Open setup
-Dokumente	Documents
-Arbeitsbereich	Workspace
-Geteilt	Shared
-Marketplace	Marketplace
 + Neu	+ New
 Große Werkzeugkacheln	Large tool tiles
-Radierer automatisch abwählen	Automatically deselect eraser
-Stiftstriche radieren	Erase pen strokes
-Bleistift radieren	Erase pencil strokes
-Textmarker radieren	Erase highlighter strokes
-Klebeband radieren	Erase tape
 Präzisionsradierer	Precision eraser
 Standardradierer	Standard eraser
 Strichradierer	Stroke eraser
 Präzision	Precision
 Nochmal tippen öffnet Modus und Grösse.	Tap again to open mode and size.
-Weitere Werkzeugoptionen	More tool options
-Handschrift-Rechtschreibprüfung	Handwriting spell check
-Sticker und GIFs	Stickers and GIFs
-Externen Bildschirm spiegeln	Mirror external display
-KI-Assistent	AI assistant
-Image Playground	Image Playground
-Noch nicht verfügbar	Not available yet
-Schärfe der Spitze	Tip sharpness
-Rundung der Spitze	Tip roundness
-Stabilisierung pro Stift	Per-pen stabilization
 Notizbucharchiv exportieren	Export notebook archive
-Zusammenarbeitslink erstellen	Create collaboration link
 Kritzel läuft als Flatpak	Kritzel runs as a Flatpak
 Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.	The sandbox blocks direct access to the pen, so the stroke follows the pen slightly later. For the fastest writing, install Kritzel from the AUR (Arch, CachyOS, Manjaro) or as the program from the download.
 # Angles and waves edited as numbers (editor_geometry.rs)
@@ -3319,7 +3299,6 @@ Bearbeiten …	Edit …
 Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.	Open a notebook first to record own digits.
 Zeichne zuerst ein Signal in das Koordinatensystem.	Draw a signal into the coordinate system first.
 Std	Std
-Klebeband	Tape
 Zeitsignal x(t)	Time signal x(t)
 Funktion y(x)	Function y(x)
 Spektrum |X(f)|	Spectrum |X(f)|
@@ -3439,4 +3418,3 @@ Im Diagramm ziehen: Punkte ändern Höhe und Breite, „+“ macht periodisch, L
 H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)	Typing H(s) draws the curve; drawn lines stay ink (asymptotes)
 Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt	Just draw into it: rectangle, Dirac, step, sine … are recognized
 Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben	Tap a signal above to change only it; Transform puts the result beside it
-Doppeltippen: Notizbuch direkt anlegen	Double-tap to create a notebook

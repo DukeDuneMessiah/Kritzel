@@ -13,7 +13,7 @@ use kritzel_core::folders;
 use kritzel_core::library::{FileEntry, LibraryInfo, conflict_kinds, dedupe, parse_library};
 use kritzel_core::library_sort::SortOrder;
 use kritzel_core::markdown_files;
-use kritzel_core::model::{DocMeta, PageRef};
+use kritzel_core::model::DocMeta;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -24,8 +24,6 @@ mod text_search;
 pub const QUICK_FOLDER: &str = "Schnelle Notizen";
 #[path = "library_select.rs"]
 mod select;
-#[path = "workspace_library.rs"]
-mod workspace_library;
 const RECENT_MAX: usize = 12;
 /// Green of "Neu von anderen" (as the new marks of the change view).
 const INCOMING: Color32 = Color32::from_rgb(0x1F, 0xA2, 0x5E);
@@ -234,7 +232,6 @@ pub enum Action {
     Selection(SelectionAction),
     /// Create, open or import something in the current level (menu "Neu").
     New(New),
-    NewWorkspaceNotebook(String),
     PickRoot,
     Locations,
     Refresh,
@@ -390,7 +387,6 @@ pub struct Library {
     /// Preview in document format instead of equally sized cards (setting `libraryPreview`).
     pub preview_format: bool,
     /// Size of the notebook cards (setting `libraryCardSize`).
-    pub goodnotes_view: bool,
     pub card_size: CardSize,
     /// The start page shows the row "Zuletzt geöffnet" at the top (setting `libraryShowRecent`).
     pub show_recent: bool,
@@ -564,39 +560,6 @@ impl Library {
         used_at(meta).max(self.opened_local.get(&meta.id).copied().unwrap_or(0))
     }
 
-    /// Use the latest ordinary paper in this folder, then in the active storage location.
-    pub(super) fn workspace_notebook_page(&self, folder: &str, id: &str) -> PageRef {
-        self.entries
-            .iter()
-            .filter(|entry| {
-                !entry.placeholder
-                    && !self.is_arch(&entry.meta.folder)
-                    && entry.meta.folder != QUICK_FOLDER
-                    && !markdown_files::is_note(&entry.meta.id)
-            })
-            .filter_map(|entry| {
-                let page = entry
-                    .meta
-                    .pages
-                    .iter()
-                    .find_map(|page| kritzel_core::page_template::paper_like(page, id))?;
-                let priority = (entry.meta.folder == folder, self.used(&entry.meta));
-                Some((priority, page))
-            })
-            .max_by_key(|(priority, _)| *priority)
-            .map_or_else(
-                || PageRef {
-                    id: id.into(),
-                    w: kritzel_core::notebook_new::A4_WIDTH,
-                    h: kritzel_core::notebook_new::A4_HEIGHT,
-                    tpl: "GRID".into(),
-                    endless: None,
-                    extra: Default::default(),
-                },
-                |(_, page)| page,
-            )
-    }
-
     /// This device just opened the notebook: record it in "Zuletzt geöffnet" (recently opened). Only in `recent.json`
     /// next to the configuration (not in the notebook): no rewrite of the notebook on open, no new change state for
     /// sync. Written in the background.
@@ -765,7 +728,6 @@ impl Library {
             merge_title: None,
             status: String::new(),
             preview_format: false,
-            goodnotes_view: false,
             card_size: CardSize::Medium,
             show_recent: true,
             new_endless: false,
@@ -1703,9 +1665,6 @@ impl Library {
         #[cfg(not(target_arch = "wasm32"))]
         self.client_tick(ui.ctx());
         self.poll_subject_counts(ui.ctx());
-        if self.goodnotes_view {
-            return self.documents_ui(ui, th, icons, compact);
-        }
         let subjects_overview = self.in_subjects();
         let full = ui.max_rect();
         let p = ui.painter().clone();
@@ -2450,13 +2409,7 @@ impl Library {
             }
         }
 
-        let cover_grid = self.goodnotes_view && !compact;
-        if cover_grid {
-            if let Some(a) = self.document_covers(ui, th, icons, &folders, &list, left, cell, cols)
-            {
-                act = Some(a);
-            }
-        } else if compact {
+        if compact {
             ui.add_space(8.0);
             for (path, _) in &folders {
                 let (row, hit) = compact_row(ui, ("folder", path), true, th);
@@ -2503,8 +2456,7 @@ impl Library {
                     );
                     let name = k.rsplit('/').next().unwrap_or(k).to_string();
                     let fav = self.info.fav_folders.contains(k);
-                    let tile =
-                        self.folder_cover(ui, tr, &name, Some(*n), self.folder_rgb(k), fav, th, k);
+                    let tile = folder_tile(ui, tr, &name, Some(*n), self.folder_rgb(k), fav, th, k);
                     let chosen = self.selected_folders.contains(k);
                     if chosen || self.selecting() {
                         selection_mark(ui, tr, chosen, th);
@@ -2525,7 +2477,7 @@ impl Library {
             }
         }
 
-        if !cover_grid && !list.is_empty() {
+        if !list.is_empty() {
             if !folders.is_empty() || showed_recent {
                 header(ui, th, "Hefte", 12.0);
             }
@@ -2666,11 +2618,7 @@ impl Library {
             }
             return act;
         }
-        let tile_height = if self.goodnotes_view {
-            workspace_library::folder_card_height(cell)
-        } else {
-            cell / 1.2
-        };
+        let tile_height = cell / 1.2;
         for (row_idx, row) in subjects.chunks(cols).enumerate() {
             let (r, _) = ui.allocate_exact_size(
                 vec2(ui.available_width(), tile_height + GAP),
@@ -2689,7 +2637,7 @@ impl Library {
                     subject.name.clone()
                 };
                 let count = self.subject_counts.get(&subject.id).copied();
-                let tile = self.folder_cover(
+                let tile = folder_tile(
                     ui,
                     tr,
                     &display_name,
@@ -3479,33 +3427,31 @@ impl Library {
         } else {
             r
         };
-        if !self.goodnotes_view {
-            if th.is_expressive() {
-                ui.painter().add(
-                    egui::epaint::Shadow {
-                        offset: [0, 3],
-                        blur: 12,
-                        spread: 0,
-                        color: Color32::from_black_alpha(if th.dark { 42 } else { 18 }),
-                    }
-                    .as_shape(r, CornerRadius::same(24)),
-                );
-            }
-            let card_stroke = if th.is_expressive() && resp.hovered() {
-                Stroke::new(1.5, th.acc.gamma_multiply(0.55))
-            } else if th.is_expressive() {
-                Stroke::new(1.0, th.line)
-            } else {
-                Stroke::new(0.5, th.line)
-            };
-            ui.painter().rect(
-                r,
-                CornerRadius::same(24),
-                th.surface,
-                card_stroke,
-                StrokeKind::Inside,
+        if th.is_expressive() {
+            ui.painter().add(
+                egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 12,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if th.dark { 42 } else { 18 }),
+                }
+                .as_shape(r, CornerRadius::same(24)),
             );
         }
+        let card_stroke = if th.is_expressive() && resp.hovered() {
+            Stroke::new(1.5, th.acc.gamma_multiply(0.55))
+        } else if th.is_expressive() {
+            Stroke::new(1.0, th.line)
+        } else {
+            Stroke::new(0.5, th.line)
+        };
+        ui.painter().rect(
+            r,
+            CornerRadius::same(24),
+            th.surface,
+            card_stroke,
+            StrokeKind::Inside,
+        );
         // Preview: fixed box, or (document format) in aspect ratio; never taller than the card allows.
         let thumb_h = self
             .thumb_height(e, r.width())
@@ -3729,11 +3675,7 @@ impl Library {
         } else {
             e.meta.title.clone()
         };
-        let (label_x, align) = if self.goodnotes_view {
-            (r.center().x, Align2::CENTER_TOP)
-        } else {
-            (r.left() + 16.0, Align2::LEFT_TOP)
-        };
+        let (label_x, align) = (r.left() + 16.0, Align2::LEFT_TOP);
         p.text(pos2(label_x, ty), align, shown, font(15.0, W::Semi), th.ink);
         p.text(
             pos2(label_x, ty + 20.0),
@@ -6086,8 +6028,7 @@ mod subjects_overview_tests {
         lib.open_subjects();
         assert!(lib.in_subjects());
 
-        for (compact, goodnotes) in [(false, false), (true, false), (false, true), (true, true)] {
-            lib.goodnotes_view = goodnotes;
+        for compact in [false, true] {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
             let mut icons = Icons::default();
