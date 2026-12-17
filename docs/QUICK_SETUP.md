@@ -4,7 +4,7 @@ The shared UI offers a two-step guide on a fresh installation. Existing installa
 
 Profiles are ordinary settings applied by `kritzel_core::setup::Profile`, not separate editors or feature gates. Every option remains independently editable. Existing notebooks are not converted.
 
-| Setting | OneNote starting point | Workspace starting point |
+| Setting | Ribbon starting point | Workspace starting point |
 | --- | --- | --- |
 | Interface | Ribbon | Tool header and floating tool options using the selected theme |
 | Notebook navigation | Sections and pages | Documents sidebar and optional page overview |

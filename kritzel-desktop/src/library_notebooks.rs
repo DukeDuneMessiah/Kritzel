@@ -1333,7 +1333,7 @@ mod tests {
             .join("../claude/beispiele/pdf-handschrift");
         std::fs::create_dir_all(&dir).unwrap();
         let pdf = kritzel_core::pdf_ink::sample_pdf();
-        std::fs::write(dir.join("Beispiel Goodnotes-Export.pdf"), &pdf).unwrap();
+        std::fs::write(dir.join("Beispiel PDF-Tintenexport.pdf"), &pdf).unwrap();
         let file = kritzel_core::assets::pdf_notebook(
             "beispiel-pdf-handschrift".into(),
             "Beispiel PDF-Handschrift".into(),

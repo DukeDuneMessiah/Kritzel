@@ -3,8 +3,8 @@
 //! colors. Marker: three widths | the colors. Eraser: mode | advanced settings | three sizes. Pen, color and preset
 //! are chosen independently (the rules and the stored presets are in the core, `tool_bar`). Tapping the chosen
 //! preset opens its menu (width slider, stroke type), tapping the chosen color mixes a new one.
-use super::goodnotes_toolbar::WorkspaceInk;
 use super::tools::ShapeChoice;
+use super::workspace_toolbar::WorkspaceInk;
 use super::*;
 use kritzel_core::tool_bar::{self, PenSlot};
 

@@ -67,6 +67,7 @@ pub mod notebook_new;
 mod num;
 pub mod object_touch;
 pub mod onedrive;
+#[path = "sectioned_notebook/mod.rs"]
 pub mod onenote;
 pub mod page_attach;
 pub mod page_template;

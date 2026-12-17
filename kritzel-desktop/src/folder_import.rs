@@ -2212,18 +2212,18 @@ mod tests {
 
     /// Example notebook from the core's synthetic OneNote page:
     /// `cargo test -p kritzel-desktop --lib example_notebook_onenote -- --ignored`,
-    /// stored under `claude/beispiele/onenote-import/`.
+    /// stored under `claude/beispiele/section-import/`.
     #[test]
     #[ignore]
     fn example_notebook_onenote() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/onenote-import");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/section-import");
         std::fs::create_dir_all(&dir).unwrap();
         let built = onenote::build_page(
             &onenote::sample_page(),
             now_ms(),
             &onenote::BuildOptions {
                 id: "beispiel-onenote-import".into(),
-                title: "Beispiel OneNote-Import".into(),
+                title: "Beispiel Abschnittsimport".into(),
                 folder: String::new(),
                 draw: &|r| crate::editor::rasterize_core(r),
                 sharp_pdf: true,
@@ -2231,7 +2231,7 @@ mod tests {
             },
         )
         .unwrap();
-        let path = dir.join("Beispiel OneNote-Import.kritzel");
+        let path = dir.join("Beispiel Abschnittsimport.kritzel");
         host::save_notebook(&built.file, &path).unwrap();
         eprintln!("{}: {}", path.display(), built.stats.summary());
     }
@@ -2269,7 +2269,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/onenote-import");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/section-import");
         host::save_notebook(&built.file, &dir.join(format!("{}.kritzel", section.name))).unwrap();
     }
 

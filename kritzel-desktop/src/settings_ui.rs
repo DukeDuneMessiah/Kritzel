@@ -1689,7 +1689,7 @@ fn render_section(
             card(ui, "Schnelleinrichtung", th, result, |c| {
                 c.row(
                     "Arbeitsweise wählen",
-                    Some("OneNote oder Arbeitsbereich wählen und anschließend anpassen."),
+                    Some("Ribbon oder Arbeitsbereich wählen und anschließend anpassen."),
                     |ui| {
                         open_setup = widgets::chip(ui, th, false, "Einrichtung öffnen").clicked();
                     },

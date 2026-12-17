@@ -61,7 +61,7 @@ would duplicate the existing editor.
 | Comments and study | core `comments`, `page_attach`, `study`, `cover_tools`; UI `editor_comments`, `editor_study` | Anchored comments, attached pages, comment tools/palettes, tape and reveal state |
 | Text and Markdown | core `text`, `markdown_*`; UI `editor_text_*`, `markdown`, `markdown_app`, `editor_note_card` | Rich text, standalone notes, linked cards, external-change protection, formatting and footnotes |
 | Tables and diagrams | core `linked_table`, `chart`, `diagram`, `schematic`; UI `editor_table*`, `editor_chart`, `editor_diagram`, `editor_wires` | Linked XLSX/CSV, formulas, chart data, circuit symbols, wire connections |
-| Interchange | core `interchange`, `onenote`; UI `onenote_import`, `export_as_dialog` | Shared registry/builder/flattening, import reports, Xournal/Excalidraw/InkML/Goodnotes/PDF/OneNote paths, SVG/PNG/PDF exports |
+| Interchange | core `interchange`, `onenote`; UI `folder_import`, `export_as_dialog` | Shared registry/builder/flattening, import reports, Xournal/Excalidraw/InkML/Goodnotes/PDF/OneNote paths, SVG/PNG/PDF exports |
 | Sync and history | core `sync_*`, `merge`, `conflict`, `git_store`, `changes`; UI `onedrive_host`, `nextcloud_*`, `git_*`, `versions_ui` | Per-element merge, conflict copies, deletion state, provider separation, backups, Git version comparisons |
 | Settings and language | core `settings`, `locale`; UI `settings_ui`, `i18n`, language TSVs | Unknown settings, existing defaults and migrations, local/account fields, translated strings, shared control style |
 

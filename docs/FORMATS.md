@@ -14,9 +14,9 @@ the "Exportieren als …" (export as) dialog.
 | SVG | `.svg` | no | yes, one file per page | `interchange/svg/` | `svg` |
 | InkML (W3C) | `.inkml` | yes | yes | `interchange/inkml/` | `inkml` |
 | PNG | `.png` | no | yes, one picture per page, drawn by the app as on screen (not in the browser) | `kritzel-desktop`: `pdf_export.rs` (`png`), listed by `export_as_dialog.rs` | – |
-| Goodnotes | `.goodnotes`, folders | yes: PDF pages and paper templates, pen and highlighter ink with widths, shapes with fill, pictures, text boxes, infinite boards as endless pages, page order and deleted/erased content; whole folder trees in the OneNote dialog (`onenote_import.rs`, `Kind::Goodnotes`). Not yet: comments, template colors | no | `interchange/goodnotes/` (format notes in `mod.rs`) | `goodnotes` |
-| PDF, incl. editable exports of Goodnotes, Firefox, Edge, Acrobat | `.pdf`, folders | yes ("PDF öffnen": handwriting from `/Ink` annotations, notes as comments, `/FreeText` as editable text boxes); whole folder trees via "PDF-Ordner importieren" (`onenote_import.rs`, `Kind::Pdf`) | own dialog "Als PDF exportieren" (`pdf_export`) | `interchange/pdf.rs` (adapter around `assets::pdf_notebook`) | `pdf` |
-| OneNote | `.one`, `.onetoc2`, folders | yes, own dialog (`onenote_import.rs`) | no | `onenote/` | `onenote` |
+| Goodnotes | `.goodnotes`, folders | yes: PDF pages and paper templates, pen and highlighter ink with widths, shapes with fill, pictures, text boxes, infinite boards as endless pages, page order and deleted/erased content; whole folder trees in the OneNote dialog (`folder_import.rs`, `Kind::Goodnotes`). Not yet: comments, template colors | no | `interchange/notebook_archive/` (format notes in `mod.rs`) | `goodnotes` |
+| PDF, incl. editable exports of Goodnotes, Firefox, Edge, Acrobat | `.pdf`, folders | yes ("PDF öffnen": handwriting from `/Ink` annotations, notes as comments, `/FreeText` as editable text boxes); whole folder trees via "PDF-Ordner importieren" (`folder_import.rs`, `Kind::Pdf`) | own dialog "Als PDF exportieren" (`pdf_export`) | `interchange/pdf.rs` (adapter around `assets::pdf_notebook`) | `pdf` |
+| OneNote | `.one`, `.onetoc2`, folders | yes, own dialog (`folder_import.rs`) | no | `sectioned_notebook/` | `onenote` |
 
 ### Planned
 
@@ -62,7 +62,7 @@ The import menus list Rnote, Saber, Supernote, Notability and reMarkable greyed 
 5. **Register it** in `interchange/mod.rs` (`importers()` / `exporters()`) behind a feature in `kritzel-core/Cargo.toml`,
    and enable the feature in `kritzel-desktop/Cargo.toml`. If it was in the greyed-out list `PLANNED`
    (`kritzel-desktop/src/library.rs`), remove it there. If the format usually comes as whole folder trees (as Goodnotes
-   exports do), add a `Kind` to the folder dialog (`kritzel-desktop/src/onenote_import.rs`): file type, texts and the
+   exports do), add a `Kind` to the folder dialog (`kritzel-desktop/src/folder_import.rs`): file type, texts and the
    importer id are all it needs.
 6. **Test it** in `<format>/tests.rs`: a small synthetic sample, import, the export → import round trip, `sniff`. Add an
    example under `claude/beispiele/` (generator as an `#[ignore]` test).
@@ -103,7 +103,7 @@ a PDF it shows everything, but nothing is editable; import the `.xopp`.
 ## Goodnotes (`.goodnotes`)
 
 Undocumented ZIP with protobuf records, read from real exports (schema 26, 2026); the format notes are in
-`kritzel-core/src/interchange/goodnotes/mod.rs`. Coordinates are in units of 1/132 inch (points × 11/6).
+`kritzel-core/src/interchange/notebook_archive/mod.rs`. Coordinates are in units of 1/132 inch (points × 11/6).
 
 | Goodnotes | Kritzel |
 |---|---|

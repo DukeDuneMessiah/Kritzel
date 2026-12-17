@@ -2992,7 +2992,7 @@ Der Ordner darf kein „.“ oder „..“ enthalten.	The folder must not contai
 Dein Arbeitsplatz	Your workspace
 Willkommen bei Kritzel	Welcome to Kritzel
 Wähle einen vertrauten Einstieg. Alle Optionen kannst du später einzeln ändern.	Choose a familiar starting point. You can change every option individually later.
-Wie OneNote	Like OneNote
+Ribbon mit Abschnitten	Ribbon with sections
 Ribbon mit Zeichnen, Einfügen, Seite und Lernen. Abschnitte und Seiten links, neue Notizflächen wachsen nach rechts und unten.	Ribbon with Draw, Insert, Page and Study. Sections and pages on the left; new note canvases grow to the right and down.
 Werkzeugleiste mit Stift, Textmarker, Radierer, Dicken und Farben. Papierseiten mit Seitenübersicht und Auswahlleiste am Objekt.	Toolbar with pen, highlighter, eraser, widths and colors. Paper pages with thumbnails and an object selection bar.
 Einrichtung abschließen	Finish setup
@@ -3010,7 +3010,7 @@ Finger verschieben die Seite. Ausgeschaltet zeichnest du auch mit Maus oder Fing
 Stift, Textmarker, Radierer, Lasso, Text, Formen und PDF-Werkzeuge stehen in beiden Ansichten bereit.	Pen, highlighter, eraser, lasso, text, shapes and PDF tools are available in both views.
 Schnelleinrichtung	Quick setup
 Arbeitsweise wählen	Choose your workflow
-OneNote oder Arbeitsbereich wählen und anschließend anpassen.	Choose OneNote or Workspace, then customize it.
+Ribbon oder Arbeitsbereich wählen und anschließend anpassen.	Choose Ribbon or Workspace, then customize it.
 Einrichtung öffnen	Open setup
 Dokumente	Documents
 Arbeitsbereich	Workspace
@@ -3038,7 +3038,7 @@ Noch nicht verfügbar	Not available yet
 Schärfe der Spitze	Tip sharpness
 Rundung der Spitze	Tip roundness
 Stabilisierung pro Stift	Per-pen stabilization
-Goodnotes-Datei exportieren	Export Goodnotes file
+Notizbucharchiv exportieren	Export notebook archive
 Zusammenarbeitslink erstellen	Create collaboration link
 Kritzel läuft als Flatpak	Kritzel runs as a Flatpak
 Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.	The sandbox blocks direct access to the pen, so the stroke follows the pen slightly later. For the fastest writing, install Kritzel from the AUR (Arch, CachyOS, Manjaro) or as the program from the download.

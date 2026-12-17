@@ -249,8 +249,6 @@ mod split;
 #[path = "editor_teach.rs"]
 mod teach;
 pub(crate) use split::Split as AlongsidePdf;
-#[path = "goodnotes_toolbar.rs"]
-mod goodnotes_toolbar;
 #[path = "editor_study.rs"]
 mod study;
 #[path = "editor_tool_row.rs"]
@@ -259,6 +257,8 @@ mod tool_row;
 mod view;
 #[path = "editor_wires.rs"]
 mod wires;
+#[path = "workspace_toolbar.rs"]
+mod workspace_toolbar;
 use view::{CanvasFrame, View};
 
 /// Highest tool identifier in [`Editor::rail`].

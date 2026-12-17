@@ -238,7 +238,7 @@ The existing notebook tab bar (`notebook_tabs.rs`) currently scrolls horizontall
   - **SVG** (one vector file per page, paper templates, rich text), **PNG** (one picture per page from the app's
     renderer) and **InkML** (W3C handwriting, import and export) in "Exportieren als …".
   - **Goodnotes** `.goodnotes` (2026-12-11): native import, read from real exports (schema 26; format notes in
-    `interchange/goodnotes/mod.rs`). Whole Goodnotes folders come over in one go through the OneNote dialog, which now
+    `interchange/notebook_archive/mod.rs`). Whole Goodnotes folders come over in one go through the OneNote dialog, which now
     has a Goodnotes kind: pick or drop files or folders, Goodnotes folders become Kritzel folders. Library › Neu ›
     "Andere Dateitypen importieren" › "Goodnotes importieren"; Goodnotes PDF exports simply go through "PDF öffnen".
     Checked against Goodnotes' own PDF exports; 221 local notebooks (1.8 GB) import without errors. Not yet: comments,
@@ -1035,7 +1035,7 @@ Goal: refine navigation, imports and version history in Kritzel's own "Ruhiges P
     collapses to a ~44 pt icon rail with colored section dots/rings for one-click section switching.
   - **Inline quick search & footer places:** compact search field at the top of the navigation (title hits first, cached
     content snippets below, zero per-frame work while writing), plus quick jumps to Recent/Favorites and Trash.
-- **Calm 2-step import dialog & non-modal progress (`onenote_import.rs`):**
+- **Calm 2-step import dialog & non-modal progress (`folder_import.rs`):**
   - Reuse `widgets::option_card` for clear one-question-at-a-time screens (e.g., source choice → picked items with
     structure choice cards) instead of crowding all options onto one screen.
   - Show long imports in a non-modal floating progress card so users can keep reading or open already-imported notebooks

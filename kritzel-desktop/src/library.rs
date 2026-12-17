@@ -22,10 +22,10 @@ use std::path::PathBuf;
 mod text_search;
 
 pub const QUICK_FOLDER: &str = "Schnelle Notizen";
-#[path = "goodnotes_library.rs"]
-mod goodnotes_library;
 #[path = "library_select.rs"]
 mod select;
+#[path = "workspace_library.rs"]
+mod workspace_library;
 const RECENT_MAX: usize = 12;
 /// Green of "Neu von anderen" (as the new marks of the change view).
 const INCOMING: Color32 = Color32::from_rgb(0x1F, 0xA2, 0x5E);
@@ -2667,7 +2667,7 @@ impl Library {
             return act;
         }
         let tile_height = if self.goodnotes_view {
-            goodnotes_library::folder_card_height(cell)
+            workspace_library::folder_card_height(cell)
         } else {
             cell / 1.2
         };
