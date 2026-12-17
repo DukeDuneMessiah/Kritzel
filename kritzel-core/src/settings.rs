@@ -148,6 +148,10 @@ pub struct Settings {
     pub chart_suggestions: bool,
     #[serde(rename = "angleSuggestions")]
     pub angle_suggestions: bool,
+    /// Formulas in coordinate systems show by themselves (2026-12-17): a filled area opens the chart's formula box
+    /// with its integral, a chart in focus shows its "ƒ(x)" tab. Off: just drawing, formulas only on request.
+    #[serde(rename = "chartFormulas")]
+    pub chart_formulas: bool,
     /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
     #[serde(rename = "scribbleErase")]
     pub scribble_erase: bool,
@@ -640,6 +644,7 @@ impl Default for Settings {
             shape_sketch: 0,
             chart_suggestions: true,
             angle_suggestions: true,
+            chart_formulas: true,
             scribble_erase: false,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,

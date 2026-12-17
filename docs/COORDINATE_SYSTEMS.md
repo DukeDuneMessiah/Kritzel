@@ -124,6 +124,97 @@ wants to drag the axis, so let him; he drew over it, so take it over; he is draw
 - Choose **Eigene Ziffern** to record individual digits, minus and comma. Missing characters use the built-in
   handwriting. Characters are saved in the existing local glyph settings, outside the notebook.
 
+## 3.6 UX overhaul (user feedback 2026-12-17)
+
+Feedback from a screencast: "you never know what you are actually doing", "is one signal or everything selected?",
+"numbers need a keypad I can use with the pen", "not every signal can sensibly be converted into everything", "I want
+Bode plots from two signals (transfer function)", and "when it offers a coordinate system, ask whether it is t, f, π …".
+
+What the screencast showed:
+
+| Seen | Why it confuses |
+|---|---|
+| The bar of a whole chart and of one signal look the same; "Signale (2)" is a hidden *next signal* button | Nothing says what the next tap changes |
+| `Spektrum ▾` holds templates, view options and "insert signal" in one chip grid | Switching a spectrum full of lines to "Funktion" or "Einheitskreis" re-labels the axes and leaves nonsense |
+| Every form can be inserted into every chart (an exponential into a spectrum) | The menu offers what makes no sense |
+| `T = 1,27` opens a small text field | With the pen there is no keyboard |
+| "In Koordinatensystem umwandeln?" always makes a t/x(t) system | Frequency sketches, π axes and sequences need a second step |
+
+Strategy: **scope first, then only what makes sense in that scope, every value by tap.**
+(This replaces the bar layout described in 3.2; the rest of 3.2 stays.)
+
+1. **Scope switch at the start of the bar.** A segmented control `[▦ Diagramm | ● Sinus | ● Rechteck]`: the whole
+   chart, then each signal with its color dot. The active segment is filled. Tapping a segment selects it; there is no
+   hidden cycle button any more. On the page the selected signal gets a soft accent halo, the selected chart a faint
+   tint of its plot area, so the canvas says the same as the bar.
+2. **One domain per chart** (`kritzel_core::signal_domain`): time x(t), function y(x), sequence x[k], spectrum |X(f)|,
+   normalized spectrum |X(Ω)| on −π…π, z-plane, Bode. The core answers per domain which chart kinds it may be
+   re-labelled to (with content only the compatible ones: x(t) ↔ y(x), |X(f)| ↔ free spectrum; others are greyed with
+   "Nur bei leerem Koordinatensystem – sonst Umwandeln"), which signal forms can be inserted or switched to
+   (spectrum: Dirac, rectangle, triangle; sequence, z-plane, Bode: none), and which transforms exist.
+3. **The chart bar is four clear menus instead of one grid:** `Art ▾` (what the chart is), `+ Signal ▾` (only valid
+   forms, plus `f(x)`), `Umwandeln ▾` (only valid transforms, each row says what comes out and where), `Ansicht ▾`
+   (grid, numbers, π-scale where it fits, hand-drawn). The z-plane keeps `+ Pol ×`, `+ Nullstelle ○` and the
+   stable badge in the bar.
+4. **Transforms that make sense:** x(t) → |X(f)|; x[k] → |X(Ω)|; spectrum → x(t) or x[k]; z-plane → h[k], |H(Ω)|,
+   Bode; **two or more signals → Bode of H = Y/X** (one row per ordered pair, with both color dots, so input and
+   output are chosen in the same tap). In the scope of one signal, `Umwandeln` works on that signal only.
+5. **Bode** is a pair of charts (magnitude in dB above phase in degrees) on a logarithmic ω axis. From two signals
+   the core evaluates Y(s)/X(s) on s = σ + jω with a small damping σ = 3/span, which removes the zeros a cut-off step
+   or pulse would have on a finite axis; ω where the input has almost no energy is left out instead of dividing
+   by noise. From the z-plane it is exact.
+6. **Pen keypad.** Every number or formula in the bar opens a keypad below the bar with 44 pt keys (52 dp on the
+   tablet): digits, comma, minus, π, ⌫ and ✓; for formulas a second row set with t, (, ), ^, ·, /, sin, cos, exp,
+   rect, tri, step. Numbers accept expressions (`2π/3`, `1/4`). The keyboard still works.
+7. **Ask the kind when offering a chart.** The offer after a free sketch shows one chip per kind: `x(t)`, `|X(f)|`,
+   `Ω (−π…π)`, `x[k]`, `y(x)`. One tap builds that system: names, π-scale (one drawn unit becomes π/2) or stems at
+   whole k. The offer stays 4 s instead of 2 s because it has more than one choice.
+
+Speed: all of this runs on a tap (transforms, menus) or only for the selected chart (halo, one polyline); nothing on
+the pen path or per stroke.
+
+## 3.7 What typical Signals & Systems exercises need (reviewed 2026-12-17)
+
+A semester of exercise solutions (sequences, z-transform, LTI systems, Laplace, Fourier, Bode, sampling, discrete
+frequency response) was checked against the coordinate systems. In order of how often it comes up:
+
+| Need | Example | State |
+|---|---|---|
+| Type a transfer function H(s) / H(z) | `10^3·s/(s^2+100s+10^6)`, `(z^2+z/2-1/2)/(z^2+z+1/2)` | done: `H(s) = …` / `H(z) = …` in the bar with a keypad (s, s², z⁻¹, 10^ keys); poles and zeros follow, the gain is kept (`kritzel_core::transfer`) |
+| Pole-zero plot in the s-plane | poles −1, −3, zero −2, stable left half-plane | done: "s-Ebene" kind, × / ○ drawn or typed, Stabil badge, → Bode, → h(t) |
+| Bode in Hz | f from 1 Hz to 10 kHz, −40 dB/decade | done for a typed H(s) (decades around the corners); markers at corner/peak next |
+| Phase as well as magnitude | ∠H(Ω) on −π…π, ∠X(f) | done for the z-plane (`Phasengang ∠H(Ω)`); spectra next |
+| Sequences x[k] drawn as stems, typed `2δ[k]−δ[k−4]` or `[1, 2, −1]` | energy, autocorrelation | next |
+| Convolution and correlation of two signals, beside them | rect∗rect = triangle, rect∗δ(t−a), e^−at∗e^−bt, discrete y = x∗h | next |
+| Difference equation → h[k], H(z) | y[k] = ⅓y[k−1] − ½y[k−2] + 3x[k] + x[k−2] | later |
+| Sampling with fs, periodic spectrum (aliasing) | x[k] = x(kT), X(Ω) repeats every 2π | later |
+| Block diagrams of LTI systems | adders, z⁻¹, gains | not here (schematic mode) |
+
+## 3.8 Formula box and smart area fill (user wishes 2026-12-17)
+
+"Boxes with the formulas that belong to the graph, shown or hidden as you like; more like a table where you pick
+quickly" and "scribble a little and it paints the rest, cleverly, and writes the integral".
+
+- **Formula box.** A small table beside its chart on the page: it moves and zooms with the page, the six-dot handle
+  moves it (offset stored relative to the chart, so moving the chart takes it along), and while the chart is worked on
+  a dashed line links the two. Rows: each signal named `x₁(t)`, `x₂(t)`, … with its color and formula (exponents
+  raised), the integral of a hatched range `∫ₐᵇ x₁ dt = …`, each filled area `∫ₐᵇ (x₁ − x₃) dt = …`, then `+ f(t) = …`
+  and, in s-plane, z-plane and Bode charts, `H(s) = …` / `H(z) = …`. Tapping a row selects that signal on the graph
+  (hovering makes it glow); tapping it again or ✎ edits it in place, with the keypad right below the box. The eye of
+  a row decides whether it stays visible when the chart is not being worked on: then the box is a quiet legend with
+  only those rows. × hides the box; `ƒ(x)` (the tab at the chart's corner, or in the bar) shows it again.
+- **Smart fill.** A scribble (back and forth) inside a coordinate system finds the region it lies in
+  (`kritzel_core::signal_region`): the nearest curves above and below its middle (signals, the t axis, a line), closed
+  left and right where they meet, where another curve cuts in, at a vertical line drawn into the chart (or an impulse)
+  or at the end of the axis. The whole region is filled in the scribble's color, as a bucket fill shape just above the
+  chart, and its integral appears in the formula box. A highlighter stroke painted under one curve shades that range.
+  For four seconds chips below the area offer the look: Glatt, Handschraffur, Kreuz, Leuchtstift.
+- **Just drawing.** Settings › Kurze Hinweise › "Formeln automatisch zeigen" (on by default): off, a fill does not
+  open the box and charts show no `ƒ(x)` tab; the box is then only opened from the bar.
+- **Own handwriting later.** Every formula of the box is drawn through one function (`formula_job`), so it can be
+  switched to the user's recorded handwriting (as the chart digits already use "Eigene Ziffern") without touching the
+  rows. Recording letters and operators is the next step for that.
+
 ## 4. Architecture
 
 - `kritzel_core::signal` (new): the signal model in axis units (kind, t₀, width, height, offset, period, range),
@@ -157,7 +248,13 @@ wants to drag the axis, so let him; he drew over it, so take it over; he is draw
   (`f: "sampled"`) curves.
 - Chart `s`: `"sk": {"seed": n, "rough": r}` (hand-drawn axes), `"xn"`, `"yn"` (axis names), `"hx"`/`"hy"` (hide x/y
   axis numbers), `"xp"` (π-scale x-axis), `"uc"` (unit circle `|z| = 1`), `"poles"`/`"zeros"` (complex coordinates),
-  and `"xm"` (custom symbolic x-axis marks). Older versions ignore them.
+  and `"xm"` (custom symbolic x-axis marks), `"tf"` (a typed transfer function, 2026-12-17; its poles and zeros
+  are stored in `poles`/`zeros` as well, moving one by hand clears `tf`), `"fp"` (formula box shown), `"fpa"` (its
+  offset from the chart's top right corner, page points) and `"fph"` (rows shown only while working on the chart:
+  signal ids or `<id>#area`). Older versions ignore them.
+- A filled area is a bucket fill shape (`"k": "POLY"`, `"region": true`, outline in `p`, fill `f`) with
+  `"area": {"chart", "a", "b", "up", "lo", "A"}`: its chart, range, upper and lower curve (signal ids, empty for the t
+  axis) and the integral. Older versions show the filled polygon.
 
 ## 6. Order of work
 
@@ -171,5 +268,8 @@ wants to drag the axis, so let him; he drew over it, so take it over; he is draw
 
 ## 7. Not yet
 
+- Typing a transfer function `H(s) = 1/(1 + s)` straight into a Bode chart (complex evaluation of the formula).
+- Sampling x(t) into x[k] with a chosen Ts (aliasing demos), and the inverse with a chosen reconstruction.
+- Bode of a pair of signals in two different charts (today both lie in one chart).
 - Sum and cross-correlation of signals, convolution with a mirrored operand (the earlier signal diagram had them).
 

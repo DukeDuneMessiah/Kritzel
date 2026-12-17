@@ -4,6 +4,7 @@
 use crate::diagram::{Axis, ChartRole, Spec};
 use crate::model::{Shape, Stroke};
 use crate::signal::{self, Axes, Form, Signal};
+use crate::transfer::{Cx, Transfer};
 use std::f64::consts::{PI, TAU};
 
 type Point = [f64; 2];
@@ -61,6 +62,26 @@ impl C {
     fn exp_j(angle: f64) -> Self {
         C(angle.cos(), angle.sin())
     }
+    fn scale(self, k: f64) -> Self {
+        C(self.0 * k, self.1 * k)
+    }
+    fn div(self, o: Self) -> Self {
+        let d = o.0 * o.0 + o.1 * o.1;
+        if d <= 1e-300 {
+            return C(f64::NAN, f64::NAN);
+        }
+        C(
+            (self.0 * o.0 + self.1 * o.1) / d,
+            (self.1 * o.0 - self.0 * o.1) / d,
+        )
+    }
+    fn arg(self) -> f64 {
+        self.1.atan2(self.0)
+    }
+    /// `e^z`.
+    fn exp(self) -> Self {
+        C::exp_j(self.1).scale(self.0.exp())
+    }
 }
 
 /// Expands `∏ (1 - r_i · z^-1)` into polynomial coefficients `[c_0, c_1, ..., c_m]` with `c_0 = 1`.
@@ -97,6 +118,39 @@ fn nice_step(span: f64) -> f64 {
     (nice * exp).max(0.1)
 }
 
+/// A round step for any span (no lower limit, for milliseconds and microvolts).
+fn fine_step(span: f64) -> f64 {
+    if !span.is_finite() || span <= 0.0 {
+        return 1.0;
+    }
+    let raw = span / 4.0;
+    let exp = 10f64.powf(raw.log10().floor());
+    let frac = raw / exp;
+    let nice = if frac <= 1.2 {
+        1.0
+    } else if frac <= 2.5 {
+        2.0
+    } else if frac <= 6.0 {
+        5.0
+    } else {
+        10.0
+    };
+    nice * exp
+}
+
+/// An axis around `lo … hi` (always including 0) with a round step of any size.
+fn fine_axis(lo: f64, hi: f64) -> Axis {
+    let (lo, hi) = (lo.min(0.0), hi.max(0.0));
+    let span = (hi - lo).max(1e-12);
+    let step = fine_step(span);
+    let min = (lo / step).floor() * step;
+    let mut max = (hi / step).ceil() * step;
+    if (max - hi).abs() < step * 0.15 {
+        max += step * 0.5;
+    }
+    Axis { min, max, step }
+}
+
 fn nice_y_axis(min_v: f64, max_v: f64, non_negative: bool) -> Axis {
     let lo_raw = if non_negative { 0.0 } else { min_v.min(0.0) };
     let hi_raw = max_v.max(if non_negative { 1.0 } else { 0.5 });
@@ -121,8 +175,21 @@ fn nice_y_axis(min_v: f64, max_v: f64, non_negative: bool) -> Axis {
 
 /// Computes the causal discrete-time LTI impulse response `h[k]` (`k = 0..n`) for
 /// `H(z) = ∏(1 - z_i z^-1) / ∏(1 - p_j z^-1)`.
-pub fn zplane_to_impulse_response(poles: &[Point], zeros: &[Point], n: usize) -> TransformResult {
+pub fn zplane_to_impulse_response(
+    poles: &[Point],
+    zeros: &[Point],
+    n: usize,
+    tf: Option<&Transfer>,
+) -> TransformResult {
     let n = n.clamp(4, 32);
+    if let Some(h) = tf.and_then(|t| t.impulse_z(n)) {
+        let stems: Vec<Point> = h
+            .iter()
+            .enumerate()
+            .map(|(k, v)| [k as f64, v.clamp(-50.0, 50.0)])
+            .collect();
+        return impulse_chart(stems, n);
+    }
     let b = poly_from_roots(zeros);
     let a = poly_from_roots(poles);
     let mut h = vec![C(0.0, 0.0); n];
@@ -142,6 +209,10 @@ pub fn zplane_to_impulse_response(poles: &[Point], zeros: &[Point], n: usize) ->
         h[k] = acc;
     }
     let stems: Vec<Point> = h.iter().enumerate().map(|(k, v)| [k as f64, v.0]).collect();
+    impulse_chart(stems, n)
+}
+
+fn impulse_chart(stems: Vec<Point>, n: usize) -> TransformResult {
     let min_y = stems.iter().map(|p| p[1]).fold(0.0_f64, f64::min);
     let max_y = stems.iter().map(|p| p[1]).fold(1.0_f64, f64::max);
     let mut spec = Spec::discrete();
@@ -165,22 +236,35 @@ pub fn zplane_to_impulse_response(poles: &[Point], zeros: &[Point], n: usize) ->
 // ---------- 2. z-Plane (LTI) → Frequency Response |H(e^{jΩ})| on [-π, π] ----------
 
 /// Computes the exact magnitude frequency response `|H(e^{jΩ})|` over `Ω ∈ [-π, π]`.
-pub fn zplane_to_freq_response(poles: &[Point], zeros: &[Point]) -> TransformResult {
+pub fn zplane_to_freq_response(
+    poles: &[Point],
+    zeros: &[Point],
+    tf: Option<&Transfer>,
+) -> TransformResult {
     const SAMPLES: usize = 256;
     let mut pts = Vec::with_capacity(SAMPLES + 1);
     let mut max_y = 0.5_f64;
     for i in 0..=SAMPLES {
         let omega = -PI + TAU * i as f64 / SAMPLES as f64;
         let z = C::exp_j(omega);
-        let mut num = 1.0_f64;
-        for &[re, im] in zeros {
-            num *= z.sub(C(re, im)).abs();
-        }
-        let mut den = 1.0_f64;
-        for &[re, im] in poles {
-            den *= z.sub(C(re, im)).abs().max(0.04);
-        }
-        let mag = (num / den).min(25.0);
+        let mag = if let Some(t) = tf {
+            let h = t.eval(Cx(z.0, z.1)).abs();
+            if h.is_finite() {
+                h.min(25.0)
+            } else {
+                25.0
+            }
+        } else {
+            let mut num = 1.0_f64;
+            for &[re, im] in zeros {
+                num *= z.sub(C(re, im)).abs();
+            }
+            let mut den = 1.0_f64;
+            for &[re, im] in poles {
+                den *= z.sub(C(re, im)).abs().max(0.04);
+            }
+            (num / den).min(25.0)
+        };
         max_y = max_y.max(mag);
         pts.push([omega, mag]);
     }
@@ -228,6 +312,30 @@ fn eval_shape_at(shape: &Shape, sig: &Signal, t: f64) -> f64 {
                 0.0
             } else {
                 sig.value(t, true)
+            }
+        }
+    }
+}
+
+/// The value of a signal's curve at `t`, or `None` where it has no curve (impulses, sequences, outside a drawn
+/// range or a sampled curve's ends). For areas between curves.
+pub fn curve_value(shape: &Shape, t: f64) -> Option<f64> {
+    let sig = Signal::of(shape)?;
+    match sig.form {
+        Form::Dirac | Form::Discrete => None,
+        Form::Sampled => {
+            let pts = signal::sampled_points(shape);
+            let (lo, hi) = (pts.first()?[0] + sig.t0, pts.last()?[0] + sig.t0);
+            (lo..=hi)
+                .contains(&t)
+                .then(|| eval_shape_at(shape, &sig, t))
+        }
+        Form::Equation => Some(eval_shape_at(shape, &sig, t)),
+        _ => {
+            if sig.from.is_some_and(|a| t < a - 1e-9) || sig.to.is_some_and(|b| t > b + 1e-9) {
+                None
+            } else {
+                Some(sig.value(t, true))
             }
         }
     }
@@ -519,7 +627,409 @@ pub fn spectrum_to_time(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
     })
 }
 
-// ---------- 5. Pen Gesture Recognition ----------
+// ---------- 5. Bode plots ----------
+
+/// Magnitude (dB) and phase (degrees) chart of a Bode plot, both on a logarithmic ω axis (exponents).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodePair {
+    pub magnitude: TransformResult,
+    pub phase: TransformResult,
+    /// The response was estimated numerically (equations, sampled curves) rather than computed exactly.
+    pub approximate: bool,
+}
+
+fn decades(lo: f64, hi: f64) -> (f64, f64) {
+    let mut a = lo.max(1e-6).log10().floor();
+    let mut b = hi.max(lo * 10.0).log10().ceil();
+    if b - a < 2.0 {
+        b = a + 2.0;
+    }
+    if b - a > 5.0 {
+        let mid = ((a + b) / 2.0).round();
+        a = mid - 2.0;
+        b = mid + 3.0;
+    }
+    (a, b)
+}
+
+fn db_axis(values: &[f64]) -> Axis {
+    let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !lo.is_finite() || !hi.is_finite() {
+        return Spec::bode_magnitude().y;
+    }
+    let step = if hi - lo > 60.0 { 20.0 } else { 10.0 };
+    let min = (lo / step).floor() * step;
+    let mut max = (hi / step).ceil() * step;
+    if max - min < 2.0 * step {
+        max = min + 2.0 * step;
+    }
+    Axis { min, max, step }
+}
+
+fn deg_axis(values: &[f64]) -> Axis {
+    let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !lo.is_finite() || !hi.is_finite() {
+        return Spec::bode_phase().y;
+    }
+    let step = if hi - lo > 270.0 { 90.0 } else { 45.0 };
+    let min = (lo / step - 1e-6).floor() * step;
+    let mut max = (hi / step + 1e-6).ceil() * step;
+    if max - min < 2.0 * step {
+        if min < 0.0 && max <= 0.0 {
+            max = (min + 2.0 * step).min(step);
+        } else {
+            max = min + 2.0 * step;
+        }
+    }
+    Axis { min, max, step }
+}
+
+/// Builds the two charts from `H(jω)` samples `(ω, H)`; phases are unwrapped.
+fn bode_pair(
+    samples: &[(f64, C)],
+    range: (f64, f64),
+    label: &str,
+    approximate: bool,
+    x_name: &str,
+) -> Option<BodePair> {
+    let mut mag = Vec::with_capacity(samples.len());
+    let mut phase = Vec::with_capacity(samples.len());
+    let mut last: Option<f64> = None;
+    for &(w, h) in samples {
+        let m = h.abs();
+        if !m.is_finite() || !w.is_finite() || w <= 0.0 {
+            continue;
+        }
+        let x = w.log10();
+        mag.push([x, (20.0 * m.max(1e-12).log10()).clamp(-200.0, 200.0)]);
+        let mut a = h.arg().to_degrees();
+        if let Some(prev) = last {
+            while a - prev > 180.0 {
+                a -= 360.0;
+            }
+            while a - prev < -180.0 {
+                a += 360.0;
+            }
+        }
+        last = Some(a);
+        phase.push([x, a]);
+    }
+    if mag.len() < 3 {
+        return None;
+    }
+    // Start the phase in (−180°, 180°] so a low pass begins at 0° and not at 360°.
+    let shift = (phase[0][1] / 360.0).round() * 360.0;
+    for p in &mut phase {
+        p[1] -= shift;
+    }
+    let x = Axis {
+        min: range.0,
+        max: range.1,
+        step: 1.0,
+    };
+    let mut ms = Spec::bode_magnitude();
+    ms.x = x;
+    ms.y = db_axis(&mag.iter().map(|p| p[1]).collect::<Vec<_>>());
+    ms.x_name = x_name.into();
+    ms.y_name = "|H| dB".into();
+    let mut ps = Spec::bode_phase();
+    ps.x = x;
+    ps.y = deg_axis(&phase.iter().map(|p| p[1]).collect::<Vec<_>>());
+    ps.x_name = x_name.into();
+    ps.y_name = "∠H °".into();
+    Some(BodePair {
+        magnitude: TransformResult {
+            spec: ms,
+            content: TransformedContent::Sampled {
+                pts: mag,
+                label: format!("|{label}|"),
+            },
+        },
+        phase: TransformResult {
+            spec: ps,
+            content: TransformedContent::Sampled {
+                pts: phase,
+                label: format!("∠{label}"),
+            },
+        },
+        approximate,
+    })
+}
+
+fn log_grid(range: (f64, f64), n: usize) -> impl Iterator<Item = f64> {
+    (0..=n).map(move |i| 10f64.powf(range.0 + (range.1 - range.0) * i as f64 / n as f64))
+}
+
+/// Bode plot of a discrete LTI system from its z-plane: `H(e^{jΩ})` for Ω from 0.01 to π (exact).
+pub fn zplane_to_bode(poles: &[Point], zeros: &[Point], tf: Option<&Transfer>) -> Option<BodePair> {
+    let range = (-2.0, 1.0);
+    let samples: Vec<(f64, C)> = log_grid((range.0, PI.log10()), 240)
+        .map(|w| (w, z_at(poles, zeros, tf, w)))
+        .collect();
+    bode_pair(&samples, range, "H(e^jΩ)", false, "Ω")
+}
+
+/// `H(e^{jΩ})` of a z-plane: from the typed formula (with its gain) or from the poles and zeros
+/// (`∏(1 − z_i z⁻¹) / ∏(1 − p_j z⁻¹)`).
+fn z_at(poles: &[Point], zeros: &[Point], tf: Option<&Transfer>, w: f64) -> C {
+    if let Some(t) = tf {
+        let h = t.eval(Cx(w.cos(), w.sin()));
+        return C(h.0, h.1);
+    }
+    let zi = C::exp_j(-w);
+    let mut h = C(1.0, 0.0);
+    for &[re, im] in zeros {
+        h = h.mul(C(1.0, 0.0).sub(C(re, im).mul(zi)));
+    }
+    for &[re, im] in poles {
+        h = h.div(C(1.0, 0.0).sub(C(re, im).mul(zi)));
+    }
+    h
+}
+
+/// Phase response `∠H(e^{jΩ})` in radians on `Ω ∈ [−π, π]`, wrapped to (−π, π] as in the exercises.
+pub fn zplane_to_phase(poles: &[Point], zeros: &[Point], tf: Option<&Transfer>) -> TransformResult {
+    const SAMPLES: usize = 400;
+    let pts: Vec<Point> = (0..=SAMPLES)
+        .filter_map(|i| {
+            let w = -PI + TAU * i as f64 / SAMPLES as f64;
+            let h = z_at(poles, zeros, tf, w);
+            (h.abs() > 1e-9 && h.0.is_finite() && h.1.is_finite()).then(|| [w, h.arg()])
+        })
+        .collect();
+    let mut spec = Spec::spectrum_pi();
+    spec.y = Axis {
+        min: -4.0,
+        max: 4.0,
+        step: 1.0,
+    };
+    spec.y_name = "∠H(Ω)".into();
+    TransformResult {
+        spec,
+        content: TransformedContent::Sampled {
+            pts,
+            label: "∠H(e^jΩ)".into(),
+        },
+    }
+}
+
+/// Bode plot of a typed `H(s)` over f in Hz (as in the exercises), exact. The decades are placed around the corner
+/// frequencies |p|/2π and |z|/2π.
+pub fn s_bode(tf: &Transfer) -> Option<BodePair> {
+    let corners: Vec<f64> = tf
+        .poles()
+        .into_iter()
+        .chain(tf.zeros())
+        .map(|[re, im]| re.hypot(im) / TAU)
+        .filter(|f| *f > 1e-12 && f.is_finite())
+        .collect();
+    let range = if corners.is_empty() {
+        (-1.0, 2.0)
+    } else {
+        let lo = corners.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = corners.iter().copied().fold(0.0_f64, f64::max);
+        decades(lo / 30.0, hi * 30.0)
+    };
+    let samples: Vec<(f64, C)> = log_grid(range, 300)
+        .filter_map(|f| {
+            let h = tf.eval(Cx(0.0, TAU * f));
+            h.finite().then_some((f, C(h.0, h.1)))
+        })
+        .collect();
+    bode_pair(&samples, range, "H(f)", false, "f")
+}
+
+/// Impulse response `h(t)` of a typed `H(s)` (residues), on a time axis long enough for the slowest pole to decay.
+pub fn s_impulse(tf: &Transfer) -> Option<TransformResult> {
+    let poles = tf.poles();
+    let slow = poles
+        .iter()
+        .map(|[re, im]| {
+            if *re < -1e-9 {
+                -re
+            } else {
+                re.hypot(*im).max(1e-3) / 4.0
+            }
+        })
+        .fold(f64::INFINITY, f64::min);
+    let t_end = if slow.is_finite() && slow > 0.0 {
+        5.0 / slow
+    } else {
+        10.0
+    };
+    let step = fine_step(t_end);
+    let t_end = (t_end / step).ceil() * step;
+    const N: usize = 400;
+    let times: Vec<f64> = (0..=N).map(|i| t_end * i as f64 / N as f64).collect();
+    let (h, _direct) = tf.impulse_s(&times)?;
+    let peak = h.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let limit = (peak * 1.0).max(1e-12) * 50.0;
+    let pts: Vec<Point> = times
+        .iter()
+        .zip(&h)
+        .map(|(&t, &v)| [t, v.clamp(-limit, limit)])
+        .collect();
+    let min_y = pts.iter().map(|p| p[1]).fold(0.0_f64, f64::min);
+    let max_y = pts.iter().map(|p| p[1]).fold(0.0_f64, f64::max);
+    let mut spec = Spec::signal();
+    spec.x = Axis {
+        min: -step,
+        max: t_end,
+        step,
+    };
+    spec.y = fine_axis(min_y, max_y);
+    spec.y_name = "h(t)".into();
+    Some(TransformResult {
+        spec,
+        content: TransformedContent::Sampled {
+            pts,
+            label: "h(t)".into(),
+        },
+    })
+}
+
+/// The Laplace transform `X(s)` of a parametric signal, exact, or `None` when it has none in closed form here
+/// (periodic, with an offset, equations, sampled curves).
+fn laplace(sig: &Signal, s: C) -> Option<C> {
+    if sig.period.is_some() || sig.base.abs() > 1e-9 {
+        return None;
+    }
+    let (a, t0, w) = (sig.height, sig.t0, sig.width.max(1e-9));
+    if sig.from.is_some_and(|f| f > t0 + 1e-9) {
+        return None;
+    }
+    let e = |t: f64| s.scale(-t).exp();
+    let one = C(1.0, 0.0);
+    let x = match sig.form {
+        Form::Dirac => e(t0).scale(a),
+        Form::Step => {
+            let tail = sig.to.map_or(C(0.0, 0.0), e);
+            e(t0).sub(tail).scale(a).div(s)
+        }
+        Form::Rect => e(t0).sub(e(t0 + w)).scale(a).div(s),
+        Form::Triangle => {
+            let k = one.sub(e(w / 2.0));
+            e(t0).mul(k.mul(k)).scale(2.0 * a / w).div(s.mul(s))
+        }
+        Form::Exp => {
+            let p = s.add(C(1.0 / w, 0.0));
+            let cut = sig.to.map_or(C(0.0, 0.0), |b| p.scale(-(b - t0)).exp());
+            e(t0).mul(one.sub(cut)).scale(a).div(p)
+        }
+        Form::Ramp if sig.to.is_none() => e(t0).scale(a / w).div(s.mul(s)),
+        _ => return None,
+    };
+    (x.0.is_finite() && x.1.is_finite()).then_some(x)
+}
+
+/// Characteristic times of a signal (widths, time constants), to place the ω axis.
+fn times(sig: &Signal) -> Vec<f64> {
+    match sig.form {
+        Form::Rect | Form::Triangle | Form::Exp | Form::Ramp => vec![sig.width.abs()],
+        _ => sig.period.into_iter().collect(),
+    }
+}
+
+/// Bode plot of the transfer function `H = Y/X` between two signals of one chart: `input` x(t) and `output` y(t).
+/// Recognized forms (Dirac, step, rectangle, triangle, decay, ramp) use their exact Laplace transforms on s = jω,
+/// so δ in and `e^(−t/τ)` out gives exactly `1/(s + 1/τ)`. Anything else is estimated numerically on s = σ + jω with
+/// a small damping (which keeps a cut-off step from dividing by zero); ω where the input has almost no energy is
+/// left out. `None` when nothing usable remains.
+pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodePair> {
+    let x = Signal::of(input)?;
+    let y = Signal::of(output)?;
+    let (x0, x1) = axes.x_range();
+    let span = (x1 - x0).max(1e-6);
+    let mut char_t: Vec<f64> = times(&x)
+        .into_iter()
+        .chain(times(&y))
+        .filter(|t| *t > 1e-9)
+        .collect();
+    char_t.push(span / 4.0);
+    let t_max = char_t.iter().copied().fold(0.0_f64, f64::max);
+    let t_min = char_t.iter().copied().fold(f64::INFINITY, f64::min);
+    let exact = laplace(&x, C(0.0, 1.0)).is_some() && laplace(&y, C(0.0, 1.0)).is_some();
+    if exact {
+        let range = decades(0.1 / t_max, 30.0 / t_min);
+        let samples: Vec<(f64, C)> = log_grid(range, 240)
+            .filter_map(|w| {
+                let s = C(0.0, w);
+                let h = laplace(&y, s)?.div(laplace(&x, s)?);
+                (h.0.is_finite() && h.1.is_finite()).then_some((w, h))
+            })
+            .collect();
+        return bode_pair(&samples, range, "H(jω)", false, "ω");
+    }
+    // Numerical estimate on the chart's time window.
+    const N: usize = 1024;
+    let dt = span / N as f64;
+    let sigma = 0.5 / span;
+    type Samples = Vec<(f64, f64)>;
+    let sample = |shape: &Shape, sig: &Signal| -> (Samples, Samples) {
+        let curve = (0..N)
+            .map(|i| {
+                let t = x0 + (i as f64 + 0.5) * dt;
+                (t, eval_shape_at(shape, sig, t))
+            })
+            .collect();
+        let mut impulses = Vec::new();
+        match sig.form {
+            Form::Dirac => {
+                let mut t = sig.t0;
+                if let Some(p) = sig.period.filter(|p| *p > 1e-6) {
+                    t -= ((t - x0) / p).floor() * p;
+                    while t <= x1 {
+                        impulses.push((t, sig.height));
+                        t += p;
+                    }
+                } else {
+                    impulses.push((t, sig.height));
+                }
+            }
+            Form::Discrete => {
+                for [k, v] in signal::discrete_stems(shape) {
+                    impulses.push((k + sig.t0, v + sig.base));
+                }
+            }
+            _ => {}
+        }
+        (curve, impulses)
+    };
+    let (xc, xd) = sample(input, &x);
+    let (yc, yd) = sample(output, &y);
+    let transform = |curve: &[(f64, f64)], imp: &[(f64, f64)], w: f64| -> C {
+        let mut acc = C(0.0, 0.0);
+        for &(t, v) in curve {
+            if v != 0.0 {
+                let damp = (-sigma * (t - x0)).exp() * dt * v;
+                acc = acc.add(C::exp_j(-w * t).scale(damp));
+            }
+        }
+        for &(t, v) in imp {
+            acc = acc.add(C::exp_j(-w * t).scale(v * (-sigma * (t - x0)).exp()));
+        }
+        acc
+    };
+    let w_hi = PI / dt / 8.0;
+    let range = decades((0.1 / t_max).max(PI / span / 4.0), (30.0 / t_min).min(w_hi));
+    let grid: Vec<f64> = log_grid(range, 200).filter(|w| *w <= w_hi).collect();
+    let xs: Vec<C> = grid.iter().map(|&w| transform(&xc, &xd, w)).collect();
+    let peak = xs.iter().map(|c| c.abs()).fold(0.0_f64, f64::max);
+    if peak <= 1e-12 {
+        return None;
+    }
+    let samples: Vec<(f64, C)> = grid
+        .iter()
+        .zip(&xs)
+        .filter(|(_, xw)| xw.abs() >= peak * 1e-3)
+        .map(|(&w, &xw)| (w, transform(&yc, &yd, w).div(xw)))
+        .collect();
+    bode_pair(&samples, range, "H(jω)", true, "ω")
+}
+
+// ---------- 6. Pen Gesture Recognition ----------
 
 fn stroke_points(stroke: &Stroke) -> Vec<Point> {
     stroke
@@ -689,6 +1199,65 @@ pub fn recognize_hatch(
     None
 }
 
+/// A highlighter stroke painted over the area between a curve and the time axis (2026-12-17, "colour the area under
+/// the sine and it becomes an integral"): most of its points lie between 0 and the curve. The span is the painted
+/// range, snapped to half steps; `None` when it covers nearly all of the visible curve.
+pub fn recognize_fill(stroke: &Stroke, signals: &[&Shape], axes: &Axes) -> Option<HatchMatch> {
+    let pts: Vec<Point> = stroke_points(stroke)
+        .into_iter()
+        .map(|p| axes.axis(p))
+        .collect();
+    if pts.len() < 4 {
+        return None;
+    }
+    let (min_t, max_t) = pts
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p[0]), b.max(p[0]))
+        });
+    if max_t - min_t < axes.step_x() * 0.3 {
+        return None;
+    }
+    let (x0, x1) = axes.x_range();
+    let (y0, y1) = axes.y_range();
+    let tol_y = (y1 - y0).abs() * 0.08;
+    let mut best: Option<(f64, &Shape, Signal)> = None;
+    for &sh in signals {
+        let Some(sig) = Signal::of(sh) else {
+            continue;
+        };
+        if matches!(sig.form, Form::Dirac | Form::Discrete) {
+            continue;
+        }
+        let inside = pts
+            .iter()
+            .filter(|&&[t, y]| {
+                let v = eval_shape_at(sh, &sig, t);
+                y >= v.min(0.0) - tol_y && y <= v.max(0.0) + tol_y && v.abs() > 1e-4
+            })
+            .count() as f64
+            / pts.len() as f64;
+        if inside >= 0.75 && best.as_ref().is_none_or(|b| inside > b.0) {
+            best = Some((inside, sh, sig));
+        }
+    }
+    let (_, sh, sig) = best?;
+    let (s_lo, s_hi) = sig.range(axes);
+    let (vis_lo, vis_hi) = (s_lo.max(x0), s_hi.min(x1));
+    let step = (axes.step_x() / 2.0).max(1e-9);
+    let a = ((min_t / step).round() * step).clamp(vis_lo, vis_hi);
+    let b = ((max_t / step).round() * step).clamp(vis_lo, vis_hi);
+    if b - a < step * 0.25 {
+        return None;
+    }
+    let span = ((b - a) / (vis_hi - vis_lo).max(1e-9) < 0.95).then_some((a, b));
+    Some(HatchMatch {
+        signal_id: sh.id.clone(),
+        stroke_ids: vec![stroke.id.clone()],
+        span,
+    })
+}
+
 fn snap_z_coord([re, im]: Point) -> Point {
     let r = re.hypot(im);
     let (mut x, mut y) = (re, im);
@@ -727,9 +1296,19 @@ fn segments_cross(a1: Point, a2: Point, b1: Point, b2: Point) -> Option<Point> {
 
 /// Detects a small drawn zero (`○`) or pole (`×`) inside a `unit_circle` z-plane chart.
 pub fn recognize_pole_zero(recent_strokes: &[&Stroke], axes: &Axes) -> Option<PoleZeroMatch> {
-    if !axes.geo().spec.unit_circle {
+    // The z-plane and (2026-12-17) the s-plane, a complex plane with j on the imaginary axis.
+    let sp = &axes.geo().spec;
+    if !sp.unit_circle && !(sp.y_imag && sp.bode == 0) {
         return None;
     }
+    let snap = |p: Point| {
+        if sp.unit_circle {
+            snap_z_coord(p)
+        } else {
+            let (ux, uy) = (axes.step_x() / 2.0, axes.step_y() / 2.0);
+            [(p[0] / ux).round() * ux, (p[1] / uy).round() * uy]
+        }
+    };
     let newest = *recent_strokes.last()?;
     let pts = stroke_points(newest);
     if pts.len() < 2 {
@@ -753,7 +1332,7 @@ pub fn recognize_pole_zero(recent_strokes: &[&Stroke], axes: &Axes) -> Option<Po
         if aspect <= 1.65 && gap <= radius * 1.1 && radial_ok {
             return Some(PoleZeroMatch {
                 is_pole: false,
-                at: snap_z_coord(axes.axis(mid)),
+                at: snap(axes.axis(mid)),
                 stroke_ids: vec![newest.id.clone()],
             });
         }
@@ -781,7 +1360,7 @@ pub fn recognize_pole_zero(recent_strokes: &[&Stroke], axes: &Axes) -> Option<Po
                             if axes.contains(cross, 4.0) {
                                 return Some(PoleZeroMatch {
                                     is_pole: true,
-                                    at: snap_z_coord(axes.axis(cross)),
+                                    at: snap(axes.axis(cross)),
                                     stroke_ids: vec![prev.id.clone(), newest.id.clone()],
                                 });
                             }
@@ -867,7 +1446,7 @@ mod tests {
 
     #[test]
     fn zplane_single_pole_gives_exact_exponential_impulse_and_lowpass_response() {
-        let res = zplane_to_impulse_response(&[[0.5, 0.0]], &[], 6);
+        let res = zplane_to_impulse_response(&[[0.5, 0.0]], &[], 6, None);
         let TransformedContent::Discrete { stems, .. } = res.content else {
             panic!("expected discrete stems");
         };
@@ -877,7 +1456,7 @@ mod tests {
             assert!((val - 0.5f64.powi(k as i32)).abs() < 1e-6, "k={k}: {val}");
         }
 
-        let freq = zplane_to_freq_response(&[[0.5, 0.0]], &[]);
+        let freq = zplane_to_freq_response(&[[0.5, 0.0]], &[], None);
         assert!(freq.spec.x_pi);
         let TransformedContent::Sampled { pts, .. } = freq.content else {
             panic!("expected sampled frequency response");
@@ -985,5 +1564,167 @@ mod tests {
         let zero = recognize_pole_zero(&[&zs], &axes).unwrap();
         assert!(!zero.is_pole);
         assert!((zero.at[0] - (-1.0)).abs() < 0.05 && zero.at[1].abs() < 0.05);
+    }
+
+    fn at(res: &TransformResult, x: f64) -> f64 {
+        let TransformedContent::Sampled { pts, .. } = &res.content else {
+            panic!("sampled")
+        };
+        pts.iter()
+            .min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()))
+            .unwrap()[1]
+    }
+
+    fn sig(form: Form, height: f64, width: f64) -> Signal {
+        Signal {
+            form,
+            t0: 0.0,
+            width,
+            height,
+            base: 0.0,
+            period: None,
+            from: None,
+            to: None,
+        }
+    }
+
+    #[test]
+    fn impulse_in_and_decay_out_gives_an_exact_first_order_low_pass() {
+        let axes = make_axes(Spec::signal());
+        let x = sig(Form::Dirac, 1.0, 1.0).shape(&axes, "x".into(), "BALLPOINT", 0, 2.0);
+        let y = sig(Form::Exp, 1.0, 1.0).shape(&axes, "y".into(), "BALLPOINT", 0, 2.0);
+        let bode = transfer_bode(&x, &y, &axes).expect("bode");
+        assert!(!bode.approximate);
+        // Corner at ω = 1/τ = 1: −3 dB and −45°.
+        assert!((at(&bode.magnitude, 0.0) + 3.01).abs() < 0.1);
+        assert!((at(&bode.phase, 0.0) + 45.0).abs() < 1.5);
+        // Far below: 0 dB, 0°; far above: −20 dB per decade, towards −90°.
+        let lo = bode.magnitude.spec.x.min;
+        assert!(at(&bode.magnitude, lo).abs() < 0.1);
+        assert!(at(&bode.phase, lo).abs() < 2.0);
+        assert!((at(&bode.magnitude, 1.0) + 20.04).abs() < 0.2);
+        assert!(bode.magnitude.spec.x_log && bode.phase.spec.bode == 2);
+        // Swapped: the inverse system, +3 dB.
+        let inv = transfer_bode(&y, &x, &axes).expect("inverse");
+        assert!((at(&inv.magnitude, 0.0) - 3.01).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_step_in_and_a_ramp_out_is_an_integrator() {
+        let axes = make_axes(Spec::signal());
+        let x = sig(Form::Step, 1.0, 1.0).shape(&axes, "x".into(), "BALLPOINT", 0, 2.0);
+        let y = sig(Form::Ramp, 1.0, 1.0).shape(&axes, "y".into(), "BALLPOINT", 0, 2.0);
+        let bode = transfer_bode(&x, &y, &axes).expect("bode");
+        assert!(at(&bode.magnitude, 0.0).abs() < 0.1);
+        assert!((at(&bode.phase, 1.0) + 90.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_typed_output_is_estimated_close_to_the_exact_answer() {
+        let axes = make_axes(Spec::signal());
+        let x = sig(Form::Dirac, 1.0, 1.0).shape(&axes, "x".into(), "BALLPOINT", 0, 2.0);
+        let mut y =
+            Signal::new(Form::Equation, 0.0, 1.0).shape(&axes, "y".into(), "BALLPOINT", 0, 2.0);
+        assert!(Signal::set_equation(&mut y, &axes, "exp(-t)*step(t)"));
+        let bode = transfer_bode(&x, &y, &axes).expect("bode");
+        assert!(bode.approximate);
+        assert!(
+            (at(&bode.magnitude, 0.0) + 3.0).abs() < 0.6,
+            "{}",
+            at(&bode.magnitude, 0.0)
+        );
+    }
+
+    #[test]
+    fn a_single_pole_z_plane_has_its_dc_gain_in_the_bode_plot() {
+        let bode = zplane_to_bode(&[[0.5, 0.0]], &[], None).expect("bode");
+        // H(1) = 1 / (1 − 0.5) = 2 → 6.02 dB.
+        assert!((at(&bode.magnitude, -2.0) - 6.02).abs() < 0.05);
+        assert!(at(&bode.magnitude, PI.log10()) < 0.0);
+    }
+
+    #[test]
+    fn a_log_axis_maps_decades_linearly() {
+        let axes = make_axes(Spec::bode_magnitude());
+        let a = axes.page([-1.0, 0.0]);
+        let b = axes.page([0.0, 0.0]);
+        let c = axes.page([1.0, 0.0]);
+        assert!(((b[0] - a[0]) - (c[0] - b[0])).abs() < 1e-9);
+        assert_eq!(axes.origin(), [-1.0, -60.0]);
+    }
+
+    #[test]
+    fn a_typed_band_pass_has_its_peak_at_the_corner_in_hz() {
+        // Exercise form: H(s) = 10³ s / (s² + 100 s + 10⁶), peak 20 dB at 159 Hz.
+        let tf = Transfer::parse("10^3·s/(s^2+100s+10^6)", 's').unwrap();
+        let bode = s_bode(&tf).unwrap();
+        assert_eq!(bode.magnitude.spec.x_name, "f");
+        let peak = at(&bode.magnitude, (1e3f64 / TAU).log10());
+        assert!((peak - 20.0).abs() < 0.2, "{peak}");
+        // At 1 Hz about −44 dB and +90°, far above −90°.
+        assert_eq!(
+            (bode.magnitude.spec.x.min, bode.magnitude.spec.x.max),
+            (0.0, 4.0)
+        );
+        assert!((at(&bode.magnitude, 0.0) + 44.0).abs() < 0.5);
+        let lo = bode.phase.spec.x.min;
+        assert!(
+            (at(&bode.phase, lo) - 90.0).abs() < 2.0,
+            "{}",
+            at(&bode.phase, lo)
+        );
+        assert!((at(&bode.phase, bode.phase.spec.x.max) + 90.0).abs() < 3.0);
+    }
+
+    #[test]
+    fn the_s_impulse_response_fits_a_millisecond_system() {
+        let tf = Transfer::parse("1/(10^-7 s^2 + 2·10^-4 s + 1)", 's').unwrap();
+        let h = s_impulse(&tf).unwrap();
+        assert!(
+            h.spec.x.max < 0.02 && h.spec.x.step < 0.01,
+            "{:?}",
+            h.spec.x
+        );
+        assert!(at(&h, 0.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_typed_h_of_z_keeps_its_gain() {
+        // H(z) = 0.1 z / (z − 0.9): |H(1)| = 1, h[k] = 0.1 · 0.9^k
+        let tf = Transfer::parse("0.1z/(z-0.9)", 'z').unwrap();
+        let f = zplane_to_freq_response(&tf.poles(), &tf.zeros(), Some(&tf));
+        assert!((at(&f, 0.0) - 1.0).abs() < 1e-3);
+        let h = zplane_to_impulse_response(&tf.poles(), &tf.zeros(), 8, Some(&tf));
+        let TransformedContent::Discrete { stems, .. } = &h.content else {
+            panic!()
+        };
+        assert!((stems[2][1] - 0.081).abs() < 1e-9);
+        let phase = zplane_to_phase(&tf.poles(), &tf.zeros(), Some(&tf));
+        assert!(at(&phase, 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_highlighter_painted_under_a_sine_marks_that_range() {
+        let axes = make_axes(Spec::signal());
+        let mut sine = Signal::new(Form::Sine, 0.0, 1.0);
+        sine.period = Some(2.0);
+        sine.height = 1.5;
+        let sh = sine.shape(&axes, "s".into(), "BALLPOINT", 0, 2.0);
+        // Zig-zag between the axis and the first crest, t from 0.2 to 0.8.
+        let mut pts = Vec::new();
+        for i in 0..=12 {
+            let t = 0.2 + 0.05 * i as f64;
+            let y = if i % 2 == 0 { 0.1 } else { 1.0 };
+            pts.push(axes.page([t, y]));
+        }
+        let stroke = mk_stroke("hl", &pts);
+        let m = recognize_fill(&stroke, &[&sh], &axes).expect("fill");
+        assert_eq!(m.signal_id, "s");
+        assert_eq!(m.span, Some((0.0, 1.0)));
+        // Painted above the curve: nothing.
+        let above: Vec<Point> = (0..=8)
+            .map(|i| axes.page([0.2 + 0.1 * i as f64, 1.9]))
+            .collect();
+        assert!(recognize_fill(&mk_stroke("x", &above), &[&sh], &axes).is_none());
     }
 }

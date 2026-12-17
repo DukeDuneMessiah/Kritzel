@@ -1528,7 +1528,8 @@ pub struct Grip {
     pub point: Point,
 }
 
-/// The axes of an x/y chart: from axis values to page points and back. Not for x/y/z charts and log axes.
+/// The axes of an x/y chart: from axis values to page points and back. Not for x/y/z charts and logarithmic value
+/// axes. A logarithmic x axis (Bode, 2026-12-17) is linear in its exponents, so signals on it are stored in decades.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Axes {
     geo: Geo,
@@ -1542,7 +1543,7 @@ impl Axes {
 
     pub fn from_geo(geo: Geo) -> Option<Self> {
         let s = &geo.spec;
-        if s.kind != 0 || s.x_log || s.y_log || s.x.max <= s.x.min || s.y.max <= s.y.min {
+        if s.kind != 0 || s.y_log || s.x.max <= s.x.min || s.y.max <= s.y.min {
             return None;
         }
         let plot = diagram::frame_of(&geo)?;
@@ -1614,11 +1615,22 @@ impl Axes {
         ]
     }
 
+    /// Where the axes cross, in axis units: at zero (clamped into the ranges), for a Bode frame at the lower left.
+    pub fn origin(&self) -> Point {
+        let (x0, x1) = self.x_range();
+        let (y0, y1) = self.y_range();
+        if self.geo.spec.bode != 0 {
+            [x0, y0]
+        } else {
+            [0f64.clamp(x0, x1), 0f64.clamp(y0, y1)]
+        }
+    }
+
     /// Only visible axis lines count as the chart. Empty plot space is paper.
     pub fn axis_hit(&self, p: Point, reach: f64) -> bool {
         let (x0, x1) = self.x_range();
         let (y0, y1) = self.y_range();
-        let (u, v) = (0f64.clamp(x0, x1), 0f64.clamp(y0, y1));
+        let [u, v] = self.origin();
         let [sx, sy] = self.scale();
         let ext = diagram::eff_size(self.geo()) * 0.8;
         let hit = |a, b| {

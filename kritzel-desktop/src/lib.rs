@@ -2441,6 +2441,7 @@ impl eframe::App for App {
             }
             ed.chart_suggestions = self.cfg.settings.chart_suggestions;
             ed.angle_suggestions = self.cfg.settings.angle_suggestions;
+            ed.chart_formulas = self.cfg.settings.chart_formulas;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;

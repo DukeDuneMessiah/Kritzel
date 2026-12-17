@@ -138,6 +138,13 @@ Workflow for a new feature:
     point indices where a new visible run starts after clipping. `phaseAnchor` stores a pinned time in axis units.
     Older readers can display the sampled polyline but may join separate runs. The shape's normal color, width
     and dash fields apply to signals too. The settings `chartSuggestions` and `angleSuggestions` default to true.
+    Signals in a Bode chart (2026-12-17, logarithmic x axis) store x in decades (the exponent, like the chart's own
+    `min`/`max`); Bode plots made by "Umwandeln" are two charts with one `sampled` curve each. Older versions draw
+    the polyline. A chart's `s` may hold `"tf"`, a typed transfer function such as `1/(s+1)` (2026-12-17); its
+    poles and zeros are also in `poles`/`zeros`, so older versions show the pole-zero plot without the formula.
+    `"fp"`, `"fpa"`, `"fph"` describe the chart's formula box (shown, position, rows kept visible). A filled area
+    between curves is a bucket fill `POLY` with `"area": {"chart", "a", "b", "up", "lo", "A"}`
+    (`docs/COORDINATE_SYSTEMS.md` 3.8); older versions draw the filled polygon.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

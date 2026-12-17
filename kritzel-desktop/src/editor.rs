@@ -769,6 +769,8 @@ pub struct Editor {
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub chart_suggestions: bool,
     pub angle_suggestions: bool,
+    /// Formula boxes open by themselves (setting `chartFormulas`).
+    pub chart_formulas: bool,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
     pub scribble_erase_turns: u8,
@@ -1438,6 +1440,7 @@ impl Editor {
             hold_adjustment: None,
             chart_suggestions: true,
             angle_suggestions: true,
+            chart_formulas: true,
             shape_recognition: true,
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
@@ -6164,6 +6167,8 @@ impl Editor {
         self.show_keep_ink(ui, rect, th);
         self.show_angle_confirmation(ui, th, &cx);
         self.show_chart_offer(ui, th, &cx);
+        self.formula_panels_ui(ui, th, &cx);
+        self.show_area_offer(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);

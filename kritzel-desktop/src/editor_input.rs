@@ -225,6 +225,8 @@ impl Editor {
             && !self.float_rects.iter().any(|r| r.contains(pos))
             && !self.card_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
+            && !self.signal.pad.is_some_and(|r| r.contains(pos))
+            && !self.signal.panels.iter().any(|(_, r)| r.contains(pos))
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
             && !self.study.tape_bar.is_some_and(|bar| bar.contains(pos))
             && !self.add_hold_rect.is_some_and(|bar| bar.contains(pos))

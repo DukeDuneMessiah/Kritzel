@@ -2596,6 +2596,11 @@ fn render_section(
                     "Winkelbeschriftung vorschlagen",
                     Some("Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten."),
                 );
+                c.switch(
+                    &mut s.chart_formulas,
+                    "Formeln automatisch zeigen",
+                    Some("Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste."),
+                );
             });
             let mut open_digit_rec = false;
             card(ui, "Koordinatensysteme", th, result, |c| {

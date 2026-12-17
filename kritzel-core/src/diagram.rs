@@ -71,6 +71,19 @@ pub struct Spec {
     pub zeros: Vec<[f64; 2]>,
     /// Custom symbolic marks `(axis_x, label)` along the x axis (key `xm`), e.g. `-fc`, `fs/2`.
     pub x_marks: Vec<(f64, String)>,
+    /// A typed transfer function (key `tf`, 2026-12-17), e.g. `10^3·s/(s^2+100s+10^6)` in an s-plane or Bode chart
+    /// or `(z+1)/(z-0.5)` in a z-plane; its poles and zeros are in `poles`/`zeros`, the gain is kept here. Older
+    /// versions ignore it.
+    pub tf: String,
+    /// The formula list beside the chart is open (key `fp`, 2026-12-17): its signals' formulas, editable, and a row
+    /// to add one. Only the app shows it; it is not part of the drawing.
+    pub formulas: bool,
+    /// Where the formula box sits, as an offset in page points from the chart's top right corner (key `fpa`); absent:
+    /// right beside it. Moving the chart takes the box along.
+    pub formulas_at: Option<[f64; 2]>,
+    /// Rows of the formula box shown only while the chart is being worked on (key `fph`): signal ids, or
+    /// `<id>#area` for a signal's integral. The others stay visible like a legend.
+    pub formulas_hidden: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +124,10 @@ impl Default for Spec {
             poles: Vec::new(),
             zeros: Vec::new(),
             x_marks: Vec::new(),
+            tf: String::new(),
+            formulas: false,
+            formulas_at: None,
+            formulas_hidden: Vec::new(),
         }
     }
 }
@@ -443,10 +460,26 @@ impl Spec {
             }),
             x_name: text("xn"),
             y_name: text("yn"),
+            tf: text("tf"),
             hide_x_nums: flag("hx"),
             hide_y_nums: flag("hy"),
             x_pi: flag("xp"),
             unit_circle: flag("uc"),
+            formulas: flag("fp"),
+            formulas_hidden: s
+                .get("fph")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            formulas_at: s.get("fpa").and_then(Value::as_array).and_then(|a| {
+                let x = a.first()?.as_f64()?;
+                let y = a.get(1)?.as_f64()?;
+                (x.is_finite() && y.is_finite()).then_some([x, y])
+            }),
             poles: read_pairs(s.get("poles")),
             zeros: read_pairs(s.get("zeros")),
             x_marks: s
@@ -496,6 +529,7 @@ impl Spec {
             ("hy", self.hide_y_nums),
             ("xp", self.x_pi),
             ("uc", self.unit_circle),
+            ("fp", self.formulas),
         ] {
             if on {
                 s.insert(key.into(), true.into());
@@ -516,7 +550,21 @@ impl Spec {
                 s.remove("sk");
             }
         }
-        for (key, name) in [("xn", &self.x_name), ("yn", &self.y_name)] {
+        if self.formulas_hidden.is_empty() {
+            s.remove("fph");
+        } else {
+            s.insert("fph".into(), serde_json::json!(self.formulas_hidden));
+        }
+        match self.formulas_at {
+            Some([x, y]) => {
+                let r = |v: f64| (v * 10.0).round() / 10.0;
+                s.insert("fpa".into(), serde_json::json!([r(x), r(y)]));
+            }
+            None => {
+                s.remove("fpa");
+            }
+        }
+        for (key, name) in [("xn", &self.x_name), ("yn", &self.y_name), ("tf", &self.tf)] {
             if name.is_empty() {
                 s.remove(key);
             } else {
@@ -1618,11 +1666,14 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
     }
 
     if bode {
-        let title = if sp.bode == 2 {
-            "φ(jΩ) in °"
-        } else {
-            "|A(jΩ)| in dB"
+        // The titles follow the frequency axis (2026-12-17): f in Hz for a typed H(s), ω for H = Y/X between
+        // signals; charts without a name keep Ω.
+        let (mag, phase, axis) = match sp.x_name.as_str() {
+            "f" => ("|H(f)| in dB", "φ(f) in °", "f in Hz"),
+            "ω" => ("|H(jω)| in dB", "φ(jω) in °", "ω"),
+            _ => ("|A(jΩ)| in dB", "φ(jΩ) in °", "Ω"),
         };
+        let title = if sp.bode == 2 { phase } else { mag };
         let w = title_width(title, size);
         emit_title(
             o,
@@ -1632,10 +1683,10 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             lw,
             true,
         );
-        let w = title_width("Ω", size * 1.1);
+        let w = title_width(axis, size * 1.1);
         emit_title(
             o,
-            "Ω",
+            axis,
             (px + (pw - w) / 2.0, py + ph + size * 3.4),
             size * 1.1,
             lw,
@@ -3110,7 +3161,7 @@ mod tests {
             spec.write_into(&mut map);
             assert_eq!(Spec::from_map(&map), spec);
         }
-        for c in "|A(jΩ)indBφ°".chars() {
+        for c in "|A(jΩ)indBφ°H(f)ω Hz".chars().filter(|c| *c != ' ') {
             assert!(title_glyph(c).is_some(), "{c}");
         }
     }

@@ -477,10 +477,12 @@ impl Editor {
     /// measured size is remembered for the position in the next frame.
     pub(super) fn selection_bar_ui(&mut self, ui: &mut Ui, th: &Theme) {
         let Some(bar) = self.sel_bar else {
+            self.signal.pad = None;
             return;
         };
         if self.input_blocked {
             self.sel_bar = None;
+            self.signal.pad = None;
             return;
         }
         let layout = self.sel_layout();
@@ -501,12 +503,65 @@ impl Editor {
         let (palette, page_scale) = (self.palette.clone(), self.page_scale());
         let link_id = ui.scope_id().with("sel_text_link");
         let mut text_actions = super::text_toolbar::Actions::default();
+        let chart_bar = self.chart_selection();
         let area = egui::Area::new(ui.scope_id().with(("sel_bar", &self.file.meta.id)))
             .order(egui::Order::Foreground)
             .fixed_pos(bar.min)
             .show(&ctx, |ui| {
                 ui.set_max_width(max_w);
                 lk.frame().show(ui, |ui| {
+                    // A coordinate system or one of its signals gets its own layout (user feedback 2026-12-17):
+                    // row 1 says what is selected, row 2 holds only what can be done there and wraps instead of
+                    // running off the screen, row 3 says in words what is possible.
+                    if chart_bar {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                self.signal_scope_header(ui, lk, th);
+                                separator(ui, lk);
+                                for entry in layout.common {
+                                    if common_button(ui, &mut self.text_icons, entry, lk) {
+                                        action = Some(Ok(entry.item));
+                                    }
+                                }
+                                if let Some(item) =
+                                    more_button(ui, &mut self.text_icons, &layout.more, lk, th)
+                                {
+                                    action = Some(Err(item));
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.set_max_width(max_w.min(620.0));
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (i, group) in layout.specific.iter().enumerate() {
+                                    if i > 0 {
+                                        separator(ui, lk);
+                                    }
+                                    for entry in group {
+                                        if let Some(c) = self.specific_button(ui, *entry, lk, th) {
+                                            command = Some(c);
+                                        }
+                                    }
+                                }
+                                if !layout.specific.is_empty() {
+                                    separator(ui, lk);
+                                }
+                                self.signal_buttons(ui, lk, th);
+                            });
+                            if let Some(hint) = self.signal_hint() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(crate::i18n::tx(hint))
+                                            .font(font(12.0, W::Medium))
+                                            .color(lk.ink.gamma_multiply(0.72)),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        });
+                        return;
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         if let Some(count) = layout.count {
@@ -573,6 +628,7 @@ impl Editor {
             ctx.request_repaint();
         }
         self.sel_bar = Some(measured);
+        self.signal_keypad_ui(&ctx, th, measured, lk);
         if let Some(command) = command {
             self.apply_touch_command(command);
             self.dirty = true;
