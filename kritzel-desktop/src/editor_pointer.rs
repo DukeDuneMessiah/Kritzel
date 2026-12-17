@@ -501,7 +501,7 @@ impl Editor {
     }
 
     /// Buttons above a selected component (user request 2026-12-02): turn a quarter left, mirror, turn a quarter right.
-    /// They replace the free rotation handle there. Centers in page coordinates, `None` without a component.
+    /// The free rotation handle sits above the mirror button (user request 2026-12-17). Centers in page coordinates, `None` without a component.
     pub(super) fn part_buttons(&self) -> Option<[(f64, f64); 3]> {
         if self.sel.is_empty()
             || self.lasso.is_some()
@@ -568,13 +568,10 @@ impl Editor {
         true
     }
 
-    /// Rotation handle above the middle of the top edge, if the selection can be rotated.
+    /// Rotation handle above the middle of the top edge, if the selection can be rotated. For a component it sits above
+    /// the mirror button.
     pub(super) fn rot_handle(&self) -> Option<(f64, f64)> {
         if self.sel.is_empty() || self.lasso.is_some() || self.object_touch.is_some() {
-            return None;
-        }
-        // Components turn by quarters through their own buttons.
-        if self.selects_part() {
             return None;
         }
         // Tables, charts and Markdown cards are not rotated.
@@ -589,8 +586,22 @@ impl Editor {
         if only_tables {
             return None;
         }
+        if let Some([_, (x, y), _]) = self.part_buttons() {
+            // Clear of the button below: both reaches together.
+            return Some((x, y - self.part_button_reach() - self.rot_handle_reach()));
+        }
         let b = self.sel_frame()?;
         Some(((b.l + b.r) / 2.0, b.t - 26.0 / self.zoom.max(0.01) as f64))
+    }
+
+    /// How far from its center the rotation handle can be grabbed. Above a component on the tablet it is as large as
+    /// the buttons below it.
+    fn rot_handle_reach(&self) -> f64 {
+        if cfg!(target_os = "android") && self.selects_part() {
+            self.part_button_reach()
+        } else {
+            12.0 / self.zoom.max(0.01) as f64
+        }
     }
 
     pub(super) fn start_sel_rotate(&mut self, x: f32, y: f32) -> bool {
@@ -600,7 +611,7 @@ impl Editor {
         let Some(handle) = self.rot_handle() else {
             return false;
         };
-        if dist(handle, (x as f64, y as f64)) > 12.0 / self.zoom.max(0.01) as f64 {
+        if dist(handle, (x as f64, y as f64)) > self.rot_handle_reach() {
             return false;
         }
         let Some(b) = self.sel_bounds() else {
@@ -1431,27 +1442,37 @@ impl Editor {
                     Rect::from_center_size(at + vec2(0.0, -6.0), galley.size() + vec2(12.0, 6.0));
                 painter.rect_filled(pill, CornerRadius::same(9), th.acc);
                 painter.galley(pill.min + vec2(6.0, 3.0), galley, th.onacc);
-            } else if !previewing && let Some(centers) = self.part_buttons() {
-                let hover = ui.input(|i| i.pointer.hover_pos());
-                paint_part_buttons(
-                    painter,
-                    th,
-                    centers.map(|(x, y)| view.to_screen(x as f32, y as f32)),
-                    hover,
-                );
-            } else if !previewing && let Some((hx, hy)) = self.rot_handle() {
-                let top = view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32);
-                let handle = view.to_screen(hx as f32, hy as f32);
-                painter.line_segment([top, handle], Stroke::new(1.2, th.acc));
-                painter.circle(handle, 7.0, th.surface, Stroke::new(1.5, th.acc));
-                self.text_icons
-                    .paint(painter, handle, 10.0, "r_rotate", th.acc);
+            } else if !previewing {
+                let buttons = self.part_buttons();
+                if let Some(centers) = buttons {
+                    let hover = ui.input(|i| i.pointer.hover_pos());
+                    paint_part_buttons(
+                        painter,
+                        th,
+                        centers.map(|(x, y)| view.to_screen(x as f32, y as f32)),
+                        hover,
+                    );
+                }
+                if let Some((hx, hy)) = self.rot_handle() {
+                    let handle = view.to_screen(hx as f32, hy as f32);
+                    // The stem starts at the frame, or above the mirror button of a component.
+                    let foot = match buttons {
+                        Some([_, (x, y), _]) => {
+                            view.to_screen(x as f32, y as f32) - vec2(0.0, 11.0)
+                        }
+                        None => view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32),
+                    };
+                    painter.line_segment([foot, handle], Stroke::new(1.2, th.acc));
+                    painter.circle(handle, 7.0, th.surface, Stroke::new(1.5, th.acc));
+                    self.text_icons
+                        .paint(painter, handle, 10.0, "r_rotate", th.acc);
+                }
             }
             if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
                 let (x, y) = view.to_page(pos);
                 if self
                     .rot_handle()
-                    .is_some_and(|h| dist(h, (x as f64, y as f64)) <= 12.0 / view.zoom as f64)
+                    .is_some_and(|h| dist(h, (x as f64, y as f64)) <= self.rot_handle_reach())
                     || self.pointer.rotate.is_some()
                 {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -2477,10 +2498,10 @@ mod tests {
         assert!(height(true) + 32.0 < height(false));
     }
 
-    /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring
-    /// instead of the free rotation handle.
+    /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring.
+    /// User request 2026-12-17: the free rotation handle stays, above the mirror button.
     #[test]
-    fn a_selected_component_has_turn_and_mirror_buttons_instead_of_the_rotation_handle() {
+    fn a_selected_component_has_turn_and_mirror_buttons_below_the_rotation_handle() {
         let mut ed = editor_with(
             serde_json::json!([
                 {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[100,200,0.5,300,200,0.5],"part":"c1"},
@@ -2494,7 +2515,14 @@ mod tests {
         ed.sel = vec!["free".into()];
         assert!(ed.part_buttons().is_none() && ed.rot_handle().is_some());
         ed.sel = vec!["a".into(), "b".into()];
-        assert!(ed.rot_handle().is_none(), "no free rotation for components");
+        let (hx, hy) = ed.rot_handle().expect("free rotation for components");
+        let (mx, my) = ed.part_buttons().unwrap()[1];
+        assert!(hx == mx && hy < my - 20.0, "handle above the mirror button");
+        assert!(
+            !ed.start_sel_rotate(mx as f32, my as f32),
+            "the mirror button stays its own target"
+        );
+        assert!(!ed.start_part_button(hx as f32, hy as f32));
         let stroke = |ed: &Editor, id: &str| -> Vec<f64> {
             ed.elements()
                 .iter()
@@ -2531,6 +2559,24 @@ mod tests {
         assert!(ed.start_part_button(x as f32, y as f32));
         assert!(ed.finish_part_button(x as f32 + 60.0, y as f32));
         assert_eq!(ed.undo.len(), 3);
+        // The handle turns the whole component freely, as one undo step.
+        let before = stroke(&ed, "a");
+        let (hx, hy) = ed.rot_handle().unwrap();
+        let (cx, cy) = (200.0, 200.0);
+        assert!(ed.start_sel_rotate(hx as f32, hy as f32));
+        let (sin, cos) = 40f64.to_radians().sin_cos();
+        let r = cy - hy;
+        let end = ((cx + r * sin) as f32, (cy - r * cos) as f32);
+        assert!(ed.move_sel_rotate(end.0, end.1));
+        assert!(ed.finish_sel_rotate(end.0, end.1));
+        let a = stroke(&ed, "a");
+        let (dx, dy) = (before[0] - cx, before[1] - cy);
+        assert!(
+            (a[0] - (cx + dx * cos - dy * sin)).abs() < 0.1
+                && (a[1] - (cy + dx * sin + dy * cos)).abs() < 0.1,
+            "{a:?}"
+        );
+        assert_eq!(ed.undo.len(), 4);
     }
 
     #[test]

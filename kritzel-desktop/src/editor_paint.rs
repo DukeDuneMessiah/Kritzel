@@ -1422,7 +1422,10 @@ impl Editor {
         let above = r.top()
             - size.y
             - 10.0
-            - if self.rot_handle().is_some() || self.part_buttons().is_some() {
+            - if let Some((_, y)) = self.rot_handle() {
+                let handle = view.to_screen(0.0, y as f32).y;
+                (r.top() - handle + 8.0).max(34.0)
+            } else if self.part_buttons().is_some() {
                 34.0
             } else if self.selected_coordinate_system().is_some() {
                 // Room for the move handle on the frame's corner.

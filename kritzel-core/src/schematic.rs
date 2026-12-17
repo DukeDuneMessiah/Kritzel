@@ -429,6 +429,48 @@ fn follow_map(old: &Element, new: &mut Element, map: &impl Fn(f64, f64) -> (f64,
     }
 }
 
+/// A free rotation stores a rectangle, diamond or star as a polygon, whose corners are numbered differently and which
+/// has no points in the middle of its sides. Its connection points become positions along the new outline, in the same
+/// order, so the wires on them still find their pin.
+pub(crate) fn pins_onto_polygon(
+    old: &Element,
+    new: &mut Element,
+    map: impl Fn(f64, f64) -> (f64, f64),
+) {
+    let (Element::Shape(was), Element::Shape(is)) = (old, &*new) else {
+        return;
+    };
+    if was.k == is.k || is.k != "POLY" {
+        return;
+    }
+    let points = pin_points(old);
+    let segments = outline(new);
+    if points.is_empty() || segments.is_empty() {
+        return;
+    }
+    let ts: Vec<f64> = points
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|p| {
+            let (x, y) = map(p[0], p[1]);
+            let (i, _, f) = segments
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let (gap, _, f) = snap::on_segment(x, y, s);
+                    (i, gap, f)
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))?;
+            Some(((i as f64 + f) * 1e6).round() / 1e6)
+        })
+        .collect();
+    if let Some(x) = extra_mut(new) {
+        x.remove(PINS);
+        x.insert(XPINS.into(), json!(ts));
+    }
+}
+
 /// Turns the selection a quarter clockwise, or mirrors it left to right, around the center of its frame. Unlike a free
 /// rotation, rectangles stay rectangles and points stay exact.
 pub fn turned(elements: &[Element], ids: &[String], mirror: bool) -> Vec<Element> {
@@ -1962,6 +2004,42 @@ mod tests {
             (got[0] - ex).abs() < 0.05 && (got[1] - ey).abs() < 0.05,
             "{got:?} {ex} {ey}"
         );
+    }
+
+    #[test]
+    fn all_pins_of_a_frame_follow_a_free_rotation_in_the_same_order() {
+        for kind in ["RECT", "DIAMOND"] {
+            // Corners and, on the rectangle, middles of sides; plus one manual point.
+            let pins = if kind == "RECT" {
+                vec![5, 2, 7]
+            } else {
+                vec![1, 3]
+            };
+            let shape: Element = serde_json::from_value(serde_json::json!({
+                "t":"f","id":"r","k":kind,"pen":"BALLPOINT","c":0,"w":1,"p":[0,0,100,60],
+                "pins":pins,"xpins":[2.25],"part":"c1"
+            }))
+            .unwrap();
+            let turn = Transform {
+                degrees: 30.0,
+                anchor_x: 50.0,
+                anchor_y: 30.0,
+                ..Default::default()
+            };
+            let rotated = selection::transform(&shape, turn).unwrap();
+            let map = crate::geom::rotation(50.0, 30.0, 30.0);
+            let (before, after) = (pin_points(&shape), pin_points(&rotated));
+            assert_eq!(before.len(), after.len(), "{kind}");
+            for (a, b) in before
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(after.as_chunks::<2>().0)
+            {
+                let (x, y) = map(a[0], a[1]);
+                assert!((b[0] - x).hypot(b[1] - y) < 0.05, "{kind}: {b:?} {x} {y}");
+            }
+        }
     }
 
     #[test]

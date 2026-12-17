@@ -755,7 +755,10 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
     }
     let mut out = match element {
         Element::Stroke(_) | Element::Shape(_) => {
-            geom::map_element(element, |x, y| tf.point(x, y), tf.scale, tf.degrees != 0.0)
+            let mut mapped =
+                geom::map_element(element, |x, y| tf.point(x, y), tf.scale, tf.degrees != 0.0);
+            crate::schematic::pins_onto_polygon(element, &mut mapped, |x, y| tf.point(x, y));
+            mapped
         }
         _ => element.clone(),
     };
