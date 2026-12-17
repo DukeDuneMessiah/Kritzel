@@ -19,6 +19,8 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   each chart lists its curves, and a scribble between curves shades the area and shows its integral. Type a
   transfer function H(s) or H(z) to get poles and zeros, a Bode plot or the impulse response; there are presets
   for the unit circle, spectra and discrete signals x[k], and one-tap transforms between time and frequency.
+  Straight lines and constants are recognized anywhere in a chart (as a segment or a line through the whole
+  chart), and shaded areas and their integrals follow when you change a curve or the axes.
 - **Teach your handwriting** (Math › Teach signs): write a few examples of a root, integral or other math sign the
   way you write it, and math mode and Draw and Hold recognize it from then on. Counter-examples keep a stroke ink.
 - **Focus timer with Pomodoro rounds** (Study): focus, short and long breaks, optional auto-start. It can take its
@@ -31,6 +33,10 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
   pages with their subpages.
 - **Navigation tree:** fold and unfold groups, nest pages as subpages by dragging or indenting, rename with a
   double-click, and resize the columns.
+- **Tool row at the top:** Settings › Appearance › Layout has a third tile, "Top tool row": the classic view with
+  its tool row along the top edge. **Quick setup** (Settings › General) chooses between it and the Ribbon view.
+- **Three erasers:** the standard eraser removes the touched piece of a stroke, the precision eraser cuts exactly
+  under the tip, and the stroke eraser removes whole strokes. Cut shapes update while you erase.
 - **Favorites bar on any side** of the classic view: left, right or bottom (Settings › Favourite pens).
 - **Search in PDFs on an endless canvas:** search now also finds text in PDF pages and clips placed on a canvas,
   marks the words and moves there.
@@ -44,7 +50,9 @@ the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENT
 - **Calmer defaults for new installations:** pen prediction, scribble-to-erase, finger gestures and double taps
   with the pen tip start switched off. Existing settings stay as they are.
 - **Draw and Hold:** a long, flat frame drawn around one line of handwriting now becomes a rectangle.
-- The axes dialog of a chart has the look of the other dialogs.
+- The axes dialog of a chart has the look of the other dialogs, and a chart's formula box keeps its size when you
+  zoom.
+- Notebooks that appear twice on the start page share one preview.
 
 ### Fixed
 
