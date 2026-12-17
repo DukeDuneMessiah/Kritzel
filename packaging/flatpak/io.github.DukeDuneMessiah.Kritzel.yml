@@ -23,7 +23,7 @@ build-options:
     CARGO_HOME: /run/build/kritzel/cargo
     CARGO_NET_OFFLINE: 'true'
     # Shown in the settings and the crash log (the tarball has no git history).
-    KRITZEL_VERSION: v0.6.0
+    KRITZEL_VERSION: v0.7.1
 
 modules:
   - name: kritzel
@@ -40,7 +40,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/DukeDuneMessiah/Kritzel.git
-        tag: v0.6.0
-        # commit: <fill in with `git rev-parse v0.6.0^{commit}` once the tag exists>
+        tag: v0.7.1
+        # commit: <fill in with `git rev-parse v0.7.1^{commit}` once the tag exists>
       # Generated from Cargo.lock, see packaging/README.md. Commit it next to this file.
       - cargo-sources.json

@@ -58,6 +58,18 @@
     <binary>kritzel-desktop</binary>
   </provides>
   <releases>
+    <release version="0.7.1" date="2026-12-17">
+      <description>
+        <p>Paint bucket, four switchable looks, more coordinate system tools, teaching your own math signs, a Pomodoro focus timer and notebooks that mix paper and endless pages.</p>
+      </description>
+      <url type="details">https://github.com/DukeDuneMessiah/Kritzel/blob/main/CHANGELOG.md</url>
+    </release>
+    <release version="0.7.0" date="2026-12-15">
+      <description>
+        <p>Writing right in the rendered Markdown note, one coordinate system for signals, hand-drawn shapes, editable angles and waves, and smooth scrolling everywhere.</p>
+      </description>
+      <url type="details">https://github.com/DukeDuneMessiah/Kritzel/blob/main/CHANGELOG.md</url>
+    </release>
     <release version="0.6.0" date="2026-12-13">
       <description>
         <p>Presenting an infinite canvas frame by frame, Git as a storage location, a visual diff of notebook versions and merging of conflict copies.</p>
