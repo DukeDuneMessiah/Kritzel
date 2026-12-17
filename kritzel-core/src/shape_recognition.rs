@@ -222,8 +222,12 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
         return None;
     }
     let xy: Vec<_> = points.iter().flatten().copied().collect();
+    // Corner tolerances follow the long side, which is right for compact shapes. A long, flat rectangle (a frame
+    // around a line of handwriting) then gets a tolerance larger than its short sides, and its corners vanish.
+    // For elongated strokes the scale is capped by the narrow side.
+    let scale = extent.min(3.0 * narrow_width(&points));
     for factor in [0.07, 0.09, 0.11] {
-        let Some(vertices) = polygon(&points, &xy, factor * extent, extent) else {
+        let Some(vertices) = polygon(&points, &xy, factor * scale, extent) else {
             continue;
         };
         let error: f64 = points
@@ -234,10 +238,10 @@ pub fn recognize_shape(input: &[f64]) -> Option<RecognizedShape> {
                     .fold(f64::INFINITY, f64::min)
             })
             .sum();
-        if error / points.len() as f64 > 0.035 * extent {
+        if error / points.len() as f64 > 0.035 * scale {
             continue;
         }
-        if !is_strictly_convex(&vertices, extent) {
+        if !is_strictly_convex(&vertices, scale) {
             continue;
         }
         if let Some(found) = regularize_polygon(&vertices) {
@@ -872,6 +876,30 @@ fn regularize_quad(v: [Point; 4]) -> Option<RecognizedShape> {
     None
 }
 
+/// Width of the points across their main direction (the short side of a long, possibly tilted shape).
+fn narrow_width(points: &[Point]) -> f64 {
+    let n = points.len() as f64;
+    let [mx, my] = points
+        .iter()
+        .fold([0.0, 0.0], |[x, y], p| [x + p[0] / n, y + p[1] / n]);
+    let [xx, yy, xy] = points.iter().fold([0.0, 0.0, 0.0], |[xx, yy, xy], p| {
+        let (dx, dy) = (p[0] - mx, p[1] - my);
+        [xx + dx * dx, yy + dy * dy, xy + dx * dy]
+    });
+    let (s, c) = (0.5 * (2.0 * xy).atan2(xx - yy)).sin_cos();
+    let (lo, hi) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            let across = -(p[0] - mx) * s + (p[1] - my) * c;
+            (lo.min(across), hi.max(across))
+        });
+    if hi >= lo {
+        hi - lo
+    } else {
+        f64::INFINITY
+    }
+}
+
 fn midpoint(a: Point, b: Point) -> Point {
     [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
 }
@@ -1122,6 +1150,100 @@ mod tests {
                 "{found:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_flat_frame_around_a_line_of_handwriting_becomes_a_rect() {
+        // Traced from a screen recording: a 1044 x 60 frame drawn around one line of text, wobbling by up to
+        // 8 points on its long edges. The corner tolerance used to follow the long side and swallowed the short ones.
+        let frame: Vec<Point> = vec![
+            [42., 90.],
+            [41., 146.],
+            [100., 146.],
+            [200., 148.],
+            [300., 145.],
+            [400., 142.],
+            [500., 146.],
+            [600., 146.],
+            [700., 141.],
+            [800., 142.],
+            [900., 146.],
+            [1000., 152.],
+            [1080., 157.],
+            [1082., 135.],
+            [1084., 105.],
+            [1084., 91.],
+            [1000., 90.],
+            [920., 85.],
+            [800., 83.],
+            [700., 78.],
+            [600., 84.],
+            [500., 86.],
+            [400., 83.],
+            [300., 81.],
+            [200., 85.],
+            [100., 88.],
+            [44., 88.],
+            [36., 88.],
+        ];
+        // Also at the size it has on a scaled screen or zoomed-out page.
+        for k in [1.0, 0.5, 0.4] {
+            let stroke = dense(
+                &frame
+                    .iter()
+                    .map(|p| [p[0] * k, p[1] * k])
+                    .collect::<Vec<_>>(),
+            );
+            let found = recognize_shape(&stroke).expect("flat frame recognized");
+            assert_eq!(found.kind, "RECT", "{found:?}");
+            let (w, h) = (
+                found.points[2] - found.points[0],
+                found.points[3] - found.points[1],
+            );
+            assert!(
+                w > 980.0 * k && (45.0 * k..75.0 * k).contains(&h),
+                "{found:?}"
+            );
+        }
+        // A long thin ellipse stays an ellipse, and a long rounded outline is no rectangle.
+        let ellipse: Vec<f64> = (0..=200)
+            .flat_map(|i| {
+                let t = i as f64 / 200.0 * std::f64::consts::TAU;
+                [500.0 * t.cos(), 60.0 * t.sin(), 0.5]
+            })
+            .collect();
+        assert_eq!(recognize_shape(&ellipse).map(|s| s.kind), Some("ELLIPSE"));
+        let mut stadium: Vec<Point> = (0..=100).map(|i| [i as f64 * 10.0, 0.0]).collect();
+        for (cx, from) in [(1000.0, -1.0), (0.0, 1.0)] {
+            if cx == 0.0 {
+                stadium.extend((0..=100).map(|i| [1000.0 - i as f64 * 10.0, 60.0]));
+            }
+            stadium.extend((0..=30).map(|i| {
+                let t = (from + i as f64 / 15.0) * std::f64::consts::FRAC_PI_2;
+                [cx + 30.0 * t.cos(), 30.0 + 30.0 * t.sin()]
+            }));
+        }
+        let stadium: Vec<f64> = stadium.iter().flat_map(|p| [p[0], p[1], 0.5]).collect();
+        assert_ne!(recognize_shape(&stadium).map(|s| s.kind), Some("RECT"));
+    }
+
+    /// Samples every 3 points along the polyline, like a pen report stream.
+    fn dense(vertices: &[Point]) -> Vec<f64> {
+        let mut out = Vec::new();
+        for seg in vertices.windows(2) {
+            let n = (distance(seg[0], seg[1]) / 3.0).ceil().max(1.0) as usize;
+            for j in 0..n {
+                let t = j as f64 / n as f64;
+                out.extend([
+                    seg[0][0] + (seg[1][0] - seg[0][0]) * t,
+                    seg[0][1] + (seg[1][1] - seg[0][1]) * t,
+                    0.5,
+                ]);
+            }
+        }
+        let [x, y] = *vertices.last().unwrap();
+        out.extend([x, y, 0.5]);
+        out
     }
 
     #[test]

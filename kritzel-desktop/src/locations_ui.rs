@@ -393,14 +393,14 @@ impl App {
         let result = match action {
             Action::Reorder(id, to) => {
                 if locations.move_to(&id, to) {
-                    self.store_locations(locations, false)
+                    self.store_locations(Some(ctx), locations, false)
                 } else {
                     Ok(())
                 }
             }
             Action::Select(id) => locations
                 .select(id)
-                .and_then(|()| self.store_locations(locations, true)),
+                .and_then(|()| self.store_locations(Some(ctx), locations, true)),
             Action::Unlink(id) => {
                 // Nextcloud storage location: the bookmark goes away, the local copy stays (nothing is deleted).
                 if let Some(location) = locations.entries.iter().find(|l| l.id == id)
@@ -414,7 +414,7 @@ impl App {
                     ));
                 }
                 locations.unlink(&id);
-                self.store_locations(locations, false)
+                self.store_locations(Some(ctx), locations, false)
             }
             Action::Pick => {
                 let (tx, rx) = mpsc::channel();
@@ -484,7 +484,7 @@ impl App {
             .ok_or("Ablageordner hat keinen Fachordner.")?
             .to_path_buf();
         locations.insert(location)?;
-        self.store_locations(locations, false)?;
+        self.store_locations(None, locations, false)?;
         self.toast(format!(
             "Fach „{name}“ verknüpft · Hefte in {name}/{subdirectory}"
         ));
@@ -532,18 +532,26 @@ impl App {
             .ok_or("Ablageordner hat keinen Fachordner.")?
             .to_path_buf();
         locations.insert(location)?;
-        self.store_locations(locations, false)?;
+        self.store_locations(None, locations, false)?;
         self.toast(format!(
             "Nextcloud-Ordner „{name}“ verknüpft · wird geladen …"
         ));
         Ok(())
     }
 
-    fn store_locations(&mut self, locations: NotebookLocations, close: bool) -> Result<(), String> {
+    fn store_locations(
+        &mut self,
+        ctx: Option<&egui::Context>,
+        locations: NotebookLocations,
+        close: bool,
+    ) -> Result<(), String> {
         let active = self.cfg.locations.active().ok().flatten();
         let next_active = locations.active().ok().flatten();
         let switching = self.cfg.locations.active != locations.active;
         let refresh = switching || active != next_active;
+        let stay_in_document = switching
+            && self.cfg.settings.one_note_layout
+            && (self.document_open() || self.ribbon_transitioning());
         if switching {
             self.save_documents()?;
         }
@@ -554,11 +562,34 @@ impl App {
         }
         if switching {
             self.retire_location_editor();
+            self.opening = None;
+            self.tab_group.clear();
+            self.tab_synced = None;
         }
-        if refresh || close {
-            self.refresh_library_location();
+        if refresh || (close && !self.document_open()) {
+            self.refresh_library_location_with(ctx);
         } else {
             self.sync_library_subjects();
+        }
+        if stay_in_document {
+            if (!self.lib.is_scanning() || self.lib.has_cached_scan())
+                && self.try_open_recent_in_location()
+            {
+                self.pending_subject_open = false;
+                self.subject_switch_since = None;
+            } else if self.lib.is_scanning() {
+                self.pending_subject_open = true;
+                self.opening_in_ribbon = true;
+                self.subject_switch_since = Some(Instant::now());
+            } else {
+                self.pending_subject_open = false;
+                self.opening_in_ribbon = false;
+                self.subject_switch_since = None;
+            }
+        } else if switching {
+            self.pending_subject_open = false;
+            self.opening_in_ribbon = false;
+            self.subject_switch_since = None;
         }
         if close {
             self.lib.close_subjects();

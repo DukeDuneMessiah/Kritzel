@@ -1,10 +1,13 @@
 name: Kritzel Kern (Rust)
 
+# Runs only for releases: on main (dev is merged into main for a release) and on pull requests into main. Before a
+# release, start it by hand on dev: `gh workflow run core.yml --ref dev`. Pushes to dev do not run it.
 on:
+  workflow_dispatch:
   push:
-    paths: ['kritzel-core/**', 'kritzel-ffi/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/core.yml']
+    branches: ['main']
   pull_request:
-    paths: ['kritzel-core/**', 'kritzel-ffi/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/core.yml']
+    branches: ['main']
 
 jobs:
   test:

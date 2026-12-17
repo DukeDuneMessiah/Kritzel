@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
+    /// Same order as the Ribbon tabs (creation date, dragged `tabOrder`, pinned tabs first).
+    Tabs,
     /// Title, ignoring case and accents ("Ärger" next to "Apfel").
     Name,
     /// Creation date.
@@ -17,7 +19,8 @@ pub enum SortKey {
 }
 
 impl SortKey {
-    pub const ALL: [SortKey; 4] = [
+    pub const ALL: [SortKey; 5] = [
+        SortKey::Tabs,
         SortKey::Name,
         SortKey::Created,
         SortKey::Modified,
@@ -27,6 +30,7 @@ impl SortKey {
     /// Label in the menu (German; translated through the language tables).
     pub fn label(self) -> &'static str {
         match self {
+            SortKey::Tabs => "Wie Tabs",
             SortKey::Name => "Name",
             SortKey::Created => "Erstellt",
             SortKey::Modified => "Zuletzt geändert",
@@ -34,13 +38,14 @@ impl SortKey {
         }
     }
 
-    /// Direction when the key is chosen: names and formats from A/paper, dates newest first.
+    /// Direction when the key is chosen: tabs, names and formats ascending, dates newest first.
     pub fn default_ascending(self) -> bool {
-        matches!(self, SortKey::Name | SortKey::Format)
+        matches!(self, SortKey::Tabs | SortKey::Name | SortKey::Format)
     }
 
     fn id(self) -> &'static str {
         match self {
+            SortKey::Tabs => "tabs",
             SortKey::Name => "name",
             SortKey::Created => "created",
             SortKey::Modified => "modified",
@@ -165,6 +170,10 @@ pub fn sort_notebooks<T>(items: &mut [T], order: SortOrder, view: impl Fn(&T) ->
     items.sort_by(|a, b| {
         let ((ma, ka), (mb, kb)) = (view(a), view(b));
         let primary = match order.key {
+            SortKey::Tabs => ma
+                .created
+                .cmp(&mb.created)
+                .then_with(|| ma.title.to_lowercase().cmp(&mb.title.to_lowercase())),
             SortKey::Name => by_name(&ma.title, &mb.title),
             SortKey::Created => ma.created.cmp(&mb.created),
             SortKey::Modified => ma.modified.cmp(&mb.modified),
@@ -179,6 +188,42 @@ pub fn sort_notebooks<T>(items: &mut [T], order: SortOrder, view: impl Fn(&T) ->
             .then_with(|| by_name(&ma.title, &mb.title))
             .then_with(|| mb.modified.cmp(&ma.modified))
     });
+}
+
+/// Sorts notebooks like [`sort_notebooks`], and for [`SortKey::Tabs`] reproduces the exact order of the Ribbon tab
+/// bar and section navigation: creation date ascending (title as tie-breaker), custom `tab_order` from dragging or
+/// "Tabs sortieren", and `pinned_tabs` first. Descending reverses that order.
+pub fn sort_notebooks_with_tabs<T>(
+    items: &mut Vec<T>,
+    order: SortOrder,
+    tab_order: &[String],
+    pinned_tabs: &[String],
+    view: impl Fn(&T) -> (&DocMeta, bool),
+) {
+    if order.key != SortKey::Tabs {
+        sort_notebooks(items, order, view);
+        return;
+    }
+    items.sort_by(|a, b| {
+        let (ma, mb) = (view(a).0, view(b).0);
+        (ma.created, ma.title.to_lowercase()).cmp(&(mb.created, mb.title.to_lowercase()))
+    });
+    let ids: Vec<String> = items.iter().map(|item| view(item).0.id.clone()).collect();
+    let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let indices = crate::library::tab_order(&id_refs, tab_order);
+    let mut slots: Vec<Option<T>> = items.drain(..).map(Some).collect();
+    for i in indices {
+        if let Some(item) = slots[i].take() {
+            items.push(item);
+        }
+    }
+    crate::tab_groups::sort_pinned(items, |item| {
+        let id = &view(item).0.id;
+        pinned_tabs.iter().any(|p| p == id)
+    });
+    if !order.ascending {
+        items.reverse();
+    }
 }
 
 /// Sorts folder paths (`"Mathe/Analysis"`) when sorting by name, by their last part in the chosen direction. For the
@@ -335,5 +380,35 @@ mod tests {
         let mut list = base.clone();
         sort_folders(&mut list, order(SortKey::Modified, false), |p| p);
         assert_eq!(list, base);
+    }
+
+    #[test]
+    fn tabs_order_matches_ribbon_tabs_with_custom_order_and_pins() {
+        let mut list = vec![
+            (doc("Beta", 2, 50), true),
+            (doc("Alpha", 1, 10), true),
+            (doc("Gamma", 3, 20), true),
+            (doc("Delta", 4, 30), true),
+        ];
+        let tab_order = vec!["Gamma".to_owned(), "Alpha".to_owned()];
+        let pinned = vec!["Delta".to_owned()];
+        sort_notebooks_with_tabs(
+            &mut list,
+            order(SortKey::Tabs, true),
+            &tab_order,
+            &pinned,
+            |(m, k)| (m, *k),
+        );
+        // Pinned first ("Delta"), then custom tab_order ("Gamma", "Alpha"), then remaining by created ("Beta").
+        assert_eq!(titles(&list), ["Delta", "Gamma", "Alpha", "Beta"]);
+
+        sort_notebooks_with_tabs(
+            &mut list,
+            order(SortKey::Tabs, false),
+            &tab_order,
+            &pinned,
+            |(m, k)| (m, *k),
+        );
+        assert_eq!(titles(&list), ["Beta", "Alpha", "Gamma", "Delta"]);
     }
 }

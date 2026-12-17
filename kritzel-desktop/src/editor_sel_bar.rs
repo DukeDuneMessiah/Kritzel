@@ -35,13 +35,9 @@ pub(super) struct Look {
 impl Look {
     /// Top center: frosted glass, 1 dp border.
     pub fn top(th: &Theme) -> Look {
-        let (base, alpha) = if th.dark {
-            ((0x1E, 0x1F, 0x24), 0.86)
-        } else {
-            ((0xFF, 0xFF, 0xFF), 0.88)
-        };
+        let alpha = if th.dark { 0.86 } else { 0.88 };
         Look {
-            bg: Color32::from_rgba_unmultiplied(base.0, base.1, base.2, (alpha * 255.0) as u8),
+            bg: th.glass_surface(alpha),
             ink: th.ink,
             hover: th.surface2,
             on: th.acc.gamma_multiply(0.18),
@@ -246,6 +242,10 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::Mirror => ("mi_Flip", "Spiegeln"),
         MoreItem::Ungroup => ("mi_LinkOff", "Bauteil auflösen"),
         MoreItem::Size => ("mi_ZoomIn", "Grösse …"),
+        MoreItem::DiagramValues => ("mi_MyLocation", "Werte ablesen"),
+        MoreItem::DiagramTidy => ("mi_AutoFixHigh", "Linien glätten"),
+        MoreItem::DiagramCurve => ("mi_Gesture", "Kurve ziehen"),
+        MoreItem::DiagramDigits => ("mi_Draw", "Eigene Ziffern …"),
     }
 }
 
@@ -473,28 +473,16 @@ impl Editor {
         self.dirty = true;
     }
 
-    /// Is a selected shape filled? Then "Füllen" (fill) clears all of them.
-    /// Is a selected shape filled solid (fully opaque)?
-    fn sel_fill_solid(&self) -> bool {
-        self.elements().iter().any(
-            |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && (s.f.unwrap_or(0) as u32) >> 24 == 0xFF),
-        )
-    }
-
-    fn sel_filled(&self) -> bool {
-        self.elements().iter().any(
-            |e| matches!(e, Element::Shape(s) if self.sel.contains(&s.id) && s.f.unwrap_or(0) != 0),
-        )
-    }
-
     /// The floating selection bar. `sel_bar` is set by `paint_selection`; here it is drawn and its
     /// measured size is remembered for the position in the next frame.
     pub(super) fn selection_bar_ui(&mut self, ui: &mut Ui, th: &Theme) {
         let Some(bar) = self.sel_bar else {
+            self.signal.pad = None;
             return;
         };
         if self.input_blocked {
             self.sel_bar = None;
+            self.signal.pad = None;
             return;
         }
         let layout = self.sel_layout();
@@ -515,12 +503,65 @@ impl Editor {
         let (palette, page_scale) = (self.palette.clone(), self.page_scale());
         let link_id = ui.scope_id().with("sel_text_link");
         let mut text_actions = super::text_toolbar::Actions::default();
+        let chart_bar = self.chart_selection();
         let area = egui::Area::new(ui.scope_id().with(("sel_bar", &self.file.meta.id)))
             .order(egui::Order::Foreground)
             .fixed_pos(bar.min)
             .show(&ctx, |ui| {
                 ui.set_max_width(max_w);
                 lk.frame().show(ui, |ui| {
+                    // A coordinate system or one of its signals gets its own layout (user feedback 2026-12-17):
+                    // row 1 says what is selected, row 2 holds only what can be done there and wraps instead of
+                    // running off the screen, row 3 says in words what is possible.
+                    if chart_bar {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                self.signal_scope_header(ui, lk, th);
+                                separator(ui, lk);
+                                for entry in layout.common {
+                                    if common_button(ui, &mut self.text_icons, entry, lk) {
+                                        action = Some(Ok(entry.item));
+                                    }
+                                }
+                                if let Some(item) =
+                                    more_button(ui, &mut self.text_icons, &layout.more, lk, th)
+                                {
+                                    action = Some(Err(item));
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.set_max_width(max_w.min(620.0));
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (i, group) in layout.specific.iter().enumerate() {
+                                    if i > 0 {
+                                        separator(ui, lk);
+                                    }
+                                    for entry in group {
+                                        if let Some(c) = self.specific_button(ui, *entry, lk, th) {
+                                            command = Some(c);
+                                        }
+                                    }
+                                }
+                                if !layout.specific.is_empty() {
+                                    separator(ui, lk);
+                                }
+                                self.signal_buttons(ui, lk, th);
+                            });
+                            if let Some(hint) = self.signal_hint() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(crate::i18n::tx(hint))
+                                            .font(font(12.0, W::Medium))
+                                            .color(lk.ink.gamma_multiply(0.72)),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        });
+                        return;
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         if let Some(count) = layout.count {
@@ -587,6 +628,7 @@ impl Editor {
             ctx.request_repaint();
         }
         self.sel_bar = Some(measured);
+        self.signal_keypad_ui(&ctx, th, measured, lk);
         if let Some(command) = command {
             self.apply_touch_command(command);
             self.dirty = true;
@@ -623,6 +665,22 @@ impl Editor {
                 self.turn_selection(item == MoreItem::Mirror, 1);
             }
             Some(Err(MoreItem::Size)) => self.size_dialog = Some(SizeDialog::default()),
+            Some(Err(MoreItem::DiagramValues)) => {
+                if let Some(dg) = self.active_diagram() {
+                    self.diagram_action("Werte", &dg);
+                }
+            }
+            Some(Err(MoreItem::DiagramTidy)) => {
+                if let Some(dg) = self.active_diagram() {
+                    self.diagram_action("Glätten", &dg);
+                }
+            }
+            Some(Err(MoreItem::DiagramCurve)) => {
+                if let Some(dg) = self.active_diagram() {
+                    self.diagram_action("Ziehen", &dg);
+                }
+            }
+            Some(Err(MoreItem::DiagramDigits)) => self.begin_digit_recording(),
             Some(Err(MoreItem::Ungroup)) => {
                 let split = kritzel_core::schematic::split(self.elements(), &self.sel);
                 self.replace_after_command(split);
@@ -889,143 +947,6 @@ impl Editor {
         match entry.item {
             Item::InkWidth => self.sel_width_button(ui, lk, th),
             Item::Color => self.sel_color_button(ui, lk, th),
-            Item::ShapeFill => {
-                let filled = self.sel_filled();
-                let tip = if filled {
-                    "Füllung ändern oder entfernen"
-                } else {
-                    "Form füllen"
-                };
-                let resp = icon_button(
-                    ui,
-                    &mut self.text_icons,
-                    "mi_FormatColorFill",
-                    filled,
-                    lk,
-                    tip,
-                );
-                let line = self.sel_color();
-                let mut command = None;
-                let solid_now = self.sel_fill_solid();
-                // Fill color freely selectable (palette and custom colors); "Wie Linie" (like line) and "Keine" (none)
-                // as before.
-                let mut colors: Vec<i64> = Vec::new();
-                for c in self
-                    .palette
-                    .iter()
-                    .map(|c| *c as i32 as i64)
-                    .chain(self.custom_palette.iter().copied())
-                {
-                    if !colors.contains(&c) {
-                        colors.push(c);
-                    }
-                }
-                // "Deckend": the fill covers fully instead of the light tint. The choice is kept while the editor
-                // runs, and the menu stays open when it is toggled.
-                let mut solid = self.fill_solid.unwrap_or(solid_now);
-                let solid_start = solid;
-                // Hand-drawn shapes: how the fill is drawn (hatched, crossed or solid, like Excalidraw).
-                let pattern_now = self.sel_fill_pattern();
-                let mut pattern_pick = None;
-                // Menu rows and a switch like the other app menus (docs/UI_STYLE.md), swatches like the tool row.
-                let icons = &mut self.text_icons;
-                egui::Popup::menu(&resp)
-                    .app_menu()
-                    .frame(pointer::menu_frame(ui, th))
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                        ui.set_width(220.0);
-                        if let Some(current) = pattern_now {
-                            use kritzel_core::sketch::FillStyle;
-                            let styles = [FillStyle::Hachure, FillStyle::Cross, FillStyle::Solid];
-                            let chosen = styles.iter().position(|s| *s == current).unwrap_or(0);
-                            if let Some(i) = pointer::menu_segments(
-                                ui,
-                                th,
-                                "Muster",
-                                &["Schraffur", "Kreuz", "Voll"],
-                                chosen,
-                                None,
-                            ) {
-                                pattern_pick = Some(styles[i]);
-                            }
-                        }
-                        pointer::menu_caption(ui, th, "Füllfarbe");
-                        if pointer::menu_toggle(
-                            ui,
-                            icons,
-                            th,
-                            "mi_FormatColorFill",
-                            "Deckend",
-                            solid,
-                        )
-                        .clicked()
-                        {
-                            solid = !solid;
-                        }
-                        let fill = move |color: i64| {
-                            if solid {
-                                Command::FillSolid { color }
-                            } else {
-                                Command::FillColor { color }
-                            }
-                        };
-                        if line.is_some()
-                            && pointer::menu_row(ui, icons, th, "mi_Brush", "Wie Linie", "", true)
-                                .clicked()
-                        {
-                            command = line.map(fill);
-                            ui.close();
-                        }
-                        if pointer::menu_row(ui, icons, th, "mi_Close", "Keine", "", filled)
-                            .clicked()
-                        {
-                            command = Some(Command::ToggleFill);
-                            ui.close();
-                        }
-                        pointer::menu_separator(ui, th);
-                        for row in colors.chunks(6) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                ui.add_space(4.0);
-                                for &c in row {
-                                    let (rect, dot) =
-                                        ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                                    let col = ink::color(c, "");
-                                    let p = ui.painter();
-                                    p.circle_filled(
-                                        rect.center(),
-                                        11.0,
-                                        Color32::from_rgb(col.r(), col.g(), col.b()),
-                                    );
-                                    p.circle_stroke(
-                                        rect.center(),
-                                        11.0,
-                                        Stroke::new(0.5, th.line2),
-                                    );
-                                    if dot.hovered() {
-                                        p.circle_stroke(
-                                            rect.center(),
-                                            13.5,
-                                            Stroke::new(1.5, th.line2),
-                                        );
-                                    }
-                                    if dot.clicked() {
-                                        command = Some(fill(c));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                    });
-                if solid != solid_start {
-                    self.fill_solid = Some(solid);
-                }
-                if let Some(style) = pattern_pick {
-                    self.set_selection_fill_pattern(style);
-                }
-                command
-            }
             Item::AlignHandwriting => {
                 // Use the shared touch target height on Android. The bar wraps the label as one unit.
                 let lk = Look {
@@ -1554,8 +1475,11 @@ mod tests {
             "no bar above the selection bar"
         );
         ed.sel = vec!["g".into()];
-        let items: Vec<Item> = ed.sel_layout().items().map(|e| e.item).collect();
-        assert!(items.contains(&Item::DiagramAxes) && items.contains(&Item::DiagramValues));
+        let lay = ed.sel_layout();
+        let items: Vec<Item> = lay.items().map(|e| e.item).collect();
+        let more: Vec<MoreItem> = lay.more.iter().map(|e| e.item).collect();
+        assert!(items.contains(&Item::DiagramAxes));
+        assert!(more.contains(&MoreItem::DiagramValues));
         assert!(draw(&mut ed).is_some());
     }
 

@@ -605,10 +605,16 @@ Implemented right away:
 - Added **Scribble-to-Erase** (`kritzel-core/src/scribble_erase.rs`, with "Handschrift behalten" undo chip), **quick note symbols** (✓, ✗, •, !, ?, ▶ in `math_shapes.rs`), **optional text labels under ribbon icons** (`showIconLabels`), **pinned tabs** in both Ribbon and Classic views (`pinnedTabs`), **Focus / Pomodoro countdown timer** (`FocusTimer`), **inline animated GIF playback** (`render.rs::ImageLoader`), and **embedded Audio/Video media cards** inside `.kritzel` v1 ZIPs (`kritzel-core/src/media_clip.rs`).
 
 Tracked for future work (from GitHub #2):
-- **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges).
+- **Dockable / detachable toolbars and panels** (e.g. moving pen bar / favorites / ribbon to left/right/bottom edges). **Partly done 2026-12-16:** the favorites bar of the classic view can sit at the left, the right or the bottom edge (setting `favoritesSide`, `kritzel_core::toolbar::FavSide`; the page is fitted beside it, strokes never start on it). Free floating and detaching, and the other bars (page bar, tool row, selection bar), stay open.
 - **Rich text formatting bar (Word / Google Docs style)**: dedicated persistent or floating formatting strip for text boxes (headings, alignment, lists, colors, indentation, callouts) beyond the current inline text format bar.
 - **Handwriting OCR & math equation solver**: converting handwritten notes/equations to searchable text or LaTeX and evaluating expressions.
-- **Flood-fill / paint bucket tool** for closed ink shapes and diagrams.
+  **Step 1 done 2026-12-17 (teach your handwriting, GitHub #2):** the dialog "Zeichen anlernen" (long press or right-click
+  on "Mathe" › "Zeichen anlernen …", `editor_teach.rs`) lets the user write a math sign a few times, or teach strokes as
+  counter-examples. The examples (`kritzel_core::stroke_template`, template matching with a score instead of fixed
+  thresholds, settings key `mathTemplates`, local to the device) decide for roots in math mode and for all math signs
+  from drawing and holding; the geometric rules stay as the fallback. Still open: learning from "undo" after a
+  correction, digits and operators for the solver, tuning the thresholds with real strokes.
+- **Flood-fill / paint bucket tool** for closed ink shapes and diagrams. **Done 2026-12-16:** the paint bucket (`editor_bucket.rs`, core `region_fill.rs`) fills a shape, recolors an earlier fill or fills the closed area between the ink (gaps up to 5 points close); its options ("Deckend", "Füllung entfernen", "Muster") sit behind a long press, and it replaces "Form füllen" of the selection bar.
 - **In-app audio recording with synced playback & optional transcription** (in addition to embedded audio/video file cards).
 - **Reading-position sync / page bookmark across devices** (remembering last viewed page/scroll position per notebook across cloud sync).
   Checked 2026-12-12: the open page already travels inside the notebook (`lastPage` in `doc.json`, written when the
@@ -648,7 +654,8 @@ Open:
 Tracked for future work:
 - **Streaming video by link** (play an online video next to the notes). A pasted link opens in the browser today. Playing it
   inside the app needs a web view or a video decoder on every platform; check the size and battery cost before choosing one.
-- **Dark display of PDF pages alongside** (invert in the background raster thread, keep pictures readable).
+- ~~Dark display of PDF pages alongside~~ **Done 2026-12-12** ("Dunkel anzeigen" in the reading menu of the document
+  alongside; `paper::night`, applied to PDF images, ink and paper color). Pictures inside the PDF are inverted too.
 
 ## 2026-12-11: Third round of feedback (GitHub #2)
 
@@ -803,9 +810,8 @@ Checked on the tablet reports again; four reported problems were still open in v
 - Not checked yet with a running client in `xattr` mode (this machine syncs with files on demand off).
 - **Review of v0.4.4:** settings files no longer carry `systemFrame` (a window frame chosen against trouble with one
   desktop). The canvas menu test of the screen clip pointed one row too low after the merge of two branches.
-- **Looked at, not done in this round:** dark display of PDF pages alongside (the page white, highlighters and sharp
-  detail clips are drawn separately, so inverting the raster alone is not enough), dragging tools from "Weitere
-  Befehle" into the ribbon.
+- **Looked at, not done in this round:** dragging tools from "Weitere Befehle" into the ribbon. (The dark display of
+  PDF pages alongside was looked at here too, but is done since 2026-12-12: see "Dunkel anzeigen" below.)
 - **Missing Xournal++ background PDF** (FORMATS.md open item): done 2026-12-12, see below.
 
 ### Markdown notes: where they live (question 2026-12-12)
@@ -979,3 +985,82 @@ Plan, in this order:
 The requested interaction covers picking a signal under the pen, editing any cycle without losing the endpoints,
 pinning the phase, changing line styles and colors, handwritten digits, equations, adaptive ramps and optional
 two-second suggestions. See [Coordinate systems and signals](COORDINATE_SYSTEMS.md) for the controls and tests.
+
+## 2026-12-16: Pomodoro cycle and to-do app interface
+
+Implemented:
+- The focus timer is a real Pomodoro cycle (`kritzel-core/src/focus_cycle.rs`): focus, short break, focus, … and a long
+  break after a set number of rounds. Lengths, rounds and "start the next phase automatically" are set in the timer menu
+  under "Timer-Einstellungen …" (`focus.json` beside the configuration). Without auto-start the next phase waits for a click.
+- **Kritzel Tasks Protocol v1** (`docs/TASK_PROTOCOL.md`, `kritzel-core/src/task_protocol.rs`, `tasks_host.rs`): an open
+  REST/JSON interface, so every to-do app can be connected (tasks, tags, timer entries, tick off). The user enters the
+  server address and a token; the app announces what it can do in `GET /kritzel/v1/info`.
+- Choosing a task starts a focus phase with its estimate; phase start and end are reported as timer entries, and the task
+  can be ticked off from the timer menu (only on the user's click).
+
+Tracked for later: sound at the phase change, focus statistics per day, adapters for Todoist, Microsoft To Do and
+Nextcloud Tasks onto the same `Task` type, a folder variant of the protocol (JSON files) for the browser and Android,
+and a switch for the `tasks` query by tag in the menu.
+
+**2026-12-16 (later):** the to-do app can pause, resume and stop the running timer (`timer_control` in the Kritzel Tasks
+Protocol: `state` of the open timer entry, Kritzel reports its own pause/resume and polls every 5 seconds).
+
+**2026-12-17:** Todoist adapter for the focus timer (`kritzel-core/src/todoist.rs`, `tasks_host.rs`): choose the service
+in the timer settings, paste the personal API token; today's, overdue and undated tasks appear in the timer menu with
+their durations, and a task can be ticked off. Still open: Microsoft To Do and Nextcloud Tasks adapters, a free filter
+text for Todoist, and time tracking for Todoist (it has no timer entries; a comment per phase would be one way).
+
+## 2026-12-16: Navigation tree, importer and version restore
+
+Goal: refine navigation, imports and version history in Kritzel's own "Ruhiges Papier" look (`widgets.rs`,
+`material::card`, `new_menu.rs`) without rewriting Kritzel's architecture or hurting drawing speed.
+
+- **Navigation tree & page list polish (first pass in `notebook_navigation.rs`):**
+  - **Choose page kind on "Seite hinzufügen":** split button in the page column (`+ Seite hinzufügen | ▾`, plus right
+    click / long press) so a quick click still inserts a matching page immediately while `▾` lets the user choose the
+    background template (`Leer`, `Liniert`, `Kariert`, `Gepunktet` for both paper and endless pages), "Weitere Vorlagen …"
+    and custom saved templates (paper notebooks), "Unterseite hinzufügen" (nested under the active page) or "Aktuelle
+    Seite duplizieren".
+  - **Colored group rails:** expanded section groups draw a 2 pt vertical line in the group's color alongside their
+    children so nested groups stay unambiguous at a glance.
+  - **Subpage hierarchy in the page list:** `↳` marker for nested pages, fold/unfold carets for parent pages with
+    subpages, "Als Unterseite einrücken" / "Eine Ebene höher" / "Unterseite hinzufügen" in the page menu, and drag-onto-middle
+    nesting (edges reorder with a horizontal line; middle nests as a subpage with a framed highlight and pill badge).
+  - **Instant double-click inline rename:** clicking a row selects immediately while a second click within 300 ms starts
+    inline renaming (no single-click delay).
+  - **Resizable columns (desktop):** drag handles between the section and page columns and on the navigation's right
+    edge, persisted in settings (`navigationSectionsWidth`, `navigationPagesWidth`).
+- **Navigation tree, next stage:**
+  - **Two-step collapse to a slim section rail:** first click collapses the section column (leaving pages), second click
+    collapses to a ~44 pt icon rail with colored section dots/rings for one-click section switching.
+  - **Inline quick search & footer places:** compact search field at the top of the navigation (title hits first, cached
+    content snippets below, zero per-frame work while writing), plus quick jumps to Recent/Favorites and Trash.
+- **Calm 2-step import dialog & non-modal progress (`folder_import.rs`):**
+  - Reuse `widgets::option_card` for clear one-question-at-a-time screens (e.g., source choice → picked items with
+    structure choice cards) instead of crowding all options onto one screen.
+  - Show long imports in a non-modal floating progress card so users can keep reading or open already-imported notebooks
+    while the rest finishes in the background.
+- **OneNote `.onepkg` & Microsoft Graph cloud import with InkML (`kritzel_core::onenote`):**
+  - **`.onepkg` packages:** single-pass Microsoft Cabinet (LZX) extraction in Rust with bounded decompression budgets,
+    parallel `.one` parsing and explicit reporting of failed sections instead of silently omitting them.
+  - **Microsoft account import with real handwriting & pressure:** reuse Kritzel's existing OneDrive/Graph OAuth
+    (`onedrive.rs`) and InkML reader (`interchange/inkml`) via `includeinkML=true` (multipart `application/inkml+xml`
+    carries X/Y/pressure, color, width and opacity). Persist resumable progress (`donePageIds`, cross-page `linkMap`)
+    across Graph `429` throttling or disconnects without overwriting user-edited pages and without auto-restarting a
+    user-stopped import.
+  - **`.one` parser refinements:** ink pressure channel (`DIM_P`), Office equations (`PID_MATH_OBJECTS` `0x3499`),
+    superscript/subscript runs, table column widths (`0x1D66`), note tags and GUID-based `PageMetadata` matching
+    (`PID_PAGE_GUID`) so reordered pages never swap titles.
+- **Element-level visual restore in Version History (`versions_ui.rs`):**
+  - Add an "Änderungen zeigen" switch, per-element "Geändert / Gelöscht" badges with one-click "Wiederherstellen" /
+    "Kopieren" for a single box or stroke group, and "Als Kopie wiederherstellen" alongside full version restore.
+- **Onboarding & notebook merge:**
+  - Lightweight code-drawn first-run hints (theme-aware, never stale) that also detect existing synced folders on a second
+    device; merging notebooks into groups with single-step Ctrl+Z undo.
+
+## 2026-12-17: Paper of new notebooks as a general setting
+
+- **New notebooks take the paper of the last one:** a new notebook copies the paper (size and template) of the most
+  recently used notebook in the same folder, then of the storage location, instead of the fixed default. It came with the
+  iPad Workspace view (removed again, see `AGENTS.md`, "One app, not one per developer"), where it only applied to that
+  view. Wanted later as an ordinary setting next to "Neue Hefte" that every view respects, not as a mode branch.

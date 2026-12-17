@@ -126,6 +126,104 @@ fn the_page_runs_under_the_floating_bars_and_fits_beside_them() {
 }
 
 #[test]
+fn the_favorites_column_on_the_right_leaves_the_left_free_and_fits_the_page_beside_it() {
+    use kritzel_core::toolbar::FavSide;
+    let mut ed = editor_pages(2, Tool::Pen("BALLPOINT"));
+    ed.show_pages = false;
+    ed.fav_side = FavSide::Right;
+    let ctx = context();
+    frame(&mut ed, &ctx, 1400., vec![]);
+    frame(&mut ed, &ctx, 1400., vec![]);
+    let canvas = ed.canvas_rect.unwrap();
+    assert_eq!(
+        (ed.inset_left, ed.inset_right, ed.inset_bottom),
+        (0.0, 84.0, 0.0)
+    );
+    assert_eq!(ed.float_rects.len(), 1);
+    let bar = ed.float_rects[0];
+    assert_eq!(bar.right(), 1400.0 - 12.0, "bar hugs the right edge");
+    assert_eq!(bar.width(), 60.0);
+    // The fitted page starts at the left margin and ends before the bar.
+    let view = ed.view(canvas);
+    assert_eq!(view.to_screen(0.0, 0.0).x, 16.0);
+    assert!((view.to_screen(600.0, 0.0).x - (1400.0 - 84.0 - 16.0)).abs() < 0.5);
+    // No stroke starts on the bar, but one beside it does.
+    stroke(&mut ed, &ctx, bar.center().x, 400.);
+    assert!(
+        ed.elements().is_empty(),
+        "kein Strich auf der Leiste rechts"
+    );
+    stroke(&mut ed, &ctx, 300., 400.);
+    frame(&mut ed, &ctx, 1400., vec![]);
+    assert_eq!(ed.elements().len(), 1);
+}
+
+#[test]
+fn the_favorites_row_at_the_bottom_takes_height_and_the_page_bar_stays_left() {
+    use kritzel_core::toolbar::FavSide;
+    let mut ed = editor_pages(2, Tool::Pen("BALLPOINT"));
+    ed.show_pages = true;
+    ed.fav_side = FavSide::Bottom;
+    let ctx = context();
+    frame(&mut ed, &ctx, 1400., vec![]);
+    frame(&mut ed, &ctx, 1400., vec![]);
+    let canvas = ed.canvas_rect.unwrap();
+    // The page bar alone sits on the left now (120 = 12 + 96 wide + 12), nothing is taken at the right.
+    assert_eq!(
+        (ed.inset_left, ed.inset_right, ed.inset_bottom),
+        (12.0 + 96.0 + 12.0, 0.0, 86.0)
+    );
+    assert_eq!(ed.float_rects.len(), 2);
+    let row = ed.float_rects[0];
+    assert_eq!(row.height(), 66.0);
+    assert!(
+        row.width() <= 760.0 && row.left() >= 120.0 - 0.5,
+        "row starts beside the page bar"
+    );
+    assert!(
+        row.bottom() <= canvas.bottom() - 12.0 + 0.5,
+        "row stays inside the window"
+    );
+    // The free part for the page (and the zoom pill) ends above the row.
+    assert!(canvas.bottom() - ed.inset_bottom <= row.top() + 0.5);
+    // Hiding the bar gives the room back.
+    ed.show_favs = false;
+    frame(&mut ed, &ctx, 1400., vec![]);
+    assert_eq!(ed.inset_bottom, 0.0);
+}
+
+#[test]
+fn changing_the_side_fits_the_page_again_and_is_stored() {
+    use kritzel_core::toolbar::FavSide;
+    let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+    ed.show_pages = false;
+    let ctx = context();
+    frame(&mut ed, &ctx, 1400., vec![]);
+    frame(&mut ed, &ctx, 1400., vec![]);
+    let zoom_left = ed.zoom;
+    ed.choose_fav_side(FavSide::Right);
+    assert!(
+        ed.fit_pending && ed.favs_changed,
+        "refit and write to the settings"
+    );
+    frame(&mut ed, &ctx, 1400., vec![]);
+    assert_eq!(ed.inset_left, 0.0);
+    assert!(
+        (ed.zoom - zoom_left).abs() < 1e-3,
+        "same width is free on either side: {} {}",
+        ed.zoom,
+        zoom_left
+    );
+    let mut settings = kritzel_core::settings::Settings::default();
+    assert_eq!(ed.store_preferences(&mut settings), Ok(true));
+    assert_eq!(settings.favorites_side, FavSide::Right);
+    // The same side again changes nothing.
+    ed.fit_pending = false;
+    ed.set_fav_side(FavSide::Right);
+    assert!(!ed.fit_pending);
+}
+
+#[test]
 fn scrolling_view_centres_beside_the_bars_and_endless_keeps_the_fixed_edge() {
     let mut ed = editor_pages(3, Tool::Hand);
     ed.scroll_pages = true;

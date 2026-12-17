@@ -225,18 +225,7 @@ fn run(docs: &[(String, PathBuf)], query: &str, cancel: &AtomicBool) -> LibraryS
                 ));
             }
             let mut file = kritzel_core::storage::read_archive(path).ok()?;
-            let sources: Vec<String> = file
-                .meta
-                .pages
-                .iter()
-                .filter_map(|p| {
-                    p.extra
-                        .get("src")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_owned)
-                })
-                .collect();
-            for source in sources {
+            for source in kritzel_core::search::pdf_source_names(&file) {
                 let entry = format!("sources/{source}.pdf");
                 if file.entry(&entry).is_none()
                     && let Ok(bytes) =

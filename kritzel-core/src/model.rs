@@ -65,6 +65,21 @@ impl PageRef {
             .min(8) as usize
     }
 
+    /// Sets the subpage indentation depth (0 = top-level, clamped to 8). Returns `true` if changed.
+    pub fn set_navigation_depth(&mut self, depth: usize) -> bool {
+        let depth = depth.min(8);
+        if self.navigation_depth() == depth {
+            return false;
+        }
+        if depth == 0 {
+            self.extra.remove("navigationDepth");
+        } else {
+            self.extra
+                .insert("navigationDepth".into(), (depth as u64).into());
+        }
+        true
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.extra
             .get("title")
@@ -343,5 +358,31 @@ impl Element {
             Element::Diagram(e) => Some(&e.id),
             Element::Unknown(v) => v.get("id").and_then(Value::as_str),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_depth_clamps_and_clears_zero() {
+        let mut page = PageRef {
+            id: "p1".into(),
+            w: 595.0,
+            h: 842.0,
+            tpl: "BLANK".into(),
+            endless: None,
+            extra: Extra::default(),
+        };
+        assert_eq!(page.navigation_depth(), 0);
+        assert!(!page.set_navigation_depth(0));
+        assert!(page.set_navigation_depth(2));
+        assert_eq!(page.navigation_depth(), 2);
+        assert!(page.set_navigation_depth(99));
+        assert_eq!(page.navigation_depth(), 8);
+        assert!(page.set_navigation_depth(0));
+        assert_eq!(page.navigation_depth(), 0);
+        assert!(!page.extra.contains_key("navigationDepth"));
     }
 }

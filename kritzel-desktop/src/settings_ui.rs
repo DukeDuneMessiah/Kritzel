@@ -75,12 +75,15 @@ struct Info {
 }
 #[derive(Default)]
 struct PageResult {
+    quick_setup: bool,
     close: bool,
     pick_root: bool,
     export: bool,
     note_canvas_mode: Option<Option<CanvasMode>>,
     convert_canvas: Option<CanvasMode>,
     open_locations: bool,
+    /// Open the handwritten axis digits recorder in the active editor.
+    open_digit_recording: bool,
     /// "Importieren …" (import) on the "Farben" page: file picker for a GIMP palette.
     import_palette: bool,
     /// "Exportieren …" (export): file name and content of the GIMP palette.
@@ -280,12 +283,23 @@ impl App {
             self.learn_pen = false;
             search::clear(ctx);
         }
+        if actions.quick_setup {
+            self.setup = Some(crate::setup::Setup::new(&self.cfg.settings));
+        }
         if actions.pick_root {
             self.pick_root(ctx);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if actions.open_locations {
             self.locations_ui.open = true;
+        }
+        if actions.open_digit_recording {
+            if let Some(editor) = &mut self.editor {
+                editor.begin_digit_recording();
+                self.settings_open = false;
+            } else {
+                self.toast("Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.");
+            }
         }
         if let Some(editor) = &mut self.editor {
             if let Some(mode) = actions.note_canvas_mode {
@@ -409,24 +423,47 @@ fn render_page(
         let available = ui.available_size();
         ui.horizontal_top(|ui| {
             if wide {
+                let nav_w = if th.is_expressive() { 252. } else { 236. };
                 ui.allocate_ui_with_layout(
-                    vec2(236., available.y),
+                    vec2(nav_w, available.y),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        search.field(ui, th, icons);
-                        ui.add_space(8.);
-                        ui.spacing_mut().item_spacing.y = 2.;
-                        let searching = search.active();
-                        for (i, (label, icon)) in SECTIONS.iter().enumerate() {
-                            let on = !searching && state.section == i;
-                            if nav_item(ui, th, icons, label, icon, on).clicked() {
-                                state.section = i;
-                                search.clear_query();
+                        let mut render_nav = |ui: &mut egui::Ui| {
+                            search.field(ui, th, icons);
+                            ui.add_space(8.);
+                            ui.spacing_mut().item_spacing.y =
+                                if th.is_expressive() { 4. } else { 2. };
+                            let searching = search.active();
+                            for (i, (label, icon)) in SECTIONS.iter().enumerate() {
+                                let on = !searching && state.section == i;
+                                if nav_item(ui, th, icons, i, label, icon, on).clicked() {
+                                    state.section = i;
+                                    search.clear_query();
+                                }
                             }
+                        };
+                        if th.is_expressive() {
+                            egui::Frame::new()
+                                .fill(th.surface)
+                                .stroke(Stroke::new(1., th.line))
+                                .corner_radius(16.)
+                                .inner_margin(egui::Margin::same(10))
+                                .shadow(egui::Shadow {
+                                    offset: [0, 2],
+                                    blur: 12,
+                                    spread: 0,
+                                    color: Color32::from_black_alpha(if th.dark { 34 } else { 14 }),
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width(nav_w - 22.);
+                                    render_nav(ui);
+                                });
+                        } else {
+                            render_nav(ui);
                         }
                     },
                 );
-                ui.add_space(12.);
+                ui.add_space(if th.is_expressive() { 16. } else { 12. });
             }
             // Desktop: content at most 780 wide; tablet like the legacy Android app across the whole remaining width.
             let max_width = if cfg!(target_os = "android") {
@@ -477,34 +514,73 @@ fn nav_item(
     ui: &mut egui::Ui,
     th: &Theme,
     icons: &mut Icons,
+    index: usize,
     label: &str,
     icon: &'static str,
     active: bool,
 ) -> egui::Response {
     // Tablet like the legacy Android app: 48 dp rows without an icon.
     let android = cfg!(target_os = "android");
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(228., if android { 48. } else { 40. }),
-        egui::Sense::click(),
-    );
+    let expressive = th.is_expressive();
+    let row_w = if expressive {
+        ui.available_width().max(180.)
+    } else {
+        228.
+    };
+    let row_h = if android {
+        48.
+    } else if expressive {
+        42.
+    } else {
+        40.
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(row_w, row_h), egui::Sense::click());
+    let radius = if expressive { 11. } else { 10. };
     if active {
-        ui.painter().rect_filled(rect, 10., th.accc);
+        ui.painter().rect_filled(rect, radius, th.accc);
+        if expressive {
+            let bar = Rect::from_min_size(
+                pos2(rect.left() + 2., rect.center().y - 10.),
+                vec2(3.5, 20.),
+            );
+            ui.painter().rect_filled(bar, 2., th.acc);
+        }
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 10., th.hover());
+        ui.painter().rect_filled(rect, radius, th.hover());
     }
-    let color = if active { th.acc } else { th.ink };
+    let text_color = if active { th.acc } else { th.ink };
     if !android {
-        icons.paint(
-            ui.painter(),
-            pos2(rect.left() + 22., rect.center().y),
-            19.,
-            icon,
-            color,
-        );
+        if expressive {
+            let accent = th.section_accent(index);
+            let badge =
+                Rect::from_center_size(pos2(rect.left() + 24., rect.center().y), vec2(28., 28.));
+            let badge_fill = if active {
+                accent.gamma_multiply(if th.dark { 0.24 } else { 0.16 })
+            } else {
+                accent.gamma_multiply(if th.dark { 0.16 } else { 0.12 })
+            };
+            ui.painter().rect_filled(badge, 8., badge_fill);
+            icons.paint(ui.painter(), badge.center(), 17., icon, accent);
+        } else {
+            icons.paint(
+                ui.painter(),
+                pos2(rect.left() + 22., rect.center().y),
+                19.,
+                icon,
+                text_color,
+            );
+        }
     }
     ui.painter().text(
         pos2(
-            rect.left() + if android { 16. } else { 42. },
+            rect.left()
+                + if android {
+                    16.
+                } else if expressive {
+                    46.
+                } else {
+                    42.
+                },
             rect.center().y,
         ),
         Align2::LEFT_CENTER,
@@ -513,9 +589,9 @@ fn nav_item(
             if android { 16. } else { 14. },
             if active { W::Semi } else { W::Medium },
         ),
-        color,
+        text_color,
     );
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Response {
@@ -524,17 +600,20 @@ fn chip(ui: &mut egui::Ui, th: &Theme, label: &str, active: bool) -> egui::Respo
         .layout_no_wrap(crate::i18n::tx(label), font(13., W::Medium), th.ink);
     let (rect, response) =
         ui.allocate_exact_size(vec2(galley.size().x + 28., 34.), egui::Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        17.,
-        if active {
-            th.accc
-        } else if response.hovered() {
-            th.hover()
-        } else {
-            Color32::TRANSPARENT
-        },
-    );
+    let fill = if active {
+        th.accc
+    } else if response.hovered() {
+        th.hover()
+    } else if th.is_expressive() {
+        th.surface
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 17., fill);
+    if th.is_expressive() && !active {
+        ui.painter()
+            .rect_stroke(rect, 17., Stroke::new(1., th.line), StrokeKind::Inside);
+    }
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -1171,6 +1250,47 @@ fn header_bar_editor(
     changed
 }
 
+fn card_heading(ui: &mut egui::Ui, title: &str, th: &Theme) -> egui::Response {
+    if th.is_expressive() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.;
+            let (dot, _) = ui.allocate_exact_size(vec2(6., 14.), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), 3., th.acc.gamma_multiply(0.85));
+            ui.label(
+                egui::RichText::new(crate::i18n::tx(title).to_uppercase())
+                    .font(font(11.5, W::Semi))
+                    .color(th.muted),
+            )
+        })
+        .inner
+    } else {
+        ui.label(
+            egui::RichText::new(crate::i18n::tx(title).to_uppercase())
+                .font(font(11.5, W::Semi))
+                .color(th.muted),
+        )
+    }
+}
+
+fn card_frame(th: &Theme) -> egui::Frame {
+    let frame = egui::Frame::new()
+        .fill(th.surface)
+        .stroke(Stroke::new(1., th.line))
+        .corner_radius(if th.is_expressive() { 16. } else { 14. })
+        .inner_margin(egui::Margin::symmetric(16, 2));
+    if th.is_expressive() {
+        frame.shadow(egui::Shadow {
+            offset: [0, 2],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(if th.dark { 32 } else { 14 }),
+        })
+    } else {
+        frame
+    }
+}
+
 /// Card like in the settings, for other dialogs (export, …): heading, rows with a thin line.
 pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl FnOnce(&mut Card)) {
     if search::group(ui, title) {
@@ -1178,25 +1298,16 @@ pub(crate) fn section(ui: &mut egui::Ui, title: &str, th: &Theme, content: impl 
         return;
     }
     ui.add_space(6.);
-    let heading = ui.label(
-        egui::RichText::new(crate::i18n::tx(title).to_uppercase())
-            .font(font(11.5, W::Semi))
-            .color(th.muted),
-    );
+    let heading = card_heading(ui, title, th);
     search::jump(ui, title, &heading);
     let width = ui.available_width();
-    egui::Frame::new()
-        .fill(th.surface)
-        .stroke(Stroke::new(1., th.line))
-        .corner_radius(14.)
-        .inner_margin(egui::Margin::symmetric(16, 2))
-        .show(ui, |ui| {
-            ui.set_width((width - 34.).max(100.));
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing = vec2(10., 0.);
-                content(&mut Card { ui, th, rows: 0 });
-            });
+    card_frame(th).show(ui, |ui| {
+        ui.set_width((width - 34.).max(100.));
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 0.);
+            content(&mut Card { ui, th, rows: 0 });
         });
+    });
     ui.add_space(8.);
 }
 
@@ -1212,25 +1323,16 @@ fn card(
         return;
     }
     ui.add_space(6.);
-    let heading = ui.label(
-        egui::RichText::new(crate::i18n::tx(title).to_uppercase())
-            .font(font(11.5, W::Semi))
-            .color(th.muted),
-    );
+    let heading = card_heading(ui, title, th);
     search::jump(ui, title, &heading);
     let width = ui.available_width();
-    let response = egui::Frame::new()
-        .fill(th.surface)
-        .stroke(Stroke::new(1., th.line))
-        .corner_radius(14.)
-        .inner_margin(egui::Margin::symmetric(16, 2))
-        .show(ui, |ui| {
-            ui.set_width((width - 34.).max(100.));
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing = vec2(10., 0.);
-                content(&mut Card { ui, th, rows: 0 });
-            });
+    let response = card_frame(th).show(ui, |ui| {
+        ui.set_width((width - 34.).max(100.));
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 0.);
+            content(&mut Card { ui, th, rows: 0 });
         });
+    });
     #[cfg(test)]
     result.groups.push(response.response.rect);
     #[cfg(not(test))]
@@ -1583,6 +1685,17 @@ fn render_section(
     match state.section {
         // ---------------- General
         0 => {
+            let mut open_setup = false;
+            card(ui, "Schnelleinrichtung", th, result, |c| {
+                c.row(
+                    "Arbeitsweise wählen",
+                    Some("Ribbon oder Werkzeugzeile oben wählen und anschließend anpassen."),
+                    |ui| {
+                        open_setup = widgets::chip(ui, th, false, "Einrichtung öffnen").clicked();
+                    },
+                );
+            });
+            result.quick_setup |= open_setup;
             card(ui, "Darstellung", th, result, |c| {
                 use crate::settings_preview::{Mock, tiles};
                 // Bilingual title: whoever does not understand the current language still finds it. The languages
@@ -1643,18 +1756,48 @@ fn render_section(
                     },
                 );
                 c.stacked(
-                    "Anordnung",
-                    Some("Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite."),
+                    "Design-Stil",
+                    Some("Klassisch: schlichtes Papier und tiefes Schwarz. Atelier, Salbei und Morgenrot nutzen weichere Flächen und freundliche Farben – auch im Dunkelmodus."),
                     |ui| {
-                        tiles(
+                        use crate::theme::ThemeStyle;
+                        let mut style = ThemeStyle::parse(s.ui_theme());
+                        let options: Vec<_> = ThemeStyle::ALL
+                            .into_iter()
+                            .map(|item| (item, item.label(), Mock::Style(item)))
+                            .collect();
+                        if tiles(ui, th, &mut style, &options) {
+                            s.ui_theme = style.setting_value().to_string();
+                        }
+                    },
+                );
+                c.stacked(
+                    "Anordnung",
+                    Some("Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite. Werkzeugzeile oben: die klassische Ansicht, Stift, Textmarker und Radierer bekommen eine zweite Zeile mit Stiftarten, drei Dicken und den Farben."),
+                    |ui| {
+                        // The third tile is the classic view with the tool row at the top (`goodnotesStyle`), not a
+                        // separate view (see AGENTS.md, "One app, not one per developer").
+                        let mut view = if s.one_note_layout {
+                            0
+                        } else if s.goodnotes_style {
+                            2
+                        } else {
+                            1
+                        };
+                        if tiles(
                             ui,
                             th,
-                            &mut s.one_note_layout,
+                            &mut view,
                             &[
-                                (true, "Ribbon-Ansicht", Mock::OneNote),
-                                (false, "Klassisch", Mock::Classic),
+                                (0, "Ribbon-Ansicht", Mock::OneNote),
+                                (1, "Klassisch", Mock::Classic),
+                                (2, "Werkzeugzeile oben", Mock::RowClassic),
                             ],
-                        );
+                        ) {
+                            s.one_note_layout = view == 0;
+                            if view != 0 {
+                                s.goodnotes_style = view == 2;
+                            }
+                        }
                     },
                 );
                 if s.one_note_layout {
@@ -1678,16 +1821,24 @@ fn render_section(
                 // Goodnotes style (classic view, user request 2026-11-30) and right below it the selection bar it decides
                 // about: the tool row takes the top, so the selection bar then always sits at the selection.
                 if !s.one_note_layout {
-                    c.switch(
-                        &mut s.goodnotes_style,
-                        "Werkzeugzeile oben",
-                        Some("Stift, Textmarker und Radierer bekommen eine zweite Zeile: Stiftarten, drei Dicken und die Farben. Stift, Farbe und Dicke wählst du einzeln; die Farb- und Dickenauswahl neben dem Stift fällt weg."),
+                    use kritzel_core::toolbar::FavSide;
+                    c.choice(
+                        &mut s.favorites_side,
+                        &[
+                            (FavSide::Left, "Links"),
+                            (FavSide::Right, "Rechts"),
+                            (FavSide::Bottom, "Unten"),
+                        ],
+                        "Lieblingsstifte",
+                        Some("Wo die Leiste mit den gespeicherten Stiften sitzt (klassische Ansicht). Rechts oder unten ist praktisch, wenn die Hand die Stifte links verdeckt."),
                     );
+                }
+                if !s.one_note_layout {
                     c.preview(crate::settings_preview::Anim::Goodnotes(s.goodnotes_style));
                 }
                 // In the Goodnotes style the tool row is at the top and the selection bar always at the selection, so
                 // the choice is not shown there (user wish 2026-12-01).
-                if !(s.goodnotes_style && !s.one_note_layout) {
+                if s.one_note_layout || !s.goodnotes_style {
                     c.switch(
                         &mut s.selection_bar_top,
                         "Auswahlleiste oben in der Mitte",
@@ -1790,7 +1941,7 @@ fn render_section(
                     c.switch(
                         &mut s.library_show_recent,
                         "Zuletzt geöffnet zeigen",
-                        Some("Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast."),
+                        Some("Auf der Startseite ganz oben eine Reihe mit den Heften, die du zuletzt geöffnet hast."),
                     );
                     c.stacked(
                         "Vorschau der Hefte",
@@ -2136,17 +2287,15 @@ fn render_section(
                     Some("Glättet durchgezogene Linien nach dem Abheben. Bei Linienmustern bleiben die Abstände wie beim Zeichnen."),
                 );
                 c.preview(Anim::Smoothing(s.smoothing_level()));
-                let mut predict = s.pen_prediction.unwrap_or(!info.browser);
+                let mut predict = s.pen_prediction_enabled();
                 c.switch(
                     &mut predict,
                     "Stiftvorhersage",
-                    Some(if info.browser {
-                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt. Im Browser standardmässig aus."
-                    } else {
-                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt."
-                    }),
+                    Some(
+                        "Zeichnet ein kurzes Stück voraus, damit die Linie dem Stift näher folgt.",
+                    ),
                 );
-                if predict != s.pen_prediction.unwrap_or(!info.browser) {
+                if predict != s.pen_prediction_enabled() {
                     s.pen_prediction = Some(predict);
                 }
                 let mut ms = s.pen_prediction_ms.clamp(10, 80);
@@ -2452,7 +2601,58 @@ fn render_section(
                     "Winkelbeschriftung vorschlagen",
                     Some("Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten."),
                 );
+                c.switch(
+                    &mut s.chart_formulas,
+                    "Formeln automatisch zeigen",
+                    Some("Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste."),
+                );
             });
+            let mut open_digit_rec = false;
+            card(ui, "Koordinatensysteme", th, result, |c| {
+                let has_own = !s.glyph_json.trim().is_empty() && s.glyph_json.trim() != "{}";
+                let mut clear_own = false;
+                c.row(
+                    "Eigene Ziffern für Achsen",
+                    Some(if has_own {
+                        "Eigene Ziffern sind gespeichert. Alle Achsen verwenden deine Handschrift."
+                    } else {
+                        "Einmalig deine eigenen Ziffern schreiben, sonst wird die eingebaute Handschrift genutzt."
+                    }),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if crate::widgets::button(
+                                ui,
+                                th,
+                                icons,
+                                crate::widgets::Kind::Secondary,
+                                Some("mi_Draw"),
+                                if has_own {
+                                    "Bearbeiten …"
+                                } else {
+                                    "Aufnehmen …"
+                                },
+                                true,
+                            )
+                            .clicked()
+                            {
+                                open_digit_rec = true;
+                            }
+                            if has_own
+                                && crate::widgets::chip(ui, th, false, "Standard").clicked()
+                            {
+                                clear_own = true;
+                            }
+                        });
+                    },
+                );
+                if clear_own {
+                    s.glyph_json.clear();
+                }
+            });
+            if open_digit_rec {
+                result.open_digit_recording = true;
+            }
             // Everything about snapping in one card: the magnet, its parts as picture tiles (greyed out while the magnet
             // is off), guide lines, grid and catch radius (user wish 2026-12-11).
             card(ui, "Einrasten", th, result, |c| {
@@ -2575,21 +2775,25 @@ fn render_section(
             card(ui, "Radierer", th, result, |c| {
                 // Mode and size in one row (user wish 2026-12-11).
                 let mut radius = s.eraser_radius.clamp(3., 40.);
+                let mut mode = s.eraser_mode();
+                let modes = crate::editor::ERASER_MODES
+                    .map(|mode| (mode, crate::editor::eraser_mode_short_label(mode)));
                 c.pair(
                     "Modus",
                     |ui| {
-                        segmented(
-                            ui,
-                            th,
-                            &mut s.last_eraser_pixel,
-                            &[(false, "Ganzer Strich"), (true, "Pixel")],
-                        );
+                        if cfg!(any(target_os = "android", target_os = "ios")) {
+                            ui.spacing_mut().interact_size.y = 52.0;
+                        }
+                        segmented(ui, th, &mut mode, &modes);
                     },
                     "Grösse",
                     |ui| {
                         ui.add(egui::Slider::new(&mut radius, 3.0..=40.0).show_value(true));
                     },
                 );
+                if mode != s.eraser_mode() {
+                    s.set_eraser_mode(mode);
+                }
                 if radius != s.eraser_radius.clamp(3., 40.) {
                     s.eraser_radius = radius;
                 }

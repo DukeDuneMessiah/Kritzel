@@ -28,6 +28,9 @@ pub(super) struct Media {
     /// Open "Seite einfügen" (insert page) dialog: choice and format (0 = like the current page, otherwise
     /// `paper_picker::FORMATS[i - 1]`).
     pub insert_dialog: Option<(crate::paper_picker::Choice, usize)>,
+    /// Slot (page index, navigation depth) chosen in a page menu for the insert dialog or a saved template
+    /// (`editor_page_list`); `None`: right after the current page.
+    pub insert_place: Option<(usize, usize)>,
     /// Page overview (Android): selection mode and selected pages (from 0).
     /// "+" menu of the page bar (anchor) and dialogs for custom page templates.
     pub add_menu: Option<Rect>,
@@ -114,10 +117,19 @@ pub(super) struct PdfJob {
     at: (f64, f64),
     bytes: Arc<Vec<u8>>,
 }
+type PdfMatchResult = (Vec<Bounds>, Vec<(String, Bounds)>);
+
 struct PdfMatches {
     page: String,
-    bounds: Vec<Bounds>,
-    pending: Option<mpsc::Receiver<Vec<Bounds>>>,
+    query: String,
+    /// Highlight rectangles on the page's background PDF (fractions 0..1 of the page).
+    background: Vec<Bounds>,
+    /// Highlight rectangles on inserted PDF page images or PDF clips (in page coordinates), tagged with element ID.
+    elements: Vec<(String, Bounds)>,
+    /// Currently selected inserted PDF image/clip element ID and occurrence index within it.
+    active_element: Option<String>,
+    active_nth: usize,
+    pending: Option<mpsc::Receiver<PdfMatchResult>>,
 }
 impl Default for Media {
     fn default() -> Self {
@@ -128,6 +140,7 @@ impl Default for Media {
             overview: false,
             bg_dialog: None,
             insert_dialog: None,
+            insert_place: None,
             add_menu: None,
             tpl_save: None,
             tpl_delete: false,
@@ -172,27 +185,150 @@ impl Editor {
         self.media.matches.take().is_some()
     }
 
-    pub(super) fn show_pdf_matches(&mut self, ctx: &egui::Context, query: String) {
-        self.clear_pdf_matches();
+    pub(super) fn show_pdf_matches(
+        &mut self,
+        ctx: &egui::Context,
+        query: String,
+        active_element: Option<String>,
+        active_nth: usize,
+    ) {
         let page = self.page_ref().clone();
-        let Some((_, index, bytes)) = self.pdf_source(&page) else {
+        if let Some(existing) = &mut self.media.matches
+            && existing.page == page.id
+            && existing.query == query
+        {
+            existing.active_element = active_element;
+            existing.active_nth = active_nth;
             return;
-        };
+        }
+        self.clear_pdf_matches();
+        let bg = self
+            .pdf_source(&page)
+            .map(|(_, index, bytes)| (bytes, index));
+        // Inserted PDF pages (`src`/`idx`) and PDF clips (`clipText`) on the current page.
+        let mut pdf_elements: Vec<(String, Arc<Vec<u8>>, usize, Bounds)> = Vec::new();
+        let mut clip_elements: Vec<(String, kritzel_core::pdf_select::PageText, Bounds)> =
+            Vec::new();
+        let elements: Vec<kritzel_core::model::Element> = self.elements().to_vec();
+        for element in &elements {
+            let kritzel_core::model::Element::Image(image) = element else {
+                continue;
+            };
+            let rect = Bounds {
+                l: image.x,
+                t: image.y,
+                r: image.x + image.w,
+                b: image.y + image.h,
+            };
+            if let Some((source, index)) = assets::pdf_image_source(element) {
+                if let Some(bytes) = self.source_bytes(&source) {
+                    pdf_elements.push((image.id.clone(), bytes, index, rect));
+                }
+            } else if let Some(layout) = kritzel_core::clip_text::decode(image) {
+                clip_elements.push((image.id.clone(), layout, rect));
+            }
+        }
+        if bg.is_none() && pdf_elements.is_empty() && clip_elements.is_empty() {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
+        let job_query = query.clone();
         host::spawn_job(move || {
-            let bounds = std::panic::catch_unwind(|| pdf::page_matches(bytes, index, &query))
-                .ok()
-                .and_then(Result::ok)
+            let background = bg
+                .and_then(|(bytes, index)| {
+                    std::panic::catch_unwind(|| pdf::page_matches(bytes, index, &job_query))
+                        .ok()
+                        .and_then(Result::ok)
+                })
                 .unwrap_or_default();
-            let _ = tx.send(bounds);
+            let mut elem_bounds = Vec::new();
+            for (id, bytes, index, place) in pdf_elements {
+                let found =
+                    std::panic::catch_unwind(|| pdf::page_matches(bytes, index, &job_query))
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default();
+                let (w, h) = (place.r - place.l, place.b - place.t);
+                for b in found {
+                    elem_bounds.push((
+                        id.clone(),
+                        Bounds {
+                            l: place.l + b.l * w,
+                            t: place.t + b.t * h,
+                            r: place.l + b.r * w,
+                            b: place.t + b.b * h,
+                        },
+                    ));
+                }
+            }
+            for (id, layout, place) in clip_elements {
+                let (w, h) = (place.r - place.l, place.b - place.t);
+                for b in layout.match_bounds(&job_query) {
+                    elem_bounds.push((
+                        id.clone(),
+                        Bounds {
+                            l: place.l + b.l * w,
+                            t: place.t + b.t * h,
+                            r: place.l + b.r * w,
+                            b: place.t + b.b * h,
+                        },
+                    ));
+                }
+            }
+            let _ = tx.send((background, elem_bounds));
             ctx.request_repaint();
         });
         self.media.matches = Some(PdfMatches {
             page: page.id,
-            bounds: vec![],
+            query,
+            background: vec![],
+            elements: vec![],
+            active_element,
+            active_nth,
             pending: Some(rx),
         });
+    }
+
+    fn poll_pdf_matches(&mut self) {
+        let Some(matches) = &mut self.media.matches else {
+            return;
+        };
+        let Some(pending) = &matches.pending else {
+            return;
+        };
+        match pending.try_recv() {
+            Ok((background, elements)) => {
+                matches.background = background;
+                matches.elements = elements;
+                matches.pending = None;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => matches.pending = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Center of the `nth` highlighted match inside an inserted PDF image or clip (page coordinates), if ready.
+    pub(super) fn pdf_element_match_point(
+        &mut self,
+        page: &str,
+        element: &str,
+        nth: usize,
+    ) -> Option<(f64, f64)> {
+        self.poll_pdf_matches();
+        let matches = self.media.matches.as_ref()?;
+        if matches.page != page || matches.pending.is_some() {
+            return None;
+        }
+        let mut iter = matches.elements.iter().filter(|(id, _)| id == element);
+        let first = iter.next()?;
+        let chosen = if nth == 0 {
+            first
+        } else {
+            iter.nth(nth - 1).unwrap_or(first)
+        };
+        let (_, b) = chosen;
+        Some(((b.l + b.r) / 2.0, (b.t + b.b) / 2.0))
     }
 
     pub(super) fn paint_pdf_matches(
@@ -201,30 +337,63 @@ impl Editor {
         page: &PageRef,
         rect: Rect,
     ) {
-        let Some(matches) = &mut self.media.matches else {
+        self.poll_pdf_matches();
+        let Some(matches) = &self.media.matches else {
             return;
         };
-        if matches.page != page.id {
+        if matches.page != page.id || matches.background.is_empty() {
             return;
-        }
-        if let Some(pending) = &matches.pending {
-            match pending.try_recv() {
-                Ok(bounds) => {
-                    matches.bounds = bounds;
-                    matches.pending = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => matches.pending = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
         }
         let to_screen =
             |x: f64, y: f64| rect.min + vec2(x as f32 * rect.width(), y as f32 * rect.height());
-        for bounds in &matches.bounds {
+        for bounds in &matches.background {
             let area =
                 Rect::from_min_max(to_screen(bounds.l, bounds.t), to_screen(bounds.r, bounds.b))
                     .intersect(rect);
             if area.is_positive() {
                 painter.rect_filled(area, 1.0, Color32::from_rgba_unmultiplied(255, 197, 0, 96));
+            }
+        }
+    }
+
+    /// Highlight rectangles on inserted PDF page images and clips, drawn over the finished elements layer.
+    pub(super) fn paint_pdf_element_matches(
+        &mut self,
+        painter: &egui::Painter,
+        page: &str,
+        view: super::View,
+    ) {
+        self.poll_pdf_matches();
+        let Some(matches) = &self.media.matches else {
+            return;
+        };
+        if matches.page != page || matches.elements.is_empty() {
+            return;
+        }
+        let clip = painter.clip_rect();
+        let mut seen_in_active = 0usize;
+        for (id, bounds) in &matches.elements {
+            let is_elem = matches.active_element.as_deref() == Some(id.as_str());
+            let active = is_elem && seen_in_active == matches.active_nth;
+            if is_elem {
+                seen_in_active += 1;
+            }
+            let area = Rect::from_min_max(
+                view.to_screen(bounds.l as f32, bounds.t as f32),
+                view.to_screen(bounds.r as f32, bounds.b as f32),
+            );
+            if !area.intersects(clip) {
+                continue;
+            }
+            let fill = Color32::from_rgba_unmultiplied(255, 197, 0, if active { 125 } else { 78 });
+            painter.rect_filled(area, 2.0, fill);
+            if active {
+                painter.rect_stroke(
+                    area,
+                    2.0,
+                    egui::Stroke::new(2.0, Color32::from_rgb(0xF5, 0x8A, 0x00)),
+                    egui::StrokeKind::Outside,
+                );
             }
         }
     }
@@ -1554,9 +1723,9 @@ impl Editor {
         if action == 31 {
             let active = self.active_mut();
             if active.focus_timer.is_some() {
-                active.focus_timer = None;
+                active.stop_focus_timer();
             } else {
-                active.start_focus_timer("Fokus", 25);
+                active.start_focus_timer(kritzel_core::focus_cycle::Phase::Focus, None);
             }
             return None;
         }
@@ -1625,23 +1794,37 @@ impl Editor {
         result.err().map(EdAction::Toast)
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_dialog_open(&self) -> bool {
+        self.media.insert_dialog.is_some()
+    }
+
     /// Opens "Seite einfügen" (insert page): template, spacing and paper color like the current page (a PDF page
-    /// suggests blank paper), format like the current page.
-    pub(super) fn open_insert_dialog(&mut self) {
-        if !self.can_add_paper_pages() {
+    /// suggests blank paper), format like the current page (or A4 portrait when starting from an endless page).
+    pub(crate) fn open_insert_dialog(&mut self) {
+        if !self.can_add_paper_pages() && !self.mixes_pages() {
             self.pending_toast =
                 Some("In diesem Heft können keine Papierseiten eingefügt werden.".into());
             return;
         }
         let mut choice = crate::paper_picker::Choice::of(self.page_ref());
-        if self.page_ref().extra.contains_key("src") {
-            choice = crate::paper_picker::Choice {
-                tpl: "BLANK".into(),
-                mm: 0.0,
-                paper: None,
-            };
-        }
-        self.media.insert_dialog = Some((choice, 0));
+        let default_format = if self.page_ref().endless == Some(true) {
+            if let Some(cfg) = &self.endless_config {
+                choice.tpl = cfg.bg.clone();
+                choice.paper = cfg.paper;
+            }
+            1
+        } else {
+            if self.page_ref().extra.contains_key("src") {
+                choice = crate::paper_picker::Choice {
+                    tpl: "BLANK".into(),
+                    mm: 0.0,
+                    paper: None,
+                };
+            }
+            0
+        };
+        self.media.insert_dialog = Some((choice, default_format));
     }
 
     /// New paper page after the current one with template, spacing and paper color from `choice`, format `w` × `h`
@@ -1660,9 +1843,13 @@ impl Editor {
             choice.spacing_pt(),
             choice.paper,
         )?;
+        let (index, depth) = self.take_insert_place();
         let at = self
-            .insert_page_like(self.page + 1, &like)
+            .insert_page_like(index, &like)
             .ok_or_else(|| self.pending_toast.take().unwrap_or_default())?;
+        if let Some(depth) = depth {
+            self.place_depth(at, depth);
+        }
         self.invalidate_shapes();
         self.strip_cache.clear();
         Ok(at)
@@ -1709,12 +1896,14 @@ impl Editor {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    let same = format!(
-                        "Wie diese Seite ({})",
-                        crate::paper_picker::format_name(here.0, here.1)
-                    );
-                    if crate::material::chip(ui, th, format == 0, &same) {
-                        format = 0;
+                    if self.page_ref().endless != Some(true) {
+                        let same = format!(
+                            "Wie diese Seite ({})",
+                            crate::paper_picker::format_name(here.0, here.1)
+                        );
+                        if crate::material::chip(ui, th, format == 0, &same) {
+                            format = 0;
+                        }
                     }
                     for (i, (name, _, _)) in crate::paper_picker::FORMATS.iter().enumerate() {
                         if crate::material::chip(ui, th, format == i + 1, name) {
@@ -1734,6 +1923,7 @@ impl Editor {
             }
         } else if pressed == Some(0) || modal.should_close() {
             self.media.insert_dialog = None;
+            self.media.insert_place = None;
         } else {
             self.media.insert_dialog = Some((choice, format));
         }

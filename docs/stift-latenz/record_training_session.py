@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded background recording with a completion manifest; optionally a narrowly scoped Git push."""
+"""Bounded local-only recording with a completion manifest. Never publishes data."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -24,7 +24,6 @@ def write(path, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seconds', type=int, default=600)
-    parser.add_argument('--publish', action='store_true')
     parser.add_argument('--label', default='onenote-alltag')
     parser.add_argument('--feedback', default='')
     args = parser.parse_args()
@@ -47,7 +46,7 @@ def main():
                    source_commit=source_commit,
                    user_feedback=args.feedback,
                    model_sha256=hashlib.sha256((ROOT / 'kritzel-core/src/ink_model.bin').read_bytes()).hexdigest(),
-                   features=False, publish_requested=args.publish)
+                   features=False)
     write(session_file, session)
     with (diagnostics / 'stdout.txt').open('w', encoding='utf-8') as stdout, (diagnostics / 'stderr.txt').open('w', encoding='utf-8') as stderr:
         child = subprocess.Popen([sys.executable, str(ROOT / 'docs/stift-latenz/windows_stift_mitschnitt.py'),
@@ -77,26 +76,6 @@ def main():
     write(session_file, session)
     subprocess.run([sys.executable, str(ROOT / 'docs/stift-latenz/organize_training.py')], cwd=ROOT, check=True)
     completion = dict(status='saved_and_indexed', ended_utc=now(), session_file=session_file.relative_to(ROOT).as_posix())
-    write(diagnostics / 'completion.json', completion)
-    if not args.publish:
-        return
-    # Do not include unrelated staged changes in an automatic commit.
-    git = lambda *a: subprocess.run(['git', '-C', str(ROOT), *a], check=True, capture_output=True, text=True, encoding='utf-8')
-    allowed = {raw.relative_to(ROOT).as_posix(), session_file.relative_to(ROOT).as_posix(), 'trainingsdaten/corpus.json'}
-    try:
-        if git('branch', '--show-current').stdout.strip() != 'main':
-            raise RuntimeError('Branch wurde gewechselt; Aufnahme bleibt lokal gesichert, kein automatischer Commit.')
-        staged = set(git('diff', '--cached', '--name-only').stdout.splitlines())
-        if staged - allowed:
-            raise RuntimeError('Andere vorgemerkte Änderungen vorhanden; Aufnahme bleibt lokal gesichert.')
-        git('add', '--', *sorted(allowed))
-        git('commit', '-m', f'data: OneNote-Stiftaufnahme {session_id} und Korpusmanifest')
-        commit = git('rev-parse', 'HEAD').stdout.strip()
-        git('push', 'upstream', 'main')
-        completion.update(status='pushed', commit=commit)
-    except (subprocess.CalledProcessError, RuntimeError) as error:
-        completion.update(status='saved_publish_pending', error=str(error),
-                          details=getattr(error, 'stderr', None))
     write(diagnostics / 'completion.json', completion)
 
 

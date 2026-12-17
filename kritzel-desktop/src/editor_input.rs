@@ -225,6 +225,8 @@ impl Editor {
             && !self.float_rects.iter().any(|r| r.contains(pos))
             && !self.card_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
+            && !self.signal.pad.is_some_and(|r| r.contains(pos))
+            && !self.signal.panels.iter().any(|(_, r)| r.contains(pos))
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
             && !self.study.tape_bar.is_some_and(|bar| bar.contains(pos))
             && !self.add_hold_rect.is_some_and(|bar| bar.contains(pos))
@@ -533,6 +535,11 @@ impl Editor {
                 } else {
                     self.begin_shape(x as f64, y as f64);
                 }
+            }
+        } else if self.tool == Tool::Bucket {
+            // A tap fills at once; nothing is drawn, so there is nothing to finish on lifting.
+            if cx.on_page(x, y) {
+                self.bucket_tap(x as f64, y as f64);
             }
         } else if self.tool == Tool::Laser {
             self.laser_down(x as f64, y as f64, ui.input(|i| i.time));

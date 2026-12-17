@@ -4,6 +4,70 @@ The code is a shared Rust core with one UI (`kritzel-desktop`). Where the **new 
 intentionally behaves differently from the PC is listed here. In code these are `cfg!(target_os = "android")` branches, each with a
 comment mentioning "tablet" or "legacy Android app".
 
+## iOS build preparation (2026-12-14)
+
+The iPad entry point starts the shared UI with winit's UIKit event loop. GitHub Actions checks
+the executable for `aarch64-apple-ios`. The manual Codemagic workflow builds the executable
+and packages it with `kritzel-ios/Info.plist` as `Kritzel-unsigned.ipa` for device signing.
+The app uses its current sandbox's `Documents/Kritzel` for the default notebook storage and
+keeps preferences in `Library/Application Support/Kritzel`.
+
+For device testing, Codemagic pins Xcode 26.2 and uses a separate Cargo target directory.
+The current winit 0.30 host uses the legacy UIKit lifecycle. Linking it with SDK 27 causes
+an immediate launch trap on iPadOS 27 in
+`UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`.
+SDK 26 is a temporary compatibility measure. The host must adopt UIScene before
+moving to SDK 27. The packaging log records the executable's SDK with `vtool`.
+
+The patched iOS winit host reports the full UIKit view size as its drawable
+inner size. Metal surface creation/resizing and egui input therefore use the
+same dimensions in fullscreen and windowed mode. Touch locations are relative
+to that view. The previous safe-area-sized surface scaled the drawing relative
+to the touch coordinates.
+
+The iOS input adapter queries the legacy UIKit key window's safe-area insets
+on each input frame and converts UIKit points using the current egui zoom.
+This follows rotation and window resizing, including decreasing insets.
+egui-winit's scene-based safe-area query misses the legacy UIKit window.
+The adapter reserves the status-bar and home-indicator regions in egui's content
+area. The iOS host also gives
+the shared app a child Ui bounded and clipped to that content rectangle:
+eframe's root Ui spans the full viewport regardless of safe-area insets.
+Pointer coordinates stay in the same viewport coordinate system. A headless
+egui regression test checks layout bounds across rotation and a moved/resized
+window. A second headless test checks visible button hits at different window
+sizes and zoom levels. iPad display and touch behavior still require device verification.
+
+The UIKit touch adapter preserves `UITouchType::Pencil` in bit 63 of winit's
+touch ID. Kritzel registers those contacts as pen identities before shared
+input processing, including pressureless release/cancellation. Finger contacts
+keep their type regardless of pressure. Apple Pencil models without pressure
+reporting therefore use the same pen classification. A headless test covers
+this identity contract. Pressure and drawing latency still require device tests.
+
+For widget interaction, the iOS adapter promotes Pencil contacts to primary
+pointer events even when a resting finger owns egui-winit's first-touch pointer.
+It suppresses duplicate promoted pointers during Pencil input, cancels an
+existing finger press on takeover and uses the Pencil's release position.
+The original touch events remain available for shared stroke processing.
+Headless tests cover a resting finger, quick repeated taps within one frame,
+and cancellation without selecting a tool.
+
+| Topic | Existing hosts | iOS compatibility build | Code |
+|---|---|---|---|
+| eframe features | Existing GPU, fonts, Wayland, X11 and clipboard features are preserved, including Android's NativeActivity feature | GPU and fonts only; the desktop clipboard's arboard/Wayland dependency is excluded. System clipboard integration still needs an iOS implementation | `kritzel-desktop/Cargo.toml` |
+| Desktop tablet drivers | Windows and Linux include octotablet. macOS, Android and browser builds exclude it | Apple Pencil input still needs device verification | `kritzel-desktop/Cargo.toml` |
+
+The iOS compatibility build excludes `rfd`, which has no UIKit backend. Its temporary
+`dialoge_ios.rs` adapter logs an unsupported request and returns cancellation for folder selection,
+file selection and save dialogs. It never supplies a fake path or reports a successful export.
+This is compiler bring-up only: native document selection must replace it before shipping an iOS app.
+Desktop, browser and Android dialog implementations are preserved.
+
+The iPad work includes build configuration, startup, file access, drawable geometry
+and Pencil event adaptation. Device drawing latency has not been measured.
+The latest input fixes still require compilation and device acceptance.
+
 ## Rule for new features
 
 **When something new is built or changed on the PC (or in the browser), check whether it needs to be adapted for the new Android
@@ -100,9 +164,10 @@ The result of the check belongs in the commit message ("Tablet: adapted" or "Tab
 | Tooltips | Buttons show a tooltip on hover | No hover tooltips at all (`tooltip_delay` infinite): a tap leaves the pointer resting on the button and its tooltip covered the tools beside it (GitHub #2). Labels under the icons name the tools instead | `theme.rs`, `editor.rs`, `editor_ribbon.rs`, `notebook_tabs.rs` |
 | Resting palm while writing | Touch contacts overlapping a pen stroke are ignored through their release; a contact that landed before the pen came close puts the view back (no page flip) | Also reject touch contacts that begin immediately after the stylus, and keep them blocked until all contacts have lifted. Open: Android's own palm verdict (`FLAG_CANCELED`, `TOOL_TYPE_PALM`) is not read by the patched winit yet | `editor.rs`, `editor_input.rs`, `vendor/winit` |
 | PDF alongside toolbar | In the pane header | Floats over the pane while editing. It is hidden behind full-screen Settings. | `editor_split.rs`, `settings_ui.rs` |
+| Side of the favorites bar (classic view, 2026-12) | Settings › Lieblingsstifte (Links / Rechts / Unten) and the view menu "Stifte links / rechts / unten" | Only in the settings (the view menu has no side choice, and the bar cannot be hidden). Same bar, 60 dp wide column or 66 dp high row, so the 48 dp touch targets stay. Not checked on a device | `editor.rs` (`fav_side`, `set_fav_side`), `settings_ui.rs`, `kritzel-core/src/toolbar.rs` (`FavSide`) |
 | Search settings | Search by setting name and description across all groups, then jump straight to the group | Same search with touch-size results and the system keyboard | `settings_search.rs` |
 | Notebook navigation | Optional side-by-side section tree and page list in Ribbon view, above the canvas in narrow windows. The header starts with the toggle, undo, redo and the sections; the subject picker sits on top of the tree | Same responsive layout with 48 dp rows, 48 dp header buttons (undo, redo, toggle) without hover tips and long press for page actions. The rename dialog opens the keyboard when the field is tapped | `notebook_navigation.rs` |
-| Sections sidebar: menus and sorting (2026-12-11) | Right click on a notebook, group, page or the free space opens its menu; notebooks and pages are sorted by dragging, or with "Nach oben"/"Nach unten" in the menu. Names are typed into the row | Long press opens the menus; a finger drag scrolls the list, so sorting is only in the menus. 48 dp rows | `notebook_navigation.rs` |
+| Sections sidebar: menus and sorting (2026-12-11, updated 2026-12-16) | Right click on a notebook, group, page or the free space opens its menu; notebooks and pages are sorted by dragging (pages dropped onto the middle of a row nest as subpages), or via the menu; double-clicking a row renames inline without single-click delay; column widths are resizable by dragging the dividers; split "Seite hinzufügen \| ▾" button picks page kind (right click or `▾`) | Long press opens the menus; a finger drag scrolls the list, so sorting and subpage indent/outdent are only in the menus; no double-click rename or drag-resize dividers; split "Seite hinzufügen \| ▾" button uses 48 dp touch targets without hover tips | `notebook_navigation.rs` |
 | Page sidebar (classic view) | Plus, overview, page menu "⋯", collapse, up, down; Ctrl/Shift+click select pages, right-click opens the page menu for the selection (`editor_page_panel.rs`) | "+", page menu "⋯" and "collapse" (wish 2026-11-11); holding a preview opens the page menu, "Auswählen" there switches to tapping to select | `editor.rs` (`strip`, `cfg!(target_os = "android")`) |
 | Hovering pen | A hovering stylus gets the ring (`PenInput::hover_pos`); the tool icon is off by default (switch `hoverToolIcon`, "Werkzeugsymbol an der Stiftspitze"); a mouse keeps its pointer. With `hoverDot` off no cursor dot is drawn over the page | Hover does not arrive as a pointer: the eraser circle and a small tool icon with a ring in stroke width follow `pen_hover`; the patched winit requests a frame on every hover event for this. Switch `hoverToolIcon`, on by default on the tablet. Unchecked whether every device delivers hover events. | `editor.rs` (`paint_hover_marker`), `vendor/winit/.../android/mod.rs` |
 | Share pen looks | System save dialog and file picker | Via the same dialogs (`dialoge.rs`) as the palette; not checked on the device. | `settings_ui.rs` |
@@ -184,4 +249,7 @@ handwriting recognition, OneDrive indicators, keyboard covering dialogs.
 | Shape popup "Zurück zum Stift", Tab pin button, Focus timer pill | Compact desktop targets (`30–34 pt`) | `44–48 dp` touch targets; shape popup scrolls cleanly inside short viewports | `editor_tools.rs`, `notebook_tabs.rs` |
 | Color swatches (shape colors in Settings › Modi) | 30 pt targets | 44 dp targets | `widgets::color_swatch` |
 | Handles of signals and axis ends in coordinate systems | 12 pt reach, handles separated by 28 pt, 5 pt drag threshold | 24 dp finger reach, 50 dp separation, 9 dp drag threshold. A finger on a handle drags it instead of panning | `editor_signal` |
+| Values and formulas of signals (T, A, anchor, f(x)) | Text field takes keyboard focus; keypad below the bar with 44 pt keys, menu rows 34–42 pt | Field does not take focus (no on-screen keyboard over the page); the keypad is the input, 52 dp keys, 52 dp menu rows | `editor_signal` (`entry_ui`, `signal_keypad_ui`), `widgets::keypad`, `widgets::detail_row` |
+| Formula box beside a chart | Rows 34 pt, icons 34 pt, opened from the "ƒ(x)" tab when the pen or mouse hovers the chart | Rows and icons 44 dp; without hover the tab shows for the chart last pressed or selected | `editor_signal` (`formula_panels_ui`) |
 | Embedded audio & video clips | Extracted to temp cache off-thread and opened with OS default player (`xdg-open` / `ShellExecuteW`) | Written via `MediaStore` (`Download/Kritzel`) and opened via Android chooser (`dialoge::share_bytes`); `view_saved` resolves MIME type by extension | `editor_media.rs` (`play_media_clip`), `dialoge.rs` |
+| Focus timer pill and timer menu (Pomodoro cycle, to-do app) | Pill 188 × 30 pt; menu rows 32 pt | Pill 224 × 44 dp; settings in a `material::card` dialog. Not in the browser build: no direct network access (`tasks_host.rs` skips every call) | `editor_tools.rs`, `tasks_host.rs` |

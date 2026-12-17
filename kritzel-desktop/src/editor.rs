@@ -13,12 +13,32 @@ use eframe::egui::{
     pos2, vec2,
 };
 use kritzel_core::KritzelFile;
+use kritzel_core::eraser::EraserMode;
 use kritzel_core::geom;
 use kritzel_core::model::{Element, PageRef};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use web_time::Instant;
+
+pub(crate) const ERASER_MODES: [EraserMode; 3] =
+    [EraserMode::Standard, EraserMode::Pixel, EraserMode::Stroke];
+
+fn eraser_mode_label(mode: EraserMode) -> &'static str {
+    match mode {
+        EraserMode::Standard => "Standardradierer",
+        EraserMode::Pixel => "Präzisionsradierer",
+        EraserMode::Stroke => "Strichradierer",
+    }
+}
+
+pub(crate) fn eraser_mode_short_label(mode: EraserMode) -> &'static str {
+    match mode {
+        EraserMode::Standard => "Standard",
+        EraserMode::Pixel => "Präzision",
+        EraserMode::Stroke => "Strich",
+    }
+}
 
 /// Look of the marker under the hovering pen tip (setting `hoverStyle`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +177,8 @@ mod modes;
 mod object_touch;
 #[path = "editor_page_history.rs"]
 mod page_history;
+#[path = "editor_page_list.rs"]
+mod page_list;
 #[path = "editor_page_panel.rs"]
 mod page_panel;
 #[path = "editor_paint.rs"]
@@ -193,10 +215,14 @@ mod task_picker;
 #[path = "editor_zoom.rs"]
 mod zoom;
 pub(crate) use math::math_demo;
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use page_list::{PAGE_MENU_WIDTH, PageKind, PageListChoice, PagePlace};
 pub use ribbon::Ribbon;
 pub(crate) use ribbon::draw_toolbar_settings;
 #[path = "editor_bookmarks.rs"]
 mod bookmarks;
+#[path = "editor_bucket.rs"]
+mod bucket;
 #[path = "editor_print_frames.rs"]
 mod frame_edit;
 #[path = "editor_handwriting.rs"]
@@ -220,6 +246,8 @@ mod search;
 mod shape_hold;
 #[path = "editor_split.rs"]
 mod split;
+#[path = "editor_teach.rs"]
+mod teach;
 pub(crate) use split::Split as AlongsidePdf;
 #[path = "editor_study.rs"]
 mod study;
@@ -235,7 +263,7 @@ use view::{CanvasFrame, View};
 /// Tools of the classic header bar in their order; same order as `kritzel_core::toolbar::TOOLS`.
 /// Saved pens and the page sidebar are in the "Ansicht" (view) menu, the modes behind one button (17), tape and study
 /// mode behind one button (6; it shows the study mode while that is on).
-const RAIL_ORDER: [u8; 11] = [11, 0, 1, 2, 3, 14, 5, 18, 17, 6, 9];
+const RAIL_ORDER: [u8; 12] = [11, 0, 1, 2, 3, 14, 5, 18, 19, 17, 6, 9];
 
 /// Highlight of an anchored comment: area, color and the text box it follows.
 /// Highlight of a comment: area, color, the text box it follows and the comment's id.
@@ -318,6 +346,8 @@ enum Tool {
     Shape,
     /// Laser pointer: a fading line or a dot, nothing is written (`editor_laser.rs`).
     Laser,
+    /// Paint bucket: a tap fills the closed area around it with the pen color (`editor_bucket.rs`).
+    Bucket,
 }
 
 struct Cached {
@@ -424,6 +454,8 @@ pub enum EdAction {
     ScribbleErase(bool),
     /// Setting "Mathe-Modus" (math mode) from the ribbon.
     MathMode(bool),
+    /// The user's taught examples of math signs, as the settings text (dialog "Zeichen anlernen").
+    MathTemplates(String),
     /// Setting "Schaltplan-Modus" (schematic mode) from the modes or the ribbon.
     SchematicMode(bool),
     /// Setting "Einrasten" (snapping) from the ribbon.
@@ -730,14 +762,22 @@ pub struct Editor {
     angle_confirmation: Option<shape_hold::AngleConfirmation>,
     /// Active Pomodoro / focus countdown timer shown on the canvas.
     focus_timer: Option<tools::FocusTimer>,
+    /// Open settings dialog of the focus timer (cycle lengths, connection to the to-do app).
+    focus_settings: Option<tools::FocusSettingsDraft>,
     hold_adjustment: Option<(kritzel_core::shape_hold::Adjustment, Vec<Element>)>,
     pub chart_suggestions: bool,
     pub angle_suggestions: bool,
+    /// Formula boxes open by themselves (setting `chartFormulas`).
+    pub chart_formulas: bool,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
     pub scribble_erase_turns: u8,
     /// Math mode: fraction bars, roots and underlines are adjusted after the stroke (session only).
     pub math_mode: bool,
+    /// The user's own examples of math signs (`kritzel_core::stroke_template`), read from the settings text
+    /// `templates_src` by [`Editor::sync_templates`].
+    pub templates: std::sync::Arc<kritzel_core::stroke_template::TemplateSet>,
+    pub templates_src: String,
     /// Strokes from a connection become wires; wires follow moved components.
     pub schematic_mode: bool,
     /// While dragging a middle wire: the axis it must not move along (computed once on grab).
@@ -795,7 +835,7 @@ pub struct Editor {
     erase_reach: Vec<overflow::Reach>,
     /// Page the current press acts on, decided in the input loop (`Editor::page_for_press`), for `pen_down`.
     press_page: Option<usize>,
-    eraser_pixel: bool,
+    eraser_mode: EraserMode,
     eraser_radius: f64,
     pub eraser_speed_grow: bool,
     /// The eraser deletes text boxes (setting `eraserErasesText`).
@@ -816,8 +856,10 @@ pub struct Editor {
     sel_bar_size: Vec2,
     /// Bars open by default, as in the app.
     pub show_favs: bool,
-    /// `show_favs` was toggled; `store_preferences` writes it into the settings.
+    /// `show_favs` or `fav_side` was changed; `store_preferences` writes both into the settings.
     favs_changed: bool,
+    /// Side of the favorites bar in the classic view: left or right column, or a row at the bottom.
+    pub fav_side: kritzel_core::toolbar::FavSide,
     /// `show_pages` as last taken from the settings: any toggle (view menu, ribbon, page bar) that differs from it
     /// is written back by `store_preferences`.
     pages_synced: Option<bool>,
@@ -897,6 +939,9 @@ pub struct Editor {
     color_names_changed: bool,
     /// Width that floating bars take on the left above the canvas; fitting and centering leave it free.
     pub(super) inset_left: f32,
+    /// The same on the right (favorites column on the right) and at the bottom (favorites row).
+    pub(super) inset_right: f32,
+    pub(super) inset_bottom: f32,
     inset_seen: bool,
     show_pages: bool,
     pub(super) navigation_pages: bool,
@@ -1060,14 +1105,16 @@ pub struct Editor {
     block_gallery: Option<blocks_ui::BlockGallery>,
     /// "Grösse …" dialog of the selection menu: scale the selection by an exact factor.
     size_dialog: Option<sel_bar::SizeDialog>,
+    /// Dialog "Zeichen anlernen" (`editor_teach.rs`).
+    teach: Option<teach::TeachDialog>,
     /// Open "Winkel" or "Welle" dialog (`editor_geometry`).
     geometry_dialog: Option<geometry_ui::GeometryDialog>,
     /// Pen or mouse pressed on the value of an angle (the angle's id): a tap opens its dialog.
     angle_tap: Option<(TextTap, String)>,
     /// Whether the one selected curve is a wave (`editor_geometry::selected_wave`).
     wave_cache: geometry_ui::WaveCache,
-    /// Choice "Deckend" of the fill menu (`None` = follow the selection).
-    fill_solid: Option<bool>,
+    /// Options of the paint bucket (`editor_bucket.rs`).
+    bucket: bucket::BucketOptions,
     ruler: Option<kritzel_core::ruler::Ruler>,
     ruler_edge: Option<f64>,
     ruler_drag: Option<(bool, f64, f64)>,
@@ -1386,13 +1433,17 @@ impl Editor {
             keep_ink: None,
             angle_confirmation: None,
             focus_timer: None,
+            focus_settings: None,
             hold_adjustment: None,
             chart_suggestions: true,
             angle_suggestions: true,
+            chart_formulas: true,
             shape_recognition: true,
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
+            templates: Default::default(),
+            templates_src: String::new(),
             schematic_mode: false,
             move_locked_axis: None,
             live_wires: None,
@@ -1430,7 +1481,7 @@ impl Editor {
             comment_numbers: Default::default(),
             erase_reach: Vec::new(),
             press_page: None,
-            eraser_pixel: false,
+            eraser_mode: EraserMode::default(),
             eraser_radius: 12.0,
             eraser_speed_grow: true,
             eraser_erases_text: false,
@@ -1446,6 +1497,7 @@ impl Editor {
             sel_bar_size: vec2(360.0, 52.0),
             show_favs: true,
             favs_changed: false,
+            fav_side: Default::default(),
             pages_synced: None,
             toolbar_more: vec![],
             toolbar_order: vec![],
@@ -1494,6 +1546,8 @@ impl Editor {
             color_names: Default::default(),
             color_names_changed: false,
             inset_left: 0.0,
+            inset_right: 0.0,
+            inset_bottom: 0.0,
             inset_seen: false,
             show_pages: true,
             navigation_pages: false,
@@ -1575,10 +1629,11 @@ impl Editor {
             search_marks: Vec::new(),
             block_gallery: None,
             size_dialog: None,
+            teach: None,
             geometry_dialog: None,
             angle_tap: None,
             wave_cache: None,
-            fill_solid: None,
+            bucket: bucket::BucketOptions::default(),
             ruler: None,
             ruler_edge: None,
             ruler_drag: None,
@@ -1975,10 +2030,40 @@ impl Editor {
         self.go_aligned(index, scroll::Align::Top);
     }
 
+    /// New page like the current one, after it and its subpages (the plain "Seite hinzufügen" click).
     pub(super) fn add_navigation_page(&mut self) -> Option<usize> {
-        self.split.active = false;
-        let like = self.page_ref().clone();
-        self.insert_page(self.after_row(), &like, like.endless == Some(true))
+        self.add_page_at(self.page, PagePlace::After, PageKind::Like)
+    }
+
+    /// Inserts a new navigation page (paper or endless) with a chosen background template.
+    #[cfg(test)]
+    pub(super) fn add_navigation_page_with_template(
+        &mut self,
+        template: &'static str,
+    ) -> Option<usize> {
+        let endless = self.page_ref().endless == Some(true);
+        self.add_navigation_page_kind(endless, template)
+    }
+
+    /// Inserts a new navigation page of an explicitly chosen kind (`endless` = infinite canvas vs bounded paper page,
+    /// defaulting to A4 when the current page is endless) and background template.
+    #[cfg(test)]
+    pub(super) fn add_navigation_page_kind(
+        &mut self,
+        endless: bool,
+        template: &'static str,
+    ) -> Option<usize> {
+        self.add_page_at(
+            self.page,
+            PagePlace::After,
+            PageKind::Template { endless, template },
+        )
+    }
+
+    /// Inserts a new navigation page nested one level deeper under the current page (or under `under`).
+    #[cfg(test)]
+    pub(super) fn add_navigation_subpage(&mut self, under: Option<usize>) -> Option<usize> {
+        self.add_page_at(under.unwrap_or(self.page), PagePlace::Sub, PageKind::Like)
     }
 
     pub(super) fn rename_navigation_page(&mut self, id: &str, title: &str) {
@@ -1989,6 +2074,53 @@ impl Editor {
             self.file.meta.pages[page].set_title(title);
             self.dirty = true;
         }
+    }
+
+    pub(super) fn set_navigation_page_depth(&mut self, id: &str, depth: usize) {
+        if let Some(page) = self.file.meta.pages.iter().position(|page| page.id == id)
+            && self.file.meta.pages[page].navigation_depth() != depth.min(8)
+        {
+            self.record_pages(&[]);
+            self.file.meta.pages[page].set_navigation_depth(depth);
+            self.dirty = true;
+        }
+    }
+
+    /// Moves page `from` right after `under` and nests it one level deeper as a subpage (single undo step).
+    pub(super) fn nest_navigation_page(&mut self, from: usize, under: usize) {
+        let n = self.file.meta.pages.len();
+        if from == under || from >= n || under >= n {
+            return;
+        }
+        let current = self.file.meta.pages[self.page.min(n - 1)].id.clone();
+        let moved_id = self.file.meta.pages[from].id.clone();
+        let target_depth = (self.file.meta.pages[under].navigation_depth() + 1).min(8);
+        let dest = if from < under {
+            under
+        } else {
+            (under + 1).min(n - 1)
+        };
+        if from == dest && self.file.meta.pages[from].navigation_depth() == target_depth {
+            return;
+        }
+        self.record_pages(&[]);
+        if from != dest && self.file.move_paper_page(from, dest).is_err() {
+            self.page_undo.pop();
+            return;
+        }
+        if let Some(page) = self.file.meta.pages.iter_mut().find(|p| p.id == moved_id) {
+            page.set_navigation_depth(target_depth);
+        }
+        self.page = self
+            .file
+            .meta
+            .pages
+            .iter()
+            .position(|p| p.id == current)
+            .unwrap_or(dest);
+        self.attach_changed();
+        self.finished_page = None;
+        self.dirty = true;
     }
 
     fn go(&mut self, i: usize) {
@@ -2059,7 +2191,17 @@ impl Editor {
     }
 
     fn insert_page(&mut self, index: usize, like: &PageRef, canvas: bool) -> Option<usize> {
-        if !canvas && !self.can_add_paper_pages() {
+        self.insert_page_with_template(index, like, canvas, None)
+    }
+
+    fn insert_page_with_template(
+        &mut self,
+        index: usize,
+        like: &PageRef,
+        canvas: bool,
+        template: Option<&str>,
+    ) -> Option<usize> {
+        if !canvas && !self.can_add_paper_pages() && !self.mixes_pages() {
             return None;
         }
         self.finish_pending_dot();
@@ -2073,13 +2215,23 @@ impl Editor {
         let id = format!("p{}-{}", now_ms(), self.next_id);
         self.record_pages(&[]);
         let inserted = if canvas {
-            self.file.insert_canvas_page(index, &id, like)
+            self.file
+                .insert_canvas_page_with_template(index, &id, like, template)
         } else {
             self.file.insert_blank_page(index, &id, like)
         };
         match inserted {
             Ok(at) => {
+                if !canvas
+                    && let Some(tpl) = template
+                    && let Err(error) =
+                        kritzel_core::page_template::set(&mut self.file.meta, &id, tpl)
+                {
+                    self.pending_toast = Some(error);
+                }
                 self.dirty = true;
+                self.invalidate_shapes();
+                self.strip_cache.clear();
                 self.go_aligned(at, scroll::Align::Top);
                 Some(at)
             }
@@ -2130,6 +2282,11 @@ impl Editor {
                 .as_ref()
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
             || self.size_dialog.is_some()
+            || self.teach.is_some()
+            // "Eigene Ziffern" and the coordinate system dialog: the pen writes into the dialog, not on the page
+            // behind it (user report 2026-12-17: recorded digits landed on the page).
+            || self.diagram.setup.is_some()
+            || self.diagram.dialog.is_some()
             || self.geometry_dialog.is_some()
             || self.alignment.is_some()
             // An open comment leaves the page behind to pan and scroll (`canvas`, `pan_only`).
@@ -2212,8 +2369,13 @@ impl Editor {
             } else {
                 12.0
             };
-        let favs = (classic && self.show_favs).then(|| {
-            let r = Rect::from_min_max(pos2(x, col_top), pos2(x + 60.0, col_bottom));
+        // Favorites bar: a column at the left (before the page bar), or, further down, at the right or as a row at the
+        // bottom (after the page bar, so the row starts next to it).
+        use kritzel_core::toolbar::{FAV_COLUMN, FAV_ROW, FavSide};
+        let fav_side = self.fav_side;
+        let favs_wanted = classic && self.show_favs;
+        let favs_left = (favs_wanted && fav_side == FavSide::Left).then(|| {
+            let r = Rect::from_min_max(pos2(x, col_top), pos2(x + FAV_COLUMN, col_bottom));
             x = r.right() + 12.0;
             r
         });
@@ -2228,25 +2390,56 @@ impl Editor {
             x = r.right() + 12.0;
             r
         });
+        // The snippet bar at the bottom lifts the favorites at the right and the row at the bottom above it.
+        let lift = if self.block_gallery.is_some() {
+            236.0 + 16.0
+        } else {
+            0.0
+        };
+        let favs_other = (favs_wanted && fav_side != FavSide::Left).then(|| {
+            if fav_side == FavSide::Right {
+                Rect::from_min_max(
+                    pos2(below.right() - 12.0 - FAV_COLUMN, col_top),
+                    pos2(
+                        below.right() - 12.0,
+                        (col_bottom - lift).max(col_top + 120.0),
+                    ),
+                )
+            } else {
+                // Row: as wide as it needs (at most 760), centered in the free width right of the page bar.
+                let (from, to) = (x, below.right() - 12.0);
+                let width = (to - from).clamp(0.0, 760.0);
+                let left = from + (to - from - width) / 2.0;
+                let bottom = below.bottom() - 12.0 - lift;
+                Rect::from_min_max(pos2(left, bottom - FAV_ROW), pos2(left + width, bottom))
+            }
+        });
+        let favs = favs_left.or(favs_other);
         if !floating {
             if let Some(r) = favs {
-                self.favorites(ui, r, th, icons, false);
+                self.favorites(ui, r, th, icons, fav_side.horizontal());
             }
             if let Some(r) = strip {
                 self.strip(ui, r, th, icons);
             }
         }
         // The Goodnotes tool row must not reach over the side columns (user report 2026-12-01).
-        self.row_left = if favs.is_some() || strip.is_some() {
+        self.row_left = if favs_left.is_some() || strip.is_some() {
             x
         } else {
             0.0
         };
-        let inset = if floating && (favs.is_some() || strip.is_some()) {
+        let inset = if floating && (favs_left.is_some() || strip.is_some()) {
             x - notebook_left
         } else {
             0.0
         };
+        // Right column and bottom row only take space from the page where they float over it; on an endless canvas the
+        // canvas itself gets smaller (below).
+        let (_, inset_right, inset_bottom) =
+            kritzel_core::toolbar::fav_insets(fav_side, floating && favs_other.is_some());
+        self.inset_right = inset_right;
+        self.inset_bottom = inset_bottom;
         let canvas_left = if floating { below.left() } else { x };
         // Bar expanded or collapsed: the page moves along, as it used to with the edge of the canvas.
         if self.inset_seen && !self.fit_pending {
@@ -2306,16 +2499,25 @@ impl Editor {
                 pos2(below.right() - 12.0, below.bottom() - 8.0),
             )
         };
+        // On an endless canvas the favorites at the right or bottom shrink the canvas itself (it cannot run underneath).
+        let docked = (!floating).then_some(favs_other).flatten();
         let canvas = Rect::from_min_max(
             pos2(canvas_left, below.top()),
             pos2(
-                below.right(),
-                below.bottom()
+                docked
+                    .filter(|_| fav_side == FavSide::Right)
+                    .map_or(below.right(), |r| r.left() - 12.0),
+                (below.bottom()
                     - if gallery_height > 0.0 {
                         gallery_height + 16.0
                     } else {
                         0.0
-                    },
+                    })
+                .min(
+                    docked
+                        .filter(|_| fav_side == FavSide::Bottom)
+                        .map_or(f32::MAX, |r| r.top() - 12.0),
+                ),
             ),
         );
         let allow_start = !overlay_open
@@ -2347,7 +2549,7 @@ impl Editor {
         if floating {
             if let Some(r) = favs {
                 Self::float_block(ui, r, "favs");
-                self.favorites(ui, r, th, icons, false);
+                self.favorites(ui, r, th, icons, fav_side.horizontal());
             }
             if let Some(r) = strip {
                 Self::float_block(ui, r, "strip");
@@ -2501,6 +2703,9 @@ impl Editor {
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
         self.size_dialog_ui(ui, th);
+        if let Some(taught) = self.teach_dialog_ui(ui, th) {
+            act = Some(taught);
+        }
         self.geometry_dialog_ui(ui, th);
         if let Some(error) = self.delete_page_dialog(ui, th) {
             act = Some(EdAction::Toast(error));
@@ -3179,6 +3384,23 @@ impl Editor {
         (next != self.toolbar_more).then_some(EdAction::ToolbarMore(next))
     }
 
+    /// Move the favorites bar to another side. The page is fitted again, because the free width or height changes
+    /// (a plain hide/show keeps the zoom). Takes the stored setting too: nothing happens if the side is the same.
+    pub fn set_fav_side(&mut self, side: kritzel_core::toolbar::FavSide) {
+        if self.fav_side != side {
+            self.fav_side = side;
+            self.fit_pending = true;
+        }
+    }
+
+    /// The menu choice "Stifteleiste": remember it in the settings as well.
+    pub(super) fn choose_fav_side(&mut self, side: kritzel_core::toolbar::FavSide) {
+        if self.fav_side != side {
+            self.set_fav_side(side);
+            self.favs_changed = true;
+        }
+    }
+
     fn header_columns(width: f32) -> usize {
         ((width - 16.0) / 38.0).floor().max(1.0) as usize
     }
@@ -3305,13 +3527,8 @@ impl Editor {
     pub(super) fn panel(ui: &Ui, r: Rect, th: &Theme, alpha: f32) {
         let p = ui.painter();
         Self::soft_shadow(p, r, 24, th);
-        let (base, a) = if th.dark {
-            ((0x1E, 0x1F, 0x24), 0.74)
-        } else {
-            ((0xFF, 0xFF, 0xFF), 0.76)
-        };
-        let a = (a * alpha).clamp(0.0, 1.0);
-        let glass = Color32::from_rgba_unmultiplied(base.0, base.1, base.2, (a * 255.0) as u8);
+        let a = if th.dark { 0.74 } else { 0.76 } * alpha;
+        let glass = th.glass_surface(a);
         p.rect(
             r,
             CornerRadius::same(24),
@@ -3367,7 +3584,7 @@ impl Editor {
     }
 
     /// Tools of the classic header bar: icon, tooltip text, number.
-    const RAIL_ITEMS: [(&'static str, &'static str, u8); 11] = [
+    const RAIL_ITEMS: [(&'static str, &'static str, u8); 12] = [
         ("m_pan", "Handwerkzeug", 11),
         (
             "g_erase",
@@ -3383,6 +3600,12 @@ impl Editor {
             "r_laser",
             "Laserpointer: Linie, die wieder verschwindet",
             18,
+        ),
+        // Paint bucket (GitHub #2); a long press opens its options.
+        (
+            "mi_FormatColorFill",
+            "Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)",
+            19,
         ),
         // The modes (shape on hold, math, magnet, only the pen) behind one button (user request 2026-11-24).
         (
@@ -3444,6 +3667,7 @@ impl Editor {
                 1 => self.tool == Tool::Lasso,
                 2 => self.tool == Tool::Text,
                 18 => self.tool == Tool::Laser,
+                19 => self.tool == Tool::Bucket,
                 3 => self.tool == Tool::Shape,
                 5 => self.active().ruler.is_some(),
                 6 => self.active().study.covering || studying,
@@ -3471,34 +3695,44 @@ impl Editor {
             let response = Self::symbol_btn(ui, center, icon, title, on, th, icons, th.acc);
             // Right-click or long press: decide whether the tool always stays in the row. Dragging works too.
             let in_more = self.toolbar_more.iter().any(|k| k == rail_key(id));
-            egui::Popup::context_menu(&response).app_menu().show(|ui| {
-                if id == 15 {
-                    self.math_menu_items(ui);
-                    ui.separator();
-                }
-                let label = if in_more {
-                    "Immer in der Kopfzeile anzeigen"
-                } else {
-                    "Nur ausgeklappt anzeigen"
-                };
-                if ui.button(crate::i18n::tx(label)).clicked() {
-                    act = Some(EdAction::ToolbarMore(kritzel_core::toolbar::set_more(
-                        &self.toolbar_more,
-                        rail_key(id),
-                        !in_more,
-                    )));
-                    ui.close();
-                }
-            });
+            if id == 19 {
+                // Paint bucket: a tap opens its options right away (the pin option stays with dragging).
+                egui::Popup::menu(&response)
+                    .app_menu()
+                    .show(|ui| self.bucket_menu_items(ui, th));
+            } else {
+                egui::Popup::context_menu(&response).app_menu().show(|ui| {
+                    if id == 15 {
+                        self.math_menu_items(ui, th);
+                        ui.separator();
+                    }
+                    let label = if in_more {
+                        "Immer in der Kopfzeile anzeigen"
+                    } else {
+                        "Nur ausgeklappt anzeigen"
+                    };
+                    if ui.button(crate::i18n::tx(label)).clicked() {
+                        act = Some(EdAction::ToolbarMore(kritzel_core::toolbar::set_more(
+                            &self.toolbar_more,
+                            rail_key(id),
+                            !in_more,
+                        )));
+                        ui.close();
+                    }
+                });
+            }
             if response.drag_started() {
                 self.tool_drag = Some(id);
             }
             if id == 0 && self.tool == Tool::Eraser {
-                // Like the legacy Android app: "Px" for the pixel eraser, "—" for whole-stroke.
                 ui.painter().text(
                     center + vec2(14.0, 14.0),
                     Align2::CENTER_CENTER,
-                    if self.eraser_pixel { "Px" } else { "—" },
+                    match self.eraser_mode {
+                        EraserMode::Pixel => "Px",
+                        EraserMode::Standard => "Std",
+                        EraserMode::Stroke => "—",
+                    },
                     font(11.0, W::Semi),
                     th.acc,
                 );
@@ -3507,21 +3741,23 @@ impl Editor {
                 match id {
                     0 => {
                         if self.tool == Tool::Eraser {
-                            self.eraser_pixel = !self.eraser_pixel;
-                            act = Some(EdAction::Toast(
-                                if self.eraser_pixel {
-                                    "Radierer: Pixel"
-                                } else {
-                                    "Radierer: ganzer Strich"
-                                }
-                                .into(),
-                            ));
+                            self.choose_eraser_mode(match self.eraser_mode {
+                                EraserMode::Stroke => EraserMode::Pixel,
+                                EraserMode::Pixel => EraserMode::Standard,
+                                EraserMode::Standard => EraserMode::Stroke,
+                            });
+                            act = Some(EdAction::Toast(eraser_mode_label(self.eraser_mode).into()));
                         }
                         self.select_tool(Tool::Eraser);
                     }
                     1 => self.select_tool(Tool::Lasso),
                     2 => self.select_tool(Tool::Text),
                     18 => self.toggle_tool(Tool::Laser),
+                    19 => {
+                        if self.tool != Tool::Bucket {
+                            self.select_tool(Tool::Bucket);
+                        }
+                    }
                     3 => {
                         // Goodnotes style: the shapes are in the tool row; tapping the header button again
                         // returns to the previous pen (user report 2026-12-10).
@@ -4037,12 +4273,11 @@ impl Editor {
             Color32::from_rgb(0xf0, 0xf2, 0xf6)
         };
         let (icon, color) = if self.tool == Tool::Eraser || pen_eraser {
-            // The icon shows the mode: pixel (dashed trail) or whole stroke.
             (
-                if self.eraser_pixel {
-                    "g_erase_pixel"
-                } else {
-                    "g_erase_stroke"
+                match self.eraser_mode {
+                    EraserMode::Pixel => "g_erase_pixel",
+                    EraserMode::Standard => "g_erase",
+                    EraserMode::Stroke => "g_erase_stroke",
                 },
                 dark,
             )
@@ -4783,8 +5018,8 @@ impl Editor {
             .x;
         let mut r = Rect::from_center_size(
             pos2(
-                canvas.center().x + self.inset_left / 2.0,
-                canvas.bottom() - 16.0 - 23.0,
+                canvas.center().x + (self.inset_left - self.inset_right) / 2.0,
+                canvas.bottom() - self.inset_bottom - 16.0 - 23.0,
             ),
             vec2(18.0 + 22.0 + 8.0 + text_w + 18.0, 46.0),
         );
@@ -4988,6 +5223,20 @@ impl Editor {
         };
         Self::soft_shadow(p, r, 23, th);
         p.rect_filled(r, CornerRadius::same(23), bg);
+        // The number opens the page list (user wish 2026-12-17: in the Ribbon view the pill was the only sign of
+        // further pages on an endless canvas).
+        let number = Rect::from_min_max(
+            pos2(r.left() + 40.0, r.top() + 4.0),
+            pos2(r.right() - 40.0, r.bottom() - 4.0),
+        );
+        let list = ui.interact(number, ui.scope_id().with("navlist"), Sense::click());
+        let label = crate::i18n::t("Seitenliste");
+        list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let list = list.on_hover_text(label);
+        let list_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&list));
+        if list.hovered() || list_open {
+            p.rect_filled(number, CornerRadius::same(15), th.hover());
+        }
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
@@ -5049,6 +5298,7 @@ impl Editor {
             self.save_or_toast_in_background();
             self.go_aligned(next, scroll::Align::Top);
         }
+        self.page_list_popup(&list, th, icons, egui::RectAlign::TOP_END);
     }
 
     /// Dropdown of the pill: colors and width (like ToolOptions in the app).
@@ -5067,14 +5317,19 @@ impl Editor {
                 ui.spacing_mut().interact_size.y = 44.0;
                 ui.spacing_mut().button_padding = vec2(16.0, 10.0);
                 ui.spacing_mut().slider_width = 260.0;
-                ui.horizontal(|ui| {
-                    ui.selectable_value(
-                        &mut self.eraser_pixel,
-                        false,
-                        crate::i18n::t("Ganzer Strich"),
-                    );
-                    ui.selectable_value(&mut self.eraser_pixel, true, crate::i18n::t("Pixel"));
-                });
+                for mode in ERASER_MODES {
+                    if pointer::menu_choice(
+                        ui,
+                        icons,
+                        th,
+                        eraser_mode_label(mode),
+                        self.eraser_mode == mode,
+                    )
+                    .clicked()
+                    {
+                        self.choose_eraser_mode(mode);
+                    }
+                }
                 if ui
                     .add(
                         egui::Slider::new(&mut self.eraser_radius, 3.0..=40.0)
@@ -5685,7 +5940,7 @@ impl Editor {
     }
 
     pub(super) fn duplicate_page(&mut self) {
-        if !self.can_add_paper_pages() {
+        if !self.can_add_paper_pages() && !self.mixes_pages() {
             return;
         }
         self.finish_pending_dot();
@@ -5906,6 +6161,9 @@ impl Editor {
         self.show_keep_ink(ui, rect, th);
         self.show_angle_confirmation(ui, th, &cx);
         self.show_chart_offer(ui, th, &cx);
+        self.formula_panels_ui(ui, th, &cx);
+        self.show_area_offer(ui, th, &cx);
+        self.show_line_offer(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
@@ -5936,6 +6194,15 @@ impl Editor {
         let mut shapes = self.paint_finished(ui, &painter, rect, view);
         self.push_live_shapes(&painter, th, view, &mut shapes);
         painter.extend(shapes);
+        if endless {
+            let page_id = self.page_ref().id.clone();
+            self.paint_pdf_element_matches(&painter, &page_id, view);
+        } else {
+            for (j, page_view) in self.drawn_pages(rect, view, 0.0) {
+                let page_id = self.file.meta.pages[j].id.clone();
+                self.paint_pdf_element_matches(&painter, &page_id, page_view);
+            }
+        }
         self.paint_changes(ui, &painter, rect, view);
         self.paint_pinned_task(&painter, rect, view);
         self.show_focus_timer(ui, rect, th);
@@ -6082,14 +6349,9 @@ impl Editor {
                 .unwrap_or_default();
             self.next_id += 1;
             let namespace = format!("erase{}-{}", now_ms(), self.next_id);
-            let mode = if self.eraser_pixel {
-                kritzel_core::eraser::EraserMode::Pixel
-            } else {
-                kritzel_core::eraser::EraserMode::Stroke
-            };
             self.erase_session = kritzel_core::eraser::EraserSession::new(
                 page,
-                mode,
+                self.eraser_mode,
                 self.eraser_radius * self.page_scale(),
                 namespace,
             )
@@ -6121,10 +6383,19 @@ impl Editor {
             if session.set_radius(radius).is_err() {
                 return;
             }
-            if session.sample(x as f64, y as f64).is_err() {
-                self.erase_session = None;
-                self.erasing = false;
-                self.invalidate_shapes();
+            match session.sample(x as f64, y as f64) {
+                Ok(true) => {
+                    // Partial cuts keep the shape's ID. Refresh the vector preview and its layer key now.
+                    for id in session.changed_shapes() {
+                        self.cache.remove(id);
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    self.erase_session = None;
+                    self.erasing = false;
+                    self.invalidate_shapes();
+                }
             }
         }
         // Study tape the eraser touches (filter "Abdeckband"): removed when the gesture ends.
@@ -6572,14 +6843,20 @@ mod toolbar_layout_tests {
         ed.strip_menu = None;
         {
             ed.menu_on_page(1);
-            ed.run_page_cmd(page_panel::PageCmd::Below, &egui::Context::default());
+            ed.run_page_cmd(
+                page_panel::PageCmd::Add(PagePlace::After, PageKind::Like),
+                &egui::Context::default(),
+            );
         }
         assert_eq!(ed.page, 2, "neue Seite unter p2 ist die aktuelle");
         let below = ids(&ed)[2].clone();
         assert!(!["p1", "p2", "p3"].contains(&below.as_str()));
         {
             ed.menu_on_page(0);
-            ed.run_page_cmd(page_panel::PageCmd::Above, &egui::Context::default());
+            ed.run_page_cmd(
+                page_panel::PageCmd::Add(PagePlace::Before, PageKind::Like),
+                &egui::Context::default(),
+            );
         }
         assert_eq!(ed.page, 0);
         assert_eq!(
@@ -6603,7 +6880,10 @@ mod toolbar_layout_tests {
         let before = ids(&ed).len();
         {
             ed.menu_on_page(0);
-            ed.run_page_cmd(page_panel::PageCmd::Below, &egui::Context::default());
+            ed.run_page_cmd(
+                page_panel::PageCmd::Add(PagePlace::After, PageKind::Like),
+                &egui::Context::default(),
+            );
         }
         ed.do_undo();
         assert_eq!(ids(&ed).len(), before);

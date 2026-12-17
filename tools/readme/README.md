@@ -31,3 +31,7 @@ still), `hold` (show the current frame for a while), `stroke` (pen stroke in pag
 - English UI (`language = "en"`), dark mode unless the scene is about the theme.
 - Pen prediction off in recordings (`pen_prediction = false`), so strokes look exactly like the hand.
 - Look at every frame before committing (`target/readme-media/<scene>/`), especially dialogs that show paths.
+- On Windows the notebooks go to `%TEMP%`, which holds the user name, and a folder inside the repository makes the app
+  offer Git sync with a toast. Run the tests with `TMP`, `TEMP`, `APPDATA`, `LOCALAPPDATA`, `HOME` and `USERPROFILE`
+  pointing into a neutral folder outside any repository (e.g. `C:/tmp/kritzel-readme/...`); without ImageMagick, any
+  tool that builds GIFs from `frames.txt` the same way as `make_media.sh` works.

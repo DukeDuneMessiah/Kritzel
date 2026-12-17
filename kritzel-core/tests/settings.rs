@@ -26,13 +26,7 @@ fn invalid_known_values_are_bounded_without_changing_future_fields() {
 #[test]
 fn all_android_preferences_and_legacy_pen_bindings_have_one_shared_model() {
     let defaults = Settings::default();
-    assert!(
-        defaults.stylus_only
-            && defaults.shape_recognition
-            && defaults.double_tip_toggle
-            && defaults.triple_tip_next_pen
-            && defaults.finger_undo
-    );
+    assert!(defaults.stylus_only && defaults.shape_recognition);
     assert!(
         defaults.auto_backup
             && defaults.backup_to_cloud
@@ -41,7 +35,11 @@ fn all_android_preferences_and_legacy_pen_bindings_have_one_shared_model() {
             && defaults.quick_hint
     );
     assert!(
-        !defaults.finger_clipboard
+        !defaults.scribble_erase
+            && !defaults.double_tip_toggle
+            && !defaults.triple_tip_next_pen
+            && !defaults.finger_undo
+            && !defaults.finger_clipboard
             && !defaults.ink_search
             && !defaults.marker_square
             && !defaults.bug_reports
@@ -49,6 +47,9 @@ fn all_android_preferences_and_legacy_pen_bindings_have_one_shared_model() {
     assert_eq!(defaults.cover_style, 2);
     assert_eq!(defaults.eraser_radius, 10.0);
     assert_eq!(defaults.quick_folder, "Schnelle Notizen");
+    assert_eq!(defaults.ui_theme(), "atelier");
+    let classic: Settings = serde_json::from_value(json!({"uiTheme": "paper"})).unwrap();
+    assert_eq!(classic.ui_theme(), "paper");
     let imported:Settings=serde_json::from_value(json!({"penSignal":"BTN:SECONDARY","penSignalMode":"HOLD","penAction":"ERASER","penSwipeUp":"KEY:1","penSwipeDown":"KEY:2","customColors":"-1,broken,-123","future":17})).unwrap();
     let bindings = imported.effective_bindings();
     assert_eq!(bindings.len(), 3);
@@ -82,10 +83,11 @@ fn settings_patch_keeps_other_sections_and_failed_patch_keeps_everything() {
 }
 
 #[test]
-fn pen_prediction_is_off_in_the_browser_unless_chosen() {
+fn pen_prediction_is_off_by_default_unless_chosen() {
     use kritzel_core::settings::Settings;
     let mut s = Settings::default();
-    assert_eq!(s.prediction_ms(false), 60);
+    assert!(!s.pen_prediction_enabled());
+    assert_eq!(s.prediction_ms(false), 0);
     assert_eq!(s.prediction_ms(true), 0);
     s.pen_prediction = Some(true);
     s.pen_prediction_ms = 30;
@@ -214,4 +216,48 @@ fn the_library_shows_cards_unless_a_list_is_chosen_or_the_notebook_navigation_is
     s.library_layout = "list".into();
     s.show_notebook_navigation = false;
     assert!(s.library_list());
+}
+
+/// In Ribbon view the library follows the Ribbon tab order by default (even when upgrading a config that saved the old
+/// `"modified-desc"` default), while an explicit choice in the sort menu is always respected.
+#[test]
+fn ribbon_view_library_follows_tab_order_unless_explicitly_overridden() {
+    use kritzel_core::library_sort::{SortKey, SortOrder};
+
+    let tabs = SortOrder {
+        key: SortKey::Tabs,
+        ascending: true,
+    };
+    let modified = SortOrder {
+        key: SortKey::Modified,
+        ascending: false,
+    };
+
+    let fresh: Settings = serde_json::from_str("{}").unwrap();
+    assert!(fresh.one_note_layout);
+    assert_eq!(fresh.effective_library_sort(), tabs);
+
+    let upgraded: Settings =
+        serde_json::from_str(r#"{"oneNoteLayout":true,"librarySort":"modified-desc"}"#).unwrap();
+    assert_eq!(upgraded.effective_library_sort(), tabs);
+
+    let classic: Settings =
+        serde_json::from_str(r#"{"oneNoteLayout":false,"librarySort":"modified-desc"}"#).unwrap();
+    assert_eq!(classic.effective_library_sort(), modified);
+
+    let explicit_name: Settings =
+        serde_json::from_str(r#"{"oneNoteLayout":true,"librarySort":"name-asc"}"#).unwrap();
+    assert_eq!(
+        explicit_name.effective_library_sort(),
+        SortOrder {
+            key: SortKey::Name,
+            ascending: true,
+        }
+    );
+
+    let explicit_modified: Settings = serde_json::from_str(
+        r#"{"oneNoteLayout":true,"librarySort":"modified-desc","librarySortChosen":true}"#,
+    )
+    .unwrap();
+    assert_eq!(explicit_modified.effective_library_sort(), modified);
 }

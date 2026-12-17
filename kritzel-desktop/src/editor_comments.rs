@@ -803,7 +803,7 @@ impl Editor {
         ink.hl_color = self.hl_color;
         ink.hl_w = self.hl_w;
         ink.eraser_radius = self.eraser_radius;
-        ink.eraser_pixel = self.eraser_pixel;
+        ink.eraser_mode = self.eraser_mode;
         ink.eraser_speed_grow = self.eraser_speed_grow;
         ink.eraser_erases_text = self.eraser_erases_text;
         ink.stylus_only = self.stylus_only;
@@ -955,7 +955,7 @@ impl Editor {
         let preset = self.current_preset();
         let eraser = (
             self.eraser_radius,
-            self.eraser_pixel,
+            self.eraser_mode,
             self.eraser_speed_grow,
             self.eraser_erases_text,
         );
@@ -1050,7 +1050,7 @@ impl Editor {
         }
         (
             draft.ink.eraser_radius,
-            draft.ink.eraser_pixel,
+            draft.ink.eraser_mode,
             draft.ink.eraser_speed_grow,
             draft.ink.eraser_erases_text,
         ) = eraser;

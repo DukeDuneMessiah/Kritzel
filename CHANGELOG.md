@@ -3,6 +3,64 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.7.1
+
+### New
+
+- **Paint bucket** (Draw): tap inside a closed area and it is filled with the pen color, below the ink. It finds the
+  area your strokes and shapes enclose, also the overlap of two circles, a notch or a ring with a hole; tapping a
+  shape fills the shape itself, tapping a fill again recolors it. Its tool row switches between opaque and tinted,
+  the pattern (hatched, crossed, solid) and a clear mode that takes fills away. Fills come along into PDF and SVG
+  exports with their holes. It replaces "Fill shape" in the selection bar and is in the classic view too.
+- **Four looks:** Settings › Appearance offers Atelier, Sage, Sunset and Classic, each light and dark, shown as
+  small window pictures. New installations start in Atelier; existing installations keep the Classic look.
+- **Coordinate systems, more of them:** the selection bar shows clearly whether the whole chart or one signal is
+  selected and offers only what fits. Every number and formula is typed on a pen keypad, a formula box beside
+  each chart lists its curves, and a scribble between curves shades the area and shows its integral. Type a
+  transfer function H(s) or H(z) to get poles and zeros, a Bode plot or the impulse response; there are presets
+  for the unit circle, spectra and discrete signals x[k], and one-tap transforms between time and frequency.
+  Straight lines and constants are recognized anywhere in a chart (as a segment or a line through the whole
+  chart), and shaded areas and their integrals follow when you change a curve or the axes.
+- **Teach your handwriting** (Math › Teach signs): write a few examples of a root, integral or other math sign the
+  way you write it, and math mode and Draw and Hold recognize it from then on. Counter-examples keep a stroke ink.
+- **Focus timer with Pomodoro rounds** (Study): focus, short and long breaks, optional auto-start. It can take its
+  tasks from Todoist or from your own to-do app through the open Kritzel Tasks Protocol, uses a task's estimate
+  as the focus length, and ticks the task off when you say so. The to-do app can pause, resume and stop it.
+- **Paper and endless pages in one notebook:** add a paper page to an endless notebook or an endless page to a
+  paper notebook, in the whole Ribbon view.
+- **One page menu and a page list everywhere:** "Add page" and "Add subpage" offer the same choice (like this page,
+  paper with its backgrounds and templates, or endless). A click on the "1 / 4" pill or Page › Pages lists all
+  pages with their subpages.
+- **Navigation tree:** fold and unfold groups, nest pages as subpages by dragging or indenting, rename with a
+  double-click, and resize the columns.
+- **Tool row at the top:** Settings › Appearance › Layout has a third tile, "Top tool row": the classic view with
+  its tool row along the top edge. **Quick setup** (Settings › General) chooses between it and the Ribbon view.
+- **Three erasers:** the standard eraser removes the touched piece of a stroke, the precision eraser cuts exactly
+  under the tip, and the stroke eraser removes whole strokes. Cut shapes update while you erase.
+- **Favorites bar on any side** of the classic view: left, right or bottom (Settings › Favourite pens).
+- **Search in PDFs on an endless canvas:** search now also finds text in PDF pages and clips placed on a canvas,
+  marks the words and moves there.
+- **iPad (experimental):** a native iPad build from the same code, see `docs/IPAD_INSTALLATION.md`.
+
+### Improved
+
+- **Start page:** notebooks are listed in the same order as the tabs, "Recently opened" is at the top, and page
+  previews load in the background. Switching subjects no longer flashes the library and opens the notebook you
+  used last there.
+- **Calmer defaults for new installations:** pen prediction, scribble-to-erase, finger gestures and double taps
+  with the pen tip start switched off. Existing settings stay as they are.
+- **Draw and Hold:** a long, flat frame drawn around one line of handwriting now becomes a rectangle.
+- The axes dialog of a chart has the look of the other dialogs, and a chart's formula box keeps its size when you
+  zoom.
+- Notebooks that appear twice on the start page share one preview.
+
+### Fixed
+
+- **Own digits:** writing into the field of "Own digits" no longer draws on the page behind the dialog.
+- **Search results** on an endless canvas jump to the right place in an inserted PDF, and the result list keeps
+  its height.
+- **Paper picker:** after choosing blueprint paper, the other tiles show their own paper color again.
+
 ## v0.7.0
 
 ### New

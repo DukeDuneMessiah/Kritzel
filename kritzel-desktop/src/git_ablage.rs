@@ -95,6 +95,16 @@ fn stamp() -> String {
 /// Commit and (if there is an upstream) pull, merge and push the files below `dir`.
 pub fn sync(dir: &Path) -> Result<Report, String> {
     let root = repo_root(dir).ok_or("Der Ordner liegt in keinem Git-Repository.")?;
+    // UI tests can open examples from this checkout. Never let their automatic
+    // notebook sync commit, merge or push the source repository itself.
+    #[cfg(test)]
+    if root.canonicalize().ok()
+        == Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|path| path.canonicalize().ok())
+    {
+        return Err("Tests must not synchronize the source repository.".into());
+    }
     if root.join(".git").join("MERGE_HEAD").exists() {
         return Err(
             "Im Repository ist ein Zusammenführen offen. Bitte zuerst in Git abschließen.".into(),
@@ -480,6 +490,15 @@ pub fn absolute_states(dir: &Path, report: &Report) -> HashMap<PathBuf, GitState
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_examples_cannot_synchronize_the_source_checkout() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele");
+        assert_eq!(
+            sync(&examples).unwrap_err(),
+            "Tests must not synchronize the source repository."
+        );
+    }
 
     fn git_ok(dir: &Path, args: &[&str]) {
         let out = Command::new("git")

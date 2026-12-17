@@ -494,6 +494,9 @@ impl App {
 
     /// The Kritzel logo in the title bar: close the notebook and show the library at its top level.
     pub(super) fn go_home(&mut self) {
+        self.pending_subject_open = false;
+        self.opening_in_ribbon = false;
+        self.subject_switch_since = None;
         self.leave_document();
         if !self.document_open() {
             self.lib.browse_folder("");
@@ -543,12 +546,31 @@ impl App {
             );
             return None;
         }
+        let open_here = self.opening.is_none() && self.open_path() == Some(tab.path.as_path());
         let folders = self.lib.all_folders();
         let edit = TabEdit::of(&mut self.tab_edit, &tab.path, &tab.title);
         let icons = &mut self.icons;
         let mut act = None;
         ui.set_width(280.0);
         ui.spacing_mut().item_spacing.y = 0.0;
+        // The open notebook's pages, to the side (user wish 2026-12-17): jump to one or add one.
+        if open_here && let Some(ed) = self.editor.as_mut() {
+            let count = ed.navigation_page_indices().1.len();
+            let label = crate::i18n::trs(format!("Seiten ({count})"));
+            let extra = crate::new_menu::Extra {
+                unfolded: Some(false),
+                ..Default::default()
+            };
+            let trigger = crate::new_menu::row(ui, th, icons, "r_side", &label, extra);
+            let choice = egui::containers::menu::SubMenu::new()
+                .show(ui, &trigger, |ui| ed.page_list_items(ui, th, icons))
+                .and_then(|menu| menu.inner);
+            if let Some(choice) = choice {
+                ed.run_page_list_choice(choice);
+                ui.close();
+            }
+            menu_separator(ui, th);
+        }
         match name_and_color_rows(ui, th, icons, &mut edit.name, &tab.title, tab.color) {
             Some(NameOrColor::Rename(name)) => {
                 act = Some(HeadAction::Rename(tab.path.clone(), name))
@@ -642,12 +664,43 @@ impl App {
         act
     }
 
+    /// Neighboring openable notebook/note in the same Ribbon tab group before `id` is removed.
+    fn ribbon_neighbor_after_trash(&self, id: &str) -> Option<PathBuf> {
+        let (tabs, _) = self.lib.tab_model(&self.tab_group);
+        let ordered = crate::notebook_navigation::ordered(
+            tabs,
+            &self.cfg.settings.tab_order,
+            &self.cfg.settings.pinned_tabs,
+        );
+        let pos = ordered.iter().position(|t| t.id == id)?;
+        ordered[pos + 1..]
+            .iter()
+            .chain(ordered[..pos].iter().rev())
+            .find(|t| !t.placeholder)
+            .map(|t| t.path.clone())
+    }
+
     pub(super) fn trash_tab(&mut self, path: &Path, id: &str) -> Result<(), String> {
+        let neighbor = if self.cfg.settings.one_note_layout {
+            self.ribbon_neighbor_after_trash(id)
+        } else {
+            None
+        };
         if self.note.as_ref().is_some_and(|note| note.path == path) {
             self.set_notebook_trashed(id, true)?;
             self.classic_tab_forget(path);
             self.retire_note();
             self.tab_synced = None;
+            if self.cfg.settings.one_note_layout {
+                if let Some(next) = neighbor.filter(|p| self.lib.meta_of(p).is_some()) {
+                    self.opening_in_ribbon = true;
+                    self.open(&next);
+                    return Ok(());
+                }
+                if self.try_open_recent_in_location() {
+                    return Ok(());
+                }
+            }
             self.lib.browse_folder(&self.tab_group);
             return Ok(());
         }
@@ -674,11 +727,21 @@ impl App {
             self.pen_router.cancel();
             self.editor = None;
             self.tab_synced = None;
-            self.lib.browse_folder(&self.tab_group);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.ablage_due = true;
             }
+            if self.cfg.settings.one_note_layout {
+                if let Some(next) = neighbor.filter(|p| self.lib.meta_of(p).is_some()) {
+                    self.opening_in_ribbon = true;
+                    self.open(&next);
+                    return Ok(());
+                }
+                if self.try_open_recent_in_location() {
+                    return Ok(());
+                }
+            }
+            self.lib.browse_folder(&self.tab_group);
         }
         Ok(())
     }
@@ -2217,5 +2280,144 @@ mod tests {
             "Serie 1.kritzel"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn switching_subject_in_ribbon_opens_most_recent_notebook_without_returning_to_library() {
+        let root = std::env::temp_dir().join(format!(
+            "kritzel-subj-switch-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let mathe_parent = root.join("Mathe");
+        let mathe_data = mathe_parent.join("00_Kritzel");
+        let subject_parent = root.join("Physik");
+        let subject_data = subject_parent.join("00_Kritzel");
+        std::fs::create_dir_all(&mathe_data).unwrap();
+        std::fs::create_dir_all(&subject_data).unwrap();
+
+        let save = |dir: &Path, id: &str, title: &str, created: i64| -> PathBuf {
+            let path = dir.join(format!("{id}.kritzel"));
+            let meta: DocMeta = serde_json::from_value(serde_json::json!({
+                "id": id, "title": title, "folder": "", "created": created, "modified": created,
+                "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+            }))
+            .unwrap();
+            crate::host::save_notebook(&KritzelFile::new(meta), &path).unwrap();
+            path
+        };
+
+        let mathe_nb = save(&mathe_data, "m1", "Analysis", 10);
+        let subject_first = save(&subject_data, "s1", "Vorlesung 1", 10);
+        let subject_recent = save(&subject_data, "s2", "Vorlesung 2", 20);
+        let _ = &subject_first;
+
+        let mut locations = kritzel_core::notebook_locations::NotebookLocations::default();
+        locations
+            .insert(kritzel_core::notebook_locations::NotebookLocation {
+                id: "mathe".into(),
+                name: "Mathe".into(),
+                parent: mathe_parent,
+                subdirectory: "00_Kritzel".into(),
+                extra: Default::default(),
+            })
+            .unwrap();
+        locations
+            .insert(kritzel_core::notebook_locations::NotebookLocation {
+                id: "physik".into(),
+                name: "Physik".into(),
+                parent: subject_parent,
+                subdirectory: "00_Kritzel".into(),
+                extra: Default::default(),
+            })
+            .unwrap();
+        locations.select(Some("mathe".into())).unwrap();
+
+        let mut cfg = Config {
+            locations,
+            ..Default::default()
+        };
+        cfg.settings.one_note_layout = true;
+        cfg.settings.show_notebook_navigation = true;
+
+        let mut app = App::build(cfg, crate::pen::PenInput::empty(), None);
+        app.lib.mark_opened("s2");
+        app.open_wait(&mathe_nb);
+        assert_eq!(app.open_path(), Some(mathe_nb.as_path()));
+
+        let ctx = egui::Context::default();
+        app.select_location(&ctx, Some("physik".into()));
+        assert!(
+            app.ribbon_transitioning(),
+            "must stay in Ribbon view while switching subjects (never bounce to library)"
+        );
+        assert!(
+            app.uses_notebook_navigation(),
+            "section/page sidebar stays visible during subject switch"
+        );
+
+        // Wait for the background scan of the subject to complete, then take over the auto-opened notebook.
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while app.lib.is_scanning() && Instant::now() < deadline {
+            if app.lib.poll_scan(&ctx) && app.pending_subject_open {
+                app.pending_subject_open = false;
+                app.try_open_recent_in_location();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_opening_wait();
+        assert_eq!(
+            app.open_path().map(|path| path.canonicalize().unwrap()),
+            Some(subject_recent.canonicalize().unwrap()),
+            "must automatically open the most recently opened notebook in the subject"
+        );
+        assert!(!app.ribbon_transitioning());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn trashing_open_notebook_in_ribbon_opens_neighbor_instead_of_library() {
+        let root = std::env::temp_dir().join(format!(
+            "kritzel-trash-neighbor-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let data = root.join("_data");
+        std::fs::create_dir_all(&data).unwrap();
+        let save = |id: &str, title: &str, created: i64| -> PathBuf {
+            let path = data.join(format!("{id}.kritzel"));
+            let meta: DocMeta = serde_json::from_value(serde_json::json!({
+                "id": id, "title": title, "folder": "", "created": created, "modified": created,
+                "pages": [{"id": "p1", "w": 595, "h": 842, "tpl": "BLANK"}]
+            }))
+            .unwrap();
+            crate::host::save_notebook(&KritzelFile::new(meta), &path).unwrap();
+            path
+        };
+        let nb1 = save("n1", "Erstes", 10);
+        let nb2 = save("n2", "Zweites", 20);
+        let mut cfg = Config {
+            root: Some(root.clone()),
+            ..Default::default()
+        };
+        cfg.settings.one_note_layout = true;
+        cfg.settings.show_notebook_navigation = true;
+        let mut app = App::build(cfg, crate::pen::PenInput::empty(), None);
+        app.open_wait(&nb1);
+        assert_eq!(app.open_path(), Some(nb1.as_path()));
+
+        app.trash_tab(&nb1, "n1").unwrap();
+        assert!(
+            app.ribbon_transitioning(),
+            "stays in Ribbon view while opening neighbor"
+        );
+        app.poll_opening_wait();
+        assert_eq!(
+            app.open_path(),
+            Some(nb2.as_path()),
+            "must switch to the neighboring notebook instead of bouncing to the library"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

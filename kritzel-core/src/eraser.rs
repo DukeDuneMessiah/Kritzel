@@ -6,11 +6,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EraserMode {
+    #[default]
     Stroke,
     Pixel,
+    Standard,
 }
 
 /// What the eraser may erase ("Radierer-Filter", like Goodnotes' eraser filter): the eraser ignores marks of a kind
@@ -56,6 +58,7 @@ pub struct EraserSession {
     last: Option<(f64, f64)>,
     changed: bool,
     revision: u64,
+    changed_shapes: HashSet<String>,
     /// What may be erased (pens, pencil, marker, text boxes).
     filter: EraseFilter,
 }
@@ -92,6 +95,7 @@ impl EraserSession {
             last: None,
             changed: false,
             revision: 0,
+            changed_shapes: HashSet::new(),
             filter: EraseFilter::default(),
         })
     }
@@ -103,6 +107,11 @@ impl EraserSession {
     }
     pub fn changed(&self) -> bool {
         self.changed
+    }
+
+    /// Shape outlines changed in place by the latest sample, so renderers can refresh them by ID.
+    pub fn changed_shapes(&self) -> &HashSet<String> {
+        &self.changed_shapes
     }
     /// Should touched text boxes disappear? Off: the eraser leaves them alone.
     pub fn set_erase_text(&mut self, erase: bool) {
@@ -131,6 +140,7 @@ impl EraserSession {
         }
     }
     pub fn sample(&mut self, x: f64, y: f64) -> Result<bool, String> {
+        self.changed_shapes.clear();
         if !x.is_finite() || !y.is_finite() {
             return Err("Ungültige Radierposition.".into());
         }
@@ -167,7 +177,7 @@ impl EraserSession {
                 continue;
             }
             // A plain shape keeps being a shape: the eraser only notes which stretches of its outline are gone.
-            if matches!(self.mode, EraserMode::Pixel)
+            if self.mode != EraserMode::Stroke
                 && matches!(&self.page.elements[index], Element::Shape(s)
                     if self.filter.allows_pen(&s.pen) && crate::schematic::plain(&s.extra) == s.extra)
             {
@@ -207,26 +217,28 @@ impl EraserSession {
             if !stroke_tools::hits_circle(&stroke, x, y, self.radius) {
                 continue;
             }
-            if matches!(self.mode, EraserMode::Stroke) {
-                self.page.elements.remove(index);
-                self.changed = true;
-                self.revision += 1;
-                continue;
-            }
-            let dense = Stroke {
-                p: stroke_tools::densify(&stroke.p, (self.radius * 0.7).max(1.5))?,
-                ..stroke
-            };
-            if let Some(mut pieces) = stroke_tools::erase_stroke(&dense, x, y, self.radius) {
-                for piece in &mut pieces {
-                    piece.id = self.id();
+            let pieces = match self.mode {
+                EraserMode::Stroke => Some(Vec::new()),
+                EraserMode::Standard => stroke_tools::erase_segment(stroke, x, y, self.radius),
+                EraserMode::Pixel => {
+                    let dense = Stroke {
+                        p: stroke_tools::densify(&stroke.p, (self.radius * 0.7).max(1.5))?,
+                        ..stroke
+                    };
+                    stroke_tools::erase_stroke(&dense, x, y, self.radius)
                 }
-                self.page
-                    .elements
-                    .splice(index..=index, pieces.into_iter().map(Element::Stroke));
-                self.changed = true;
-                self.revision += 1;
+            };
+            let Some(mut pieces) = pieces else {
+                continue;
+            };
+            for piece in &mut pieces {
+                piece.id = self.id();
             }
+            self.page
+                .elements
+                .splice(index..=index, pieces.into_iter().map(Element::Stroke));
+            self.changed = true;
+            self.revision += 1;
         }
         Ok(())
     }
@@ -250,6 +262,9 @@ impl EraserSession {
         if gone {
             self.page.elements.remove(index);
         } else if let Element::Shape(s) = &mut self.page.elements[index] {
+            if !self.changed_shapes.contains(&s.id) {
+                self.changed_shapes.insert(s.id.clone());
+            }
             s.extra.insert(
                 geom::CUT_KEY.to_owned(),
                 cuts.iter()
@@ -283,11 +298,54 @@ impl EraserSession {
 }
 
 #[cfg(test)]
+mod segment_tests {
+    use super::*;
+
+    #[test]
+    fn standard_leaves_a_wider_gap_only_on_the_touched_stroke() {
+        let page = || Page {
+            elements: serde_json::from_value(serde_json::json!([
+                {"t":"s","id":"line","pen":"BALLPOINT","c":-1,"w":2,"p":[0,0,0.2,100,0,0.8]},
+                {"t":"s","id":"near","pen":"BALLPOINT","c":-1,"w":2,"p":[0,6,0.5,100,6,0.5]}
+            ]))
+            .unwrap(),
+            extra: Default::default(),
+        };
+        let fragments = |mode| {
+            let mut session = EraserSession::new(page(), mode, 4.0, "e".into()).unwrap();
+            assert!(session.sample(50.0, 0.0).unwrap());
+            if mode == EraserMode::Standard {
+                assert!(!session.sample(50.0, 0.0).unwrap());
+            }
+            let mut elements = session.into_page().elements;
+            assert_eq!(elements.pop().as_ref().and_then(Element::id), Some("near"));
+            elements
+        };
+        assert!(fragments(EraserMode::Stroke).is_empty());
+        let gap = |mode| {
+            let pieces = fragments(mode);
+            let [Element::Stroke(left), Element::Stroke(right)] = pieces.as_slice() else {
+                panic!("expected two surviving pieces of the touched stroke");
+            };
+            let [x, _, pressure] = *left.p.as_chunks::<3>().0.last().unwrap();
+            assert_eq!(left.w, 2.0);
+            assert!((pressure - (0.2 + 0.006 * x)).abs() < 1e-9);
+            (x, right.p[0])
+        };
+        let (precision_left, precision_right) = gap(EraserMode::Pixel);
+        let (standard_left, standard_right) = gap(EraserMode::Standard);
+        assert!(precision_left - standard_left > 0.5);
+        assert!(standard_right - precision_right > 0.5);
+        assert!(standard_left > 40.0 && standard_right < 60.0);
+    }
+}
+
+#[cfg(test)]
 mod math_tests {
     use super::*;
     #[test]
     fn touching_a_math_symbol_erases_it_whole() {
-        for mode in [EraserMode::Pixel, EraserMode::Stroke] {
+        for mode in [EraserMode::Pixel, EraserMode::Standard, EraserMode::Stroke] {
             let shape = crate::shapes::shape_from_drag(
                 "PARENS",
                 (0.0, 0.0),

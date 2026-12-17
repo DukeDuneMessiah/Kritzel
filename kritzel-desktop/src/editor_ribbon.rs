@@ -70,6 +70,8 @@ pub(super) enum Cmd {
     Hand,
     Lasso,
     Laser,
+    /// Paint bucket: a tap fills the closed area around it (`editor_bucket.rs`).
+    Bucket,
     Text,
     Search,
     Split,
@@ -104,7 +106,6 @@ pub(super) enum Cmd {
     Format,
     Paper,
     AddPage,
-    PageFromTemplate,
     CommentPage,
     DupPage,
     DelPage,
@@ -128,10 +129,12 @@ pub(super) enum Cmd {
     FocusTimer,
     /// The notebook's versions from Git, with the changes on the pages (`versions_ui.rs`).
     History,
+    /// The page list (`editor_page_list`): jump to a page, add one.
+    Pages,
 }
 
 // Positions are persisted in ribbonDrawTools. Append new tools to keep saved choices stable.
-const DRAW_TOOLS: [Cmd; 14] = [
+const DRAW_TOOLS: [Cmd; 15] = [
     Cmd::Shapes,
     Cmd::Ruler,
     Cmd::Snap,
@@ -146,6 +149,7 @@ const DRAW_TOOLS: [Cmd; 14] = [
     Cmd::Math,
     Cmd::Stylus,
     Cmd::Schematic,
+    Cmd::Bucket,
 ];
 const DRAW_TOOL_MASK: u16 = (1 << DRAW_TOOLS.len()) - 1;
 
@@ -267,6 +271,7 @@ impl Cmd {
             Self::Hand => ("r_hand", "Handwerkzeug", false, false),
             Self::Lasso => ("r_lasso", "Lasso", false, false),
             Self::Laser => ("r_laser", "Laserpointer", true, false),
+            Self::Bucket => ("mi_FormatColorFill", "Farbeimer", true, false),
             Self::Text => ("r_text", "Text", false, false),
             Self::Search => ("r_search", "Im Heft suchen", false, false),
             Self::Split => ("r_split", "Zweites Heft daneben", false, true),
@@ -311,9 +316,8 @@ impl Cmd {
             Self::Markdown => ("a_description", "Markdown", true, true),
             Self::Format => ("r_format", "Endlosblatt", true, true),
             Self::Paper => ("r_palette", "Papierfarbe", true, true),
-            Self::AddPage => ("r_addpage", "Neue Seite", true, false),
+            Self::AddPage => ("r_addpage", "Neue Seite", true, true),
             Self::CommentPage => ("r_comment", "Kommentarseite", true, true),
-            Self::PageFromTemplate => ("r_addpage", "Seite aus Vorlage …", false, false),
             Self::DupPage => ("r_dup", "Seite duplizieren", false, false),
             Self::DelPage => ("r_del", "Seite löschen", false, false),
             Self::PageUp => ("r_up", "Seite nach oben", false, false),
@@ -335,6 +339,7 @@ impl Cmd {
             Self::TaskSolution => ("r_task", "Aufgabe einfügen", true, false),
             Self::FocusTimer => ("r_study", "Fokus-Timer", true, true),
             Self::History => ("r_history", "Verlauf", true, false),
+            Self::Pages => ("r_side", "Seiten", true, true),
         };
         Info {
             icon,
@@ -406,6 +411,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::Redo => "Wiederh.",
         Cmd::Hand => "Hand",
         Cmd::Laser => "Laser",
+        Cmd::Bucket => "Eimer",
         Cmd::Search => "Suchen",
         Cmd::Split => "Teilen",
         Cmd::Full => "Vollbild",
@@ -431,7 +437,6 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::Format => "Blatt",
         Cmd::Paper => "Papier",
         Cmd::AddPage => "Neu",
-        Cmd::PageFromTemplate => "Vorlage",
         Cmd::CommentPage => "Komm.-Seite",
         Cmd::DupPage => "Dupl.",
         Cmd::DelPage => "Löschen",
@@ -452,6 +457,7 @@ fn short_icon_label(cmd: Cmd) -> &'static str {
         Cmd::TaskSolution => "Aufgabe",
         Cmd::FocusTimer => "Fokus",
         Cmd::History => "Verlauf",
+        Cmd::Pages => "Seiten",
         Cmd::Diagram => "Koord.",
         Cmd::Lasso
         | Cmd::Text
@@ -611,6 +617,8 @@ impl Editor {
             Ribbon::Page if a.is_endless_page() => {
                 let mut groups = vec![
                     vec![Item::Background, Item::Cmd(Paper)],
+                    // Pages like on paper (user wish 2026-12-17): the list and the same "Neue Seite" menu.
+                    cmds(&[Pages, AddPage, DupPage, DelPage]),
                     cmds(&[Origin, ShowAll, EndlessMode, OutFrame]),
                     cmds(&[Comments]),
                 ];
@@ -624,7 +632,8 @@ impl Editor {
                 if a.can_convert_to_endless() {
                     paper.push(Item::Cmd(Format));
                 }
-                let mut pages = vec![AddPage, PageFromTemplate];
+                // "Seite aus Vorlage …" is in the menu of "Neue Seite" ("Weitere Formate & Vorlagen …").
+                let mut pages = vec![Pages, AddPage];
                 if a.can_add_comment_page() {
                     pages.push(CommentPage);
                 }
@@ -685,9 +694,13 @@ impl Editor {
             Cmd::Redo => a.can_redo(),
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
-            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
+            // The menu of "Neue Seite" greys out what cannot be added here.
+            Cmd::AddPage | Cmd::Pages => true,
+            Cmd::DupPage => a.can_add_paper_pages() || a.mixes_pages(),
             Cmd::CommentPage => a.can_add_comment_page(),
-            Cmd::DelPage => a.can_add_paper_pages() && a.file.meta.pages.len() > 1,
+            Cmd::DelPage => {
+                (a.can_add_paper_pages() || a.mixes_pages()) && a.file.meta.pages.len() > 1
+            }
             Cmd::PageUp => a.page > 0,
             Cmd::PageDown => a.page + 1 < a.file.meta.pages.len(),
             Cmd::Overview | Cmd::Sidebar => a.has_page_navigation(),
@@ -706,9 +719,7 @@ impl Editor {
             Cmd::Redo => "Nichts zum Wiederholen.",
             Cmd::PdfSelect => "Nur verfügbar, wenn auf dieser Seite eine PDF liegt.",
             Cmd::PdfPages => "In diesem Heft können keine PDF-Seiten eingefügt werden.",
-            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => {
-                "Nur auf Papierseiten verfügbar, nicht im Endlosheft."
-            }
+            Cmd::DupPage => "Nur auf Papierseiten verfügbar, nicht im Endlosheft.",
             Cmd::CommentPage => {
                 "Kommentarseiten sind nur neben einer Papier- oder PDF-Seite möglich."
             }
@@ -756,6 +767,7 @@ impl Editor {
             Cmd::Hand => self.tool == Tool::Hand,
             Cmd::Lasso => self.tool == Tool::Lasso,
             Cmd::Laser => self.tool == Tool::Laser,
+            Cmd::Bucket => self.tool == Tool::Bucket,
             Cmd::Text => self.tool == Tool::Text,
             Cmd::Shapes => self.tool == Tool::Shape,
             Cmd::Ruler => a.ruler.is_some(),
@@ -807,6 +819,10 @@ impl Editor {
             }
             Cmd::Laser => {
                 self.toggle_tool(Tool::Laser);
+                Ok(None)
+            }
+            Cmd::Bucket => {
+                self.toggle_tool(Tool::Bucket);
                 Ok(None)
             }
             Cmd::Text => {
@@ -888,10 +904,6 @@ impl Editor {
             Cmd::AddPage => {
                 // Below the current page like the legacy Android app; `add_page` flips there.
                 self.active_mut().add_page();
-                Ok(None)
-            }
-            Cmd::PageFromTemplate => {
-                self.active_mut().open_insert_dialog();
                 Ok(None)
             }
             Cmd::DupPage => {
@@ -1290,7 +1302,7 @@ impl Editor {
         match self.tool {
             Tool::Eraser => format!(
                 "{} {}",
-                if self.eraser_pixel { "Pixel" } else { "Strich" },
+                crate::i18n::tx(eraser_mode_short_label(self.eraser_mode)),
                 fmt_w(self.eraser_radius.round())
             ),
             Tool::Text => format!("Aa {}", fmt_w(self.text_size)),
@@ -1561,6 +1573,45 @@ impl Editor {
                     .app_menu()
                     .show(|ui| act = self.format_items(ui, th));
             }
+            Cmd::Pages => {
+                self.active_mut()
+                    .page_list_popup(&resp, th, icons, egui::RectAlign::BOTTOM_START);
+            }
+            // The same page-kind menu as the page navigation and the page bar (`editor_page_list`).
+            Cmd::AddPage => {
+                let mut add = None;
+                egui::Popup::menu(&resp).app_menu().show(|ui| {
+                    let ed = self.active();
+                    let here = ed.current_page_index();
+                    crate::new_menu::scrolling(ui, super::PAGE_MENU_WIDTH, |ui| {
+                        if let Some(kind) = ed.page_kind_items(ui, th, icons, here) {
+                            add = Some((super::PagePlace::After, kind));
+                        }
+                        if ed.navigation_pages {
+                            ui.separator();
+                            if let Some(kind) = ed.page_kind_submenu(
+                                ui,
+                                th,
+                                icons,
+                                ("r_addpage", "Unterseite hinzufügen", None),
+                                here,
+                            ) {
+                                add = Some((super::PagePlace::Sub, kind));
+                            }
+                        }
+                    });
+                    if add.is_some() {
+                        ui.close();
+                    }
+                });
+                if let Some((place, kind)) = add {
+                    let ed = self.active_mut();
+                    let here = ed.current_page_index();
+                    if ed.add_page_at(here, place, kind).is_some() && !ed.scroll_pages {
+                        ed.scroll_hint_since = Some(Instant::now());
+                    }
+                }
+            }
             // A page beside the current one for longer comments, in a chosen format.
             Cmd::CommentPage => {
                 egui::Popup::menu(&resp)
@@ -1575,7 +1626,7 @@ impl Editor {
             Cmd::FocusTimer => {
                 egui::Popup::menu(&resp)
                     .app_menu()
-                    .show(|ui| self.active_mut().focus_timer_menu(ui));
+                    .show(|ui| self.active_mut().focus_timer_menu(ui, th));
             }
             Cmd::Paper => {
                 egui::Popup::menu(&resp)
@@ -1620,6 +1671,15 @@ impl Editor {
                     });
                 }
             }
+            // Bucket: a tap switches it on and opens its options right away (a second tap closes them).
+            Cmd::Bucket => {
+                if resp.clicked() && self.tool != Tool::Bucket {
+                    act = self.run_cmd(cmd, ui.ctx());
+                }
+                egui::Popup::menu(&resp)
+                    .app_menu()
+                    .show(|ui| self.bucket_menu_items(ui, th));
+            }
             // Math: tapping switches it on, a long press (right-click) opens the choice of functions.
             Cmd::Math => {
                 if resp.clicked() {
@@ -1627,7 +1687,7 @@ impl Editor {
                 }
                 egui::Popup::context_menu(&resp)
                     .app_menu()
-                    .show(|ui| self.math_menu_items(ui));
+                    .show(|ui| self.math_menu_items(ui, th));
             }
             _ => {
                 if resp.clicked() {
@@ -1981,12 +2041,9 @@ impl Editor {
         let cell = Rect::from_min_size(pos2(x, row.top()), vec2(CELL, row.height()));
         let on = self.tool == Tool::Eraser;
         let tip = format!(
-            "Radierer · {}. Nochmal tippen öffnet Modus und Grösse.",
-            if self.eraser_pixel {
-                "Pixel"
-            } else {
-                "ganzer Strich"
-            }
+            "{}. {}",
+            crate::i18n::tx(eraser_mode_label(self.eraser_mode)),
+            crate::i18n::tx("Nochmal tippen öffnet Modus und Grösse.")
         );
         let resp = Self::pen_cell(
             ui,
@@ -1996,7 +2053,7 @@ impl Editor {
             &tip,
             art,
             PenKind::Eraser {
-                strokes: !self.eraser_pixel,
+                strokes: self.eraser_mode == EraserMode::Stroke,
             },
             ERASER_PAD,
             1.0,
@@ -2960,7 +3017,7 @@ impl Editor {
         let (kind, color, width) = if self.tool == Tool::Eraser {
             (
                 PenKind::Eraser {
-                    strokes: !self.eraser_pixel,
+                    strokes: self.eraser_mode == EraserMode::Stroke,
                 },
                 ERASER_PAD,
                 1.0,
@@ -3467,7 +3524,7 @@ impl Editor {
             }
             Cmd::FocusTimer => {
                 ui.menu_button(crate::i18n::tx(info.label), |ui| {
-                    self.active_mut().focus_timer_menu(ui);
+                    self.active_mut().focus_timer_menu(ui, th);
                 });
             }
             Cmd::Paper => {
@@ -4775,7 +4832,6 @@ mod tests {
             Format,
             Paper,
             AddPage,
-            PageFromTemplate,
             CommentPage,
             DupPage,
             DelPage,
@@ -4798,6 +4854,7 @@ mod tests {
             TaskSolution,
             FocusTimer,
             History,
+            Pages,
         ] {
             let info = cmd.info();
             assert!(

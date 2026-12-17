@@ -728,3 +728,27 @@ fn markers_set_to_merge_do_not_get_darker_where_they_overlap() {
     assert!(intensified < 125, "intensify: {intensified}");
     assert!(merged > 150, "merge: {merged}");
 }
+
+#[test]
+fn a_bucket_fill_is_exported_with_its_hole() {
+    let mut file = crate::archive::KritzelFile::new(
+        serde_json::from_str(
+            r#"{"id":"d","title":"t","pages":[{"id":"p0","w":200,"h":200,"tpl":"BLANK"}]}"#,
+        )
+        .unwrap(),
+    );
+    add(
+        &mut file,
+        "p0",
+        serde_json::json!({"t":"f","id":"b","k":"POLY","pen":"BALLPOINT","c":0,"w":1,"f":-16711936,
+            "p":[20,20,180,20,180,180,20,180],"region":true,"holes":[[80,80,120,80,120,120,80,120]]}),
+    );
+    let mut o = Overlay::default();
+    for e in &file.pages["p0"].elements {
+        if let Element::Shape(s) = e {
+            shape(&mut o, s);
+        }
+    }
+    assert!(o.content.contains("f*"), "{}", o.content);
+    assert_eq!(o.content.matches("h\n").count(), 2);
+}

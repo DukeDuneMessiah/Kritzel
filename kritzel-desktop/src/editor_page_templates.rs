@@ -22,16 +22,17 @@ impl Editor {
         self.strip_cache.clear();
     }
 
-    /// New page after the current one from a saved template.
-    pub(super) fn add_page_from_template(&mut self, id: &str) {
-        if !self.can_add_paper_pages() {
-            return;
+    /// New page after the current one from a saved template. Returns the inserted page index.
+    pub(crate) fn add_page_from_template(&mut self, id: &str) -> Option<usize> {
+        let (at, depth) = self.take_insert_place();
+        if !self.can_add_paper_pages() && !self.mixes_pages() {
+            return None;
         }
         let template = match store::load(id) {
             Ok(template) => template,
             Err(error) => {
                 self.pending_toast = Some(error);
-                return;
+                return None;
             }
         };
         self.finish_pending_dot();
@@ -40,16 +41,20 @@ impl Editor {
         self.record_pages(&[]);
         self.next_id += 1;
         let new_id = format!("p{}-{}", now_ms(), self.next_id);
-        let at = self.page + 1;
         match template.insert_into(&mut self.file, &new_id, Some(at)) {
             Ok(index) => {
+                if let Some(depth) = depth {
+                    self.place_depth(index, depth);
+                }
                 self.dirty = true;
                 self.study.reload(&self.file);
                 self.go_aligned(index, scroll::Align::Top);
+                Some(index)
             }
             Err(error) => {
                 self.page_undo.pop();
                 self.pending_toast = Some(error);
+                None
             }
         }
     }
@@ -287,7 +292,7 @@ impl Editor {
             if builtin {
                 self.add_page_with_template(&key);
             } else {
-                self.add_page_from_template(&key);
+                let _ = self.add_page_from_template(&key);
             }
         } else if outside {
             self.media.add_menu = None;

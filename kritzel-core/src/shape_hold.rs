@@ -251,6 +251,8 @@ pub struct ShapeHold {
     snapped: bool,
     delay_ms: u64,
     math: Option<MathRules>,
+    /// The user's own examples of math signs (`stroke_template`); empty = the rules alone.
+    templates: std::sync::Arc<crate::stroke_template::TemplateSet>,
     /// Smoothed position, last counted position and number of counted moves since the wait began.
     smooth: [f64; 2],
     step: [f64; 2],
@@ -270,6 +272,7 @@ impl Default for ShapeHold {
             snapped: false,
             delay_ms: DEFAULT_HOLD_MS,
             math: None,
+            templates: Default::default(),
             smooth: [0.0; 2],
             step: [0.0; 2],
             steps: 0,
@@ -288,6 +291,14 @@ impl ShapeHold {
     /// Math mode: which shapes may still come from holding (`None` = math mode is off, all of them).
     pub fn set_math(&mut self, rules: Option<MathRules>) {
         self.math = rules;
+    }
+
+    /// The user's taught examples of math signs; see [`crate::stroke_template`].
+    pub fn set_templates(
+        &mut self,
+        templates: std::sync::Arc<crate::stroke_template::TemplateSet>,
+    ) {
+        self.templates = templates;
     }
 
     /// Start and length of the running wait, for the progress ring: (start_ms, deadline_ms).
@@ -401,7 +412,9 @@ impl ShapeHold {
         let points = &*self.without_rest(points);
         // Math symbols (∫, Σ, √) first: their rules are strict and exclude the other shapes.
         // Only known shapes are recognized, and angles with two long legs; other polylines stay ink.
-        let found = if let Some(symbol) = crate::math_symbols::recognize_math(points) {
+        let found = if let Some(symbol) =
+            crate::math_symbols::recognize_math_with(points, &self.templates)
+        {
             Some(Recognition::Shape(symbol))
         } else {
             let (triples, rest) = points.as_chunks::<3>();

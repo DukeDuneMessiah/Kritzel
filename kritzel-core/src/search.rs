@@ -38,9 +38,34 @@ struct PageText {
 }
 
 #[cfg(feature = "pdf")]
+struct PdfTarget {
+    notebook_page: usize,
+    pdf_page: usize,
+    element: Option<String>,
+}
+
+#[cfg(feature = "pdf")]
 struct PdfSource {
     bytes: Option<Arc<Vec<u8>>>,
-    pages: Vec<(usize, usize)>,
+    targets: Vec<PdfTarget>,
+}
+
+/// Unique PDF source IDs referenced by page backgrounds or inserted PDF page images in `file`.
+pub fn pdf_source_names(file: &KritzelFile) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for page in &file.meta.pages {
+        if let Some(source) = page.extra.get("src").and_then(|value| value.as_str()) {
+            names.insert(source.to_owned());
+        }
+        if let Some(content) = file.pages.get(&page.id) {
+            for element in &content.elements {
+                if let Some((source, _)) = crate::assets::pdf_image_source(element) {
+                    names.insert(source);
+                }
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// Small search job without ink points and without a copy of the other attachments.
@@ -89,6 +114,8 @@ impl BookText {
                                 Element::Comment(comment) => comment.text.clone().map(|text| {
                                     (TextKind::Comment, Some(comment.id.clone()), text)
                                 }),
+                                Element::Image(image) => crate::clip_text::decode(image)
+                                    .map(|clip| (TextKind::Pdf, Some(image.id.clone()), clip.text)),
                                 _ => None,
                             })
                             .collect();
@@ -125,21 +152,33 @@ impl BookText {
                 return result;
             }
             let Some(bytes) = &source.bytes else {
-                result.unreadable_pdf_pages += source.pages.len();
+                result.unreadable_pdf_pages += source.targets.len();
                 continue;
             };
+            let pairs: Vec<(usize, usize)> = source
+                .targets
+                .iter()
+                .enumerate()
+                .map(|(target_index, target)| (target_index, target.pdf_page))
+                .collect();
             let search =
-                crate::pdf::visit_page_texts(bytes.clone(), &source.pages, |index, text| {
+                crate::pdf::visit_page_texts(bytes.clone(), &pairs, |target_index, text| {
+                    let target = &source.targets[target_index];
                     match text {
-                        Ok(text) => {
-                            self.add_match(&mut result, index, TextKind::Pdf, None, &text, &query)
-                        }
+                        Ok(text) => self.add_match(
+                            &mut result,
+                            target.notebook_page,
+                            TextKind::Pdf,
+                            target.element.clone(),
+                            &text,
+                            &query,
+                        ),
                         Err(_) => result.unreadable_pdf_pages += 1,
                     }
                     !cancelled()
                 });
             if search.is_err() {
-                result.unreadable_pdf_pages += source.pages.len();
+                result.unreadable_pdf_pages += source.targets.len();
             }
         }
         result.hits.sort_by_key(|hit| (hit.page_number, hit.kind));
@@ -234,7 +273,7 @@ pub fn search_library<'a>(
 
 #[cfg(feature = "pdf")]
 fn pdf_sources(file: &KritzelFile) -> Vec<PdfSource> {
-    let mut sources: BTreeMap<&str, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut sources: BTreeMap<String, Vec<PdfTarget>> = BTreeMap::new();
     for (index, page) in file.meta.pages.iter().enumerate() {
         if let Some(source) = page.extra.get("src").and_then(|value| value.as_str()) {
             let pdf_index = page
@@ -243,16 +282,36 @@ fn pdf_sources(file: &KritzelFile) -> Vec<PdfSource> {
                 .and_then(|value| value.as_u64())
                 .unwrap_or(0);
             let pdf_index = usize::try_from(pdf_index).unwrap_or(usize::MAX);
-            sources.entry(source).or_default().push((index, pdf_index));
+            sources
+                .entry(source.to_owned())
+                .or_default()
+                .push(PdfTarget {
+                    notebook_page: index,
+                    pdf_page: pdf_index,
+                    element: None,
+                });
+        }
+        if let Some(content) = file.pages.get(&page.id) {
+            for element in &content.elements {
+                if let Element::Image(image) = element {
+                    if let Some((source, pdf_index)) = crate::assets::pdf_image_source(element) {
+                        sources.entry(source).or_default().push(PdfTarget {
+                            notebook_page: index,
+                            pdf_page: pdf_index,
+                            element: Some(image.id.clone()),
+                        });
+                    }
+                }
+            }
         }
     }
     sources
         .into_iter()
-        .map(|(source, pages)| PdfSource {
+        .map(|(source, targets)| PdfSource {
             bytes: file
                 .entry(&format!("sources/{source}.pdf"))
                 .map(|bytes| Arc::new(bytes.to_vec())),
-            pages,
+            targets,
         })
         .collect()
 }

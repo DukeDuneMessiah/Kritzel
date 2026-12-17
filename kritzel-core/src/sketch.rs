@@ -186,19 +186,20 @@ impl Sketch {
         if shape.f.is_none() || self.fill == FillStyle::Solid {
             return None;
         }
-        let outline: Vec<Point> = crate::geom::shape_outline(shape)
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|p| [p[0], p[1]])
-            .collect();
-        if outline.len() < 3 {
-            return None;
-        }
+        // A paint bucket fill: its outer ring and its holes (even-odd), else the shape's outline.
+        let rings: Vec<Vec<Point>> = crate::region_fill::rings_of(shape).unwrap_or_else(|| {
+            vec![crate::geom::shape_outline(shape)
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| [p[0], p[1]])
+                .collect()]
+        });
+        let outline = rings.first().filter(|r| r.len() >= 3)?;
         let mut opts = Options {
             roughness: adjusted_roughness(
                 self.roughness,
-                extent(std::slice::from_ref(&outline)),
+                extent(std::slice::from_ref(outline)),
                 false,
             ),
             preserve_vertices: self.roughness < SKETCHY,
@@ -218,7 +219,7 @@ impl Sketch {
             } else {
                 1.0
             };
-            for (a, b) in hachure_lines(&outline, gap, angle, skip) {
+            for (a, b) in hachure_lines(&rings, gap, angle, skip) {
                 double_line(a, b, &mut opts, &mut out);
             }
         }
@@ -255,9 +256,28 @@ pub fn set_fill_style(shape: &mut Shape, fill: FillStyle) -> bool {
     true
 }
 
+/// Gives any fillable shape a pattern fill (paint bucket): a hand-drawn shape just changes its fill style, a clean
+/// one gets the lightest look (roughness 0.1, its outline stays practically straight) so the hatching can be drawn.
+/// A bucket fill (`region_fill`) is hatched by hand-drawn lines. False when the shape cannot take a look.
+pub fn set_fill_pattern(shape: &mut Shape, fill: FillStyle, seed: u32) -> bool {
+    if set_fill_style(shape, fill) {
+        return true;
+    }
+    if !can_sketch(shape) {
+        return false;
+    }
+    let rough = if crate::region_fill::is_region(shape) {
+        HAND
+    } else {
+        0.1
+    };
+    Sketch::new(seed, rough).with_fill(fill).store(shape);
+    true
+}
+
 /// Parallel lines `gap` apart at `angle` degrees, clipped to `polygon` with the even-odd rule (the geometry of the
 /// `hachure-fill` package rough.js uses): the polygon is turned so the lines run level, scanned, and turned back.
-fn hachure_lines(polygon: &[Point], gap: f64, angle: f64, skip: f64) -> Vec<(Point, Point)> {
+fn hachure_lines(rings: &[Vec<Point>], gap: f64, angle: f64, skip: f64) -> Vec<(Point, Point)> {
     let (sin, cos) = angle.to_radians().sin_cos();
     let turn = |p: Point, back: f64| {
         [
@@ -265,9 +285,13 @@ fn hachure_lines(polygon: &[Point], gap: f64, angle: f64, skip: f64) -> Vec<(Poi
             -back * p[0] * sin + p[1] * cos,
         ]
     };
-    let turned: Vec<Point> = polygon.iter().map(|&p| turn(p, 1.0)).collect();
+    let turned: Vec<Vec<Point>> = rings
+        .iter()
+        .map(|ring| ring.iter().map(|&p| turn(p, 1.0)).collect())
+        .collect();
     let (low, high) = turned
         .iter()
+        .flatten()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| {
             (l.min(p[1]), h.max(p[1]))
         });
@@ -279,7 +303,7 @@ fn hachure_lines(polygon: &[Point], gap: f64, angle: f64, skip: f64) -> Vec<(Poi
     while y <= high {
         let mut xs: Vec<f64> = turned
             .iter()
-            .zip(turned.iter().cycle().skip(1))
+            .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
             .filter(|(a, b)| (a[1] <= y && b[1] > y) || (b[1] <= y && a[1] > y))
             .map(|(a, b)| a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
             .collect();

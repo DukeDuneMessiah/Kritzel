@@ -123,6 +123,15 @@ fn math_ink(stroke: &kritzel_core::model::Stroke) -> bool {
 }
 
 impl Editor {
+    /// Takes over the taught examples from the settings text. Reads only when the text changed (cheap per frame).
+    pub fn sync_templates(&mut self, text: &str) {
+        if self.templates_src != text {
+            self.templates_src = text.to_string();
+            self.templates =
+                std::sync::Arc::new(kritzel_core::stroke_template::TemplateSet::from_json(text));
+        }
+    }
+
     /// Does the stroke go through math mode? Then it has been taken over and the caller does nothing more.
     pub(super) fn try_math(&mut self, element: &Element) -> bool {
         let Element::Stroke(s) = element else {
@@ -167,8 +176,14 @@ impl Editor {
             .collect();
         ink.push(new.clone());
         let session = math::session_of(self.elements());
-        let (plan, note) =
-            math::process(&new, &ink, &session.bars, &session.roots, &session.locked);
+        let (plan, note) = math::process_with(
+            &new,
+            &ink,
+            &session.bars,
+            &session.roots,
+            &session.locked,
+            &self.templates,
+        );
         self.math.note = note;
         let Some(plan) = plan else {
             return false;
@@ -193,7 +208,7 @@ impl Editor {
     }
 
     /// Menu on long press (or right-click) on "Mathe": switch functions on and off individually.
-    pub(super) fn math_menu_items(&mut self, ui: &mut Ui) {
+    pub(super) fn math_menu_items(&mut self, ui: &mut Ui, th: &Theme) {
         ui.label(crate::i18n::t("Mathe-Modus: Das wird angepasst"));
         let (mut root, mut bar, mut under) = (
             !self.math.no_root,
@@ -231,6 +246,24 @@ impl Editor {
         self.math.no_compare = !cmp;
         self.math.no_implies = !imp;
         self.math.no_brackets = !br;
+        pointer::menu_separator(ui, th);
+        if pointer::menu_row(
+            ui,
+            &mut self.text_icons,
+            th,
+            "mi_Edit",
+            "Zeichen anlernen …",
+            "",
+            true,
+        )
+        .on_hover_text(crate::i18n::t(
+            "Schreibe Wurzel, Summe oder Klammern ein paar Mal, damit die App deine Handschrift erkennt",
+        ))
+        .clicked()
+        {
+            self.open_teach();
+            ui.close();
+        }
     }
 
     fn apply_math_plan(&mut self, s: &kritzel_core::model::Stroke, plan: math::Plan) {
@@ -637,6 +670,50 @@ mod tests {
         let bytes = ed.file.write().unwrap();
         let again = Editor::new(KritzelFile::read(&bytes).unwrap(), None);
         assert_eq!(math::session_of(again.elements()).locked.len(), 2);
+    }
+
+    /// Taught examples reach the real pen-up path: a crooked root the rules refuse is cleaned only after the user
+    /// taught it, and the examples travel through the settings text.
+    #[test]
+    fn a_taught_crooked_root_is_cleaned_in_the_editor() {
+        use kritzel_core::stroke_template::{Sample, TemplateSet};
+        let crooked = |id: &str, dy: f64, seed: u64| {
+            hand(
+                id,
+                &[0.0, 3.0, 14.0, 40.0, 26.0, 0.0, 70.0, 0.0],
+                100.0,
+                dy,
+                seed,
+            )
+        };
+        let roots = |ed: &Editor| math::session_of(ed.elements()).roots.len();
+
+        let mut ed = editor();
+        assert!(
+            !ed.try_math(&crooked("a", 300.0, 1)),
+            "premise: untaught, the stroke stays ink"
+        );
+        assert_eq!(roots(&ed), 0);
+
+        let mut set = TemplateSet::new();
+        for (i, dy) in [100.0, 150.0, 200.0].into_iter().enumerate() {
+            let Element::Stroke(s) = crooked("t", dy, 30 + i as u64) else {
+                unreachable!()
+            };
+            assert!(set.add("ROOT", &Sample::from_xyp_f64(&s.p).unwrap(), false));
+        }
+        ed.sync_templates(&set.to_json());
+        assert!(
+            ed.try_math(&crooked("b", 300.0, 2)),
+            "taught: the stroke becomes a root"
+        );
+        assert_eq!(roots(&ed), 1);
+        // Same text again: nothing is read twice; a changed (emptied) text forgets the examples.
+        let before = std::sync::Arc::as_ptr(&ed.templates);
+        ed.sync_templates(&set.to_json());
+        assert_eq!(std::sync::Arc::as_ptr(&ed.templates), before);
+        ed.sync_templates("");
+        assert!(ed.templates.is_empty());
     }
 
     /// Hand stroke along pixel points (5 mm squares = 47 px = 14.2 points), with slight jitter.

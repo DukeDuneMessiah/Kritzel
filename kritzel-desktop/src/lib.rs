@@ -28,6 +28,8 @@ mod icons_local;
 mod ink;
 #[cfg(windows)]
 mod ink_trail;
+#[cfg(any(target_os = "ios", test))]
+mod ios;
 mod library;
 mod library_conflicts;
 mod library_folders;
@@ -100,6 +102,8 @@ mod render;
 mod screen_clip;
 mod settings_preview;
 mod settings_ui;
+mod setup;
+mod tasks_host;
 mod text_render;
 mod theme;
 mod title_bar;
@@ -125,6 +129,7 @@ use web_time::Instant;
 /// Desktop app settings (file `config.json` in the system's configuration folder).
 #[derive(Default)]
 struct Config {
+    setup_completed: bool,
     root: Option<PathBuf>,
     locations: kritzel_core::notebook_locations::NotebookLocations,
     settings: kritzel_core::settings::Settings,
@@ -145,7 +150,14 @@ pub(crate) fn config_path() -> Option<PathBuf> {
         let dir = std::env::temp_dir().join(format!("kritzel-test-config-{}", std::process::id()));
         Some(dir.join("config.json"))
     }
-    #[cfg(all(not(test), not(target_arch = "wasm32")))]
+    #[cfg(all(not(test), target_os = "ios"))]
+    {
+        Some(
+            PathBuf::from(std::env::var_os("HOME")?)
+                .join("Library/Application Support/Kritzel/config.json"),
+        )
+    }
+    #[cfg(not(any(test, target_arch = "wasm32", target_os = "ios")))]
     {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
@@ -241,11 +253,26 @@ impl Config {
             .cloned()
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default();
+        settings.migrate_removed_views();
         // Existing configs without an explicit `oneNoteLayout` key also use the Ribbon view default.
         if v.get("settings")
             .is_some_and(|s| s.get("oneNoteLayout").is_none())
         {
             settings.one_note_layout = true;
+        }
+        // Existing configs without `uiTheme` keep the Classic look; new installations start in Atelier.
+        if v.get("settings")
+            .is_some_and(|s| s.get("uiTheme").is_none())
+        {
+            settings.ui_theme = "paper".into();
+        }
+        // Existing desktop configs that never saved `penPrediction` relied on the previous desktop-on default;
+        // brand-new installations (`v.get("settings").is_none()`) start with prediction off.
+        if !cfg!(target_arch = "wasm32")
+            && v.get("settings")
+                .is_some_and(|s| s.get("penPrediction").is_none())
+        {
+            settings.pen_prediction = Some(true);
         }
         if v.get("settings").and_then(|s| s.get("darkMode")).is_none() {
             settings.dark_mode = match v.get("theme").and_then(|t| t.as_str()) {
@@ -255,6 +282,12 @@ impl Config {
             };
         }
         Config {
+            // Existing installations keep their preferences. Only a genuinely
+            // absent configuration starts the first-run guide automatically.
+            setup_completed: v
+                .get("quickSetupCompleted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(v.is_object()),
             root: v.get("root").and_then(|r| r.as_str()).map(PathBuf::from),
             locations: v
                 .get("notebookLocations")
@@ -271,6 +304,7 @@ impl Config {
     }
     fn json(&self) -> serde_json::Value {
         let mut value = self.extra.clone();
+        value.insert("quickSetupCompleted".into(), self.setup_completed.into());
         value.insert("root".into(), serde_json::json!(self.root));
         value.insert(
             "notebookLocations".into(),
@@ -362,6 +396,9 @@ struct AutoSync {
 }
 
 struct App {
+    setup: Option<setup::Setup>,
+    #[cfg(target_os = "ios")]
+    pencil_pointer: ios::PencilPointer,
     cfg: Config,
     lib: Library,
     /// OneDrive window and sign-in (not in the browser).
@@ -463,6 +500,14 @@ struct App {
     tab_group: String,
     /// Notebook `tab_group` was last aligned to.
     tab_synced: Option<PathBuf>,
+    /// Waiting for the newly selected subject's background scan to finish so its most recently opened notebook opens
+    /// directly without bouncing back to the library view.
+    pending_subject_open: bool,
+    /// Keeps the Ribbon header and section navigation visible while transitioning to another notebook (after switching
+    /// subjects or trashing the open notebook) so the library never flashes in between.
+    opening_in_ribbon: bool,
+    /// When the current subject switch started (for the loading bar delay).
+    subject_switch_since: Option<Instant>,
     navigation: notebook_navigation::Navigation,
     /// Open Markdown note. Either this or `editor` is set, or neither (library).
     note: Option<markdown::Note>,
@@ -520,7 +565,7 @@ struct App {
     /// The window had focus in the last frame (a switch to "lost" saves immediately).
     was_focused: bool,
     show_stats: bool,
-    applied_theme: Option<(egui::Theme, bool)>,
+    applied_theme: Option<(egui::Theme, crate::theme::ThemeStyle, bool)>,
     frames: VecDeque<Instant>,
     frame_ms: f32,
     /// Trace log for the latency hunt (`KRITZEL_TRACE=datei.csv`): one line per frame.
@@ -650,13 +695,18 @@ impl App {
         }
     }
 
+    fn ribbon_transitioning(&self) -> bool {
+        self.cfg.settings.one_note_layout
+            && (self.pending_subject_open || (self.opening_in_ribbon && self.opening.is_some()))
+    }
+
     fn uses_notebook_navigation(&self) -> bool {
         self.cfg.settings.one_note_layout
             && self.cfg.settings.show_notebook_navigation
             && self.full_view.is_none()
             && match &self.editor {
                 Some(ed) => ed.navigation_visible(),
-                None => self.note.is_some(),
+                None => self.note.is_some() || self.ribbon_transitioning(),
             }
     }
 
@@ -691,7 +741,8 @@ impl App {
             cfg.root = Some(PathBuf::from("browser"));
         }
         let mut open_file = None;
-        if !PREDICT_FROM_ENV.load(std::sync::atomic::Ordering::Relaxed) {
+        // Tests run in parallel and share the process-global `PREDICT_MS` (e.g. `native_wet` tests).
+        if !cfg!(test) && !PREDICT_FROM_ENV.load(std::sync::atomic::Ordering::Relaxed) {
             editor::PREDICT_MS.store(
                 cfg.settings.prediction_ms(cfg!(target_arch = "wasm32")),
                 std::sync::atomic::Ordering::Relaxed,
@@ -700,13 +751,19 @@ impl App {
         if let Some(a) = arg {
             if a.is_dir() {
                 cfg.root = Some(a);
-                cfg.locations.active = None;
+                #[cfg(not(target_os = "ios"))]
+                {
+                    cfg.locations.active = None;
+                }
             } else {
                 open_file = Some(a);
             }
         }
         let show_stats = cfg.settings.show_perf;
         let mut app = App {
+            setup: (!cfg.setup_completed && !cfg!(test)).then(|| setup::Setup::new(&cfg.settings)),
+            #[cfg(target_os = "ios")]
+            pencil_pointer: Default::default(),
             root_dialog: None,
             folder_dialog: None,
             solve_dialog: None,
@@ -781,6 +838,9 @@ impl App {
             screen_clip: Default::default(),
             tab_group: String::new(),
             tab_synced: None,
+            pending_subject_open: false,
+            opening_in_ribbon: false,
+            subject_switch_since: None,
             navigation: Default::default(),
             note: None,
             retiring_notes: Vec::new(),
@@ -848,7 +908,8 @@ impl App {
             "light" => false,
             _ => ctx.system_theme() == Some(egui::Theme::Dark),
         };
-        if dark { Theme::DARK } else { Theme::LIGHT }
+        let style = crate::theme::ThemeStyle::parse(self.cfg.settings.ui_theme());
+        style.theme(dark)
     }
 
     fn toast(&mut self, s: impl Into<String>) {
@@ -857,6 +918,10 @@ impl App {
     }
 
     fn refresh_library_location(&mut self) {
+        self.refresh_library_location_with(None);
+    }
+
+    fn refresh_library_location_with(&mut self, ctx: Option<&egui::Context>) {
         #[cfg(not(target_arch = "wasm32"))]
         let label = self.cfg.locations.active.as_ref().map(|id| {
             self.cfg
@@ -875,13 +940,43 @@ impl App {
             self.ablage_due = true;
         }
         match self.cfg.data_directory() {
-            Ok(directory) => self.lib.set_location(directory, label),
+            Ok(directory) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(ctx) = ctx {
+                    self.lib.set_location_async(ctx, directory, label);
+                } else {
+                    self.lib.set_location(directory, label);
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = ctx;
+                    self.lib.set_location(directory, label);
+                }
+            }
             Err(error) => {
                 self.lib.set_location(None, label);
                 self.toast(error);
             }
         }
         self.sync_library_subjects();
+    }
+
+    /// Opens the most recently opened notebook or note in the current storage location (falling back to the first
+    /// openable entry in Ribbon tab order). Returns `false` if the location has no openable entries.
+    pub(crate) fn try_open_recent_in_location(&mut self) -> bool {
+        let target = self.lib.most_recent_openable().or_else(|| {
+            self.lib.first_openable_in_tab_order(
+                &self.cfg.settings.tab_order,
+                &self.cfg.settings.pinned_tabs,
+            )
+        });
+        let Some(entry) = target else {
+            return false;
+        };
+        self.tab_group = entry.meta.folder.clone();
+        self.opening_in_ribbon = true;
+        self.open(&entry.path);
+        true
     }
 
     pub(crate) fn sync_library_subjects(&mut self) {
@@ -1067,6 +1162,9 @@ impl App {
             self.retire_current();
             self.pen_router.cancel();
             self.restore_alongside_pdf(&mut ed);
+            self.lib.mark_opened(&ed.file.meta.id);
+            self.opening_in_ribbon = false;
+            self.subject_switch_since = None;
             self.editor = Some(ed);
             // Its tab may have been closed meanwhile (closed with ×, or left unused): it gets one again.
             if !self.cfg.settings.one_note_layout {
@@ -1076,7 +1174,12 @@ impl App {
         }
         if self.resume_note(path) {
             self.opening = None;
+            self.opening_in_ribbon = false;
+            self.subject_switch_since = None;
             self.pen_router.cancel();
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                self.lib.mark_opened(name);
+            }
             if !self.cfg.settings.one_note_layout && path.parent() == self.lib.data_dir() {
                 self.classic_tab_opened(path);
             }
@@ -1199,6 +1302,8 @@ impl App {
         };
         let path = opening.path.clone();
         self.opening = None;
+        self.opening_in_ribbon = false;
+        self.subject_switch_since = None;
         // Switching directly from one notebook to another (OneNote tabs, classic tabs): the left one keeps saving in
         // the background.
         if match &result {
@@ -1832,6 +1937,11 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(target_os = "ios")]
+        ios::update_safe_area(raw, ctx.zoom_factor());
+        #[cfg(target_os = "ios")]
+        self.pencil_pointer
+            .promote(raw, ctx.input(|i| i.pointer.any_down()));
         // New Android app: "Einfügen" (paste) next to a text field stores the text; here it becomes the paste event
         // that the focused field handles like Ctrl+V (the on-screen keyboard does not deliver it).
         #[cfg(target_os = "android")]
@@ -1896,6 +2006,10 @@ impl eframe::App for App {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "ios")]
+        let mut content_ui = ios::content_ui(ui);
+        #[cfg(target_os = "ios")]
+        let ui = &mut content_ui;
         #[cfg(target_arch = "wasm32")]
         let _ = &frame;
         let start = Instant::now();
@@ -1911,6 +2025,19 @@ impl eframe::App for App {
             qa.tick(&ctx);
         }
         let th = self.theme(&ctx);
+        if self.setup.is_some() {
+            let theme = (ctx.theme(), th.style, th.dark);
+            if self.applied_theme != Some(theme) {
+                th.apply(&ctx);
+                self.applied_theme = Some(theme);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.autosave(&ctx, false);
+            self.setup_ui(&ctx, &th);
+            #[cfg(target_arch = "wasm32")]
+            crate::web::end_frame(self);
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             // Once per session: permanently delete notebooks that have been in the trash for more than 30 days (also
@@ -2042,7 +2169,7 @@ impl eframe::App for App {
                 self.toast(text);
             }
         }
-        let theme = (ctx.theme(), th.dark);
+        let theme = (ctx.theme(), th.style, th.dark);
         if self.applied_theme != Some(theme) {
             th.apply(&ctx);
             self.applied_theme = Some(theme);
@@ -2110,6 +2237,13 @@ impl eframe::App for App {
         #[cfg(target_arch = "wasm32")]
         let ui = &mut browser_body;
         self.poll_root_dialog();
+        if self.lib.poll_scan(&ctx) && self.pending_subject_open {
+            self.pending_subject_open = false;
+            if !self.try_open_recent_in_location() {
+                self.opening_in_ribbon = false;
+                self.subject_switch_since = None;
+            }
+        }
         self.poll_opening(&ctx);
         #[cfg(target_os = "android")]
         self.poll_widget_request();
@@ -2206,7 +2340,7 @@ impl eframe::App for App {
         }
         let mut tabbed_body;
         let ui = if self.cfg.settings.one_note_layout
-            && self.document_open()
+            && (self.document_open() || self.ribbon_transitioning())
             && self.full_view.is_none()
         {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
@@ -2217,14 +2351,20 @@ impl eframe::App for App {
             let frame = title_bar::shown(&ctx, &self.cfg.settings);
             let classic = !self.cfg.settings.one_note_layout;
             let mut tab_action = None;
-            let (body, action) =
-                title_bar::plain_bar(ui, &th, notebook_tabs::HEAD_HEIGHT, frame, |row, rect| {
+            let tab_theme = th;
+            let (body, action) = title_bar::plain_bar(
+                ui,
+                &tab_theme,
+                notebook_tabs::HEAD_HEIGHT,
+                frame,
+                |row, rect| {
                     if classic {
-                        tab_action = self.classic_tab_strip(row, rect, &th);
+                        tab_action = self.classic_tab_strip(row, rect, &tab_theme);
                     } else if frame {
                         title_bar::add_caption_rect(rect);
                     }
-                });
+                },
+            );
             tabbed_body = body;
             if action == Some(title_bar::BarAction::Home) {
                 self.go_home();
@@ -2302,11 +2442,13 @@ impl eframe::App for App {
             }
             ed.chart_suggestions = self.cfg.settings.chart_suggestions;
             ed.angle_suggestions = self.cfg.settings.angle_suggestions;
+            ed.chart_formulas = self.cfg.settings.chart_formulas;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
+            ed.sync_templates(&self.cfg.settings.math_templates);
             ed.schematic_mode = self.cfg.settings.schematic_mode;
-            // Goodnotes style (classic view): the tool row takes the top, so the selection bar sits at the selection.
+            // Top tool row (classic view): the tool row takes the top, so the selection bar sits at the selection.
             let goodnotes = self.cfg.settings.goodnotes_style && !self.cfg.settings.one_note_layout;
             if goodnotes && !ed.goodnotes {
                 ed.apply_tool_bar();
@@ -2399,6 +2541,7 @@ impl eframe::App for App {
             ed.eraser_erases_tape = self.cfg.settings.eraser_erases_tape;
             ed.lasso_rect = self.cfg.settings.lasso_rect;
             ed.show_favs = self.cfg.settings.show_favorites;
+            ed.set_fav_side(self.cfg.settings.favorites_side);
             ed.sync_page_bar(self.cfg.settings.show_page_bar);
             ed.select_filter = kritzel_core::selection::SelectFilter {
                 handwriting: self.cfg.settings.select_handwriting,
@@ -2696,6 +2839,13 @@ impl eframe::App for App {
                 Some(EdAction::MathMode(on)) => {
                     self.cfg.settings.math_mode = on;
                     ed.math_mode = on;
+                    if let Err(e) = self.cfg.save() {
+                        msg = Some(e);
+                    }
+                }
+                Some(EdAction::MathTemplates(json)) => {
+                    ed.sync_templates(&json);
+                    self.cfg.settings.math_templates = json;
                     if let Err(e) = self.cfg.save() {
                         msg = Some(e);
                     }
@@ -3136,6 +3286,16 @@ impl eframe::App for App {
             if let Some(opening) = &self.opening {
                 loading_overlay(ui, &th, page, opening);
             }
+        } else if self.ribbon_transitioning() {
+            let page = ui.max_rect();
+            ui.painter().rect_filled(page, CornerRadius::ZERO, th.bg);
+            if let Some(opening) = &self.opening {
+                loading_overlay(ui, &th, page, opening);
+            } else if let Some(since) = self.subject_switch_since {
+                let name = self.fach_name();
+                loading_overlay_named(ui, &th, page, &name, since);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else {
             // Quiet hint like Android: more than 5 unsorted quick notes, at most once a day.
             let (quick, in_quick) = self.lib.quick_notes();
@@ -3152,8 +3312,9 @@ impl eframe::App for App {
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
-            self.lib.sort =
-                kritzel_core::library_sort::SortOrder::parse(&self.cfg.settings.library_sort);
+            self.lib.sort = self.cfg.settings.effective_library_sort();
+            self.lib
+                .set_tab_order(&self.cfg.settings.tab_order, &self.cfg.settings.pinned_tabs);
             self.lib.card_size = library::CardSize::parse(&self.cfg.settings.library_card_size);
             self.lib.show_recent = self.cfg.settings.library_show_recent;
             // One library for both views: cards or list is a choice of its own (`libraryLayout`).
@@ -3240,6 +3401,7 @@ impl eframe::App for App {
                 }
                 Some(Action::Sort(order)) => {
                     self.cfg.settings.library_sort = order.to_setting();
+                    self.cfg.settings.library_sort_chosen = true;
                     if let Err(e) = self.cfg.save() {
                         self.toast(e);
                     }
@@ -3630,11 +3792,15 @@ struct Opening {
 /// Above the page area while another notebook loads: a thin running bar at the top, after a short
 /// while a notice with the name. The header bar with the tabs stays freely usable.
 fn loading_overlay(ui: &egui::Ui, th: &Theme, rect: Rect, opening: &Opening) {
+    loading_overlay_named(ui, th, rect, &opening.title, opening.since);
+}
+
+fn loading_overlay_named(ui: &egui::Ui, th: &Theme, rect: Rect, title: &str, since: Instant) {
     let painter = ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("kritzel_opening"),
     ));
-    let t = opening.since.elapsed().as_secs_f32();
+    let t = since.elapsed().as_secs_f32();
     // Moving (indeterminate) bar: 3 px below the header bar.
     let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 3.0));
     painter.rect_filled(bar, CornerRadius::ZERO, th.accc);
@@ -3658,7 +3824,7 @@ fn loading_overlay(ui: &egui::Ui, th: &Theme, rect: Rect, opening: &Opening) {
         );
         // Notice as a pill so it is readable on light and dark paper.
         let galley = painter.layout_no_wrap(
-            crate::i18n::trs(format!("„{}“ wird geladen …", opening.title)),
+            crate::i18n::trs(format!("„{title}“ wird geladen …")),
             theme::font(14.0, theme::W::Medium),
             th.ink.gamma_multiply(fade),
         );
@@ -3677,7 +3843,23 @@ fn loading_overlay(ui: &egui::Ui, th: &Theme, rect: Rect, opening: &Opening) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+// winit starts UIKit from the main thread. Resolve the sandbox again on each launch.
+#[cfg(target_os = "ios")]
+pub fn run_native() -> eframe::Result {
+    eframe::run_native(
+        "Kritzel",
+        eframe::NativeOptions::default(),
+        Box::new(|cc| {
+            let home = std::env::var_os("HOME")
+                .ok_or_else(|| std::io::Error::other("Missing iOS app container"))?;
+            let root = PathBuf::from(home).join("Documents/Kritzel");
+            std::fs::create_dir_all(root.join("_data"))?;
+            Ok(Box::new(App::new(cc, Some(root))))
+        }),
+    )
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn run_native() -> eframe::Result {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -4047,4 +4229,46 @@ fn export_vector(
             glyphs: Some(kritzel_core::diagram::Glyphs::from_json(glyph_json)),
         },
     )
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::Config;
+    use serde_json::json;
+
+    #[test]
+    fn fresh_install_disables_prediction_scribble_and_tap_gestures_while_existing_configs_keep_them()
+     {
+        let fresh = Config::from_json(serde_json::Value::Null);
+        assert!(!fresh.settings.pen_prediction_enabled());
+        assert_eq!(fresh.settings.prediction_ms(false), 0);
+        assert!(!fresh.settings.scribble_erase);
+        assert!(!fresh.settings.finger_undo);
+        assert!(!fresh.settings.finger_clipboard);
+        assert!(!fresh.settings.double_tip_toggle);
+        assert!(!fresh.settings.triple_tip_next_pen);
+        assert_eq!(fresh.settings.ui_theme(), "atelier");
+
+        let existing_classic = Config::from_json(json!({
+            "settings": {
+                "scribbleErase": true,
+                "fingerUndo": true,
+                "doubleTip": true,
+                "tripleTipNextPen": true
+            }
+        }));
+        assert!(existing_classic.settings.pen_prediction_enabled());
+        assert_eq!(existing_classic.settings.prediction_ms(false), 60);
+        assert!(existing_classic.settings.scribble_erase);
+        assert!(existing_classic.settings.finger_undo);
+        assert!(existing_classic.settings.double_tip_toggle);
+        assert!(existing_classic.settings.triple_tip_next_pen);
+        assert_eq!(existing_classic.settings.ui_theme(), "paper");
+
+        let existing_explicit = Config::from_json(json!({
+            "settings": { "penPrediction": false, "uiTheme": "sage" }
+        }));
+        assert!(!existing_explicit.settings.pen_prediction_enabled());
+        assert_eq!(existing_explicit.settings.ui_theme(), "sage");
+    }
 }

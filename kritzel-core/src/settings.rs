@@ -1,5 +1,6 @@
 //! Shared settings: keys and default values from the legacy Android AppSettings.kt.
 //! Access tokens, intermediate OAuth state and relay keys stay with the platform adapter.
+use crate::eraser::EraserMode;
 use crate::model::{Extra, PageRef};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -104,20 +105,25 @@ pub struct Settings {
     /// Size of the library cards and their preview: `small`, `medium` (default) or `large` (the size before).
     #[serde(rename = "libraryCardSize")]
     pub library_card_size: String,
-    /// The start page in cards mode shows the row "Zuletzt geöffnet" (recently opened) below the notebooks
+    /// The start page in cards mode shows the row "Zuletzt geöffnet" (recently opened) at the top
     /// (default `true`); off, the start page shows only folders and notebooks.
     #[serde(rename = "libraryShowRecent")]
     pub library_show_recent: bool,
-    /// Order of notebooks and folders in the library, e.g. `modified-desc` (default, newest change first) or
-    /// `name-asc`. See [`crate::library_sort::SortOrder::parse`].
+    /// Order of notebooks and folders in the library: `auto` (Ribbon view: same order as tabs, classic view:
+    /// `modified-desc`) or an explicit choice like `tabs-asc`, `name-asc`, `modified-desc`.
+    /// See [`Settings::effective_library_sort`] and [`crate::library_sort::SortOrder::parse`].
     #[serde(rename = "librarySort")]
     pub library_sort: String,
+    /// Whether the user explicitly chose a library sort order in the sort menu. When `false`, the old serialized
+    /// default `"modified-desc"` upgrades to the Ribbon tab order in Ribbon view.
+    #[serde(rename = "librarySortChosen", default)]
+    pub library_sort_chosen: bool,
     /// Lasso: `whole` (enclose fully), `half` (at least half, default like the legacy Android app) or `partly`
     /// (touching is enough). See [`crate::selection::LassoMode`].
     #[serde(rename = "lassoMode")]
     pub lasso_mode: String,
-    /// Pen prediction (drawn piece ahead of the real tip). `None` = the platform's default:
-    /// on for the desktop, off in the browser (where it hits the frame times worse). See [`Settings::prediction_ms`].
+    /// Pen prediction (drawn piece ahead of the real tip). Off by default for new installations (`None` = off;
+    /// existing desktop configs without this key keep it on via `Config::from_json`). See [`Settings::prediction_ms`].
     #[serde(rename = "penPrediction", skip_serializing_if = "Option::is_none")]
     pub pen_prediction: Option<bool>,
     /// Highest prediction time in milliseconds (10–80), default 60.
@@ -142,6 +148,10 @@ pub struct Settings {
     pub chart_suggestions: bool,
     #[serde(rename = "angleSuggestions")]
     pub angle_suggestions: bool,
+    /// Formulas in coordinate systems show by themselves (2026-12-17): a filled area opens the chart's formula box
+    /// with its integral, a chart in focus shows its "ƒ(x)" tab. Off: just drawing, formulas only on request.
+    #[serde(rename = "chartFormulas")]
+    pub chart_formulas: bool,
     /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
     #[serde(rename = "scribbleErase")]
     pub scribble_erase: bool,
@@ -152,6 +162,10 @@ pub struct Settings {
     /// the legacy Android app does not know it and keeps it as an unknown field).
     #[serde(rename = "mathMode")]
     pub math_mode: bool,
+    /// The user's own examples of math signs, as written by `stroke_template::TemplateSet::to_json` (empty: none
+    /// taught). Local to the device; "Transfer settings" carries them along.
+    #[serde(rename = "mathTemplates")]
+    pub math_templates: String,
     /// Schematic mode: pen strokes from a connection become wires, wires follow moved components.
     #[serde(rename = "schematicMode")]
     pub schematic_mode: bool,
@@ -234,8 +248,9 @@ pub struct Settings {
     /// After an eraser stroke, back to the tool used before (Goodnotes "Auto-Deselect"). Off by default.
     #[serde(rename = "eraserAutoDeselect")]
     pub eraser_auto_deselect: bool,
-    /// Goodnotes style of the classic view (user request 2026-11-30): pen, marker and eraser get a second row with
-    /// three presets and the colors; the selection bar then always sits at the selection.
+    /// Classic view with the tool row at the top ("Werkzeugzeile oben", user request 2026-11-30; the third tile under
+    /// Settings › Darstellung › Anordnung): pen, marker and eraser get a second row with three presets and the colors;
+    /// the selection bar then always sits at the selection. The key keeps its old name for existing settings.
     #[serde(rename = "goodnotesStyle")]
     pub goodnotes_style: bool,
     /// Presets of that row (`tool_bar`).
@@ -244,6 +259,9 @@ pub struct Settings {
     /// Favorites column ("Gespeicherte Stifte") shown in the classic view; remembered across tabs and restarts.
     #[serde(rename = "showFavorites")]
     pub show_favorites: bool,
+    /// Side of the favorites bar in the classic view: left, right or bottom (`toolbar::FavSide`).
+    #[serde(rename = "favoritesSide")]
+    pub favorites_side: crate::toolbar::FavSide,
     /// Page sidebar (page bar) shown; remembered across tabs and restarts (user wish 2026-12-01).
     #[serde(rename = "showPageBar")]
     pub show_page_bar: bool,
@@ -391,6 +409,10 @@ pub struct Settings {
     pub tab_order: Vec<String>,
     #[serde(rename = "darkMode")]
     pub dark_mode: i32,
+    /// Visual theme style (`"atelier"` default for new installs, `"paper"` classic, `"sage"`, `"sunset"`), paired with
+    /// `dark_mode`.
+    #[serde(rename = "uiTheme", skip_serializing_if = "String::is_empty")]
+    pub ui_theme: String,
     /// Ribbon view (header bar with pill tabs and ribbon) instead of the classic view. On by default for new
     /// installations; saved configs keep their stored `oneNoteLayout` value.
     #[serde(rename = "oneNoteLayout")]
@@ -400,6 +422,12 @@ pub struct Settings {
     /// The list of pages beside the sections of the navigation.
     #[serde(rename = "navigationPages")]
     pub navigation_pages: bool,
+    /// User-chosen width of the section column in points (`0.0` = automatic).
+    #[serde(rename = "navigationSectionsWidth", default)]
+    pub navigation_sections_width: f32,
+    /// User-chosen width of the page column in points (`0.0` = automatic).
+    #[serde(rename = "navigationPagesWidth", default)]
+    pub navigation_pages_width: f32,
     /// Window with the system's title bar instead of Kritzel's own (tabs in the title bar). Only for desktops
     /// where the own frame causes trouble; off by default (user decision 2026-11-23).
     #[serde(rename = "systemFrame")]
@@ -462,6 +490,8 @@ pub struct Settings {
     pub cover_style: i32,
     #[serde(rename = "lastEraserPixel")]
     pub last_eraser_pixel: bool,
+    #[serde(rename = "lastEraserMode", skip_serializing_if = "Option::is_none")]
+    pub last_eraser_mode: Option<EraserMode>,
     #[serde(rename = "presets")]
     pub presets_json: String,
     #[serde(rename = "presetSet")]
@@ -600,16 +630,19 @@ impl Default for Settings {
             library_layout: "auto".into(),
             library_card_size: "medium".into(),
             library_show_recent: true,
-            library_sort: "modified-desc".into(),
+            library_sort: "auto".into(),
+            library_sort_chosen: false,
             lasso_mode: "half".into(),
             shape_recognition: true,
             shape_colors: Default::default(),
             shape_sketch: 0,
             chart_suggestions: true,
             angle_suggestions: true,
-            scribble_erase: true,
+            chart_formulas: true,
+            scribble_erase: false,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,
+            math_templates: String::new(),
             schematic_mode: false,
             side_button_eraser: true,
             hover_marker: cfg!(target_os = "android"),
@@ -621,9 +654,9 @@ impl Default for Settings {
             ribbon_draw_tools: DEFAULT_RIBBON_DRAW_TOOLS,
             ink_style: "subtle".into(),
             ink_end_dot: true,
-            double_tip_toggle: true,
-            triple_tip_next_pen: true,
-            finger_undo: true,
+            double_tip_toggle: false,
+            triple_tip_next_pen: false,
+            finger_undo: false,
             smoothing: 1,
             auto_backup: true,
             backup_to_cloud: true,
@@ -642,6 +675,7 @@ impl Default for Settings {
             goodnotes_style: false,
             tool_bar: Default::default(),
             show_favorites: true,
+            favorites_side: Default::default(),
             show_page_bar: true,
             lasso_rect: false,
             select_handwriting: true,
@@ -691,10 +725,13 @@ impl Default for Settings {
             language: String::new(),
             tab_order: Vec::new(),
             dark_mode: 0,
+            ui_theme: "atelier".into(),
             // The Ribbon view is the default for new installations.
             one_note_layout: true,
             show_notebook_navigation: false,
             navigation_pages: true,
+            navigation_sections_width: 0.0,
+            navigation_pages_width: 0.0,
             system_frame: false,
             open_tabs: Vec::new(),
             tab_groups: Vec::new(),
@@ -722,6 +759,7 @@ impl Default for Settings {
             last_cover_color: 0xFF2F6BFFu32 as i32,
             cover_style: 2,
             last_eraser_pixel: false,
+            last_eraser_mode: None,
             presets_json: "".into(),
             preset_set: 0,
             eraser_radius: 10.,
@@ -802,6 +840,30 @@ const DEVICE_KEYS: &[&str] = &[
 ];
 
 impl Settings {
+    /// Settings from the short-lived separate Workspace view (`goodnotesView`, 2026-12-17) open in the classic view
+    /// with the top tool row, which replaced it; its stored copy of the other view's settings is dropped.
+    pub fn migrate_removed_views(&mut self) {
+        let workspace = self.extra.remove("goodnotesView");
+        self.extra.remove("inactiveViewOptions");
+        if workspace.and_then(|v| v.as_bool()) == Some(true) && !self.one_note_layout {
+            self.goodnotes_style = true;
+        }
+    }
+
+    pub fn eraser_mode(&self) -> EraserMode {
+        self.last_eraser_mode.unwrap_or(if self.last_eraser_pixel {
+            EraserMode::Pixel
+        } else {
+            EraserMode::Stroke
+        })
+    }
+
+    pub fn set_eraser_mode(&mut self, mode: EraserMode) {
+        self.last_eraser_mode = Some(mode);
+        // Older versions can still open these settings and use their closest mode.
+        self.last_eraser_pixel = mode != EraserMode::Stroke;
+    }
+
     /// Whether the library lists the notebooks in rows instead of cards with a preview ([`Self::library_layout`]).
     pub fn library_list(&self) -> bool {
         match self.library_layout.as_str() {
@@ -809,6 +871,28 @@ impl Settings {
             "cards" => false,
             _ => self.one_note_layout && self.show_notebook_navigation,
         }
+    }
+
+    /// Effective notebook order in the library. In Ribbon view, follows the Ribbon tab order (`SortKey::Tabs`) by
+    /// default — also for existing configs that only persisted the old `"modified-desc"` default — until the user
+    /// explicitly chooses another order in the library sort menu (`library_sort_chosen`).
+    pub fn effective_library_sort(&self) -> crate::library_sort::SortOrder {
+        use crate::library_sort::{SortKey, SortOrder};
+        if !self.library_sort_chosen
+            && self.one_note_layout
+            && (self.library_sort.is_empty()
+                || self.library_sort == "auto"
+                || self.library_sort == "modified-desc")
+        {
+            return SortOrder {
+                key: SortKey::Tabs,
+                ascending: true,
+            };
+        }
+        if self.library_sort.is_empty() || self.library_sort == "auto" {
+            return SortOrder::default();
+        }
+        SortOrder::parse(&self.library_sort)
     }
 
     /// All settings as a small file to keep or to move to another device (GitHub #2: "Can my custom settings be
@@ -875,9 +959,14 @@ impl Settings {
         ))
     }
 
-    /// Effective prediction time in milliseconds, 0 = off. `browser`: in the browser it is off with no choice.
-    pub fn prediction_ms(&self, browser: bool) -> u32 {
-        if self.pen_prediction.unwrap_or(!browser) {
+    /// Whether pen prediction is enabled (`false` by default for new installations).
+    pub fn pen_prediction_enabled(&self) -> bool {
+        self.pen_prediction.unwrap_or(false)
+    }
+
+    /// Effective prediction time in milliseconds, 0 = off.
+    pub fn prediction_ms(&self, _browser: bool) -> u32 {
+        if self.pen_prediction_enabled() {
             self.pen_prediction_ms.clamp(10, 80)
         } else {
             0
@@ -949,6 +1038,15 @@ impl Settings {
             1 => "light",
             2 => "dark",
             _ => "system",
+        }
+    }
+
+    pub fn ui_theme(&self) -> &'static str {
+        match self.ui_theme.as_str() {
+            "paper" => "paper",
+            "sage" => "sage",
+            "sunset" => "sunset",
+            _ => "atelier",
         }
     }
     pub fn smoothing_level(&self) -> u8 {

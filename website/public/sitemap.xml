@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://kritzl.org/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/download</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/download"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/download"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/download</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/download"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/download"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/docs</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/docs"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/docs"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/docs</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/docs"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/docs"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/about</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/about"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/about"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/about</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/about"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/about"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/issue</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/issue"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/issue"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/issue</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/issue"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/issue"/>
+  </url>
+</urlset>

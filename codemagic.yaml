@@ -1,0 +1,61 @@
+# Start manually on dev. Sign the resulting device IPA before installing.
+workflows:
+  ios-compatibility:
+    name: Build unsigned iPad app
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      # winit 0.30 uses the pre-UIScene lifecycle. SDK 27 requires scene adoption.
+      xcode: '26.2'
+      vars:
+        IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+        CARGO_PROFILE_DEV_DEBUG: '0'
+        # Separate artifacts from builds linked with SDK 27.
+        CARGO_TARGET_DIR: target/ios-xcode26.2
+        CARGO_TERM_COLOR: never
+    cache:
+      cache_paths:
+        - ~/.cargo/registry
+        - ~/.cargo/git
+        - target
+    scripts:
+      - name: Install Rust and the iOS target
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/kritzel-rustup-init.sh
+            sh /tmp/kritzel-rustup-init.sh -y --profile minimal --default-toolchain stable
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable aarch64-apple-ios
+      - name: Build native iPad executable
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          case "$sdk_version" in
+            26.*) ;;
+            *) echo "Expected iPhoneOS SDK 26.x, got $sdk_version"; exit 1 ;;
+          esac
+          rustc +stable --version
+          cargo +stable build --locked -p kritzel-desktop --bin kritzel-desktop --target aarch64-apple-ios 2>&1 | tee ios-build.log
+      - name: Package unsigned iPad app
+        script: |
+          set -euo pipefail
+          executable="$CARGO_TARGET_DIR/aarch64-apple-ios/debug/kritzel-desktop"
+          xcrun lipo "$executable" -verify_arch arm64
+          xcrun vtool -show-build "$executable"
+          stage="$(mktemp -d)"
+          app="$stage/Payload/Kritzel.app"
+          mkdir -p "$app"
+          install -m 755 "$executable" "$app/Kritzel"
+          cp kritzel-ios/Info.plist "$app/Info.plist"
+          plutil -lint "$app/Info.plist"
+          ditto -c -k --norsrc --keepParent "$stage/Payload" "$PWD/Kritzel-unsigned.ipa"
+          unzip -tq Kritzel-unsigned.ipa
+    artifacts:
+      - Kritzel-unsigned.ipa
+      - ios-build.log

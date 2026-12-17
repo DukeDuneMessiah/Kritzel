@@ -217,6 +217,48 @@ impl PageText {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// Highlight rectangles for every case- and whitespace-insensitive occurrence of `raw`, one rectangle per line.
+    pub fn match_bounds(&self, raw: &str) -> Vec<Bounds> {
+        let query = crate::search::normalize_query(raw);
+        if query.is_empty() || self.glyphs.is_empty() {
+            return Vec::new();
+        }
+        let mut folded = String::new();
+        let mut offsets = Vec::new();
+        for (source, ch) in self.text.char_indices() {
+            if ch.is_whitespace() {
+                if folded.is_empty() || folded.ends_with(' ') {
+                    continue;
+                }
+                offsets.push((folded.len(), source));
+                folded.push(' ');
+            } else {
+                offsets.push((folded.len(), source));
+                folded.extend(ch.to_lowercase());
+            }
+        }
+        offsets.push((folded.len(), self.text.len()));
+        let mut out = Vec::new();
+        for (at, _) in folded.match_indices(&query) {
+            let start = offsets.partition_point(|(f, _)| *f <= at).saturating_sub(1);
+            let end = offsets.partition_point(|(f, _)| *f < at + query.len());
+            let source = offsets[start].1..offsets[end].1;
+            let first = self
+                .glyphs
+                .partition_point(|glyph| glyph.range.end <= source.start);
+            let last = self
+                .glyphs
+                .partition_point(|glyph| glyph.range.start < source.end);
+            if first < last {
+                out.extend(self.rects_of(Selection {
+                    start: first,
+                    end: last - 1,
+                }));
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]

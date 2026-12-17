@@ -4,6 +4,14 @@
 computation in `kritzel-core`, presentation and interaction once in `kritzel-desktop` (`kritzel_ui`), platform adaptation only
 in the thin hosts. Everything is Rust; there is no Kotlin or TypeScript app to keep in sync.
 
+The dated [repository map](docs/REPOSITORY_MAP.md) locates existing features,
+historical regression fixes, test entry points and platform gaps. Consult it
+alongside the current code and branch history when extending existing behavior.
+
+For requested improvements, first check the existing settings and reproduce the current behavior when practical. Determine whether
+the request needs a settings correction, a bug fix or a missing feature, then make and verify the appropriate change
+unless the user explicitly asks for a different approach.
+
 ## Repository hygiene (mandatory, check before any git command)
 
 Use vendor-neutral names for public files and directories, including examples and media. Keep format extensions and saved keys that existing imports and documents depend on.
@@ -27,6 +35,10 @@ history, other branches, tags, remotes and local-only data (recordings, notes). 
 - **Releases get notes.** Before tagging, add a section `## vX.Y.Z` to `CHANGELOG.md` with what is new, improved and
   fixed, in plain words for users. The release workflow publishes that section as the text of the GitHub release
   (without a section it falls back to GitHub's list of commits).
+- **CI runs for releases only.** Pushes to `dev` start no workflow. Before a release, start the checks and a test build
+  on `dev` by hand (`gh workflow run core.yml --ref dev`, the same for `desktop.yml` and `windows-release.yml`; the
+  latter publishes nothing without a tag). They run again on `main`, and the tag builds and publishes the release. The
+  iOS check is paused (start by hand only) until it passes.
 - Check before every push: `git remote -v` shows only this repository, `git log --oneline` builds on its `origin/main` or
   `origin/dev`, `git status` shows nothing from `privat/`, `trainingsdaten/`, `.claude/` or raw recordings,
   `git log --format='%an <%ae> %cn <%ce>' origin/dev..HEAD | sort -u` shows only your own `noreply` identity, and
@@ -79,8 +91,29 @@ predictor, in the shared Rust core.
 in the README there. They are not part of the training corpus.
 
 **Two views; a new installation starts in the Ribbon view** (existing settings keep their view). The Ribbon view: header bar with pill tabs and a ribbon with the sections Draw, Insert, Page,
-Learn (`notebook_tabs.rs`, `editor_ribbon.rs`), and the classic view with floating bars. Wire every feature into **both**
-views, in the Ribbon view logically in the matching ribbon section. Show what is still missing there greyed out.
+Learn (`notebook_tabs.rs`, `editor_ribbon.rs`), and the classic view with floating bars; the classic view can put the
+tool row at the top instead (Settings › Darstellung › Anordnung, third tile "Werkzeugzeile oben", stored as
+`goodnotesStyle`). Wire every feature into **both** views, in the Ribbon view logically in the matching ribbon section.
+Show what is still missing there greyed out.
+
+## One app, not one per developer (mandatory)
+
+Kritzel stays one project with one editor, one header bar per view, one tool row and one library, however many people work
+on it. Every extra mode doubles the places where a future bug must be fixed and tested.
+
+- **No new views, workspaces or parallel UIs.** Do not add another layout, header bar, tool row variant or library next to
+  the existing ones, and do not branch shared code on a new mode flag. If an existing view needs to look or behave
+  differently, change it there (for everyone) or add an ordinary setting that every view respects.
+- **New features are built for the whole app.** A new feature (for example stickers, an AI assistant, spell checking of
+  handwriting, mirroring to an external display) goes into the shared code once and is wired into both views, never
+  into one mode only. Computation goes into `kritzel-core`, as `ARCHITECTURE.md` says.
+- **Extend what exists instead of building it twice.** Check first whether the app already has the feature. Stickers, for
+  example, already exist: the snippet gallery ("Bausteine", `editor_blocks.rs`, snippets stored under `_blocks/`)
+  saves any selection (drawings, pictures, text) with categories and inserts it again anywhere. Anything more (a sticker library, GIFs, a picker of recent photos)
+  is built as an improvement of the snippet gallery, not as a separate sticker feature.
+- **Platforms adapt, they do not fork.** iPad, Android and the browser use the same views; platform differences stay in
+  the thin hosts or behind `cfg!` with an entry in `docs/PLATFORM_DIFFERENCES.md`.
+- Unsure whether something is a new mode? Ask in an issue before building it.
 
 **Example notebooks:** new visible features get an example notebook under `claude/beispiele/` (with an entry in the README
 there and, where possible, a generator test), committed together with the feature.

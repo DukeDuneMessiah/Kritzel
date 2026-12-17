@@ -28,9 +28,10 @@ folder you choose, synced with your own Nextcloud or OneDrive if you like.
 | From OneNote | From GoodNotes | Only in Kritzel |
 |---|---|---|
 | Notebooks as tabs, a ribbon with Draw · Insert · Page · Study | Real pages: lined, squared, dotted, A4/A5, flip or scroll | **Speed first:** the stroke under the pen, measured on every change |
-| Endless canvas for mind maps and long derivations | PDFs to write on, highlighter *behind* the text | **PDFs stay PDFs** — your notes go into the same file |
-| Excel and CSV tables right on the page, with charts | Floating pen bar and a calm, full-screen page | **Files in your folder**, synced with Nextcloud or OneDrive |
-| **OneNote importer** for sections and whole notebooks | Study mode: tape over the answers | Math mode, print frames for the endless canvas, Linux and Wayland |
+| Endless canvas for mind maps and long derivations — in the same notebook as paper pages | PDFs to write on, highlighter *behind* the text | **PDFs stay PDFs** — your notes go into the same file |
+| Pages and subpages in a navigation tree | Floating pen bar and a calm, full-screen page | **Files in your folder**, synced with Nextcloud, OneDrive or Git |
+| Excel and CSV tables right on the page, with charts | Study mode: tape over the answers | **Coordinate systems** you draw signals into, math mode that learns your handwriting |
+| **OneNote importer** for sections and whole notebooks | **Goodnotes importer** for notebooks and whole folders | Markdown notes, a focus timer, print frames for the endless canvas, Linux and Wayland |
 
 ## Two views — pick yours
 
@@ -39,8 +40,9 @@ page more room with floating bars, like GoodNotes. Switch any time in the settin
 
 <img src="docs/media/views.gif" width="860" alt="The same notebook in the Ribbon view with tabs and ribbon, then in the classic view with floating bars">
 
-Everything sits where you would look for it — pens and shapes under *Draw*, PDFs, images, tables, charts, screen clips and
-the OneNote import under *Insert*, paper and templates under *Page*, the tape under *Study*:
+Everything sits where you would look for it — pens, shapes and the paint bucket under *Draw*; PDFs, images, tables,
+charts, coordinate systems, screen clips and the OneNote import under *Insert*; paper, templates and the page list under
+*Page*; the tape and the focus timer under *Study*:
 
 <img src="docs/media/ribbon.gif" width="860" alt="Clicking through the ribbon sections Draw, Insert, Page and Study">
 
@@ -52,7 +54,10 @@ the OneNote import under *Insert*, paper and templates under *Page*, the tape un
 |---|---|---|---|
 | Lined, squared, dotted, Cornell, music staff and more paper templates, A4/A5, portrait or landscape. Flip page by page or scroll through the whole notebook. | Starts at the top left and grows to the right and down as you write — with a firm edge, exactly like a OneNote page. | Room in every direction — mind maps, derivations that don't fit on a page, sticky notes, linked Excel tables with charts. Zoom out for the big picture. | Open a PDF directly or take it over as a notebook. Highlighter goes *behind* the text, ink on top. |
 
-An endless notebook is a OneNote page or a free canvas — chosen once in the settings or per notebook under *Page*.
+An endless notebook is a OneNote page or a free canvas — chosen once in the settings or per notebook under *Page*. One
+notebook can **mix both kinds**: add a squared paper page after an endless brainstorming page, or the other way round. The
+page list (a click on the `1 / 4` pill, or *Page › Pages*) shows every page with its subpages; with the navigation open,
+pages and subpages form a tree you can fold, indent and reorder by dragging.
 
 ## Showcase
 
@@ -77,23 +82,48 @@ chart made from it redraws. Line, column, point and pie charts, also on the endl
 
 <img src="docs/media/tables.gif" width="860" alt="A lab table on an endless canvas; a missing value is typed in and the line chart extends">
 
+### Paint bucket
+
+Draw a closed shape by hand and tap inside it: the bucket fills exactly the area your ink encloses, below the ink —
+also the overlap of two circles, a notch or a ring with a hole. Opaque or tinted, hatched, cross-hatched or solid; tap
+again to recolor, or switch to *clear* to take a fill away. Fills export to PDF and SVG with their holes.
+
+<img src="docs/media/bucket.gif" width="860" alt="Two overlapping hand-drawn circles and a house; the bucket fills the left set blue, the right one red, the overlap purple and the house yellow">
+
+### Coordinate systems you draw into
+
+*Insert › Coordinate system* puts axes on the page at once, without a dialog. Draw a pulse, step, Dirac impulse, square
+wave, triangle, sawtooth, ramp, decay or sine into it and it becomes a clean signal; drag its handles to change height,
+width, period or position. Scribble between two curves to shade the area and read its integral. Type a transfer function
+`H(s)` or `H(z)` and get its poles and zeros, Bode plot or impulse response; numbers come from a pen keypad, so the
+keyboard can stay away. Everything can look clean or hand-drawn.
+
+<img src="docs/media/signals.gif" width="860" alt="A coordinate system is inserted; a hand-drawn pulse and triangle become clean signals with handles">
+
 ### Markdown notes, on their own or on the page
 
-For everything you would rather type: a Markdown note is an ordinary `.md` file next to your notebooks. Write and read side
-by side, tick off tasks, search, jump by the outline. Put a note — or one section of it — as a card onto any page or endless
-canvas; a linked card follows its file, and editing the card writes back.
+For everything you would rather type: a Markdown note is an ordinary `.md` file next to your notebooks. Write the source
+and read the result side by side, or **write right in the rendered note** without seeing any Markdown, like in Notion:
+Enter continues lists, Tab nests them, tables fill cell by cell, and `/` opens a menu for headings, lists, tables and
+quotes. Tick off tasks, search, jump by the outline. Put a note — or one section of it — as a card onto any page or
+endless canvas; a linked card follows its file, and editing the card writes back.
+
+<img src="docs/media/markdown.gif" width="860" alt="A Markdown note with tasks and a table, first as source and preview side by side, then in the Write view">
 
 ### Math mode
 
 Write naturally; Kritzel tidies up as you go: a crooked fraction bar turns straight as soon as the denominator is there
 and **grows with the numerator**, two strokes become an equals sign, a root sign wraps around what is under it, and a double
-underline marks the result.
+underline marks the result. If your root or integral sign looks different from the textbook, **teach it**: write a few
+examples under *Math › Teach signs* and Kritzel recognizes your own handwriting from then on.
 
 <img src="docs/media/math.gif" width="860" alt="Writing x²+1 over 2x: the crooked bar straightens and grows, then an equals sign, a root around x and a double underline get tidied">
 
 ### Study mode
 
-Cover the answers with tape, quiz yourself, and reveal them one by one, page by page or all at once.
+Cover the answers with tape, quiz yourself, and reveal them one by one, page by page or all at once. A **focus timer**
+runs Pomodoro rounds (focus, short and long breaks) and can take its tasks from Todoist or from any to-do app that speaks
+the open [Kritzel Tasks Protocol](docs/TASK_PROTOCOL.md).
 
 <img src="docs/media/study.gif" width="860" alt="Green tape over the solutions of an exercise, then revealed">
 
@@ -105,14 +135,20 @@ your handwriting; empty pages are left out. Drag frames, resize them at the corn
 
 <img src="docs/media/print-preview.gif" width="860" alt="Print preview of an endless mind map with A4 portrait, landscape, real size and one page">
 
-### Full view, dark or light
+### Present the endless canvas
 
-Hide everything but the page — the pens float at the top edge, Esc brings the ribbon back. Late-night study session or bright
-lecture hall: dark, light or follow the system.
+The output frames of an endless canvas (*Share › print preview*) double as slides: present the canvas frame by frame,
+like Prezi — the view glides from one frame to the next and zooms out on the way between distant ones.
+
+### Full view, four looks, dark or light
+
+Hide everything but the page — the pens float at the top edge, Esc brings the ribbon back. Pick a look under *Settings ›
+Appearance*: **Atelier** (the default: soft slate and warm ivory), **Sage**, **Sunset** or the plain **Classic** — each
+dark, light or following the system.
 
 <img src="docs/media/full-view.gif" width="860" alt="Full view: header and ribbon disappear, a floating pen bar remains">
 
-<img src="docs/media/theme.gif" width="860" alt="The same page fading between dark and light theme">
+<img src="docs/media/theme.gif" width="860" alt="The start page in the looks Atelier, Sage, Sunset and Classic, dark and light">
 
 ### Settings that show what they do
 
@@ -153,7 +189,11 @@ Start the importers from the library's *New → Import other file types* menu, n
 - **Nextcloud** built in: sign in through the browser (also with your university account and two-factor), Kritzel gets its
   own app password that you can revoke at any time. Or point a subject at a folder your Nextcloud client already syncs.
 - **OneDrive** built in, or any sync client (Nextcloud, OneDrive, Syncthing) on a plain folder.
-- Conflicts are merged **per stroke**, not per file: write on the laptop and the tablet, both versions survive.
+- **Git** as a storage location (desktop): closing a notebook commits, pulls and pushes. *History* shows on the pages
+  what changed between versions — new strokes green, changed ones amber, removed ones as red ghosts — and *Earlier
+  versions* brings an older state back beside the current one. Set up without the command line.
+- Conflicts are merged **per stroke**, not per file: write on the laptop and the tablet, both versions survive. A
+  conflict copy can be compared in the notebook and merged with one click.
 - Every notebook is a file (`.kritzel`, an open ZIP with JSON pages); export to PDF as vectors or images.
 
 <img src="docs/media/cloud.png" width="760" alt="Backup and cloud window with OneDrive and Nextcloud, Nextcloud chosen, address and folder">
@@ -168,7 +208,8 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 - **Nothing blocks while you write:** saving, PDF rendering and sync run in the background, never between two strokes.
 - **Work per frame does not grow with the notebook:** nothing in the pen path depends on how many pages or strokes there
   are — a rule every change is checked against.
-- **Optional stroke prediction**, trained on real pen recordings, covers the last few milliseconds.
+- **Optional stroke prediction**, trained on real pen recordings, covers the last few milliseconds (off for new
+  installations; one switch in the settings).
 - **Measured, not guessed:** while writing, the app needs a fraction of a millisecond of CPU per frame (`app_write_bench`,
   median). Every change is benchmarked before it goes in, and a feature that slows the stroke counts as a bug
   ([performance rules](docs/stift-latenz/PERFORMANCE_RULES.md)).
@@ -178,7 +219,10 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 **Writing**
 - Fountain pen, ballpoint, pencil, brush, calligraphy nib, colored pencil and highlighter, with pressure; pen sets and palettes
   (GIMP/Xournal++ `.gpl` import).
-- *Draw and hold* turns a rough circle, semicircle, straight or curved arrow or rectangle into a clean shape; ruler; snapping to lines and corners.
+- *Draw and hold* turns a rough circle, semicircle, straight or curved arrow, rectangle, angle or sine wave into a clean
+  shape; ruler; snapping to lines and corners.
+- Shapes clean, **hand-drawn** or sketchy, filled shapes hatched or cross-hatched; angles and waves with values you can
+  type; blueprint paper.
 - Text boxes (also in a handwriting font), lists, links; comments with margin cards — like in Word.
 - Lasso with a context bar: move, scale, rotate, straighten handwriting, copy between notebooks.
 
@@ -186,8 +230,9 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 - Insert tasks from an exercise sheet, clip parts of PDFs, extract PDF text.
 - Screen clip from any other program (lecture slides in the browser, a video …) straight into the notebook — also on a pen
   button.
-- Bookmarks and the PDF's table of contents in the page sidebar, search, tab groups per subject, notebooks as tabs that
-  you sort by dragging.
+- Bookmarks and the PDF's table of contents in the page sidebar, search (also inside PDFs placed on an endless canvas),
+  tab groups per subject, notebooks as tabs that you sort by dragging.
+- The start page lists your notebooks in tab order with real page previews, recently opened ones on top.
 - Pages handled like files in an explorer: select several, then change their background or paper color, export, move
   them to a new notebook or delete them at once.
 
@@ -199,8 +244,10 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
 
 ## Get Kritzel
 
-**Ready-made programs:** download the Windows installer (or portable executable), Linux archive, or Android ARM64 APK from
-[GitHub Releases](https://github.com/DukeDuneMessiah/Kritzel/releases). Open the APK on your tablet to install it.
+**Ready-made programs:** download the Windows installer (or portable executable), the Linux AppImage, Flatpak bundle or
+archive, or the Android ARM64 APK from [GitHub Releases](https://github.com/DukeDuneMessiah/Kritzel/releases). Open the
+APK on your tablet to install it. On Arch Linux, install `kritzel` or `kritzel-git` from the AUR
+([packaging](packaging/README.md)).
 
 **Build it yourself** (Rust stable):
 
@@ -216,9 +263,10 @@ Pen diagnostics (F12), WSL and Windows builds from WSL: [kritzel-desktop/README.
 | Platform | Status |
 |---|---|
 | Windows 10/11 | native, Windows Ink pen with pressure, eraser end and pen buttons |
-| Linux | native, Wayland tablet protocol and X11; optional direct hidraw path |
+| Linux | native, Wayland tablet protocol and X11; optional direct hidraw path; AppImage, Flatpak and AUR |
 | Android tablets | native app "Kritzel Neu" from the same Rust code |
-| Browser | the same app as WebAssembly; on the iPad the interim way until a native iPad app exists (not tested there yet) |
+| iPad | experimental native build with Apple Pencil from the same Rust code ([install](docs/IPAD_INSTALLATION.md)) |
+| Browser | the same app as WebAssembly |
 
 ## For developers
 
@@ -231,7 +279,9 @@ Kritzel is **one Rust codebase**: a shared core (`kritzel-core`: format, geometr
 | `kritzel-core/` | Rust core without UI: format `.kritzel` v1, geometry, selection, clip, merge/conflicts, sync rules (OneDrive, Nextcloud), PDF, print frames, pen prediction |
 | `kritzel-desktop/` | Shared UI `kritzel_ui`: native app (`src/main.rs`), browser host (`src/web.rs`, `web/`), Android host; English catalog in `i18n/en.tsv`. Patched `winit`, `egui-wgpu`, `octotablet` under `vendor/` |
 | `kritzel-android/` | Android app: launcher for the shared UI, APK build without Gradle |
-| `kritzel-ffi/` | UniFFI bindings of the core for Kotlin and Swift (iOS prepared) |
+| `kritzel-ffi/` | UniFFI bindings of the core for Kotlin and Swift |
+| `kritzel-ios/` | iPad app bundle settings; the host code is in `kritzel-desktop/src/ios.rs`, the build in `codemagic.yaml` ([Apple platforms](docs/APPLE_PLATFORMS.md)) |
+| `packaging/` | AUR packages and Flatpak manifest |
 | `docs/` | Documentation; README pictures in `docs/media/` |
 | `tools/`, `trainingsdaten/` | Measurement, training and README recording tools; pen recordings stay local |
 | `claude/` | Example notebooks for every visible feature (`beispiele/`) |
@@ -247,7 +297,9 @@ empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/R
 **Documentation:** [architecture](ARCHITECTURE.md) · [Android](docs/ANDROID.md) ·
 [platform differences](docs/PLATFORM_DIFFERENCES.md) · [UI style](docs/UI_STYLE.md) · [feature wishes](docs/FEATURE_WISHES.md) ·
 [product plan](docs/PRODUCT_PLAN.md) · [Nextcloud](docs/NEXTCLOUD.md) · [OneNote import](docs/NOTEBOOK_IMPORT.md) ·
-[pen latency](docs/stift-latenz/README.md) · [example notebooks](claude/beispiele/README.md)
+[file formats](docs/FORMATS.md) · [coordinate systems](docs/COORDINATE_SYSTEMS.md) ·
+[tasks protocol](docs/TASK_PROTOCOL.md) · [iPad](docs/APPLE_PLATFORMS.md) · [pen latency](docs/stift-latenz/README.md) ·
+[example notebooks](claude/beispiele/README.md) · [changelog](CHANGELOG.md)
 
 ## License
 

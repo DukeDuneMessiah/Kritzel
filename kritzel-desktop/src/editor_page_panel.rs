@@ -13,15 +13,14 @@
 use super::*;
 
 /// A command of the page menu, for the chosen pages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PageCmd {
-    Above,
-    Below,
+    /// A new page of the chosen kind before or after the page (`editor_page_list`).
+    Add(PagePlace, PageKind),
     Duplicate,
     Background,
     Paper(u32),
     Pdf,
-    Template,
     CommentPage,
     Extract,
     Select,
@@ -112,33 +111,25 @@ impl Editor {
                 crate::i18n::trs(format!("{} Seiten ausgewählt", pages.len()))
             },
         );
+        if one {
+            // The same page-kind menu as the Ribbon view's "Seite hinzufügen" (user wish 2026-12-17).
+            for (place, icon, label) in [
+                (PagePlace::Before, "r_up", "Neue Seite darüber"),
+                (PagePlace::After, "r_down", "Neue Seite darunter"),
+            ] {
+                if let Some(kind) =
+                    self.page_kind_submenu(ui, th, icons, (icon, label, None), pages[0])
+                {
+                    cmd = Some(PageCmd::Add(place, kind));
+                }
+            }
+        }
         let mut row = |ui: &mut Ui, icon, label: &str, enabled, c| {
             if pointer::menu_row(ui, icons, th, icon, label, "", enabled).clicked() {
                 cmd = Some(c);
             }
         };
         if one {
-            row(
-                ui,
-                "r_addpage",
-                "Neue Seite darüber",
-                can_add,
-                PageCmd::Above,
-            );
-            row(
-                ui,
-                "r_addpage",
-                "Neue Seite darunter",
-                can_add,
-                PageCmd::Below,
-            );
-            row(
-                ui,
-                "r_addpage",
-                "Seite aus Vorlage …",
-                can_add,
-                PageCmd::Template,
-            );
             row(
                 ui,
                 "mi_AttachFile",
@@ -277,18 +268,8 @@ impl Editor {
             }
         };
         match cmd {
-            PageCmd::Above => {
-                go(self, first);
-                self.insert_page_at(first);
-            }
-            PageCmd::Below => {
-                go(self, first);
-                let at = self.after_row();
-                self.insert_page_at(at);
-            }
-            PageCmd::Template => {
-                go(self, first);
-                self.open_insert_dialog();
+            PageCmd::Add(place, ref kind) => {
+                self.add_page_at(first, place, kind.clone());
             }
             PageCmd::Pdf => {
                 go(self, first);

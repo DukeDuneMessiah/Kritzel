@@ -14,6 +14,7 @@ impl Editor {
 
     pub fn restore_preferences(&mut self, s: &Settings) {
         self.show_favs = s.show_favorites;
+        self.fav_side = s.favorites_side;
         self.sync_page_bar(s.show_page_bar);
         let pen = pen_presets::pen_kind(&s.last_pen).unwrap_or("BALLPOINT");
         self.select_tool(Tool::Pen(pen));
@@ -26,7 +27,7 @@ impl Editor {
         } else {
             0
         };
-        self.eraser_pixel = s.last_eraser_pixel;
+        self.choose_eraser_mode(s.eraser_mode());
         self.marker_pdf_text = s.marker_pdf_text;
         self.marker_merge = s.marker_merge;
         self.text_size = if s.text_size.is_finite() && s.text_size > 0.0 {
@@ -131,8 +132,8 @@ impl Editor {
             self.eraser_radius = after.eraser_radius;
             self.remember_eraser_size();
         }
-        if before.last_eraser_pixel != after.last_eraser_pixel {
-            self.eraser_pixel = after.last_eraser_pixel;
+        if before.eraser_mode() != after.eraser_mode() {
+            self.choose_eraser_mode(after.eraser_mode());
         }
         // Text defaults from the settings page ("Neue Textfelder"): into the editor, otherwise `store_preferences`
         // writes the editor's old size and color straight back (user report 2026-12-01: size and color not clickable).
@@ -330,6 +331,7 @@ impl Editor {
         // Favorites column on or off (user report 2026-12-01: it came back on every tab and after menus).
         if std::mem::take(&mut self.favs_changed) {
             s.show_favorites = self.show_favs;
+            s.favorites_side = self.fav_side;
             changed = true;
         }
         // Lasso row: rectangle, filter and mode.
@@ -363,9 +365,12 @@ impl Editor {
         changed |= s.last_color != self.pen_color as i32
             || s.last_width != self.pen_w
             || s.last_dash != self.pen_dash
-            || s.last_eraser_pixel != self.eraser_pixel
             || s.eraser_radius != self.eraser_radius
             || s.preset_set != self.preset_set as i32;
+        if s.eraser_mode() != self.eraser_mode {
+            s.set_eraser_mode(self.eraser_mode);
+            changed = true;
+        }
         let (cover_color, cover_style, comment_color, show_comments) = {
             let active = self.active();
             (
@@ -391,7 +396,6 @@ impl Editor {
         s.last_color = self.pen_color as i32;
         s.last_width = self.pen_w;
         s.last_dash = self.pen_dash;
-        s.last_eraser_pixel = self.eraser_pixel;
         s.eraser_radius = self.eraser_radius;
         s.preset_set = self.preset_set as i32;
         if self.presets_changed {
@@ -714,7 +718,7 @@ mod tests {
             ..Default::default()
         };
         ed.restore_preferences(&settings);
-        assert!(ed.eraser_pixel);
+        assert_eq!(ed.eraser_mode, EraserMode::Pixel);
         assert_eq!(ed.eraser_radius, 23.);
         assert!(!ed.store_preferences(&mut settings).unwrap());
         ed.eraser_radius = 7.;
@@ -755,11 +759,11 @@ mod preference_update_tests {
         let mut after = before.clone();
         after.palette_index = 2;
         after.eraser_radius = 21.;
-        after.last_eraser_pixel = true;
+        after.set_eraser_mode(EraserMode::Standard);
         ed.apply_settings_options(&before, &after);
         assert_eq!(ed.palette[0], 0xff0b2545);
         assert_eq!(ed.eraser_radius, 21.);
-        assert!(ed.eraser_pixel);
+        assert_eq!(ed.eraser_mode, EraserMode::Standard);
         assert!(!ed.store_preferences(&mut after).unwrap());
         assert!(!ed.dirty);
         assert!(ed.undo.is_empty());

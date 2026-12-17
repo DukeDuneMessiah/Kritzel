@@ -82,7 +82,7 @@ impl Editor {
         !endless::single_canvas(&self.file.meta)
     }
 
-    pub(super) fn can_add_paper_pages(&self) -> bool {
+    pub(crate) fn can_add_paper_pages(&self) -> bool {
         endless::can_add_paper(&self.file.meta)
     }
 
@@ -113,7 +113,7 @@ impl Editor {
         }
     }
 
-    fn canvas_mode(&self) -> CanvasMode {
+    pub(super) fn canvas_mode(&self) -> CanvasMode {
         self.canvas_override().unwrap_or(self.endless_canvas_mode)
     }
 
@@ -226,7 +226,7 @@ impl Editor {
             // As in the app: fit the page to the width, align to the top (16 dp margin)
             // With margin comments, room stays on the right for the cards (legacy Android app: at most 32 % of the
             // width). Floating bars on the left (classic view) stay free: the fitted page starts next to them.
-            let free = rect.width() - self.inset_left;
+            let free = rect.width() - self.inset_left - self.inset_right;
             // Cards may sit on both page edges (comments can be dragged to the left).
             let (left, right) = self.margin_reserves(free);
             self.zoom = ((free - left - right - 32.0) / page_w).max(0.1);
@@ -564,11 +564,17 @@ impl Editor {
             || self.shape_touch.is_some()
             || self.drag_sel.is_some()
             || pen.samples.iter().any(|s| s.src == Source::Stift)
-            // A pinch or wheel on an open comment's sheet zooms the sheet, not the page behind it.
+            // A pinch or wheel on an open comment's sheet or a chart's formula box scrolls that panel, not the page.
             || self.comment.as_ref().and_then(|d| d.sheet_rect()).is_some_and(|sheet| {
                 multi.map_or_else(
                     || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| sheet.contains(p)),
                     |touch| sheet.contains(touch.center_pos),
+                )
+            })
+            || self.signal.panels.iter().any(|(_, panel)| {
+                multi.map_or_else(
+                    || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| panel.contains(p)),
+                    |touch| panel.contains(touch.center_pos),
                 )
             })
             || multi.is_some_and(|touch| {

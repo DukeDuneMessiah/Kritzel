@@ -12,7 +12,7 @@ use eframe::egui::{
 
 /// Height of a chip or button row: 34 pt on the desktop, 44 dp touch target on the tablet.
 pub(crate) fn row_height() -> f32 {
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         44.0
     } else {
         34.0
@@ -147,6 +147,18 @@ pub(crate) fn icon_button(
     on: bool,
     tip: &str,
 ) -> Response {
+    painted_icon_button(ui, th, on, tip, |p, center, ink| {
+        icons.paint(p, center, 20.0, icon, ink);
+    })
+}
+
+pub(crate) fn painted_icon_button(
+    ui: &mut Ui,
+    th: &Theme,
+    on: bool,
+    tip: &str,
+    paint: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> Response {
     let size = row_height();
     let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let p = ui.painter();
@@ -155,7 +167,7 @@ pub(crate) fn icon_button(
     } else if resp.hovered() {
         p.circle_filled(r.center(), PILL_H / 2.0, th.hover());
     }
-    icons.paint(p, r.center(), 20.0, icon, if on { th.acc } else { th.ink });
+    paint(p, r.center(), if on { th.acc } else { th.ink });
     resp.on_hover_text(crate::i18n::tx(tip))
 }
 
@@ -514,4 +526,189 @@ pub(crate) fn dialog_buttons(
         },
     );
     hit
+}
+
+/// Menu row with a title and a muted explanation below it, optional color dots in front (the signals a choice is
+/// about) and a check mark when chosen. Disabled: greyed, no reaction; the caller adds the reason as hover text.
+/// 40 pt high on the desktop, 52 dp on the tablet, so the pen hits it easily (user feedback 2026-12-17).
+pub(crate) fn detail_row(
+    ui: &mut Ui,
+    th: &Theme,
+    title: &str,
+    hint: &str,
+    dots: &[Color32],
+    on: bool,
+    enabled: bool,
+) -> Response {
+    let height = if cfg!(target_os = "android") {
+        52.0
+    } else if hint.is_empty() {
+        34.0
+    } else {
+        42.0
+    };
+    let title = crate::i18n::tx(title);
+    let hint = crate::i18n::tx(hint);
+    let fg = if !enabled {
+        th.muted.gamma_multiply(0.7)
+    } else if on {
+        th.acc
+    } else {
+        th.ink
+    };
+    let title_g = ui.painter().layout_no_wrap(
+        title.clone(),
+        font(13.0, if on { W::Semi } else { W::Medium }),
+        fg,
+    );
+    let hint_g = ui.painter().layout_no_wrap(
+        hint.clone(),
+        font(11.5, W::Regular),
+        th.muted.gamma_multiply(if enabled { 1.0 } else { 0.7 }),
+    );
+    let dots_w = if dots.is_empty() {
+        0.0
+    } else {
+        dots.len() as f32 * 14.0 + 6.0
+    };
+    let text_w = title_g.size().x.max(hint_g.size().x);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width().max(text_w + dots_w + 52.0), height),
+        sense,
+    );
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, &title));
+    let p = ui.painter();
+    if enabled && resp.hovered() {
+        p.rect_filled(r, CornerRadius::same(8), th.hover());
+    }
+    if on {
+        let c = pos2(r.left() + 16.0, r.center().y);
+        p.line_segment(
+            [c + vec2(-5.0, 0.0), c + vec2(-1.5, 4.0)],
+            Stroke::new(2.0, th.acc),
+        );
+        p.line_segment(
+            [c + vec2(-1.5, 4.0), c + vec2(5.5, -4.5)],
+            Stroke::new(2.0, th.acc),
+        );
+    }
+    let mut x = r.left() + 32.0;
+    for &dot in dots {
+        p.circle(
+            pos2(x + 5.0, r.center().y),
+            5.0,
+            dot,
+            Stroke::new(1.0, th.line2),
+        );
+        x += 14.0;
+    }
+    if !dots.is_empty() {
+        x += 6.0;
+    }
+    if hint.is_empty() {
+        p.galley(pos2(x, r.center().y - title_g.size().y / 2.0), title_g, fg);
+    } else {
+        let total = title_g.size().y + hint_g.size().y + 1.0;
+        let top = r.center().y - total / 2.0;
+        let th_y = title_g.size().y;
+        p.galley(pos2(x, top), title_g, fg);
+        p.galley(pos2(x, top + th_y + 1.0), hint_g, th.muted);
+    }
+    resp
+}
+
+/// Colors of a [`keypad`], taken from the bar it sits in.
+#[derive(Clone, Copy)]
+pub(crate) struct KeypadLook {
+    pub key: Color32,
+    pub hover: Color32,
+    pub ink: Color32,
+    pub accent: Color32,
+    pub on_accent: Color32,
+}
+
+/// Size of a keypad key: 44 pt on the desktop, 52 dp on the tablet, large enough for the pen and a finger.
+pub(crate) fn keypad_key() -> f32 {
+    if cfg!(target_os = "android") {
+        52.0
+    } else {
+        44.0
+    }
+}
+
+/// A keypad for entering numbers and formulas with the pen or a finger (user feedback 2026-12-17: "a number field
+/// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. A key wider than one
+/// letter grows. Returns the label of the key tapped in this frame.
+pub(crate) fn keypad(
+    ui: &mut Ui,
+    look: KeypadLook,
+    rows: &[&[&'static str]],
+) -> Option<&'static str> {
+    let size = keypad_key();
+    let mut pressed = None;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        for row in rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                for &key in *row {
+                    let galley = ui.painter().layout_no_wrap(
+                        key.to_owned(),
+                        font(if key.chars().count() > 2 { 14.0 } else { 18.0 }, W::Medium),
+                        look.ink,
+                    );
+                    let w = size.max(galley.size().x + 18.0);
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, size), Sense::click());
+                    let primary = key == "✓";
+                    let fill = if primary {
+                        look.accent
+                    } else if resp.hovered() || resp.is_pointer_button_down_on() {
+                        look.hover
+                    } else {
+                        look.key
+                    };
+                    ui.painter().rect_filled(r, CornerRadius::same(10), fill);
+                    let color = if primary { look.on_accent } else { look.ink };
+                    let c = r.center();
+                    let pen = Stroke::new(2.0, color);
+                    match key {
+                        // Drawn, not typed: the app fonts have no ✓ and ⌫.
+                        "✓" => {
+                            ui.painter()
+                                .line_segment([c + vec2(-7.0, 0.0), c + vec2(-2.0, 5.5)], pen);
+                            ui.painter()
+                                .line_segment([c + vec2(-2.0, 5.5), c + vec2(8.0, -6.0)], pen);
+                        }
+                        "⌫" => {
+                            let tag = vec![
+                                c + vec2(-11.0, 0.0),
+                                c + vec2(-5.0, -7.0),
+                                c + vec2(10.0, -7.0),
+                                c + vec2(10.0, 7.0),
+                                c + vec2(-5.0, 7.0),
+                            ];
+                            ui.painter()
+                                .add(egui::Shape::closed_line(tag, Stroke::new(1.6, color)));
+                            ui.painter()
+                                .line_segment([c + vec2(-1.0, -3.0), c + vec2(5.0, 3.0)], pen);
+                            ui.painter()
+                                .line_segment([c + vec2(-1.0, 3.0), c + vec2(5.0, -3.0)], pen);
+                        }
+                        _ => {
+                            ui.painter().galley(c - galley.size() / 2.0, galley, color);
+                        }
+                    }
+                    if resp.clicked() {
+                        pressed = Some(key);
+                    }
+                }
+            });
+        }
+    });
+    pressed
 }

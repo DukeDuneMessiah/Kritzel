@@ -83,6 +83,18 @@ use crate::event_loop::EventLoop;
 use crate::monitor::{MonitorHandle, VideoModeHandle};
 use crate::window::{Window, WindowAttributes};
 
+/// KRITZEL_PATCH: UIKit safe-area insets in points (left, right, top, bottom)
+/// for the legacy single-window host. Must be queried on the main thread.
+pub fn safe_area_insets() -> Option<[f32; 4]> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    let app = objc2_ui_kit::UIApplication::sharedApplication(mtm);
+    // The host deliberately uses the legacy single-window lifecycle.
+    #[allow(deprecated)]
+    let window = unsafe { app.keyWindow() }?;
+    let insets = window.safeAreaInsets();
+    Some([insets.left as f32, insets.right as f32, insets.top as f32, insets.bottom as f32])
+}
+
 /// Additional methods on [`EventLoop`] that are specific to iOS.
 pub trait EventLoopExtIOS {
     /// Returns the [`Idiom`] (phone/tablet/tv/etc) for the current device.

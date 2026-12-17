@@ -1868,6 +1868,52 @@ fn shape(o: &mut Overlay, s: &Shape) {
         o.content.push_str("f\nQ\n");
         return;
     }
+    // A paint bucket fill: one area with its holes (even-odd), no outline.
+    if let Some(rings) = crate::region_fill::rings_of(s) {
+        if let Some((lines, color, line_width)) = crate::sketch::pattern_fill(s) {
+            let (frgb, falpha) = argb(color);
+            o.content.push_str("q 1 J 1 j\n");
+            set_alpha(o, falpha);
+            color_op(o, frgb, "RG");
+            let _ = write!(o.content, "{} w", fmt(line_width));
+            for line in lines.iter().filter(|l| l.len() >= 2) {
+                for (i, p) in line.iter().enumerate() {
+                    let _ = write!(
+                        o.content,
+                        " {} {} {}",
+                        fmt(p[0]),
+                        fmt(p[1]),
+                        if i == 0 { "m" } else { "l" }
+                    );
+                }
+                o.content.push_str(" S");
+            }
+            o.content.push_str("\nQ\n");
+            return;
+        }
+        if let Some(fill) = s.f {
+            let (frgb, falpha) = argb(fill);
+            if falpha > 0.0 {
+                o.content.push_str("q\n");
+                set_alpha(o, falpha);
+                color_op(o, frgb, "rg");
+                for ring in &rings {
+                    for (i, p) in ring.iter().enumerate() {
+                        let _ = write!(
+                            o.content,
+                            "{} {} {} ",
+                            fmt(p[0]),
+                            fmt(p[1]),
+                            if i == 0 { "m" } else { "l" }
+                        );
+                    }
+                    o.content.push_str("h\n");
+                }
+                o.content.push_str("f*\nQ\n");
+            }
+        }
+        return;
+    }
     let width = (s.w * width_factor(&s.pen, 0.5) as f64).max(0.2);
     let paths = crate::geom::paths_of(s).unwrap_or_else(|| {
         vec![crate::geom::shape_outline_at_scale(s, 8.0)

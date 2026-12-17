@@ -350,26 +350,37 @@ pub fn cuts_near(paths: &[Vec<[f64; 2]>], x: f64, y: f64, reach: f64) -> Vec<(f6
     }
     let mut walked = 0.0;
     for w in paths.iter().flat_map(|p| p.windows(2)) {
-        let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
-        let len = dx.hypot(dy);
-        if len > 0.0 {
-            let (fx, fy) = (w[0][0] - x, w[0][1] - y);
-            let a = len * len;
-            let b = 2.0 * (fx * dx + fy * dy);
-            let c = fx * fx + fy * fy - reach * reach;
-            let disc = b * b - 4.0 * a * c;
-            if disc > 0.0 {
-                let root = disc.sqrt();
-                let t0 = ((-b - root) / (2.0 * a)).max(0.0);
-                let t1 = ((-b + root) / (2.0 * a)).min(1.0);
-                if t0 < t1 {
-                    out.push(((walked + t0 * len) / total, (walked + t1 * len) / total));
-                }
-            }
+        let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        if let Some((t0, t1)) =
+            circle_segment_interval(w[0], w[1], [x, y], reach).filter(|(a, b)| a < b)
+        {
+            out.push(((walked + t0 * len) / total, (walked + t1 * len) / total));
         }
         walked += len;
     }
     out
+}
+
+/// The portion of a nonzero segment inside a circle, in segment coordinates (0..=1).
+pub(crate) fn circle_segment_interval(
+    from: [f64; 2],
+    to: [f64; 2],
+    center: [f64; 2],
+    radius: f64,
+) -> Option<(f64, f64)> {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let (fx, fy) = (from[0] - center[0], from[1] - center[1]);
+    let a = dx * dx + dy * dy;
+    let half_b = fx * dx + fy * dy;
+    let c = fx * fx + fy * fy - radius * radius;
+    let discriminant = half_b * half_b - a * c;
+    if a == 0.0 || discriminant < 0.0 {
+        return None;
+    }
+    let root = discriminant.sqrt();
+    let start = ((-half_b - root) / a).max(0.0);
+    let end = ((-half_b + root) / a).min(1.0);
+    (start <= end).then_some((start, end))
 }
 
 /// Adds `new` to the sorted, disjoint `cuts`; returns whether anything was uncovered that was visible before.

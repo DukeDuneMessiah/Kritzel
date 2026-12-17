@@ -1521,6 +1521,41 @@ fn element_base(
                 Shape::mesh(ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen))
             }
         }
+        // Area made by the bucket (`region_fill`): only the fill, cut into triangles (the outline is the ink the
+        // area was found between). Built once per element and zoom with the page layer.
+        Element::Shape(s) if kritzel_core::region_fill::is_region(s) => {
+            let (Some(f), Some(tri)) = (s.f, kritzel_core::region_fill::triangles_of(s)) else {
+                return Shape::Vec(Vec::new());
+            };
+            // Hatched or crossed instead of solid (the bucket's pattern option).
+            if let Some((lines, color, line_width)) = kritzel_core::sketch::pattern_fill(s) {
+                let stroke =
+                    Stroke::new((line_width as f32 * zoom).max(0.5), ink::color(color, ""));
+                return Shape::Vec(
+                    lines
+                        .iter()
+                        .flat_map(|line| {
+                            stroke_lines(
+                                line.iter()
+                                    .map(|&[x, y]| to_screen(x as f32, y as f32))
+                                    .collect(),
+                                stroke,
+                                0,
+                                line_width as f32,
+                                zoom,
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            let color = ink::color(f, "");
+            let mut mesh = egui::Mesh::default();
+            for p in &tri.points {
+                mesh.colored_vertex(to_screen(p[0] as f32, p[1] as f32), color);
+            }
+            mesh.indices = tri.indices;
+            Shape::mesh(mesh)
+        }
         Element::Shape(s) if s.pen == "HIGHLIGHTER" => {
             // Highlighter shapes like highlighter strokes: round ends, crossings not darker.
             let marker =
@@ -1592,11 +1627,25 @@ fn element_base(
                         .collect(),
                 )
             };
+            let solid_area = |v: &mut Vec<Shape>| {
+                if s.k == kritzel_core::signal::KIND {
+                    let polys = kritzel_core::signal::area_polygons(s);
+                    if !polys.is_empty() {
+                        let fill = ink::color(s.c, &s.pen).gamma_multiply(0.18);
+                        for poly in polys {
+                            if let Some(m) = fill_signal_band(&poly, fill, &to_screen) {
+                                v.push(m);
+                            }
+                        }
+                    }
+                }
+            };
             // Hand-drawn look (user wish 2026-12-13, like Excalidraw): wobbly double strokes from the clean paths,
             // the fill keeps the clean outline. Built once per element and zoom (the page layer caches it).
             if let Some(sketch) = kritzel_core::sketch::Sketch::of(s) {
                 let clean = cut.clone().unwrap_or_else(|| geom::base_paths(s));
                 let mut v = Vec::new();
+                solid_area(&mut v);
                 // Pattern fill (hatched or crossed lines, like Excalidraw) under the outline.
                 let pattern = kritzel_core::sketch::pattern_fill(s);
                 if let Some((lines, color, line_width)) = &pattern {
@@ -1633,7 +1682,10 @@ fn element_base(
             }
             if cut.is_none() {
                 if let Some(paths) = geom::paths_of(s) {
-                    return drawn(paths);
+                    let mut v = Vec::new();
+                    solid_area(&mut v);
+                    v.push(drawn(paths));
+                    return Shape::Vec(v);
                 }
             }
             let pts: Vec<Pos2> = geom::shape_outline_at_scale(s, f64::from(zoom))
@@ -1643,6 +1695,7 @@ fn element_base(
                 .map(|q| to_screen(q[0] as f32, q[1] as f32))
                 .collect();
             let mut v = Vec::new();
+            solid_area(&mut v);
             if let Some(f) = s.f {
                 if fills(&s.k) && pts.len() > 2 {
                     v.push(fill_star_shaped(&pts, ink::color(f, "")));
@@ -2305,6 +2358,61 @@ fn fill_star_shaped(pts: &[Pos2], color: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
+/// Artifact-free triangulation of the band between a signal curve and its `y = 0` baseline,
+/// including non-convex curves and zero crossings. `poly` is `[base_start, curve..., base_end]`.
+fn fill_signal_band(
+    poly: &[[f64; 2]],
+    color: Color32,
+    to_screen: &impl Fn(f32, f32) -> Pos2,
+) -> Option<Shape> {
+    if poly.len() < 4 {
+        return None;
+    }
+    let b0 = poly[0];
+    let b1 = poly[poly.len() - 1];
+    let dx = b1[0] - b0[0];
+    let dy = b1[1] - b0[1];
+    let len = dx.hypot(dy);
+    if len < 1e-6 {
+        return None;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let nx = uy;
+    let ny = -ux;
+    let curve = &poly[1..poly.len() - 1];
+    let mut mesh = egui::Mesh::default();
+    let mut add_tri = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(to_screen(a[0] as f32, a[1] as f32), color);
+        mesh.colored_vertex(to_screen(b[0] as f32, b[1] as f32), color);
+        mesh.colored_vertex(to_screen(c[0] as f32, c[1] as f32), color);
+        mesh.add_triangle(base, base + 1, base + 2);
+    };
+    let foot_and_h = |p: [f64; 2]| -> ([f64; 2], f64) {
+        let rx = p[0] - b0[0];
+        let ry = p[1] - b0[1];
+        let s = rx * ux + ry * uy;
+        let h = rx * nx + ry * ny;
+        ([b0[0] + s * ux, b0[1] + s * uy], h)
+    };
+    for w in curve.windows(2) {
+        let (p0, p1) = (w[0], w[1]);
+        let (f0, h0) = foot_and_h(p0);
+        let (f1, h1) = foot_and_h(p1);
+        if h0 * h1 < 0.0 {
+            let t = h0 / (h0 - h1);
+            let zero = [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])];
+            add_tri(f0, p0, zero);
+            add_tri(zero, p1, f1);
+        } else {
+            add_tri(f0, p0, p1);
+            add_tri(f0, p1, f1);
+        }
+    }
+    (!mesh.indices.is_empty()).then(|| Shape::mesh(mesh))
+}
+
 #[cfg(test)]
 mod fill_tests {
     use super::*;
@@ -2383,6 +2491,42 @@ mod fill_tests {
         assert_eq!(turned.k, "POLY");
         assert!(fill_covers(&drawn(&turned), pos2(50.0, 30.0)));
         assert!(fill_covers(&drawn(&turned), pos2(50.0, 70.0)));
+    }
+
+    /// A fill made by the bucket is drawn as its triangles: a concave area and the hole of a ring stay as they are
+    /// (the triangle fan of the other shapes would cover the notch and the hole).
+    #[test]
+    fn a_bucket_fill_shows_its_notch_and_its_hole() {
+        let mut ring = filled(
+            "POLY",
+            &[
+                0.0, 0.0, 100.0, 0.0, 100.0, 40.0, 40.0, 40.0, 40.0, 100.0, 0.0, 100.0,
+            ],
+        );
+        ring.extra
+            .insert(kritzel_core::region_fill::REGION_KEY.into(), true.into());
+        let meshes = drawn(&ring);
+        assert!(fill_covers(&meshes, pos2(20.0, 80.0)));
+        assert!(fill_covers(&meshes, pos2(80.0, 20.0)));
+        assert!(
+            !fill_covers(&meshes, pos2(80.0, 80.0)),
+            "the notch stays empty"
+        );
+
+        let mut donut = filled("POLY", &[0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]);
+        donut
+            .extra
+            .insert(kritzel_core::region_fill::REGION_KEY.into(), true.into());
+        donut.extra.insert(
+            kritzel_core::region_fill::HOLES_KEY.into(),
+            serde_json::json!([[30.0, 30.0, 70.0, 30.0, 70.0, 70.0, 30.0, 70.0]]),
+        );
+        let meshes = drawn(&donut);
+        assert!(fill_covers(&meshes, pos2(10.0, 50.0)));
+        assert!(
+            !fill_covers(&meshes, pos2(50.0, 50.0)),
+            "the hole stays empty"
+        );
     }
 
     #[test]

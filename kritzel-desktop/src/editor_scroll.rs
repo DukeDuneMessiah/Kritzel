@@ -71,16 +71,21 @@ impl Editor {
         let z = self.zoom as f64;
         // With margin comments, the space beside the pages (left and right) belongs to the notebook.
         // Floating bars on the left: computation uses the free part next to them, but the page may run underneath.
-        let (left, right) = self.margin_reserves(rect.width() - self.inset_left);
+        let free = rect.width() - self.inset_left - self.inset_right;
+        let (left, right) = self.margin_reserves(free);
         let clamped = vec2(
             clamp_axis(
                 (v.x - self.inset_left - left) as f64,
-                (rect.width() - self.inset_left) as f64,
+                free as f64,
                 lay.w * z + (left + right) as f64,
             ) as f32
                 + self.inset_left
                 + left,
-            clamp_axis(v.y as f64, rect.height() as f64, lay.h * z) as f32,
+            clamp_axis(
+                v.y as f64,
+                (rect.height() - self.inset_bottom) as f64,
+                lay.h * z,
+            ) as f32,
         );
         if clamped != v {
             self.set_doc_origin(&lay, clamped);
@@ -237,7 +242,7 @@ impl Editor {
     pub(super) fn scroll_after_fit(&mut self, rect: Rect) {
         let lay = self.doc_layout();
         let (_, ly) = lay.origin(self.page);
-        let free = rect.width() - self.inset_left;
+        let free = rect.width() - self.inset_left - self.inset_right;
         let x = if lay.w as f32 * self.zoom <= free {
             self.inset_left + (free - lay.w as f32 * self.zoom) / 2.0
         } else {

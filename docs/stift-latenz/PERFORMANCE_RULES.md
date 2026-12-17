@@ -50,6 +50,17 @@ take longer than about 1 ms belongs in the UI thread:
 
 ## 4. The pen path is off limits without measurement
 
+2026-12-15: iPad bring-up corrects the UIKit drawable size and view-local touch
+coordinates. The iOS-only input adapter registers explicit Pencil identities
+before shared pen processing. Headless tests cover pen identity and layout/hit
+positions; device latency measurements remain pending. Existing desktop input
+paths receive no runtime work from this iOS-only adapter.
+
+Pencil widget promotion also runs in the iOS-only host input hook. It reuses
+two event buffers and forwards the original touch samples to shared stroke
+processing. Headless tests cover palm-held widget pointer takeover and short
+taps; on-device latency and toolbar selection still need verification.
+
 These files belong to the measured pen path. Change them only with before/after measurements on the device (F12,
 `KRITZEL_TRACE`, `KRITZEL_PEN_LOG`, `tools/ink/`) and an entry here:
 
@@ -138,6 +149,21 @@ KRITZEL_BENCH_LOG=trainingsdaten/predict/stift-onenote-alltag-10min-20261105-102
 ```
 
 ## 6. Measure before checking in
+
+2026-12-17: iPad workspace integration onto dev `bee733e`. Windows, Intel Arc 140V
+(Vulkan), windowless `app_write_bench`, release without LTO, 16 codegen units,
+synthetic input, 12 pages of 600 strokes and an 8 MB attachment; one run per view.
+Writing p50: unchanged dev 0.235 ms, integrated Ribbon 0.213 ms, integrated
+Workspace 0.173 ms. Lift-off p99: 1.042 / 0.737 / 0.929 ms; no full redraws while
+writing. Largest quiet frame: 5.412 / 5.739 / 5.312 ms. The new view reuses shared
+commands and respects the selected theme. Device Pencil latency remains unmeasured.
+
+2026-12-17, later: Workspace folded back into the classic view (third layout tile "Werkzeugzeile oben"). Same machine
+and build flags, on mains power; the top tool row measured with `KRITZEL_BENCH_TOP_ROW=1`, before and after run
+alternately. Writing p50 before 0.216 / 0.223 ms, after 0.219 / 0.224 ms; lift-off p50 0.271 / 0.284 against
+0.278 / 0.288 ms; no full redraws while writing. Unchanged: the top tool row runs the same code as before, only
+Workspace branches were removed. (On battery the same machine measured about three times slower in every view, so
+compare only runs taken under the same power state.)
 
 Windowless benchmarks (CPU of the UI thread; with a software GPU in WSL, GPU times are not meaningful):
 

@@ -1121,7 +1121,7 @@ Dunkel schont die Augen am Abend, hell wirkt wie Papier. „Wie das System“ we
 Wie das System	Like the system
 Hell	Light
 Dunkel	Dark
-Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite.	Ribbon view: a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page.
+Ribbon-Ansicht: Werkzeugzeile mit Zeichnen, Einfügen, Seite und Lernen. Klassisch: schwebende Leisten wie in der Android-App, mehr Platz für die Seite. Werkzeugzeile oben: die klassische Ansicht, Stift, Textmarker und Radierer bekommen eine zweite Zeile mit Stiftarten, drei Dicken und den Farben.	Ribbon view: a ribbon with Draw, Insert, Page and Study. Classic: floating bars like in the Android app, more room for the page. Top tool row: the classic view where pen, highlighter and eraser get a second row with pen types, three widths and the colors.
 Ribbon-Ansicht	Ribbon view
 Gleiche Grösse	Same size
 Vorschau der Hefte	Notebook previews
@@ -2989,6 +2989,37 @@ Ein ZIP aller Hefte im Ordner unten (die letzten drei bleiben). Das ist viel Dat
 Ordner für die Sicherung	Folder for the backup
 Vom obersten Ordner der Cloud aus, z. B. Backups/Kritzel. Leer: Kritzel/_backup. Andere Dateien in diesem Ordner fasst Kritzel nicht an.	From the top folder of your cloud, e.g. Backups/Kritzel. Empty: Kritzel/_backup. Kritzel leaves other files in this folder alone.
 Der Ordner darf kein „.“ oder „..“ enthalten.	The folder must not contain “.” or “..”.
+Dein Arbeitsplatz	Your workspace
+Willkommen bei Kritzel	Welcome to Kritzel
+Wähle einen vertrauten Einstieg. Alle Optionen kannst du später einzeln ändern.	Choose a familiar starting point. You can change every option individually later.
+Ribbon mit Abschnitten	Ribbon with sections
+Ribbon mit Zeichnen, Einfügen, Seite und Lernen. Abschnitte und Seiten links, neue Notizflächen wachsen nach rechts und unten.	Ribbon with Draw, Insert, Page and Study. Sections and pages on the left; new note canvases grow to the right and down.
+Werkzeugleiste mit Stift, Textmarker, Radierer, Dicken und Farben. Papierseiten mit Seitenübersicht und Auswahlleiste am Objekt.	Toolbar with pen, highlighter, eraser, widths and colors. Paper pages with thumbnails and an object selection bar.
+Einrichtung abschließen	Finish setup
+Passe den Vorschlag an. Die vollständigen Einstellungen bleiben jederzeit verfügbar.	Adjust the suggested settings. All preferences remain available at any time.
+Neue Notizbücher	New notebooks
+Notizfläche	Note canvas
+Frei in alle Richtungen	Free in every direction
+Seitenansicht	Page view
+Navigation und Werkzeuge	Navigation and tools
+Abschnitte und Seiten anzeigen	Show sections and pages
+Seitenübersicht anzeigen	Show page thumbnails
+Gespeicherte Stifte anzeigen	Show saved pens
+Nur mit dem Stift zeichnen	Draw with the pen only
+Finger verschieben die Seite. Ausgeschaltet zeichnest du auch mit Maus oder Finger.	Fingers move the page. Turn this off to draw with a mouse or finger as well.
+Stift, Textmarker, Radierer, Lasso, Text, Formen und PDF-Werkzeuge stehen in beiden Ansichten bereit.	Pen, highlighter, eraser, lasso, text, shapes and PDF tools are available in both views.
+Schnelleinrichtung	Quick setup
+Arbeitsweise wählen	Choose your workflow
+Ribbon oder Werkzeugzeile oben wählen und anschließend anpassen.	Choose Ribbon or Top tool row, then customize it.
+Einrichtung öffnen	Open setup
++ Neu	+ New
+Große Werkzeugkacheln	Large tool tiles
+Präzisionsradierer	Precision eraser
+Standardradierer	Standard eraser
+Strichradierer	Stroke eraser
+Präzision	Precision
+Nochmal tippen öffnet Modus und Grösse.	Tap again to open mode and size.
+Notizbucharchiv exportieren	Export notebook archive
 Kritzel läuft als Flatpak	Kritzel runs as a Flatpak
 Die Sandbox sperrt den direkten Zugriff auf den Stift, deshalb folgt der Strich dem Stift etwas später. Für die schnellste Schrift Kritzel aus dem AUR (Arch, CachyOS, Manjaro) oder als Programm aus dem Download installieren.	The sandbox blocks direct access to the pen, so the stroke follows the pen slightly later. For the fastest writing, install Kritzel from the AUR (Arch, CachyOS, Manjaro) or as the program from the download.
 # Angles and waves edited as numbers (editor_geometry.rs)
@@ -3113,4 +3144,287 @@ Signal auswählen	Select a signal
 2·sin(π·t)	2·sin(π·t)
 Nächstes Signal auswählen	Select next signal
 Zuletzt geöffnet zeigen	Show recently opened
-Auf der Startseite unter den Heften eine Reihe mit den Heften, die du zuletzt geöffnet hast.	On the start page, a row below the notebooks with the notebooks you opened last.
+Auf der Startseite ganz oben eine Reihe mit den Heften, die du zuletzt geöffnet hast.	On the start page, a row at the very top with the notebooks you opened last.
+Fokus-Runden geschafft — Zeit für eine lange Pause!	Focus rounds done — time for a long break!
+Lange Pause	Long break
+Starten	Start
+Überspringen	Skip
+Aufgabe	Task
+To-do-App verbinden …	Connect to-do app …
+Aufgabe abhaken	Complete task
+Keine Aufgabe	No task
+Lädt …	Loading …
+Keine offenen Aufgaben	No open tasks
+Timer-Einstellungen …	Timer settings …
+Timer-Einstellungen	Timer settings
+Längen in Minuten und deine eigene To-do-App (docs/TASK_PROTOCOL.md)	Lengths in minutes and your own to-do app (docs/TASK_PROTOCOL.md)
+Kurze Pause	Short break
+Runden bis zur langen Pause	Rounds until the long break
+Nächste Phase automatisch starten	Start the next phase automatically
+Adresse der To-do-App	Address of the to-do app
+Token (optional)	Token (optional)
+bitte eine Zahl eingeben	please enter a number
+Klicken zum Starten	Click to start
+Die Adresse muss mit http:// oder https:// beginnen.	The address must start with http:// or https://.
+Keine Verbindung zur To-do-App: {e}	No connection to the to-do app: {e}
+Im Browser nicht verfügbar.	Not available in the browser.
+Farbeimer	Paint bucket
+Eimer	Bucket
+Bereich nicht geschlossen.	The area is not closed.
+Auf die Linie getippt, bitte daneben tippen.	You tapped the line, please tap beside it.
+Ungültiger Punkt.	Invalid point.
+Farbeimer: Fläche antippen und füllen (lange drücken: Optionen)	Paint bucket: tap an area to fill it (long press: options)
+Stifte links	Pens on the left
+Stifte rechts	Pens on the right
+Stifte unten	Pens at the bottom
+Unten	Bottom
+Wo die Leiste mit den gespeicherten Stiften sitzt (klassische Ansicht). Rechts oder unten ist praktisch, wenn die Hand die Stifte links verdeckt.	Where the bar with the saved pens sits (classic view). Right or bottom helps when your hand covers the pens on the left.
+Getönt	Tinted
+Muster: aus	Pattern: off
+To-do-Dienst	To-do service
+Eigene To-do-App	Own to-do app
+Todoist	Todoist
+Persönliches API-Token (Todoist › Einstellungen › Integrationen › Entwickler)	Personal API token (Todoist › Settings › Integrations › Developer)
+Todoist braucht dein persönliches API-Token.	Todoist needs your personal API token.
+Die To-do-App lehnt das Token ab (Fehler {code}).	The to-do app rejects the token (error {code}).
+Als Unterseite	As subpage
+Seitenart wählen	Choose page type
+Neue Seite (Rechtsklick für Auswahl)	New page (right-click for options)
+Neue Endlosseite	New endless page
+Eingerückt unter aktueller Seite	Nested under the current page
+Unterseite hinzufügen	Add subpage
+Aktuelle Seite duplizieren	Duplicate current page
+Als Unterseite einrücken	Indent as subpage
+Zeichen anlernen	Teach signs
+Zeichen anlernen …	Teach signs …
+Wähle ein Zeichen und schreibe es mehrmals ins Feld. So erkennt die App deine Handschrift.	Choose a sign and write it into the field several times. This is how the app learns your handwriting.
+Zu kurz, bitte grösser schreiben.	Too short, please write larger.
+Als Gegenbeispiel gelernt.	Learned as a counter-example.
+Neu gelernt.	Learned.
+Vorher erkannt zu {} %	Recognized before at {} %
+Beispiele: {} von {}	Examples: {} of {}
+Gegenbeispiele: {}	Counter-examples: {}
+Als Gegenbeispiel lernen (das ist dieses Zeichen nicht)	Learn as a counter-example (this is not that sign)
+Beispiele dieses Zeichens löschen	Delete the examples of this sign
+Hier schreiben	Write here
+Schreibe Wurzel, Summe oder Klammern ein paar Mal, damit die App deine Handschrift erkennt	Write a root, sum or brackets a few times so the app learns your handwriting
+Wie Tabs	Same as tabs
+Wird geladen …	Loading …
+Endlosseite	Infinite page
+Papierseite	Paper page
+Papierseite (A4)	Paper page (A4)
+A4, A5, 16:9, Cornell, Noten …	A4, A5, 16:9, Cornell, music …
+Weitere Formate & Vorlagen …	More formats & templates …
+Wie diese Seite	Like this page
+Gleiche Art, Vorlage und Farbe	Same kind, template and color
+Papier- und Endlosseiten mischen geht in der Ribbon-Ansicht	Mixing paper and infinite pages works in the Ribbon view
+Seitenliste	Page list
+Seiten ({})	Pages ({})
+Design-Stil	Theme style
+Klassisch: schlichtes Papier und tiefes Schwarz. Atelier, Salbei und Morgenrot nutzen weichere Flächen und freundliche Farben – auch im Dunkelmodus.	Classic: calm paper and deep black. Atelier, Sage and Sunset use softer surfaces and friendly colors – in dark mode too.
+Atelier	Atelier
+Salbei	Sage
+Morgenrot	Sunset
+Achsen & Darstellung	Axes & display
+Koordinatensystem einfügen	Insert coordinate system
+Diskret	Discrete
+Diskret x[k]	Discrete x[k]
+Diskret x[k] ▾	Discrete x[k] ▾
+Spektrum (−π…π)	Spectrum (−π…π)
+Spektrum (−π…π) ▾	Spectrum (−π…π) ▾
+Spektrum (frei)	Spectrum (free)
+Spektrum ▾	Spectrum ▾
+Spektrum / Kurve	Spectrum / curve
+Einheitskreis	Unit circle
+Einheitskreis (z)	Unit circle (z)
+Einheitskreis (|z| = 1)	Unit circle (|z| = 1)
+Einheitskreis ▾	Unit circle ▾
+Signal x(t)	Signal x(t)
+Signal ▾	Signal ▾
+Funktion ▾	Function ▾
+Bode	Bode
+Bode ▾	Bode ▾
+Gauß-Ebene	Complex plane
+Marken	Marks
+Zahlen	Numbers
+Zahlen X	X numbers
+Zahlen Y	Y numbers
+π-Skala	π scale
+π-Skala (−π…π)	π scale (−π…π)
+j-Achse	j axis
+2D (x / y)	2D (x / y)
+3D (x / y / z)	3D (x / y / z)
+Ansicht & Achsen	View & axes
+Kein Gitter	No grid
+z-Ebene (× / ○ zeichnen oder ziehen)	z-plane (draw or drag × / ○)
++ Pol ×	+ Pole ×
++ Nullstelle ○	+ Zero ○
++ Konjugiertes Polpaar	+ Conjugate pole pair
+Pole & Nullstellen leeren	Clear poles & zeros
+Polstelle im Einheitskreis einfügen	Add pole in unit circle
+Nullstelle im Einheitskreis einfügen	Add zero in unit circle
+→ h[k]	→ h[k]
+→ |H(Ω)|	→ |H(Ω)|
+→ Spektrum	→ Spectrum
+→ Zeitbereich	→ Time domain
+In Zeitbereich umwandeln: LTI-Impulsantwort h[k] daneben erzeugen	Convert to time domain: create LTI impulse response h[k] beside it
+Frequenzgang |H(e^jΩ)| auf −π…π daneben erzeugen	Create frequency response |H(e^jΩ)| on −π…π beside it
+In Zeitbereich umwandeln und daneben einfügen	Convert to time domain and place beside it
+In Frequenzbereich umwandeln und daneben einfügen	Convert to frequency domain and place beside it
+Spektrum in den Zeitbereich transformieren (daneben einfügen)	Transform spectrum to time domain (place beside it)
+Signal in den Frequenzbereich transformieren (daneben einfügen)	Transform signal to frequency domain (place beside it)
+Stabil	Stable
+Instabil	Unstable
+Nullstelle	Zero
+Alle Pole liegen im Einheitskreis (|z| < 1)	All poles lie inside the unit circle (|z| < 1)
+Mindestens ein Pol liegt ausserhalb oder auf dem Einheitskreis (|z| ≥ 1)	At least one pole lies on or outside the unit circle (|z| ≥ 1)
+Mathematische Gleichung einfügen	Insert mathematical equation
+Als mathematische Formel bearbeiten	Edit as mathematical formula
+Berechnetes Signal	Computed signal
+Fläche	Area
+Schraffiert	Hatched
+Gefüllt	Filled
+Fläche unter dem Signal schraffieren oder füllen (oder mit dem Stift schraffieren)	Hatch or fill area under signal (or hatch with the pen)
+Zahlen auf der x-Achse ein- oder ausblenden	Show or hide x-axis numbers
+Vorlage, Darstellung und Signale	Preset, display and signals
+Folge x[k]	Sequence x[k]
+Linien glätten	Smooth lines
+Eigene Ziffern …	Own digits …
+Koordinatensysteme	Coordinate systems
+Eigene Ziffern für Achsen	Own digits for axes
+Eigene Ziffern sind gespeichert. Alle Achsen verwenden deine Handschrift.	Own digits are saved. All axes use your handwriting.
+Einmalig deine eigenen Ziffern schreiben, sonst wird die eingebaute Handschrift genutzt.	Record your own digits once; otherwise the built-in handwriting is used.
+Aufnehmen …	Record …
+Bearbeiten …	Edit …
+Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.	Open a notebook first to record own digits.
+Zeichne zuerst ein Signal in das Koordinatensystem.	Draw a signal into the coordinate system first.
+Std	Std
+Zeitsignal x(t)	Time signal x(t)
+Funktion y(x)	Function y(x)
+Spektrum |X(f)|	Spectrum |X(f)|
+Spektrum ohne Zahlen	Spectrum without numbers
+Spektrum |X(Ω)|, −π…π	Spectrum |X(Ω)|, −π…π
+z-Ebene (Einheitskreis)	z-plane (unit circle)
+Ω −π…π	Ω −π…π
+z-Ebene	z-plane
+Bode |H|	Bode |H|
+Bode ∠H	Bode ∠H
+Zeit t, Signale zeichnen	Time t, draw signals
+x und y, Gleichungen	x and y, equations
+Abtastwerte bei ganzen k	Samples at whole k
+Frequenz f, Linien und Pulse	Frequency f, lines and pulses
+für fc, fs/2 von Hand	for fc, fs/2 by hand
+digitale Frequenz Ω	digital frequency Ω
+Pole × und Nullstellen ○	Poles × and zeros ○
+komplexe Zahlen	complex numbers
+dB über log ω	dB over log ω
+Grad über log ω	degrees over log ω
+Spektrum |X(Ω)| (DTFT)	Spectrum |X(Ω)| (DTFT)
+Spektrum |X(f)| (Fourier)	Spectrum |X(f)| (Fourier)
+Folge x[k] (inverse DTFT)	Sequence x[k] (inverse DTFT)
+Zeitsignal x(t) (inverse Fourier)	Time signal x(t) (inverse Fourier)
+Impulsantwort h[k]	Impulse response h[k]
+Frequenzgang |H(Ω)|	Frequency response |H(Ω)|
+Bode-Diagramm H = Y/X	Bode plot H = Y/X
+Ganzes Koordinatensystem: Art, Signale hinzufügen, Umwandeln, Ansicht	Whole coordinate system: kind, add signals, transform, view
+Weitere Signale	More signals
+Nur dieses Signal bearbeiten	Edit only this signal
+Art des Signals ändern (Lage, Breite und Höhe bleiben)	Change the kind of signal (position, width and height stay)
+Signal ändern zu	Change signal to
+Höhe eingeben	Enter height
+Art des Koordinatensystems	Kind of coordinate system
+Nur bei leerem Koordinatensystem – sonst über „Umwandeln“	Only for an empty coordinate system – otherwise use “Transform”
+Polstelle im Einheitskreis einfügen (oder × zeichnen)	Insert a pole in the unit circle (or draw ×)
+Nullstelle im Einheitskreis einfügen (oder ○ zeichnen)	Insert a zero in the unit circle (or draw ○)
++ Signal ▾	+ Signal ▾
+Einfügen (oder hineinzeichnen)	Insert (or just draw into it)
+Gleichung …	Equation …
+z. B. 2·sin(π·t), mit Tastenfeld	e.g. 2·sin(π·t), with keypad
+Ansicht ▾	View ▾
+Gitter, Zahlen und Aussehen	Grid, numbers and look
+Anzeigen	Show
+Zahlen an der x-Achse	Numbers on the x axis
+Zahlen an der y-Achse	Numbers on the y axis
+Umwandeln	Transform
+Dieses Signal umwandeln (daneben einfügen)	Transform this signal (inserted beside it)
+In einen anderen Bereich umwandeln (daneben einfügen)	Transform into another domain (inserted beside it)
+Setze zuerst einen Pol × oder eine Nullstelle ○	Place a pole × or a zero ○ first
+Zeichne zuerst ein Signal hinein	Draw a signal into it first
+Nur dieses Signal – Ergebnis daneben	Only this signal – result beside it
+Ergebnis kommt daneben	The result goes beside it
+Betrag auf −π…π	Magnitude on −π…π
+Betrag über f	Magnitude over f
+aus dem Betrag, Phase 0	from the magnitude, phase 0
+Folge h[k], k = 0 …	Sequence h[k], k = 0 …
+Betrag in dB und Phase über log Ω	Magnitude in dB and phase over log Ω
+Übertragungsfunktion H = Ausgang / Eingang	Transfer function H = output / input
+Eingang → Ausgang, Betrag und Phase	Input → output, magnitude and phase
+Der Eingang hat zu wenig Inhalt für H = Y/X.	The input has too little content for H = Y/X.
+Koordinatensystem:	Coordinate system:
+s-Ebene (Gauß-Ebene)	s-plane (complex plane)
+s-Ebene	s-plane
+H(s), Pole × und Nullstellen ○	H(s), poles × and zeros ○
+Phasengang ∠H(Ω)	Phase response ∠H(Ω)
+Impulsantwort h(t)	Impulse response h(t)
+Winkel in rad auf −π…π	Angle in rad on −π…π
+Betrag in dB und Phase über f in Hz	Magnitude in dB and phase over f in Hz
+Antwort auf δ(t), t ≥ 0	Response to δ(t), t ≥ 0
+Übertragungsfunktion eintippen (Pole, Nullstellen und Verlauf folgen)	Type the transfer function (poles, zeros and curve follow)
+Polstelle einfügen (oder × zeichnen)	Insert a pole (or draw ×)
+Nullstelle einfügen (oder ○ zeichnen)	Insert a zero (or draw ○)
+Alle Pole liegen links der imaginären Achse (Re < 0)	All poles lie left of the imaginary axis (Re < 0)
+Mindestens ein Pol liegt auf oder rechts der imaginären Achse	At least one pole lies on or right of the imaginary axis
+Kein Verlauf zum Zeichnen	Nothing to draw
+Formel prüfen	Check the formula
+Division durch null	Division by zero
+Grad zu hoch (höchstens 16)	Degree too high (at most 16)
+Exponent muss eine Zahl sein	The exponent must be a number
+Zahl zu gross	Number too large
+Potenz von s oder z muss ganz sein	Powers of s or z must be whole numbers
+Zahl prüfen	Check the number
+Hochzahl prüfen	Check the exponent
+Nur s, Zahlen, π, + − · / ^ und Klammern	Only s, numbers, π, + − · / ^ and brackets
+Nur z, Zahlen, π, + − · / ^ und Klammern	Only z, numbers, π, + − · / ^ and brackets
+Zu viele Klammern	Too many brackets
+Formel ist unvollständig	The formula is incomplete
+Klammer fehlt	A bracket is missing
+Formel zu lang	Formula too long
+Formel eingeben	Enter a formula
+H ist null	H is zero
+Formeln	Formulas
+Formelbox neben dem Diagramm zeigen	Show the formula box beside the chart
+Formelbox ausblenden (ƒ(x) zeigt sie wieder)	Hide the formula box (ƒ(x) shows it again)
+Formelbox neben dem Diagramm zeigen oder ausblenden	Show or hide the formula box beside the chart
+Formel ändern	Edit the formula
+Bleibt sichtbar, auch wenn nicht am Diagramm gearbeitet wird	Stays visible when the chart is not being worked on
+Nur sichtbar, während am Diagramm gearbeitet wird	Only visible while the chart is being worked on
+Gleichung hinzufügen	Add an equation
+Übertragungsfunktion eintippen	Type the transfer function
+ƒ(x) Formeln	ƒ(x) Formulas
+Handschraffur	Hand hatching
+Leuchtstift	Highlighter
+Formeln automatisch zeigen	Show formulas automatically
+Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste.	A filled area shows its integral in the formula box, a chart its ƒ(x) tab. Off: just drawing, formulas via ƒ(x) in the bar.
+Tippe die Formel mit den Tasten unten oder mit der Tastatur, dann bestätigen	Type the formula with the keys below or the keyboard, then confirm
+Tippe die Gleichung mit den Tasten unten oder mit der Tastatur, dann bestätigen	Type the equation with the keys below or the keyboard, then confirm
+Tippe die Zahl mit den Tasten unten (auch 2π oder 1/4), dann bestätigen	Type the number with the keys below (also 2π or 1/4), then confirm
+Berechnete Kurve: Farbe und Strichart ändern; ▦ Diagramm wählt alles	Computed curve: change color and line style; ▦ Chart selects everything
+Tippe die Formel an, um sie zu ändern; ▦ Diagramm wählt alles	Tap the formula to change it; ▦ Chart selects everything
+Ziehe die Linie zum Verschieben; ▦ Diagramm wählt alles	Drag the line to move it; ▦ Chart selects everything
+Im Diagramm ziehen: A = Höhe, T = Periode, Linie = verschieben – oder Zahl antippen	Drag in the chart: A = height, T = period, line = move – or tap a number
+Im Diagramm ziehen: Punkte ändern Höhe und Breite, „+“ macht periodisch, Linie verschiebt	Drag in the chart: points change height and width, “+” makes it periodic, the line moves it
+× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(z) eintippen	Draw × = pole, ○ = zero, drag to move – or type H(z)
+× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(s) eintippen	Draw × = pole, ○ = zero, drag to move – or type H(s)
+H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)	Typing H(s) draws the curve; drawn lines stay ink (asymptotes)
+Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt	Just draw into it: rectangle, Dirac, step, sine … are recognized
+Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben	Tap a signal above to change only it; Transform puts the result beside it
+Strecke	Segment
+Konstante	Constant
+Punkt zu Punkt	Point to point
+Durchgehende Gerade	Full line
+Über die ganze Achse	Across the whole axis
+Ab diesem Punkt, davor konstant	From this point on, flat before
+Wert der Konstante eingeben	Enter constant value
+Steigung eingeben	Enter slope
+Durchgehend	Full axis
+Durchgehende Gerade oder Strecke (Punkt zu Punkt)	Full line or point-to-point segment

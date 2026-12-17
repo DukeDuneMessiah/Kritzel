@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anleitung · Kritzl</title>
+<meta name="description" content="So funktioniert Kritzl, einfach erklärt: Hefte, Stifte, PDFs, Endlosfläche, Mathe-Modus, Lernen, Abgleich mit Nextcloud oder OneDrive und Import aus OneNote und Goodnotes.">
+<link rel="canonical" href="https://kritzl.org/de/docs">
+<link rel="alternate" hreflang="en" href="https://kritzl.org/docs">
+<link rel="alternate" hreflang="de" href="https://kritzl.org/de/docs">
+<link rel="alternate" hreflang="x-default" href="https://kritzl.org/docs">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kritzl">
+<meta property="og:title" content="Anleitung · Kritzl">
+<meta property="og:description" content="So funktioniert Kritzl, einfach erklärt: Hefte, Stifte, PDFs, Endlosfläche, Mathe-Modus, Lernen, Abgleich mit Nextcloud oder OneDrive und Import aus OneNote und Goodnotes.">
+<meta property="og:url" content="https://kritzl.org/de/docs">
+<meta property="og:image" content="https://kritzl.org/assets/icon.png">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#F3F4F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/icon.png">
+<link rel="preload" href="../assets/fonts/inter-500.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/boot.js"></script>
+<script src="../assets/site.js" defer></script>
+</head>
+<body class="page-docs" data-api="https://api.github.com/repos/DukeDuneMessiah/Kritzel/releases/latest">
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="index.html" aria-label="Kritzl"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+    <nav class="nav" id="nav" aria-label="Menü">
+      <a href="index.html">Übersicht</a><a href="download.html">Download</a><a href="docs.html" aria-current="page">Anleitung</a><a href="about.html">Über Kritzl</a>
+      <a class="nav-issue" href="issue.html">Problem melden</a>
+    </nav>
+    <div class="top-tools">
+      <a class="lang" href="../docs.html" hreflang="en" lang="en" data-lang="en" title="English">EN</a>
+      <button class="icon-btn theme-btn" type="button" title="Zwischen hell und dunkel wechseln" aria-label="Zwischen hell und dunkel wechseln"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-sun" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v2m0 16v2M4.2 4.2l1.4 1.4m12.8 12.8 1.4 1.4M2 12h2m16 0h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><path class="i-moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg></button>
+      <button class="icon-btn menu-btn" type="button" aria-label="Menü" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main">
+<div class="docs-head paper">
+  <div class="wrap">
+    <span class="eyebrow">Anleitung</span>
+    <h1>So funktioniert Kritzl</h1>
+    <p class="lead">Alles, was du brauchst, ohne Fachchinesisch erklärt. In zehn Minuten von oben bis unten gelesen, oder spring direkt zu dem, was du suchst.</p>
+  </div>
+</div>
+
+<div class="wrap docs-layout">
+  <nav class="toc" aria-label="Inhalt">
+    <h2>Inhalt</h2>
+    <a href="#start">Erste Schritte</a>
+    <a href="#library">Bibliothek und Fächer</a>
+    <a href="#notebooks">Hefte und Papier</a>
+    <a href="#writing">Stifte und Schreiben</a>
+    <a href="#tidy">Formen und Mathe</a>
+    <a href="#select">Auswählen, Text, Kommentare</a>
+    <a href="#insert">PDFs, Bilder und Tabellen</a>
+    <a href="#study">Lernen</a>
+    <a href="#markdown">Getippte Notizen</a>
+    <a href="#sync">Speichern und Abgleich</a>
+    <a href="#import">Import und Export</a>
+    <a href="#present">Präsentieren und Drucken</a>
+    <a href="#look">Ansichten und Einstellungen</a>
+    <a href="#keys">Tastenkürzel</a>
+    <a href="#faq">Fragen</a>
+  </nav>
+
+  <article class="doc">
+    <details class="toc-mobile">
+      <summary>Inhalt</summary>
+      <a href="#start">Erste Schritte</a><a href="#library">Bibliothek und Fächer</a><a href="#notebooks">Hefte und Papier</a>
+      <a href="#writing">Stifte und Schreiben</a><a href="#tidy">Formen und Mathe</a><a href="#select">Auswählen, Text, Kommentare</a>
+      <a href="#insert">PDFs, Bilder und Tabellen</a><a href="#study">Lernen</a><a href="#markdown">Getippte Notizen</a>
+      <a href="#sync">Speichern und Abgleich</a><a href="#import">Import und Export</a><a href="#present">Präsentieren und Drucken</a>
+      <a href="#look">Ansichten und Einstellungen</a><a href="#keys">Tastenkürzel</a><a href="#faq">Fragen</a>
+    </details>
+
+    <section id="start">
+      <h2><span class="num">1</span>Erste Schritte</h2>
+      <p>Kritzl ist ein Heft für deinen Computer oder dein Tablet, in das du mit dem Stift schreibst, genau wie auf Papier. Es speichert von selbst, funktioniert ohne Internet und verlangt nie ein Konto.</p>
+      <ol class="steps">
+        <li><b>Installieren.</b> Lade Kritzl auf der <a href="download.html">Download-Seite</a> herunter und öffne es.</li>
+        <li><b>Festlegen, wo deine Notizen liegen.</b> Kritzl speichert deine Notizen als Dateien in Ordnern auf deinem Gerät. Mit <span class="ui">Fach hinzufügen …</span> wählst du einen Ordner für ein Fach, zum Beispiel <i>Mathe</i>. Liegt dieser Ordner in Nextcloud oder OneDrive, werden deine Notizen automatisch abgeglichen.</li>
+        <li><b>Ein Heft anlegen.</b> Klick in der Bibliothek auf <span class="ui">Neu</span> und wähl ein Heft mit Papierseiten, ein Endlosheft oder ein PDF.</li>
+        <li><b>Schreiben.</b> Wähl oben einen Stift und leg los. Einen Speichern-Knopf gibt es nicht: alles wird laufend gesichert.</li>
+      </ol>
+      <div class="tip"><p>Ein Stift ist am schönsten, aber nicht nötig. Mit Maus oder Finger kannst du auch zeichnen. In den Einstellungen kannst du festlegen, dass nur der Stift zeichnet und der Finger scrollt.</p></div>
+    </section>
+
+    <section id="library">
+      <h2><span class="num">2</span>Bibliothek und Fächer</h2>
+      <p>Die <b>Bibliothek</b> ist dein Bücherregal: Sie zeigt alle Hefte mit einer kleinen Vorschau ihrer Seiten. Du siehst sie, wenn Kritzl startet.</p>
+      <ul>
+        <li><b>Fächer</b> gruppieren deine Hefte, zum Beispiel <i>Mathe</i>, <i>Geschichte</i> oder <i>Arbeit</i>. Jedes Fach ist einfach ein Ordner auf deinem Computer, darum findest du deine Hefte auch im Datei-Explorer.</li>
+        <li><b>Ordner</b> innerhalb eines Fachs halten Ordnung, zum Beispiel ein Ordner pro Semester.</li>
+        <li><b>Zuletzt geöffnet</b> zeigt, woran du zuletzt gearbeitet hast. Du kannst es in den Einstellungen ausschalten.</li>
+        <li>Offene Hefte erscheinen oben als <b>Tabs</b>, wie im Webbrowser. Zieh sie, um sie umzusortieren.</li>
+      </ul>
+      <div class="shot"><img src="../media/library-new.png" width="960" height="540" loading="lazy" alt="Die Bibliothek mit dem Menü Neu: Heft, Heft mit Papierseiten, Endlosheft, PDF öffnen, andere Dateitypen importieren, neuer Ordner"></div>
+    </section>
+
+    <section id="notebooks">
+      <h2><span class="num">3</span>Hefte und Papier</h2>
+      <p>Es gibt vier Arten von Heften. Du wählst eine beim Anlegen und kannst sie später unter <span class="ui">Seite</span> ändern.</p>
+      <h3>📒 Papierseiten</h3>
+      <p>Klassische Seiten wie in einem echten Heft: liniert, kariert, gepunktet, Cornell-Notizen, Notenlinien, Blaupause und mehr, in A4 oder A5, hoch oder quer. Blättere Seite für Seite oder scroll durch das ganze Heft.</p>
+      <h3>🗒️ OneNote-Seite</h3>
+      <p>Eine grosse Seite, die oben links beginnt und beim Schreiben nach rechts und unten wächst, genau wie eine Seite in OneNote.</p>
+      <h3>♾️ Endlosfläche</h3>
+      <p>Platz ohne Ränder, in jede Richtung. Ideal für Mindmaps, lange Rechnungen und Pläne. Zoom heraus, um alles zu sehen, und hinein, um zu schreiben. Zum Drucken teilt Kritzl die Fläche für dich in saubere Seiten auf (siehe <a href="#present">Drucken</a>).</p>
+      <h3>📄 PDF</h3>
+      <p>Öffne ein beliebiges PDF, etwa ein Übungsblatt oder Vorlesungsfolien, und schreib direkt darauf. Deine Notizen werden ins selbe PDF gespeichert. Es öffnet sich also weiterhin in jedem PDF-Viewer, mit deiner Schrift darauf.</p>
+      <h3>Seiten</h3>
+      <p>Unter <span class="ui">Seite</span> fügst du Seiten hinzu, duplizierst oder löschst sie, änderst das Papier und seine Farbe oder speicherst eine Seite als eigene Vorlage. In der <b>Seitenübersicht</b> wählst du mehrere Seiten auf einmal aus, wie Dateien im Explorer, und verschiebst, exportierst oder löschst sie gemeinsam.</p>
+      <div class="shot"><img src="../media/modes.gif" width="960" height="540" loading="lazy" alt="Karierte Seiten, eine OneNote-Seite, eine Mindmap auf der Endlosfläche und ein PDF nacheinander"></div>
+    </section>
+
+    <section id="writing">
+      <h2><span class="num">4</span>Stifte und Schreiben</h2>
+      <p>Wähl oben in der Leiste einen Stift. Tipp den Stift nochmals an, um Farbe und Dicke zu ändern.</p>
+      <ul>
+        <li><b>Stifte:</b> Füller, Kugelschreiber, Bleistift, Pinsel, Kalligrafiefeder, Buntstift und Textmarker. Alle reagieren darauf, wie fest du drückst.</li>
+        <li><b>Textmarker:</b> liegt <em>hinter</em> deiner Schrift und dem PDF-Text, so wird nichts verdeckt. Über PDF-Text gezogen, markiert er ihn Zeile für Zeile.</li>
+        <li><b>Radierer:</b> nochmals antippen, um zwischen teilweisem Wegradieren und dem Löschen ganzer Striche zu wechseln. Viele Stifte haben ein Radierer-Ende oder eine Taste, die ebenfalls funktioniert.</li>
+        <li><b>Stift-Sets:</b> halte deine Lieblingsstifte und -farben zusammen und wechsle zwischen Sets, etwa eines für die Vorlesung und eines zum Skizzieren.</li>
+        <li><b>Lineal:</b> leg es auf die Seite für perfekt gerade Linien in jedem Winkel.</li>
+        <li><b>Laserpointer:</b> zeig bei einer Bildschirmfreigabe oder Präsentation auf etwas, ohne Spuren zu hinterlassen.</li>
+      </ul>
+      <div class="tip"><p>Vertan? <kbd>Strg</kbd> + <kbd>Z</kbd> macht es rückgängig, oder nutze die Pfeile oben. Rückgängig funktioniert auch über Seiten hinweg.</p></div>
+    </section>
+
+    <section id="tidy">
+      <h2><span class="num">5</span>Formen und Mathe</h2>
+      <h3>Zeichnen und Halten</h3>
+      <p>Zeichne grob einen Kreis, Halbkreis, ein Rechteck, eine Linie oder einen Pfeil und halte den Stift am Ende kurz still. Ein kleiner Ring füllt sich, und deine Skizze wird zu einer sauberen Form. Ecken rasten bei 45° und 90° ein. Magst du es lieber skizzenhaft, wähl im Menü <span class="ui">Formen</span> <i>Handgezeichnet</i> oder <i>Skizze</i>.</p>
+      <h3>Mathe-Modus</h3>
+      <p>Schalte den Mathe-Modus ein und schreib einfach. Kritzl räumt laufend auf:</p>
+      <ul>
+        <li>ein schiefer Bruchstrich wird gerade und wächst mit dem, was darüber steht,</li>
+        <li>zwei kurze Striche werden ein Gleichheitszeichen,</li>
+        <li>ein Wurzelzeichen umschliesst, was darunter steht,</li>
+        <li>ein doppelter Unterstrich markiert dein Resultat.</li>
+      </ul>
+      <div class="shot"><img src="../media/math.gif" width="960" height="540" loading="lazy" alt="Ein handgeschriebener Bruch mit Wurzel und Gleichheitszeichen wird im Mathe-Modus aufgeräumt"></div>
+      <h3>Koordinatensysteme und Winkel</h3>
+      <p><span class="ui">Einfügen</span> › <span class="ui">Koordinatensystem</span> setzt Achsen. Zeichne einen Sprung, einen Puls, eine Sinuswelle oder eine Rampe hinein, und es wird ein sauberes Signal, das du weiterhin ziehen und anpassen kannst. Halte eine Ecke einer Form, um ihren Winkel zu zeigen, und tipp auf die Zahl, um einen genauen Wert einzugeben.</p>
+    </section>
+
+    <section id="select">
+      <h2><span class="num">6</span>Auswählen, Text und Kommentare</h2>
+      <h3>Lasso</h3>
+      <p>Umkreise mit dem Lasso beliebiges auf der Seite. Eine kleine Leiste erscheint: verschieben, skalieren, drehen, kopieren oder löschen, auch in ein anderes Heft. <b>Handschrift ausrichten</b> bringt schiefe Zeilen (und sogar einzelne Wörter) zurück auf eine gerade Linie.</p>
+      <h3>Textfelder</h3>
+      <p>Lieber tippen? Füg irgendwo ein Textfeld ein, auch in einer Handschrift-Schrift, mit Listen und Links.</p>
+      <h3>Kommentare</h3>
+      <p>Füg einer Stelle auf der Seite oder markiertem Text einen Kommentar hinzu. Kommentare erscheinen als nummerierte Karten am Rand, wie in Word, und können mitgedruckt oder weggelassen werden.</p>
+      <h3>Suche, Lesezeichen und Inhaltsverzeichnis</h3>
+      <p>Suche im Heft mit <kbd>Strg</kbd> + <kbd>F</kbd>. Setze Lesezeichen auf wichtige Seiten. Hat ein PDF ein Inhaltsverzeichnis, erscheint es in der Seitenleiste, damit du zu einem Kapitel springen kannst.</p>
+    </section>
+
+    <section id="insert">
+      <h2><span class="num">7</span>PDFs, Bilder und Tabellen</h2>
+      <h3>Etwas daneben öffnen</h3>
+      <p>Mit <span class="ui">Daneben öffnen</span> öffnest du ein PDF oder ein anderes Heft neben dem, in das du schreibst. Zieh mit dem Werkzeug <b>Ausschnitt</b> einen Rahmen über das PDF und füg den Teil in deine Notizen ein, mit durchsichtigem Hintergrund, bereit zum Lösen darunter.</p>
+      <div class="shot"><img src="../media/split-clip.gif" width="960" height="540" loading="lazy" alt="Ein PDF neben den Notizen, eine Aufgabe wird ausgeschnitten und in die Notizen eingefügt"></div>
+      <h3>PDF-Text markieren</h3>
+      <p>Zieh mit der Maus über den Text eines PDFs, um ihn zu markieren und zu kopieren, wie in einem PDF-Viewer. Dein Stift schreibt weiter, ohne Werkzeugwechsel.</p>
+      <h3>Bildschirmausschnitt</h3>
+      <p>Schnapp dir alles auf dem Bildschirm, eine Folie im Browser oder ein Bild aus einem Video, und leg es direkt in dein Heft. Über das Menü, eine Stifttaste oder <kbd>Strg</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd>.</p>
+      <h3>Bilder, Haftnotizen und Links</h3>
+      <p>Zieh Bilder auf die Seite oder füg sie ein. Ergänze Haftnotizen, Links zu Websites oder anderen Heften und wiederverwendbare Bausteine.</p>
+      <h3>Tabellen und Diagramme</h3>
+      <p>Zieh eine Excel- (<code>.xlsx</code>) oder CSV-Datei auf die Seite, und sie wird zur lebendigen Tabelle. Ändere direkt dort eine Zelle: die Datei wird aktualisiert, und jedes Diagramm daraus zeichnet sich neu, ob Linien-, Säulen-, Punkt- oder Kreisdiagramm.</p>
+      <div class="shot"><img src="../media/tables.gif" width="960" height="540" loading="lazy" alt="In eine Tabelle wird ein fehlender Wert eingetragen, das Liniendiagramm daneben wird länger"></div>
+    </section>
+
+    <section id="study">
+      <h2><span class="num">8</span>Lernen</h2>
+      <p>Der Bereich <span class="ui">Lernen</span> macht aus deinen Notizen ein Quiz.</p>
+      <ol class="steps">
+        <li>Wähl das <b>Abdeckband</b> und zieh es über Antworten, Definitionen oder Vokabeln.</li>
+        <li>Schalte den <b>Lernmodus</b> ein. Alle abgedeckten Stellen sind verdeckt.</li>
+        <li>Überleg dir die Antwort und tipp dann aufs Band, um nachzuschauen. Deck einzeln, eine ganze Seite oder alles auf einmal auf.</li>
+      </ol>
+      <div class="shot"><img src="../media/study.gif" width="960" height="540" loading="lazy" alt="Abdeckband über der Lösung einer Aufgabe wird im Lernmodus aufgedeckt"></div>
+      <div class="tip"><p>Füg mit <span class="ui">Aufgabe einfügen</span> einzelne Aufgaben aus einem Übungsblatt ein, löse sie auf der Seite und deck deine Lösung ab, um vor der Prüfung nochmals zu üben.</p></div>
+    </section>
+
+    <section id="markdown">
+      <h2><span class="num">9</span>Getippte Notizen</h2>
+      <p>Für alles, was du lieber tippst, etwa To-do-Listen, Zusammenfassungen oder Sitzungsnotizen, gibt es die <b>Markdown-Notiz</b>. Sie ist eine gewöhnliche Textdatei neben deinen Heften, die auch jede andere App öffnen kann.</p>
+      <ul>
+        <li>Ansicht <b>Schreiben</b>: sieht aus wie ein fertiges Dokument, und du tippst direkt hinein. Fett, kursiv, Listen, Aufgaben und Tabellen funktionieren wie in einer Textverarbeitung.</li>
+        <li>Tipp <kbd>/</kbd> am Zeilenanfang für ein Menü mit Überschriften, Listen, Aufgaben, Tabellen, Zitaten und mehr.</li>
+        <li>Leg eine Notiz, oder einen Abschnitt davon, als Karte auf eine beliebige Seite. Bearbeitest du die Karte, ändert sich die Notiz mit.</li>
+      </ul>
+    </section>
+
+    <section id="sync">
+      <h2><span class="num">10</span>Speichern und Abgleich</h2>
+      <p><b>Kritzl speichert von selbst</b>, still im Hintergrund, während du schreibst. Jedes Heft ist eine normale Datei in deinem Ordner. Du kannst sie kopieren, sichern oder verschicken wie jede andere Datei.</p>
+      <h3>Notizen auf mehreren Geräten</h3>
+      <ul>
+        <li><b>Der einfache Weg:</b> leg deinen Notizordner in einen Ordner, den Nextcloud, OneDrive, Syncthing oder Ähnliches bereits abgleicht.</li>
+        <li><b>Eingebaut:</b> unter <span class="ui">Einstellungen</span> › <span class="ui">Ablage und Sicherung</span> › <span class="ui">Cloud-Abgleich</span> verbindest du Nextcloud (auch mit dem Hochschulkonto) oder OneDrive direkt.</li>
+        <li><b>Git</b> wird für alle, die es kennen, ebenfalls unterstützt, mit einem Verlauf direkt im Heft.</li>
+      </ul>
+      <p>Auf Laptop und Tablet geschrieben, bevor sie sich abgeglichen haben? Kritzl führt beides <b>Strich für Strich</b> zusammen, so geht nichts verloren. Lässt sich etwas wirklich nicht zusammenführen, bekommst du eine Kopie zum Vergleichen und Zusammenfügen mit einem Klick.</p>
+      <div class="shot"><img src="../media/cloud.png" width="960" height="540" loading="lazy" alt="Das Fenster für Sicherung und Cloud mit OneDrive und Nextcloud"></div>
+      <div class="tip"><p>Du kannst auch eine wöchentliche Sicherung in einen Ordner deiner Wahl einschalten.</p></div>
+    </section>
+
+    <section id="import">
+      <h2><span class="num">11</span>Import und Export</h2>
+      <p>Deine Notizen sollen nie in einer App feststecken. Klick in der Bibliothek auf <span class="ui">Neu</span> › <span class="ui">Andere Dateitypen importieren</span>.</p>
+      <ul>
+        <li><b>OneNote:</b> einzelne Abschnitte (<code>.one</code>) oder ganze Notizbuch-Ordner. Handschrift bleibt bearbeitbar, Ausdrucke werden zu scharfen PDF-Seiten, Abschnittsgruppen zu Ordnern.</li>
+        <li><b>Goodnotes:</b> <code>.goodnotes</code>-Dateien oder ein ganzer exportierter Ordner. Handschrift, Formen, Bilder und Text werden bearbeitbar.</li>
+        <li><b>PDFs mit Notizen</b> aus Goodnotes, Acrobat, Edge oder Firefox: die Notizen bleiben über dem sauberen PDF bearbeitbar. <span class="ui">PDF-Ordner importieren</span> nimmt einen ganzen Ordner voller PDFs auf einmal.</li>
+        <li><b>Xournal++</b> (<code>.xopp</code>) und <b>Excalidraw</b>: öffnen und zurückspeichern.</li>
+      </ul>
+      <p>Zum Weitergeben oder Archivieren gibt es <span class="ui">Teilen und exportieren</span>: <b>PDF</b> (alle Seiten oder Bereiche wie <code>1-4, 6</code>), <b>PNG</b>-Bilder, <b>SVG</b>-Vektordateien und <b>InkML</b>. Deine Originaldateien werden bei einem Import nie verändert.</p>
+      <div class="shot"><img src="../media/notebook-import.png" width="960" height="540" loading="lazy" alt="Das Fenster für den OneNote-Import"></div>
+    </section>
+
+    <section id="present">
+      <h2><span class="num">12</span>Präsentieren und Drucken</h2>
+      <h3>Eine Endlosfläche drucken</h3>
+      <p>Exportierst du eine Endlosfläche, zeigt Kritzl die Seiten zuerst als Rahmen darauf. Wähl A5, A4, A3 oder Letter, hoch oder quer, auf Breite eingepasst oder in echter Grösse. Seitenumbrüche fallen <em>zwischen</em> deine Zeilen, nicht durch deine Handschrift, und leere Seiten fallen weg. Verschieb die Rahmen und zieh sie an den Ecken grösser oder kleiner.</p>
+      <div class="shot"><img src="../media/print-preview.gif" width="960" height="540" loading="lazy" alt="Druckvorschau einer Mindmap auf der Endlosfläche mit Seitenrahmen"></div>
+      <h3>Präsentieren</h3>
+      <p>Starte eine <b>Präsentation</b>, um dein Heft im Vollbild zu zeigen. Auf einer Endlosfläche mit Rahmen gleitet die Ansicht von Rahmen zu Rahmen, wie bei Folien. Weiter geht's mit den Pfeiltasten, der Leertaste oder den Knöpfen unten, und mit dem Laserpointer zeigst du auf Dinge.</p>
+    </section>
+
+    <section id="look">
+      <h2><span class="num">13</span>Ansichten und Einstellungen</h2>
+      <ul>
+        <li><b>Ribbon-Ansicht:</b> Hefte als Tabs und ein Ribbon mit den Bereichen <span class="ui">Zeichnen</span>, <span class="ui">Einfügen</span>, <span class="ui">Seite</span> und <span class="ui">Lernen</span>, wie in OneNote.</li>
+        <li><b>Klassische Ansicht:</b> schwebende Leisten und mehr Platz für die Seite, wie in Goodnotes.</li>
+        <li><b>Vollansicht:</b> blendet alles ausser der Seite aus, die Stifte schweben oben. <kbd>Esc</kbd> holt alles zurück.</li>
+        <li><b>Dunkel oder hell:</b> selbst wählen oder einfach dem System folgen.</li>
+        <li><b>Sprache:</b> Deutsch oder Englisch, standardmässig wie dein System.</li>
+      </ul>
+      <p>In den <span class="ui">Einstellungen</span> spielen die Schreibhilfen (Glättung, Stiftvorhersage, Zeichnen und Halten, Mathe-Modus) eine kurze Vorschau dessen ab, was sie ändern. So musst du nie raten.</p>
+      <div class="shot"><img src="../media/settings.gif" width="960" height="540" loading="lazy" alt="Die Einstellungen mit Bildkacheln für dunkel und hell und animierten Vorschauen der Schreibhilfen"></div>
+    </section>
+
+    <section id="keys">
+      <h2><span class="num">14</span>Tastenkürzel</h2>
+      <p>Praktisch am Laptop.</p>
+      <table class="keys">
+        <tr><td><kbd>Strg</kbd> + <kbd>Z</kbd></td><td>Rückgängig</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>Y</kbd> oder <kbd>Strg</kbd> + <kbd>Umschalt</kbd> + <kbd>Z</kbd></td><td>Wiederholen</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></td><td>Auswahl kopieren, ausschneiden und einfügen</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>F</kbd></td><td>Im Heft suchen</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>Tab</kbd></td><td>Nächstes offenes Heft</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>W</kbd></td><td>Tab schliessen</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></td><td>Bildschirmausschnitt</td></tr>
+        <tr><td><kbd>Strg</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>U</kbd></td><td>Fett, kursiv, unterstrichen im Text</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Auswahl oder Werkzeug verlassen, Vollansicht beenden</td></tr>
+      </table>
+    </section>
+
+    <section id="faq" class="faq">
+      <h2><span class="num">?</span>Fragen</h2>
+      <details><summary>Ist Kritzl wirklich gratis?</summary><div><p>Ja. Kritzl ist frei und quelloffen unter der GNU GPL v3. Keine Werbung, kein Abo, kein Konto.</p></div></details>
+      <details><summary>Wo werden meine Notizen gespeichert?</summary><div><p>Auf deinem Gerät, als normale Dateien. Jedes Fach ist ein Ordner, den du gewählt hast, darum findest du deine Hefte auch im Datei-Explorer. Hochgeladen wird nichts, ausser du richtest den Abgleich selbst ein.</p></div></details>
+      <details><summary>Können andere Apps meine Hefte öffnen?</summary><div><p>Notizen auf einem PDF bleiben ein normales PDF. Hefte sind <code>.kritzel</code>-Dateien, ein offenes, dokumentiertes Format (ein ZIP mit lesbaren Seiten darin), und du kannst sie jederzeit als PDF, PNG, SVG, Xournal++ oder Excalidraw exportieren.</p></div></details>
+      <details><summary>Brauche ich einen Stift?</summary><div><p>Nein, aber so macht Kritzl am meisten Freude. Es funktioniert mit Windows-Ink-Stiften (Surface, Wacom, die meisten Convertibles), Linux-Grafiktablets und Stiften von Android-Tablets. Maus und Touch gehen auch.</p></div></details>
+      <details><summary>Läuft es auf Mac, iPhone oder iPad?</summary><div><p>Noch nicht. Eine iPad-Version ist in Vorbereitung. Heute läuft Kritzl auf Windows, Linux und Android-Tablets.</p></div></details>
+      <details><summary>Warum steht in der App noch «Kritzel»?</summary><div><p>Kritzl hiess bis Dezember 2026 Kritzel. Der neue Name kommt Schritt für Schritt in die App. Deine Hefte und Einstellungen sind davon nicht betroffen.</p></div></details>
+      <details><summary>Etwas funktioniert nicht. Was kann ich tun?</summary><div><p>Bitte <a href="issue.html">melde das Problem</a>. Schreib, was du gemacht hast, was du erwartet hast und was stattdessen passiert ist, und welches Gerät du nutzt. Ein Bildschirmfoto hilft sehr.</p></div></details>
+    </section>
+  </article>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <a class="brand" href="index.html"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+      <p>Handschriftliche Notizen, die dir gehören.</p>
+      <p class="fine">Frei und quelloffen unter der GNU GPL v3.<br>Von Studierenden gemacht, für alle, die von Hand schreiben.</p>
+    </div>
+    <div>
+      <h2>Kritzl</h2>
+      <a href="index.html">Übersicht</a><a href="download.html">Download</a><a href="docs.html">Anleitung</a><a href="about.html">Über Kritzl</a>
+    </div>
+    <div>
+      <h2>Hilfe</h2>
+      <a href="docs.html#faq">FAQ</a>
+      <a href="issue.html">Problem melden</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">Was ist neu</a>
+    </div>
+    <div>
+      <h2>Projekt</h2>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel">Quellcode auf GitHub</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">Alle Versionen</a>
+      <a href="../docs.html" data-lang="en" hreflang="en">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

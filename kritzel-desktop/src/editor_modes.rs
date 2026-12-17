@@ -191,7 +191,7 @@ impl Editor {
                 }
                 pointer::menu_separator(ui, th);
                 ui.menu_button(crate::i18n::t("Mathe-Funktionen …"), |ui| {
-                    self.math_menu_items(ui)
+                    self.math_menu_items(ui, th)
                 });
             });
         act
@@ -245,6 +245,21 @@ impl Editor {
                 {
                     self.show_favs = !self.show_favs;
                     self.favs_changed = true;
+                }
+                // Where the favorites sit (the tablet chooses it in the settings).
+                if !cfg!(target_os = "android") && self.show_favs {
+                    use kritzel_core::toolbar::FavSide;
+                    for (side, label) in [
+                        (FavSide::Left, "Stifte links"),
+                        (FavSide::Right, "Stifte rechts"),
+                        (FavSide::Bottom, "Stifte unten"),
+                    ] {
+                        if pointer::menu_choice(ui, icons, th, label, self.fav_side == side)
+                            .clicked()
+                        {
+                            self.choose_fav_side(side);
+                        }
+                    }
                 }
                 pointer::menu_separator(ui, th);
                 if pointer::menu_row(
