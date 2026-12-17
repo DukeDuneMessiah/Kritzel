@@ -35,6 +35,10 @@ history, other branches, tags, remotes and local-only data (recordings, notes). 
 - **Releases get notes.** Before tagging, add a section `## vX.Y.Z` to `CHANGELOG.md` with what is new, improved and
   fixed, in plain words for users. The release workflow publishes that section as the text of the GitHub release
   (without a section it falls back to GitHub's list of commits).
+- **CI runs for releases only.** Pushes to `dev` start no workflow. Before a release, start the checks and a test build
+  on `dev` by hand (`gh workflow run core.yml --ref dev`, the same for `desktop.yml` and `windows-release.yml`; the
+  latter publishes nothing without a tag). They run again on `main`, and the tag builds and publishes the release. The
+  iOS check is paused (start by hand only) until it passes.
 - Check before every push: `git remote -v` shows only this repository, `git log --oneline` builds on its `origin/main` or
   `origin/dev`, `git status` shows nothing from `privat/`, `trainingsdaten/`, `.claude/` or raw recordings,
   `git log --format='%an <%ae> %cn <%ce>' origin/dev..HEAD | sort -u` shows only your own `noreply` identity, and

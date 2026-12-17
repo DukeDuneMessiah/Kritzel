@@ -1,5 +1,7 @@
 name: Release (Windows, Linux, Android)
 
+# Publishes a release for a pushed tag vX.Y.Z. Started by hand (`gh workflow run windows-release.yml --ref dev`) it
+# builds every package as a test before a release, without publishing anything.
 on:
   push:
     tags: ['v*']

@@ -1,11 +1,13 @@
 name: Native Rust-App
 
+# Runs only for releases: on main (dev is merged into main for a release) and on pull requests into main. Before a
+# release, start it by hand on dev: `gh workflow run desktop.yml --ref dev`. Pushes to dev do not run it.
 on:
   workflow_dispatch:
   push:
-    paths: ['kritzel-desktop/**', 'kritzel-core/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/desktop.yml']
+    branches: ['main']
   pull_request:
-    paths: ['kritzel-desktop/**', 'kritzel-core/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/desktop.yml']
+    branches: ['main']
 
 permissions:
   contents: read
