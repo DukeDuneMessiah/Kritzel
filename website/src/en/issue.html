@@ -1,0 +1,30 @@
+title: Report a problem
+description: Found a bug or missing something in Kritzl? Report it on GitHub, where everyone can follow the fix.
+nav: issue
+redirect: {{issues}}
+---
+<section class="issue paper">
+  <div class="wrap">
+    <div class="issue-card">
+      <div class="big"><svg viewBox="0 0 24 24"><path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1V6a3 3 0 0 1 6 0v1.1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9M6.5 9 4 7.5M6 13H2M6 17l-3 2M17.5 9 20 7.5M18 13h4M18 17l3 2"/></svg></div>
+      <h1>Report a problem</h1>
+      <p>Problems and wishes are collected on GitHub, where everyone can follow them and see when they are fixed. You'll need a free GitHub account to write one.</p>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="{{issues}}">Open GitHub now</a>
+        <button id="stay" class="btn btn-secondary" type="button" hidden>Stay on this page</button>
+      </div>
+      <div class="progress" aria-hidden="true"><span></span></div>
+      <p id="countdown" class="countdown" aria-live="polite" data-tpl="Opening GitHub in {s} seconds …" data-stopped="Take your time. The button above opens GitHub."></p>
+      <div class="card" style="text-align:left;margin-top:32px">
+        <h3>What helps us most</h3>
+        <ul style="margin:0;padding-left:1.2em">
+          <li>What you did, step by step</li>
+          <li>What you expected, and what happened instead</li>
+          <li>Your device and system, e.g. <i>Surface Pro, Windows 11</i></li>
+          <li>The Kritzl version (<span style="font-weight:600">Settings</span> › <span style="font-weight:600">Help</span>)</li>
+          <li>A screenshot or short video, if you can</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>

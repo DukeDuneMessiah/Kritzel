@@ -1,0 +1,3 @@
+inter-400/500/600/700/800.ttf sind feste Schnitte der variablen Schrift Inter (kritzel-web/src/assets/inter.ttf),
+erzeugt mit: python3 -m fontTools.varLib.instancer inter.ttf wght=<Stärke> -o inter-<Stärke>.ttf
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter), SIL Open Font License 1.1 (https://openfontlicense.org).

@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide · Kritzl</title>
+<meta name="description" content="How to use Kritzl, explained simply: notebooks, pens, PDFs, the endless canvas, math mode, studying, sync with Nextcloud or OneDrive, and importing from OneNote and Goodnotes.">
+<link rel="canonical" href="https://kritzl.org/docs">
+<link rel="alternate" hreflang="en" href="https://kritzl.org/docs">
+<link rel="alternate" hreflang="de" href="https://kritzl.org/de/docs">
+<link rel="alternate" hreflang="x-default" href="https://kritzl.org/docs">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kritzl">
+<meta property="og:title" content="Guide · Kritzl">
+<meta property="og:description" content="How to use Kritzl, explained simply: notebooks, pens, PDFs, the endless canvas, math mode, studying, sync with Nextcloud or OneDrive, and importing from OneNote and Goodnotes.">
+<meta property="og:url" content="https://kritzl.org/docs">
+<meta property="og:image" content="https://kritzl.org/assets/icon.png">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#F3F4F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="preload" href="assets/fonts/inter-500.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/boot.js"></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body class="page-docs" data-api="https://api.github.com/repos/DukeDuneMessiah/Kritzel/releases/latest">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="index.html" aria-label="Kritzl"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+    <nav class="nav" id="nav" aria-label="Menu">
+      <a href="index.html">Overview</a><a href="download.html">Download</a><a href="docs.html" aria-current="page">Guide</a><a href="about.html">About</a>
+      <a class="nav-issue" href="issue.html">Report a problem</a>
+    </nav>
+    <div class="top-tools">
+      <a class="lang" href="de/docs.html" hreflang="de" lang="de" data-lang="de" title="Deutsch">DE</a>
+      <button class="icon-btn theme-btn" type="button" title="Switch between light and dark" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-sun" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v2m0 16v2M4.2 4.2l1.4 1.4m12.8 12.8 1.4 1.4M2 12h2m16 0h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><path class="i-moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg></button>
+      <button class="icon-btn menu-btn" type="button" aria-label="Menu" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main">
+<div class="docs-head paper">
+  <div class="wrap">
+    <span class="eyebrow">Guide</span>
+    <h1>How Kritzl works</h1>
+    <p class="lead">Everything you need, explained without jargon. Read it from top to bottom in ten minutes, or jump straight to what you need.</p>
+  </div>
+</div>
+
+<div class="wrap docs-layout">
+  <nav class="toc" aria-label="Contents">
+    <h2>Contents</h2>
+    <a href="#start">Getting started</a>
+    <a href="#library">Library and subjects</a>
+    <a href="#notebooks">Notebooks and paper</a>
+    <a href="#writing">Pens and writing</a>
+    <a href="#tidy">Shapes and math</a>
+    <a href="#select">Select, text and comments</a>
+    <a href="#insert">PDFs, pictures and tables</a>
+    <a href="#study">Studying</a>
+    <a href="#markdown">Typed notes</a>
+    <a href="#sync">Saving and sync</a>
+    <a href="#import">Import and export</a>
+    <a href="#present">Presenting and printing</a>
+    <a href="#look">Views and settings</a>
+    <a href="#keys">Shortcuts</a>
+    <a href="#faq">Questions</a>
+  </nav>
+
+  <article class="doc">
+    <details class="toc-mobile">
+      <summary>Contents</summary>
+      <a href="#start">Getting started</a><a href="#library">Library and subjects</a><a href="#notebooks">Notebooks and paper</a>
+      <a href="#writing">Pens and writing</a><a href="#tidy">Shapes and math</a><a href="#select">Select, text and comments</a>
+      <a href="#insert">PDFs, pictures and tables</a><a href="#study">Studying</a><a href="#markdown">Typed notes</a>
+      <a href="#sync">Saving and sync</a><a href="#import">Import and export</a><a href="#present">Presenting and printing</a>
+      <a href="#look">Views and settings</a><a href="#keys">Shortcuts</a><a href="#faq">Questions</a>
+    </details>
+
+    <section id="start">
+      <h2><span class="num">1</span>Getting started</h2>
+      <p>Kritzl is a notebook for your computer or tablet that you write in with a pen, just like on paper. It saves by itself, works without internet, and never asks you to create an account.</p>
+      <ol class="steps">
+        <li><b>Install it.</b> Get Kritzl from the <a href="download.html">download page</a> and open it.</li>
+        <li><b>Choose where your notes live.</b> Kritzl keeps your notes as files in folders on your device. With <span class="ui">Add subject …</span> you pick a folder for a subject, for example <i>Math</i>. If that folder is inside Nextcloud or OneDrive, your notes are synced automatically.</li>
+        <li><b>Create a notebook.</b> In the library, click <span class="ui">New</span> and choose a notebook with paper pages, an endless notebook or a PDF.</li>
+        <li><b>Write.</b> Pick a pen at the top and start writing. There is no save button: everything is kept as you go.</li>
+      </ol>
+      <div class="tip"><p>A pen is best, but not required. With a mouse or a finger you can draw too. In the settings you can choose that only the pen draws and your finger scrolls.</p></div>
+    </section>
+
+    <section id="library">
+      <h2><span class="num">2</span>Library and subjects</h2>
+      <p>The <b>library</b> is your bookshelf: it shows all notebooks with a small preview of their pages. It is what you see when Kritzl starts.</p>
+      <ul>
+        <li><b>Subjects</b> group your notebooks, for example <i>Math</i>, <i>History</i> or <i>Work</i>. Each subject is simply a folder on your computer, so you also find your notebooks in your file explorer.</li>
+        <li><b>Folders</b> inside a subject keep things tidy, for example one folder per semester.</li>
+        <li><b>Recently opened</b> shows what you worked on last. You can switch it off in the settings.</li>
+        <li>Notebooks you have open appear as <b>tabs</b> at the top, like in a web browser. Drag them to reorder them.</li>
+      </ul>
+      <div class="shot"><img src="media/library-new.png" width="960" height="540" loading="lazy" alt="The library with the New menu: notebook, notebook with paper pages, endless notebook, open PDF, import other file types, new folder"></div>
+    </section>
+
+    <section id="notebooks">
+      <h2><span class="num">3</span>Notebooks and paper</h2>
+      <p>There are four kinds of notebook. You choose one when you create it and can change it later under <span class="ui">Page</span>.</p>
+      <h3>📒 Paper pages</h3>
+      <p>Classic pages, like a real exercise book: lined, squared, dotted, Cornell notes, music staff, blueprint and more, in A4 or A5, upright or sideways. Flip page by page or scroll through the whole notebook.</p>
+      <h3>🗒️ OneNote page</h3>
+      <p>One big page that starts at the top left and grows to the right and down as you write, exactly like a page in OneNote.</p>
+      <h3>♾️ Endless canvas</h3>
+      <p>Space without edges, in every direction. Great for mind maps, long calculations and plans. Zoom out to see everything, zoom in to write. When you want to print it, Kritzl divides it into neat pages for you (see <a href="#present">Printing</a>).</p>
+      <h3>📄 PDF</h3>
+      <p>Open any PDF, such as an exercise sheet or lecture slides, and write directly on it. Your notes are saved into the same PDF, so it still opens in any PDF viewer, with your writing on it.</p>
+      <h3>Pages</h3>
+      <p>Under <span class="ui">Page</span> you add, duplicate and delete pages, change the paper and its color, or save a page as your own template. In the <b>page overview</b> you select several pages at once, like files in an explorer, and move, export or delete them together.</p>
+      <div class="shot"><img src="media/modes.gif" width="960" height="540" loading="lazy" alt="Squared pages, a OneNote page, an endless mind map and a PDF one after the other"></div>
+    </section>
+
+    <section id="writing">
+      <h2><span class="num">4</span>Pens and writing</h2>
+      <p>Pick a pen from the bar at the top. Tap the pen again to change its color and thickness.</p>
+      <ul>
+        <li><b>Pens:</b> fountain pen, ballpoint, pencil, brush, calligraphy pen, colored pencil and highlighter. They all react to how hard you press.</li>
+        <li><b>Highlighter:</b> goes <em>behind</em> your writing and the PDF text, so nothing gets covered. Drawing over PDF text marks it line by line.</li>
+        <li><b>Eraser:</b> tap it again to switch between rubbing out parts of a line and removing whole strokes. Many pens have an eraser end or button that works too.</li>
+        <li><b>Pen sets:</b> keep your favorite pens and colors together and switch between sets, for example one for lectures and one for sketching.</li>
+        <li><b>Ruler:</b> lay it on the page for perfectly straight lines at any angle.</li>
+        <li><b>Laser pointer:</b> point at things during a screen share or presentation without leaving marks.</li>
+      </ul>
+      <div class="tip"><p>Made a mistake? <kbd>Ctrl</kbd> + <kbd>Z</kbd> undoes it, or use the arrow buttons at the top. Undo works across pages.</p></div>
+    </section>
+
+    <section id="tidy">
+      <h2><span class="num">5</span>Shapes and math</h2>
+      <h3>Draw and hold</h3>
+      <p>Draw a rough circle, semicircle, rectangle, line or arrow and keep the pen still for a moment at the end. A small ring fills up and your sketch turns into a clean shape. Corners snap to 45° and 90°. If you prefer a sketchy look, choose <i>Hand-drawn</i> or <i>Sketchy</i> in the shapes menu.</p>
+      <h3>Math mode</h3>
+      <p>Switch on math mode and just write. Kritzl tidies up as you go:</p>
+      <ul>
+        <li>a crooked fraction bar turns straight and grows with what is above it,</li>
+        <li>two short strokes become an equals sign,</li>
+        <li>a root sign wraps around what is under it,</li>
+        <li>a double underline marks your result.</li>
+      </ul>
+      <div class="shot"><img src="media/math.gif" width="960" height="540" loading="lazy" alt="Handwritten fraction with root and equals sign being tidied up in math mode"></div>
+      <h3>Coordinate systems and angles</h3>
+      <p><span class="ui">Insert</span> › <span class="ui">Coordinate system</span> places axes. Draw a step, a pulse, a sine wave or a ramp into it and it becomes a clean signal that you can still drag and resize. Hold a corner of a shape to show its angle, then tap the number to type an exact value.</p>
+    </section>
+
+    <section id="select">
+      <h2><span class="num">6</span>Select, text and comments</h2>
+      <h3>Lasso</h3>
+      <p>With the lasso, circle anything on the page. A small bar appears to move, resize, rotate, copy or delete it, also into another notebook. <b>Straighten handwriting</b> puts crooked lines (and even single words) back onto a straight line.</p>
+      <h3>Text boxes</h3>
+      <p>Prefer typing? Add a text box anywhere, also in a handwriting-style font, with lists and links.</p>
+      <h3>Comments</h3>
+      <p>Add a comment to a spot on the page or to selected text. Comments appear as numbered cards in the margin, like in Word, and can be printed with the notebook or left out.</p>
+      <h3>Search, bookmarks and table of contents</h3>
+      <p>Search inside a notebook with <kbd>Ctrl</kbd> + <kbd>F</kbd>. Set bookmarks on important pages. If a PDF has a table of contents, it shows up in the page sidebar so you can jump to a chapter.</p>
+    </section>
+
+    <section id="insert">
+      <h2><span class="num">7</span>PDFs, pictures and tables</h2>
+      <h3>Open something alongside</h3>
+      <p>With <span class="ui">Open alongside</span> you open a PDF or another notebook next to the one you are writing in. Draw a frame over the PDF with the <b>clip</b> tool and paste the part into your notes, with a see-through background, ready to solve underneath.</p>
+      <div class="shot"><img src="media/split-clip.gif" width="960" height="540" loading="lazy" alt="A PDF beside the notes, a problem is clipped and pasted into the notes"></div>
+      <h3>Select PDF text</h3>
+      <p>Drag over a PDF's text with the mouse to select and copy it, like in a PDF viewer. Your pen keeps writing, no need to switch tools.</p>
+      <h3>Screen clip</h3>
+      <p>Grab anything on your screen, a slide in the browser or a frame of a video, and put it straight into your notebook. Use the menu, a pen button, or <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd>.</p>
+      <h3>Pictures, sticky notes and links</h3>
+      <p>Drag pictures onto the page or paste them. Add sticky notes, links to websites or to other notebooks, and reusable snippets.</p>
+      <h3>Tables and charts</h3>
+      <p>Drop an Excel (<code>.xlsx</code>) or CSV file onto the page and it becomes a live table. Change a cell right there and the file is updated, and every chart made from it redraws: line, column, point and pie charts.</p>
+      <div class="shot"><img src="media/tables.gif" width="960" height="540" loading="lazy" alt="A missing value is typed into a table and the line chart beside it extends"></div>
+    </section>
+
+    <section id="study">
+      <h2><span class="num">8</span>Studying</h2>
+      <p>The <span class="ui">Study</span> section turns your notes into a quiz.</p>
+      <ol class="steps">
+        <li>Choose the <b>tape</b> and draw it over answers, definitions or vocabulary.</li>
+        <li>Switch on <b>study mode</b>. All taped parts are covered.</li>
+        <li>Think of the answer, then tap the tape to check. Reveal one at a time, a whole page or everything at once.</li>
+      </ol>
+      <div class="shot"><img src="media/study.gif" width="960" height="540" loading="lazy" alt="Tape over the solution of an exercise is revealed in study mode"></div>
+      <div class="tip"><p>With <span class="ui">Insert task</span>, bring single tasks from an exercise sheet onto the page, solve them there, and tape over your solution to practice again before the exam.</p></div>
+    </section>
+
+    <section id="markdown">
+      <h2><span class="num">9</span>Typed notes</h2>
+      <p>For things you'd rather type, such as to-do lists, summaries or meeting notes, create a <b>Markdown note</b>. It is an ordinary text file next to your notebooks that any other app can open too.</p>
+      <ul>
+        <li><b>Write</b> view: looks like a finished document and you type straight into it. Bold, italic, lists, tasks and tables work like in a word processor.</li>
+        <li>Type <kbd>/</kbd> at the start of a line for a menu with headings, lists, tasks, tables, quotes and more.</li>
+        <li>Put a note, or one section of it, as a card onto any page. Editing the card updates the note.</li>
+      </ul>
+    </section>
+
+    <section id="sync">
+      <h2><span class="num">10</span>Saving and sync</h2>
+      <p><b>Kritzl saves by itself</b>, quietly in the background, while you write. Every notebook is a normal file in the folder you chose, so you can copy it, back it up or send it like any other file.</p>
+      <h3>Use your notes on several devices</h3>
+      <ul>
+        <li><b>The easy way:</b> keep your notes folder inside a folder that Nextcloud, OneDrive, Syncthing or similar already syncs.</li>
+        <li><b>Built in:</b> under <span class="ui">Settings</span> › <span class="ui">Storage and backup</span> › <span class="ui">Cloud sync</span>, connect Nextcloud (also with a university account) or OneDrive directly.</li>
+        <li><b>Git</b> is supported too for those who know it, with a version history right inside the notebook.</li>
+      </ul>
+      <p>Wrote on the laptop and the tablet before they synced? Kritzl merges both <b>stroke by stroke</b>, so nothing gets lost. If something really can't be merged, you get a copy to compare and merge with one click.</p>
+      <div class="shot"><img src="media/cloud.png" width="960" height="540" loading="lazy" alt="The backup and cloud window with OneDrive and Nextcloud"></div>
+      <div class="tip"><p>You can also turn on a weekly backup into a folder of your choice.</p></div>
+    </section>
+
+    <section id="import">
+      <h2><span class="num">11</span>Import and export</h2>
+      <p>Your notes should never be stuck in one app. In the library, click <span class="ui">New</span> › <span class="ui">Import other file types</span>.</p>
+      <ul>
+        <li><b>OneNote:</b> single sections (<code>.one</code>) or whole notebook folders. Handwriting stays editable, printouts become sharp PDF pages, section groups become folders.</li>
+        <li><b>Goodnotes:</b> <code>.goodnotes</code> files or a whole exported folder. Handwriting, shapes, pictures and text become editable.</li>
+        <li><b>PDFs with notes</b> from Goodnotes, Acrobat, Edge or Firefox: the notes stay editable on top of the clean PDF. <span class="ui">Import PDF folder</span> takes a whole folder of PDFs at once.</li>
+        <li><b>Xournal++</b> (<code>.xopp</code>) and <b>Excalidraw</b>: open and save back.</li>
+      </ul>
+      <p>To share or archive, use <span class="ui">Share and export</span>: <b>PDF</b> (all pages or ranges like <code>1-4, 6</code>), <b>PNG</b> pictures, <b>SVG</b> vector files and <b>InkML</b>. Your original files are never changed by an import.</p>
+      <div class="shot"><img src="media/onenote-import.png" width="960" height="540" loading="lazy" alt="The OneNote import window"></div>
+    </section>
+
+    <section id="present">
+      <h2><span class="num">12</span>Presenting and printing</h2>
+      <h3>Print an endless canvas</h3>
+      <p>When you export an endless canvas, Kritzl first shows the pages as frames on top of it. Choose A5, A4, A3 or Letter, upright or sideways, fit to width or real size. Page breaks fall <em>between</em> your lines, not through your handwriting, and empty pages are left out. Drag frames around and resize them at the corners.</p>
+      <div class="shot"><img src="media/print-preview.gif" width="960" height="540" loading="lazy" alt="Print preview of an endless mind map with page frames"></div>
+      <h3>Present</h3>
+      <p>Start a <b>presentation</b> to show your notebook full screen. On an endless canvas with frames, the view glides from frame to frame, like slides. Step with the arrow keys, the space bar or the buttons at the bottom, and use the laser pointer to point at things.</p>
+    </section>
+
+    <section id="look">
+      <h2><span class="num">13</span>Views and settings</h2>
+      <ul>
+        <li><b>Ribbon view:</b> notebooks as tabs and a ribbon with the sections <span class="ui">Draw</span>, <span class="ui">Insert</span>, <span class="ui">Page</span> and <span class="ui">Study</span>, like OneNote.</li>
+        <li><b>Classic view:</b> floating bars and more room for the page, like Goodnotes.</li>
+        <li><b>Full view:</b> hides everything but the page, the pens float at the top. <kbd>Esc</kbd> brings everything back.</li>
+        <li><b>Dark or light:</b> choose, or simply follow your system.</li>
+        <li><b>Language:</b> English or German, following your system by default.</li>
+      </ul>
+      <p>In the <span class="ui">Settings</span>, the writing aids (smoothing, pen prediction, draw and hold, math mode) play a short preview of what they change, so you never have to guess.</p>
+      <div class="shot"><img src="media/settings.gif" width="960" height="540" loading="lazy" alt="The settings with picture tiles for dark and light and animated previews of the writing aids"></div>
+    </section>
+
+    <section id="keys">
+      <h2><span class="num">14</span>Shortcuts</h2>
+      <p>Handy on a laptop. On a Mac keyboard, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.</p>
+      <table class="keys">
+        <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Undo</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>Y</kbd> or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td><td>Redo</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></td><td>Copy, cut and paste a selection</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>F</kbd></td><td>Search in the notebook</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>Tab</kbd></td><td>Next open notebook</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>W</kbd></td><td>Close the tab</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></td><td>Screen clip</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>U</kbd></td><td>Bold, italic, underline in text</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Leave the selection or tool, leave full view</td></tr>
+      </table>
+    </section>
+
+    <section id="faq" class="faq">
+      <h2><span class="num">?</span>Questions</h2>
+      <details><summary>Is Kritzl really free?</summary><div><p>Yes. Kritzl is free and open source under the GNU GPL v3. There are no ads, no subscription and no account.</p></div></details>
+      <details><summary>Where are my notes stored?</summary><div><p>On your device, as normal files. Each subject is a folder you chose, so you also find your notebooks in your file explorer. Nothing is uploaded unless you set up sync yourself.</p></div></details>
+      <details><summary>Can other apps open my notebooks?</summary><div><p>Notes on a PDF stay a normal PDF. Notebooks are <code>.kritzel</code> files, an open, documented format (a ZIP with readable pages inside), and you can export them as PDF, PNG, SVG, Xournal++ or Excalidraw at any time.</p></div></details>
+      <details><summary>Do I need a pen?</summary><div><p>No, but it is the nicest way to use Kritzl. It works with Windows Ink pens (Surface, Wacom, most convertibles), Linux tablets and Android tablet styluses. Mouse and touch work too.</p></div></details>
+      <details><summary>Does it work on Mac, iPhone or iPad?</summary><div><p>Not yet. An iPad version is being prepared. Kritzl runs on Windows, Linux and Android tablets today.</p></div></details>
+      <details><summary>Why does the app still say "Kritzel"?</summary><div><p>Kritzl was called Kritzel until December 2026. The new name is arriving in the app step by step. Your notebooks and settings are not affected.</p></div></details>
+      <details><summary>Something doesn't work. What can I do?</summary><div><p>Please <a href="issue.html">report the problem</a>. Tell us what you did, what you expected and what happened instead, and which device you use. A screenshot helps a lot.</p></div></details>
+    </section>
+  </article>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <a class="brand" href="index.html"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+      <p>Handwritten notes that stay yours.</p>
+      <p class="fine">Free and open source under the GNU GPL v3.<br>Made by students, for everyone who writes by hand.</p>
+    </div>
+    <div>
+      <h2>Kritzl</h2>
+      <a href="index.html">Overview</a><a href="download.html">Download</a><a href="docs.html">Guide</a><a href="about.html">About</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="docs.html#faq">FAQ</a>
+      <a href="issue.html">Report a problem</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">What's new</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel">Source code on GitHub</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">All releases</a>
+      <a href="de/docs.html" data-lang="de" hreflang="de">Deutsch</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

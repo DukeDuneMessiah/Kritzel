@@ -1,0 +1,134 @@
+title: Download
+description: Download Kritzl for free for Windows, Linux and Android tablets. Always the newest version, straight from the public GitHub releases.
+nav: download
+---
+<section class="dl-hero paper">
+  <div class="wrap">
+    <span class="eyebrow">Free, for good</span>
+    <h1>Download Kritzl</h1>
+    <p class="lead">Always the newest version, straight from our public release page. No account, no sign-up, no catch.</p>
+    <div class="btn-row">
+      <a id="dl-main" class="btn btn-primary dl-primary" href="#all"
+         data-windows="Download for Windows" data-linux="Download for Linux" data-android="Download for Android"
+         data-apple="See all downloads" data-other="See all downloads">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg><span class="label">See all downloads</span>
+      </a>
+    </div>
+    <p id="dl-version" class="dl-version" data-tpl="Version {v} · released {d} · see what's new"></p>
+  </div>
+</section>
+
+<section class="tight" id="all">
+  <div class="wrap">
+    <div id="dl-note-apple" class="notice" style="margin-bottom:24px" hidden>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>
+      <p><b>Kritzl isn't available for Mac, iPhone or iPad yet.</b> An iPad version is being prepared. Until then you can download Kritzl for another device below, or follow our <a href="{{releases}}">releases on GitHub</a> to hear about it first.</p>
+    </div>
+
+    <div class="dl-grid">
+      <article class="dl-card" data-os="windows">
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.4 4.5v7H3zM11.4 4.3 21 3v8.5h-9.6zM3 12.5h7.4v7L3 18.5zM11.4 12.5H21V21l-9.6-1.3z"/></svg>
+          <div><h2>Windows</h2><p class="sub">Windows 10 and 11, 64-bit</p></div>
+          <span class="badge">Your device</span>
+        </header>
+        <div class="dl-options">
+          <a class="dl-option main" href="{{latest}}/Kritzel-Setup.exe" data-asset="Kritzel-Setup.exe">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+            <span><b>Installer</b><small>Recommended · adds Kritzl to the Start menu</small></span><em class="size"></em>
+          </a>
+          <a class="dl-option" href="{{latest}}/kritzel-windows-x64.exe" data-asset="kritzel-windows-x64.exe">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+            <span><b>Portable app</b><small>One file, runs without installing, e.g. from a USB stick</small></span><em class="size"></em>
+          </a>
+        </div>
+        <details>
+          <summary>How to install</summary>
+          <ol>
+            <li>Open the downloaded <code>Kritzel-Setup.exe</code>.</li>
+            <li>If Windows shows <i>"Windows protected your PC"</i>, click <b>More info</b>, then <b>Run anyway</b>. This appears because Kritzl is a young free project without a paid certificate, not because something is wrong.</li>
+            <li>Follow the installer. Kritzl then starts from the Start menu.</li>
+          </ol>
+          <p>Works best with a pen (Surface, Wacom, convertibles), but mouse and touch work too.</p>
+        </details>
+      </article>
+
+      <article class="dl-card" data-os="linux">
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12.5" rx="6.6" ry="9" fill="#1D1F24" stroke="var(--line2)" stroke-width=".6"/><ellipse cx="12" cy="15.2" rx="4.3" ry="5.6" fill="#fff"/><circle cx="10" cy="7.6" r="1.3" fill="#fff"/><circle cx="14" cy="7.6" r="1.3" fill="#fff"/><circle cx="10.2" cy="7.8" r=".6" fill="#1D1F24"/><circle cx="13.8" cy="7.8" r=".6" fill="#1D1F24"/><path d="M10.2 9.6h3.6L12 11.6z" fill="#F2B84B"/><ellipse cx="8.6" cy="21.1" rx="2.8" ry="1.2" fill="#F2B84B"/><ellipse cx="15.4" cy="21.1" rx="2.8" ry="1.2" fill="#F2B84B"/></svg>
+          <div><h2>Linux</h2><p class="sub">64-bit, Wayland and X11</p></div>
+          <span class="badge">Your device</span>
+        </header>
+        <div class="dl-options">
+          <a class="dl-option main" href="{{latest}}/Kritzel-x86_64.AppImage" data-asset="Kritzel-x86_64.AppImage">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+            <span><b>AppImage</b><small>Recommended · runs on most distributions</small></span><em class="size"></em>
+          </a>
+          <a class="dl-option" href="{{latest}}/Kritzel-x86_64.flatpak" data-asset="Kritzel-x86_64.flatpak">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+            <span><b>Flatpak</b><small>Sandboxed, the pen follows a little later</small></span><em class="size"></em>
+          </a>
+          <a class="dl-option" href="{{latest}}/kritzel-linux-x64.tar.gz" data-asset="kritzel-linux-x64.tar.gz">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+            <span><b>Archive (.tar.gz)</b><small>Plain program to unpack anywhere</small></span><em class="size"></em>
+          </a>
+        </div>
+        <details>
+          <summary>How to install</summary>
+          <ol>
+            <li><b>AppImage:</b> right-click the file › Properties › allow running it as a program, then double-click it. Or in a terminal: <code>chmod +x Kritzel-x86_64.AppImage</code>.</li>
+            <li><b>Flatpak:</b> open the file with your software center, or run <code>flatpak install Kritzel-x86_64.flatpak</code>.</li>
+            <li><b>Arch Linux:</b> install <code>kritzel</code> from the AUR. It gives the fastest pen.</li>
+          </ol>
+        </details>
+      </article>
+
+      <article class="dl-card" data-os="android">
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10.5a6 6 0 0 1 12 0zM8.2 5.2 6.8 3M15.8 5.2l1.4-2.2" stroke="var(--ink)" stroke-width="1.4"/><path d="M6 11.5h12V18a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 18z"/></svg>
+          <div><h2>Android</h2><p class="sub">Tablets with Android 8 or newer</p></div>
+          <span class="badge">Your device</span>
+        </header>
+        <div class="dl-options">
+          <a class="dl-option main" href="{{latest}}/kritzel-android-arm64.apk" data-asset="kritzel-android-arm64.apk">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+            <span><b>Android app (APK)</b><small>For tablets with a stylus, e.g. Samsung Galaxy Tab</small></span><em class="size"></em>
+          </a>
+        </div>
+        <details>
+          <summary>How to install</summary>
+          <ol>
+            <li>Open this page on your tablet and tap the download above.</li>
+            <li>Open the downloaded file. Android asks whether your browser may install apps: allow it once.</li>
+            <li>Tap <b>Install</b>. Kritzl now appears with your other apps.</li>
+          </ol>
+          <p>Kritzl is not in the Play Store yet, which is why Android asks.</p>
+        </details>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="tight">
+  <div class="wrap">
+    <div class="grid grid-2">
+      <div class="notice">
+        <svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+        <p><b>Safe and open.</b> Every download is built automatically from the public source code on GitHub. Nothing is added, nothing is hidden, and Kritzl does not track you.</p>
+      </div>
+      <div class="notice">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+        <p><b>Older versions and release notes.</b> Every version, with a plain list of what changed, is on the <a href="{{releases}}">release page</a>. Your notebooks keep working across updates.</p>
+      </div>
+      <div class="notice">
+        <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 3v18"/></svg>
+        <p><b>Mac and iPad?</b> Not yet. An iPad app is being prepared. Follow the <a href="{{releases}}">releases</a> to hear first.</p>
+      </div>
+      <div class="notice">
+        <svg viewBox="0 0 24 24"><path d="M8 9 4 12l4 3M16 9l4 3-4 3M14 5l-4 14"/></svg>
+        <p><b>Build it yourself.</b> Kritzl is one Rust codebase. The <a href="{{repo}}#readme">README on GitHub</a> shows how to build it for every platform.</p>
+      </div>
+    </div>
+    <p class="center muted" style="margin-top:40px">Installed it? <a href="docs.html#start">Here is how to get started →</a></p>
+  </div>
+</section>
