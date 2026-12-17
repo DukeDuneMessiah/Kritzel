@@ -6049,7 +6049,7 @@ mod subjects_overview_tests {
         crate::theme::install_fonts(&ctx);
         let mut lib = Library::new();
         lib.mark_opened("alpha");
-        lib.set_location_async(&ctx, Some(root.clone()), Some("STOC".into()));
+        lib.set_location_async(&ctx, Some(root.clone()), Some("Mathe".into()));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while lib.is_scanning() && std::time::Instant::now() < deadline {
             if lib.poll_scan(&ctx) {

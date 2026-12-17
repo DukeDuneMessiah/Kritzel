@@ -2272,10 +2272,10 @@ mod tests {
         ));
         let mathe_parent = root.join("Mathe");
         let mathe_data = mathe_parent.join("00_Kritzel");
-        let stoc_parent = root.join("STOC");
-        let stoc_data = stoc_parent.join("00_Kritzel");
+        let subject_parent = root.join("Physik");
+        let subject_data = subject_parent.join("00_Kritzel");
         std::fs::create_dir_all(&mathe_data).unwrap();
-        std::fs::create_dir_all(&stoc_data).unwrap();
+        std::fs::create_dir_all(&subject_data).unwrap();
 
         let save = |dir: &Path, id: &str, title: &str, created: i64| -> PathBuf {
             let path = dir.join(format!("{id}.kritzel"));
@@ -2289,9 +2289,9 @@ mod tests {
         };
 
         let mathe_nb = save(&mathe_data, "m1", "Analysis", 10);
-        let stoc_first = save(&stoc_data, "s1", "Vorlesung 1", 10);
-        let stoc_recent = save(&stoc_data, "s2", "Vorlesung 2", 20);
-        let _ = &stoc_first;
+        let subject_first = save(&subject_data, "s1", "Vorlesung 1", 10);
+        let subject_recent = save(&subject_data, "s2", "Vorlesung 2", 20);
+        let _ = &subject_first;
 
         let mut locations = kritzel_core::notebook_locations::NotebookLocations::default();
         locations
@@ -2305,9 +2305,9 @@ mod tests {
             .unwrap();
         locations
             .insert(kritzel_core::notebook_locations::NotebookLocation {
-                id: "stoc".into(),
-                name: "STOC".into(),
-                parent: stoc_parent,
+                id: "physik".into(),
+                name: "Physik".into(),
+                parent: subject_parent,
                 subdirectory: "00_Kritzel".into(),
                 extra: Default::default(),
             })
@@ -2327,7 +2327,7 @@ mod tests {
         assert_eq!(app.open_path(), Some(mathe_nb.as_path()));
 
         let ctx = egui::Context::default();
-        app.select_location(&ctx, Some("stoc".into()));
+        app.select_location(&ctx, Some("physik".into()));
         assert!(
             app.ribbon_transitioning(),
             "must stay in Ribbon view while switching subjects (never bounce to library)"
@@ -2337,7 +2337,7 @@ mod tests {
             "section/page sidebar stays visible during subject switch"
         );
 
-        // Wait for the background scan of STOC to complete, then take over the auto-opened notebook.
+        // Wait for the background scan of the subject to complete, then take over the auto-opened notebook.
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         while app.lib.is_scanning() && Instant::now() < deadline {
             if app.lib.poll_scan(&ctx) && app.pending_subject_open {
@@ -2350,8 +2350,8 @@ mod tests {
         app.poll_opening_wait();
         assert_eq!(
             app.open_path(),
-            Some(stoc_recent.as_path()),
-            "must automatically open the most recently opened notebook in STOC"
+            Some(subject_recent.as_path()),
+            "must automatically open the most recently opened notebook in the subject"
         );
         assert!(!app.ribbon_transitioning());
         let _ = std::fs::remove_dir_all(root);
